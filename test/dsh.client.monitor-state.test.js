@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import {
   DRAWER_DEFAULT_WIDTH, DRAWER_MIN_WIDTH, DRAWER_MAX_WIDTH, DRAWER_KEY_STEP, LIST_MIN_WIDTH, PREVIEW_CHARS,
   costWarningsOf, createViewState, reduceView, isOpen, slotTitleOf, rowIdentity, flattenRows, visibleGroups, previewOf, elapsedOf, formatElapsed, clampDrawerWidth,
-  handoffSegmentOf, contextRangeText, NOT_AVAILABLE, LEAVES_LOADING, LEAVES_FAILED, SHORT_SUMMARY_OUTPUT,
+  displaySegmentOf, contextRangeText, NOT_AVAILABLE, LEAVES_LOADING, LEAVES_FAILED, SHORT_SUMMARY_OUTPUT, FILTER_CATEGORIES, visibleScores,
 } from '../dsh/src/client/monitor-state.js';
 import { settlementsOf } from '../public/lib/compactionEconomics.js';
-import { attemptRow, slotRow, handoffRow, failedRow, progressRow, paying, rebuilt, clearing, warmed, SUMMARY } from './helpers/dsh-monitor-wire.js';
+import { attemptRow, slotRow, handoffRow, failedRow, progressRow, paying, rebuilt, clearing, warmed, scoreRow, SUMMARY } from './helpers/dsh-monitor-wire.js';
 
 test('a new view state has nothing selected, no choices of its own, the drawer at its default width and the filter listing everything', () => {
   assert.deepEqual(createViewState(), { overrides: {}, selected: null, drawerWidth: DRAWER_DEFAULT_WIDTH, filter: { category: 'all', warned: false } });
@@ -331,7 +331,7 @@ test('an elapsed span reads whole milliseconds under a second, seconds to a tent
 // ── Handoff rows ──────────────────────────────────────────────────────────────
 
 /** The turns a handoff's detail lists, as the host's `turns` give them. */
-const turnsOf = (...records) => records.map(([user, note, address = null]) => ({ address, user, note }));
+const turnsOf = (...records) => records.map(([user, note, address = null, rows = []]) => ({ address, user, note, rows }));
 
 test('a handoff row, its content row and its turn rows have identities of their own, by kind and the handoff id and the turn\'s place in it, and none shares an identity with an attempt\'s row of the same id', () => {
   const rows = [
@@ -453,8 +453,8 @@ test('a turn previews its user text on the left and its note on the right, each 
 });
 
 test('a handoff\'s segment is the epoch count its row records plus one', () => {
-  assert.equal(handoffSegmentOf({ epoch: 0 }), 1);
-  assert.equal(handoffSegmentOf({ epoch: 4 }), 5);
+  assert.equal(displaySegmentOf({ epoch: 0 }), 1);
+  assert.equal(displaySegmentOf({ epoch: 4 }), 5);
 });
 
 test('the range of a handoff\'s context names the words it is given, a dash where the row has no change and a dash for each end it has none of', () => {
@@ -588,7 +588,7 @@ test('a compaction the filter hides still pays back the ones it lists: the steps
 test('a group the filter hides lists none of its leaves and keeps its choice of open: it is open again where the filter lists it again', () => {
   const { attempts, handoffs } = mixed();
   const slots = { 1: [slotRow(10)], 2: [slotRow(20)] };
-  const turns = { 5: [{ address: null, user: 'u', note: null }] };
+  const turns = { 5: [{ address: null, user: 'u', note: null, rows: [] }] };
   let state = filtering({ type: 'toggle', attemptId: 1, open: false }, { type: 'toggle', handoffId: 5, open: false });
   const before = identities(flattenRows(attempts, slots, state, handoffs, turns));
   assert.deepEqual(before, ['attempt:1', 'call:1', 'slot:1:10', 'attempt:2', 'settlement:5', 'handoff:5', 'content:5', 'turn:5:0', 'handoff:7', 'attempt:9']);
@@ -638,4 +638,52 @@ test('a short summary stands beside the other cost warnings, marks the call row 
   const rows = flattenRows([shortOf(1), shortOf(900, {}, 2)], {}, reduceView(state, WARNED));
   assert.deepEqual(rows.map(row => row.identity), ['attempt:1', 'call:1']);
   assert.deepEqual(rows.find(row => row.kind === 'call').warningKeys, ['monitor.meta.call.short']);
+});
+
+test('a calibration row has an identity of its own, the kind and its id, never an attempt\'s or a handoff\'s of the same seq, and selecting it keeps that id', () => {
+  assert.equal(rowIdentity({ kind: 'score', scoreId: 7 }), 'score:7');
+  assert.notEqual(rowIdentity({ kind: 'score', scoreId: 7 }), rowIdentity({ kind: 'attempt', attemptId: 7 }));
+  assert.notEqual(rowIdentity({ kind: 'score', scoreId: 7 }), rowIdentity({ kind: 'handoff', handoffId: 7 }));
+  const selected = reduceView(createViewState(), { type: 'select', kind: 'score', scoreId: 7 });
+  assert.deepEqual(selected.selected, { identity: 'score:7', kind: 'score', scoreId: 7 });
+  assert.equal(reduceView(selected, { type: 'select', kind: 'score', scoreId: 7 }), selected);
+  assert.equal(reduceView(selected, { type: 'select', kind: 'score', scoreId: 8 }).selected.identity, 'score:8');
+});
+
+test('the calibrations are listed beside the attempts and handoffs in one order by id, one row each with its leaves none, an open compaction or handoff next to it changing nothing of it', () => {
+  const { attempts, handoffs } = mixed();
+  const scores = [scoreRow(3), scoreRow(8, { status: 'timeout', epoch: 1 })];
+  const listed = state => flattenRows(attempts, {}, state, handoffs, {}, scores);
+  assert.deepEqual(identities(listed(createViewState())), ['attempt:1', 'attempt:2', 'score:3', 'settlement:5', 'handoff:5', 'handoff:7', 'score:8', 'attempt:9']);
+  const row = listed(createViewState()).find(each => each.identity === 'score:8');
+  assert.deepEqual([row.kind, row.score], ['score', scores[1]]);
+  assert.deepEqual(identities(flattenRows(attempts, {}, createViewState(), handoffs)), ['attempt:1', 'attempt:2', 'settlement:5', 'handoff:5', 'handoff:7', 'attempt:9'], 'a view with none lists the rest as before');
+  assert.deepEqual(identities(listed(opening(2))).filter(identity => identity.startsWith('score:')), ['score:3', 'score:8']);
+});
+
+test('a calibration is of the category score and of all, and the warning filter keeps one that timed out, was invalid, was refused whole or failed, and none that applied, held, scored nothing or was cancelled', () => {
+  assert.deepEqual(FILTER_CATEGORIES, ['all', 'handoff', 'compaction', 'score']);
+  const statuses = ['applied', 'unchanged', 'unscored', 'cancelled', 'generating', 'unknown', 'timeout', 'invalid', 'rejected', 'failed'];
+  const scores = statuses.map((status, at) => scoreRow(at + 1, { status }));
+  const { attempts, handoffs } = mixed();
+  const kept = (...actions) => visibleScores(scores, filtering(...actions).filter).map(({ status }) => status);
+  assert.deepEqual(kept(), statuses);
+  assert.deepEqual(kept(category('score')), statuses);
+  assert.deepEqual(kept(category('handoff')), [], 'and the other categories hide them');
+  assert.deepEqual(kept(category('compaction')), []);
+  assert.deepEqual(kept(WARNED), ['timeout', 'invalid', 'rejected', 'failed']);
+  assert.deepEqual(kept(WARNED, category('score')), ['timeout', 'invalid', 'rejected', 'failed']);
+  const only = flattenRows(attempts, {}, filtering(category('score')), handoffs, {}, scores);
+  assert.deepEqual(identities(only), statuses.map((_, at) => `score:${at + 1}`), 'the category lists no compaction, handoff or settlement');
+  assert.deepEqual(identities(flattenRows(attempts, {}, filtering(WARNED), handoffs, {}, scores)).filter(identity => identity.startsWith('score:')), ['score:7', 'score:8', 'score:9', 'score:10']);
+});
+
+test('a turn of carrier rows with no note previews its rows where a turn of a note previews the note, and the rows of a turn with a note are not its preview', () => {
+  const rows = [{ text: 'seq 4, 5: edited a.js', user: false }, { text: 'write the handoff', user: true }];
+  const turns = { 5: turnsOf(['ask', null, 'S1:3', rows], ['asked', 'a note', 'S1:9', rows]) };
+  const state = reduceView(createViewState(), { type: 'toggle', handoffId: 5, open: false });
+
+  const previews = flattenRows([], {}, state, [handoffRow(5)], turns).filter(row => row.kind === 'turn').map(row => row.preview);
+
+  assert.deepEqual(previews, [{ input: 'ask', output: 'seq 4, 5: edited a.js write the handoff' }, { input: 'asked', output: 'a note' }]);
 });

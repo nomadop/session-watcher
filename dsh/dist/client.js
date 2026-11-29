@@ -92,70 +92,77 @@ var en = {
   "settings.nav": "Session Watcher",
   "settings.title": "Session Watcher",
   "settings.loading": "Reading settings\u2026",
-  "settings.unavailable": "These settings are not available on this host.",
-  "settings.readOnly": "Settings are read-only here.",
+  "settings.unavailable": "These settings aren't supported here.",
+  "settings.readOnly": "Settings are read-only.",
   "settings.group.experimental": "Experimental",
-  "settings.group.preferences": "Compaction preferences",
+  "settings.group.preferences": "Compaction",
   "settings.show.title": "Show compaction option",
-  "settings.show.description": "Shows the Enable compaction switch when you start a new session. Hiding it does not change sessions that already use compaction.",
+  "settings.show.description": "Shows the Enable compaction switch when you start a new session. With compaction on, a session can work longer before a handoff, but it doesn't always cost less. The compaction policy is still being refined.",
+  "settings.autoHandoff.title": "Automatic handoff",
+  "settings.autoHandoff.description": "After a reminder about the cost of carrying old context, the model decides whether to hand off; after a handoff, work continues in the same session with a leaner context. Makes extra model calls and keeps periodic calibration on. The handoff strategy is still being refined. Feedback is welcome.",
   "settings.policy.title": "Compaction policy",
-  "settings.policy.description": "How readily a session compacts. More aggressive policies compact earlier; more conservative ones wait longer.",
+  "settings.policy.description": "Aggressive compacts sooner; conservative waits longer.",
+  "settings.policy.calibrated": "Session Watcher's measurements are calibrated on {models} models; other models may be slightly less accurate.",
   "settings.backup.title": "Backup summary model",
-  "settings.backup.description": "Used when the session's own model is blocked by a content filter while writing a summary. When none is set, no other model is used.",
-  "settings.backup.none": "None",
+  "settings.backup.description": "Used if the session's model is still blocked by a content filter after retrying.",
+  "settings.backup.none": "Don't use",
   "settings.backup.unavailableTag": "unavailable",
   "settings.backup.loading": "Loading models\u2026",
   "settings.backup.loadFailed": "Couldn't load the model list.",
   "settings.backup.retry": "Retry",
-  "settings.backup.partial": "Some providers couldn't be loaded: {providers}.",
-  "settings.backup.unavailable": "The saved model is not available now. Choose another one or set none.",
-  "settings.inherit.title": "Subagents follow compaction choice",
-  "settings.inherit.description": "A new subagent starts with the same compaction choice as the session that created it. Existing subagents are not changed.",
-  "settings.saveFailed": "Couldn't save. Your changes are still here.",
+  "settings.backup.partial": "Some providers failed to load: {providers}",
+  "settings.backup.unavailable": "The selected model isn't available now. Choose another model or select \u201CDon't use\u201D.",
+  "settings.inherit.title": "Subagents inherit compaction state",
+  "settings.inherit.description": "New subagents use the same compaction state as their session.",
+  "settings.group.scoring": "Measurement",
+  "settings.score.title": "Calibrate measurement periodically",
+  "settings.score.description": "Periodically calibrates which files and skills a handoff or restart keeps, based on the session's current task. Makes extra model calls.",
+  "settings.score.lockedByAutoHandoff": "Stays on while automatic handoff is on.",
+  "settings.saveFailed": "Couldn't save. Try again.",
   "settings.cancel": "Cancel",
   "settings.save": "Save",
   "settings.saving": "Saving\u2026",
-  "settings.integration.title": "pi-ai routing is not active",
-  "settings.integration.cause.source-missing": "The replacement pi-ai adapter cannot find the original llm-pi-ai row it reads its routes from.",
-  "settings.integration.cause.source-enabled": "The original llm-pi-ai row is still on, so the replacement pi-ai adapter serves no routes.",
-  "settings.integration.cause.source-invalid": "The configuration of the original llm-pi-ai row is not a usable provider list, so the replacement pi-ai adapter serves no routes.",
-  "settings.integration.consequence": "Routes of the replacement adapter may be unavailable. Where routing still works, turning on compaction can mean the earlier prompt cache is not reused after a compaction, which adds latency and cost; no session content is lost.",
-  "settings.integration.recovery": "Check the original llm-pi-ai configuration on the host and reload, or disable the replacement bundle to restore the original routing.",
+  "settings.integration.title": "Compaction cache point isn't active",
+  "settings.integration.cause.source-missing": "Couldn't read the built-in model plugin's settings. Some models may be unavailable.",
+  "settings.integration.cause.source-enabled": "The built-in model plugin is still enabled.",
+  "settings.integration.cause.source-invalid": "The cache plugin couldn't use the built-in model plugin's settings. Some models may be unavailable.",
+  "settings.integration.consequence": "The cache may not be reused after compaction, which adds cost and latency.",
+  "settings.integration.recovery": "Check the built-in model plugin (llm-pi-ai) settings and restart the host, or turn off the cache plugin on the Plugins page.",
   "settings.group.cache": "Prompt cache",
-  "settings.carrier.title": "Carrier cache point",
-  "settings.carrier.description": "Adds one cache point at the end of the last inner-compaction carrier in each request, by switching model routing to Session Watcher's pi-ai adapter entry through its companion bundle: the local bundle @local/sw-carrier-cache-web where the profile has it, otherwise the official one, which is installed the first time after you confirm. Only the owner of this host can change it.",
-  "settings.carrier.caveat": "The change replaces the adapter that serves the routes while the host runs. Requests are not queued or moved, and one sent during the change may be interrupted.",
-  "settings.carrier.pending": "Not confirmed in effect: the saved selection and what is running differ. A selected bundle may be waiting for a restart, or its replacement failed to start; after a switch-off, the replacement keeps serving the routes until the host restarts.",
-  "settings.carrier.unavailable": "This host has no plugin manager, or the bundle is not installed and this host has nothing to install it from, so the switch cannot be used here.",
-  "settings.carrier.outcome.enabled": "Switched on: the replacement serves the routes.",
-  "settings.carrier.outcome.disabled-restored": "Switched off: the original adapter is serving its routes again.",
-  "settings.carrier.outcome.disabled-unconfirmed": "Switched off and the replacement is withdrawn, but the original adapter serving its routes again could not be confirmed.",
-  "settings.carrier.outcome.restart-required": "Switched off in the saved profile, but the replacement is still serving the routes: the original adapter returns after the host restarts.",
-  "settings.carrier.outcome.rolled-back": "Switching on did not take effect and the selection was withdrawn: the original adapter is confirmed serving its routes.",
-  "settings.carrier.outcome.withdrawn": "Switching on did not take effect and the selection was withdrawn, but the original adapter serving its routes could not be confirmed.",
-  "settings.carrier.outcome.rollback-failed": "Switching on did not take effect, and withdrawing the selection did not finish: the selection or the replacement may still be in place. Check the Plugins page.",
-  "settings.carrier.reason.restart-required": "The plugin manager reported that the change takes effect only after a restart. The switch does not leave an unchecked change for the next start, so it cannot turn this on here.",
-  "settings.carrier.responses.title": "OpenAI Responses breakpoint",
-  "settings.carrier.responses.description": "On routes that use the OpenAI Responses protocol, also marks the end of the last carrier with an explicit cache breakpoint and, on the requests that get it, sends the cache options that go with it, whether or not the route's model declares support for it. It applies while the carrier cache point above is on and confirmed. Azure and Codex routes are not affected.",
-  "settings.carrier.responses.warning": "The endpoint may reject requests that carry the breakpoint or its cache options. If requests on a Responses route start to fail, switch this off: it can be turned off on its own, and the carrier cache point above stays as it is.",
-  "settings.carrier.responses.held": "Held off while the carrier cache point above is not on and confirmed. Your choice is kept and applies again once it is.",
-  "settings.carrier.responses.failed": "The change was not saved.",
-  "settings.carrier.outcome.failed": "The change could not be made.",
-  "settings.carrier.outcome.busy": "Another change is still running.",
-  "settings.carrier.outcome.unavailable": "The switch is not available in this host.",
-  "settings.carrier.notInstalled": "The bundle {name} is not installed in this host's profile. Switching on installs version {version} of it through the plugin manager, after you confirm.",
-  "settings.carrier.install.confirm": "Install {name} {version} into this host's profile? The plugin manager installs it with pnpm for every session of the profile, then switches model routing to Session Watcher's pi-ai adapter entry. No package script is approved here. If switching on fails, the package stays installed and switched off.",
+  "settings.carrier.title": "Compaction cache point",
+  "settings.carrier.description": "Helps supported models reuse the prompt cache after compaction, which can lower cost and latency. If the cache plugin isn't installed, you'll be asked to install it. Only the host owner can change it.",
+  "settings.carrier.caveat": "Requests in progress may be interrupted while it switches.",
+  "settings.carrier.pending": "Saved and running settings don't match.",
+  "settings.carrier.unavailable": "This switch can't be used here.",
+  "settings.carrier.outcome.enabled": "Turned on.",
+  "settings.carrier.outcome.disabled-restored": "Turned off.",
+  "settings.carrier.outcome.disabled-unconfirmed": "Turned off, but couldn't confirm that the previous model setup was restored.",
+  "settings.carrier.outcome.restart-required": "The compaction cache point will turn off after the host restarts.",
+  "settings.carrier.outcome.rolled-back": "Couldn't turn on. The previous model setup was restored.",
+  "settings.carrier.outcome.withdrawn": "Couldn't turn on and was withdrawn, but couldn't confirm that the previous model setup was restored.",
+  "settings.carrier.outcome.rollback-failed": "Couldn't turn on, and the change wasn't fully undone. Check the Plugins page.",
+  "settings.carrier.reason.restart-required": "This change needs a restart, so it can't be turned on here.",
+  "settings.carrier.responses.title": "OpenAI Responses cache breakpoint",
+  "settings.carrier.responses.description": "In supported OpenAI Responses requests, marks the end of the compacted context with an explicit cache breakpoint. Requires the compaction cache point. Azure and Codex are not affected.",
+  "settings.carrier.responses.warning": "If OpenAI Responses requests start failing after you turn this on, try turning it off.",
+  "settings.carrier.responses.held": "You can change this once the compaction cache point is active. Your saved choice is kept.",
+  "settings.carrier.responses.failed": "Couldn't save.",
+  "settings.carrier.outcome.failed": "Something went wrong.",
+  "settings.carrier.outcome.busy": "Another change is in progress.",
+  "settings.carrier.outcome.unavailable": "This switch isn't supported here.",
+  "settings.carrier.notInstalled": "Turning this on installs the plugin bundle {name} {version}.",
+  "settings.carrier.install.confirm": "Install {name} {version} and turn it on? This affects every session in the current profile.",
   "settings.carrier.install.accept": "Install and switch on",
   "settings.carrier.install.cancel": "Cancel",
-  "settings.carrier.install.running": "Installing. This can take a while.",
-  "settings.carrier.installedNote": "The bundle was installed and stays installed, switched off.",
-  "settings.carrier.unavailable.conflict": "Both the local bundle @local/sw-carrier-cache-web and the official bundle are installed, so the switch cannot tell which one to use and installs nothing. Remove one of them on the Plugins page.",
-  "settings.carrier.unavailable.damaged": "The bundle is in the profile but cannot be read, so the switch installs nothing over it. Repair or remove it on the Plugins page.",
-  "settings.carrier.unavailable.unreadable": "The plugin manager's bundle list could not be read, so the switch installs nothing. Check the Plugins page and reload.",
-  "settings.carrier.outcome.installed-enabled": "Installed and switched on: the replacement serves the routes.",
-  "settings.carrier.outcome.install-confirmation-required": "The install was not confirmed, so nothing was changed.",
-  "settings.carrier.outcome.install-failed": "The install did not complete and nothing was switched on. This page does not show why.",
-  "settings.carrier.outcome.install-unconfirmed": "The install ran, but the installed package is not the one expected, so it was not switched on. A package that was installed stays installed and switched off; check the Plugins page.",
+  "settings.carrier.install.running": "Installing\u2026",
+  "settings.carrier.installedNote": "The cache plugin was installed.",
+  "settings.carrier.unavailable.conflict": "Both the local and official plugin bundles are installed. Remove one on the Plugins page.",
+  "settings.carrier.unavailable.damaged": "The cache plugin can't be loaded. Repair or remove it on the Plugins page.",
+  "settings.carrier.unavailable.unreadable": "Couldn't read the plugin list. Check the Plugins page and reload.",
+  "settings.carrier.outcome.installed-enabled": "Installed and turned on.",
+  "settings.carrier.outcome.install-confirmation-required": "Confirm the install to continue.",
+  "settings.carrier.outcome.install-failed": "Install failed.",
+  "settings.carrier.outcome.install-unconfirmed": "Couldn't verify the plugin installation. Check the Plugins page.",
   "monitor.label": "SW Events",
   "monitor.region": "Events",
   "monitor.rows.loading": "Reading the events of this session\u2026",
@@ -164,10 +171,12 @@ var en = {
   "monitor.rows.empty": "This session has no events yet.",
   "monitor.toolbar.label": "Event controls",
   "monitor.toolbar.currentSettlement": "Current segment settlement",
+  "monitor.toolbar.currentFiles": "Current segment files",
   "monitor.filter.category": "Event category",
   "monitor.filter.all": "All",
   "monitor.filter.handoff": "Handoffs",
   "monitor.filter.compaction": "Compactions",
+  "monitor.filter.score": "Calibration",
   "monitor.filter.warned": "Warnings only",
   "monitor.warning.state-check": "First request after compaction: state check only",
   "monitor.warning.state-mixed": "First request after compaction: includes state checks",
@@ -176,6 +185,7 @@ var en = {
   "monitor.warning.handoff-recall": "Direct handoff payload read",
   "monitor.warning.carrier-recall": "Direct compaction carrier read",
   "monitor.warning.read-block": "Read blocked: the lines were already in context word for word",
+  "monitor.warning.read-overlap": "Most lines the read returned were already in context",
   "monitor.filter.collapseAll": "Collapse all",
   "monitor.filter.empty": "No events match the filter",
   "monitor.object.attempt": "Segment #{epoch} Compaction #{ordinal}",
@@ -187,9 +197,18 @@ var en = {
   "monitor.status.validating": "Validating",
   "monitor.status.committed": "Committed",
   "monitor.status.paid": "Paid back",
+  "monitor.status.continue": "Continue session",
+  "monitor.status.handoff": "Proceed with handoff",
   "monitor.status.failed": "Failed",
   "monitor.status.cancelled": "Cancelled",
+  "monitor.status.summarized": "Summarized",
   "monitor.status.unknown": "Unknown",
+  "monitor.status.applied": "Applied",
+  "monitor.status.unchanged": "Unchanged",
+  "monitor.status.unscored": "Not calibrated",
+  "monitor.status.invalid": "Invalid reply",
+  "monitor.status.rejected": "Refused",
+  "monitor.status.timeout": "Timed out",
   "monitor.callState.generating": "Generating",
   "monitor.callState.received": "Received",
   "monitor.callState.error": "Error",
@@ -247,6 +266,7 @@ var en = {
   "monitor.leaves.turns": "turns",
   "monitor.leaves.summaries": "summaries",
   "monitor.page.overview": "Overview",
+  "monitor.page.changes": "Changes",
   "monitor.page.request": "Request",
   "monitor.page.response": "Response",
   "monitor.page.summaries": "Summaries",
@@ -278,8 +298,9 @@ var en = {
   "monitor.response.noBlocks": "The stream holds no blocks.",
   "monitor.response.rawTitle": "Raw stream",
   "monitor.response.raw": "{count} records",
+  "monitor.call.scores": "Tiers the model assigned",
   "monitor.summaries.heading": "#{number} \xB7 {title} \xB7 seq {seq}",
-  "monitor.summaries.pending": "The summaries exist once the compaction has committed.",
+  "monitor.summaries.pending": "The carrier's summaries exist once the compaction has committed.",
   "monitor.carried.pending": "The evidence exists once the compaction has committed.",
   "monitor.carried.none": "This compaction changed no evidence.",
   "monitor.files.group.changed": "Changed files",
@@ -287,6 +308,10 @@ var en = {
   "monitor.files.group.gone": "Removed",
   "monitor.files.group.skills": "Skills",
   "monitor.files.group.read": "Files read",
+  "monitor.files.group.held": "Attributed files",
+  "monitor.files.tier": "Tier {tier}",
+  "monitor.files.counted": "Highlighted lines are selected by the current settings to restore context.",
+  "monitor.files.current.empty": "There are no attributed files right now.",
   "monitor.files.summary.written": "Lines added {count}",
   "monitor.files.summary.withdrawn": "Lines removed {count}",
   "monitor.files.summary.files": "Files {count}",
@@ -303,6 +328,7 @@ var en = {
   "monitor.files.empty": "Empty file",
   "monitor.files.removed": "Removed",
   "monitor.files.unrecorded": "Recorded in an older format; cannot be shown",
+  "monitor.files.unavailable": "File contents unavailable",
   "monitor.files.unreadable": "Unreadable: {reason}",
   "monitor.files.reason.missing": "Missing",
   "monitor.files.reason.not-file": "Not a file",
@@ -431,6 +457,24 @@ var en = {
   "monitor.object.handoffContent": "Handoff content",
   "monitor.object.handoffTurn": "Turn {n}",
   "monitor.object.settlement": "Segment #{epoch} Compaction settlement",
+  "monitor.object.score": "Segment #{epoch} Calibration #{ordinal}",
+  "monitor.object.gate": "Segment #{epoch} Handoff check #{ordinal}",
+  "monitor.gate.alert": "Related alert",
+  "monitor.gate.alertLap": "Lap {lap} \xB7 seq {seq}",
+  "monitor.gate.recordStart": "Handoff check record",
+  "monitor.object.walletAlert": "Segment #{epoch} Alert #{ordinal}",
+  "monitor.meta.score.calls": "Step {count}",
+  "monitor.meta.score.calls.title": "Main calls of the segment before the request started",
+  "monitor.meta.score.resources": "Resources for carryover",
+  "monitor.meta.score.resources.title": "Tokens from files and skills counted toward the rebuild baseline at their assigned tiers, excluding fixed overhead",
+  "monitor.meta.score.u.title": "{label} before and after the apply",
+  "monitor.drawer.scoreId": "Calibration ID: {id}",
+  "monitor.score.overview.calls": "Started",
+  "monitor.score.overview.recordStart": "Calibration record",
+  "monitor.score.changes.none": "No tier was changed.",
+  "monitor.score.changes.tiers": "Tiers changed ({count})",
+  "monitor.score.tier": "{from} \u2192 {to}",
+  "monitor.score.changes.readings": "Readings around the apply",
   "monitor.handoff.type.load": "Load",
   "monitor.handoff.type.continue": "Continue",
   "monitor.handoff.meta.type.title": "Handoff type",
@@ -540,6 +584,7 @@ var en = {
   "monitor.context.read.seal": "first after compaction #{ordinal}",
   "monitor.context.read.actual": "Actual {value}",
   "monitor.context.read.uncompressed": "Uncompressed {value}",
+  "monitor.context.read.cumulative": "Cumulative input tokens: Actual {actual} \xB7 Uncompressed {uncompressed}",
   "monitor.context.line": "Deepening line {value}",
   "monitor.context.facts.peak": "Actual peak {value}",
   "monitor.context.facts.crossed": "Uncompressed crosses at call {n}",
@@ -625,6 +670,7 @@ var en = {
   "monitor.handoff.turn.user": "User",
   "monitor.handoff.turn.note": "Note",
   "monitor.handoff.turn.noNote": "No note",
+  "monitor.handoff.turn.rows": "Carrier rows",
   "picker.search": "Search by token or task",
   "picker.empty": "No handoffs available for this project.",
   "picker.noResults": "No handoffs match.",
@@ -674,70 +720,77 @@ var zh = {
   "settings.nav": "Session Watcher",
   "settings.title": "Session Watcher",
   "settings.loading": "\u6B63\u5728\u8BFB\u53D6\u8BBE\u7F6E\u2026",
-  "settings.unavailable": "\u5F53\u524D\u4E3B\u673A\u6CA1\u6709\u8FD9\u4E9B\u8BBE\u7F6E\u3002",
-  "settings.readOnly": "\u8FD9\u91CC\u7684\u8BBE\u7F6E\u4E3A\u53EA\u8BFB\u3002",
+  "settings.unavailable": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u8FD9\u4E9B\u8BBE\u7F6E\u3002",
+  "settings.readOnly": "\u8BBE\u7F6E\u4E3A\u53EA\u8BFB\u3002",
   "settings.group.experimental": "\u5B9E\u9A8C\u529F\u80FD",
-  "settings.group.preferences": "\u538B\u7F29\u504F\u597D",
+  "settings.group.preferences": "\u538B\u7F29",
   "settings.show.title": "\u663E\u793A\u538B\u7F29\u9009\u9879",
-  "settings.show.description": "\u65B0\u5EFA\u4F1A\u8BDD\u65F6\u663E\u793A\u201C\u5F00\u542F\u538B\u7F29\u201D\u5F00\u5173\u3002\u9690\u85CF\u5B83\u4E0D\u4F1A\u6539\u53D8\u5DF2\u7ECF\u5F00\u542F\u538B\u7F29\u7684\u4F1A\u8BDD\u3002",
+  "settings.show.description": "\u65B0\u5EFA\u4F1A\u8BDD\u65F6\u663E\u793A\u201C\u5F00\u542F\u538B\u7F29\u201D\u5F00\u5173\u3002\u5F00\u542F\u538B\u7F29\u540E\uFF0C\u4F1A\u8BDD\u80FD\u5DE5\u4F5C\u66F4\u4E45\u518D\u4EA4\u63A5\uFF0C\u4F46\u4E0D\u4E00\u5B9A\u66F4\u7701\u6210\u672C\u3002\u538B\u7F29\u7B56\u7565\u4ECD\u5728\u4F18\u5316\u3002",
+  "settings.autoHandoff.title": "\u81EA\u52A8\u4EA4\u63A5",
+  "settings.autoHandoff.description": "\u6536\u5230\u65E7\u4E0A\u4E0B\u6587\u7684\u6210\u672C\u63D0\u9192\u540E\uFF0C\u7531\u6A21\u578B\u5224\u65AD\u662F\u5426\u4EA4\u63A5\uFF1B\u4EA4\u63A5\u540E\u5728\u540C\u4E00\u4F1A\u8BDD\u91CC\u7528\u7CBE\u7B80\u7684\u4E0A\u4E0B\u6587\u7EE7\u7EED\u5DE5\u4F5C\u3002\u4F1A\u989D\u5916\u8C03\u7528\u6A21\u578B\uFF0C\u5E76\u8BA9\u5B9A\u671F\u6821\u51C6\u6D4B\u91CF\u4FDD\u6301\u5F00\u542F\u3002\u4EA4\u63A5\u7B56\u7565\u4ECD\u5728\u4F18\u5316\uFF0C\u6B22\u8FCE\u53CD\u9988\u3002",
   "settings.policy.title": "\u538B\u7F29\u7B56\u7565",
-  "settings.policy.description": "\u51B3\u5B9A\u4F1A\u8BDD\u591A\u5BB9\u6613\u8FDB\u884C\u538B\u7F29\uFF1A\u8D8A\u6FC0\u8FDB\u8D8A\u65E9\u538B\u7F29\uFF0C\u8D8A\u4FDD\u5B88\u7B49\u5F85\u8D8A\u4E45\u3002",
+  "settings.policy.description": "\u8D8A\u6FC0\u8FDB\u8D8A\u65E9\u538B\u7F29\uFF0C\u8D8A\u4FDD\u5B88\u7B49\u5F97\u8D8A\u4E45\u3002",
+  "settings.policy.calibrated": "Session Watcher \u7684\u6D4B\u91CF\u57FA\u4E8E {models} \u6A21\u578B\u6821\u51C6\uFF0C\u5176\u4ED6\u6A21\u578B\u53EF\u80FD\u4F1A\u6709\u4E9B\u8BB8\u8BEF\u5DEE\u3002",
   "settings.backup.title": "\u5907\u7528\u6458\u8981\u6A21\u578B",
-  "settings.backup.description": "\u4F1A\u8BDD\u81EA\u8EAB\u7684\u6A21\u578B\u5728\u5199\u6458\u8981\u65F6\u88AB\u5185\u5BB9\u8FC7\u6EE4\u62E6\u622A\u540E\uFF0C\u6539\u7528\u8FD9\u91CC\u7684\u6A21\u578B\u91CD\u8BD5\u3002\u672A\u8BBE\u7F6E\u65F6\u4E0D\u4F1A\u6362\u7528\u5176\u4ED6\u6A21\u578B\u3002",
-  "settings.backup.none": "\u672A\u8BBE\u7F6E",
+  "settings.backup.description": "\u4F1A\u8BDD\u6A21\u578B\u91CD\u8BD5\u540E\u4ECD\u88AB\u5185\u5BB9\u8FC7\u6EE4\u62E6\u622A\u65F6\uFF0C\u6539\u7528\u6B64\u6A21\u578B\u3002",
+  "settings.backup.none": "\u4E0D\u4F7F\u7528",
   "settings.backup.unavailableTag": "\u4E0D\u53EF\u7528",
   "settings.backup.loading": "\u6B63\u5728\u52A0\u8F7D\u6A21\u578B\u2026",
   "settings.backup.loadFailed": "\u65E0\u6CD5\u52A0\u8F7D\u6A21\u578B\u5217\u8868\u3002",
   "settings.backup.retry": "\u91CD\u8BD5",
-  "settings.backup.partial": "\u90E8\u5206\u63D0\u4F9B\u65B9\u672A\u80FD\u52A0\u8F7D\uFF1A{providers}\u3002",
-  "settings.backup.unavailable": "\u5DF2\u4FDD\u5B58\u7684\u6A21\u578B\u5F53\u524D\u4E0D\u53EF\u7528\u3002\u8BF7\u9009\u62E9\u5176\u4ED6\u6A21\u578B\uFF0C\u6216\u8BBE\u4E3A\u672A\u8BBE\u7F6E\u3002",
-  "settings.inherit.title": "\u5B50\u4EE3\u7406\u6CBF\u7528\u538B\u7F29\u9009\u62E9",
-  "settings.inherit.description": "\u65B0\u5EFA\u7684\u5B50\u4EE3\u7406\u6CBF\u7528\u521B\u5EFA\u5B83\u7684\u4F1A\u8BDD\u7684\u538B\u7F29\u9009\u62E9\uFF1B\u5DF2\u6709\u7684\u5B50\u4EE3\u7406\u4E0D\u53D7\u5F71\u54CD\u3002",
-  "settings.saveFailed": "\u4FDD\u5B58\u5931\u8D25\uFF0C\u4F60\u7684\u4FEE\u6539\u4ECD\u4FDD\u7559\u5728\u8FD9\u91CC\u3002",
+  "settings.backup.partial": "\u90E8\u5206\u63D0\u4F9B\u65B9\u52A0\u8F7D\u5931\u8D25\uFF1A{providers}",
+  "settings.backup.unavailable": "\u6240\u9009\u6A21\u578B\u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u8BF7\u9009\u62E9\u5176\u4ED6\u6A21\u578B\uFF0C\u6216\u9009\u62E9\u201C\u4E0D\u4F7F\u7528\u201D\u3002",
+  "settings.inherit.title": "\u5B50\u4EE3\u7406\u7EE7\u627F\u538B\u7F29\u72B6\u6001",
+  "settings.inherit.description": "\u65B0\u5EFA\u7684\u5B50\u4EE3\u7406\u4E0E\u6240\u5C5E\u4F1A\u8BDD\u4FDD\u6301\u76F8\u540C\u7684\u538B\u7F29\u72B6\u6001\u3002",
+  "settings.group.scoring": "\u6D4B\u91CF",
+  "settings.score.title": "\u5B9A\u671F\u6821\u51C6\u6D4B\u91CF",
+  "settings.score.description": "\u6309\u4F1A\u8BDD\u5F53\u524D\u7684\u4EFB\u52A1\uFF0C\u5B9A\u671F\u6821\u51C6\u4EA4\u63A5\u6216\u91CD\u542F\u65F6\u8981\u4FDD\u7559\u54EA\u4E9B\u6587\u4EF6\u548C\u6280\u80FD\u3002\u4F1A\u989D\u5916\u8C03\u7528\u6A21\u578B\u3002",
+  "settings.score.lockedByAutoHandoff": "\u81EA\u52A8\u4EA4\u63A5\u5F00\u542F\u65F6\uFF0C\u6B64\u9879\u4FDD\u6301\u5F00\u542F\u3002",
+  "settings.saveFailed": "\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002",
   "settings.cancel": "\u53D6\u6D88",
   "settings.save": "\u4FDD\u5B58",
   "settings.saving": "\u6B63\u5728\u4FDD\u5B58\u2026",
-  "settings.integration.title": "pi-ai \u8DEF\u7531\u672A\u751F\u6548",
-  "settings.integration.cause.source-missing": "\u66FF\u6362\u7528\u7684 pi-ai \u9002\u914D\u5668\u627E\u4E0D\u5230\u5B83\u8BFB\u53D6\u8DEF\u7531\u6240\u4F9D\u636E\u7684\u539F llm-pi-ai \u914D\u7F6E\u884C\u3002",
-  "settings.integration.cause.source-enabled": "\u539F llm-pi-ai \u914D\u7F6E\u884C\u4ECD\u5904\u4E8E\u542F\u7528\u72B6\u6001\uFF0C\u66FF\u6362\u7684 pi-ai \u9002\u914D\u5668\u4E0D\u63D0\u4F9B\u4EFB\u4F55\u8DEF\u7531\u3002",
-  "settings.integration.cause.source-invalid": "\u539F llm-pi-ai \u914D\u7F6E\u884C\u7684\u5185\u5BB9\u4E0D\u662F\u53EF\u7528\u7684\u63D0\u4F9B\u65B9\u5217\u8868\uFF0C\u66FF\u6362\u7684 pi-ai \u9002\u914D\u5668\u4E0D\u63D0\u4F9B\u4EFB\u4F55\u8DEF\u7531\u3002",
-  "settings.integration.consequence": "\u66FF\u6362\u9002\u914D\u5668\u7684\u8DEF\u7531\u53EF\u80FD\u4E0D\u53EF\u7528\u3002\u4ECD\u53EF\u7528\u7684\u8DEF\u7531\u4E0A\u5F00\u542F\u538B\u7F29\u65F6\uFF0C\u538B\u7F29\u4E4B\u540E\u53EF\u80FD\u65E0\u6CD5\u590D\u7528\u4E4B\u524D\u7684\u63D0\u793A\u7F13\u5B58\uFF0C\u5EF6\u8FDF\u548C\u6210\u672C\u4F1A\u589E\u52A0\uFF1B\u4E0D\u4F1A\u4E22\u5931\u4F1A\u8BDD\u5185\u5BB9\u3002",
-  "settings.integration.recovery": "\u8BF7\u68C0\u67E5\u4E3B\u673A\u4E2D\u539F llm-pi-ai \u7684\u914D\u7F6E\u5E76\u91CD\u65B0\u52A0\u8F7D\uFF0C\u6216\u7981\u7528\u66FF\u6362 bundle \u4EE5\u6062\u590D\u539F\u6765\u7684\u8DEF\u7531\u3002",
+  "settings.integration.title": "\u538B\u7F29\u70B9\u7F13\u5B58\u672A\u751F\u6548",
+  "settings.integration.cause.source-missing": "\u65E0\u6CD5\u8BFB\u53D6\u5185\u7F6E\u6A21\u578B\u63D2\u4EF6\u7684\u8BBE\u7F6E\uFF0C\u90E8\u5206\u6A21\u578B\u53EF\u80FD\u4E0D\u53EF\u7528\u3002",
+  "settings.integration.cause.source-enabled": "\u5185\u7F6E\u6A21\u578B\u63D2\u4EF6\u4ECD\u5728\u542F\u7528\u3002",
+  "settings.integration.cause.source-invalid": "\u7F13\u5B58\u63D2\u4EF6\u65E0\u6CD5\u4F7F\u7528\u5185\u7F6E\u6A21\u578B\u63D2\u4EF6\u7684\u8BBE\u7F6E\uFF0C\u90E8\u5206\u6A21\u578B\u53EF\u80FD\u4E0D\u53EF\u7528\u3002",
+  "settings.integration.consequence": "\u538B\u7F29\u540E\u53EF\u80FD\u65E0\u6CD5\u590D\u7528\u7F13\u5B58\uFF0C\u6210\u672C\u548C\u5EF6\u8FDF\u4F1A\u589E\u52A0\u3002",
+  "settings.integration.recovery": "\u68C0\u67E5\u5185\u7F6E\u6A21\u578B\u63D2\u4EF6\uFF08llm-pi-ai\uFF09\u7684\u8BBE\u7F6E\u5E76\u91CD\u542F\u4E3B\u673A\uFF0C\u6216\u5230\u63D2\u4EF6\u9875\u5173\u95ED\u7F13\u5B58\u63D2\u4EF6\u3002",
   "settings.group.cache": "\u63D0\u793A\u7F13\u5B58",
   "settings.carrier.title": "\u538B\u7F29\u70B9\u7F13\u5B58",
-  "settings.carrier.description": "\u901A\u8FC7\u914D\u5957\u63D2\u4EF6\u5305\u628A\u6A21\u578B\u8DEF\u7531\u5207\u6362\u5230 Session Watcher \u7684 pi-ai \u9002\u914D\u5668\u5165\u53E3\uFF0C\u5728\u6BCF\u4E2A\u8BF7\u6C42\u6700\u540E\u4E00\u4E2A\u5185\u5C42\u538B\u7F29\u8F7D\u4F53\u7684\u672B\u5C3E\u591A\u52A0\u4E00\u4E2A\u7F13\u5B58\u70B9\uFF1Aprofile \u4E2D\u6709\u672C\u5730\u63D2\u4EF6\u5305 @local/sw-carrier-cache-web \u65F6\u7528\u5B83\uFF0C\u5426\u5219\u7528\u6B63\u5F0F\u63D2\u4EF6\u5305\uFF0C\u9996\u6B21\u4F7F\u7528\u65F6\u5728\u4F60\u786E\u8BA4\u540E\u5B89\u88C5\u3002\u53EA\u6709\u672C\u673A\u7684\u6240\u6709\u8005\u53EF\u4EE5\u66F4\u6539\u3002",
-  "settings.carrier.caveat": "\u66F4\u6539\u4F1A\u5728\u5BBF\u4E3B\u8FD0\u884C\u4E2D\u66FF\u6362\u670D\u52A1\u8FD9\u4E9B\u8DEF\u7531\u7684\u9002\u914D\u5668\uFF1B\u8BF7\u6C42\u4E0D\u4F1A\u6392\u961F\u6216\u8FC1\u79FB\uFF0C\u66F4\u6539\u671F\u95F4\u53D1\u51FA\u7684\u8BF7\u6C42\u53EF\u80FD\u88AB\u4E2D\u65AD\u3002",
-  "settings.carrier.pending": "\u5C1A\u672A\u786E\u8BA4\u751F\u6548\uFF1A\u5DF2\u4FDD\u5B58\u7684\u9009\u62E9\u4E0E\u8FD0\u884C\u4E2D\u7684\u72B6\u6001\u4E0D\u4E00\u81F4\u3002\u5DF2\u9009\u4E2D\u7684\u63D2\u4EF6\u5305\u53EF\u80FD\u5728\u7B49\u5F85\u91CD\u542F\uFF0C\u6216\u5176\u66FF\u6362\u9002\u914D\u5668\u542F\u52A8\u5931\u8D25\uFF1B\u5173\u95ED\u4E4B\u540E\uFF0C\u66FF\u6362\u9002\u914D\u5668\u4F1A\u7EE7\u7EED\u670D\u52A1\u8FD9\u4E9B\u8DEF\u7531\uFF0C\u76F4\u5230\u5BBF\u4E3B\u91CD\u542F\u3002",
-  "settings.carrier.unavailable": "\u672C\u5BBF\u4E3B\u6CA1\u6709\u63D2\u4EF6\u7BA1\u7406\u5668\uFF0C\u6216\u8BE5\u63D2\u4EF6\u5305\u672A\u5B89\u88C5\u4E14\u672C\u5BBF\u4E3B\u6CA1\u6709\u53EF\u4F9B\u5B89\u88C5\u7684\u6765\u6E90\uFF0C\u56E0\u6B64\u65E0\u6CD5\u5728\u6B64\u4F7F\u7528\u8BE5\u5F00\u5173\u3002",
-  "settings.carrier.outcome.enabled": "\u5DF2\u5F00\u542F\uFF1A\u66FF\u6362\u9002\u914D\u5668\u5DF2\u63A5\u7BA1\u8DEF\u7531\u3002",
-  "settings.carrier.outcome.disabled-restored": "\u5DF2\u5173\u95ED\uFF1A\u539F\u9002\u914D\u5668\u5DF2\u6062\u590D\u670D\u52A1\u5176\u8DEF\u7531\u3002",
-  "settings.carrier.outcome.disabled-unconfirmed": "\u5DF2\u5173\u95ED\uFF0C\u66FF\u6362\u9002\u914D\u5668\u5DF2\u64A4\u4E0B\uFF0C\u4F46\u65E0\u6CD5\u786E\u8BA4\u539F\u9002\u914D\u5668\u5DF2\u6062\u590D\u670D\u52A1\u5176\u8DEF\u7531\u3002",
-  "settings.carrier.outcome.restart-required": "\u5DF2\u5728\u5DF2\u4FDD\u5B58\u7684\u914D\u7F6E\u4E2D\u5173\u95ED\uFF0C\u4F46\u66FF\u6362\u9002\u914D\u5668\u4ECD\u5728\u670D\u52A1\u8FD9\u4E9B\u8DEF\u7531\uFF1A\u91CD\u542F\u5BBF\u4E3B\u540E\u6062\u590D\u539F\u9002\u914D\u5668\u3002",
-  "settings.carrier.outcome.rolled-back": "\u5F00\u542F\u672A\u751F\u6548\uFF0C\u5DF2\u64A4\u56DE\u6240\u9009\u7684\u63D2\u4EF6\u5305\uFF1A\u5DF2\u786E\u8BA4\u539F\u9002\u914D\u5668\u6B63\u5728\u670D\u52A1\u5176\u8DEF\u7531\u3002",
-  "settings.carrier.outcome.withdrawn": "\u5F00\u542F\u672A\u751F\u6548\uFF0C\u5DF2\u64A4\u56DE\u6240\u9009\u7684\u63D2\u4EF6\u5305\uFF0C\u4F46\u65E0\u6CD5\u786E\u8BA4\u539F\u9002\u914D\u5668\u6B63\u5728\u670D\u52A1\u5176\u8DEF\u7531\u3002",
-  "settings.carrier.outcome.rollback-failed": "\u5F00\u542F\u672A\u751F\u6548\uFF0C\u4E14\u64A4\u56DE\u6240\u9009\u63D2\u4EF6\u5305\u672A\u80FD\u5B8C\u6210\uFF1A\u6240\u9009\u63D2\u4EF6\u5305\u6216\u66FF\u6362\u9002\u914D\u5668\u53EF\u80FD\u4ECD\u7136\u5728\u4F4D\u3002\u8BF7\u5230\u63D2\u4EF6\u9875\u68C0\u67E5\u3002",
-  "settings.carrier.reason.restart-required": "\u63D2\u4EF6\u7BA1\u7406\u5668\u62A5\u544A\u8BE5\u66F4\u6539\u8981\u91CD\u542F\u540E\u624D\u751F\u6548\u3002\u5F00\u5173\u4E0D\u4F1A\u628A\u672A\u9A8C\u8BC1\u7684\u66F4\u6539\u7559\u5230\u4E0B\u6B21\u542F\u52A8\uFF0C\u56E0\u6B64\u65E0\u6CD5\u5728\u6B64\u5F00\u542F\u3002",
+  "settings.carrier.description": "\u5E2E\u52A9\u652F\u6301\u7684\u6A21\u578B\u5728\u538B\u7F29\u540E\u590D\u7528\u63D0\u793A\u7F13\u5B58\uFF0C\u53EF\u964D\u4F4E\u6210\u672C\u548C\u5EF6\u8FDF\u3002\u5C1A\u672A\u5B89\u88C5\u7F13\u5B58\u63D2\u4EF6\u65F6\uFF0C\u5F00\u542F\u524D\u4F1A\u8BF7\u4F60\u786E\u8BA4\u5B89\u88C5\u3002\u53EA\u6709\u4E3B\u673A\u6240\u6709\u8005\u80FD\u66F4\u6539\u3002",
+  "settings.carrier.caveat": "\u5207\u6362\u65F6\uFF0C\u6B63\u5728\u8FDB\u884C\u7684\u8BF7\u6C42\u53EF\u80FD\u4F1A\u4E2D\u65AD\u3002",
+  "settings.carrier.pending": "\u4FDD\u5B58\u7684\u8BBE\u7F6E\u4E0E\u5F53\u524D\u8FD0\u884C\u72B6\u6001\u4E0D\u4E00\u81F4\u3002",
+  "settings.carrier.unavailable": "\u5F53\u524D\u73AF\u5883\u65E0\u6CD5\u4F7F\u7528\u6B64\u5F00\u5173\u3002",
+  "settings.carrier.outcome.enabled": "\u5DF2\u5F00\u542F\u3002",
+  "settings.carrier.outcome.disabled-restored": "\u5DF2\u5173\u95ED\u3002",
+  "settings.carrier.outcome.disabled-unconfirmed": "\u5DF2\u5173\u95ED\uFF0C\u4F46\u672A\u80FD\u786E\u8BA4\u539F\u6709\u6A21\u578B\u670D\u52A1\u662F\u5426\u6062\u590D\u3002",
+  "settings.carrier.outcome.restart-required": "\u538B\u7F29\u70B9\u7F13\u5B58\u5C06\u5728\u4E3B\u673A\u91CD\u542F\u540E\u5173\u95ED\u3002",
+  "settings.carrier.outcome.rolled-back": "\u5F00\u542F\u5931\u8D25\uFF0C\u539F\u6709\u6A21\u578B\u670D\u52A1\u5DF2\u6062\u590D\u3002",
+  "settings.carrier.outcome.withdrawn": "\u5F00\u542F\u5931\u8D25\uFF0C\u5DF2\u64A4\u56DE\uFF0C\u4F46\u672A\u80FD\u786E\u8BA4\u539F\u6709\u6A21\u578B\u670D\u52A1\u662F\u5426\u6062\u590D\u3002",
+  "settings.carrier.outcome.rollback-failed": "\u5F00\u542F\u5931\u8D25\uFF0C\u4E14\u6CA1\u80FD\u5B8C\u5168\u64A4\u56DE\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u68C0\u67E5\u3002",
+  "settings.carrier.reason.restart-required": "\u6B64\u66F4\u6539\u8981\u91CD\u542F\u540E\u624D\u751F\u6548\uFF0C\u65E0\u6CD5\u5728\u8FD9\u91CC\u5F00\u542F\u3002",
   "settings.carrier.responses.title": "OpenAI Responses \u7F13\u5B58\u65AD\u70B9",
-  "settings.carrier.responses.description": "\u5728\u4F7F\u7528 OpenAI Responses \u534F\u8BAE\u7684\u8DEF\u7531\u4E0A\uFF0C\u53E6\u5728\u6700\u540E\u4E00\u4E2A\u8F7D\u4F53\u7684\u672B\u5C3E\u52A0\u4E00\u4E2A\u663E\u5F0F\u7F13\u5B58\u65AD\u70B9\uFF0C\u5E76\u5728\u52A0\u4E86\u65AD\u70B9\u7684\u8BF7\u6C42\u91CC\u53D1\u9001\u4E0E\u4E4B\u914D\u5957\u7684\u7F13\u5B58\u9009\u9879\uFF0C\u4E0D\u8BBA\u8BE5\u8DEF\u7531\u7684\u6A21\u578B\u662F\u5426\u58F0\u660E\u652F\u6301\u3002\u5B83\u5728\u4E0A\u65B9\u7684\u538B\u7F29\u70B9\u7F13\u5B58\u5F00\u542F\u5E76\u5DF2\u786E\u8BA4\u65F6\u751F\u6548\u3002Azure \u4E0E Codex \u8DEF\u7531\u4E0D\u53D7\u5F71\u54CD\u3002",
-  "settings.carrier.responses.warning": "\u7AEF\u70B9\u53EF\u80FD\u62D2\u7EDD\u5E26\u6709\u8BE5\u65AD\u70B9\u6216\u5176\u7F13\u5B58\u9009\u9879\u7684\u8BF7\u6C42\u3002\u82E5\u67D0\u6761 Responses \u8DEF\u7531\u7684\u8BF7\u6C42\u5F00\u59CB\u5931\u8D25\uFF0C\u8BF7\u5173\u95ED\u6B64\u9879\uFF1A\u5B83\u53EF\u4EE5\u5355\u72EC\u5173\u95ED\uFF0C\u4E0A\u65B9\u7684\u538B\u7F29\u70B9\u7F13\u5B58\u4FDD\u6301\u4E0D\u53D8\u3002",
-  "settings.carrier.responses.held": "\u4E0A\u65B9\u7684\u538B\u7F29\u70B9\u7F13\u5B58\u672A\u5F00\u542F\u6216\u672A\u786E\u8BA4\u65F6\uFF0C\u6B64\u9879\u88AB\u505C\u7528\u3002\u4F60\u7684\u9009\u62E9\u4F1A\u4FDD\u7559\uFF0C\u5F85\u5176\u5F00\u542F\u5E76\u786E\u8BA4\u540E\u91CD\u65B0\u751F\u6548\u3002",
-  "settings.carrier.responses.failed": "\u66F4\u6539\u672A\u80FD\u4FDD\u5B58\u3002",
-  "settings.carrier.outcome.failed": "\u65E0\u6CD5\u5B8C\u6210\u8BE5\u66F4\u6539\u3002",
-  "settings.carrier.outcome.busy": "\u53E6\u4E00\u9879\u66F4\u6539\u4ECD\u5728\u8FDB\u884C\u3002",
-  "settings.carrier.outcome.unavailable": "\u672C\u5BBF\u4E3B\u4E0D\u63D0\u4F9B\u8BE5\u5F00\u5173\u3002",
-  "settings.carrier.notInstalled": "\u63D2\u4EF6\u5305 {name} \u5C1A\u672A\u5B89\u88C5\u5728\u672C\u5BBF\u4E3B\u7684 profile \u4E2D\u3002\u5F00\u542F\u5C06\u5728\u4F60\u786E\u8BA4\u540E\uFF0C\u901A\u8FC7\u63D2\u4EF6\u7BA1\u7406\u5668\u5B89\u88C5\u5176 {version} \u7248\u3002",
-  "settings.carrier.install.confirm": "\u628A {name} {version} \u5B89\u88C5\u5230\u672C\u5BBF\u4E3B\u7684 profile \u5417\uFF1F\u63D2\u4EF6\u7BA1\u7406\u5668\u4F1A\u7528 pnpm \u4E3A\u8BE5 profile \u7684\u6240\u6709\u4F1A\u8BDD\u5B89\u88C5\u5B83\uFF0C\u7136\u540E\u628A\u6A21\u578B\u8DEF\u7531\u5207\u6362\u5230 Session Watcher \u7684 pi-ai \u9002\u914D\u5668\u5165\u53E3\u3002\u8FD9\u91CC\u4E0D\u4F1A\u6279\u51C6\u4EFB\u4F55\u8F6F\u4EF6\u5305\u811A\u672C\u3002\u82E5\u5F00\u542F\u5931\u8D25\uFF0C\u63D2\u4EF6\u5305\u4F1A\u4FDD\u6301\u5DF2\u5B89\u88C5\u3001\u672A\u5F00\u542F\u3002",
+  "settings.carrier.responses.description": "\u5728\u652F\u6301\u7684 OpenAI Responses \u8BF7\u6C42\u91CC\uFF0C\u4E3A\u538B\u7F29\u540E\u7684\u4E0A\u4E0B\u6587\u672B\u5C3E\u52A0\u4E00\u4E2A\u663E\u5F0F\u7F13\u5B58\u65AD\u70B9\u3002\u9700\u8981\u5148\u5F00\u542F\u538B\u7F29\u70B9\u7F13\u5B58\uFF0CAzure \u548C Codex \u4E0D\u53D7\u5F71\u54CD\u3002",
+  "settings.carrier.responses.warning": "\u5982\u679C\u5F00\u542F\u540E OpenAI Responses \u8BF7\u6C42\u5F00\u59CB\u5931\u8D25\uFF0C\u8BF7\u5C1D\u8BD5\u5173\u95ED\u6B64\u9879\u3002",
+  "settings.carrier.responses.held": "\u538B\u7F29\u70B9\u7F13\u5B58\u751F\u6548\u540E\u624D\u53EF\u66F4\u6539\u6B64\u9879\uFF0C\u5DF2\u4FDD\u5B58\u7684\u9009\u62E9\u4F1A\u4FDD\u7559\u3002",
+  "settings.carrier.responses.failed": "\u4FDD\u5B58\u5931\u8D25\u3002",
+  "settings.carrier.outcome.failed": "\u64CD\u4F5C\u5931\u8D25\u3002",
+  "settings.carrier.outcome.busy": "\u53E6\u4E00\u9879\u64CD\u4F5C\u6B63\u5728\u8FDB\u884C\u3002",
+  "settings.carrier.outcome.unavailable": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u6B64\u5F00\u5173\u3002",
+  "settings.carrier.notInstalled": "\u5F00\u542F\u65F6\u4F1A\u5B89\u88C5\u63D2\u4EF6\u5305 {name} {version}\u3002",
+  "settings.carrier.install.confirm": "\u5B89\u88C5 {name} {version} \u5E76\u5F00\u542F\uFF1F\u8FD9\u4F1A\u5F71\u54CD\u5F53\u524D\u914D\u7F6E\u4E0B\u7684\u6240\u6709\u4F1A\u8BDD\u3002",
   "settings.carrier.install.accept": "\u5B89\u88C5\u5E76\u5F00\u542F",
   "settings.carrier.install.cancel": "\u53D6\u6D88",
-  "settings.carrier.install.running": "\u6B63\u5728\u5B89\u88C5\uFF0C\u53EF\u80FD\u9700\u8981\u4E00\u4E9B\u65F6\u95F4\u3002",
-  "settings.carrier.installedNote": "\u8BE5\u63D2\u4EF6\u5305\u5DF2\u5B89\u88C5\uFF0C\u5E76\u4FDD\u6301\u5DF2\u5B89\u88C5\u3001\u672A\u5F00\u542F\u3002",
-  "settings.carrier.unavailable.conflict": "\u672C\u5730\u63D2\u4EF6\u5305 @local/sw-carrier-cache-web \u4E0E\u6B63\u5F0F\u63D2\u4EF6\u5305\u540C\u65F6\u5DF2\u5B89\u88C5\uFF0C\u5F00\u5173\u65E0\u6CD5\u5224\u65AD\u7528\u54EA\u4E00\u4E2A\uFF0C\u4E5F\u4E0D\u4F1A\u5B89\u88C5\u4EFB\u4F55\u4E1C\u897F\u3002\u8BF7\u5230\u63D2\u4EF6\u9875\u79FB\u9664\u5176\u4E2D\u4E00\u4E2A\u3002",
-  "settings.carrier.unavailable.damaged": "\u8BE5\u63D2\u4EF6\u5305\u5728 profile \u4E2D\uFF0C\u4F46\u65E0\u6CD5\u8BFB\u53D6\uFF0C\u56E0\u6B64\u5F00\u5173\u4E0D\u4F1A\u5728\u5176\u4E0A\u5B89\u88C5\u4EFB\u4F55\u4E1C\u897F\u3002\u8BF7\u5230\u63D2\u4EF6\u9875\u4FEE\u590D\u6216\u79FB\u9664\u3002",
-  "settings.carrier.unavailable.unreadable": "\u65E0\u6CD5\u8BFB\u53D6\u63D2\u4EF6\u7BA1\u7406\u5668\u7684\u63D2\u4EF6\u5305\u5217\u8868\uFF0C\u56E0\u6B64\u5F00\u5173\u4E0D\u4F1A\u5B89\u88C5\u4EFB\u4F55\u4E1C\u897F\u3002\u8BF7\u68C0\u67E5\u63D2\u4EF6\u9875\u5E76\u91CD\u65B0\u52A0\u8F7D\u3002",
-  "settings.carrier.outcome.installed-enabled": "\u5DF2\u5B89\u88C5\u5E76\u5F00\u542F\uFF1A\u66FF\u6362\u9002\u914D\u5668\u5DF2\u63A5\u7BA1\u8DEF\u7531\u3002",
-  "settings.carrier.outcome.install-confirmation-required": "\u5B89\u88C5\u672A\u83B7\u786E\u8BA4\uFF0C\u6CA1\u6709\u505A\u4EFB\u4F55\u66F4\u6539\u3002",
-  "settings.carrier.outcome.install-failed": "\u5B89\u88C5\u672A\u5B8C\u6210\uFF0C\u4E5F\u6CA1\u6709\u5F00\u542F\u4EFB\u4F55\u4E1C\u897F\u3002\u672C\u9875\u4E0D\u663E\u793A\u539F\u56E0\u3002",
-  "settings.carrier.outcome.install-unconfirmed": "\u5B89\u88C5\u5DF2\u6267\u884C\uFF0C\u4F46\u88C5\u5165\u7684\u8F6F\u4EF6\u5305\u4E0D\u662F\u9884\u671F\u7684\u90A3\u4E2A\uFF0C\u56E0\u6B64\u6CA1\u6709\u5F00\u542F\u3002\u5DF2\u5B89\u88C5\u7684\u8F6F\u4EF6\u5305\u4FDD\u6301\u5DF2\u5B89\u88C5\u3001\u672A\u5F00\u542F\uFF1B\u8BF7\u68C0\u67E5\u63D2\u4EF6\u9875\u3002",
+  "settings.carrier.install.running": "\u6B63\u5728\u5B89\u88C5\u2026",
+  "settings.carrier.installedNote": "\u7F13\u5B58\u63D2\u4EF6\u5DF2\u5B89\u88C5\u3002",
+  "settings.carrier.unavailable.conflict": "\u672C\u5730\u7248\u548C\u6B63\u5F0F\u7248\u63D2\u4EF6\u5305\u90FD\u88C5\u4E86\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u79FB\u9664\u5176\u4E2D\u4E00\u4E2A\u3002",
+  "settings.carrier.unavailable.damaged": "\u65E0\u6CD5\u52A0\u8F7D\u7F13\u5B58\u63D2\u4EF6\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u4FEE\u590D\u6216\u79FB\u9664\u3002",
+  "settings.carrier.unavailable.unreadable": "\u65E0\u6CD5\u8BFB\u53D6\u63D2\u4EF6\u5217\u8868\uFF0C\u8BF7\u68C0\u67E5\u63D2\u4EF6\u9875\u540E\u91CD\u65B0\u52A0\u8F7D\u3002",
+  "settings.carrier.outcome.installed-enabled": "\u5DF2\u5B89\u88C5\u5E76\u5F00\u542F\u3002",
+  "settings.carrier.outcome.install-confirmation-required": "\u8BF7\u786E\u8BA4\u5B89\u88C5\u540E\u518D\u7EE7\u7EED\u3002",
+  "settings.carrier.outcome.install-failed": "\u5B89\u88C5\u5931\u8D25\u3002",
+  "settings.carrier.outcome.install-unconfirmed": "\u65E0\u6CD5\u786E\u8BA4\u63D2\u4EF6\u5B89\u88C5\u72B6\u6001\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u68C0\u67E5\u3002",
   "monitor.label": "SW\u4E8B\u4EF6",
   "monitor.region": "\u4E8B\u4EF6",
   "monitor.rows.loading": "\u6B63\u5728\u8BFB\u53D6\u6B64\u4F1A\u8BDD\u7684\u4E8B\u4EF6\u2026",
@@ -746,10 +799,12 @@ var zh = {
   "monitor.rows.empty": "\u6B64\u4F1A\u8BDD\u8FD8\u6CA1\u6709\u4E8B\u4EF6\u3002",
   "monitor.toolbar.label": "\u4E8B\u4EF6\u64CD\u4F5C",
   "monitor.toolbar.currentSettlement": "\u5F53\u524D\u5206\u6BB5\u7ED3\u7B97",
+  "monitor.toolbar.currentFiles": "\u5F53\u524D\u5206\u6BB5\u6587\u4EF6",
   "monitor.filter.category": "\u4E8B\u4EF6\u7C7B\u522B",
   "monitor.filter.all": "\u5168\u90E8",
   "monitor.filter.handoff": "\u4EA4\u63A5",
   "monitor.filter.compaction": "\u538B\u7F29",
+  "monitor.filter.score": "\u6821\u51C6",
   "monitor.filter.warned": "\u4EC5\u8B66\u544A",
   "monitor.warning.state-check": "\u5C01\u5B58\u540E\u9996\u6B65\u53EA\u67E5\u72B6\u6001",
   "monitor.warning.state-mixed": "\u5C01\u5B58\u540E\u9996\u6B65\u542B\u72B6\u6001\u64CD\u4F5C",
@@ -758,6 +813,7 @@ var zh = {
   "monitor.warning.handoff-recall": "\u76F4\u8BFB\u4EA4\u63A5\u8F7D\u8377",
   "monitor.warning.carrier-recall": "\u76F4\u8BFB\u538B\u7F29\u8F7D\u4F53",
   "monitor.warning.read-block": "\u5DF2\u62E6\u622A\u8BFB\u53D6\uFF1A\u8FD9\u4E9B\u884C\u5DF2\u9010\u5B57\u5728\u4E0A\u4E0B\u6587\u4E2D",
+  "monitor.warning.read-overlap": "\u8BFB\u53D6\u7ED3\u679C\u7684\u5927\u90E8\u5206\u884C\u5DF2\u5728\u4E0A\u4E0B\u6587\u4E2D",
   "monitor.filter.collapseAll": "\u5168\u90E8\u6298\u53E0",
   "monitor.filter.empty": "\u6CA1\u6709\u7B26\u5408\u7B5B\u9009\u6761\u4EF6\u7684\u4E8B\u4EF6",
   "monitor.object.attempt": "\u5206\u6BB5 #{epoch} \u538B\u7F29 #{ordinal}",
@@ -769,9 +825,18 @@ var zh = {
   "monitor.status.validating": "\u6821\u9A8C\u4E2D",
   "monitor.status.committed": "\u5DF2\u63D0\u4EA4",
   "monitor.status.paid": "\u5DF2\u56DE\u672C",
+  "monitor.status.continue": "\u7EE7\u7EED\u4F1A\u8BDD",
+  "monitor.status.handoff": "\u8FDB\u884C\u4EA4\u63A5",
   "monitor.status.failed": "\u5931\u8D25",
   "monitor.status.cancelled": "\u5DF2\u53D6\u6D88",
+  "monitor.status.summarized": "\u5DF2\u6458\u8981",
   "monitor.status.unknown": "\u672A\u77E5",
+  "monitor.status.applied": "\u5DF2\u5E94\u7528",
+  "monitor.status.unchanged": "\u540C\u5206",
+  "monitor.status.unscored": "\u672A\u6821\u51C6",
+  "monitor.status.invalid": "\u65E0\u6548\u56DE\u590D",
+  "monitor.status.rejected": "\u6574\u6279\u62D2\u7EDD",
+  "monitor.status.timeout": "\u8D85\u65F6",
   "monitor.callState.generating": "\u751F\u6210\u4E2D",
   "monitor.callState.received": "\u5DF2\u6536\u5230",
   "monitor.callState.error": "\u51FA\u9519",
@@ -829,6 +894,7 @@ var zh = {
   "monitor.leaves.turns": "\u56DE\u5408",
   "monitor.leaves.summaries": "\u6458\u8981",
   "monitor.page.overview": "\u6982\u89C8",
+  "monitor.page.changes": "\u6539\u6863",
   "monitor.page.request": "\u8BF7\u6C42",
   "monitor.page.response": "\u54CD\u5E94",
   "monitor.page.summaries": "\u6458\u8981",
@@ -860,8 +926,9 @@ var zh = {
   "monitor.response.noBlocks": "\u6D41\u4E2D\u6CA1\u6709\u5757\u3002",
   "monitor.response.rawTitle": "\u539F\u59CB\u6D41",
   "monitor.response.raw": "\u5171 {count} \u6761",
+  "monitor.call.scores": "\u6A21\u578B\u7ED9\u51FA\u7684\u6863\u4F4D",
   "monitor.summaries.heading": "#{number} \xB7 {title} \xB7 seq {seq}",
-  "monitor.summaries.pending": "\u63D0\u4EA4\u540E\u624D\u6709\u6458\u8981\u3002",
+  "monitor.summaries.pending": "\u63D0\u4EA4\u540E\u624D\u6709\u8F7D\u4F53\u7684\u6458\u8981\u3002",
   "monitor.carried.pending": "\u63D0\u4EA4\u540E\u624D\u6709\u8BC1\u636E\u3002",
   "monitor.carried.none": "\u8FD9\u6B21\u8BC1\u636E\u6CA1\u6709\u53D8\u5316\u3002",
   "monitor.files.group.changed": "\u53D8\u66F4\u7684\u6587\u4EF6",
@@ -869,6 +936,10 @@ var zh = {
   "monitor.files.group.gone": "\u5DF2\u79FB\u9664",
   "monitor.files.group.skills": "\u6280\u80FD",
   "monitor.files.group.read": "\u8BFB\u53D6\u7684\u6587\u4EF6",
+  "monitor.files.group.held": "\u5F52\u56E0\u6587\u4EF6",
+  "monitor.files.tier": "{tier} \u6863",
+  "monitor.files.counted": "\u9AD8\u4EAE\u884C\u662F\u6309\u5F53\u524D\u8BBE\u7F6E\u9009\u4E2D\u3001\u7528\u4E8E\u6062\u590D\u4E0A\u4E0B\u6587\u7684\u5185\u5BB9\u3002",
+  "monitor.files.current.empty": "\u5F53\u524D\u6CA1\u6709\u5F52\u56E0\u6587\u4EF6\u3002",
   "monitor.files.summary.written": "{count} \u884C\u589E\u52A0",
   "monitor.files.summary.withdrawn": "{count} \u884C\u51CF\u5C11",
   "monitor.files.summary.files": "{count} \u4E2A\u6587\u4EF6",
@@ -885,6 +956,7 @@ var zh = {
   "monitor.files.empty": "\u7A7A\u6587\u4EF6",
   "monitor.files.removed": "\u5DF2\u79FB\u9664",
   "monitor.files.unrecorded": "\u65E7\u683C\u5F0F\u8BB0\u5F55\uFF0C\u65E0\u6CD5\u663E\u793A",
+  "monitor.files.unavailable": "\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\u6B63\u6587",
   "monitor.files.unreadable": "\u4E0D\u53EF\u8BFB\uFF1A{reason}",
   "monitor.files.reason.missing": "\u4E0D\u5B58\u5728",
   "monitor.files.reason.not-file": "\u4E0D\u662F\u6587\u4EF6",
@@ -1013,6 +1085,24 @@ var zh = {
   "monitor.object.handoffContent": "\u4EA4\u63A5\u5185\u5BB9",
   "monitor.object.handoffTurn": "\u56DE\u5408 {n}",
   "monitor.object.settlement": "\u5206\u6BB5 #{epoch} \u538B\u7F29\u7ED3\u7B97",
+  "monitor.object.score": "\u5206\u6BB5 #{epoch} \u6821\u51C6 #{ordinal}",
+  "monitor.object.gate": "\u5206\u6BB5 #{epoch} \u4EA4\u63A5\u5224\u5B9A #{ordinal}",
+  "monitor.gate.alert": "\u5173\u8054\u63D0\u9192",
+  "monitor.gate.alertLap": "\u7B2C {lap} \u5708 \xB7 seq {seq}",
+  "monitor.gate.recordStart": "\u4EA4\u63A5\u5224\u5B9A\u8BB0\u5F55",
+  "monitor.object.walletAlert": "\u5206\u6BB5 #{epoch} \u63D0\u9192 #{ordinal}",
+  "monitor.meta.score.calls": "\u7B2C {count} \u6B65",
+  "monitor.meta.score.calls.title": "\u8BF7\u6C42\u5F00\u59CB\u524D\u672C\u5206\u6BB5\u7684\u4E3B\u8C03\u7528\u6570",
+  "monitor.meta.score.resources": "\u53EF\u643A\u5E26\u8D44\u6E90\u91CF",
+  "monitor.meta.score.resources.title": "\u6309\u6863\u4F4D\u8BA1\u5165\u91CD\u5EFA\u57FA\u7EBF\u7684\u6587\u4EF6\u548C\u6280\u80FD token \u6570\uFF0C\u4E0D\u542B\u56FA\u5B9A\u5F00\u9500",
+  "monitor.meta.score.u.title": "\u5E94\u7528\u524D\u540E\u7684{label}",
+  "monitor.drawer.scoreId": "\u6821\u51C6ID\uFF1A{id}",
+  "monitor.score.overview.calls": "\u5F00\u59CB\u4E8E",
+  "monitor.score.overview.recordStart": "\u6821\u51C6\u8BB0\u5F55",
+  "monitor.score.changes.none": "\u6CA1\u6709\u6539\u53D8\u4EFB\u4F55\u6863\u4F4D\u3002",
+  "monitor.score.changes.tiers": "\u6539\u52A8\u7684\u6863\u4F4D\uFF08{count}\uFF09",
+  "monitor.score.tier": "{from} \u2192 {to}",
+  "monitor.score.changes.readings": "\u5E94\u7528\u524D\u540E\u7684\u8BFB\u6570",
   "monitor.handoff.type.load": "\u52A0\u8F7D",
   "monitor.handoff.type.continue": "\u7EE7\u7EED",
   "monitor.handoff.meta.type.title": "\u4EA4\u63A5\u7C7B\u578B",
@@ -1122,6 +1212,7 @@ var zh = {
   "monitor.context.read.seal": "\u538B\u7F29 #{ordinal} \u540E\u9996\u6B21",
   "monitor.context.read.actual": "\u5B9E\u9645 {value}",
   "monitor.context.read.uncompressed": "\u672A\u538B\u7F29 {value}",
+  "monitor.context.read.cumulative": "\u7D2F\u8BA1\u8F93\u5165 token\uFF1A\u5B9E\u9645 {actual} \xB7 \u672A\u538B\u7F29 {uncompressed}",
   "monitor.context.line": "\u6E10\u6DF1\u7EBF {value}",
   "monitor.context.facts.peak": "\u5B9E\u9645\u6700\u9AD8 {value}",
   "monitor.context.facts.crossed": "\u672A\u538B\u7F29\u7B2C {n} \u6B21\u8C03\u7528\u8D8A\u7EBF",
@@ -1207,6 +1298,7 @@ var zh = {
   "monitor.handoff.turn.user": "\u7528\u6237",
   "monitor.handoff.turn.note": "\u7B14\u8BB0",
   "monitor.handoff.turn.noNote": "\u65E0\u7B14\u8BB0",
+  "monitor.handoff.turn.rows": "\u8F7D\u4F53\u884C",
   "picker.search": "\u6309 token \u6216\u4EFB\u52A1\u641C\u7D22",
   "picker.empty": "\u5F53\u524D\u9879\u76EE\u6CA1\u6709\u53EF\u7528\u7684 handoff\u3002",
   "picker.noResults": "\u6CA1\u6709\u5339\u914D\u7684 handoff\u3002",
@@ -1228,7 +1320,7 @@ var ENDPOINTS = {
   "POST /api/bucket/file": "bucket/file",
   "GET /api/turn/browse": "turn/browse"
 };
-var FAILURE_STATUS = { invalid_body: 400, invalid_input: 400, no_model: 409, not_held: 404, unknown_endpoint: 404 };
+var FAILURE_STATUS = { invalid_body: 400, invalid_scores: 400, invalid_input: 400, no_model: 409, not_held: 404, unknown_endpoint: 404 };
 var response = (ok, status, body) => ({ ok, status, json: async () => body });
 function createTabContext({ call, root }) {
   async function request(path, init = {}) {
@@ -16762,7 +16854,6 @@ function mount3(root, ctx) {
 // public/lib/uiConstants.js
 var DONUT_CIRCUMFERENCE = 88;
 var HOVER_LINE_COLOR = "#6cc6f0";
-var COPY_FEEDBACK_MS = 1500;
 var OTHERS_DRIFT_WARN_PCT = 0.02;
 var MAG_VISIBLE_TICKS = 5;
 var CHURN_ELEVATED_THRESHOLD = 3;
@@ -17917,8 +18008,9 @@ function linesOf(text) {
   if (lines[lines.length - 1] === "") lines.pop();
   return lines;
 }
-function bodyRowsOf({ skill, text, total, runs, withdrawn }) {
+function bodyRowsOf({ skill, text, total, runs, withdrawn, selectedLines }) {
   if (skill) return linesOf(text).map((line) => ({ type: "line", number: null, text: line }));
+  const selected = Array.isArray(selectedLines) ? new Set(selectedLines) : null;
   const spans = [
     ...runs.map((run) => ({ type: "run", run, first: run.offset, last: run.offset + run.lines.length - 1 })),
     ...withdrawn.map(({ first, last }) => ({ type: "withdrawn", first, last }))
@@ -17932,8 +18024,13 @@ function bodyRowsOf({ skill, text, total, runs, withdrawn }) {
   };
   for (const span of spans) {
     gap(next, span.first - 1);
-    if (span.type === "run") rows.push(...span.run.lines.map((line) => ({ type: "line", number: line.number, text: line.text })));
-    else rows.push({ type: "withdrawn", first: span.first, last: span.last });
+    if (span.type === "run") {
+      for (const { number, text: text2 } of span.run.lines) {
+        const row2 = { type: "line", number, text: text2 };
+        if (selectedLines === "all" || selected?.has(number)) row2.counted = true;
+        rows.push(row2);
+      }
+    } else rows.push({ type: "withdrawn", first: span.first, last: span.last });
     next = Math.max(next, span.last + 1);
   }
   if (known) gap(next, total);
@@ -17946,7 +18043,7 @@ function rowOf(h14, row2, key, words) {
     case "withdrawn":
       return h14("div", { className: "sw-fl-wd", key }, h14("span", null, h14("b", { "aria-hidden": "true" }, "\u2212"), words.withdrawn(spanText([row2.first, row2.last]), row2.last - row2.first + 1)));
     default:
-      return h14("div", { className: "sw-fl-row", key }, h14("div", { className: "sw-fl-n" }, row2.number), h14("div", { className: "sw-fl-t" }, row2.text));
+      return h14("div", { className: "sw-fl-row", key, ...row2.counted ? { "data-counted": "true" } : {} }, h14("div", { className: "sw-fl-n" }, row2.number), h14("div", { className: "sw-fl-t" }, row2.text));
   }
 }
 function fileRows(h14, rows, words, wrap = true) {
@@ -17979,9 +18076,12 @@ function fileViewOf(body) {
   if (!Number.isFinite(total) || !Array.isArray(runs)) return UNAVAILABLE;
   const held = runs.reduce((sum, run) => sum + run.lines.length, 0);
   if (held === 0) return NO_LINES;
-  return { kind: "rows", held, total, rows: bodyRowsOf({ skill: false, total, runs, withdrawn: [] }) };
+  const selectedLines = Array.isArray(body.selectedLines) ? body.selectedLines : void 0;
+  const rows = bodyRowsOf({ skill: false, total, runs, withdrawn: [], selectedLines });
+  return { kind: "rows", held, total, counted: selectedLines === void 0 ? null : rows.filter((row2) => row2.counted).length, rows };
 }
 var WORDS = { gap: (range) => `\u22EF Lines ${range} not loaded` };
+var countedWords = (counted, held) => `Counted under the current attribution and the tier in force: ${counted} of ${held} held lines`;
 function createFileDrawer(ctx) {
   const shell = createDrawerShell({ overlayRoot: ctx.overlayRoot, title: "File", closeLabel: "Close file", className: "sw-filedrawer" });
   let wrap = true;
@@ -17990,15 +18090,19 @@ function createFileDrawer(ctx) {
   const heldEl = domH("span", { className: "sw-filedrawer-held" });
   const wrapBtn = domH("button", { className: "sw-filedrawer-wrap", type: "button", "aria-pressed": "true" }, "Wrap lines");
   shell.head.appendChild(domH("div", { className: "sw-filedrawer-meta" }, heldEl, wrapBtn));
+  const countedEl = domH("div", { className: "sw-filedrawer-counted" });
+  shell.head.appendChild(countedEl);
   function paint() {
     shell.body.textContent = "";
     wrapBtn.setAttribute("aria-pressed", String(wrap));
     if (view.kind === "notice") {
       heldEl.textContent = "";
+      countedEl.textContent = "";
       shell.body.appendChild(domH("div", { className: "sw-filedrawer-notice" }, view.text));
       return;
     }
     heldEl.textContent = `Holds ${view.held} of ${view.total} lines`;
+    countedEl.textContent = view.counted === null ? "" : countedWords(view.counted, view.held);
     shell.body.appendChild(domH("div", { className: "sw-filedrawer-rows" }, fileRows(domH, view.rows, WORDS, wrap)));
     shell.body.appendChild(domH("div", { className: "sw-filedrawer-foot" }, "Line text is read from the disk now, so it can differ from what the session saw."));
   }
@@ -18033,12 +18137,16 @@ function createFileDrawer(ctx) {
 }
 
 // public/elements/bucketPanel.js
+var SUBTITLE = "rebuild cost \xB7 click a tier to score";
+var TIER_WORDS = {
+  file: { A: "every attributed line", N: "not counted", R: "the head and tail, clipped", S: "by symbol" },
+  skill: { A: "its whole text", N: "not counted" }
+};
 function foldPaths(paths) {
   if (!paths || paths.length === 0) return [];
   const files = paths.filter((p) => !p.path.endsWith("/"));
   if (files.length === 0) return [];
   function makeFileLeaf(p, name, indent) {
-    const defaultSel = p.defaultSelected !== false;
     const waste = (p.totalSpent ?? p.tokens ?? 0) - (p.tokens ?? 0);
     const tier = churnTier({ churn: p.churn ?? null, waste, pureRereads: p.pureRereads ?? 0 });
     return {
@@ -18058,15 +18166,13 @@ function foldPaths(paths) {
       editCount: p.editCount ?? 0,
       efficiency: p.efficiency ?? null,
       touchSeqs: p.touchSeqs ?? null,
-      defaultDiscardReason: p.defaultDiscardReason ?? null,
-      userOverride: p.userOverride || null,
       churnTier: tier,
       lastTurn: p.lastTurn ?? null,
       lastCallSeq: p.lastCallSeq ?? null,
       locked: false,
-      selectable: true,
-      defaultSelected: defaultSel,
-      selected: defaultSel,
+      scorable: true,
+      tier: p.tier ?? "A",
+      contribution: p.bContribution ?? null,
       children: null,
       indent
     };
@@ -18087,9 +18193,7 @@ function foldPaths(paths) {
       churnTier: dirTier,
       lastTurn: null,
       locked: false,
-      selectable: true,
-      defaultSelected: true,
-      selected: true,
+      scorable: true,
       children,
       indent,
       collapsed: true
@@ -18206,9 +18310,7 @@ function foldResidual(kind, list, nameOf2) {
       lastCallSeq: item.lastCallSeq ?? null,
       touchSeqs: item.touchSeqs ?? null,
       locked: false,
-      selectable: true,
-      defaultSelected: false,
-      selected: false,
+      scorable: false,
       children: null,
       indent
     };
@@ -18230,9 +18332,7 @@ function foldResidual(kind, list, nameOf2) {
     tokens,
     lastTurn: null,
     locked: false,
-    selectable: true,
-    defaultSelected: false,
-    selected: false,
+    scorable: false,
     children,
     indent: 0,
     collapsed: true
@@ -18254,9 +18354,7 @@ function buildTree(bucketData) {
     tokens: bucketData.dead || 0,
     lastTurn: null,
     locked: true,
-    selectable: false,
-    defaultSelected: false,
-    selected: false,
+    scorable: false,
     children: null,
     indent: 0
   });
@@ -18273,11 +18371,10 @@ function buildTree(bucketData) {
       tokens: s.tokens ?? 0,
       lastTurn: s.lastTurn ?? null,
       lastCallSeq: s.lastCallSeq ?? null,
-      userOverride: s.userOverride || null,
       locked: false,
-      selectable: true,
-      defaultSelected: true,
-      selected: true,
+      scorable: true,
+      tier: s.tier ?? "N",
+      contribution: s.bContribution ?? null,
       children: null,
       indent: 0
     });
@@ -18306,9 +18403,7 @@ function buildTree(bucketData) {
     tokens: Math.max(0, othersRaw),
     lastTurn: null,
     locked: true,
-    selectable: false,
-    defaultSelected: false,
-    selected: false,
+    scorable: false,
     children: null,
     indent: 0
   });
@@ -18330,24 +18425,37 @@ function flattenDirs(tree, out = []) {
   }
   return out;
 }
-function deriveDirState(nodeOrChildren) {
-  const src = Array.isArray(nodeOrChildren) ? nodeOrChildren : nodeOrChildren?.children || [];
-  const leaves = flattenLeaves(src).filter((n) => n.selectable);
-  if (leaves.length === 0) return "unchecked";
-  const sel = leaves.filter((n) => n.selected).length;
-  if (sel === 0) return "unchecked";
-  if (sel === leaves.length) return "checked";
-  return "half";
+var FILE_TIER_CYCLE = ["A", "N", "R", "S"];
+var SKILL_TIER_CYCLE = ["A", "N"];
+function nextTier(kind, tier) {
+  const cycle = kind === "skill" ? SKILL_TIER_CYCLE : FILE_TIER_CYCLE;
+  return cycle[(cycle.indexOf(tier) + 1) % cycle.length];
 }
-function summarize(tree) {
-  let fixed = 0, selected = 0, discarded = 0;
+function dirTierOf(dir, tierOf) {
+  const tiers = new Set(flattenLeaves(dir.children ?? []).map(tierOf));
+  if (tiers.size === 1 && tiers.has("A")) return "A";
+  if (tiers.size === 1 && tiers.has("N")) return "N";
+  return "mixed";
+}
+var dirTargetTier = (state) => state === "A" ? "N" : "A";
+function scoresOf(tree, draft) {
+  const scores = {};
+  for (const leaf of flattenLeaves(tree)) {
+    const tier = draft.get(leaf.label);
+    if (leaf.scorable && tier !== void 0 && tier !== leaf.tier) scores[leaf.label] = tier;
+  }
+  return scores;
+}
+function summarize(tree, bDefault) {
+  let fixed = 0, attributed = 0;
   for (const leaf of flattenLeaves(tree)) {
     if (leaf.locked && leaf.kind === "system") fixed += leaf.tokens;
-    else if (leaf.locked && leaf.kind === "others") discarded += leaf.tokens;
-    else if (leaf.selected) selected += leaf.tokens;
-    else discarded += leaf.tokens;
+    else attributed += leaf.tokens;
   }
-  return { fixed, selected, discarded, total: fixed + selected + discarded };
+  const available = bDefault > 0;
+  const selected = available ? Math.max(0, bDefault - fixed) : 0;
+  const discarded = available ? Math.max(0, attributed - selected) : 0;
+  return { fixed, selected, discarded, total: fixed + selected + discarded, available };
 }
 function donutSegments({ fixed, selected, discarded }) {
   const total = fixed + selected + discarded;
@@ -18361,49 +18469,13 @@ function donutSegments({ fixed, selected, discarded }) {
     discarded: seg(disLen, -(sysLen + selLen))
   };
 }
-function applyOverrides(tree, overrides2) {
-  for (const leaf of flattenLeaves(tree)) {
-    if (!leaf.selectable) continue;
-    leaf.selected = overrides2.has(leaf.label) ? overrides2.get(leaf.label) : leaf.defaultSelected;
-  }
+function solidShare(contribution, tokens) {
+  if (!(contribution > 0) || !(tokens > 0)) return 0;
+  return Math.min(1, contribution / tokens);
 }
-function buildOverridePayload(tree) {
-  const overrides2 = {};
-  for (const leaf of flattenLeaves(tree)) {
-    if (!leaf.selectable) continue;
-    if (leaf.group === "output") continue;
-    if (leaf.selected && !leaf.defaultSelected) {
-      overrides2[leaf.label] = "include";
-    } else if (!leaf.selected && leaf.defaultSelected) {
-      overrides2[leaf.label] = "exclude";
-    }
-  }
-  return overrides2;
-}
-function buildHandoffInstruction(tree) {
-  const keep = [];
-  function walkPath(node) {
-    if (node.kind === "file") {
-      if (node.selected) keep.push(redactCmd(node.name));
-      return;
-    }
-    if (node.kind !== "dir") return;
-    const state = deriveDirState(node);
-    if (state === "checked") {
-      keep.push(redactCmd(node.name));
-      return;
-    }
-    if (state === "unchecked") return;
-    for (const c of node.children) walkPath(c);
-  }
-  for (const n of tree) if (n.group === "paths") walkPath(n);
-  for (const leaf of flattenLeaves(tree)) {
-    if (leaf.kind === "skill" && leaf.selectable && leaf.selected) {
-      keep.push(leaf.name);
-    }
-  }
-  if (!keep.length) return "";
-  return "/sw-handoff keep: " + keep.join(", ");
+function readingOf(node) {
+  if (node.kind !== "file") return tokenLabel(node.tokens);
+  return `${node.contribution === null ? "\u2014" : tokenLabel(node.contribution)}/${tokenLabel(node.tokens)}`;
 }
 function tokenLabel(tokens) {
   if (tokens >= 1e3) return `${(tokens / 1e3).toFixed(1)}k`;
@@ -18458,10 +18530,10 @@ function latestOnly() {
     return token === latest;
   } };
 }
-function createPreviewPublisher({ fetchImpl, emit, hasSelection, overridesOf }) {
+function createPreviewPublisher({ fetchImpl, emit, hasSelection, scoresOf: scoresOf2 }) {
   const previewGate = latestOnly();
   let shownKey = null;
-  const keyOf = (overrides2) => JSON.stringify(Object.keys(overrides2).sort().map((k) => [k, overrides2[k]]));
+  const keyOf = (scores) => JSON.stringify(Object.keys(scores).sort().map((k) => [k, scores[k]]));
   function publish(detail, key) {
     shownKey = key;
     emit(detail);
@@ -18473,14 +18545,14 @@ function createPreviewPublisher({ fetchImpl, emit, hasSelection, overridesOf }) 
       return;
     }
     const token = previewGate.next();
-    const overrides2 = overridesOf();
-    const key = keyOf(overrides2);
+    const scores = scoresOf2();
+    const key = keyOf(scores);
     if (key !== shownKey) publish({ dirty: true, scenario: null }, key);
     try {
       const res = await fetchImpl("/api/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ overrides: overrides2 })
+        body: JSON.stringify({ scores })
       });
       if (!previewGate.isLatest(token)) return;
       if (!res.ok) {
@@ -18499,25 +18571,24 @@ function createPreviewPublisher({ fetchImpl, emit, hasSelection, overridesOf }) 
 function mount7(root, ctx) {
   const state = {
     tree: [],
-    selectionOverrides: /* @__PURE__ */ new Map(),
-    // leaf path (label) → bool (user toggles since last Apply/Reset)
+    draft: /* @__PURE__ */ new Map(),
+    // resource key → tier: the tiers the user means to change, which only Apply delivers
     collapsedOverrides: /* @__PURE__ */ new Map(),
     // dir id → bool (user fold toggles)
     sectionCollapsed: { system: false, paths: false, output: true },
     // section-level fold
     prevSegment: null,
+    bDefault: 0,
+    // the formal baseline of the data the tree was built from
     lastGoodBucketData: null,
     // last non-null bd — fallback for transient failures
     _bodyTips: []
     // tooltip elements appended to ctx.overlayRoot (for cleanup)
   };
-  function setLocalSelection(selectionOverrides, leaf, target) {
-    const committed = leaf.userOverride === "include" ? true : leaf.userOverride === "exclude" ? false : leaf.defaultSelected;
-    if (target === committed) {
-      selectionOverrides.delete(leaf.label);
-    } else {
-      selectionOverrides.set(leaf.label, target);
-    }
+  const tierOf = (leaf) => state.draft.get(leaf.label) ?? leaf.tier;
+  function setDraft(leaf, tier) {
+    if (tier === leaf.tier) state.draft.delete(leaf.label);
+    else state.draft.set(leaf.label, tier);
   }
   const card = document.createElement("div");
   card.className = "bucket-card";
@@ -18573,7 +18644,7 @@ function mount7(root, ctx) {
   h32.textContent = "Context buckets";
   const subtitle = document.createElement("div");
   subtitle.className = "subtitle";
-  subtitle.textContent = "rebuild cost \xB7 uncheck to plan handoff";
+  subtitle.textContent = SUBTITLE;
   headerInfo.appendChild(h32);
   headerInfo.appendChild(subtitle);
   const headerStats = document.createElement("div");
@@ -18602,23 +18673,18 @@ function mount7(root, ctx) {
   treeEl.className = "bucket-tree";
   const footer = document.createElement("div");
   footer.className = "bucket-footer";
-  const resetBtn = document.createElement("button");
-  resetBtn.className = "bucket-reset-btn";
-  resetBtn.textContent = "Reset";
-  resetBtn.type = "button";
+  const discardBtn = document.createElement("button");
+  discardBtn.className = "bucket-discard-btn";
+  discardBtn.textContent = "Discard draft";
+  discardBtn.type = "button";
+  discardBtn.hidden = true;
   const applyBtn = document.createElement("button");
   applyBtn.className = "bucket-apply-btn";
   applyBtn.textContent = "Apply";
   applyBtn.type = "button";
   applyBtn.disabled = true;
-  const handoffBtn = document.createElement("button");
-  handoffBtn.className = "bucket-copy-btn";
-  handoffBtn.textContent = "Prepare handoff";
-  handoffBtn.type = "button";
-  handoffBtn.title = "Run /sw-handoff in your session to preserve checked context";
-  footer.appendChild(resetBtn);
+  footer.appendChild(discardBtn);
   footer.appendChild(applyBtn);
-  footer.appendChild(handoffBtn);
   card.appendChild(sweepTrack);
   card.appendChild(header);
   card.appendChild(statusBar);
@@ -18635,8 +18701,8 @@ function mount7(root, ctx) {
   const dispatchPreview = createPreviewPublisher({
     fetchImpl: ctx.request,
     emit: (detail) => ctx.bus.dispatchEvent(new CustomEvent("sw-bucket-preview", { detail })),
-    hasSelection: () => state.selectionOverrides.size > 0,
-    overridesOf: () => buildOverridePayload(state.tree)
+    hasSelection: () => state.draft.size > 0,
+    scoresOf: () => scoresOf(state.tree, state.draft)
   });
   let _hoveredNodeId = null;
   const fileDrawer = createFileDrawer(ctx);
@@ -18645,6 +18711,28 @@ function mount7(root, ctx) {
   }
   function dispatchHover(detail) {
     ctx.bus.dispatchEvent(new CustomEvent("sw-bucket-hover", { detail }));
+  }
+  function makeControl(node) {
+    const control = document.createElement("span");
+    control.className = "bucket-tier";
+    if (!node.scorable) {
+      control.classList.add("is-none");
+      control.setAttribute("aria-hidden", "true");
+      return control;
+    }
+    if (node.kind === "dir") {
+      const stand = dirTierOf(node, tierOf);
+      control.dataset.state = stand;
+      const files = stand === "A" ? "Every file is at A" : stand === "N" ? "Every file is at N" : "The files are at different tiers";
+      control.title = `${files}. Click to score them all ${dirTargetTier(stand)}.`;
+    } else {
+      const tier = tierOf(node);
+      control.dataset.tier = tier;
+      control.textContent = tier;
+      control.title = `Tier ${tier}: ${TIER_WORDS[node.kind][tier]}. Click for ${nextTier(node.kind, tier)}.`;
+    }
+    control.setAttribute("aria-label", control.title);
+    return control;
   }
   function makeRow(node, maxLeafTokens) {
     const row2 = document.createElement("div");
@@ -18661,25 +18749,8 @@ function mount7(root, ctx) {
     if (node.lastCallSeq != null) row2.dataset.lastCallSeq = String(node.lastCallSeq);
     row2.setAttribute("tabindex", "0");
     row2.setAttribute("role", "option");
-    const isExcluded = node.kind === "file" ? node.defaultSelected === false : node.kind === "dir" && flattenLeaves(node.children).every((l) => l.defaultSelected === false);
-    if (isExcluded) row2.classList.add("is-excluded");
-    const cb = document.createElement("span");
-    cb.className = "bucket-cb";
-    if (node.locked) {
-      cb.classList.add("locked");
-      if (node.kind !== "others") cb.classList.add("checked");
-      row2.setAttribute("aria-disabled", "true");
-      row2.setAttribute("aria-checked", node.kind !== "others" ? "true" : "false");
-    } else if (node.kind === "dir") {
-      const ds = deriveDirState(node);
-      if (ds === "checked") cb.classList.add("checked");
-      else if (ds === "half") cb.classList.add("half");
-      row2.setAttribute("aria-checked", ds === "checked" ? "true" : ds === "half" ? "mixed" : "false");
-    } else {
-      if (node.selected) cb.classList.add("checked");
-      row2.setAttribute("aria-checked", node.selected ? "true" : "false");
-    }
-    row2.appendChild(cb);
+    if (node.scorable && node.kind !== "dir" && state.draft.has(node.label)) row2.classList.add("is-pending");
+    row2.appendChild(makeControl(node));
     if (node.kind === "dir") {
       const expand = document.createElement("span");
       expand.className = "bucket-expand";
@@ -18699,7 +18770,6 @@ function mount7(root, ctx) {
       else if (tier === "coral") nameEl.classList.add("churn-high");
     }
     nameEl.textContent = node.displayName;
-    if (node.userOverride) nameEl.dataset.override = node.userOverride;
     nameWrap.appendChild(nameEl);
     if (node.count > 1 && RESIDUAL_KINDS.has(node.kind)) {
       const badge = document.createElement("span");
@@ -18712,7 +18782,12 @@ function mount7(root, ctx) {
     right.className = "bucket-right";
     const tokEl = document.createElement("span");
     tokEl.className = "bucket-tokens";
-    tokEl.textContent = tokenLabel(node.tokens);
+    tokEl.textContent = readingOf(node);
+    if (node.kind === "file") {
+      tokEl.title = node.contribution === null ? `No baseline is read yet. ${tokenLabel(node.tokens)} attributed to the file.` : `${tokenLabel(node.contribution)} counted in the baseline at tier ${node.tier}, of ${tokenLabel(node.tokens)} attributed to the file.`;
+    } else if (node.kind === "skill") {
+      tokEl.title = `${tokenLabel(node.tokens)} held by the skill.`;
+    }
     right.appendChild(tokEl);
     const barWrap = document.createElement("span");
     barWrap.className = "bucket-bar-wrap";
@@ -18720,6 +18795,16 @@ function mount7(root, ctx) {
     bar.className = "bucket-bar " + barColorClass(node);
     const pct = maxLeafTokens > 0 ? Math.sqrt(node.tokens) / Math.sqrt(maxLeafTokens) * 100 : 0;
     bar.style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
+    if (node.scorable && node.kind !== "dir") {
+      bar.classList.add("is-layered");
+      const share = solidShare(node.contribution, node.tokens);
+      if (share > 0) {
+        const fill2 = document.createElement("span");
+        fill2.className = "bucket-fill";
+        fill2.style.width = `${(share * 100).toFixed(1)}%`;
+        bar.appendChild(fill2);
+      }
+    }
     barWrap.appendChild(bar);
     right.appendChild(barWrap);
     row2.appendChild(right);
@@ -18746,18 +18831,9 @@ function mount7(root, ctx) {
         tip.style.display = "none";
         tip.style.left = "";
       });
-      if (isExcluded && node.defaultDiscardReason) {
-        const excLine = document.createElement("div");
-        excLine.className = "tooltip-excluded";
-        excLine.textContent = "excluded";
-        const reason = document.createElement("span");
-        reason.className = "reason";
-        reason.textContent = node.defaultDiscardReason;
-        excLine.appendChild(reason);
-        tip.appendChild(excLine);
-      }
       const rows = [
-        ["retained", tokenLabel(node.tokens)],
+        ["tier", node.tier],
+        ["attributed", tokenLabel(node.tokens)],
         ["total spent", tokenLabel(node.totalSpent ?? node.tokens)],
         ["ops", `${node.readCount ?? 0}R \xB7 ${node.editCount ?? 0}E`]
       ];
@@ -18787,19 +18863,7 @@ function mount7(root, ctx) {
       ctx.overlayRoot.appendChild(tip);
       state._bodyTips.push(tip);
     }
-    if (node.selectable && !node.locked) {
-      const cbTitle = node.selected ? "" : "Exclude = this file is not required for restart rebuild. Does not reduce your position.";
-      if (cbTitle) cb.title = cbTitle;
-    }
-    if (node.kind === "others") {
-      row2.style.opacity = "0.5";
-    } else if (!node.locked) {
-      if (node.kind === "dir") {
-        if (deriveDirState(node) === "unchecked") row2.style.opacity = "0.5";
-      } else if (!node.selected) {
-        row2.style.opacity = "0.5";
-      }
-    }
+    if (node.kind === "others") row2.style.opacity = "0.5";
     return row2;
   }
   function renderNodeTree(nodes, maxLeafTokens, fragment) {
@@ -18819,6 +18883,7 @@ function mount7(root, ctx) {
     }
   }
   function render() {
+    const focused = treeEl.contains(document.activeElement) ? document.activeElement.closest(".bucket-row")?.dataset.id : null;
     for (const t of state._bodyTips) t.remove();
     state._bodyTips.length = 0;
     treeEl.innerHTML = "";
@@ -18862,7 +18927,8 @@ function mount7(root, ctx) {
     makeSection("paths", pathNodes, !systemNodes.length);
     makeSection("output", outputNodes, !systemNodes.length && !pathNodes.length);
     treeEl.appendChild(frag);
-    const sums = summarize(state.tree);
+    if (focused != null) [...treeEl.querySelectorAll(".bucket-row")].find((row2) => row2.dataset.id === focused)?.focus({ preventScroll: true });
+    const sums = summarize(state.tree, state.bDefault);
     const segs = donutSegments(sums);
     circleSystem.setAttribute("stroke-dasharray", segs.system.dasharray);
     circleSystem.setAttribute("stroke-dashoffset", String(segs.system.dashoffset));
@@ -18870,24 +18936,11 @@ function mount7(root, ctx) {
     circleSelected.setAttribute("stroke-dashoffset", String(segs.selected.dashoffset));
     circleDiscarded.setAttribute("stroke-dasharray", segs.discarded.dasharray);
     circleDiscarded.setAttribute("stroke-dashoffset", String(segs.discarded.dashoffset));
-    statSelectedSpan.textContent = `selected ${tokenLabel(sums.selected)}`;
-    statDiscardedSpan.textContent = `discarded ${sums.discarded >= 0 ? tokenLabel(sums.discarded) : "0"}`;
-    const hasLocalGhost = state.selectionOverrides.size > 0;
-    const hasBackendOverrides = flattenLeaves(state.tree).some((n) => n.userOverride != null);
-    const hasApplicableGhost = hasLocalGhost && flattenLeaves(state.tree).some((n) => n.selectable && n.group !== "output" && state.selectionOverrides.has(n.label));
-    applyBtn.disabled = !hasApplicableGhost;
-    if (hasLocalGhost) {
-      resetBtn.textContent = "Reset preview";
-      resetBtn.classList.add("active");
-      resetBtn.style.display = "";
-    } else if (hasBackendOverrides) {
-      resetBtn.textContent = "Reset overrides";
-      resetBtn.classList.add("active");
-      resetBtn.style.display = "";
-    } else {
-      resetBtn.classList.remove("active");
-      resetBtn.style.display = "none";
-    }
+    statSelectedSpan.textContent = sums.available ? `selected ${tokenLabel(sums.selected)}` : "selected \u2014";
+    statDiscardedSpan.textContent = sums.available ? `discarded ${tokenLabel(sums.discarded)}` : "discarded \u2014";
+    const hasDraft = state.draft.size > 0;
+    applyBtn.disabled = !hasDraft;
+    discardBtn.hidden = !hasDraft;
   }
   function renderSkeleton() {
     treeEl.innerHTML = "";
@@ -18977,7 +19030,6 @@ function mount7(root, ctx) {
       }
     }
     treeEl.appendChild(frag);
-    resetBtn.classList.remove("active");
   }
   function updateSyncState() {
     const transport = ctx?.transport;
@@ -19049,7 +19101,7 @@ function mount7(root, ctx) {
         return;
       }
       state.lastGoodBucketData = bd;
-      subtitle.textContent = "rebuild cost \xB7 uncheck to plan handoff";
+      subtitle.textContent = SUBTITLE;
       headerStats.innerHTML = "";
       headerStats.appendChild(statSelectedEl);
       headerStats.appendChild(statDiscardedEl);
@@ -19058,27 +19110,21 @@ function mount7(root, ctx) {
     }
     const currentSegment = snapshot?.status?.segment ?? bd.segment ?? null;
     if (currentSegment !== state.prevSegment) {
-      state.selectionOverrides.clear();
+      state.draft.clear();
       state.collapsedOverrides.clear();
       state.prevSegment = currentSegment;
       dispatchPreview(true);
     }
     state.tree = buildTree(bd);
-    applyOverrides(state.tree, state.selectionOverrides);
-    for (const leaf of flattenLeaves(state.tree)) {
-      if (!leaf.selectable) continue;
-      if (state.selectionOverrides.has(leaf.label)) continue;
-      if (leaf.userOverride === "include") leaf.selected = true;
-      else if (leaf.userOverride === "exclude") leaf.selected = false;
-    }
+    state.bDefault = bd.bDefault ?? 0;
     for (const dirNode of flattenDirs(state.tree)) {
       if (state.collapsedOverrides.has(dirNode.id)) {
         dirNode.collapsed = state.collapsedOverrides.get(dirNode.id);
       }
     }
-    const liveLeafLabels = new Set(flattenLeaves(state.tree).filter((n) => n.selectable).map((n) => n.label));
-    for (const k of state.selectionOverrides.keys()) {
-      if (!liveLeafLabels.has(k)) state.selectionOverrides.delete(k);
+    const formalTiers = new Map(flattenLeaves(state.tree).filter((n) => n.scorable).map((n) => [n.label, n.tier]));
+    for (const [key, tier] of state.draft) {
+      if (formalTiers.get(key) === void 0 || formalTiers.get(key) === tier) state.draft.delete(key);
     }
     const liveDirIds = new Set(flattenDirs(state.tree).map((n) => n.id));
     for (const k of state.collapsedOverrides.keys()) {
@@ -19105,61 +19151,17 @@ function mount7(root, ctx) {
     render();
     dispatchPreview();
   }
-  function showCopyOverlay(text) {
-    const existing = card.querySelector(".bucket-copy-overlay");
-    if (existing) existing.remove();
-    const overlay = document.createElement("div");
-    overlay.className = "bucket-copy-overlay";
-    const ta = document.createElement("textarea");
-    ta.readOnly = true;
-    ta.value = text;
-    ta.setAttribute("aria-label", "Handoff instruction \u2014 select all and copy");
-    const dismissBtn = document.createElement("button");
-    dismissBtn.type = "button";
-    dismissBtn.textContent = "Dismiss";
-    dismissBtn.className = "bucket-copy-overlay-dismiss";
-    overlay.appendChild(ta);
-    overlay.appendChild(dismissBtn);
-    card.appendChild(overlay);
-    ta.focus();
-    ta.select();
-    dismissBtn.addEventListener("click", () => overlay.remove(), { once: true });
-  }
-  let copyTimeout = null;
-  treeEl.addEventListener("click", (e) => {
-    const cbEl = e.target.closest(".bucket-cb");
-    if (!cbEl) return;
-    const row2 = cbEl.closest(".bucket-row");
-    if (!row2) return;
-    const id = row2.dataset.id;
-    const node = findNodeById(state.tree, id);
-    if (!node || node.locked || !node.selectable) return;
+  function scoreNode(node) {
+    if (!node.scorable) return;
     if (node.kind === "dir") {
-      const dirState = deriveDirState(node);
-      const target = dirState !== "checked";
-      for (const leaf of flattenLeaves(node.children)) {
-        if (leaf.selectable) {
-          leaf.selected = target;
-          setLocalSelection(state.selectionOverrides, leaf, target);
-        }
-      }
+      const target = dirTargetTier(dirTierOf(node, tierOf));
+      for (const leaf of flattenLeaves(node.children)) setDraft(leaf, target);
     } else {
-      node.selected = !node.selected;
-      setLocalSelection(state.selectionOverrides, node, node.selected);
+      setDraft(node, nextTier(node.kind, tierOf(node)));
     }
     refreshDerived();
-  });
-  treeEl.addEventListener("click", (e) => {
-    if (e.target.closest(".bucket-cb")) return;
-    const row2 = e.target.closest(".bucket-row");
-    if (!row2) return;
-    const id = row2.dataset.id;
-    const node = findNodeById(state.tree, id);
-    if (node?.kind === "file") {
-      openFile(node);
-      return;
-    }
-    if (!node || node.kind !== "dir") return;
+  }
+  function toggleFold(node, row2) {
     node.collapsed = !node.collapsed;
     state.collapsedOverrides.set(node.id, node.collapsed);
     const childrenContainer = row2.nextElementSibling;
@@ -19168,6 +19170,21 @@ function mount7(root, ctx) {
     }
     const expand = row2.querySelector(".bucket-expand");
     if (expand) expand.classList.toggle("collapsed", node.collapsed);
+  }
+  treeEl.addEventListener("click", (e) => {
+    const row2 = e.target.closest(".bucket-row");
+    if (!row2) return;
+    const node = findNodeById(state.tree, row2.dataset.id);
+    if (!node) return;
+    if (e.target.closest(".bucket-tier")) {
+      scoreNode(node);
+      return;
+    }
+    if (node.kind === "file") {
+      openFile(node);
+      return;
+    }
+    if (node.kind === "dir") toggleFold(node, row2);
   });
   treeEl.addEventListener("click", (e) => {
     const lbl = e.target.closest(".section-label");
@@ -19184,28 +19201,28 @@ function mount7(root, ctx) {
   let _applyNoticeTimeout = null;
   applyBtn.addEventListener("click", async () => {
     if (applyBtn.disabled) return;
-    const skippedOutput = flattenLeaves(state.tree).some((n) => n.selectable && n.group === "output" && state.selectionOverrides.has(n.label));
-    const overrides2 = buildOverridePayload(state.tree);
+    const scores = scoresOf(state.tree, state.draft);
     applyBtn.disabled = true;
     applyBtn.textContent = "Applying\u2026";
+    let applied = false;
     try {
       const res = await ctx.request("/api/user-overrides", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ overrides: overrides2 })
+        body: JSON.stringify({ scores })
       });
-      if (res.ok) {
-        state.selectionOverrides.clear();
-        dispatchPreview(true);
-        if (skippedOutput) {
-          showApplyNotice("tool overrides not saved");
-        }
-      }
+      applied = res.ok;
     } catch (e) {
-      console.error("[override apply]", e);
+      console.error("[score apply]", e);
+    }
+    if (applied) {
+      state.draft.clear();
+      dispatchPreview(true);
+    } else {
+      showApplyNotice("Scores were not applied");
     }
     applyBtn.textContent = "Apply";
-    applyBtn.disabled = state.selectionOverrides.size === 0;
+    render();
   });
   function showApplyNotice(msg) {
     if (_applyNoticeTimeout) clearTimeout(_applyNoticeTimeout);
@@ -19222,75 +19239,10 @@ function mount7(root, ctx) {
       _applyNoticeTimeout = null;
     }, 4e3);
   }
-  resetBtn.addEventListener("click", async () => {
-    if (state.selectionOverrides.size > 0) {
-      state.selectionOverrides.clear();
-      applyOverrides(state.tree, state.selectionOverrides);
-      for (const leaf of flattenLeaves(state.tree)) {
-        if (!leaf.selectable) continue;
-        if (leaf.userOverride === "include") leaf.selected = true;
-        else if (leaf.userOverride === "exclude") leaf.selected = false;
-      }
-      render();
-      dispatchPreview(true);
-    } else {
-      resetBtn.disabled = true;
-      resetBtn.textContent = "Resetting\u2026";
-      try {
-        await ctx.request("/api/user-overrides", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ overrides: {} })
-        });
-        state.selectionOverrides.clear();
-        for (const leaf of flattenLeaves(state.tree)) {
-          leaf.userOverride = null;
-        }
-        render();
-        dispatchPreview(true);
-      } catch (e) {
-        console.error("[override reset]", e);
-      }
-      resetBtn.textContent = "Reset";
-      resetBtn.disabled = false;
-    }
-  });
-  handoffBtn.addEventListener("click", async () => {
-    if (state.selectionOverrides.size > 0) {
-      const overrides2 = buildOverridePayload(state.tree);
-      try {
-        const res = await ctx.request("/api/user-overrides", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ overrides: overrides2 })
-        });
-        if (res.ok) {
-          state.selectionOverrides.clear();
-          dispatchPreview(true);
-        }
-      } catch (e) {
-        console.error("[handoff auto-apply]", e);
-      }
-    }
-    if (state.selectionOverrides.size > 0) {
-      handoffBtn.textContent = "\u26A0 Override not saved";
-      await new Promise((r) => setTimeout(r, 2e3));
-    }
-    const text = buildHandoffInstruction(state.tree);
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      handoffBtn.classList.add("copied");
-      handoffBtn.textContent = "\u2713 Copied";
-      if (copyTimeout) clearTimeout(copyTimeout);
-      copyTimeout = setTimeout(() => {
-        handoffBtn.classList.remove("copied");
-        handoffBtn.textContent = "Prepare handoff";
-        copyTimeout = null;
-      }, COPY_FEEDBACK_MS);
-    } catch {
-      showCopyOverlay(text);
-    }
+  discardBtn.addEventListener("click", () => {
+    state.draft.clear();
+    render();
+    dispatchPreview(true);
   });
   treeEl.addEventListener("mouseover", (e) => {
     const row2 = e.target.closest(".bucket-row");
@@ -19319,37 +19271,30 @@ function mount7(root, ctx) {
     if (e.key !== " " && e.key !== "Enter") return;
     const row2 = e.target.closest(".bucket-row");
     if (!row2) return;
-    const id = row2.dataset.id;
-    const node = findNodeById(state.tree, id);
-    if (!node || node.locked || !node.selectable) return;
-    e.preventDefault();
-    if (e.key === "Enter" && node.kind === "file") {
+    const node = findNodeById(state.tree, row2.dataset.id);
+    if (!node) return;
+    if (e.key === " ") {
+      if (!node.scorable) return;
+      e.preventDefault();
+      scoreNode(node);
+      return;
+    }
+    if (node.kind === "file") {
+      e.preventDefault();
       openFile(node);
       return;
     }
     if (node.kind === "dir") {
-      const dirState = deriveDirState(node);
-      const target = dirState !== "checked";
-      for (const leaf of flattenLeaves(node.children)) {
-        if (leaf.selectable) {
-          leaf.selected = target;
-          setLocalSelection(state.selectionOverrides, leaf, target);
-        }
-      }
-    } else {
-      node.selected = !node.selected;
-      setLocalSelection(state.selectionOverrides, node, node.selected);
+      e.preventDefault();
+      toggleFold(node, row2);
     }
-    refreshDerived();
   });
   function destroy() {
     clearStaleInterval();
-    if (copyTimeout) {
-      clearTimeout(copyTimeout);
-      copyTimeout = null;
+    if (_applyNoticeTimeout) {
+      clearTimeout(_applyNoticeTimeout);
+      _applyNoticeTimeout = null;
     }
-    const overlay = card.querySelector(".bucket-copy-overlay");
-    if (overlay) overlay.remove();
     for (const t of state._bodyTips) t.remove();
     state._bodyTips.length = 0;
     if (unsubBucketState) unsubBucketState();
@@ -19736,10 +19681,11 @@ function fold3(reply, ready) {
 function foldRows(reply) {
   return fold3(reply, (value) => {
     if (!Array.isArray(value?.attempts)) throw new Error("the inner monitor answered no attempts");
-    return { kind: "ready", attempts: value.attempts, handoffs: value.handoffs ?? [] };
+    return { kind: "ready", attempts: value.attempts, handoffs: value.handoffs ?? [], scores: value.scores ?? [], gates: value.gates ?? [], walletAlerts: value.walletAlerts ?? [] };
   });
 }
 var foldResource = (reply) => fold3(reply, (value) => ({ kind: "ready", value }));
+var foldLive = (reply, read) => fold3(reply, ({ state, payload }) => state === "live" ? { kind: "ready", value: read(payload) } : UNAVAILABLE3);
 function foldCurrentSettlement(reply) {
   return fold3(reply, (value) => {
     const { epoch, tailCalls, attempts, calls } = value ?? {};
@@ -19836,7 +19782,7 @@ function createMonitorStores({ call }) {
       rowsResult = result;
       const cleared = [];
       if (result.kind === "ready") {
-        baseline = new Map([...result.attempts, ...result.handoffs].map((row2) => [row2.id, { status: row2.status, revision: row2.revision }]));
+        baseline = new Map([...result.attempts, ...result.handoffs, ...result.scores, ...result.gates].map((row2) => [row2.id, { status: row2.status, revision: row2.revision }]));
         for (const entry of resources.values()) {
           const facts = baseline.get(entry.owner) ?? null;
           if (sameFacts(facts, entry.facts)) continue;
@@ -19861,9 +19807,8 @@ function createMonitorStores({ call }) {
       if (!subscribed()) return;
       rowsReader.request();
     }
-    function createEntry({ endpoint, attempt, handoff, slot }) {
-      const owner = attempt ?? handoff;
-      const payload = handoff !== void 0 ? { sessionId, handoff } : slot === void 0 ? { sessionId, attempt } : { sessionId, attempt, slot };
+    function createEntry({ endpoint, owner, address }) {
+      const payload = { sessionId, ...address };
       const entry = { owner, facts: baseline?.get(owner) ?? null, result: null, obtained: false, listeners: /* @__PURE__ */ new Set() };
       entry.reader = createReadLoop({
         pull: () => settle(() => call(endpoint, payload), foldResource),
@@ -19892,6 +19837,20 @@ function createMonitorStores({ call }) {
       };
       return entry;
     }
+    async function readCurrentFiles(signal2) {
+      const current = await settle(() => call("score-candidates", { sessionId }, signal2), (reply) => foldLive(reply, ({ candidates }) => candidates.filter((candidate) => candidate.kind === "file")));
+      if (current.kind !== "ready") return current;
+      if (signal2?.aborted) return UNAVAILABLE3;
+      const tiersByPath = Object.fromEntries(current.value.map(({ key, tier }) => [key, tier]));
+      const files = await Promise.all(current.value.map(async ({ key: path }) => {
+        const result = await settle(() => call("bucket/file", { sessionId, path }, signal2), (reply) => foldLive(reply, (file) => {
+          if (typeof file?.reason !== "string" && (!Number.isFinite(file?.total) || !Array.isArray(file.runs))) throw new Error("the host answered no file contents");
+          return file;
+        }));
+        return result.kind === "ready" ? result.value : { path, reason: "unavailable" };
+      }));
+      return { kind: "ready", value: { files, tiersByPath } };
+    }
     return {
       signal,
       handles: {
@@ -19910,14 +19869,17 @@ function createMonitorStores({ call }) {
         readCurrentSettlement() {
           return settle(() => call("inner-monitor/settlement/current", { sessionId }), foldCurrentSettlement);
         },
+        readCurrentFiles,
         settlementTarget({ segment, through }) {
           return createTargetReader((seq) => settle(() => call("inner-monitor/settlement/target", { sessionId, segment, through, seq }), foldResource));
         },
-        resource({ endpoint, attempt, handoff, slot }) {
-          const identity = JSON.stringify([endpoint, attempt ?? handoff, slot ?? null]);
+        resource({ endpoint, attempt, handoff, score, gate, slot }) {
+          const address = gate !== void 0 ? { gate } : score !== void 0 ? { score } : handoff !== void 0 ? { handoff } : slot === void 0 ? { attempt } : { attempt, slot };
+          const owner = gate ?? score ?? handoff ?? attempt;
+          const identity = JSON.stringify([endpoint, owner, slot ?? null]);
           let entry = resources.get(identity);
           if (!entry) {
-            entry = createEntry({ endpoint, attempt, handoff, slot });
+            entry = createEntry({ endpoint, owner, address });
             resources.set(identity, entry);
           }
           return entry.handle;
@@ -20083,6 +20045,12 @@ function formatPhase(phase) {
   return `${phasePercent(phase)}%`;
 }
 
+// dsh/src/client/dock-readings.js
+function contextStockOf({ L, bDefault, B }) {
+  const baseline = bDefault ?? B;
+  return { baseline, effective: Math.max(0, L - baseline) };
+}
+
 // dsh/src/client/dock.js
 var h4 = import_react3.default.createElement;
 var PANEL_MARGIN = 12;
@@ -20138,8 +20106,7 @@ function track(rateLamp, t) {
   );
 }
 function contextStock(status, rateLamp, t) {
-  const baseline = status.bDefault ?? status.B;
-  const effective = Math.max(0, status.L - baseline);
+  const { baseline, effective } = contextStockOf(status);
   return h4(
     "div",
     { className: "sw-sec" },
@@ -20512,18 +20479,25 @@ var NOT_AVAILABLE = "\u2014";
 var FAILED_STATUSES = ["failed", "cancelled"];
 var MS_PER_SECOND = 1e3;
 var MS_PER_MINUTE = 60 * MS_PER_SECOND;
-var FILTER_CATEGORIES = ["all", "handoff", "compaction"];
+var FILTER_CATEGORIES = ["all", "handoff", "compaction", "score"];
+var SCORE_WARNING_STATUSES = ["timeout", "invalid", "rejected", "failed"];
 function createViewState() {
   return { overrides: {}, selected: null, drawerWidth: DRAWER_DEFAULT_WIDTH, filter: { category: "all", warned: false } };
 }
 function isOpen(state, id) {
   return state.overrides[id] ?? false;
 }
-var handoffSegmentOf = ({ epoch }) => epoch + 1;
-function rowIdentity({ kind, attemptId, slotKey, handoffId, turn }) {
+var displaySegmentOf = ({ epoch }) => epoch + 1;
+function rowIdentity({ kind, attemptId, slotKey, handoffId, turn, scoreId, gateId, walletAlertId }) {
   switch (kind) {
     case "slot":
       return `slot:${attemptId}:${slotKey}`;
+    case "score":
+      return `score:${scoreId}`;
+    case "gate":
+      return `gate:${gateId}`;
+    case "wallet-alert":
+      return `wallet-alert:${walletAlertId}`;
     case "handoff":
     case "settlement":
     case "content":
@@ -20541,10 +20515,15 @@ function reduceView(state, action) {
     case "open-current-settlement":
       return { ...state, selected: { identity: "current-settlement", kind: "current-settlement", request: action.request, result: null } };
     case "current-settlement-result":
+    case "current-files-result":
       return state.selected?.request !== action.request ? state : { ...state, selected: { ...state.selected, result: action.result } };
+    case "open-current-files":
+      return state.selected?.kind === "current-files" ? state : { ...state, selected: { identity: "current-files", kind: "current-files", request: action.request, result: null } };
     case "select": {
       const identity = rowIdentity(action);
       if (state.selected?.identity === identity) return state;
+      if (action.scoreId !== void 0) return { ...state, selected: { identity, kind: action.kind, scoreId: action.scoreId } };
+      if (action.gateId !== void 0) return { ...state, selected: { identity, kind: action.kind, gateId: action.gateId } };
       if (action.handoffId !== void 0) return { ...state, selected: { identity, kind: action.kind, handoffId: action.handoffId, turn: action.kind === "turn" ? action.turn : null } };
       const slotKey = action.kind === "slot" ? action.slotKey : null;
       return { ...state, selected: { identity, kind: action.kind, attemptId: action.attemptId, slotKey } };
@@ -20620,23 +20599,52 @@ function costWarningsOf(attempt, missWarned) {
 }
 var slotWarningCount = ({ slotWarnings }) => slotWarnings === void 0 ? 0 : Object.keys(slotWarnings).length;
 var hasSlotWarnings = (attempt) => slotWarningCount(attempt) > 0;
+var inCategory = (category, own) => category === "all" || category === own;
 function visibleGroups(attempts, handoffs, { category, warned }) {
   const unexpectedMiss = unexpectedMissOf(attempts);
   return {
-    attempts: category === "handoff" ? [] : attempts.filter((attempt) => !warned || hasSlotWarnings(attempt) || Object.keys(costWarningsOf(attempt, unexpectedMiss.has(attempt.id))).length > 0),
-    handoffs: category === "compaction" || warned ? [] : handoffs
+    attempts: !inCategory(category, "compaction") ? [] : attempts.filter((attempt) => !warned || hasSlotWarnings(attempt) || Object.keys(costWarningsOf(attempt, unexpectedMiss.has(attempt.id))).length > 0),
+    handoffs: !inCategory(category, "handoff") || warned ? [] : handoffs
   };
 }
-function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}) {
+var isScoreWarned = ({ status }) => SCORE_WARNING_STATUSES.includes(status);
+function visibleScores(scores, { category, warned }) {
+  if (!inCategory(category, "score")) return [];
+  return warned ? scores.filter(isScoreWarned) : scores;
+}
+var isGateWarned = ({ status }) => status === "failed";
+function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}, scores = [], walletAlerts = [], gates = []) {
   const ordinals = ordinalsOf(attempts);
+  const scoreOrdinals = ordinalsOf(scores);
+  const gateOrdinals = ordinalsOf(gates);
+  const walletOrdinals = ordinalsOf(walletAlerts);
   const payback = paybackOf(attempts, handoffs);
   const settlements = settlementsOf(attempts, handoffs);
   const unexpectedMiss = unexpectedMissOf(attempts);
   const shown = visibleGroups(attempts, handoffs, state.filter);
-  const { warned } = state.filter;
-  const groups = [...shown.attempts.map((attempt) => ({ id: attempt.id, attempt })), ...shown.handoffs.map((handoff) => ({ id: handoff.id, handoff }))].sort((a, b) => a.id - b.id);
+  const { category, warned } = state.filter;
+  const visibleGates = !inCategory(category, "handoff") ? [] : warned ? gates.filter(isGateWarned) : gates;
+  const groups = [
+    ...shown.attempts.map((attempt) => ({ id: attempt.id, attempt })),
+    ...shown.handoffs.map((handoff) => ({ id: handoff.id, handoff })),
+    ...visibleScores(scores, state.filter).map((score) => ({ id: score.id, score })),
+    ...visibleGates.map((gate) => ({ id: gate.id, gate })),
+    ...category === "all" ? walletAlerts.map((walletAlert) => ({ id: walletAlert.id, walletAlert })) : []
+  ].sort((a, b) => a.id - b.id);
   const rows = [];
-  for (const { id, attempt, handoff } of groups) {
+  for (const { id, attempt, handoff, score, gate, walletAlert } of groups) {
+    if (gate !== void 0) {
+      rows.push({ identity: rowIdentity({ kind: "gate", gateId: id }), kind: "gate", gate, ...gateOrdinals[id] });
+      continue;
+    }
+    if (walletAlert !== void 0) {
+      rows.push({ identity: rowIdentity({ kind: "wallet-alert", walletAlertId: id }), kind: "wallet-alert", walletAlert, ...walletOrdinals[id] });
+      continue;
+    }
+    if (score !== void 0) {
+      rows.push({ identity: rowIdentity({ kind: "score", scoreId: id }), kind: "score", score, ...scoreOrdinals[id] });
+      continue;
+    }
     const open = isOpen(state, id);
     if (handoff !== void 0) {
       const settlement = settlements.get(id);
@@ -20651,7 +20659,7 @@ function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHand
         handoff,
         at,
         turn,
-        preview: { input: previewOf(turn.user), output: previewOf(turn.note ?? "") }
+        preview: { input: previewOf(turn.user), output: previewOf(turn.note ?? turn.rows.map(({ text }) => text).join(" ")) }
       })));
       continue;
     }
@@ -20878,21 +20886,28 @@ function readNoteOf({ total }, t) {
   if (total === null) return t("monitor.files.unrecorded");
   return t(total === 0 ? "monitor.files.empty" : "monitor.files.noLines");
 }
-function readFilesOf(files, t) {
+function readFilesOf(files, t, { tiersByPath } = {}) {
   const root = commonRoot(files.map((file) => file.path));
   const items = files.map((file, at) => {
+    const { total = null, runs = [], reason, selectedLines } = file;
+    const id = `read:${at}`;
     const path = file.path.slice(root.length);
-    return file.runs.length === 0 ? plainItem(`read:${at}`, path, readNoteOf(file, t), null, false) : fileItem({ id: `read:${at}`, path, total: file.total, runs: file.runs, withdrawn: [], verb: "read", note: null }, t);
+    const tier = tiersByPath === void 0 ? "A" : tiersByPath[file.path];
+    if (runLines(runs) === 0) {
+      const note = reason === void 0 ? { text: readNoteOf({ total }, t), tone: null } : reason === "unavailable" ? { text: t("monitor.files.unavailable"), tone: "err" } : stateNoteOf({ state: "unreadable", reason }, t);
+      return { ...plainItem(id, path, note.text, note.tone, false), tier };
+    }
+    return { ...fileItem({ id, path, total, runs, withdrawn: [], verb: "read", note: null }, t), tier, selectedLines: tiersByPath === void 0 ? "all" : selectedLines };
   });
   return {
     mode: "read",
-    groups: items.length === 0 ? [] : [groupOf("read", t, items)],
+    groups: items.length === 0 ? [] : [groupOf(tiersByPath === void 0 ? "read" : "held", t, items)],
     summary: [
       { text: t("monitor.files.summary.files", { count: files.length }), tone: null },
-      { text: t("monitor.files.lines", { count: files.reduce((sum, file) => sum + runLines(file.runs), 0) }), tone: null },
-      { text: t("monitor.files.segments", { count: files.reduce((sum, file) => sum + file.runs.length, 0) }), tone: null }
+      { text: t("monitor.files.lines", { count: files.reduce((sum, file) => sum + runLines(file.runs ?? []), 0) }), tone: null },
+      { text: t("monitor.files.segments", { count: files.reduce((sum, file) => sum + (file.runs?.length ?? 0), 0) }), tone: null }
     ],
-    sub: rootNoteOf(root, t),
+    sub: [rootNoteOf(root, t), tiersByPath === void 0 ? null : t("monitor.files.counted")].filter((part) => part !== null).join(PART_SEPARATOR) || null,
     foot: []
   };
 }
@@ -20931,7 +20946,9 @@ var VALID = {
   showCompactionOption: (value) => typeof value === "boolean",
   compactionPreset: (value) => PRESET_IDS.includes(value),
   summaryFallbackModel: (value) => value === null || isRoute(value),
-  subagentsInheritCompaction: (value) => typeof value === "boolean"
+  subagentsInheritCompaction: (value) => typeof value === "boolean",
+  bucketScoreCalibration: (value) => typeof value === "boolean",
+  autoHandoff: (value) => typeof value === "boolean"
 };
 var FIELDS = Object.keys(VALID);
 var routeKey = (route) => JSON.stringify([route.provider, route.model]);
@@ -21101,7 +21118,18 @@ function parentMetaParts(attempt, now, t, missWarned = false) {
     { part: "seq", text: t("monitor.overview.seq", { seq: attempt.id }) }
   ];
 }
-var handoffTitle = (handoff, t) => t("monitor.object.handoff", { epoch: handoffSegmentOf(handoff) });
+var handoffTitle = (handoff, t) => t("monitor.object.handoff", { epoch: displaySegmentOf(handoff) });
+function walletAlertMetaParts(alert, t) {
+  const { baseline, effective } = contextStockOf(alert);
+  return [
+    { part: "lamp", text: t(`dock.zone.${alert.lamp}`), zone: alert.lamp },
+    { part: "br", text: `${t("dock.br")} ${formatBr(alert.br)}` },
+    { part: "u", text: `${t("dock.u")} ${formatU(alert.u)}` },
+    { part: "stock", text: `${t("dock.stock")} ${Math.round(alert.L)}` },
+    { part: "baseline", text: `${t("dock.baseline")} ${Math.round(baseline)}` },
+    { part: "effective", text: `${t("dock.effective")} ${Math.round(effective)}` }
+  ];
+}
 function handoffMetaParts(handoff, t) {
   const { type, token, read, kept, skills, lineage, contextChange } = handoff;
   const known = (...values) => values.every(Number.isFinite);
@@ -21114,6 +21142,26 @@ function handoffMetaParts(handoff, t) {
     { part: "range", text: contextRangeText(contextChange, t, "monitor.handoff.meta.range"), title: t("monitor.handoff.meta.range.title") },
     { part: "context", text: contextChangeText(contextChange, t), title: t("monitor.meta.context") },
     { part: "seq", text: t("monitor.overview.seq", { seq: handoff.id }) }
+  ];
+}
+var scoreResourceText = ({ before, after }) => `${Math.round(before)} \u2192 ${Math.round(after)}`;
+var scorePositionText = ({ before, after }) => `${before.toFixed(DECIMALS)} \u2192 ${after.toFixed(DECIMALS)}`;
+function scoreMetaParts(score, now, t) {
+  const elapsed = elapsedOf(score, "attempt", now);
+  const { change } = score;
+  return [
+    { part: "time", text: elapsed === null ? NOT_AVAILABLE : formatElapsed(elapsed), title: t("monitor.meta.time") },
+    { part: "calls", text: t("monitor.meta.score.calls", { count: score.calls }), title: t("monitor.meta.score.calls.title") },
+    ...change?.resources == null ? [] : [{ part: "resources", text: `${t("monitor.meta.score.resources")} ${scoreResourceText(change.resources)}`, title: t("monitor.meta.score.resources.title") }],
+    ...change?.u == null ? [] : [{ part: "u", text: `${t("dock.u")} ${scorePositionText(change.u)}`, title: t("monitor.meta.score.u.title", { label: t("dock.u") }) }],
+    { part: "seq", text: t("monitor.overview.seq", { seq: score.id }) }
+  ];
+}
+function gateMetaParts(gate, now, t) {
+  const elapsed = elapsedOf(gate, gate.verdict === null ? "attempt" : "call", now);
+  return [
+    { part: "time", text: elapsed === null ? NOT_AVAILABLE : formatElapsed(elapsed), title: t("monitor.meta.time") },
+    { part: "seq", text: t("monitor.overview.seq", { seq: gate.id }) }
   ];
 }
 var MINUS = "\u2212";
@@ -21223,13 +21271,14 @@ function Controls({ state, ids, dispatch, t }) {
     button("wrap", t("monitor.files.wrap"), { pressed: state.wrap, title: t(state.wrap ? "monitor.files.wrap.on" : "monitor.files.wrap.off"), action: { type: "wrap" } })
   );
 }
-function Path({ item }) {
+function Path({ item, t }) {
   const { dir, base } = item.name;
   return h5(
     "span",
     { className: "sw-fl-path", title: item.path },
     dir === "" ? null : h5("span", { className: "sw-fl-dir" }, dir),
-    h5("span", { className: "sw-fl-base" }, base)
+    h5("span", { className: "sw-fl-base" }, base),
+    item.tier === void 0 ? null : h5("span", { className: "sw-fl-tier", "data-tier": item.tier, title: t("monitor.files.tier", { tier: item.tier }) }, item.tier)
   );
 }
 function Preview({ item: { bar, stat } }) {
@@ -21272,7 +21321,7 @@ function FileItem({ item, open, bodyId, wrap, dispatch, t }) {
         "button",
         { type: "button", className: "sw-fl-fbtn", "aria-expanded": open, "aria-controls": open ? bodyId : void 0, onClick: () => dispatch({ type: "toggle", id: item.id }) },
         h5(Chevron),
-        h5(Path, { item }),
+        h5(Path, { item, t }),
         h5("span", { className: "sw-fl-cnt" }, item.count.map(({ text, tone }) => h5("span", { key: text, "data-tone": toneOf(tone) }, text))),
         h5(Preview, { item })
       )
@@ -21280,14 +21329,14 @@ function FileItem({ item, open, bodyId, wrap, dispatch, t }) {
     open ? h5(FileBody, { item, id: bodyId, wrap, t }) : null
   );
 }
-function PlainItem({ item }) {
+function PlainItem({ item, t }) {
   return h5(
     "div",
     { className: "sw-fl-item", "data-kind": "plain", "data-removed": item.removed ? "" : void 0 },
     h5(
       "div",
       { className: "sw-fl-plain" },
-      h5(Path, { item }),
+      h5(Path, { item, t }),
       h5("span", { className: "sw-fl-why", "data-tone": toneOf(item.tone), "data-long": item.long ? "" : void 0 }, item.why)
     )
   );
@@ -21309,7 +21358,7 @@ function Group({ group, state, baseId, dispatch, t }) {
         h5("span", { className: "sw-fl-gcnt" }, group.items.length)
       )
     ),
-    open ? h5("div", { id: bodyId }, group.items.map((item) => item.kind === "file" ? h5(FileItem, { key: item.id, item, open: isFileOpen(state, item.id), bodyId: `${baseId}-file-${item.id}`, wrap: state.wrap, dispatch, t }) : h5(PlainItem, { key: item.id, item }))) : null
+    open ? h5("div", { id: bodyId }, group.items.map((item) => item.kind === "file" ? h5(FileItem, { key: item.id, item, open: isFileOpen(state, item.id), bodyId: `${baseId}-file-${item.id}`, wrap: state.wrap, dispatch, t }) : h5(PlainItem, { key: item.id, item, t }))) : null
   );
 }
 function Foot({ foot, state, baseId, dispatch }) {
@@ -21345,8 +21394,8 @@ function CarriedFiles({ carried, t }) {
   const [state, dispatch] = import_react4.default.useReducer(reduceFiles, void 0, createFilesState);
   return h5(FilesView, { model, state, dispatch, baseId: import_react4.default.useId(), t });
 }
-function ReadFiles({ files, t }) {
-  const model = import_react4.default.useMemo(() => readFilesOf(files, t), [files, t]);
+function ReadFiles({ files, tiersByPath, t }) {
+  const model = import_react4.default.useMemo(() => readFilesOf(files, t, { tiersByPath }), [files, tiersByPath, t]);
   const [state, dispatch] = import_react4.default.useReducer(reduceFiles, void 0, createFilesState);
   return h5(FilesView, { model, state, dispatch, baseId: import_react4.default.useId(), t });
 }
@@ -21987,10 +22036,13 @@ function seriesOf(rows, calls) {
   if (calls.filter(({ post }) => post).length !== rows.length) return null;
   let mark = 0;
   let uncut = 0;
+  let cumulative = { actual: 0, uncompressed: 0 };
   const list = calls.map(({ seq, stock, post }, index2) => {
     const compaction = post ? rows[mark++] : null;
     if (compaction !== null && compaction.cut !== null) uncut += Math.max(0, compaction.cut);
-    return { at: index2 + 1, seq, stock, post, ordinal: compaction?.ordinal ?? null, uncompressed: stock === null ? null : stock + uncut };
+    const uncompressed = stock === null ? null : stock + uncut;
+    cumulative = stock === null || cumulative === null ? null : { actual: cumulative.actual + stock, uncompressed: cumulative.uncompressed + uncompressed };
+    return { at: index2 + 1, seq, stock, post, ordinal: compaction?.ordinal ?? null, uncompressed, cumulative };
   });
   const drawn = list.filter(({ stock }) => stock !== null);
   if (drawn.length === 0) return null;
@@ -22116,8 +22168,7 @@ function cursorOf(geometry, at) {
 }
 function sealStepAt(series, current, direction) {
   const lands = series.seals.map(({ land }) => land);
-  const from2 = current ?? (direction > 0 ? 0 : series.count + 1);
-  const next = direction > 0 ? lands.find((land) => land > from2) : lands.findLast((land) => land < from2);
+  const next = direction > 0 ? lands.find((land) => land > current) : lands.findLast((land) => land < current);
   return next ?? (direction > 0 ? lands[0] : lands.at(-1));
 }
 var KEY_STRIDE = 10;
@@ -22128,12 +22179,10 @@ function cursorKeyAt(series, cursor, key, shift, shown = cursor) {
   if (key === "PageDown") return sealStepAt(series, shown, 1);
   if (key === "PageUp") return sealStepAt(series, shown, -1);
   if (key !== "ArrowLeft" && key !== "ArrowRight") return null;
-  if (cursor === null) return drawn[0].at;
   const stride = (shift ? KEY_STRIDE : 1) * (key === "ArrowLeft" ? -1 : 1);
   return drawn[Math.max(0, Math.min(drawn.length - 1, drawn.findIndex(({ at }) => at === cursor) + stride))].at;
 }
 function readoutOf(series, line, at, t) {
-  if (at === null) return null;
   const call = series.calls[at - 1];
   const where = [t("monitor.context.read.call", { at, total: series.count }), t("monitor.overview.seq", { seq: call.seq }), ...call.post ? [t("monitor.context.read.seal", { ordinal: call.ordinal })] : []];
   const stock = [
@@ -22141,7 +22190,11 @@ function readoutOf(series, line, at, t) {
     t("monitor.context.read.uncompressed", { value: formatTokenCount(call.uncompressed) }),
     ...line === null ? [] : [t("monitor.context.line", { value: formatTokenCount(line) })]
   ];
-  return [where.join(PART_SEPARATOR), stock.join(PART_SEPARATOR)];
+  const cumulative = t("monitor.context.read.cumulative", {
+    actual: formatTokenCount(call.cumulative?.actual),
+    uncompressed: formatTokenCount(call.cumulative?.uncompressed)
+  });
+  return [where.join(PART_SEPARATOR), stock.join(PART_SEPARATOR), cumulative];
 }
 function cacheOf(rows, totals) {
   const known = rows.filter(({ saved: saved2, cost: cost2 }) => saved2 !== null && cost2 !== null);
@@ -22317,9 +22370,6 @@ function StockChart({ stock, geometry: g, cursor, shown, dispatch, t }) {
       role: "group",
       "aria-roledescription": t("monitor.context.chart.kind"),
       "aria-label": stock.label,
-      onFocus() {
-        if (cursor === null) dispatch({ type: "cursor", at: series.drawn[0].at });
-      },
       onKeyDown(event) {
         const at = cursorKeyAt(series, cursor, event.key, event.shiftKey, shown);
         if (at === null) return;
@@ -22406,10 +22456,16 @@ function Legend2({ t }) {
     h9("li", null, swatch(14, 12, "sw-cx-sw-seal", "M7 0 V10"), t("monitor.context.seal"))
   );
 }
-function Readout({ lines, t }) {
-  return h9("div", { className: "sw-cx-read", "aria-live": "polite" }, lines === null ? h9("span", { className: "sw-cx-r sw-cx-hint" }, t("monitor.context.read.hint")) : [h9("span", { key: "where", className: "sw-cx-r sw-cx-r1" }, lines[0]), h9("span", { key: "stock", className: "sw-cx-r" }, lines[1])]);
+function Readout({ lines }) {
+  return h9(
+    "div",
+    { className: "sw-cx-read", "aria-live": "polite" },
+    h9("span", { className: "sw-cx-r sw-cx-r1" }, lines[0]),
+    h9("span", { className: "sw-cx-r" }, lines[1]),
+    h9("span", { className: "sw-cx-r" }, lines[2])
+  );
 }
-function StockBlock({ stock, geometry, state, shown, chartRef, dispatch, t }) {
+function StockBlock({ stock, geometry, cursor, shown, chartRef, dispatch, t }) {
   const step = (direction) => () => {
     dispatch({ type: "cursor", at: sealStepAt(stock.series, shown, direction) });
   };
@@ -22419,7 +22475,8 @@ function StockBlock({ stock, geometry, state, shown, chartRef, dispatch, t }) {
     null,
     h9("div", { className: "sw-cx-h" }, h9("h3", null, t("monitor.context.stock")), h9("span", { className: "sw-cx-tag" }, button(-1, "monitor.context.seal.prev", "\u2039"), ` ${t("monitor.context.seal")} `, button(1, "monitor.context.seal.next", "\u203A"))),
     h9("div", { className: "sw-cx-facts" }, h9("span", null, stock.facts)),
-    h9("div", { className: "sw-cx-chartbox", ref: chartRef }, h9(StockChart, { stock, geometry, cursor: state.cursor, shown, dispatch, t })),
+    h9("p", { className: "sw-cx-hint" }, t("monitor.context.read.hint")),
+    h9("div", { className: "sw-cx-chartbox", ref: chartRef }, h9(StockChart, { stock, geometry, cursor, shown, dispatch, t })),
     h9(Legend2, { t })
   );
 }
@@ -22633,16 +22690,17 @@ function Note({ state, dispatch, t }) {
 }
 function ContextView({ model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice: notice2, text = null, t }) {
   const { stock } = model;
-  const shown = state.hover ?? state.cursor;
+  const cursor = state.cursor ?? stock?.series.drawn.at(-1).at;
+  const shown = state.hover ?? cursor;
   const graph = targetGraphOf(model.view, stock === null ? null : stock.series, graphWidth, t);
   const rings = selectionOf(graph, state.target, t)?.reads.flatMap(({ call }) => call === null ? [] : [call]) ?? [];
   return h9(
     "div",
     { className: "sw-cx" },
-    stock === null ? null : h9(Readout, { lines: readoutOf(stock.series, stock.line, shown, t), t }),
+    stock === null ? null : h9(Readout, { lines: readoutOf(stock.series, stock.line, shown, t) }),
     h9("p", { className: "sw-cx-ctx" }, [model.count, model.calls].filter((value) => value !== null).join(PART_SEPARATOR)),
     model.loading ? h9(Notice, { state: "context-loading" }, t("monitor.detail.loading")) : null,
-    stock === null ? null : h9(StockBlock, { stock, geometry: stockGeometryOf(stock.series, stock.line, width, t, rings), state, shown, chartRef, dispatch, t }),
+    stock === null ? null : h9(StockBlock, { stock, geometry: stockGeometryOf(stock.series, stock.line, width, t, rings), cursor, shown, chartRef, dispatch, t }),
     notice2,
     model.composition === null ? null : h9(CompositionSection, { composition: model.composition, t }),
     model.cache.list === null ? null : h9(RebuildList, { list: model.cache.list, state, dispatch, t }),
@@ -22736,29 +22794,42 @@ function CarrierCache({ evidence, t }) {
 }
 var seqText = (seq, t) => seq === null || seq === void 0 ? h10(Missing, { t }) : t("monitor.overview.seq", { seq });
 var selectionOf2 = (request) => request.options ?? {};
+var statusFactOf = (status, t) => [t("monitor.overview.status"), h10("span", { className: "sw-mon-status", "data-status": status }, t(`monitor.status.${status}`))];
+var callStateFactOf = (call, t) => [t("monitor.overview.callState"), t(`monitor.callState.${call.state}`)];
+var recordFactsOf = (ids, startLabel, t) => [
+  [t(startLabel), seqText(ids.start, t)],
+  [t("monitor.overview.recordCall"), seqText(ids.call, t)],
+  [t("monitor.overview.recordEnd"), seqText(ids.end, t)]
+];
+function selectionFactsOf(request, t) {
+  const { provider, model, reasoningEffort } = selectionOf2(request);
+  return [
+    [t("monitor.overview.provider"), provider ?? h10(Missing, { t })],
+    [t("monitor.overview.model"), model ?? h10(Missing, { t })],
+    ...reasoningEffort == null ? [] : [[t("monitor.overview.effort"), reasoningEffort]]
+  ];
+}
+var outcomeFactsOf = (row2, t) => [
+  ...row2.reason === null ? [] : [[t("monitor.overview.endReason"), h10(Pre, null, row2.reason)]],
+  ...row2.call.thrown === null ? [] : [[t("monitor.overview.thrown"), h10(Pre, null, row2.call.thrown)]]
+];
+var finishFactOf = (call, t) => [t("monitor.overview.finish"), call.finish ?? h10(Missing, { t })];
 function OverviewPage({ detail, payback = /* @__PURE__ */ new Map(), t }) {
   const { row: row2, ids, request } = detail;
   const status = shownStatusOf(row2, payback);
   const progress = payback.get(row2.id);
-  const { provider, model, reasoningEffort } = selectionOf2(request);
-  const present = (value) => value === void 0 || value === null ? h10(Missing, { t }) : value;
   const entries = [
-    [t("monitor.overview.status"), h10("span", { className: "sw-mon-status", "data-status": status }, t(`monitor.status.${status}`))],
+    statusFactOf(status, t),
     ...row2.status === "committed" ? [[t("monitor.overview.payback"), Number.isFinite(progress) ? `${progress}%` : NOT_AVAILABLE]] : [],
-    [t("monitor.overview.callState"), t(`monitor.callState.${row2.call.state}`)],
+    callStateFactOf(row2.call, t),
     [t("monitor.overview.carrierCache"), h10(CarrierCache, { evidence: row2.call.carrierCache, t })],
-    [t("monitor.overview.recordStart"), seqText(ids.start, t)],
-    [t("monitor.overview.recordCall"), seqText(ids.call, t)],
-    [t("monitor.overview.recordEnd"), seqText(ids.end, t)],
+    ...recordFactsOf(ids, "monitor.overview.recordStart", t),
     [t("monitor.overview.recordCarrier"), seqText(ids.carrier, t)],
     ...row2.slots === null ? [] : [[t("monitor.overview.slots"), row2.slots]],
-    [t("monitor.overview.provider"), present(provider)],
-    [t("monitor.overview.model"), present(model)],
-    ...reasoningEffort === void 0 || reasoningEffort === null ? [] : [[t("monitor.overview.effort"), reasoningEffort]],
+    ...selectionFactsOf(request, t),
     [t("monitor.overview.range"), t("monitor.overview.rangeValue", { first: row2.range.first, last: row2.range.last, count: row2.range.count })],
-    [t("monitor.overview.finish"), present(row2.call.finish)],
-    ...row2.reason === null ? [] : [[t("monitor.overview.endReason"), h10(Pre, null, row2.reason)]],
-    ...row2.call.thrown === null ? [] : [[t("monitor.overview.thrown"), h10(Pre, null, row2.call.thrown)]]
+    finishFactOf(row2.call, t),
+    ...outcomeFactsOf(row2, t)
   ];
   return h10(Facts, { entries });
 }
@@ -22794,10 +22865,7 @@ function RequestPage({ detail, t }) {
 }
 function ResponsePage({ detail, t }) {
   const { row: row2, response: response2 } = detail;
-  const outcome = [
-    ...row2.reason === null ? [] : [[t("monitor.overview.endReason"), h10(Pre, null, row2.reason)]],
-    ...row2.call.thrown === null ? [] : [[t("monitor.overview.thrown"), h10(Pre, null, row2.call.thrown)]]
-  ];
+  const outcome = outcomeFactsOf(row2, t);
   const outcomeSection = outcome.length === 0 ? null : h10(Section, { name: "outcome", title: t("monitor.response.outcome") }, h10(Facts, { entries: outcome }));
   const body = response2 === null ? h10("p", { className: "sw-mon-note" }, t("monitor.response.none")) : h10(
     import_react9.default.Fragment,
@@ -22821,25 +22889,28 @@ function ResponsePage({ detail, t }) {
     body
   );
 }
-function UsagePage({ detail, t }) {
+function FoldedUsage({ usage, t }) {
+  return h10(Section, { name: "folded", title: t("monitor.usage.folded") }, usage == null ? h10(Missing, { t }) : h10(Facts, { entries: [
+    [t("monitor.usage.input"), tokensOf(usage.input)],
+    [t("monitor.usage.output"), tokensOf(usage.output)],
+    [t("monitor.usage.cacheRead"), tokensOf(usage.cacheRead)],
+    [t("monitor.usage.cacheWrite"), tokensOf(usage.cacheWrite)]
+  ] }));
+}
+function UsagePage({ detail, context = true, t }) {
   const usage = detail.usage;
   const { folded, raw } = usage ?? {};
   const change = detail.row?.contextChange;
   return h10(
     import_react9.default.Fragment,
     null,
-    h10(Section, { name: "folded", title: t("monitor.usage.folded") }, folded === void 0 || folded === null ? h10(Missing, { t }) : h10(Facts, { entries: [
-      [t("monitor.usage.input"), tokensOf(folded.input)],
-      [t("monitor.usage.output"), tokensOf(folded.output)],
-      [t("monitor.usage.cacheRead"), tokensOf(folded.cacheRead)],
-      [t("monitor.usage.cacheWrite"), tokensOf(folded.cacheWrite)]
-    ] })),
-    h10(Section, { name: "context", title: t("monitor.usage.context") }, h10(Facts, { entries: [
+    h10(FoldedUsage, { usage: folded, t }),
+    context ? h10(Section, { name: "context", title: t("monitor.usage.context") }, h10(Facts, { entries: [
       [t("monitor.context.before"), tokensOf(change?.before)],
       [t("monitor.context.after"), tokensOf(change?.after)],
       [t("monitor.context.change"), contextChangeText(change, t, TOKEN_UNIT)],
       [t("monitor.context.miss"), tokensOf(change?.miss)]
-    ] })),
+    ] })) : null,
     h10(Section, { name: "raw", title: t("monitor.usage.raw") }, raw === void 0 || raw === null ? h10(Missing, { t }) : h10(Json, { value: raw }))
   );
 }
@@ -23046,6 +23117,9 @@ function HandoffSummaryPage({ detail, t }) {
 function HandoffFilesPage({ detail, t }) {
   return detail.files.length === 0 ? h10("p", { className: "sw-mon-note" }, t("monitor.handoff.files.none")) : h10(ReadFiles, { files: detail.files, t });
 }
+function CurrentFilesDetail({ result, t }) {
+  return h10(DetailBody, { result, t, render: ({ files, tiersByPath }) => files.length === 0 ? h10(Notice, { state: "current-files-empty" }, t("monitor.files.current.empty")) : h10(ReadFiles, { files, tiersByPath, t }) });
+}
 function HandoffTurnsPage({ detail, t }) {
   return h10(Section, { name: "turns" }, detail.turnPage === null ? h10(Missing, { t }) : h10(Pre, null, detail.turnPage));
 }
@@ -23054,7 +23128,7 @@ function HandoffLineagePage({ detail, t }) {
   return h10(Facts, { entries: detail.lineage.map((member) => [member.label, member.omitted === true ? t("monitor.handoff.lineage.omitted") : member.headline]) });
 }
 function TurnDetail({ turn, t }) {
-  const { user, note } = turn;
+  const { user, note, rows } = turn;
   return h10(
     import_react9.default.Fragment,
     null,
@@ -23063,10 +23137,69 @@ function TurnDetail({ turn, t }) {
       Section,
       { name: "note", title: t("monitor.handoff.turn.note") },
       note === null ? h10("p", { className: "sw-mon-empty", "data-sw-empty": "" }, t("monitor.handoff.turn.noNote")) : h10(WholeText, { text: note, t })
-    )
+    ),
+    rows.length === 0 ? null : h10(Section, { name: "rows", title: t("monitor.handoff.turn.rows") }, rows.map(({ text, user: own }, at) => h10(
+      "div",
+      { key: at, className: "sw-mon-block" },
+      own ? h10("span", { className: "sw-mon-label" }, t("monitor.handoff.turn.user")) : null,
+      h10(WholeText, { text, t })
+    )))
   );
 }
+function AuxiliaryOverview({ detail, startLabel, extra, t }) {
+  const { row: row2, ids, request } = detail;
+  return h10(Facts, { entries: [
+    statusFactOf(row2.status, t),
+    ...extra,
+    callStateFactOf(row2.call, t),
+    ...recordFactsOf(ids, startLabel, t),
+    ...selectionFactsOf(request, t),
+    finishFactOf(row2.call, t),
+    ...outcomeFactsOf(row2, t)
+  ] });
+}
+function ScoreOverviewPage({ detail, t }) {
+  return h10(AuxiliaryOverview, { detail, startLabel: "monitor.score.overview.recordStart", t, extra: [
+    [t("monitor.score.overview.calls"), t("monitor.meta.score.calls", { count: detail.row.calls })]
+  ] });
+}
+function GateOverviewPage({ detail, walletAlerts, t }) {
+  const extra = [];
+  const alertSeq = detail.row.verdict?.alertSeq;
+  if (alertSeq !== void 0) {
+    const alert = walletAlerts.find(({ id }) => id === alertSeq);
+    extra.push([t("monitor.gate.alert"), alert === void 0 ? seqText(alertSeq, t) : t("monitor.gate.alertLap", { lap: alert.lap, seq: alertSeq })]);
+  }
+  return h10(AuxiliaryOverview, { detail, startLabel: "monitor.gate.recordStart", extra, t });
+}
+function ScoreChangesPage({ detail, t }) {
+  const { change } = detail.row;
+  if (change === null) return h10("p", { className: "sw-mon-note" }, t("monitor.score.changes.none"));
+  const readings = [
+    ...change.resources == null ? [] : [[t("monitor.meta.score.resources"), scoreResourceText(change.resources)]],
+    ...change.u === null ? [] : [[t("dock.u"), scorePositionText(change.u)]]
+  ];
+  return h10(
+    import_react9.default.Fragment,
+    null,
+    h10(
+      Section,
+      { name: "tiers", title: t("monitor.score.changes.tiers", { count: change.tiers.length }) },
+      h10("ul", { className: "sw-mon-score-tiers", role: "list" }, change.tiers.map(({ key, from: from2, to: to2 }) => h10(
+        "li",
+        { key },
+        h10("span", { className: "sw-mon-score-tier" }, t("monitor.score.tier", { from: from2, to: to2 })),
+        h10("code", { className: "sw-mon-pre" }, key)
+      )))
+    ),
+    readings.length === 0 ? null : h10(Section, { name: "readings", title: t("monitor.score.changes.readings") }, h10(Facts, { entries: readings }))
+  );
+}
+var AuxiliaryUsagePage = (props) => h10(UsagePage, { ...props, context: false });
 var CALL_PAGES = { overview: OverviewPage, request: RequestPage, response: ResponsePage, summaries: SummariesPage, carried: CarriedPage, quote: QuotePage, usage: UsagePage, timing: TimingPage };
+var AUXILIARY_PAGES = { request: RequestPage, response: ResponsePage, usage: AuxiliaryUsagePage, timing: TimingPage };
+var SCORE_PAGES = { overview: ScoreOverviewPage, changes: ScoreChangesPage, ...AUXILIARY_PAGES };
+var GATE_PAGES = { overview: GateOverviewPage, ...AUXILIARY_PAGES };
 var SLOT_PAGES = { overview: SlotOverviewPage, summary: SlotSummaryPage, source: SlotSourcePage };
 var HANDOFF_PAGES = { overview: HandoffOverviewPage, summary: HandoffSummaryPage, files: HandoffFilesPage, turns: HandoffTurnsPage, lineage: HandoffLineagePage };
 var SETTLEMENT_PAGES = { payback: PaybackPage, context: ContextPage };
@@ -23111,6 +23244,12 @@ function SlotDetail({ detail, t }) {
   };
   return h10(PagedDetail, { pages, first: "summary", page, onPage: select, labels: "monitor.slotPage", detail, opened, open, t });
 }
+function ScoreDetail({ detail, now, t }) {
+  return h10(PagedDetail, { pages: SCORE_PAGES, first: "overview", labels: "monitor.page", detail, now, t });
+}
+function GateDetail({ detail, walletAlerts, now, t }) {
+  return h10(PagedDetail, { pages: GATE_PAGES, first: "overview", labels: "monitor.page", detail, walletAlerts, now, t });
+}
 function HandoffDetail({ detail, t }) {
   const pages = detail.row.type === "load" ? HANDOFF_PAGES : Object.fromEntries(Object.entries(HANDOFF_PAGES).filter(([name]) => name !== "lineage"));
   return h10(PagedDetail, { pages, first: "overview", labels: "monitor.handoffPage", detail, t });
@@ -23145,7 +23284,15 @@ function DetailBody({ result, t, render }) {
 // dsh/src/client/monitor-view.js
 var h11 = import_react10.default.createElement;
 var CLOCK_TICK_MS = 1e3;
-var ROW_LEVELS = { attempt: 1, call: 2, slot: 2, handoff: 1, settlement: 1, content: 2, turn: 2, placeholder: 2 };
+var ROW_LEVELS = { attempt: 1, call: 2, slot: 2, handoff: 1, settlement: 1, score: 1, gate: 1, "wallet-alert": 1, content: 2, turn: 2, placeholder: 2 };
+function gateTitle(position, t) {
+  const { epoch, ordinal } = position ?? { epoch: NOT_AVAILABLE, ordinal: NOT_AVAILABLE };
+  return t("monitor.object.gate", { epoch, ordinal });
+}
+function scoreTitle(position, t) {
+  const { epoch, ordinal } = position ?? { epoch: NOT_AVAILABLE, ordinal: NOT_AVAILABLE };
+  return t("monitor.object.score", { epoch, ordinal });
+}
 function titleOf(row2, t) {
   switch (row2.kind) {
     case "attempt":
@@ -23156,6 +23303,12 @@ function titleOf(row2, t) {
       return handoffTitle(row2.handoff, t);
     case "settlement":
       return t("monitor.object.settlement", { epoch: row2.settlement.epoch });
+    case "score":
+      return scoreTitle(row2, t);
+    case "gate":
+      return gateTitle(row2, t);
+    case "wallet-alert":
+      return t("monitor.object.walletAlert", { epoch: row2.epoch, ordinal: row2.ordinal });
     case "content":
       return t("monitor.object.handoffContent");
     case "turn":
@@ -23166,7 +23319,7 @@ function titleOf(row2, t) {
 }
 function emptyMarkerOf(row2, t) {
   if (row2.kind === "slot" && row2.slot.output === "") return t("monitor.slot.empty");
-  if (row2.kind === "turn" && row2.turn.note === null) return t("monitor.handoff.turn.noNote");
+  if (row2.kind === "turn" && row2.turn.note === null && row2.turn.rows.length === 0) return t("monitor.handoff.turn.noNote");
   if (row2.kind === "turn" && row2.turn.note === "") return t("monitor.slot.empty");
   return null;
 }
@@ -23182,37 +23335,44 @@ function Preview2({ preview: { input, output }, empty }) {
     shown === null ? null : h11("span", empty === null ? { className: "sw-mon-out" } : { className: "sw-mon-out sw-mon-empty", "data-sw-empty": "" }, shown)
   );
 }
-function Meta({ parts }) {
+function RowHead({ title, open, status, parts = [], placeholder, t }) {
+  const leading = open === void 0 ? { className: "sw-mon-leading" } : { type: "button", className: "sw-mon-leading sw-mon-toggle", "aria-expanded": open };
+  const icon = open !== void 0 ? "sw-mon-chevron" : placeholder === "loading" ? "sw-mon-spinner" : null;
   return h11(
-    "span",
-    { className: "sw-mon-meta" },
-    parts.map(({ part, text, title, attention, type, badge }) => h11(
+    "div",
+    { className: "sw-mon-head" },
+    h11(
+      open === void 0 ? "span" : "button",
+      leading,
+      icon === null ? null : h11("span", { className: icon, "aria-hidden": "true" }),
+      h11("span", { className: "sw-mon-title", "data-part": placeholder === void 0 ? "title" : "text", title }, title)
+    ),
+    status === void 0 ? null : h11("span", { className: "sw-mon-status", "data-part": "status", "data-status": status }, t(`monitor.status.${status}`)),
+    parts.map(({ part, text, title: title2, attention, type, zone, badge }) => h11(
       "span",
-      { key: part, className: "sw-mon-meta-item", "data-part": part, "data-sw-attention": attention ? "" : void 0, "data-type": type, title },
+      { key: part, className: "sw-mon-meta-item", "data-part": part, "data-sw-attention": attention ? "" : void 0, "data-type": type, "data-zone": zone, title: title2 },
       text,
       badge === void 0 ? null : h11("span", { className: "sw-mon-badge", role: "img", title: badge.title, "aria-label": badge.title }, badge.text)
     ))
   );
 }
 function MonitorRow({ row: row2, selected, now, dispatch, t }) {
-  const { kind, attempt, handoff } = row2;
+  const { kind, attempt, handoff, score, gate } = row2;
   const props = { className: "sw-mon-row", role: "treeitem", "data-sw-row": kind, "data-identity": row2.identity, "aria-level": ROW_LEVELS[kind] };
   if (kind === "placeholder") {
     const what = t(handoff === void 0 ? "monitor.leaves.summaries" : "monitor.leaves.turns");
     return h11(
       "div",
       { ...props, "data-sw-placeholder": row2.state },
-      h11(
-        "div",
-        { className: "sw-mon-head" },
-        row2.state === "loading" ? h11("span", { className: "sw-mon-spinner", "aria-hidden": "true" }) : null,
-        h11("span", { "data-part": "text" }, t(`monitor.leaves.${row2.state}`, { what }))
-      )
+      h11(RowHead, { title: t(`monitor.leaves.${row2.state}`, { what }), placeholder: row2.state, t })
     );
   }
-  const title = h11("span", { className: "sw-mon-title", "data-part": "title" }, titleOf(row2, t));
-  const preview = h11(Preview2, { preview: row2.preview, empty: emptyMarkerOf(row2, t) });
-  const toggle = h11("button", { type: "button", className: "sw-mon-toggle", "aria-expanded": row2.open }, h11("span", { className: "sw-mon-chevron", "aria-hidden": "true" }), title);
+  const title = titleOf(row2, t);
+  if (kind === "wallet-alert") {
+    props["data-sw-attention"] = "";
+    return h11("div", props, h11(RowHead, { title, parts: walletAlertMetaParts(row2.walletAlert, t), t }));
+  }
+  const preview = row2.preview === void 0 ? null : h11(Preview2, { preview: row2.preview, empty: emptyMarkerOf(row2, t) });
   if (kind === "attempt") {
     props["aria-expanded"] = row2.open;
     props.onClick = () => dispatch({ type: "toggle", attemptId: attempt.id, open: row2.open });
@@ -23221,27 +23381,22 @@ function MonitorRow({ row: row2, selected, now, dispatch, t }) {
     return h11(
       "div",
       props,
-      h11(
-        "div",
-        { className: "sw-mon-head" },
-        toggle,
-        h11("span", { className: "sw-mon-status", "data-part": "status", "data-status": row2.shownStatus }, t(`monitor.status.${row2.shownStatus}`)),
-        h11(Meta, { parts })
-      ),
+      h11(RowHead, { title, open: row2.open, status: row2.shownStatus, parts, t }),
       row2.open ? null : preview
     );
   }
   if (kind === "handoff") {
     props["aria-expanded"] = row2.open;
     props.onClick = () => dispatch({ type: "toggle", handoffId: handoff.id, open: row2.open });
-    return h11("div", props, h11("div", { className: "sw-mon-head" }, toggle, h11(Meta, { parts: handoffMetaParts(handoff, t) })), row2.open ? null : preview);
+    return h11("div", props, h11(RowHead, { title, open: row2.open, parts: handoffMetaParts(handoff, t), t }), row2.open ? null : preview);
   }
   const warningKeys = kind === "slot" ? attempt.slotWarnings?.[row2.slot.key]?.map((warning) => `monitor.warning.${warning}`) : row2.warningKeys;
   if (warningKeys?.length > 0) {
     props["data-sw-attention"] = "";
     props.title = props["aria-description"] = warningKeys.map((key) => t(key)).join(PART_SEPARATOR);
   }
-  const select = () => dispatch(handoff === void 0 ? { type: "select", kind, attemptId: attempt.id, slotKey: row2.slot?.key } : { type: "select", kind, handoffId: handoff.id, turn: row2.at });
+  const address = gate !== void 0 ? { gateId: gate.id } : score !== void 0 ? { scoreId: score.id } : handoff !== void 0 ? { handoffId: handoff.id, turn: row2.at } : { attemptId: attempt.id, slotKey: row2.slot?.key };
+  const select = () => dispatch({ type: "select", kind, ...address });
   props["aria-selected"] = selected;
   props.tabIndex = 0;
   props.onClick = select;
@@ -23250,8 +23405,16 @@ function MonitorRow({ row: row2, selected, now, dispatch, t }) {
     event.preventDefault();
     select();
   };
-  if (kind === "settlement") return h11("div", props, h11("div", { className: "sw-mon-head" }, title, h11(Meta, { parts: settlementMetaParts(row2.settlement, t) })));
-  return h11("div", props, h11("div", { className: "sw-mon-head" }, title), preview);
+  if (kind === "settlement") return h11("div", props, h11(RowHead, { title, parts: settlementMetaParts(row2.settlement, t), t }));
+  if (kind === "score") {
+    if (isScoreWarned(score)) props["data-sw-attention"] = "";
+    return h11("div", props, h11(RowHead, { title, status: score.status, parts: scoreMetaParts(score, now, t), t }));
+  }
+  if (kind === "gate") {
+    if (isGateWarned(gate)) props["data-sw-attention"] = "";
+    return h11("div", props, h11(RowHead, { title, status: gate.status, parts: gateMetaParts(gate, now, t), t }));
+  }
+  return h11("div", props, h11(RowHead, { title, t }), preview);
 }
 function MonitorList({ rows, selected, now, dispatch, t }) {
   return h11(
@@ -23307,6 +23470,8 @@ function ResizeHandle({ width, dispatch, t }) {
 var CALL_ENDPOINT = "inner-monitor/call";
 var SLOT_ENDPOINT = "inner-monitor/slot";
 var HANDOFF_ENDPOINT = "inner-monitor/handoff";
+var SCORE_ENDPOINT = "inner-monitor/score";
+var GATE_ENDPOINT = "inner-monitor/gate";
 function CallDrawerBody({ monitor, attemptId, payback, now, t }) {
   const result = useResult(monitor.resource({ endpoint: CALL_ENDPOINT, attempt: attemptId }));
   return h11(DetailBody, { result, t, render: (detail) => h11(CallDetail, { detail, monitor, attemptId, payback, now, t }) });
@@ -23319,6 +23484,14 @@ function HandoffDrawerBody({ monitor, handoffId, t }) {
   const result = useResult(monitor.resource({ endpoint: HANDOFF_ENDPOINT, handoff: handoffId }));
   return h11(DetailBody, { result, t, render: (detail) => h11(HandoffDetail, { detail, t }) });
 }
+function ScoreDrawerBody({ monitor, scoreId, now, t }) {
+  const result = useResult(monitor.resource({ endpoint: SCORE_ENDPOINT, score: scoreId }));
+  return h11(DetailBody, { result, t, render: (detail) => h11(ScoreDetail, { detail, now, t }) });
+}
+function GateDrawerBody({ monitor, gateId, walletAlerts, now, t }) {
+  const result = useResult(monitor.resource({ endpoint: GATE_ENDPOINT, gate: gateId }));
+  return h11(DetailBody, { result, t, render: (detail) => h11(GateDetail, { detail, walletAlerts, now, t }) });
+}
 function TurnDrawerBody({ monitor, handoffId, turn, t }) {
   const result = useResult(monitor.resource({ endpoint: HANDOFF_ENDPOINT, handoff: handoffId }));
   return h11(DetailBody, { result, t, render: (detail) => h11(TurnDetail, { turn: detail.turns[turn], t }) });
@@ -23328,10 +23501,10 @@ function TurnSubtitle({ monitor, handoffId, turn }) {
   const address = result?.kind === "ready" ? result.value.turns[turn].address : null;
   return address === null ? null : h11("p", { className: "sw-mon-drawer-sub" }, address);
 }
-function MonitorDrawer({ state, monitor, session, ordinals, payback, handoffs = [], settlements, now, dispatch, t }) {
+function MonitorDrawer({ state, monitor, session, ordinals, payback, handoffs = [], scores = [], gates = [], walletAlerts = [], settlements, now, dispatch, t }) {
   const { selected, drawerWidth } = state;
   if (selected === null) return null;
-  const { kind, identity, attemptId, slotKey, handoffId, turn } = selected;
+  const { kind, identity, attemptId, slotKey, handoffId, turn, scoreId, gateId } = selected;
   let title;
   let subtitle;
   let body;
@@ -23340,14 +23513,25 @@ function MonitorDrawer({ state, monitor, session, ordinals, payback, handoffs = 
     title = base === null ? t("monitor.toolbar.currentSettlement") : t("monitor.drawer.settlement", { epoch: base.epoch });
     subtitle = base === null ? null : h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.settlement.current.through", { step: base.steps }));
     body = h11(CurrentSettlementDetail, { key: identity, result: selected.result, monitor, t });
+  } else if (kind === "current-files") {
+    title = t("monitor.toolbar.currentFiles");
+    body = h11(CurrentFilesDetail, { key: identity, result: selected.result, t });
   } else if (kind === "settlement") {
     const settlement = settlements.get(handoffId);
     title = t("monitor.drawer.settlement", { epoch: settlement === void 0 ? NOT_AVAILABLE : settlement.epoch });
     subtitle = h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.handoffId", { id: handoffId }));
     body = h11(SettlementDetail, { key: identity, settlement, handoffId, monitor, session, t });
+  } else if (kind === "score") {
+    title = scoreTitle(ordinalsOf(scores)[scoreId], t);
+    subtitle = h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.scoreId", { id: scoreId }));
+    body = h11(ScoreDrawerBody, { key: identity, monitor, scoreId, now, t });
+  } else if (kind === "gate") {
+    title = gateTitle(ordinalsOf(gates)[gateId], t);
+    subtitle = h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.overview.seq", { seq: gateId }));
+    body = h11(GateDrawerBody, { key: identity, monitor, gateId, walletAlerts, now, t });
   } else if (kind === "content" || kind === "turn") {
     const listed = handoffs.find((handoff) => handoff.id === handoffId);
-    title = t(kind === "turn" ? "monitor.drawer.handoffTurn" : "monitor.drawer.handoff", { epoch: listed === void 0 ? NOT_AVAILABLE : handoffSegmentOf(listed) });
+    title = t(kind === "turn" ? "monitor.drawer.handoffTurn" : "monitor.drawer.handoff", { epoch: listed === void 0 ? NOT_AVAILABLE : displaySegmentOf(listed) });
     subtitle = kind === "turn" ? h11(TurnSubtitle, { key: identity, monitor, handoffId, turn }) : h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.handoffId", { id: handoffId }));
     body = kind === "turn" ? h11(TurnDrawerBody, { key: identity, monitor, handoffId, turn, t }) : h11(HandoffDrawerBody, { key: identity, monitor, handoffId, t });
   } else {
@@ -23398,7 +23582,7 @@ function useLists(monitor, source, ids) {
   const feed = import_react10.default.useMemo(() => listFeed(monitor, source, ids), [monitor, source, ids.join()]);
   return import_react10.default.useSyncExternalStore(feed.subscribe, feed.snapshot, feed.snapshot);
 }
-function MonitorToolbar({ filter, dispatch, openCurrent, currentOpen = false, t }) {
+function MonitorToolbar({ filter, dispatch, openCurrent, currentOpen = false, openCurrentFiles, currentFilesOpen = false, t }) {
   const button = (props, text) => h11("button", { type: "button", className: "sw-mon-fbtn", ...props }, text);
   return h11(
     "div",
@@ -23414,14 +23598,19 @@ function MonitorToolbar({ filter, dispatch, openCurrent, currentOpen = false, t 
       button({ onClick: () => dispatch({ type: "collapse" }) }, t("monitor.filter.collapseAll")),
       button({ "data-act": "warned", "aria-pressed": filter.warned, onClick: () => dispatch({ type: "warned", warned: !filter.warned }) }, t("monitor.filter.warned"))
     ),
-    button({ "aria-expanded": currentOpen, onClick: openCurrent }, t("monitor.toolbar.currentSettlement"))
+    button({ "aria-expanded": currentOpen, onClick: openCurrent }, t("monitor.toolbar.currentSettlement")),
+    button({ "aria-expanded": currentFilesOpen, onClick: openCurrentFiles }, t("monitor.toolbar.currentFiles"))
   );
 }
-function MonitorSplit({ attempts, handoffs, listNotice = null, monitor, session, state, dispatch, t }) {
+var hasSelectableEvents = ({ attempts, handoffs, scores, gates }) => attempts.length > 0 || handoffs.length > 0 || scores.length > 0 || gates.length > 0;
+var hasAnyEvent = (rows) => rows.walletAlerts.length > 0 || hasSelectableEvents(rows);
+function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlerts = [], listNotice = null, monitor, session, state, dispatch, t }) {
   const paneRef = import_react10.default.useRef(null);
   const placed = import_react10.default.useRef(false);
-  const hasEvents = attempts.length > 0 || handoffs.length > 0;
+  const groups = { attempts, handoffs, scores, gates, walletAlerts };
+  const hasEvents = hasAnyEvent(groups);
   const currentOpen = state.selected?.kind === "current-settlement";
+  const currentFilesOpen = state.selected?.kind === "current-files";
   async function openCurrent() {
     if (currentOpen) return;
     const request = /* @__PURE__ */ Symbol();
@@ -23429,8 +23618,21 @@ function MonitorSplit({ attempts, handoffs, listNotice = null, monitor, session,
     const result = await monitor.readCurrentSettlement();
     dispatch({ type: "current-settlement-result", request, result });
   }
+  async function openCurrentFiles() {
+    if (currentFilesOpen) return;
+    const request = new AbortController();
+    dispatch({ type: "open-current-files", request });
+    const result = await monitor.readCurrentFiles(request.signal);
+    if (!request.signal.aborted) dispatch({ type: "current-files-result", request, result });
+  }
+  const filesRequest = currentFilesOpen ? state.selected.request : null;
+  import_react10.default.useEffect(() => {
+    if (filesRequest !== null) return () => {
+      filesRequest.abort();
+    };
+  }, [filesRequest]);
   const [now, setNow] = import_react10.default.useState(() => Date.now());
-  const running = attempts.some((attempt) => ACTIVE_STATUSES.includes(attempt.status));
+  const running = [...attempts, ...scores, ...gates].some(({ status }) => ACTIVE_STATUSES.includes(status));
   import_react10.default.useEffect(() => {
     if (!running) return void 0;
     setNow(Date.now());
@@ -23450,11 +23652,11 @@ function MonitorSplit({ attempts, handoffs, listNotice = null, monitor, session,
   const shown = visibleGroups(attempts, handoffs, state.filter);
   const expanded = shown.attempts.filter((attempt) => isOpen(state, attempt.id) && attempt.status === "committed" && (!state.filter.warned || hasSlotWarnings(attempt))).map((attempt) => attempt.id);
   const expandedHandoffs = shown.handoffs.filter((handoff) => isOpen(state, handoff.id)).map((handoff) => handoff.id);
-  const rows = flattenRows(attempts, useLists(monitor, SLOT_LISTS, expanded), state, handoffs, useLists(monitor, TURN_LISTS, expandedHandoffs));
+  const rows = flattenRows(attempts, useLists(monitor, SLOT_LISTS, expanded), state, handoffs, useLists(monitor, TURN_LISTS, expandedHandoffs), scores, walletAlerts, gates);
   return h11(
     import_react10.default.Fragment,
     null,
-    h11(MonitorToolbar, { filter: hasEvents ? state.filter : null, dispatch, openCurrent, currentOpen, t }),
+    h11(MonitorToolbar, { filter: hasEvents ? state.filter : null, dispatch, openCurrent, currentOpen, openCurrentFiles, currentFilesOpen, t }),
     h11(
       "div",
       { className: "sw-mon-split", "data-sw-monitor-split": "" },
@@ -23468,23 +23670,24 @@ function MonitorSplit({ attempts, handoffs, listNotice = null, monitor, session,
           if (event.target === event.currentTarget) dispatch({ type: "clear" });
         }
       }, listNotice ?? (rows.length === 0 ? h11(Notice, { state: "filter-empty" }, t("monitor.filter.empty")) : h11(MonitorList, { rows, selected: state.selected?.identity ?? null, now, dispatch, t }))),
-      hasEvents || currentOpen ? h11(MonitorDrawer, { state, monitor, session, ordinals: ordinalsOf(attempts), payback: paybackOf(attempts, handoffs), handoffs, settlements: settlementsOf(attempts, handoffs), now, dispatch, t }) : null
+      hasSelectableEvents(groups) || currentOpen || currentFilesOpen ? h11(MonitorDrawer, { state, monitor, session, ordinals: ordinalsOf(attempts), payback: paybackOf(attempts, handoffs), handoffs, scores, gates, walletAlerts, settlements: settlementsOf(attempts, handoffs), now, dispatch, t }) : null
     )
   );
 }
-function MonitorContent({ monitor, session, state, dispatch, t }) {
-  const rows = useResult(monitor.rows);
-  const { attempts = [], handoffs = [] } = rows ?? {};
-  const notice2 = rows?.kind === "ready" ? attempts.length + handoffs.length === 0 ? "empty" : null : rows?.kind ?? "loading";
-  const listNotice = notice2 === null ? null : h11(Notice, { state: `rows-${notice2}` }, t(`monitor.rows.${notice2}`, notice2 === "unreachable" ? { message: rows.message } : void 0));
-  return h11(MonitorSplit, { attempts, handoffs, listNotice, monitor, session, state, dispatch, t });
-}
-function InnerCompactionView({ monitor, session, t }) {
+function MonitorContent({ monitor, session, t }) {
   const [state, dispatch] = import_react10.default.useReducer(reduceView, void 0, createViewState);
+  const rows = useResult(monitor.rows);
+  const { attempts = [], handoffs = [], scores = [], gates = [], walletAlerts = [] } = rows ?? {};
+  const groups = { attempts, handoffs, scores, gates, walletAlerts };
+  const notice2 = rows?.kind === "ready" ? hasAnyEvent(groups) ? null : "empty" : rows?.kind ?? "loading";
+  const listNotice = notice2 === null ? null : h11(Notice, { state: `rows-${notice2}` }, t(`monitor.rows.${notice2}`, notice2 === "unreachable" ? { message: rows.message } : void 0));
+  return h11(MonitorSplit, { ...groups, listNotice, monitor, session, state, dispatch, t });
+}
+function InnerCompactionView({ sessionId, monitor, session, t }) {
   return h11(
     "div",
     { className: "sw-mon", "data-sw-monitor": "", "data-conversation-composer-overlay": "" },
-    h11(MonitorContent, { monitor, session, state, dispatch, t })
+    h11(MonitorContent, { key: sessionId, monitor, session, t })
   );
 }
 
@@ -23612,6 +23815,31 @@ function createIntegrationStatus({ call }) {
       const failure = reply.value?.failure ?? null;
       if (failure?.cause === snapshot.failure?.cause) return;
       snapshot = { failure };
+      for (const listener of [...listeners]) listener();
+    }
+  };
+}
+function createCalibratedFamilies({ call }) {
+  let snapshot = { families: [] };
+  const listeners = /* @__PURE__ */ new Set();
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    async load() {
+      let reply;
+      try {
+        reply = await call("model-policy/calibrated", {});
+      } catch {
+        return;
+      }
+      const families = reply?.ok === true && Array.isArray(reply.value?.families) ? reply.value.families : null;
+      if (families === null || families.join("\n") === snapshot.families.join("\n")) return;
+      snapshot = { families };
       for (const listener of [...listeners]) listener();
     }
   };
@@ -23865,9 +24093,10 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
     )
   );
 }
-function CompactionSettings({ form, integration, carrier, responses, t }) {
+function CompactionSettings({ form, integration, calibrated, carrier, responses, t }) {
   const snapshot = useSnapshot(form);
   const { failure } = useSnapshot(integration);
+  const { families } = useSnapshot(calibrated);
   const id = import_react12.default.useId();
   import_react12.default.useEffect(() => {
     void form.loadModels();
@@ -23878,6 +24107,9 @@ function CompactionSettings({ form, integration, carrier, responses, t }) {
   import_react12.default.useEffect(() => {
     void integration.load();
   }, [integration]);
+  import_react12.default.useEffect(() => {
+    void calibrated.load();
+  }, [calibrated]);
   const heading = h13("h2", { className: "sw-set-heading" }, t("settings.title"));
   if (snapshot.status !== "ready") {
     return h13("section", { className: "sw-set" }, heading, h13(IntegrationFailure, { failure, t }), h13("p", { className: "sw-set-note", role: "status" }, t(NOTICE_TEXT[snapshot.status])), h13(CarrierCacheRow, { carrier, responses, id, t }));
@@ -23908,10 +24140,16 @@ function CompactionSettings({ form, integration, carrier, responses, t }) {
     snapshot.writable ? null : h13("p", { className: "sw-set-note", role: "status" }, t("settings.readOnly")),
     h13("h3", { className: "sw-set-group" }, t("settings.group.experimental")),
     h13(Row2, { id: `${id}-show`, title: t("settings.show.title"), description: t("settings.show.description"), notes: [] }, toggle("showCompactionOption", t("settings.show.title"))),
+    h13(Row2, { id: `${id}-handoff`, title: t("settings.autoHandoff.title"), description: t("settings.autoHandoff.description"), notes: [] }, toggle("autoHandoff", t("settings.autoHandoff.title"))),
     h13("h3", { className: "sw-set-group" }, t("settings.group.preferences")),
     h13(
       Row2,
-      { id: `${id}-policy`, title: t("settings.policy.title"), description: t("settings.policy.description"), notes: [] },
+      {
+        id: `${id}-policy`,
+        title: t("settings.policy.title"),
+        description: t("settings.policy.description"),
+        notes: []
+      },
       h13("select", {
         className: "sw-set-select",
         value: values.compactionPreset,
@@ -23928,6 +24166,21 @@ function CompactionSettings({ form, integration, carrier, responses, t }) {
       h13(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })
     ),
     h13(Row2, { id: `${id}-inherit`, title: t("settings.inherit.title"), description: t("settings.inherit.description"), notes: [] }, toggle("subagentsInheritCompaction", t("settings.inherit.title"))),
+    h13("h3", { className: "sw-set-group" }, t("settings.group.scoring")),
+    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
+    h13(Row2, {
+      id: `${id}-score`,
+      title: t("settings.score.title"),
+      description: t("settings.score.description"),
+      notes: values.autoHandoff ? [h13("p", { key: "locked", className: "sw-set-note", role: "status" }, t("settings.score.lockedByAutoHandoff"))] : []
+    }, h13(Switch, {
+      checked: values.bucketScoreCalibration || values.autoHandoff === true,
+      label: t("settings.score.title"),
+      disabled: locked || values.autoHandoff === true,
+      onChange: (next) => {
+        form.set("bucketScoreCalibration", next);
+      }
+    })),
     h13(CarrierCacheRow, { carrier, responses, id, t }),
     h13(
       "div",
@@ -23943,13 +24196,15 @@ function CompactionSettings({ form, integration, carrier, responses, t }) {
         } },
         t(snapshot.saving ? "settings.saving" : "settings.save")
       )
-    )
+    ),
+    families.length > 0 ? h13("p", { className: "sw-set-note", "data-sw-calibrated": "" }, t("settings.policy.calibrated", { models: families.join("/") })) : null
   );
 }
 var SETTINGS_SECTION_ORDER = 30;
 function registerSettingsSection(child, { t, call }) {
   const form = bindSettingsForm(child);
   const integration = createIntegrationStatus({ call });
+  const calibrated = createCalibratedFamilies({ call });
   const carrier = createCarrierCacheStore({ call });
   const responses = createResponsesBreakpointStore({ entry: child.configForms.get(SETTINGS_ENTRY) });
   child.slots.inject("settings.section", () => child.slots.register({
@@ -23958,7 +24213,7 @@ function registerSettingsSection(child, { t, call }) {
     order: SETTINGS_SECTION_ORDER,
     locale: NS,
     label: () => t("settings.nav"),
-    inject: () => ({ form, integration, carrier, responses })
+    inject: () => ({ form, integration, calibrated, carrier, responses })
   }, CompactionSettings));
 }
 
@@ -24462,46 +24717,73 @@ body {
   outline-offset: -1px;
 }
 
-/* \u2500\u2500 Checkbox \u2500\u2500\u2500 */
-#sw-buckets .bucket-cb {
-  width: 12px;
-  height: 12px;
+/* \u2500\u2500 Tier control \u2500\u2500\u2500 */
+#sw-buckets .bucket-tier {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
   border: 1.5px solid var(--mute);
   border-radius: 3px;
   flex-shrink: 0;
   cursor: pointer;
-  position: relative;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--txt-dim);
   transition: all 0.15s;
 }
 
-#sw-buckets .bucket-cb.checked {
+/* A row that is no scoring object keeps the place of the control, and nothing of it. */
+#sw-buckets .bucket-tier.is-none {
+  border-color: transparent;
+  cursor: default;
+}
+
+/* A file or a skill shows its tier: A solid, N dashed, R amber, S sky. */
+#sw-buckets .bucket-tier[data-tier="A"] {
+  background: var(--mint);
+  border-color: var(--mint);
+  color: var(--sw-on-mint, #052018);
+}
+
+#sw-buckets .bucket-tier[data-tier="N"] {
+  border-style: dashed;
+  color: var(--mute);
+}
+
+#sw-buckets .bucket-tier[data-tier="R"] {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+#sw-buckets .bucket-tier[data-tier="S"] {
+  border-color: var(--sky);
+  color: var(--sky);
+}
+
+/* A directory shows its files together: solid at all A, hollow at all N, a triangle between. */
+#sw-buckets .bucket-tier[data-state="A"] {
   background: var(--mint);
   border-color: var(--mint);
 }
 
-#sw-buckets .bucket-cb.checked::after {
-  content: "";
-  position: absolute;
-  top: 0.5px;
-  left: 3px;
-  width: 4px;
-  height: 6.5px;
-  border: solid var(--sw-on-mint, #052018);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-
-#sw-buckets .bucket-cb.locked {
-  background: var(--mute);
+#sw-buckets .bucket-tier[data-state="N"] {
+  background: transparent;
   border-color: var(--mute);
-  cursor: default;
-  opacity: 0.35;
 }
 
-/* Half-select (indeterminate) state for directories */
-#sw-buckets .bucket-cb.half {
+#sw-buckets .bucket-tier[data-state="mixed"] {
   background: linear-gradient(135deg, var(--mint) 50%, transparent 50%);
   border-color: var(--mint);
+}
+
+/* A row holding a tier not yet delivered; the formal tier colours and dims no row. */
+#sw-buckets .bucket-row.is-pending,
+#sw-buckets .bucket-row.is-pending:hover {
+  background-color: var(--sw-pending, rgba(79, 224, 176, 0.1));
 }
 
 /* \u2500\u2500 Expand toggle \u2500\u2500\u2500 */
@@ -24633,16 +24915,40 @@ body {
 #sw-buckets .bucket-bar.color-mute  { background: var(--mute); }
 #sw-buckets .bucket-bar.color-sky   { background: var(--sky); }
 
+/* A file or a skill: the light layer is what the row attributes, the solid fill what the baseline counts of it. */
+#sw-buckets .bucket-bar.is-layered {
+  position: relative;
+  background: none;
+  color: var(--mint);
+}
+#sw-buckets .bucket-bar.is-layered.color-amber { color: var(--amber); }
+#sw-buckets .bucket-bar.is-layered.color-coral { color: var(--coral); }
+#sw-buckets .bucket-bar.is-layered.color-mute  { color: var(--mute); }
+#sw-buckets .bucket-bar.is-layered.color-sky   { color: var(--sky); }
+
+#sw-buckets .bucket-bar.is-layered::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.28;
+}
+
+#sw-buckets .bucket-bar .bucket-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+  background: currentColor;
+}
+
 /* \u2500\u2500 Churn tier: path name coloring \u2500\u2500 */
 #sw-buckets .bucket-name.churn-med  { color: var(--amber); }
 #sw-buckets .bucket-name.churn-high { color: var(--coral); }
 #sw-buckets .bucket-name.is-dir-name.churn-med  { color: var(--amber); opacity: 0.85; }
 #sw-buckets .bucket-name.is-dir-name.churn-high { color: var(--coral); opacity: 0.85; }
-
-/* \u2500\u2500 Excluded rows \u2500\u2500 */
-#sw-buckets .bucket-row.is-excluded { opacity: 0.5; }
-#sw-buckets .bucket-row.is-excluded .bucket-cb { border-style: dashed; }
-#sw-buckets .bucket-row.is-excluded .bucket-name { font-style: italic; color: var(--mute); }
 
 /* \u2500\u2500 Section separator \u2500\u2500\u2500 */
 #sw-buckets .bucket-sep {
@@ -24654,20 +24960,6 @@ body {
 /* \u2500\u2500 Dir children container \u2500\u2500\u2500 */
 #sw-buckets .bucket-dir-children {
   /* display:none toggled by JS when collapsed */
-}
-
-/* Override indicator \u2014 wavy underline on filename */
-#sw-buckets .bucket-name[data-override] {
-  text-decoration: underline wavy;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
-  overflow: visible;
-}
-#sw-buckets .bucket-name[data-override="include"] {
-  text-decoration-color: var(--sw-ok, rgba(79, 224, 176, 0.4));
-}
-#sw-buckets .bucket-name[data-override="exclude"] {
-  text-decoration-color: var(--sw-bad, rgba(255, 117, 102, 0.4));
 }
 
 /* \u2500\u2500 Footer \u2500\u2500\u2500 */
@@ -24682,34 +24974,11 @@ body {
   position: relative;
 }
 
-#sw-buckets .bucket-copy-btn {
+#sw-buckets .bucket-discard-btn {
   font-family: "JetBrains Mono", monospace;
   font-size: 10px;
-  background: var(--mint);
-  border: 1px solid var(--mint);
-  border-radius: 8px;
-  padding: 6px 12px;
-  color: var(--sw-on-mint, #052018);
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-#sw-buckets .bucket-copy-btn:hover {
-  opacity: var(--sw-hover-opacity, 0.85);
-}
-
-#sw-buckets .bucket-copy-btn.copied {
-  background: var(--mint-dim);
-  border-color: var(--mint);
-  color: var(--sw-on-fill, var(--mint));
-}
-
-#sw-buckets .bucket-reset-btn {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  color: var(--mute);
-  border: 1px solid var(--edge);
+  color: var(--txt-dim);
+  border: 1px solid var(--txt-dim);
   border-radius: 8px;
   padding: 6px 12px;
   background: none;
@@ -24717,9 +24986,8 @@ body {
   transition: all 0.2s;
 }
 
-#sw-buckets .bucket-reset-btn.active {
-  color: var(--txt-dim);
-  border-color: var(--txt-dim);
+#sw-buckets .bucket-discard-btn[hidden] {
+  display: none;
 }
 
 #sw-buckets .bucket-apply-btn {
@@ -24751,52 +25019,6 @@ body {
   font-size: 9px;
   color: var(--amber);
   white-space: nowrap;
-}
-
-/* \u2500\u2500 Copy overlay \u2500\u2500\u2500 */
-#sw-buckets .bucket-copy-overlay {
-  position: absolute;
-  inset: 0;
-  border-radius: 18px;
-  background: var(--sw-overlay, rgba(23, 30, 35, 0.96));
-  border: 1px solid var(--edge);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 18px 20px;
-  z-index: 10;
-}
-
-#sw-buckets .bucket-copy-overlay textarea {
-  flex: 1;
-  background: var(--card2);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  color: var(--txt-dim);
-  font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  line-height: 1.6;
-  padding: 10px 12px;
-  resize: none;
-  outline: none;
-}
-
-#sw-buckets .bucket-copy-overlay-dismiss {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  color: var(--txt-dim);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  padding: 6px 12px;
-  background: none;
-  cursor: pointer;
-  align-self: flex-end;
-  transition: all 0.2s;
-}
-
-#sw-buckets .bucket-copy-overlay-dismiss:hover {
-  border-color: var(--mint-dim);
-  color: var(--txt);
 }
 
 /* \u2500\u2500 Loading States \u2500\u2500\u2500 */
@@ -25666,6 +25888,7 @@ body {
   --sw-fl-warn: var(--amber);
   --sw-fl-mono: "JetBrains Mono", monospace;
   --sw-fl-sep-font: 11px/16px "Inter", system-ui, sans-serif;
+  --sw-fl-count: var(--mint);
   width: min(720px, 100vw);
 }
 
@@ -25710,6 +25933,17 @@ body {
   color: var(--txt);
 }
 
+.sw-filedrawer-counted {
+  margin-top: 4px;
+  color: var(--txt-dim);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.sw-filedrawer-counted:empty {
+  display: none;
+}
+
 .sw-filedrawer-rows {
   container-type: inline-size;
 }
@@ -25748,10 +25982,10 @@ body {
 `;
 
 // public/themes/h.css
-var h_default = '/* h.css \u2014 H theme: tokens + full component styles (ev-range). */\n\n:root {\n  /* Surface hierarchy */\n  --bg: #0e1114;\n  --bg2: #141a1e;\n  --card: #171e23;\n  --card2: #1b232a;\n  --edge: #252f37;\n\n  /* Accent palette */\n  --mint: #4fe0b0;\n  --mint-dim: #2a5f4e;\n  --sky: #6cc6f0;\n  --amber: #ffc24d;\n  --amber-dim: #7a5a20;\n  --coral: #ff7566;\n  --coral-dim: #7a2a22;\n\n  /* Text hierarchy */\n  --txt: #eef3f6;\n  --txt-dim: #93a1ab;\n  --mute: #5a6a75;\n\n  /* Zone colors for depthAux gradient */\n  --zone-shallow: #3f8a6a;\n  --zone-entry: #6cc6f0;\n  --zone-sweet: #4fe0b0;\n  --zone-deep: #ffc24d;\n  --zone-wall: #ff7566;\n}\n\nbody {\n  background: radial-gradient(120% 80% at 50% -10%, #17242a 0%, var(--bg) 60%, #0a0d0f 100%);\n  color: var(--txt);\n  font-family: "Inter", system-ui, sans-serif;\n}\n\n/* \u2500\u2500 Chrome bar \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-chrome-bar {\n  display: contents;\n}\n\n.sw-chrome-mark {\n  width: 32px;\n  height: 32px;\n  border-radius: 9px;\n  background: linear-gradient(135deg, var(--mint), #2f9c7c);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: #052018;\n  font-family: "Sora", sans-serif;\n  font-weight: 700;\n  font-size: 14px;\n  flex-shrink: 0;\n}\n\n.sw-chrome-title {\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 18px;\n  letter-spacing: -0.01em;\n  color: var(--txt);\n  white-space: nowrap;\n}\n\n.sw-chrome-tag {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  letter-spacing: 0.18em;\n  color: var(--mute);\n  text-transform: uppercase;\n}\n\n.sw-chrome-spacer {\n  flex: 1;\n}\n\n.sw-chrome-conn {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mint);\n  background: rgba(79, 224, 176, 0.1);\n  border: 1px solid var(--mint-dim);\n  border-radius: 20px;\n  corner-shape: round;\n  padding: 4px 11px;\n}\n\n.sw-chrome-conn-dot {\n  display: inline-block;\n  width: 6px;\n  height: 6px;\n  border-radius: 50%;\n  corner-shape: round;\n  background: var(--mint);\n  box-shadow: 0 0 7px var(--mint);\n  flex-shrink: 0;\n}\n\n.sw-chrome-conn-label {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n}\n\n.sw-chrome-meta {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n}\n\n.sw-chrome-stop-banner {\n  position: sticky;\n  top: 0;\n  z-index: 10;\n  background: var(--coral);\n  color: #fff;\n  font-weight: bold;\n  padding: 8px 16px;\n  border-radius: 6px;\n  margin-bottom: 12px;\n  font-size: 13px;\n}\n\n/* \u2500\u2500 Pricing chip \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-pricing-wrapper {\n  display: inline-flex;\n  position: relative;\n  flex-shrink: 0;\n}\n\n.sw-pricing-chip {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10.5px;\n  color: var(--txt-dim);\n  cursor: pointer;\n  user-select: none;\n  background: var(--bg2);\n  border: 1px solid var(--edge);\n  border-radius: 20px;\n  corner-shape: round;\n  padding: 5px 12px;\n  line-height: 1.4;\n}\n\n.sw-pricing-chip:hover {\n  border-color: var(--mint-dim);\n}\n\n.sw-pricing-chip-label b {\n  color: var(--sky);\n}\n\n.sw-pricing-popover {\n  display: none;\n  position: absolute;\n  top: calc(100% + 6px);\n  right: 0;\n  z-index: 20;\n  width: 340px;\n  background: var(--card);\n  border: 1px solid var(--edge);\n  border-radius: 14px;\n  padding: 16px 18px;\n  box-shadow: var(--sw-shadow-float, 0 16px 40px rgba(0, 0, 0, 0.5));\n  font-size: 0.85em;\n  font-family: "Inter", sans-serif;\n}\n\n.sw-pricing-popover .pp-h {\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 14px;\n  margin-bottom: 12px;\n  color: var(--txt);\n}\n\n.sw-pricing-popover .pp-h span {\n  font-family: "Inter", sans-serif;\n  font-weight: 400;\n  font-size: 11px;\n  color: var(--mute);\n  margin-left: 6px;\n}\n\n\n\n\n\n.sw-pricing-prow {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: 12px;\n  margin-bottom: 12px;\n}\n\n.sw-pricing-pf label {\n  display: block;\n  font-size: 11px;\n  color: var(--txt-dim);\n  margin-bottom: 6px;\n}\n\n.sw-pricing-ib {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  background: var(--sw-field, #0d1214);\n  border: 1px solid var(--edge);\n  border-radius: 11px;\n  padding: 9px 12px;\n}\n\n.sw-pricing-ib:focus-within {\n  border-color: var(--mint-dim);\n}\n\n.sw-pricing-ib span {\n  color: var(--mute);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 13px;\n}\n\n.sw-pricing-ib input {\n  background: transparent;\n  border: 0;\n  color: var(--txt);\n  width: 100%;\n  outline: none;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 15px;\n}\n\n.sw-pricing-pmid {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n  margin-bottom: 12px;\n}\n\n.sw-pricing-pmid .sw-pricing-ratio-val {\n  color: var(--sky);\n}\n\n.sw-pricing-pmid .sw-pricing-source-val {\n  color: var(--mint);\n}\n\n.sw-pricing-notice {\n  font-size: 0.8em;\n  color: #92400e;\n  background: #fef3c7;\n  padding: 4px 8px;\n  border-radius: 4px;\n  margin-bottom: 8px;\n}\n\n.sw-pricing-error {\n  font-size: 0.8em;\n  color: var(--coral);\n  margin-bottom: 8px;\n}\n\n.sw-pricing-pfoot {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n}\n\n.sw-pricing-save-note {\n  font-size: 10.5px;\n  color: var(--mute);\n}\n\n.sw-pricing-save {\n  padding: 10px 22px;\n  border: none;\n  border-radius: 11px;\n  background: var(--mint);\n  color: var(--sw-on-mint, #052018);\n  cursor: pointer;\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 13px;\n}\n\n.sw-pricing-reset {\n  padding: 6px 14px;\n  border: 1px solid var(--edge);\n  border-radius: 8px;\n  background: none;\n  cursor: pointer;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n}\n\n/* \u2500\u2500 Hero diptych \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n#sw-hero {\n  background: linear-gradient(160deg, var(--card2), var(--card));\n  border: 1px solid var(--edge);\n  box-shadow: var(--sw-shadow-float, 0 20px 50px rgba(0, 0, 0, 0.35));\n}\n\n.sw-hero-diptych {\n  padding: 20px 24px 12px;\n  border-right: 1px dashed var(--edge);\n}\n\n.sw-hero-diptych .lab {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9.5px;\n  letter-spacing: 0.18em;\n  text-transform: uppercase;\n  color: var(--mute);\n}\n\n.sw-hero-diptych .sub {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mute);\n  margin-top: 2px;\n}\n\n.sw-hero-diptych .eoq-top {\n  display: flex;\n  justify-content: space-between;\n  align-items: baseline;\n}\n\n.sw-hero-diptych .eoq-u {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n}\n\n.sw-hero-diptych .eoq-u b {\n  color: var(--amber);\n}\n\n.sw-hero-chart-wrap {\n  position: relative;\n  width: 100%;\n  height: 180px;\n  margin-top: 4px;\n}\n\n.sw-hero-canvas {\n  width: 100% !important;\n  height: 100% !important;\n}\n\n@keyframes sw-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }\n\n.sw-hero-uval {\n  color: var(--amber);\n  font-weight: 600;\n}\n\n\n/* \u2500\u2500 Depth aux-bar \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-depth-aux {\n  padding: 0 24px 16px;\n  border-right: 1px dashed var(--edge);\n}\n\n.sw-aux-bar-wrap {\n  position: relative;\n  height: 20px;\n  border-radius: 5px;\n  overflow: visible;\n  border: 1px solid var(--edge);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 8px;\n}\n\n.sw-aux-gradient {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: 0;\n  right: 0;\n  border-radius: 4px;\n  overflow: hidden;\n}\n\n.sw-aux-marker {\n  position: absolute;\n  top: -6px;\n  bottom: -6px;\n  width: 2px;\n  background: var(--sw-highlight, #fff);\n  box-shadow: var(--sw-glow, 0 0 6px rgba(255, 255, 255, 0.6));\n  transition: opacity 0.15s;\n}\n\n.sw-aux-marker::before {\n  content: "";\n  position: absolute;\n  left: -4px;\n  top: -4px;\n  border-left: 5px solid transparent;\n  border-right: 5px solid transparent;\n  border-top: 6px solid var(--sw-highlight, #fff);\n}\n\n.sw-aux-marker::after {\n  content: "";\n  position: absolute;\n  left: -10px;\n  right: -10px;\n  top: -8px;\n  bottom: -8px;\n  cursor: pointer;\n}\n\n.sw-aux-flag {\n  position: absolute;\n  top: -27px;\n  transform: translateX(-50%);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  background: var(--sw-overlay, #0d1214);\n  border: 1px solid var(--amber-dim);\n  color: var(--amber);\n  border-radius: 5px;\n  padding: 2px 7px;\n  white-space: nowrap;\n}\n\n.sw-aux-flag b {\n  color: var(--sw-highlight, #fff);\n}\n\n.sw-aux-zone-label {\n  position: absolute;\n  top: 50%;\n  transform: translate(-50%, -50%);\n  font-size: 8px;\n  letter-spacing: 0.04em;\n  color: var(--sw-highlight, #eef3f6);\n  pointer-events: none;\n}\n\n.sw-aux-controls {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  margin-top: 10px;\n}\n\n.sw-aux-toklabel {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--txt-dim);\n  margin-top: 8px;\n  text-align: center;\n}\n\n.sw-aux-toklabel b {\n  color: var(--txt);\n  font-weight: 600;\n}\n\n.sw-aux-placeholder {\n  font-size: 0.8em;\n  opacity: 0.7;\n}\n\n/* \u2500\u2500 Burn meter \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-burn-meter {\n  padding: 20px 24px;\n  border-left: 1px dashed var(--edge);\n  display: flex;\n  flex-direction: column;\n}\n\n.sw-burn-meter .lab {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9.5px;\n  letter-spacing: 0.18em;\n  text-transform: uppercase;\n  color: var(--mute);\n}\n\n.sw-burn-meter .sub {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mute);\n  margin-top: 2px;\n}\n\n/* \u2500\u2500 Dual-bar rent meter: bar groups \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-group { margin-top: 16px; }\n.bar-group + .bar-group { margin-top: 14px; }\n\n.bar-name {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  font-weight: 400;\n  color: var(--mute);\n  text-transform: uppercase;\n  letter-spacing: 0.08em;\n  display: block;\n  margin-bottom: 4px;\n}\n\n/* \u2500\u2500 Cycle bar (inline: track + tail) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-inline { display: flex; align-items: center; gap: 6px; }\n.bar-inline .bar-track { flex: 1; }\n\n.bar-tail {\n  flex-shrink: 0;\n  width: 46px;\n  display: flex;\n  align-items: center;\n  justify-content: flex-start;\n}\n\n.bar-inline-value {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--txt-dim);\n  font-weight: 400;\n}\n\n/* \u2500\u2500 Bar track (vehicle gauge style) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-track {\n  height: 18px;\n  border-radius: 3px;\n  background: var(--sw-groove, linear-gradient(180deg, #0a0d10 0%, #141a1e 40%, #0e1215 100%));\n  border: 1px solid var(--edge);\n  overflow: visible;\n  position: relative;\n  box-shadow: var(--sw-groove-shadow, inset 0 1px 3px rgba(0,0,0,0.6), 0 1px 0 rgba(255,255,255,0.03));\n}\n\n/* Background 10% notch marks \u2014 only on cycle bar (depth uses dynamic ticks) */\n.bar-inline .bar-track::before {\n  content: "";\n  position: absolute;\n  inset: 0;\n  z-index: 2;\n  pointer-events: none;\n  background: repeating-linear-gradient(\n    90deg,\n    transparent 0px, transparent 9.8%,\n    var(--sw-hairline, rgba(255,255,255,0.04)) 9.8%, var(--sw-hairline, rgba(255,255,255,0.04)) 10%\n  );\n}\n\n/* \u2500\u2500 Depth bar (with magazine tail) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-with-mag { display: flex; align-items: center; gap: 6px; }\n.bar-with-mag > .bar-track { flex: 1; }\n\n/* \u2500\u2500 Bar fill \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-fill {\n  height: 100%;\n  overflow: hidden;\n  position: relative;\n  transition: width 0.2s;\n  border-radius: 2px;\n}\n\n/* Cycle bar: mint with edge glow */\n.bar-fill.cycle {\n  background: linear-gradient(180deg, var(--mint) 0%, var(--mint-dim) 100%);\n  color: var(--mint);\n  box-shadow: var(--sw-accent-glow, 0 0 8px rgba(79,224,176,0.3), inset 0 1px 0 rgba(255,255,255,0.2));\n}\n\n.bar-fill.cycle::after {\n  content: "";\n  position: absolute;\n  right: 0; top: 0; bottom: 0;\n  width: 4px;\n  background: linear-gradient(180deg, var(--sw-shade, #c8fff0), var(--mint));\n  box-shadow: var(--sw-cap-glow, 0 0 6px rgba(200,255,240,0.6));\n  border-radius: 0 2px 2px 0;\n}\n\n/* Depth bar: amber glow */\n.bar-fill.depth {\n  background: linear-gradient(180deg, var(--amber) 0%, var(--amber-dim) 100%);\n  color: var(--amber);\n  box-shadow: var(--sw-accent-glow, 0 0 8px rgba(255,194,77,0.3), inset 0 1px 0 rgba(255,255,255,0.15));\n}\n\n.bar-fill.depth::after {\n  content: "";\n  position: absolute;\n  right: 0; top: 0; bottom: 0;\n  width: 4px;\n  background: linear-gradient(180deg, var(--sw-shade, #fff5dd), var(--amber));\n  box-shadow: var(--sw-cap-glow, 0 0 6px rgba(255,245,221,0.6));\n  border-radius: 0 2px 2px 0;\n}\n\n/* Depth bar hot: coral gradient */\n.bar-fill.depth-hot {\n  background: linear-gradient(180deg, var(--coral) 0%, var(--sw-shade, #a33a2f) 100%);\n  color: var(--coral);\n  box-shadow: var(--sw-accent-glow, 0 0 10px rgba(255,117,102,0.4), inset 0 1px 0 rgba(255,255,255,0.15));\n}\n\n.bar-fill.depth-hot::after {\n  content: "";\n  position: absolute;\n  right: 0; top: 0; bottom: 0;\n  width: 4px;\n  background: linear-gradient(180deg, var(--sw-shade, #ffd5d0), var(--coral));\n  box-shadow: var(--sw-cap-glow, 0 0 8px rgba(255,213,208,0.7));\n  border-radius: 0 2px 2px 0;\n}\n\n/* \u2500\u2500 Bar tick segments (internal backstop divisions) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-ticks {\n  position: absolute;\n  inset: 0;\n  z-index: 3;\n  pointer-events: none;\n  display: flex;\n}\n\n.bar-tick-segment {\n  flex: 1;\n  border-right: 2px solid var(--sw-hairline, rgba(238,243,246,0.2));\n}\n\n.bar-tick-segment:last-child { border-right: none; }\n\n/* \u2500\u2500 Bar detail line \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-detail {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  color: var(--mute);\n  margin-top: 5px;\n}\n\n.bar-detail .hl { color: var(--txt-dim); }\n\n/* \u2500\u2500 Disabled depth group \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-group.disabled .bar-name { color: var(--sw-faint, #3a4550); }\n.bar-group.disabled .bar-track { opacity: 0.3; }\n.bar-group.disabled .bar-track::before { opacity: 0.3; }\n\n/* \u2500\u2500 Magazine tail \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.mag-tail {\n  flex-shrink: 0;\n  width: 46px;\n  display: flex;\n  align-items: center;\n  gap: 3px;\n}\n\n.mag-ticks {\n  display: flex;\n  flex-direction: row;\n  align-items: center;\n  gap: 3px;\n}\n\n.mag-tick {\n  width: 4px;\n  height: 18px;\n  border-radius: 2px;\n  border: 1px solid var(--edge);\n  background: var(--sw-groove, linear-gradient(180deg, #1a2028 0%, #0e1215 100%));\n  box-shadow: var(--sw-groove-shadow, inset 0 1px 2px rgba(0,0,0,0.4));\n  transition: all 0.2s;\n}\n\n.mag-tick.spent {\n  background: linear-gradient(180deg, var(--amber) 0%, var(--amber-dim) 100%);\n  border-color: var(--amber-dim);\n  color: var(--amber);\n  box-shadow: var(--sw-accent-glow, 0 0 6px rgba(255,194,77,0.5), inset 0 1px 0 rgba(255,255,255,0.2));\n}\n\n.mag-tick.spent.hot {\n  background: linear-gradient(180deg, var(--coral) 0%, var(--coral-dim) 100%);\n  border-color: var(--coral-dim);\n  color: var(--coral);\n  box-shadow: var(--sw-accent-glow, 0 0 8px rgba(255,117,102,0.6), inset 0 1px 0 rgba(255,255,255,0.2));\n}\n\n.mag-overflow {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  font-weight: 500;\n  color: var(--coral);\n}\n\n/* \u2500\u2500 Verdict row (spans hero columns) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-hero-verdict-row {\n  grid-column: 1 / -1;\n  border-top: 1px solid var(--edge);\n  padding: 13px 24px;\n  background: var(--sw-overlay, rgba(255, 194, 77, 0.05));\n  display: flex;\n  align-items: center;\n  gap: 12px;\n}\n\n.sw-hero-verdict-row .pill {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--amber);\n  border: 1px solid var(--amber-dim);\n  border-radius: 20px;\n  corner-shape: round;\n  padding: 4px 12px;\n  white-space: nowrap;\n}\n\n.sw-hero-verdict-row p {\n  margin: 0;\n  font-size: 13.5px;\n  color: var(--txt-dim);\n}\n\n.sw-hero-verdict-row p b {\n  color: var(--txt);\n  font-weight: 600;\n}\n\n/* \u2500\u2500 History card \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n#sw-history {\n  background: var(--card);\n  border: 1px solid var(--edge);\n  border-radius: 18px;\n  padding: 18px 20px;\n  height: 360px;\n  display: flex;\n  flex-direction: column;\n}\n\n.sw-history-header {\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 14px;\n  margin: 0;\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  color: var(--txt);\n}\n\n.sw-history-subtitle {\n  font-size: 11px;\n  color: var(--mute);\n  margin: 3px 0 12px;\n}\n\n.sw-history-container {\n  position: relative;\n  width: 100%;\n  flex: 1;\n  min-height: 0;\n}\n\n.sw-history-canvas {\n  width: 100% !important;\n  height: 100% !important;\n}\n\n.pager {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n}\n\n.pager button {\n  background: var(--bg2);\n  border: 1px solid var(--edge);\n  color: var(--txt-dim);\n  border-radius: 6px;\n  width: 22px;\n  height: 22px;\n  cursor: pointer;\n  font-size: 12px;\n}\n\n.pager b {\n  color: var(--txt);\n}\n\n.sw-history-legend {\n  display: flex;\n  gap: 15px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  color: var(--txt-dim);\n  margin-top: 7px;\n}\n\n.sw-history-legend i {\n  display: inline-block;\n  width: 12px;\n  height: 2.5px;\n  vertical-align: middle;\n  margin-right: 5px;\n  border-radius: 2px;\n}\n\n.sw-history-footnote {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 14px;\n  border-top: 1px dotted var(--edge);\n  margin-top: 12px;\n  padding-top: 10px;\n  padding-bottom: 14px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mute);\n}\n\n.sw-history-footnote b {\n  color: var(--txt-dim);\n  font-weight: 500;\n}\n\n/* \u2500\u2500 Buckets card \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n\n/* Card container */\n#sw-buckets .bucket-card {\n  background: var(--card);\n  border: 1px solid var(--edge);\n  border-radius: 18px;\n  padding: 18px 20px;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n  overflow: hidden;\n}\n\n/* \u2500\u2500 Header: Donut + stats \u2500\u2500\u2500 */\n#sw-buckets .bucket-header {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  margin-bottom: 14px;\n}\n\n#sw-buckets .header-donut {\n  width: 42px;\n  height: 42px;\n  flex-shrink: 0;\n  position: relative;\n}\n\n#sw-buckets .header-donut svg {\n  width: 100%;\n  height: 100%;\n  transform: rotate(-90deg);\n  transition: all 0.3s ease;\n}\n\n#sw-buckets .header-info h3 {\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 14px;\n  margin: 0;\n  color: var(--txt);\n}\n\n#sw-buckets .header-info .subtitle {\n  font-size: 10.5px;\n  color: var(--mute);\n  margin-top: 2px;\n}\n\n#sw-buckets .header-stats {\n  margin-left: auto;\n  text-align: right;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  line-height: 1.7;\n}\n\n#sw-buckets .header-stats .val-selected {\n  color: var(--mint);\n}\n\n#sw-buckets .header-stats .val-discarded {\n  color: var(--coral);\n}\n\n/* \u2500\u2500 Section labels \u2500\u2500\u2500 */\n#sw-buckets .section-label {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  letter-spacing: 0.12em;\n  text-transform: uppercase;\n  color: var(--txt-dim);\n  margin: 10px 0 6px;\n  padding-left: 2px;\n}\n\n#sw-buckets .section-label:first-of-type {\n  margin-top: 0;\n}\n\n/* \u2500\u2500 Tree rows \u2500\u2500\u2500 */\n#sw-buckets .bucket-tree {\n  flex: 1;\n  min-height: 0;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  line-height: 1;\n}\n\n#sw-buckets .bucket-row {\n  display: flex;\n  align-items: center;\n  gap: 7px;\n  padding: 4.5px 4px;\n  position: relative;\n  border-radius: 4px;\n  cursor: default;\n  min-height: 24px;\n}\n\n#sw-buckets .bucket-row:hover {\n  background-color: var(--sw-hover, rgba(79, 224, 176, 0.04));\n}\n\n#sw-buckets .bucket-row.is-dir {\n  cursor: pointer;\n}\n\n#sw-buckets .bucket-row.is-dir:hover {\n  background-color: var(--sw-hover, rgba(79, 224, 176, 0.06));\n}\n\n/* Indent guides */\n#sw-buckets .bucket-row[data-indent="1"] { padding-left: 22px; }\n#sw-buckets .bucket-row[data-indent="2"] { padding-left: 40px; }\n#sw-buckets .bucket-row[data-indent="3"] { padding-left: 58px; }\n\n#sw-buckets .bucket-row[data-indent="1"]::before,\n#sw-buckets .bucket-row[data-indent="2"]::before {\n  content: "";\n  position: absolute;\n  left: 12px;\n  top: 0;\n  bottom: 0;\n  width: 1px;\n  background: var(--edge);\n}\n\n#sw-buckets .bucket-row[data-indent="2"]::after {\n  content: "";\n  position: absolute;\n  left: 30px;\n  top: 0;\n  bottom: 0;\n  width: 1px;\n  background: var(--edge);\n  opacity: 0.5;\n}\n\n/* Focus ring (a11y) */\n#sw-buckets .bucket-row:focus-visible {\n  outline: 1px solid var(--mint);\n  outline-offset: -1px;\n}\n\n/* \u2500\u2500 Checkbox \u2500\u2500\u2500 */\n#sw-buckets .bucket-cb {\n  width: 12px;\n  height: 12px;\n  border: 1.5px solid var(--mute);\n  border-radius: 3px;\n  flex-shrink: 0;\n  cursor: pointer;\n  position: relative;\n  transition: all 0.15s;\n}\n\n#sw-buckets .bucket-cb.checked {\n  background: var(--mint);\n  border-color: var(--mint);\n}\n\n#sw-buckets .bucket-cb.checked::after {\n  content: "";\n  position: absolute;\n  top: 0.5px;\n  left: 3px;\n  width: 4px;\n  height: 6.5px;\n  border: solid var(--sw-on-mint, #052018);\n  border-width: 0 1.5px 1.5px 0;\n  transform: rotate(45deg);\n}\n\n#sw-buckets .bucket-cb.locked {\n  background: var(--mute);\n  border-color: var(--mute);\n  cursor: default;\n  opacity: 0.35;\n}\n\n/* Half-select (indeterminate) state for directories */\n#sw-buckets .bucket-cb.half {\n  background: linear-gradient(135deg, var(--mint) 50%, transparent 50%);\n  border-color: var(--mint);\n}\n\n/* \u2500\u2500 Expand toggle \u2500\u2500\u2500 */\n#sw-buckets .bucket-expand {\n  color: var(--txt-dim);\n}\n\n/* \u2500\u2500 Icon \u2500\u2500\u2500 */\n#sw-buckets .bucket-icon {\n  font-size: 10px;\n  width: 14px;\n  text-align: center;\n  flex-shrink: 0;\n}\n\n/* \u2500\u2500 Name kind classes \u2500\u2500\u2500 */\n#sw-buckets .bucket-name {\n  color: var(--txt-dim);\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  padding-bottom: 2px;\n}\n\n#sw-buckets .bucket-name.is-dir-name {\n  color: var(--txt);\n  font-weight: 500;\n}\n\n#sw-buckets .bucket-name.is-special {\n  color: var(--amber);\n}\n\n#sw-buckets .bucket-name.is-system {\n  color: var(--mute);\n}\n\n#sw-buckets .bucket-name.is-skill {\n  color: var(--sky);\n}\n\n#sw-buckets .bucket-name.is-others {\n  color: var(--mute);\n  font-style: italic;\n}\n\n/* \u2500\u2500 Token count + bar \u2500\u2500\u2500 */\n#sw-buckets .bucket-right {\n  margin-left: auto;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-shrink: 0;\n}\n\n#sw-buckets .bucket-tokens {\n  font-size: 10px;\n  color: var(--txt-dim);\n  white-space: nowrap;\n  min-width: 32px;\n  text-align: right;\n}\n\n#sw-buckets .bucket-bar-wrap {\n  display: inline-block;\n  width: 48px;\n  height: 6px;\n  border-radius: 3px;\n  background: var(--edge);\n  overflow: hidden;\n  flex-shrink: 0;\n  vertical-align: middle;\n}\n\n#sw-buckets .bucket-bar {\n  display: block;\n  height: 100%;\n  border-radius: 3px;\n  min-width: 3px;\n  transition: width 0.3s ease;\n}\n\n#sw-buckets .bucket-bar.color-mint  { background: var(--mint); }\n#sw-buckets .bucket-bar.color-amber { background: var(--amber); }\n#sw-buckets .bucket-bar.color-coral { background: var(--coral); }\n#sw-buckets .bucket-bar.color-mute  { background: var(--mute); }\n#sw-buckets .bucket-bar.color-sky   { background: var(--sky); }\n\n/* \u2500\u2500 Churn tier: path name coloring \u2500\u2500 */\n#sw-buckets .bucket-name.churn-med  { color: var(--amber); }\n#sw-buckets .bucket-name.churn-high { color: var(--coral); }\n#sw-buckets .bucket-name.is-dir-name.churn-med  { color: var(--amber); opacity: 0.85; }\n#sw-buckets .bucket-name.is-dir-name.churn-high { color: var(--coral); opacity: 0.85; }\n\n/* \u2500\u2500 Excluded rows \u2500\u2500 */\n#sw-buckets .bucket-row.is-excluded { opacity: 0.5; }\n#sw-buckets .bucket-row.is-excluded .bucket-cb { border-style: dashed; }\n#sw-buckets .bucket-row.is-excluded .bucket-name { font-style: italic; color: var(--mute); }\n\n\n/* Override indicator \u2014 wavy underline on filename */\n#sw-buckets .bucket-name[data-override] {\n  text-decoration: underline wavy;\n  text-decoration-thickness: 1px;\n  text-underline-offset: 2px;\n  overflow: visible;\n}\n#sw-buckets .bucket-name[data-override="include"] {\n  text-decoration-color: var(--sw-ok, rgba(79, 224, 176, 0.4));\n}\n#sw-buckets .bucket-name[data-override="exclude"] {\n  text-decoration-color: var(--sw-bad, rgba(255, 117, 102, 0.4));\n}\n\n/* \u2500\u2500 Section separator \u2500\u2500\u2500 */\n#sw-buckets .bucket-sep {\n  border: none;\n  border-top: 1px dotted var(--edge);\n  margin: 8px 0;\n}\n\n/* \u2500\u2500 Dir children container \u2500\u2500\u2500 */\n#sw-buckets .bucket-dir-children {\n  /* display:none toggled by JS when collapsed */\n}\n\n\n/* \u2500\u2500 Footer \u2500\u2500\u2500 */\n#sw-buckets .bucket-footer {\n  margin-top: 12px;\n  padding-top: 10px;\n  border-top: 1px dotted var(--edge);\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  position: relative;\n}\n\n#sw-buckets .bucket-copy-btn {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  background: var(--mint);\n  border: 1px solid var(--mint);\n  border-radius: 8px;\n  padding: 6px 12px;\n  color: var(--sw-on-mint, #052018);\n  font-weight: 600;\n  cursor: pointer;\n  transition: all 0.2s;\n}\n\n#sw-buckets .bucket-copy-btn:hover {\n  background: var(--sw-mint-deep, #3cc89a);\n  border-color: var(--sw-mint-deep, #3cc89a);\n}\n\n#sw-buckets .bucket-copy-btn.copied {\n  background: var(--mint-dim);\n  border-color: var(--mint);\n  color: var(--sw-on-fill, var(--mint));\n}\n\n#sw-buckets .bucket-reset-btn {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mute);\n  border: 1px solid var(--edge);\n  border-radius: 8px;\n  padding: 6px 12px;\n  background: none;\n  cursor: pointer;\n  transition: all 0.2s;\n}\n\n#sw-buckets .bucket-reset-btn.active {\n  color: var(--txt-dim);\n  border-color: var(--txt-dim);\n}\n\n#sw-buckets .bucket-apply-btn {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  background: var(--mint);\n  border: 1px solid var(--mint);\n  border-radius: 8px;\n  padding: 6px 12px;\n  color: var(--sw-on-mint, #052018);\n  font-weight: 600;\n  cursor: pointer;\n  transition: all 0.2s;\n}\n\n#sw-buckets .bucket-apply-btn:hover:not(:disabled) {\n  background: var(--sw-mint-deep, #3cc89a);\n  border-color: var(--sw-mint-deep, #3cc89a);\n}\n\n#sw-buckets .bucket-apply-btn:disabled {\n  display: none;\n}\n\n#sw-buckets .bucket-apply-notice {\n  position: absolute;\n  left: 0;\n  bottom: calc(100% + 4px);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  color: var(--amber);\n  white-space: nowrap;\n}\n\n/* \u2500\u2500 Copy overlay \u2500\u2500\u2500 */\n#sw-buckets .bucket-copy-overlay {\n  position: absolute;\n  inset: 0;\n  border-radius: 18px;\n  background: var(--sw-overlay, rgba(23, 30, 35, 0.96));\n  border: 1px solid var(--edge);\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  padding: 18px 20px;\n  z-index: 10;\n}\n\n#sw-buckets .bucket-copy-overlay textarea {\n  flex: 1;\n  background: var(--card2);\n  border: 1px solid var(--edge);\n  border-radius: 8px;\n  color: var(--txt-dim);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  line-height: 1.6;\n  padding: 10px 12px;\n  resize: none;\n  outline: none;\n}\n\n#sw-buckets .bucket-copy-overlay-dismiss {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--txt-dim);\n  border: 1px solid var(--edge);\n  border-radius: 8px;\n  padding: 6px 12px;\n  background: none;\n  cursor: pointer;\n  align-self: flex-end;\n  transition: all 0.2s;\n}\n\n#sw-buckets .bucket-copy-overlay-dismiss:hover {\n  border-color: var(--mint-dim);\n  color: var(--txt);\n}\n\n/* \u2500\u2500 Loading States \u2500\u2500\u2500 */\n\n/* State 1: skeleton shimmer */\n@keyframes sw-shimmer {\n  0%   { background-position: -380px center; }\n  100% { background-position: 380px center; }\n}\n\n#sw-buckets .skel {\n  background: var(--sw-skeleton, linear-gradient(\n    90deg,\n    var(--edge)                0%,\n    rgba(255,255,255,0.045)   42%,\n    rgba(79, 224, 176, 0.09)  50%,\n    rgba(255,255,255,0.045)   58%,\n    var(--edge)               100%\n  ));\n  background-size: 380px 100%;\n  animation: sw-shimmer 1.9s ease-in-out infinite;\n  border-radius: 3px;\n  display: inline-block;\n}\n\n/* Indeterminate donut spin */\n@keyframes sw-donut-spin {\n  from { transform: rotate(0deg); }\n  to   { transform: rotate(360deg); }\n}\n\n@keyframes sw-track-breathe {\n  0%, 100% { opacity: 0.20; }\n  50%       { opacity: 0.40; }\n}\n\n#sw-buckets .donut-spin-arc {\n  transform-origin: 18px 18px;\n  animation: sw-donut-spin 1.6s linear infinite;\n}\n\n#sw-buckets .donut-track-breathe {\n  animation: sw-track-breathe 2.4s ease-in-out infinite;\n}\n\n/* Skeleton row geometry */\n#sw-buckets .skel-row {\n  display: flex;\n  align-items: center;\n  gap: 7px;\n  padding: 4.5px 4px;\n  min-height: 24px;\n}\n\n#sw-buckets .skel-cb      { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }\n#sw-buckets .skel-icon    { width: 14px; height: 9px;  border-radius: 2px; flex-shrink: 0; }\n#sw-buckets .skel-expand  { width: 10px; height: 8px;  border-radius: 2px; flex-shrink: 0; }\n#sw-buckets .skel-name    { height: 9px; flex: 1; }\n#sw-buckets .skel-tokens  { width: 28px; height: 9px;  border-radius: 3px; flex-shrink: 0; }\n#sw-buckets .skel-barwrap { width: 48px; height: 6px;  border-radius: 3px; flex-shrink: 0; }\n\n/* Dimmed section labels during skeleton */\n#sw-buckets .section-label.skel-label { opacity: 0.38; }\n\n/* Skeleton indent connector */\n#sw-buckets .skel-row.indent-1 {\n  padding-left: 22px;\n  position: relative;\n}\n#sw-buckets .skel-row.indent-1::before {\n  content: "";\n  position: absolute;\n  left: 12px;\n  top: 0;\n  bottom: 0;\n  width: 1px;\n  background: var(--edge);\n}\n\n/* State 2a: syncing sweep line */\n@keyframes sw-sweep {\n  0%   { left: -65%; width: 55%; }\n  100% { left: 110%; width: 55%; }\n}\n\n#sw-buckets .sync-sweep-track {\n  position: absolute;\n  top: 0;\n  left: 0;\n  right: 0;\n  height: 2px;\n  border-radius: 18px 18px 0 0;\n  background: transparent;\n  overflow: hidden;\n  z-index: 2;\n}\n\n#sw-buckets .sync-sweep-track::after {\n  content: "";\n  position: absolute;\n  top: 0;\n  height: 100%;\n  background: linear-gradient(\n    90deg,\n    transparent 0%,\n    var(--mint)  25%,\n    var(--sky)   75%,\n    transparent 100%\n  );\n  animation: sw-sweep 1.7s cubic-bezier(0.45, 0, 0.55, 1) infinite;\n}\n\n/* Syncing donut dim */\n#sw-buckets .donut-syncing {\n  opacity: 0.55;\n  transition: opacity 0.4s;\n}\n\n/* Status chips (syncing + stale) */\n#sw-buckets .panel-status-bar {\n  margin: -6px 0 10px;\n  display: flex;\n  align-items: center;\n}\n\n#sw-buckets .status-chip {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  letter-spacing: 0.05em;\n  border-radius: 100px;\n  corner-shape: round;\n  padding: 3px 9px 3px 7px;\n  white-space: nowrap;\n  flex-shrink: 0;\n}\n\n#sw-buckets .status-dot {\n  width: 5px;\n  height: 5px;\n  border-radius: 50%;\n  corner-shape: round;\n  flex-shrink: 0;\n}\n\n/* Syncing chip \u2014 sky-tinted */\n#sw-buckets .status-chip.chip-syncing {\n  background: var(--sw-wash, rgba(108, 198, 240, 0.09));\n  border: 1px solid var(--sw-wash-edge, rgba(108, 198, 240, 0.22));\n  color: var(--sky);\n}\n#sw-buckets .status-chip.chip-syncing .status-dot {\n  background: var(--sky);\n}\n\n@keyframes sw-dot-pulse {\n  0%, 100% { opacity: 1;   transform: scale(1);   }\n  50%       { opacity: 0.3; transform: scale(0.65); }\n}\n\n#sw-buckets .status-chip.chip-syncing .status-dot {\n  animation: sw-dot-pulse 1.1s ease-in-out infinite;\n}\n\n/* Stale chip \u2014 amber-tinted */\n#sw-buckets .status-chip.chip-stale {\n  background: var(--sw-wash, rgba(255, 194, 77, 0.07));\n  border: 1px solid var(--sw-wash-edge, rgba(255, 194, 77, 0.22));\n  color: var(--amber);\n}\n#sw-buckets .status-chip.chip-stale .status-dot {\n  background: var(--amber);\n}\n\n@keyframes sw-stale-pulse {\n  0%, 100% { opacity: 0.9; }\n  50%       { opacity: 0.25; }\n}\n\n#sw-buckets .status-chip.chip-stale .status-dot {\n  animation: sw-stale-pulse 2.2s ease-in-out infinite;\n}\n\n/* Reduced motion */\n@media (prefers-reduced-motion: reduce) {\n  #sw-buckets .skel { animation: none; background: var(--edge); }\n  #sw-buckets .donut-spin-arc { animation: none; }\n  #sw-buckets .donut-track-breathe { animation: none; }\n  #sw-buckets .sync-sweep-track::after { animation: none; opacity: 0.6; left: 0; width: 100%; }\n  #sw-buckets .status-chip.chip-syncing .status-dot,\n  #sw-buckets .status-chip.chip-stale   .status-dot { animation: none; }\n}\n\n/* \u2500\u2500 History hover line (lives outside #sw-buckets, in history chart scope) \u2500\u2500\u2500 */\n.sw-history-hoverline {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  border-left: 1px dashed var(--sky);\n  pointer-events: none;\n  z-index: 2;\n}\n\n.sw-history-hoverline-tag {\n  font: 9px/1 "JetBrains Mono", monospace;\n  color: var(--sky);\n  position: absolute;\n  top: 4px;\n  left: 4px;\n  white-space: nowrap;\n  pointer-events: none;\n}\n\n/* \u2500\u2500 History touch-sequence marker lines (dashed, tier-colored, one per touchSeqs entry) \u2500\u2500 */\n.sw-history-touchline {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  border-left: 1px dashed;\n  pointer-events: none;\n  z-index: 1;\n  opacity: 0.55;\n}\n\n/* \u2500\u2500 Terms \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n#sw-terms .sw-terms {\n  background: var(--card);\n  border: 1px solid var(--edge);\n  border-radius: 18px;\n  overflow: hidden;\n}\n\n#sw-terms .sw-terms-summary {\n  list-style: none;\n  cursor: pointer;\n  padding: 15px 20px;\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 14px;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  color: var(--txt);\n}\n\n#sw-terms .sw-terms-summary::-webkit-details-marker {\n  display: none;\n}\n\n#sw-terms .sw-terms-chev {\n  color: var(--mute);\n  font-size: 12px;\n  transition: transform 0.15s;\n}\n\n#sw-terms .sw-terms[open] .sw-terms-chev {\n  transform: rotate(90deg);\n}\n\n#sw-terms .sw-terms-subtitle {\n  font-family: "Inter", sans-serif;\n  font-weight: 400;\n  font-size: 11.5px;\n  color: var(--mute);\n  margin-left: auto;\n}\n\n#sw-terms .sw-terms-list {\n  padding: 4px 20px 20px;\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: 12px 28px;\n  margin: 0;\n}\n\n#sw-terms .gterm {\n  display: flex;\n  gap: 12px;\n  align-items: baseline;\n}\n\n#sw-terms .gterm dt {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 12px;\n  color: var(--mint);\n  font-weight: 600;\n  white-space: nowrap;\n  min-width: 120px;\n}\n\n#sw-terms .gterm dd {\n  margin: 0;\n  font-size: 12.5px;\n  color: var(--txt-dim);\n  line-height: 1.45;\n}\n';
+var h_default = '/* h.css \u2014 H theme: tokens + full component styles (ev-range). */\n\n:root {\n  /* Surface hierarchy */\n  --bg: #0e1114;\n  --bg2: #141a1e;\n  --card: #171e23;\n  --card2: #1b232a;\n  --edge: #252f37;\n\n  /* Accent palette */\n  --mint: #4fe0b0;\n  --mint-dim: #2a5f4e;\n  --sky: #6cc6f0;\n  --amber: #ffc24d;\n  --amber-dim: #7a5a20;\n  --coral: #ff7566;\n  --coral-dim: #7a2a22;\n\n  /* Text hierarchy */\n  --txt: #eef3f6;\n  --txt-dim: #93a1ab;\n  --mute: #5a6a75;\n\n  /* Zone colors for depthAux gradient */\n  --zone-shallow: #3f8a6a;\n  --zone-entry: #6cc6f0;\n  --zone-sweet: #4fe0b0;\n  --zone-deep: #ffc24d;\n  --zone-wall: #ff7566;\n}\n\nbody {\n  background: radial-gradient(120% 80% at 50% -10%, #17242a 0%, var(--bg) 60%, #0a0d0f 100%);\n  color: var(--txt);\n  font-family: "Inter", system-ui, sans-serif;\n}\n\n/* \u2500\u2500 Chrome bar \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-chrome-bar {\n  display: contents;\n}\n\n.sw-chrome-mark {\n  width: 32px;\n  height: 32px;\n  border-radius: 9px;\n  background: linear-gradient(135deg, var(--mint), #2f9c7c);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  color: #052018;\n  font-family: "Sora", sans-serif;\n  font-weight: 700;\n  font-size: 14px;\n  flex-shrink: 0;\n}\n\n.sw-chrome-title {\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 18px;\n  letter-spacing: -0.01em;\n  color: var(--txt);\n  white-space: nowrap;\n}\n\n.sw-chrome-tag {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  letter-spacing: 0.18em;\n  color: var(--mute);\n  text-transform: uppercase;\n}\n\n.sw-chrome-spacer {\n  flex: 1;\n}\n\n.sw-chrome-conn {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mint);\n  background: rgba(79, 224, 176, 0.1);\n  border: 1px solid var(--mint-dim);\n  border-radius: 20px;\n  corner-shape: round;\n  padding: 4px 11px;\n}\n\n.sw-chrome-conn-dot {\n  display: inline-block;\n  width: 6px;\n  height: 6px;\n  border-radius: 50%;\n  corner-shape: round;\n  background: var(--mint);\n  box-shadow: 0 0 7px var(--mint);\n  flex-shrink: 0;\n}\n\n.sw-chrome-conn-label {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n}\n\n.sw-chrome-meta {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n}\n\n.sw-chrome-stop-banner {\n  position: sticky;\n  top: 0;\n  z-index: 10;\n  background: var(--coral);\n  color: #fff;\n  font-weight: bold;\n  padding: 8px 16px;\n  border-radius: 6px;\n  margin-bottom: 12px;\n  font-size: 13px;\n}\n\n/* \u2500\u2500 Pricing chip \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-pricing-wrapper {\n  display: inline-flex;\n  position: relative;\n  flex-shrink: 0;\n}\n\n.sw-pricing-chip {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10.5px;\n  color: var(--txt-dim);\n  cursor: pointer;\n  user-select: none;\n  background: var(--bg2);\n  border: 1px solid var(--edge);\n  border-radius: 20px;\n  corner-shape: round;\n  padding: 5px 12px;\n  line-height: 1.4;\n}\n\n.sw-pricing-chip:hover {\n  border-color: var(--mint-dim);\n}\n\n.sw-pricing-chip-label b {\n  color: var(--sky);\n}\n\n.sw-pricing-popover {\n  display: none;\n  position: absolute;\n  top: calc(100% + 6px);\n  right: 0;\n  z-index: 20;\n  width: 340px;\n  background: var(--card);\n  border: 1px solid var(--edge);\n  border-radius: 14px;\n  padding: 16px 18px;\n  box-shadow: var(--sw-shadow-float, 0 16px 40px rgba(0, 0, 0, 0.5));\n  font-size: 0.85em;\n  font-family: "Inter", sans-serif;\n}\n\n.sw-pricing-popover .pp-h {\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 14px;\n  margin-bottom: 12px;\n  color: var(--txt);\n}\n\n.sw-pricing-popover .pp-h span {\n  font-family: "Inter", sans-serif;\n  font-weight: 400;\n  font-size: 11px;\n  color: var(--mute);\n  margin-left: 6px;\n}\n\n\n\n\n\n.sw-pricing-prow {\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: 12px;\n  margin-bottom: 12px;\n}\n\n.sw-pricing-pf label {\n  display: block;\n  font-size: 11px;\n  color: var(--txt-dim);\n  margin-bottom: 6px;\n}\n\n.sw-pricing-ib {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  background: var(--sw-field, #0d1214);\n  border: 1px solid var(--edge);\n  border-radius: 11px;\n  padding: 9px 12px;\n}\n\n.sw-pricing-ib:focus-within {\n  border-color: var(--mint-dim);\n}\n\n.sw-pricing-ib span {\n  color: var(--mute);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 13px;\n}\n\n.sw-pricing-ib input {\n  background: transparent;\n  border: 0;\n  color: var(--txt);\n  width: 100%;\n  outline: none;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 15px;\n}\n\n.sw-pricing-pmid {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n  margin-bottom: 12px;\n}\n\n.sw-pricing-pmid .sw-pricing-ratio-val {\n  color: var(--sky);\n}\n\n.sw-pricing-pmid .sw-pricing-source-val {\n  color: var(--mint);\n}\n\n.sw-pricing-notice {\n  font-size: 0.8em;\n  color: #92400e;\n  background: #fef3c7;\n  padding: 4px 8px;\n  border-radius: 4px;\n  margin-bottom: 8px;\n}\n\n.sw-pricing-error {\n  font-size: 0.8em;\n  color: var(--coral);\n  margin-bottom: 8px;\n}\n\n.sw-pricing-pfoot {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n}\n\n.sw-pricing-save-note {\n  font-size: 10.5px;\n  color: var(--mute);\n}\n\n.sw-pricing-save {\n  padding: 10px 22px;\n  border: none;\n  border-radius: 11px;\n  background: var(--mint);\n  color: var(--sw-on-mint, #052018);\n  cursor: pointer;\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 13px;\n}\n\n.sw-pricing-reset {\n  padding: 6px 14px;\n  border: 1px solid var(--edge);\n  border-radius: 8px;\n  background: none;\n  cursor: pointer;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n}\n\n/* \u2500\u2500 Hero diptych \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n#sw-hero {\n  background: linear-gradient(160deg, var(--card2), var(--card));\n  border: 1px solid var(--edge);\n  box-shadow: var(--sw-shadow-float, 0 20px 50px rgba(0, 0, 0, 0.35));\n}\n\n.sw-hero-diptych {\n  padding: 20px 24px 12px;\n  border-right: 1px dashed var(--edge);\n}\n\n.sw-hero-diptych .lab {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9.5px;\n  letter-spacing: 0.18em;\n  text-transform: uppercase;\n  color: var(--mute);\n}\n\n.sw-hero-diptych .sub {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mute);\n  margin-top: 2px;\n}\n\n.sw-hero-diptych .eoq-top {\n  display: flex;\n  justify-content: space-between;\n  align-items: baseline;\n}\n\n.sw-hero-diptych .eoq-u {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n}\n\n.sw-hero-diptych .eoq-u b {\n  color: var(--amber);\n}\n\n.sw-hero-chart-wrap {\n  position: relative;\n  width: 100%;\n  height: 180px;\n  margin-top: 4px;\n}\n\n.sw-hero-canvas {\n  width: 100% !important;\n  height: 100% !important;\n}\n\n@keyframes sw-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }\n\n.sw-hero-uval {\n  color: var(--amber);\n  font-weight: 600;\n}\n\n\n/* \u2500\u2500 Depth aux-bar \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-depth-aux {\n  padding: 0 24px 16px;\n  border-right: 1px dashed var(--edge);\n}\n\n.sw-aux-bar-wrap {\n  position: relative;\n  height: 20px;\n  border-radius: 5px;\n  overflow: visible;\n  border: 1px solid var(--edge);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 8px;\n}\n\n.sw-aux-gradient {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: 0;\n  right: 0;\n  border-radius: 4px;\n  overflow: hidden;\n}\n\n.sw-aux-marker {\n  position: absolute;\n  top: -6px;\n  bottom: -6px;\n  width: 2px;\n  background: var(--sw-highlight, #fff);\n  box-shadow: var(--sw-glow, 0 0 6px rgba(255, 255, 255, 0.6));\n  transition: opacity 0.15s;\n}\n\n.sw-aux-marker::before {\n  content: "";\n  position: absolute;\n  left: -4px;\n  top: -4px;\n  border-left: 5px solid transparent;\n  border-right: 5px solid transparent;\n  border-top: 6px solid var(--sw-highlight, #fff);\n}\n\n.sw-aux-marker::after {\n  content: "";\n  position: absolute;\n  left: -10px;\n  right: -10px;\n  top: -8px;\n  bottom: -8px;\n  cursor: pointer;\n}\n\n.sw-aux-flag {\n  position: absolute;\n  top: -27px;\n  transform: translateX(-50%);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  background: var(--sw-overlay, #0d1214);\n  border: 1px solid var(--amber-dim);\n  color: var(--amber);\n  border-radius: 5px;\n  padding: 2px 7px;\n  white-space: nowrap;\n}\n\n.sw-aux-flag b {\n  color: var(--sw-highlight, #fff);\n}\n\n.sw-aux-zone-label {\n  position: absolute;\n  top: 50%;\n  transform: translate(-50%, -50%);\n  font-size: 8px;\n  letter-spacing: 0.04em;\n  color: var(--sw-highlight, #eef3f6);\n  pointer-events: none;\n}\n\n.sw-aux-controls {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  margin-top: 10px;\n}\n\n.sw-aux-toklabel {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--txt-dim);\n  margin-top: 8px;\n  text-align: center;\n}\n\n.sw-aux-toklabel b {\n  color: var(--txt);\n  font-weight: 600;\n}\n\n.sw-aux-placeholder {\n  font-size: 0.8em;\n  opacity: 0.7;\n}\n\n/* \u2500\u2500 Burn meter \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-burn-meter {\n  padding: 20px 24px;\n  border-left: 1px dashed var(--edge);\n  display: flex;\n  flex-direction: column;\n}\n\n.sw-burn-meter .lab {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9.5px;\n  letter-spacing: 0.18em;\n  text-transform: uppercase;\n  color: var(--mute);\n}\n\n.sw-burn-meter .sub {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mute);\n  margin-top: 2px;\n}\n\n/* \u2500\u2500 Dual-bar rent meter: bar groups \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-group { margin-top: 16px; }\n.bar-group + .bar-group { margin-top: 14px; }\n\n.bar-name {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  font-weight: 400;\n  color: var(--mute);\n  text-transform: uppercase;\n  letter-spacing: 0.08em;\n  display: block;\n  margin-bottom: 4px;\n}\n\n/* \u2500\u2500 Cycle bar (inline: track + tail) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-inline { display: flex; align-items: center; gap: 6px; }\n.bar-inline .bar-track { flex: 1; }\n\n.bar-tail {\n  flex-shrink: 0;\n  width: 46px;\n  display: flex;\n  align-items: center;\n  justify-content: flex-start;\n}\n\n.bar-inline-value {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--txt-dim);\n  font-weight: 400;\n}\n\n/* \u2500\u2500 Bar track (vehicle gauge style) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-track {\n  height: 18px;\n  border-radius: 3px;\n  background: var(--sw-groove, linear-gradient(180deg, #0a0d10 0%, #141a1e 40%, #0e1215 100%));\n  border: 1px solid var(--edge);\n  overflow: visible;\n  position: relative;\n  box-shadow: var(--sw-groove-shadow, inset 0 1px 3px rgba(0,0,0,0.6), 0 1px 0 rgba(255,255,255,0.03));\n}\n\n/* Background 10% notch marks \u2014 only on cycle bar (depth uses dynamic ticks) */\n.bar-inline .bar-track::before {\n  content: "";\n  position: absolute;\n  inset: 0;\n  z-index: 2;\n  pointer-events: none;\n  background: repeating-linear-gradient(\n    90deg,\n    transparent 0px, transparent 9.8%,\n    var(--sw-hairline, rgba(255,255,255,0.04)) 9.8%, var(--sw-hairline, rgba(255,255,255,0.04)) 10%\n  );\n}\n\n/* \u2500\u2500 Depth bar (with magazine tail) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-with-mag { display: flex; align-items: center; gap: 6px; }\n.bar-with-mag > .bar-track { flex: 1; }\n\n/* \u2500\u2500 Bar fill \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-fill {\n  height: 100%;\n  overflow: hidden;\n  position: relative;\n  transition: width 0.2s;\n  border-radius: 2px;\n}\n\n/* Cycle bar: mint with edge glow */\n.bar-fill.cycle {\n  background: linear-gradient(180deg, var(--mint) 0%, var(--mint-dim) 100%);\n  color: var(--mint);\n  box-shadow: var(--sw-accent-glow, 0 0 8px rgba(79,224,176,0.3), inset 0 1px 0 rgba(255,255,255,0.2));\n}\n\n.bar-fill.cycle::after {\n  content: "";\n  position: absolute;\n  right: 0; top: 0; bottom: 0;\n  width: 4px;\n  background: linear-gradient(180deg, var(--sw-shade, #c8fff0), var(--mint));\n  box-shadow: var(--sw-cap-glow, 0 0 6px rgba(200,255,240,0.6));\n  border-radius: 0 2px 2px 0;\n}\n\n/* Depth bar: amber glow */\n.bar-fill.depth {\n  background: linear-gradient(180deg, var(--amber) 0%, var(--amber-dim) 100%);\n  color: var(--amber);\n  box-shadow: var(--sw-accent-glow, 0 0 8px rgba(255,194,77,0.3), inset 0 1px 0 rgba(255,255,255,0.15));\n}\n\n.bar-fill.depth::after {\n  content: "";\n  position: absolute;\n  right: 0; top: 0; bottom: 0;\n  width: 4px;\n  background: linear-gradient(180deg, var(--sw-shade, #fff5dd), var(--amber));\n  box-shadow: var(--sw-cap-glow, 0 0 6px rgba(255,245,221,0.6));\n  border-radius: 0 2px 2px 0;\n}\n\n/* Depth bar hot: coral gradient */\n.bar-fill.depth-hot {\n  background: linear-gradient(180deg, var(--coral) 0%, var(--sw-shade, #a33a2f) 100%);\n  color: var(--coral);\n  box-shadow: var(--sw-accent-glow, 0 0 10px rgba(255,117,102,0.4), inset 0 1px 0 rgba(255,255,255,0.15));\n}\n\n.bar-fill.depth-hot::after {\n  content: "";\n  position: absolute;\n  right: 0; top: 0; bottom: 0;\n  width: 4px;\n  background: linear-gradient(180deg, var(--sw-shade, #ffd5d0), var(--coral));\n  box-shadow: var(--sw-cap-glow, 0 0 8px rgba(255,213,208,0.7));\n  border-radius: 0 2px 2px 0;\n}\n\n/* \u2500\u2500 Bar tick segments (internal backstop divisions) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-ticks {\n  position: absolute;\n  inset: 0;\n  z-index: 3;\n  pointer-events: none;\n  display: flex;\n}\n\n.bar-tick-segment {\n  flex: 1;\n  border-right: 2px solid var(--sw-hairline, rgba(238,243,246,0.2));\n}\n\n.bar-tick-segment:last-child { border-right: none; }\n\n/* \u2500\u2500 Bar detail line \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-detail {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  color: var(--mute);\n  margin-top: 5px;\n}\n\n.bar-detail .hl { color: var(--txt-dim); }\n\n/* \u2500\u2500 Disabled depth group \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.bar-group.disabled .bar-name { color: var(--sw-faint, #3a4550); }\n.bar-group.disabled .bar-track { opacity: 0.3; }\n.bar-group.disabled .bar-track::before { opacity: 0.3; }\n\n/* \u2500\u2500 Magazine tail \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.mag-tail {\n  flex-shrink: 0;\n  width: 46px;\n  display: flex;\n  align-items: center;\n  gap: 3px;\n}\n\n.mag-ticks {\n  display: flex;\n  flex-direction: row;\n  align-items: center;\n  gap: 3px;\n}\n\n.mag-tick {\n  width: 4px;\n  height: 18px;\n  border-radius: 2px;\n  border: 1px solid var(--edge);\n  background: var(--sw-groove, linear-gradient(180deg, #1a2028 0%, #0e1215 100%));\n  box-shadow: var(--sw-groove-shadow, inset 0 1px 2px rgba(0,0,0,0.4));\n  transition: all 0.2s;\n}\n\n.mag-tick.spent {\n  background: linear-gradient(180deg, var(--amber) 0%, var(--amber-dim) 100%);\n  border-color: var(--amber-dim);\n  color: var(--amber);\n  box-shadow: var(--sw-accent-glow, 0 0 6px rgba(255,194,77,0.5), inset 0 1px 0 rgba(255,255,255,0.2));\n}\n\n.mag-tick.spent.hot {\n  background: linear-gradient(180deg, var(--coral) 0%, var(--coral-dim) 100%);\n  border-color: var(--coral-dim);\n  color: var(--coral);\n  box-shadow: var(--sw-accent-glow, 0 0 8px rgba(255,117,102,0.6), inset 0 1px 0 rgba(255,255,255,0.2));\n}\n\n.mag-overflow {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  font-weight: 500;\n  color: var(--coral);\n}\n\n/* \u2500\u2500 Verdict row (spans hero columns) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n.sw-hero-verdict-row {\n  grid-column: 1 / -1;\n  border-top: 1px solid var(--edge);\n  padding: 13px 24px;\n  background: var(--sw-overlay, rgba(255, 194, 77, 0.05));\n  display: flex;\n  align-items: center;\n  gap: 12px;\n}\n\n.sw-hero-verdict-row .pill {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n  color: var(--amber);\n  border: 1px solid var(--amber-dim);\n  border-radius: 20px;\n  corner-shape: round;\n  padding: 4px 12px;\n  white-space: nowrap;\n}\n\n.sw-hero-verdict-row p {\n  margin: 0;\n  font-size: 13.5px;\n  color: var(--txt-dim);\n}\n\n.sw-hero-verdict-row p b {\n  color: var(--txt);\n  font-weight: 600;\n}\n\n/* \u2500\u2500 History card \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n#sw-history {\n  background: var(--card);\n  border: 1px solid var(--edge);\n  border-radius: 18px;\n  padding: 18px 20px;\n  height: 360px;\n  display: flex;\n  flex-direction: column;\n}\n\n.sw-history-header {\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 14px;\n  margin: 0;\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  color: var(--txt);\n}\n\n.sw-history-subtitle {\n  font-size: 11px;\n  color: var(--mute);\n  margin: 3px 0 12px;\n}\n\n.sw-history-container {\n  position: relative;\n  width: 100%;\n  flex: 1;\n  min-height: 0;\n}\n\n.sw-history-canvas {\n  width: 100% !important;\n  height: 100% !important;\n}\n\n.pager {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  color: var(--txt-dim);\n}\n\n.pager button {\n  background: var(--bg2);\n  border: 1px solid var(--edge);\n  color: var(--txt-dim);\n  border-radius: 6px;\n  width: 22px;\n  height: 22px;\n  cursor: pointer;\n  font-size: 12px;\n}\n\n.pager b {\n  color: var(--txt);\n}\n\n.sw-history-legend {\n  display: flex;\n  gap: 15px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  color: var(--txt-dim);\n  margin-top: 7px;\n}\n\n.sw-history-legend i {\n  display: inline-block;\n  width: 12px;\n  height: 2.5px;\n  vertical-align: middle;\n  margin-right: 5px;\n  border-radius: 2px;\n}\n\n.sw-history-footnote {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 14px;\n  border-top: 1px dotted var(--edge);\n  margin-top: 12px;\n  padding-top: 10px;\n  padding-bottom: 14px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--mute);\n}\n\n.sw-history-footnote b {\n  color: var(--txt-dim);\n  font-weight: 500;\n}\n\n/* \u2500\u2500 Buckets card \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n\n/* Card container */\n#sw-buckets .bucket-card {\n  background: var(--card);\n  border: 1px solid var(--edge);\n  border-radius: 18px;\n  padding: 18px 20px;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n  overflow: hidden;\n}\n\n/* \u2500\u2500 Header: Donut + stats \u2500\u2500\u2500 */\n#sw-buckets .bucket-header {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  margin-bottom: 14px;\n}\n\n#sw-buckets .header-donut {\n  width: 42px;\n  height: 42px;\n  flex-shrink: 0;\n  position: relative;\n}\n\n#sw-buckets .header-donut svg {\n  width: 100%;\n  height: 100%;\n  transform: rotate(-90deg);\n  transition: all 0.3s ease;\n}\n\n#sw-buckets .header-info h3 {\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 14px;\n  margin: 0;\n  color: var(--txt);\n}\n\n#sw-buckets .header-info .subtitle {\n  font-size: 10.5px;\n  color: var(--mute);\n  margin-top: 2px;\n}\n\n#sw-buckets .header-stats {\n  margin-left: auto;\n  text-align: right;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  line-height: 1.7;\n}\n\n#sw-buckets .header-stats .val-selected {\n  color: var(--mint);\n}\n\n#sw-buckets .header-stats .val-discarded {\n  color: var(--coral);\n}\n\n/* \u2500\u2500 Section labels \u2500\u2500\u2500 */\n#sw-buckets .section-label {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  letter-spacing: 0.12em;\n  text-transform: uppercase;\n  color: var(--txt-dim);\n  margin: 10px 0 6px;\n  padding-left: 2px;\n}\n\n#sw-buckets .section-label:first-of-type {\n  margin-top: 0;\n}\n\n/* \u2500\u2500 Tree rows \u2500\u2500\u2500 */\n#sw-buckets .bucket-tree {\n  flex: 1;\n  min-height: 0;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 11px;\n  line-height: 1;\n}\n\n#sw-buckets .bucket-row {\n  display: flex;\n  align-items: center;\n  gap: 7px;\n  padding: 4.5px 4px;\n  position: relative;\n  border-radius: 4px;\n  cursor: default;\n  min-height: 24px;\n}\n\n#sw-buckets .bucket-row:hover {\n  background-color: var(--sw-hover, rgba(79, 224, 176, 0.04));\n}\n\n#sw-buckets .bucket-row.is-dir {\n  cursor: pointer;\n}\n\n#sw-buckets .bucket-row.is-dir:hover {\n  background-color: var(--sw-hover, rgba(79, 224, 176, 0.06));\n}\n\n/* Indent guides */\n#sw-buckets .bucket-row[data-indent="1"] { padding-left: 22px; }\n#sw-buckets .bucket-row[data-indent="2"] { padding-left: 40px; }\n#sw-buckets .bucket-row[data-indent="3"] { padding-left: 58px; }\n\n#sw-buckets .bucket-row[data-indent="1"]::before,\n#sw-buckets .bucket-row[data-indent="2"]::before {\n  content: "";\n  position: absolute;\n  left: 12px;\n  top: 0;\n  bottom: 0;\n  width: 1px;\n  background: var(--edge);\n}\n\n#sw-buckets .bucket-row[data-indent="2"]::after {\n  content: "";\n  position: absolute;\n  left: 30px;\n  top: 0;\n  bottom: 0;\n  width: 1px;\n  background: var(--edge);\n  opacity: 0.5;\n}\n\n/* Focus ring (a11y) */\n#sw-buckets .bucket-row:focus-visible {\n  outline: 1px solid var(--mint);\n  outline-offset: -1px;\n}\n\n/* \u2500\u2500 Tier control \u2500\u2500\u2500 */\n#sw-buckets .bucket-tier {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  box-sizing: border-box;\n  width: 14px;\n  height: 14px;\n  border: 1.5px solid var(--mute);\n  border-radius: 3px;\n  flex-shrink: 0;\n  cursor: pointer;\n  font-size: 9px;\n  font-weight: 700;\n  line-height: 1;\n  color: var(--txt-dim);\n  transition: all 0.15s;\n}\n\n/* A row that is no scoring object keeps the place of the control, and nothing of it. */\n#sw-buckets .bucket-tier.is-none {\n  border-color: transparent;\n  cursor: default;\n}\n\n/* A file or a skill shows its tier: A solid, N dashed, R amber, S sky. */\n#sw-buckets .bucket-tier[data-tier="A"] {\n  background: var(--mint);\n  border-color: var(--mint);\n  color: var(--sw-on-mint, #052018);\n}\n\n#sw-buckets .bucket-tier[data-tier="N"] {\n  border-style: dashed;\n  color: var(--mute);\n}\n\n#sw-buckets .bucket-tier[data-tier="R"] {\n  border-color: var(--amber);\n  color: var(--amber);\n}\n\n#sw-buckets .bucket-tier[data-tier="S"] {\n  border-color: var(--sky);\n  color: var(--sky);\n}\n\n/* A directory shows its files together: solid at all A, hollow at all N, a triangle between. */\n#sw-buckets .bucket-tier[data-state="A"] {\n  background: var(--mint);\n  border-color: var(--mint);\n}\n\n#sw-buckets .bucket-tier[data-state="N"] {\n  background: transparent;\n  border-color: var(--mute);\n}\n\n#sw-buckets .bucket-tier[data-state="mixed"] {\n  background: linear-gradient(135deg, var(--mint) 50%, transparent 50%);\n  border-color: var(--mint);\n}\n\n/* A row holding a tier not yet delivered; the formal tier colours and dims no row. */\n#sw-buckets .bucket-row.is-pending,\n#sw-buckets .bucket-row.is-pending:hover {\n  background-color: var(--sw-pending, rgba(79, 224, 176, 0.1));\n}\n\n/* \u2500\u2500 Expand toggle \u2500\u2500\u2500 */\n#sw-buckets .bucket-expand {\n  color: var(--txt-dim);\n}\n\n/* \u2500\u2500 Icon \u2500\u2500\u2500 */\n#sw-buckets .bucket-icon {\n  font-size: 10px;\n  width: 14px;\n  text-align: center;\n  flex-shrink: 0;\n}\n\n/* \u2500\u2500 Name kind classes \u2500\u2500\u2500 */\n#sw-buckets .bucket-name {\n  color: var(--txt-dim);\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  padding-bottom: 2px;\n}\n\n#sw-buckets .bucket-name.is-dir-name {\n  color: var(--txt);\n  font-weight: 500;\n}\n\n#sw-buckets .bucket-name.is-special {\n  color: var(--amber);\n}\n\n#sw-buckets .bucket-name.is-system {\n  color: var(--mute);\n}\n\n#sw-buckets .bucket-name.is-skill {\n  color: var(--sky);\n}\n\n#sw-buckets .bucket-name.is-others {\n  color: var(--mute);\n  font-style: italic;\n}\n\n/* \u2500\u2500 Token count + bar \u2500\u2500\u2500 */\n#sw-buckets .bucket-right {\n  margin-left: auto;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  flex-shrink: 0;\n}\n\n#sw-buckets .bucket-tokens {\n  font-size: 10px;\n  color: var(--txt-dim);\n  white-space: nowrap;\n  min-width: 32px;\n  text-align: right;\n}\n\n#sw-buckets .bucket-bar-wrap {\n  display: inline-block;\n  width: 48px;\n  height: 6px;\n  border-radius: 3px;\n  background: var(--edge);\n  overflow: hidden;\n  flex-shrink: 0;\n  vertical-align: middle;\n}\n\n#sw-buckets .bucket-bar {\n  display: block;\n  height: 100%;\n  border-radius: 3px;\n  min-width: 3px;\n  transition: width 0.3s ease;\n}\n\n#sw-buckets .bucket-bar.color-mint  { background: var(--mint); }\n#sw-buckets .bucket-bar.color-amber { background: var(--amber); }\n#sw-buckets .bucket-bar.color-coral { background: var(--coral); }\n#sw-buckets .bucket-bar.color-mute  { background: var(--mute); }\n#sw-buckets .bucket-bar.color-sky   { background: var(--sky); }\n\n/* A file or a skill: the light layer is what the row attributes, the solid fill what the baseline counts of it. */\n#sw-buckets .bucket-bar.is-layered {\n  position: relative;\n  background: none;\n  color: var(--mint);\n}\n#sw-buckets .bucket-bar.is-layered.color-amber { color: var(--amber); }\n#sw-buckets .bucket-bar.is-layered.color-coral { color: var(--coral); }\n#sw-buckets .bucket-bar.is-layered.color-mute  { color: var(--mute); }\n#sw-buckets .bucket-bar.is-layered.color-sky   { color: var(--sky); }\n\n#sw-buckets .bucket-bar.is-layered::before {\n  content: "";\n  position: absolute;\n  inset: 0;\n  border-radius: 3px;\n  background: currentColor;\n  opacity: 0.28;\n}\n\n#sw-buckets .bucket-bar .bucket-fill {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  left: 0;\n  border-radius: 3px;\n  background: currentColor;\n}\n\n/* \u2500\u2500 Churn tier: path name coloring \u2500\u2500 */\n#sw-buckets .bucket-name.churn-med  { color: var(--amber); }\n#sw-buckets .bucket-name.churn-high { color: var(--coral); }\n#sw-buckets .bucket-name.is-dir-name.churn-med  { color: var(--amber); opacity: 0.85; }\n#sw-buckets .bucket-name.is-dir-name.churn-high { color: var(--coral); opacity: 0.85; }\n\n/* \u2500\u2500 Section separator \u2500\u2500\u2500 */\n#sw-buckets .bucket-sep {\n  border: none;\n  border-top: 1px dotted var(--edge);\n  margin: 8px 0;\n}\n\n/* \u2500\u2500 Dir children container \u2500\u2500\u2500 */\n#sw-buckets .bucket-dir-children {\n  /* display:none toggled by JS when collapsed */\n}\n\n\n/* \u2500\u2500 Footer \u2500\u2500\u2500 */\n#sw-buckets .bucket-footer {\n  margin-top: 12px;\n  padding-top: 10px;\n  border-top: 1px dotted var(--edge);\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n  position: relative;\n}\n\n#sw-buckets .bucket-discard-btn {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  color: var(--txt-dim);\n  border: 1px solid var(--txt-dim);\n  border-radius: 8px;\n  padding: 6px 12px;\n  background: none;\n  cursor: pointer;\n  transition: all 0.2s;\n}\n\n#sw-buckets .bucket-discard-btn[hidden] {\n  display: none;\n}\n\n#sw-buckets .bucket-apply-btn {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 10px;\n  background: var(--mint);\n  border: 1px solid var(--mint);\n  border-radius: 8px;\n  padding: 6px 12px;\n  color: var(--sw-on-mint, #052018);\n  font-weight: 600;\n  cursor: pointer;\n  transition: all 0.2s;\n}\n\n#sw-buckets .bucket-apply-btn:hover:not(:disabled) {\n  background: var(--sw-mint-deep, #3cc89a);\n  border-color: var(--sw-mint-deep, #3cc89a);\n}\n\n#sw-buckets .bucket-apply-btn:disabled {\n  display: none;\n}\n\n#sw-buckets .bucket-apply-notice {\n  position: absolute;\n  left: 0;\n  bottom: calc(100% + 4px);\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  color: var(--amber);\n  white-space: nowrap;\n}\n\n/* \u2500\u2500 Loading States \u2500\u2500\u2500 */\n\n/* State 1: skeleton shimmer */\n@keyframes sw-shimmer {\n  0%   { background-position: -380px center; }\n  100% { background-position: 380px center; }\n}\n\n#sw-buckets .skel {\n  background: var(--sw-skeleton, linear-gradient(\n    90deg,\n    var(--edge)                0%,\n    rgba(255,255,255,0.045)   42%,\n    rgba(79, 224, 176, 0.09)  50%,\n    rgba(255,255,255,0.045)   58%,\n    var(--edge)               100%\n  ));\n  background-size: 380px 100%;\n  animation: sw-shimmer 1.9s ease-in-out infinite;\n  border-radius: 3px;\n  display: inline-block;\n}\n\n/* Indeterminate donut spin */\n@keyframes sw-donut-spin {\n  from { transform: rotate(0deg); }\n  to   { transform: rotate(360deg); }\n}\n\n@keyframes sw-track-breathe {\n  0%, 100% { opacity: 0.20; }\n  50%       { opacity: 0.40; }\n}\n\n#sw-buckets .donut-spin-arc {\n  transform-origin: 18px 18px;\n  animation: sw-donut-spin 1.6s linear infinite;\n}\n\n#sw-buckets .donut-track-breathe {\n  animation: sw-track-breathe 2.4s ease-in-out infinite;\n}\n\n/* Skeleton row geometry */\n#sw-buckets .skel-row {\n  display: flex;\n  align-items: center;\n  gap: 7px;\n  padding: 4.5px 4px;\n  min-height: 24px;\n}\n\n#sw-buckets .skel-cb      { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }\n#sw-buckets .skel-icon    { width: 14px; height: 9px;  border-radius: 2px; flex-shrink: 0; }\n#sw-buckets .skel-expand  { width: 10px; height: 8px;  border-radius: 2px; flex-shrink: 0; }\n#sw-buckets .skel-name    { height: 9px; flex: 1; }\n#sw-buckets .skel-tokens  { width: 28px; height: 9px;  border-radius: 3px; flex-shrink: 0; }\n#sw-buckets .skel-barwrap { width: 48px; height: 6px;  border-radius: 3px; flex-shrink: 0; }\n\n/* Dimmed section labels during skeleton */\n#sw-buckets .section-label.skel-label { opacity: 0.38; }\n\n/* Skeleton indent connector */\n#sw-buckets .skel-row.indent-1 {\n  padding-left: 22px;\n  position: relative;\n}\n#sw-buckets .skel-row.indent-1::before {\n  content: "";\n  position: absolute;\n  left: 12px;\n  top: 0;\n  bottom: 0;\n  width: 1px;\n  background: var(--edge);\n}\n\n/* State 2a: syncing sweep line */\n@keyframes sw-sweep {\n  0%   { left: -65%; width: 55%; }\n  100% { left: 110%; width: 55%; }\n}\n\n#sw-buckets .sync-sweep-track {\n  position: absolute;\n  top: 0;\n  left: 0;\n  right: 0;\n  height: 2px;\n  border-radius: 18px 18px 0 0;\n  background: transparent;\n  overflow: hidden;\n  z-index: 2;\n}\n\n#sw-buckets .sync-sweep-track::after {\n  content: "";\n  position: absolute;\n  top: 0;\n  height: 100%;\n  background: linear-gradient(\n    90deg,\n    transparent 0%,\n    var(--mint)  25%,\n    var(--sky)   75%,\n    transparent 100%\n  );\n  animation: sw-sweep 1.7s cubic-bezier(0.45, 0, 0.55, 1) infinite;\n}\n\n/* Syncing donut dim */\n#sw-buckets .donut-syncing {\n  opacity: 0.55;\n  transition: opacity 0.4s;\n}\n\n/* Status chips (syncing + stale) */\n#sw-buckets .panel-status-bar {\n  margin: -6px 0 10px;\n  display: flex;\n  align-items: center;\n}\n\n#sw-buckets .status-chip {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  font-family: "JetBrains Mono", monospace;\n  font-size: 9px;\n  letter-spacing: 0.05em;\n  border-radius: 100px;\n  corner-shape: round;\n  padding: 3px 9px 3px 7px;\n  white-space: nowrap;\n  flex-shrink: 0;\n}\n\n#sw-buckets .status-dot {\n  width: 5px;\n  height: 5px;\n  border-radius: 50%;\n  corner-shape: round;\n  flex-shrink: 0;\n}\n\n/* Syncing chip \u2014 sky-tinted */\n#sw-buckets .status-chip.chip-syncing {\n  background: var(--sw-wash, rgba(108, 198, 240, 0.09));\n  border: 1px solid var(--sw-wash-edge, rgba(108, 198, 240, 0.22));\n  color: var(--sky);\n}\n#sw-buckets .status-chip.chip-syncing .status-dot {\n  background: var(--sky);\n}\n\n@keyframes sw-dot-pulse {\n  0%, 100% { opacity: 1;   transform: scale(1);   }\n  50%       { opacity: 0.3; transform: scale(0.65); }\n}\n\n#sw-buckets .status-chip.chip-syncing .status-dot {\n  animation: sw-dot-pulse 1.1s ease-in-out infinite;\n}\n\n/* Stale chip \u2014 amber-tinted */\n#sw-buckets .status-chip.chip-stale {\n  background: var(--sw-wash, rgba(255, 194, 77, 0.07));\n  border: 1px solid var(--sw-wash-edge, rgba(255, 194, 77, 0.22));\n  color: var(--amber);\n}\n#sw-buckets .status-chip.chip-stale .status-dot {\n  background: var(--amber);\n}\n\n@keyframes sw-stale-pulse {\n  0%, 100% { opacity: 0.9; }\n  50%       { opacity: 0.25; }\n}\n\n#sw-buckets .status-chip.chip-stale .status-dot {\n  animation: sw-stale-pulse 2.2s ease-in-out infinite;\n}\n\n/* Reduced motion */\n@media (prefers-reduced-motion: reduce) {\n  #sw-buckets .skel { animation: none; background: var(--edge); }\n  #sw-buckets .donut-spin-arc { animation: none; }\n  #sw-buckets .donut-track-breathe { animation: none; }\n  #sw-buckets .sync-sweep-track::after { animation: none; opacity: 0.6; left: 0; width: 100%; }\n  #sw-buckets .status-chip.chip-syncing .status-dot,\n  #sw-buckets .status-chip.chip-stale   .status-dot { animation: none; }\n}\n\n/* \u2500\u2500 History hover line (lives outside #sw-buckets, in history chart scope) \u2500\u2500\u2500 */\n.sw-history-hoverline {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  border-left: 1px dashed var(--sky);\n  pointer-events: none;\n  z-index: 2;\n}\n\n.sw-history-hoverline-tag {\n  font: 9px/1 "JetBrains Mono", monospace;\n  color: var(--sky);\n  position: absolute;\n  top: 4px;\n  left: 4px;\n  white-space: nowrap;\n  pointer-events: none;\n}\n\n/* \u2500\u2500 History touch-sequence marker lines (dashed, tier-colored, one per touchSeqs entry) \u2500\u2500 */\n.sw-history-touchline {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  border-left: 1px dashed;\n  pointer-events: none;\n  z-index: 1;\n  opacity: 0.55;\n}\n\n/* \u2500\u2500 Terms \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */\n#sw-terms .sw-terms {\n  background: var(--card);\n  border: 1px solid var(--edge);\n  border-radius: 18px;\n  overflow: hidden;\n}\n\n#sw-terms .sw-terms-summary {\n  list-style: none;\n  cursor: pointer;\n  padding: 15px 20px;\n  font-family: "Sora", sans-serif;\n  font-weight: 600;\n  font-size: 14px;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  color: var(--txt);\n}\n\n#sw-terms .sw-terms-summary::-webkit-details-marker {\n  display: none;\n}\n\n#sw-terms .sw-terms-chev {\n  color: var(--mute);\n  font-size: 12px;\n  transition: transform 0.15s;\n}\n\n#sw-terms .sw-terms[open] .sw-terms-chev {\n  transform: rotate(90deg);\n}\n\n#sw-terms .sw-terms-subtitle {\n  font-family: "Inter", sans-serif;\n  font-weight: 400;\n  font-size: 11.5px;\n  color: var(--mute);\n  margin-left: auto;\n}\n\n#sw-terms .sw-terms-list {\n  padding: 4px 20px 20px;\n  display: grid;\n  grid-template-columns: 1fr 1fr;\n  gap: 12px 28px;\n  margin: 0;\n}\n\n#sw-terms .gterm {\n  display: flex;\n  gap: 12px;\n  align-items: baseline;\n}\n\n#sw-terms .gterm dt {\n  font-family: "JetBrains Mono", monospace;\n  font-size: 12px;\n  color: var(--mint);\n  font-weight: 600;\n  white-space: nowrap;\n  min-width: 120px;\n}\n\n#sw-terms .gterm dd {\n  margin: 0;\n  font-size: 12.5px;\n  color: var(--txt-dim);\n  line-height: 1.45;\n}\n';
 
 // public/themes/file-rows.css
-var file_rows_default = "/* file-rows.css \u2014 the block of one file's lines that `public/lib/fileRows.js` draws, for the dashboard's file drawer and the DSH tab's file lists.\n   Each rule starts at `.sw-fl-scroll` and reads only the `--sw-fl-*` variables, which the host sets on an ancestor of the block: --sw-fl-bg and --sw-fl-text (the block's fill and text), --sw-fl-dim (line numbers and gap rows), --sw-fl-edge (borders), --sw-fl-hover (a hovered line and a gap row), --sw-fl-warn (withdrawn rows), --sw-fl-mono (the code font) and --sw-fl-sep-font (the `font` shorthand of gap rows).\n   A gap and a withdrawn row stay at the left of a sideways-scrolled block and are as wide as the block shows, `100cqw`, so an ancestor of the block must be a size container. */\n.sw-fl-scroll {\n  background: var(--sw-fl-bg);\n  color: var(--sw-fl-text);\n  overflow-x: auto;\n}\n.sw-fl-scroll .sw-fl-rows {\n  display: grid;\n  grid-template-columns: max-content minmax(0, 1fr);\n  font-family: var(--sw-fl-mono);\n  font-size: 12px;\n  line-height: 18px;\n  tab-size: 2;\n}\n.sw-fl-scroll[data-wrap=\"off\"] .sw-fl-rows {\n  width: max-content;\n  min-width: 100%;\n}\n.sw-fl-scroll .sw-fl-row {\n  display: contents;\n}\n.sw-fl-scroll .sw-fl-n {\n  position: sticky;\n  z-index: 1;\n  left: 0;\n  min-height: 18px;\n  padding: 0 6px 0 14px;\n  border-right: 0.5px solid var(--sw-fl-edge);\n  background: color-mix(in srgb, var(--sw-fl-bg) 94%, var(--sw-fl-text));\n  color: var(--sw-fl-dim);\n  text-align: right;\n  user-select: none;\n}\n.sw-fl-scroll .sw-fl-t {\n  min-width: 0;\n  min-height: 18px;\n  padding: 0 14px 0 8px;\n  overflow-wrap: anywhere;\n  white-space: pre-wrap;\n}\n.sw-fl-scroll[data-wrap=\"off\"] .sw-fl-t {\n  overflow-wrap: normal;\n  white-space: pre;\n}\n.sw-fl-scroll .sw-fl-sep {\n  grid-column: 1 / -1;\n  border-top: 0.5px dashed var(--sw-fl-edge);\n  border-bottom: 0.5px dashed var(--sw-fl-edge);\n  background: var(--sw-fl-hover);\n  color: var(--sw-fl-dim);\n  font: var(--sw-fl-sep-font);\n  font-variant-numeric: inherit;\n}\n.sw-fl-scroll .sw-fl-sep > span,\n.sw-fl-scroll .sw-fl-wd > span {\n  position: sticky;\n  left: 0;\n  width: max-content;\n  max-width: 100cqw;\n  padding: 0 14px;\n}\n.sw-fl-scroll .sw-fl-sep > span {\n  display: block;\n  overflow-wrap: anywhere;\n}\n.sw-fl-scroll .sw-fl-wd {\n  grid-column: 1 / -1;\n  background: color-mix(in srgb, var(--sw-fl-warn) 11%, transparent);\n  color: var(--sw-fl-warn);\n  font-family: var(--sw-fl-mono);\n}\n.sw-fl-scroll .sw-fl-wd > span {\n  display: flex;\n  gap: 8px;\n}\n.sw-fl-scroll .sw-fl-wd b {\n  flex: none;\n  width: 1ch;\n  font-weight: 600;\n}\n@media (hover: hover) {\n  .sw-fl-scroll .sw-fl-row:hover > .sw-fl-t {\n    background: var(--sw-fl-hover);\n  }\n}\n";
+var file_rows_default = "/* file-rows.css \u2014 the block of one file's lines that `public/lib/fileRows.js` draws, for the dashboard's file drawer and the DSH tab's file lists.\n   Each rule starts at `.sw-fl-scroll` and reads only the `--sw-fl-*` variables, which the host sets on an ancestor of the block: --sw-fl-bg and --sw-fl-text (the block's fill and text), --sw-fl-dim (line numbers and gap rows), --sw-fl-edge (borders), --sw-fl-hover (a hovered line and a gap row), --sw-fl-warn (withdrawn rows), --sw-fl-count (the lines a row marks as counted, where the host marks any), --sw-fl-mono (the code font) and --sw-fl-sep-font (the `font` shorthand of gap rows).\n   A gap and a withdrawn row stay at the left of a sideways-scrolled block and are as wide as the block shows, `100cqw`, so an ancestor of the block must be a size container. */\n.sw-fl-scroll {\n  background: var(--sw-fl-bg);\n  color: var(--sw-fl-text);\n  overflow-x: auto;\n}\n.sw-fl-scroll .sw-fl-rows {\n  display: grid;\n  grid-template-columns: max-content minmax(0, 1fr);\n  font-family: var(--sw-fl-mono);\n  font-size: 12px;\n  line-height: 18px;\n  tab-size: 2;\n}\n.sw-fl-scroll[data-wrap=\"off\"] .sw-fl-rows {\n  width: max-content;\n  min-width: 100%;\n}\n.sw-fl-scroll .sw-fl-row {\n  display: contents;\n}\n.sw-fl-scroll .sw-fl-n {\n  position: sticky;\n  z-index: 1;\n  left: 0;\n  min-height: 18px;\n  padding: 0 6px 0 14px;\n  border-right: 0.5px solid var(--sw-fl-edge);\n  background: color-mix(in srgb, var(--sw-fl-bg) 94%, var(--sw-fl-text));\n  color: var(--sw-fl-dim);\n  text-align: right;\n  user-select: none;\n}\n.sw-fl-scroll .sw-fl-t {\n  min-width: 0;\n  min-height: 18px;\n  padding: 0 14px 0 8px;\n  overflow-wrap: anywhere;\n  white-space: pre-wrap;\n}\n.sw-fl-scroll[data-wrap=\"off\"] .sw-fl-t {\n  overflow-wrap: normal;\n  white-space: pre;\n}\n.sw-fl-scroll .sw-fl-sep {\n  grid-column: 1 / -1;\n  border-top: 0.5px dashed var(--sw-fl-edge);\n  border-bottom: 0.5px dashed var(--sw-fl-edge);\n  background: var(--sw-fl-hover);\n  color: var(--sw-fl-dim);\n  font: var(--sw-fl-sep-font);\n  font-variant-numeric: inherit;\n}\n.sw-fl-scroll .sw-fl-sep > span,\n.sw-fl-scroll .sw-fl-wd > span {\n  position: sticky;\n  left: 0;\n  width: max-content;\n  max-width: 100cqw;\n  padding: 0 14px;\n}\n.sw-fl-scroll .sw-fl-sep > span {\n  display: block;\n  overflow-wrap: anywhere;\n}\n.sw-fl-scroll .sw-fl-wd {\n  grid-column: 1 / -1;\n  background: color-mix(in srgb, var(--sw-fl-warn) 11%, transparent);\n  color: var(--sw-fl-warn);\n  font-family: var(--sw-fl-mono);\n}\n.sw-fl-scroll .sw-fl-wd > span {\n  display: flex;\n  gap: 8px;\n}\n.sw-fl-scroll .sw-fl-wd b {\n  flex: none;\n  width: 1ch;\n  font-weight: 600;\n}\n/* A line the host marks as counted: a bar beside its number and a faint fill under its text. */\n.sw-fl-scroll .sw-fl-row[data-counted] > .sw-fl-n {\n  box-shadow: inset 3px 0 0 var(--sw-fl-count, currentColor);\n  color: var(--sw-fl-text);\n}\n.sw-fl-scroll .sw-fl-row[data-counted] > .sw-fl-t {\n  background: color-mix(in srgb, var(--sw-fl-count, currentColor) 10%, transparent);\n}\n@media (hover: hover) {\n  .sw-fl-scroll .sw-fl-row:hover > .sw-fl-t {\n    background: var(--sw-fl-hover);\n  }\n}\n";
 
 // dsh/src/client/scope.js
 var TAB_SCOPE = "[data-sw-tab]";
@@ -25887,6 +26121,15 @@ var LIGHT_CSS = `@scope (${TAB_SCOPE}) {
   }
 }
 `;
+var LAMP_ZONE_TOKENS = {
+  white: "--dsw-alias-label-tertiary",
+  green: "--dsw-alias-state-success-primary",
+  amber: "--dsw-alias-state-warn-primary",
+  red: "--dsw-alias-state-error-primary"
+};
+var lampZoneRules = (selector) => Object.entries(LAMP_ZONE_TOKENS).map(([zone, token]) => `${selector}[data-zone="${zone}"] {
+  color: var(${token});
+}`).join("\n");
 var DOCK_CSS = `button[data-sw-dock] {
   position: relative;
   display: inline-flex;
@@ -25911,18 +26154,7 @@ button[data-sw-dock]:hover, button[data-sw-dock][aria-expanded="true"] {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
 }
-[data-sw-dock] [data-zone="white"] {
-  color: var(--dsw-alias-label-tertiary);
-}
-[data-sw-dock] [data-zone="green"] {
-  color: var(--dsw-alias-state-success-primary);
-}
-[data-sw-dock] [data-zone="amber"] {
-  color: var(--dsw-alias-state-warn-primary);
-}
-[data-sw-dock] [data-zone="red"] {
-  color: var(--dsw-alias-state-error-primary);
-}
+${lampZoneRules("[data-sw-dock] ")}
 [data-sw-dock] .sw-lamp {
   flex: none;
   overflow: visible;
@@ -26455,12 +26687,14 @@ var DRAWER_OVERLAY_BELOW_PX = LIST_MIN_WIDTH + DRAWER_MIN_WIDTH;
 var MONITOR_CSS = `[data-sw-monitor] {
   --sw-mon-chevron-width: 5px;
   --sw-mon-chevron-gap: 6px;
+  --sw-mon-chevron-gutter: calc(var(--sw-mon-chevron-width) + var(--sw-mon-chevron-gap));
   --sw-fl-bg: var(--dsw-alias-bg-layer-1);
   --sw-fl-text: var(--dsw-alias-label-primary);
   --sw-fl-dim: var(--dsw-alias-label-tertiary);
   --sw-fl-edge: var(--dsw-alias-border-l2);
   --sw-fl-hover: var(--dsw-alias-interactive-bg-hover);
   --sw-fl-warn: var(--dsw-alias-state-warn-primary);
+  --sw-fl-count: var(--dsw-alias-file-diff-added-marker);
   --sw-fl-mono: var(--ds-font-family-code);
   --sw-fl-sep-font: var(--dsw-font-xxxs-11);
   display: flex;
@@ -26540,16 +26774,18 @@ var MONITOR_CSS = `[data-sw-monitor] {
   overflow-y: auto;
 }
 [data-sw-monitor] .sw-mon-row {
+  --sw-mon-row-inset: 12px;
   position: relative;
   box-sizing: border-box;
-  padding: 6px 12px;
+  padding: 6px var(--sw-mon-row-inset);
   border-bottom: 0.5px solid var(--dsw-alias-border-l1);
-  cursor: pointer;
   outline: none;
 }
-[data-sw-monitor] .sw-mon-row[data-sw-row="attempt"],
-[data-sw-monitor] .sw-mon-row[data-sw-row="handoff"],
-[data-sw-monitor] .sw-mon-row[data-sw-row="settlement"] {
+[data-sw-monitor] .sw-mon-row:where([aria-expanded], [aria-selected]) {
+  cursor: pointer;
+}
+[data-sw-monitor] .sw-mon-row[aria-level="1"] {
+  padding-inline-start: calc(var(--sw-mon-row-inset) + var(--sw-mon-chevron-gutter));
   border-bottom-color: var(--dsw-alias-border-l2);
 }
 [data-sw-monitor] .sw-mon-row[aria-level="2"] {
@@ -26569,44 +26805,46 @@ var MONITOR_CSS = `[data-sw-monitor] {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 10px;
+  column-gap: 10px;
   min-width: 0;
+}
+[data-sw-monitor] .sw-mon-leading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sw-mon-chevron-gap);
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
 }
 [data-sw-monitor] .sw-mon-title {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-[data-sw-monitor] .sw-mon-row[data-sw-row="attempt"] .sw-mon-title,
-[data-sw-monitor] .sw-mon-row[data-sw-row="handoff"] .sw-mon-title,
-[data-sw-monitor] .sw-mon-row[data-sw-row="settlement"] .sw-mon-title {
+[data-sw-monitor] .sw-mon-row[aria-level="1"] .sw-mon-title {
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
 }
-[data-sw-monitor] .sw-mon-row[data-sw-row="settlement"] .sw-mon-title {
-  padding-left: calc(var(--sw-mon-chevron-width) + var(--sw-mon-chevron-gap));
-}
-[data-sw-monitor] .sw-mon-row[aria-level="2"] .sw-mon-title {
+[data-sw-monitor] .sw-mon-row[aria-level="2"] .sw-mon-title:not([data-part="text"]) {
   margin-bottom: 2px;
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xxxs-11);
   font-variant-numeric: inherit;
 }
-[data-sw-monitor] .sw-mon-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
+[data-sw-monitor] .sw-mon-meta-item {
   min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--dsw-alias-label-tertiary);
 }
 @media (hover: hover) {
-  [data-sw-monitor] .sw-mon-row:hover {
+  [data-sw-monitor] .sw-mon-row:where([aria-expanded], [aria-selected]):hover {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
 [data-sw-monitor] .sw-mon-row[data-sw-row="placeholder"] {
-  background: none;
   color: var(--dsw-alias-label-secondary);
-  cursor: default;
 }
 [data-sw-monitor] .sw-mon-spinner {
   flex: none;
@@ -26646,10 +26884,8 @@ var MONITOR_CSS = `[data-sw-monitor] {
   box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary);
 }
 [data-sw-monitor] .sw-mon-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sw-mon-chevron-gap);
-  max-width: 100%;
+  margin-inline-start: calc(-1 * var(--sw-mon-chevron-gutter));
+  max-width: calc(100% + var(--sw-mon-chevron-gutter));
   padding: 0;
   border: 0;
   background: none;
@@ -26704,17 +26940,23 @@ var MONITOR_CSS = `[data-sw-monitor] {
   color: var(--dsw-alias-label-secondary);
 }
 [data-sw-monitor] .sw-mon-status[data-status="committed"],
-[data-sw-monitor] .sw-mon-status[data-status="received"] {
+[data-sw-monitor] .sw-mon-status[data-status="received"],
+[data-sw-monitor] .sw-mon-status[data-status="applied"],
+[data-sw-monitor] .sw-mon-status[data-status="continue"] {
   color: var(--dsw-alias-state-success-primary);
 }
-[data-sw-monitor] .sw-mon-status[data-status="paid"] {
+[data-sw-monitor] .sw-mon-status[data-status="paid"],
+[data-sw-monitor] .sw-mon-status[data-status="handoff"] {
   color: var(--dsw-alias-state-business-primary);
 }
 [data-sw-monitor] .sw-mon-status[data-status="failed"],
 [data-sw-monitor] .sw-mon-status[data-status="error"] {
   color: var(--dsw-alias-state-error-primary);
 }
-[data-sw-monitor] .sw-mon-status[data-status="cancelled"] {
+[data-sw-monitor] .sw-mon-status[data-status="cancelled"],
+[data-sw-monitor] .sw-mon-status[data-status="invalid"],
+[data-sw-monitor] .sw-mon-status[data-status="rejected"],
+[data-sw-monitor] .sw-mon-status[data-status="timeout"] {
   color: var(--dsw-alias-state-warn-primary);
 }
 [data-sw-monitor] .sw-mon-status[data-status="generating"],
@@ -26737,6 +26979,7 @@ var MONITOR_CSS = `[data-sw-monitor] {
 [data-sw-monitor] .sw-mon-meta-item[data-sw-attention] {
   color: var(--dsw-alias-state-warn-primary);
 }
+${lampZoneRules("[data-sw-monitor] .sw-mon-meta-item")}
 [data-sw-monitor] .sw-mon-meta-item[data-part="step"] {
   position: relative;
 }
@@ -26852,9 +27095,10 @@ var MONITOR_CSS = `[data-sw-monitor] {
   padding: 12px ${DRAWER_BODY_PADDING_X}px;
   overflow-y: auto;
 }
-/* A sticky bar covers an edge of the scrollport, which the scroll that brings a focused element into view does not count: the page keeps that much clear. Each size is the bar's border and padding with the lines its text takes where it wraps: the readout a small line over two lines of text, the axis header one line, the unit line two. */
+/* Leave room for sticky bars when scrolling focused content into view. The readout reserves a line for wrapping. */
 [data-sw-monitor] .sw-mon-drawer-body:has(.sw-cx-read) {
-  scroll-padding-top: calc(0.5px + 8px + 6px + 3lh);
+  --sw-cx-read-height: calc(0.5px + 8px + 6px + 4lh);
+  scroll-padding-top: var(--sw-cx-read-height);
 }
 [data-sw-monitor] .sw-mon-drawer-body:has(.sw-pb-axis) {
   scroll-padding-top: calc(6px + 4px + 0.5px + 1lh);
@@ -26878,6 +27122,36 @@ var MONITOR_CSS = `[data-sw-monitor] {
   margin: 0;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
+}
+[data-sw-monitor] .sw-mon-score-tiers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+[data-sw-monitor] .sw-mon-score-tiers > li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 10px;
+  padding: 6px 0;
+}
+[data-sw-monitor] .sw-mon-score-tiers > li + li {
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+}
+[data-sw-monitor] .sw-mon-score-tier {
+  justify-self: start;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code);
+  line-height: 18px;
+  white-space: nowrap;
+}
+@container body (max-width: 300px) {
+  [data-sw-monitor] .sw-mon-score-tiers > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 [data-sw-monitor] [data-sw-usage="output"] {
   color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 80%, var(--dsw-alias-label-primary));
@@ -27241,6 +27515,36 @@ var MONITOR_CSS = `[data-sw-monitor] {
 }
 [data-sw-monitor] .sw-fl-base {
   color: var(--dsw-alias-label-primary);
+}
+[data-sw-monitor] .sw-fl-tier {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  margin-inline-start: 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+[data-sw-monitor] .sw-fl-tier[data-tier="A"] {
+  border-color: var(--sw-fl-count);
+  background: var(--dsw-alias-state-success-tertiary);
+  color: var(--dsw-alias-label-primary);
+}
+[data-sw-monitor] .sw-fl-tier[data-tier="N"] {
+  border-color: var(--dsw-alias-label-tertiary);
+  border-style: dashed;
+}
+[data-sw-monitor] .sw-fl-tier[data-tier="R"] {
+  border-color: var(--dsw-alias-state-warn-primary);
+}
+[data-sw-monitor] .sw-fl-tier[data-tier="S"] {
+  border-color: var(--dsw-alias-state-business-primary);
 }
 [data-sw-monitor] .sw-fl-cnt {
   display: flex;
@@ -27804,7 +28108,7 @@ var MONITOR_CSS = `[data-sw-monitor] {
   z-index: 4;
   top: -12px;
   box-sizing: border-box;
-  min-height: 62px;
+  min-height: var(--sw-cx-read-height);
   margin: -12px -14px 8px;
   padding: 8px 14px 6px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
@@ -27821,6 +28125,7 @@ var MONITOR_CSS = `[data-sw-monitor] {
   font-variant-numeric: inherit;
 }
 [data-sw-monitor] .sw-cx-hint {
+  margin: 0 0 4px;
   color: var(--dsw-alias-label-tertiary);
 }
 [data-sw-monitor] .sw-cx-ctx {

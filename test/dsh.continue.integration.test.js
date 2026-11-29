@@ -287,7 +287,7 @@ test('the registered command clears the session under the real command runtime, 
   assert.deepEqual(injected[0].source.calls.map(call => [call.name, call.arguments]), [['load_handoff', JSON.stringify({ load_token: TOKEN })]]);
   assert.equal(woken.length, 1);
   assert.deepEqual(woken[0].content, [{
-    type: 'text', text: loadedText({ token: TOKEN, skipped: [], unread: [], toPlace: [], skills: [], empty: true, reads: 0 }, { resume: true }),
+    type: 'text', text: loadedText({ token: TOKEN, skipped: [], unread: [], skills: [], empty: true, reads: 0 }, { resume: true }),
   }]);
   assert.deepEqual(woken[0].source, { kind: 'user' });
 });

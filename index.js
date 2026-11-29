@@ -9,7 +9,8 @@ import { HISTORY_EXCERPT_CHARS } from './lib/turn-history-budget.js';
 import { TURN_ADDRESS_RE, TURN_PAGE_BOUNDARY_RE } from './lib/turn.js';
 import { parseLineagePositions } from './lib/lineage-headlines.js';
 import { UNUSABLE_POSITIONS_MESSAGE } from './lib/turn-tool-recovery.js';
-import { bucketSummaryPayload, statusDigest } from './lib/wire.js';
+import { bucketSummaryText, scoreBatchOf, scoreCandidatesText, statusDigest } from './lib/wire.js';
+import { realPathOf } from './lib/real-path.js';
 // Re-export launcher functions for backward compatibility (tests, manual usage)
 export { stateFileFor, sessionIdOf, probeHealth, readState, watcherStatus, getBucketSummary, prepareHandoff, loadHandoff, rotateSession } from './lib/launcher.js';
 
@@ -91,7 +92,6 @@ if (__selfReal === __argvReal) {
     const { flushAll } = await import('./lib/rate-lamp-manager.js');
 
     const { resolveProjectKey } = await import('./lib/project-key.js');
-    const { loadIsIgnored } = await import('./gitignore-loader.js');
     const { resolveClaudeCodeCacheTtl } = await import('./lib/harness/claude-code/cache-ttl.js');
 
     const sessionId = process.env.CLAUDE_CODE_SESSION_ID || 'default';
@@ -109,14 +109,16 @@ if (__selfReal === __argvReal) {
     // segment the Source already closed — with replay provenance, because those epochs already ended.
     try { initStore(); } catch (e) { console.error('[session-watcher] fatal: store init failed —', e.message); process.exit(1); }
 
+    const { symbolPort } = await import('./lib/symbol-outline.js');
+
     // The harness spawns this MCP host as a child process, so its environment carries the harness's own
     // prompt-cache declaration and reading it here reads the declaration that prices these calls. One read,
     // handed to the composition that measures under it and to the application that reports its price.
     const cacheTtl = resolveClaudeCodeCacheTtl();
     const watcher = createWatcherComposition({
       sessionId, sourceLocator: transcriptPath, projectId, projectRoot: cwd,
-      stateDir: effectiveStateDir, store: getStore(), isIgnored: loadIsIgnored(cwd),
-      cacheTtl,
+      stateDir: effectiveStateDir, store: getStore(),
+      cacheTtl, symbols: symbolPort, persistResourceScores: true,
     });
 
     let cleanup;   // forward-declared: the owner-fatal sink and the signal handlers all call it
@@ -129,8 +131,9 @@ if (__selfReal === __argvReal) {
       process.exit(1);
     };
 
-    // A synchronous bootstrap acquisition or application error throws out of createServer and prevents owner
-    // startup. Startup-failure cleanup also skips current-segment finalization.
+    // A bootstrap acquisition or application error, a grammar a first frame needs that cannot be loaded included, throws
+    // out of createServer or rejects `started` and prevents owner startup. Startup-failure cleanup also skips
+    // current-segment finalization.
     let handle;
     try {
       handle = createServer({
@@ -145,6 +148,7 @@ if (__selfReal === __argvReal) {
         cacheTtl,
         onOwnerFatal: failOwner,
       });
+      await handle.started;
     } catch (error) {
       console.error('[session-watcher] fatal: owner startup failed —', error?.message || error);
       try { closeStoreGlobal(); } catch { /* nothing durable to lose */ }
@@ -223,6 +227,10 @@ if (__selfReal === __argvReal) {
     // Register MCP tools that delegate to the in-process server via loopback
     const mcpServer = new McpServer({ name: 'session-watcher', version: PLUGIN_VERSION });
     const reply = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj) }] });
+    // The two lists of resources answer as the text a model reads; an error body stays JSON, as every tool's does.
+    const textReply = (text) => ({ content: [{ type: 'text', text }] });
+    // A file is written from this process's working directory, the project root the watcher measures under, or from `~/` under the home directory the Working Tree reads `~` as.
+    const places = { cwd, home: homedir() };
     const probeCall = (tool) => probeMcp({
       tool,
       envSessionId: process.env.CLAUDE_CODE_SESSION_ID,
@@ -256,27 +264,52 @@ if (__selfReal === __argvReal) {
       return reply({ running: true, url: `http://127.0.0.1:${port}`, sessionId: currentSessionId(), reading });
     });
     mcpServer.registerTool('get_bucket_summary', {
-      description: "Return the current context bucket structure (files, skills) with each row's token size and the session's br, so the agent can decide what to carry over before the context reset the host offers.",
+      description: "List what the session's current context holds: each file and skill with its token size, beside the session id and the segment.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     }, async () => {
       probeCall('get_bucket_summary');
-      const body = await inprocFetch('/api/buckets?symbols=1');
-      return reply(body.error ? body : bucketSummaryPayload(body));
+      const body = await inprocFetch('/api/buckets');
+      return body.error ? reply(body) : textReply(bucketSummaryText(body, body.session_id, places));
+    });
+    mcpServer.registerTool('get_score_candidates', {
+      description: 'List the resources the session holds and the tier each counts at.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    }, async () => {
+      probeCall('get_score_candidates');
+      const body = await inprocFetch('/api/score-candidates');
+      return body.error ? reply(body) : textReply(scoreCandidatesText(body.candidates, places));
+    });
+    mcpServer.registerTool('apply_scores', {
+      description: 'Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill takes N or A.',
+      // `z.any()` keeps the dynamic keys, an own `__proto__` among them, for the route's own check.
+      inputSchema: {
+        scores: z.any().describe('{ "<key>": "N" | "R" | "S" | "A" } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file\'s whole path'),
+        others: z.enum(['N', 'A']).optional().describe('"N" | "A": the tier of every resource scores leaves out; omit to leave them unchanged'),
+      },
+      annotations: { readOnlyHint: false },
+    }, async ({ scores, others }) => {
+      probeCall('apply_scores');
+      const held = await inprocFetch('/api/score-candidates');
+      if (held.error) return reply(held);
+      const { batch, refusal } = scoreBatchOf(scores, others, held.candidates, places, realPathOf);
+      const body = await inprocFetch('/api/user-overrides', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ scores: batch }),
+      });
+      if (body.error === 'invalid_scores') return reply(refusal(body.rejected));
+      return reply(body.error ? body : { changed: body.changed });
     });
     mcpServer.registerTool('prepare_handoff', {
-      description: 'Persist a keep/discard decision + structured summary before the context reset the host offers; returns a human-readable token to restore context in the next segment.',
-      inputSchema: {
-        paths_to_keep: z.array(z.object({
-          path: z.string().describe('File path (project-relative)'),
-          symbols: z.array(z.string()).optional().describe('Key symbols to focus on in this file (function/class names)'),
-        })).optional().describe('Files to carry over with optional symbol hints; lines are auto-populated from B_rebuild data'),
-        skills_to_keep: z.array(z.string()).optional().describe('Skill names to carry over (e.g. "systematic-debugging", "brainstorming")'),
-        load_token: z.string().optional().describe('Existing token to revise. An undelivered handoff keeps its token and changes only the parameters passed — the others keep their stored values, and `skills_to_keep: []` or `next_task: ""` clears its own. A delivered handoff is immutable, so passing its token creates a new handoff from the parameters given, under a new token. Omit to create new'),
-        summary: z.string().optional().describe('Structured summary of current work state'),
-        next_task: z.string().optional().describe('What comes next'),
-        observed_segment: z.number().int().optional().describe('Segment index from get_bucket_summary, for a consistency check'),
-      },
+      description: 'Store a handoff of the current work before the context reset the host offers. It keeps the files and skills the tiers set by apply_scores give, and returns the load token the next segment restores it by.',
+      // Passthrough, so a name `prepare_handoff` no longer takes reaches the route that refuses it.
+      inputSchema: z.object({
+        load_token: z.string().optional().describe('Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one.'),
+        summary: z.string().optional().describe('Structured summary of the current work state'),
+        next_task: z.string().optional().describe('The task the handoff carries on, in one line, such as the user\'s request under way; handoffs are listed and found by it. On a revision "" clears it'),
+      }).passthrough(),
       annotations: { readOnlyHint: false },
     }, async (input) => {
       probeCall('prepare_handoff');
@@ -331,7 +364,7 @@ if (__selfReal === __argvReal) {
       },
       annotations: { readOnlyHint: false },
     }, async ({ session_id, transcript_path }) => {
-      return reply(doRotation(session_id, transcript_path));
+      return reply(await doRotation(session_id, transcript_path));
     });
 
     await mcpServer.connect(new StdioServerTransport());

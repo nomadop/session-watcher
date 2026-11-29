@@ -6,7 +6,7 @@ const ROWS_ENDPOINT = 'inner-monitor';
 const UNAVAILABLE_CODE = 'inner_monitor_unavailable';
 const UNAVAILABLE = Object.freeze({ kind: 'unavailable' });
 const messageOf = error => String(error?.message ?? error);
-// What a detail rests on is the status and revision of its attempt's or handoff's row; a handoff row has no status.
+// What a detail rests on is the status and revision of its row; a handoff row has no status.
 const sameFacts = (a, b) => a === b || (a !== null && b !== null && a.status === b.status && a.revision === b.revision);
 
 // A success is `ready`; the failure envelope naming `inner_monitor_unavailable` is `unavailable`; any other failure envelope is `unreachable` with the host's message.
@@ -15,15 +15,18 @@ function fold(reply, ready) {
   return reply.error?.code === UNAVAILABLE_CODE ? UNAVAILABLE : { kind: 'unreachable', message: messageOf(reply.error) };
 }
 
-// The rows' success names the attempts; an answer of any other shape is unreachable like a rejection. A host that answers no handoffs holds none.
+// The rows' success names an attempts list. Other event lists are empty when omitted by the host.
 function foldRows(reply) {
   return fold(reply, (value) => {
     if (!Array.isArray(value?.attempts)) throw new Error('the inner monitor answered no attempts');
-    return { kind: 'ready', attempts: value.attempts, handoffs: value.handoffs ?? [] };
+    return { kind: 'ready', attempts: value.attempts, handoffs: value.handoffs ?? [], scores: value.scores ?? [], gates: value.gates ?? [], walletAlerts: value.walletAlerts ?? [] };
   });
 }
 
 const foldResource = reply => fold(reply, value => ({ kind: 'ready', value }));
+
+// These watcher reads carry a live/stored-state envelope inside the channel reply.
+const foldLive = (reply, read) => fold(reply, ({ state, payload }) => state === 'live' ? { kind: 'ready', value: read(payload) } : UNAVAILABLE);
 
 // The answer whole, which both drawers read alike (`settlementViewOf`); one that lacks what a drawer prices and draws from is unreachable like a rejection.
 function foldCurrentSettlement(reply) {
@@ -113,15 +116,15 @@ function createTargetReader(read) {
 
 /**
  * One store per session over `call(endpoint, payload)`, the channel-bound RPC call: it carries the session in `payload`, answers the channel's `{ ok: true, value }` or `{ ok: false, error }` and rejects on a transport failure.
- * `stores.for(id)` creates a session's store on first use and answers its `{ rows, resource, readCurrentSettlement, settlementTarget }` after; stores are never dropped. `stores.signal(id)` signals an existing store and ignores an unknown id; `stores.openAll()` signals every store. No timer runs.
+ * `stores.for(id)` keeps the session's handles; `stores.signal(id)` signals an existing store and ignores an unknown id; `stores.openAll()` signals every store. No timer runs.
  *
- * `readCurrentSettlement()` returns the current segment's settlement answer whole or a read failure without retaining it in the store or subscribing to updates.
+ * `readCurrentSettlement()` returns the current settlement answer or a read failure without retaining it or subscribing to updates. `readCurrentFiles()` likewise reads the effective file tiers and the attributed contents separately, keeping the rest of the list usable if one file read fails.
  * `settlementTarget({ segment, through })` is a new target reader (`createTargetReader`) for the cut a settlement answer named, over `inner-monitor/settlement/target`; the store keeps none.
- * `rows.result` is null before the first read, then as the last read of `inner-monitor` answered: `{ kind: 'ready', attempts, handoffs }`, `{ kind: 'unavailable' }` for `inner_monitor_unavailable`, or `{ kind: 'unreachable', message }` for any other failure, a rejection or an answer without an attempts list; only a read sets it.
+ * `rows.result` is null before the first read, then as the last read of `inner-monitor` answered: `{ kind: 'ready', attempts, handoffs, scores, gates, walletAlerts }`, `{ kind: 'unavailable' }` for `inner_monitor_unavailable`, or `{ kind: 'unreachable', message }` for any other failure, a rejection or an answer without an attempts list; only a read sets it.
  * A store's signal is ignored without a listener on its session, rows or resource; otherwise it reads the rows at once or, with a read in flight, marks one more read after it, so signals that arrive meanwhile cost one read. `subscribe(listener)` signals and answers the unsubscribe; it never calls `listener` synchronously, so a new subscriber reads `result` first. The listener hears each completed read.
  *
- * `resource({ endpoint, attempt, handoff, slot })` is one detail of an attempt, read from `inner-monitor/call`, `inner-monitor/slots` or `inner-monitor/slot` (which alone names a `slot`, the first seq of one of the attempt's slots), or of a handoff, read from `inner-monitor/handoff` or `inner-monitor/settlement`, which alone name a `handoff` instead of an attempt; one identity has one handle for the page's lifetime. Its `result` is null, `{ kind: 'ready', value }` with the endpoint's whole payload, `{ kind: 'unavailable' }` or `{ kind: 'unreachable', message }`, folded as the rows are.
- * A detail rests on the status and revision of its attempt or handoff in the latest ready rows (an attempt's id and a handoff's id are seqs of different events, so no id names both), kept for every resource, subscribed or not; a failed rows read leaves them. A subscribed resource reads the rows first while none were ready, and reads nothing for an attempt the rows do not name.
+ * `resource({ endpoint, attempt, handoff, score, gate, slot })` reads a detail by endpoint and row id, with `slot` also naming a slot's first seq for `inner-monitor/slot`. One identity has one handle for the page's lifetime. Its `result` is null, `{ kind: 'ready', value }` with the endpoint's whole payload, `{ kind: 'unavailable' }` or `{ kind: 'unreachable', message }`, folded as the rows are.
+ * A detail rests on the status and revision of its row in the latest ready rows (ids are seqs of different events), kept for every resource, subscribed or not; a failed rows read leaves them. A subscribed resource reads the rows first while none were ready, and reads nothing for an id the rows do not name.
  * An attempt in progress is read again at every signal, open and subscription, signals during the read costing one more, and its last ready stays the result until the new answer completes. A settled attempt is read until a read succeeds, whatever fields the payload lacks; that snapshot is kept for its facts. A failure or a rejection leaves the facts unobtained and is the result until a later read completes; a re-subscription, a signal or an open reads them again while no read is in flight, and nothing else does.
  * When a rows read moves an attempt's facts, each resource of that attempt takes the new facts, a null result and no read in flight, all before any listener runs; then the rows listeners hear the rows, the resource's listeners hear null, and the new facts are read. The abandoned read's answer applies nothing.
  *
@@ -134,7 +137,7 @@ export function createMonitorStores({ call }) {
     const rowListeners = new Set();
     const resources = new Map();
     let rowsResult = null;
-    // The facts of the latest ready rows by attempt or handoff id; null while none were ready.
+    // The facts of the latest ready rows by id; null while none were ready.
     let baseline = null;
 
     const subscribed = () => rowListeners.size > 0 || [...resources.values()].some(entry => entry.listeners.size > 0);
@@ -146,7 +149,7 @@ export function createMonitorStores({ call }) {
       rowsResult = result;
       const cleared = [];
       if (result.kind === 'ready') {
-        baseline = new Map([...result.attempts, ...result.handoffs].map(row => [row.id, { status: row.status, revision: row.revision }]));
+        baseline = new Map([...result.attempts, ...result.handoffs, ...result.scores, ...result.gates].map(row => [row.id, { status: row.status, revision: row.revision }]));
         for (const entry of resources.values()) {
           const facts = baseline.get(entry.owner) ?? null;
           if (sameFacts(facts, entry.facts)) continue;
@@ -174,9 +177,8 @@ export function createMonitorStores({ call }) {
       rowsReader.request();
     }
 
-    function createEntry({ endpoint, attempt, handoff, slot }) {
-      const owner = attempt ?? handoff;
-      const payload = handoff !== undefined ? { sessionId, handoff } : slot === undefined ? { sessionId, attempt } : { sessionId, attempt, slot };
+    function createEntry({ endpoint, owner, address }) {
+      const payload = { sessionId, ...address };
       const entry = { owner, facts: baseline?.get(owner) ?? null, result: null, obtained: false, listeners: new Set() };
       entry.reader = createReadLoop({
         pull: () => settle(() => call(endpoint, payload), foldResource),
@@ -203,6 +205,21 @@ export function createMonitorStores({ call }) {
       return entry;
     }
 
+    async function readCurrentFiles(signal) {
+      const current = await settle(() => call('score-candidates', { sessionId }, signal), reply => foldLive(reply, ({ candidates }) => candidates.filter(candidate => candidate.kind === 'file')));
+      if (current.kind !== 'ready') return current;
+      if (signal?.aborted) return UNAVAILABLE;
+      const tiersByPath = Object.fromEntries(current.value.map(({ key, tier }) => [key, tier]));
+      const files = await Promise.all(current.value.map(async ({ key: path }) => {
+        const result = await settle(() => call('bucket/file', { sessionId, path }, signal), reply => foldLive(reply, (file) => {
+          if (typeof file?.reason !== 'string' && (!Number.isFinite(file?.total) || !Array.isArray(file.runs))) throw new Error('the host answered no file contents');
+          return file;
+        }));
+        return result.kind === 'ready' ? result.value : { path, reason: 'unavailable' };
+      }));
+      return { kind: 'ready', value: { files, tiersByPath } };
+    }
+
     return {
       signal,
       handles: {
@@ -217,14 +234,17 @@ export function createMonitorStores({ call }) {
         readCurrentSettlement() {
           return settle(() => call('inner-monitor/settlement/current', { sessionId }), foldCurrentSettlement);
         },
+        readCurrentFiles,
         settlementTarget({ segment, through }) {
           return createTargetReader(seq => settle(() => call('inner-monitor/settlement/target', { sessionId, segment, through, seq }), foldResource));
         },
-        resource({ endpoint, attempt, handoff, slot }) {
-          const identity = JSON.stringify([endpoint, attempt ?? handoff, slot ?? null]);
+        resource({ endpoint, attempt, handoff, score, gate, slot }) {
+          const address = gate !== undefined ? { gate } : score !== undefined ? { score } : handoff !== undefined ? { handoff } : slot === undefined ? { attempt } : { attempt, slot };
+          const owner = gate ?? score ?? handoff ?? attempt;
+          const identity = JSON.stringify([endpoint, owner, slot ?? null]);
           let entry = resources.get(identity);
           if (!entry) {
-            entry = createEntry({ endpoint, attempt, handoff, slot });
+            entry = createEntry({ endpoint, owner, address });
             resources.set(identity, entry);
           }
           return entry.handle;

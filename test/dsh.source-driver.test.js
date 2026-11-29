@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import {
   userMessage, assistantMessage, toolCall, toolResult, turnStart, turnEnd, stepStart, stepEnd, unknownEvent,
-  sessionLog, innerSealCarrier,
+  sessionLog, innerSealCarrier, compactCheckpoint,
 } from './helpers/dsh-events.js';
 import { createMonitorAccess } from '../dsh/src/inner-monitor-read.js';
 import {
@@ -18,6 +18,7 @@ const USAGE = {
   inputTokens: 5, outputTokens: 80, totalTokens: 9_725, cacheReadTokens: 9_600, cacheWriteTokens: 40,
 };
 const REPLAY = { transition: 'replace', sourceLocator: SESSION_ID, sourceObserved: true, captureMode: 'replay' };
+const REWIND = { transition: 'rewind', sourceObserved: true, captureMode: 'replay' };
 const LIVE = { transition: 'append', sourceObserved: true, captureMode: 'live' };
 
 // A driver whose sink records every diagnostics array it is handed, in call order.
@@ -218,14 +219,14 @@ test('install folds a carrier in the snapshot into its one replace frame', () =>
   assert.deepEqual(reported, []);
 });
 
-test('a live carrier yields a replay replace of the folded batches, and later events append live', () => {
+test('a live carrier yields a replay rewind of the open epoch\'s folded batches, and later events append live', () => {
   const events = sealedSession();
   const { driver } = recordingDriver();
   driver.install(events.slice(0, 7));
   driver.drain();
   const frames = events.slice(7).map(event => driver.feed(event));
   assert.deepEqual(frames.map(frame => frame && readFrame(frame)), [
-    { ...REPLAY, batches: WITHDRAWN },
+    { ...REWIND, batches: WITHDRAWN },
     null,
     { ...LIVE, batches: [[[9, 'main-call'], [9, 'text'], [9, 'usage']]] },
     null,
@@ -241,8 +242,37 @@ test('a carrier drained from the bootstrap queue rewinds as a live one does', ()
   driver.install(events.slice(0, 5));
   assert.deepEqual(driver.drain().map(readFrame), [
     { ...LIVE, batches: [[[5, 'tool-result']]] },
-    { ...REPLAY, batches: WITHDRAWN },
+    { ...REWIND, batches: WITHDRAWN },
     { ...LIVE, batches: [[[9, 'main-call'], [9, 'text'], [9, 'usage']]] },
+  ]);
+});
+
+// A compaction, then a carrier behind it that withdraws the epoch's step with its result.
+function sealedAfterCheckpoint() {
+  const read = { id: 'call_read', name: 'read', arguments: '{"file_path":"src/parse.js"}' };
+  const closed = [turnStart(), userMessage({ text: 'Where is parse defined?' }), assistantMessage({ step: 1, text: 'Looking.', usage: USAGE })];
+  const checkpoint = compactCheckpoint({ startSeq: closed[0].seq, endSeq: closed.at(-1).seq });
+  const open = [
+    assistantMessage({ step: 2, toolCalls: [read], usage: USAGE }),
+    toolResult({ step: 2, callId: read.id, text: 'export function parse() {}' }),
+    assistantMessage({ step: 3, text: 'In src/parse.js.', usage: USAGE }),
+  ];
+  return sessionLog([...closed, checkpoint, ...open, innerSealCarrier({ sourceEventSeqs: open.slice(0, 2).map(event => event.seq) })]);
+}
+
+test('a carrier in a later epoch rewinds that epoch alone: the frame holds the batches behind its boundary, the boundary left out, where the install holds the whole path', () => {
+  const events = sealedAfterCheckpoint();
+  const { driver } = recordingDriver();
+  driver.install(events.slice(0, 7));
+  driver.drain();
+  const frame = driver.feed(events[7]);
+
+  assert.deepEqual(readFrame(frame), {
+    ...REWIND, batches: [[[4, 'main-call'], [4, 'tool-use'], [4, 'usage']], [[5, 'tool-result']], [[6, 'main-call'], [6, 'text'], [6, 'usage']]],
+  });
+  assert.equal(frame.batches[1][0].effectsOnly, true);
+  assert.deepEqual(readFrame(recordingDriver().driver.install(events)).batches.map(batch => batch[0]), [
+    [1, 'turn-boundary'], [2, 'main-call'], [3, 'epoch-boundary'], [4, 'main-call'], [5, 'tool-result'], [6, 'main-call'],
   ]);
 });
 
@@ -276,7 +306,7 @@ test('the live feed, the snapshot and the bootstrap queue of the same cut stand 
   // The first seal's post and the head stay through the second seal, whose own range took the calls between.
   assert.deepEqual(cacheReadsOf(frames[sealAt - 3]), [1_000, 3_000]);
   assert.deepEqual(cacheReadsOf(cold), [1_000, 3_000, 5_000], 'the unsealed call after the second carrier is a point of the cut');
-  assert.deepEqual(readFrame(drained.findLast(frame => frame.transition === 'replace')).batches, readFrame(frames[sealAt - 3]).batches);
+  assert.deepEqual(readFrame(drained.findLast(frame => frame.transition === 'rewind')).batches, readFrame(frames[sealAt - 3]).batches);
   assert.deepEqual(readFrame(cold).batches, [...readFrame(frames[sealAt - 3]).batches, ...frames.slice(sealAt - 2).filter(Boolean).flatMap(frame => readFrame(frame).batches)]);
 });
 
@@ -292,26 +322,37 @@ test('install twice, drain before install or a missing diagnostics sink fails th
 
 // --- Qualified calls ---
 
-// A head, two calls a carrier seals, the post behind it and a call after the post, under a header that only turns the session on.
+// A head, two calls a carrier seals, the post behind it and a call after the post, each call in a step of its own, under a header that only turns the session on. The events are made in log order, so their seqs rise with it.
 function qualifiedSession() {
   const usage = cacheReadTokens => ({ ...USAGE, cacheReadTokens });
-  const head = assistantMessage({ step: 1, text: 'Head.', usage: usage(10_000) });
-  const first = assistantMessage({ step: 2, text: 'First.', usage: usage(12_000) });
-  const second = assistantMessage({ step: 3, text: 'Second.', usage: usage(14_000) });
-  const carrier = innerSealCarrier({ sourceEventSeqs: [first.seq, second.seq] });
-  const post = assistantMessage({ step: 4, text: 'Post.', usage: usage(11_000) });
-  const pending = assistantMessage({ step: 5, text: 'Pending.', usage: usage(13_000) });
-  return { prefix: [turnStart(), userMessage({ text: 'Work.' }), head], queued: [first, second, carrier, post, pending] };
+  const stepped = (step, text, cacheReadTokens) => {
+    const start = stepStart({ step });
+    const call = assistantMessage({ step, text, usage: usage(cacheReadTokens) });
+    return { call, events: [start, call, stepEnd({ step })] };
+  };
+  const prefixStart = [turnStart(), userMessage({ text: 'Work.' })];
+  const head = stepped(1, 'Head.', 10_000);
+  const first = stepped(2, 'First.', 12_000);
+  const second = stepped(3, 'Second.', 14_000);
+  const carrier = innerSealCarrier({ sourceEventSeqs: [first.call.seq, second.call.seq] });
+  const post = stepped(4, 'Post.', 11_000);
+  const pending = stepped(5, 'Pending.', 13_000);
+  return {
+    prefix: [...prefixStart, ...head.events],
+    queued: [...first.events, ...second.events, carrier, ...post.events, ...pending.events],
+  };
 }
 
-test('a driver whose caller asks for qualified calls puts the count of its cut on every frame, the replace of a carrier included', () => {
+// What the frames of `events` carry, the events that make none left out.
+const countsOf = frames => frames.filter(frame => frame !== null).map(frame => [frame.transition, frame.qualifiedCalls]);
+
+test('a driver whose caller asks for qualified calls puts the count of its cut on every frame, the rewind of a carrier included', () => {
   const { prefix, queued } = qualifiedSession();
   const driver = createDshSourceDriver({ sessionId: SESSION_ID, onDiagnostics: () => {}, qualifyCalls: () => true });
   driver.install(sessionLog(prefix));
   driver.drain();
-  const frames = queued.map(event => driver.feed(event));
-  assert.deepEqual(frames.map(frame => frame && [frame.transition, frame.qualifiedCalls]), [
-    ['append', 1], ['append', 1], ['replace', 1], ['append', 2], ['append', 2],
+  assert.deepEqual(countsOf(queued.map(event => driver.feed(event))), [
+    ['append', 1], ['append', 1], ['rewind', 1], ['append', 1], ['append', 2], ['append', 2],
   ]);
 });
 
@@ -321,8 +362,8 @@ test('the count is the frame\'s own cut: frames drained from the bootstrap queue
   const driver = createDshSourceDriver({ sessionId: SESSION_ID, onDiagnostics: () => {}, qualifyCalls: () => true });
   for (const event of events.slice(prefix.length)) driver.feed(event);
   assert.equal(driver.install(events.slice(0, prefix.length)).qualifiedCalls, 1);
-  assert.deepEqual(driver.drain().map(frame => [frame.transition, frame.qualifiedCalls]), [
-    ['append', 1], ['append', 1], ['replace', 1], ['append', 2], ['append', 2],
+  assert.deepEqual(countsOf(driver.drain()), [
+    ['append', 1], ['append', 1], ['rewind', 1], ['append', 1], ['append', 2], ['append', 2],
   ]);
 });
 
@@ -338,14 +379,51 @@ test('the caller is asked when each frame is made, so a mode chosen after the in
   const driver = createDshSourceDriver({ sessionId: SESSION_ID, onDiagnostics: () => {}, qualifyCalls: () => asked });
   assert.equal('qualifiedCalls' in driver.install(sessionLog(prefix)), false);
   driver.drain();
-  assert.equal('qualifiedCalls' in driver.feed(queued[0]), false);
+  const [startFirst, first, endFirst, startSecond, second] = queued;
+  assert.equal(driver.feed(startFirst), null);
+  assert.equal('qualifiedCalls' in driver.feed(first), false);
+  assert.equal(driver.feed(endFirst), null);
   asked = true;
-  assert.equal(driver.feed(queued[1]).qualifiedCalls, 1);
+  assert.equal(driver.feed(startSecond), null);
+  assert.equal(driver.feed(second).qualifiedCalls, 1);
   const { driver: plain } = recordingDriver();
   const { prefix: again, queued: more } = qualifiedSession();
   plain.install(sessionLog(again));
   plain.drain();
   assert.deepEqual(more.map(event => plain.feed(event)).filter(frame => frame !== null).map(frame => 'qualifiedCalls' in frame), [false, false, false, false, false]);
+});
+
+// A head whose step is open, then `tail`, as one log: the snapshot that holds the head and the events after it.
+function openHead(tail) {
+  const head = assistantMessage({ step: 1, text: 'Head.', usage: { ...USAGE, cacheReadTokens: 10_000 } });
+  const events = sessionLog([turnStart(), userMessage({ text: 'Work.' }), stepStart({ step: 1 }), head, ...tail]);
+  return { snapshot: events.slice(0, 4), live: events.slice(4) };
+}
+
+test('the end of the step a call is in settles it: the count moves on a frame with no batch of its own, which an event that settles nothing never makes', () => {
+  const { snapshot, live } = openHead([stepEnd({ step: 1 }), stepStart({ step: 2 }), turnEnd()]);
+  const driver = createDshSourceDriver({ sessionId: SESSION_ID, onDiagnostics: () => {}, qualifyCalls: () => true });
+  assert.equal(driver.install(snapshot).qualifiedCalls, 0, 'a call whose step is open is no point of the prefix');
+  driver.drain();
+  assert.deepEqual(readFrame(driver.feed(live[0])), { ...LIVE, batches: [], qualifiedCalls: 1 });
+  assert.equal(driver.feed(live[1]), null, 'the start of the next step settles what the end settled');
+  assert.equal(driver.feed(live[2]), null);
+});
+
+test('a call whose step end the log lost is settled by the start of the next step, so it holds the prefix no longer', () => {
+  const { snapshot, live } = openHead([stepStart({ step: 2 })]);
+  const driver = createDshSourceDriver({ sessionId: SESSION_ID, onDiagnostics: () => {}, qualifyCalls: () => true });
+  driver.install(snapshot);
+  driver.drain();
+  assert.deepEqual(readFrame(driver.feed(live[0])), { ...LIVE, batches: [], qualifiedCalls: 1 });
+});
+
+test('a session that asks for no qualified calls gets no frame for an event that only settles', () => {
+  const { snapshot, live } = openHead([stepEnd({ step: 1 })]);
+  const { driver } = recordingDriver();
+  driver.install(snapshot);
+  driver.drain();
+  assert.equal(driver.feed(live[0]), null);
 });
 
 // ── Recall on the Source's frames ────────────────────────────────────────────
@@ -359,10 +437,10 @@ const coldRecalls = events => recallsOf(recallDriver().install(events).batches);
 const verdictsOf = batches => batches.flat().filter(observation => observation.type === 'main-call' && observation.verdict !== undefined).map(observation => [observation.sourceOrdinal, observation.verdict]);
 const coldVerdicts = events => verdictsOf(recallDriver().install(events).batches);
 
-// The calls a frame sequence leaves the Source holding: a replace frame replaces them and an append adds its batch.
+// The calls a frame sequence leaves the Source holding: a replace or a rewind frame replaces them, as every call of these logs is in the open epoch, and an append adds its batch.
 function applied(frames) {
   let batches = [];
-  for (const frame of frames) batches = frame.transition === 'replace' ? frame.batches : [...batches, ...frame.batches];
+  for (const frame of frames) batches = frame.transition === 'append' ? [...batches, ...frame.batches] : frame.batches;
   return batches;
 }
 
@@ -518,7 +596,7 @@ test('a request that may yet prove a recall is stated as one of unknown bill, an
   for (const event of fed) {
     const frame = driver.feed(event);
     if (frame !== null) seen.push(frame);
-    if (frame?.transition === 'replace') replays.push(event.seq);
+    if (frame?.transition === 'rewind') replays.push(event.seq);
     held.set(event.seq, recallsOf(applied(seen)));
   }
   const unknown = seq => [seq, { net: null }];
@@ -557,15 +635,14 @@ test('the Source built live and the one read cold at the same cut hold the same 
 const ALPHA = 1 - 2 ** (-1 / 32);
 const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-12, `${message ?? ''} ${actual} ≈ ${expected}`.trim());
 
-// The measured points the production Projection reads off a sequence of frames, a replace frame starting a fresh Projection as a watcher does: the share and the main call's ordinal by the seq of the request the step belongs to.
+// The measured points the production Projection reads off a sequence of frames, a replace frame starting a fresh Projection and a rewind frame rewinding it as a watcher does: the share and the main call's ordinal by the seq of the request the step belongs to.
 function pointsOf(frames) {
   let projection = null;
   let points = new Map();
   for (const frame of frames) {
-    if (frame.transition === 'replace') {
-      projection = dshRig().projection;
-      points = new Map();
-    }
+    if (frame.transition === 'replace') projection = dshRig().projection;
+    else if (frame.transition === 'rewind') projection.rewindEpoch();
+    if (frame.transition !== 'append') points = new Map();
     for (const observation of frame.batches.flat()) {
       for (const record of projection.project(observation, {}).records) {
         if (record.type === 'step') points.set(Number(/(\d+)$/.exec(record.id)[1]), { p: record.p, ordinal: record.mainCallOrdinal });
@@ -576,6 +653,12 @@ function pointsOf(frames) {
 }
 const shareAt = (points, request) => points.get(request.seq).p;
 const coldPoints = events => pointsOf([recallDriver().install(events)]);
+// The points as the position reads them: the share, and the main call's ordinal as its distance from the first point's, since a count that runs on through a rewind moves every ordinal by one amount.
+const shapeOf = (points) => {
+  const entries = [...points];
+  const base = entries.length > 0 ? entries[0][1].ordinal : 0;
+  return entries.map(([seq, { p, ordinal }]) => [seq, { p, distance: ordinal - base }]);
+};
 
 // The frames a driver gives a log fed live behind its first `cut` events, as `{ frames, replays }` with the seqs of the events whose frame replaced the Source.
 function liveFrames(log, cut) {
@@ -587,7 +670,7 @@ function liveFrames(log, cut) {
     const frame = driver.feed(event);
     if (frame === null) continue;
     frames.push(frame);
-    if (frame.transition === 'replace') replays.push(event.seq);
+    if (frame.transition === 'rewind') replays.push(event.seq);
   }
   return { frames, replays };
 }
@@ -646,7 +729,7 @@ test('a request that proves a recall on a bill that stays unknown replays the So
   assert.equal(shareAt(points, first.request), undefined, 'the call behind the seal has no classified call before it');
   near(shareAt(points, two.request), ALPHA, 'its own point reads the share before its own verdict, which the proof does not backfill');
   near(shareAt(points, next.request), (1 - ALPHA) * ALPHA + ALPHA, 'the next main call is the first to count it');
-  assert.deepEqual([...points], [...coldPoints(log)], 'the Source built live and the one read cold at the same cut hold the same shares');
+  assert.deepEqual(shapeOf(points), shapeOf(coldPoints(log)), 'the Source built live and the one read cold at the same cut hold the same shares');
 });
 
 test('a read the guard blocks is classified other until its record arrives and pure after, with no quote to price it, and the next main call is the first to read the change', () => {
@@ -666,7 +749,7 @@ test('a read the guard blocks is classified other until its record arrives and p
   for (const event of [...before.events, ...guarded.events, ...next.events]) {
     const frame = driver.feed(event);
     if (frame !== null) frames.push(frame);
-    if (frame?.transition === 'replace') replays.push(event.seq);
+    if (frame?.transition === 'rewind') replays.push(event.seq);
     seen.set(event.seq, verdictsOf(applied(frames)));
   }
   assert.deepEqual(seen.get(guarded.dispatched[0].seq).at(-1), [guarded.request.seq, 'other'], 'a read of a file is no recall until the guard says so');
@@ -675,7 +758,7 @@ test('a read the guard blocks is classified other until its record arrives and p
   const points = pointsOf(frames);
   near(shareAt(points, guarded.request), 0, 'the call before it was other');
   near(shareAt(points, next.request), (1 - ALPHA) * 0 + ALPHA, 'the blocked read counts as pure from the next call on');
-  assert.deepEqual([...points], [...coldPoints(log)]);
+  assert.deepEqual(shapeOf(points), shapeOf(coldPoints(log)));
 });
 
 test('a classification and a bill that do not change replay nothing: an ordinary call\'s tool events, a dispatch that leaves a request unknown, and an answer that frees nothing', () => {
@@ -732,4 +815,33 @@ test('a clear starts the share over: the first classified call of the new epoch 
   assert.equal(shareAt(points, own.request), 0, 'zero is an estimate: the call before it was other, and the pure call of the epoch before is out of it');
   near(shareAt(points, last.request), ALPHA, 'one other call and then a pure one: the weight of the pure one');
   assert.equal(points.get(last.request.seq).ordinal > points.get(post.request.seq).ordinal, true, 'the count of main calls runs on');
+});
+
+// Two epochs of the same session, a call with no usage and a carrier among them.
+function progressSession() {
+  const closed = [turnStart(), userMessage({ text: 'Where is parse defined?' }), assistantMessage({ step: 1, text: 'Looking.', usage: USAGE }), assistantMessage({ step: 2, text: 'No usage reported.' })];
+  const checkpoint = compactCheckpoint({ startSeq: closed[0].seq, endSeq: closed.at(-1).seq });
+  const open = [assistantMessage({ step: 3, text: 'No usage again.' }), assistantMessage({ step: 4, text: 'Reading.', usage: USAGE }), assistantMessage({ step: 5, text: 'In src/parse.js.', usage: USAGE })];
+  return sessionLog([...closed, checkpoint, ...open, innerSealCarrier({ sourceEventSeqs: open.slice(0, 2).map(event => event.seq) }), assistantMessage({ step: 6, text: 'Done.', usage: USAGE })]);
+}
+
+test('progress counts the main calls of the open epoch whether the events came by the snapshot, the bootstrap queue or the live feed, a call with no usage and a seal behind it among them, and a checkpoint restarts it', () => {
+  const events = progressSession();
+  const { driver: whole } = recordingDriver();
+  whole.install(events);
+  assert.deepEqual(whole.progress(), { epoch: 1, calls: 4 });
+
+  const { driver: live } = recordingDriver();
+  live.install(events.slice(0, 2));
+  assert.deepEqual(live.progress(), { epoch: 0, calls: 0 });
+  // Fed before the drain, an event waits behind the snapshot and counts when the drain pushes it.
+  live.feed(events[2]);
+  assert.deepEqual(live.progress(), { epoch: 0, calls: 0 });
+  live.drain();
+  const seen = [live.progress()];
+  for (const event of events.slice(3)) {
+    live.feed(event);
+    seen.push(live.progress());
+  }
+  assert.deepEqual(seen.map(({ epoch, calls }) => [epoch, calls]), [[0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [1, 3], [1, 3], [1, 4]]);
 });

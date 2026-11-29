@@ -3,7 +3,7 @@ import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
@@ -12,23 +12,29 @@ import { applyHost } from '../dsh/src/host.js';
 import { createRpcHandler } from '../dsh/src/rpc.js';
 import { PI_AI_SERVICE } from '../dsh/src/pi-ai-integration.js';
 import { LOCAL_CARRIER_BUNDLE, OFFICIAL_CARRIER_BUNDLE } from '../dsh/src/carrier-cache-switch.js';
+import { prepareSymbolGrammars, symbolPort } from '../lib/symbol-outline.js';
 import { getStore, openStore, closeStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
-import { statusWire, statusWireWithLedger, bucketsPayload, overrideWarnings, pricingResponse } from '../lib/wire.js';
+import { statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, scoreRejection, loadedHandoffPayload, INVALID_SCORES_MESSAGE } from '../lib/wire.js';
+import { buildTurnPage } from '../lib/turn-page.js';
+import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
+import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
+import { createDshTurnRecovery } from '../lib/harness/dsh/turn-recovery.js';
 import { buildTurnBrowse } from '../lib/turn-browse.js';
 import { lampZone } from '../lib/bill-regret.js';
 import { forLoadedHandoff } from '../lib/lineage.js';
 import { loadPricingOverride } from '../lib/pricing-store.js';
+import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
-import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL, ATTRIBUTION_LIMITS } from '../lib/constants.js';
-import { initParser, loadGrammar } from '../lib/symbol-outline.js';
+import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL, ATTRIBUTION_LIMITS, CTP_TABLE } from '../lib/constants.js';
+import { charsToTokens } from '../lib/token-estimate.js';
 import {
-  reusedCallIdAcrossSteps, REUSED_CALL_ID_FILES, REUSED_CALL_ID_SYMBOL_FILES, header,
+  reusedCallIdAcrossSteps, REUSED_CALL_ID_FILES, header,
   assistantMessage, compactionPrune, continueCheckpoint, ignorableEvent, innerAttempt, innerCall, innerEnd, innerSealCarrier, loadFollowUp, loadPayload, loadReads, sessionLog,
-  toolCall, turnEnd, turnStart, userMessage,
+  systemMessage, toolCall, turnEnd, turnStart, userMessage,
 } from './helpers/dsh-events.js';
 import { createFakeContext, fakeSession, fakeSessionLogs, fakeTokenMeter, fakeFs } from './helpers/dsh-fake-context.js';
-import { writeFilesUnder } from './helpers/attribution-fixtures.js';
+import { dshCallLog, linesText, readResultText, writeFilesUnder } from './helpers/attribution-fixtures.js';
 import { innerModeProjection, createModeSelection, createModeAccess, MODE_RECORD_TYPE, MODE_PROJECTION_KEY } from '../dsh/src/inner-mode.js';
 import { MONITOR_PROJECTION_KEY } from '../dsh/src/inner-monitor-read.js';
 import { createModeReaders } from '../dsh/src/client/mode-reader.js';
@@ -43,7 +49,6 @@ import {
 } from './helpers/dsh-mode-kit.js';
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
-const NODE_MODULES = fileURLToPath(new URL('../node_modules/', import.meta.url));
 // The projections the inner child registers, in the order it registers them.
 const REGISTRATION_ORDER = [MODE_PROJECTION_KEY, MONITOR_PROJECTION_KEY];
 // The code the session service rejects a read of an id it neither holds nor lists with.
@@ -81,20 +86,24 @@ function fakeConnection() {
 
 // The host over a fake context with a connection and a web server; `snapshots` maps a session id to its snapshot's events, empty unless given, and `listSessions` backs the persisted listing.
 function mountHost({
-  sessions = [], snapshots = {}, readSession, listSessions, llm, settings, loadIsIgnored = () => null, sibling, pluginManager, loader, carrierInstallTarget,
+  sessions = [], snapshots = {}, readSession, listSessions, llm, settings, sibling, pluginManager, loader, carrierInstallTarget, symbols,
 } = {}) {
   const { handled, routes, connection } = fakeConnection();
   const read = readSession
     ?? (async sessionId => ({ session: {}, inheritedEventCount: 0, events: snapshots[sessionId] ?? [] }));
   const ctx = createFakeContext({ sessions, readSession: read, listSessions, connection, webServer, llm, settings, sibling, pluginManager, loader });
   const { table } = applyHost(ctx, {
-    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored,
-    skillsDir: SKILLS_DIR, carrierInstallTarget,
+    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
+    skillsDir: SKILLS_DIR, carrierInstallTarget, symbols,
   });
   return { ctx, table, handled, routes, handler: handled[0]?.handler };
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
+
+function near(actual, expected, message) {
+  assert.ok(Math.abs(actual - expected) < 1e-9, `${message}: ${actual} is not ${expected}`);
+}
 
 // Stderr captured for the case, restored after it.
 function captureStderr(t) {
@@ -170,15 +179,12 @@ test('state follows the watcher: unobserved, bootstrapping without payload, live
 test('every listed endpoint answers a live session with the value its express route answers', async () => {
   const sessionId = 's-live';
   const route = 'route-long';
-  // The files the log reads exist under the session's cwd, with the lines the log shows because the host attributes by
-  // them, and the grammar is loaded, so a symbol-bearing buckets payload differs from the symbol-less one.
-  await initParser({ wasmDir: join(NODE_MODULES, 'web-tree-sitter') });
-  await loadGrammar('.js', { wasmDir: join(NODE_MODULES, 'tree-sitter-javascript') });
+  // The files the log reads exist under the session's cwd, with the lines the log shows because the host attributes by them.
   const cwd = join(dir, 'repo');
-  writeFilesUnder(cwd, REUSED_CALL_ID_SYMBOL_FILES);
+  writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
   const { ctx, table } = mountHost({
     sessions: [fakeSession({ id: sessionId, cwd })],
-    snapshots: { [sessionId]: logUnder({ model: CLAUDE_MODEL, route, files: REUSED_CALL_ID_SYMBOL_FILES }) },
+    snapshots: { [sessionId]: logUnder({ model: CLAUDE_MODEL, route, files: REUSED_CALL_ID_FILES }) },
     ...declaredLifetime(route, 'long'),
   });
   await settled();
@@ -200,15 +206,13 @@ test('every listed endpoint answers a live session with the value its express ro
   const handler = createRpcHandler({ table, store, now: () => T });
   const { watcher } = table.get(sessionId);
   const live = payload => ({ ok: true, value: { state: 'live', payload } });
-  const overrides = { [join(cwd, 'src/b.js')]: 'exclude', [join(cwd, 'src/absent.js')]: 'include' };
+  const scores = { [join(cwd, 'src/b.js')]: 'N' };
 
   assert.deepEqual(await call(handler, 'status', { sessionId }),
     live(statusWireWithLedger(watcher.getStatus(), getLiveLedger(sessionId))));
   assert.deepEqual(await call(handler, 'history', { sessionId }), live(watcher.getHistory()));
-  assert.ok(watcher.getBucketData({ includeSymbols: true }).paths.some(row => row.activeSymbols?.length > 0),
-    'the read files carry symbols');
   assert.deepEqual(await call(handler, 'buckets', { sessionId }), live(bucketsPayload({
-    bucketData: watcher.getBucketData({ includeSymbols: false }), status: watcher.getStatus(), sessionId, now: T,
+    bucketData: watcher.getBucketData(), status: watcher.getStatus(), sessionId, now: T,
   })));
 
   const lineage = forLoadedHandoff({ store, sessionId });
@@ -217,12 +221,11 @@ test('every listed endpoint answers a live session with the value its express ro
   assert.ok(sections.length > 0, 'the lineage has turn notes to browse');
   assert.deepEqual(await call(handler, 'turn/browse', { sessionId }), live({ sections }));
 
-  assert.deepEqual(await call(handler, 'preview', { sessionId, overrides }), live({ scenario: watcher.readScenario(overrides) }));
+  assert.deepEqual(await call(handler, 'preview', { sessionId, scores }), live({ scenario: watcher.readScenario(scores) }));
 
-  const answered = await call(handler, 'user-overrides', { sessionId, overrides });
-  const warnings = overrideWarnings(watcher.replaceUserOverrides(overrides).warnings);
-  assert.ok(warnings.length > 0, 'the absent path is warned about');
-  assert.deepEqual(answered, live({ ...statusWire(watcher.getStatus()), warnings }));
+  const answered = await call(handler, 'user-overrides', { sessionId, scores });
+  assert.deepEqual(answered, live({ ...statusWire(watcher.getStatus()), changed: true }));
+  assert.equal(watcher.getBucketData().paths.find(row => row.path === join(cwd, 'src/b.js')).tier, 'N');
 
   const longRow = modelPolicyFor(CLAUDE_MODEL, LONG_CACHE_TTL);
   assert.notEqual(longRow.cRatio, modelPolicyFor(CLAUDE_MODEL, DEFAULT_CACHE_TTL).cRatio, 'the rows price apart');
@@ -322,7 +325,7 @@ test('status and user-overrides answer the lamp key the express routes answer', 
   assert.ok('lamp' in status.value.payload);
   assert.equal(status.value.payload.lamp, zone);
 
-  const answered = await call(handler, 'user-overrides', { sessionId, overrides: {} });
+  const answered = await call(handler, 'user-overrides', { sessionId, scores: {} });
   assert.ok('lamp' in answered.value.payload);
   assert.equal(answered.value.payload.lamp, zone);
   ctx.dispose();
@@ -338,25 +341,75 @@ test('a user-overrides call through the host\'s handler writes the caller\'s ses
   const response = await routes[0].fetch(new Request('http://localhost/api/session-watcher.events'));
   const reader = response.body.getReader();
   assert.equal(await nextFrame(reader), ': open\n\n');
-  await call(handler, 'user-overrides', { sessionId, overrides: {} });
+  await call(handler, 'user-overrides', { sessionId, scores: {} });
   assert.equal(await nextFrame(reader), `data: ${JSON.stringify({ sessionId })}\n\n`);
   ctx.dispose();
 });
 
-test('an unlisted endpoint, a payload without sessionId, a malformed overrides map and an invalid pricing input answer ok false with their codes', async () => {
+// A session whose two files are on disk under its directory, which a host mounts the way each of its lifetimes does.
+function keptSession() {
+  const sessionId = 's-keep';
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
+  const files = { a: join(cwd, 'src/a.js'), b: join(cwd, 'src/b.js') };
+  const mount = () => mountHost({ sessions: [fakeSession({ id: sessionId, cwd })], snapshots: { [sessionId]: reusedCallIdAcrossSteps() } });
+  const tiers = async handler => Object.fromEntries(
+    (await call(handler, 'score-candidates', { sessionId })).value.payload.candidates.map(({ key, tier }) => [key, tier]),
+  );
+  return { sessionId, files, mount, tiers };
+}
+
+test('a score through user-overrides is in force for the host that next opens the store, the first one released and the session rebuilt on demand', async () => {
+  const { sessionId, files, mount, tiers } = keptSession();
+  const first = mount();
+  await settled();
+  assert.deepEqual(await tiers(first.handler), { [files.a]: 'A', [files.b]: 'A' });
+  assert.equal((await call(first.handler, 'user-overrides', { sessionId, scores: { [files.b]: 'N' } })).ok, true);
+  first.ctx.dispose();
+  closeStoreGlobal();
+
+  const second = mount();
+  await settled();
+
+  assert.deepEqual(await tiers(second.handler), { [files.a]: 'A', [files.b]: 'N' });
+  second.ctx.dispose();
+});
+
+test('a user-overrides whose scores the Store cannot keep rejects the call and leaves the session\'s tiers', async () => {
+  const { sessionId, files, mount, tiers } = keptSession();
+  const { ctx, handler } = mount();
+  await settled();
+  const store = getStore();
+  const save = store.save.bind(store);
+  store.save = (id, key, ...rest) => {
+    if (key === RESOURCE_SCORES_KEY) throw new Error('disk I/O error');
+    return save(id, key, ...rest);
+  };
+
+  await assert.rejects(call(handler, 'user-overrides', { sessionId, scores: { [files.b]: 'N' } }), /disk I\/O error/);
+
+  assert.deepEqual(await tiers(handler), { [files.a]: 'A', [files.b]: 'A' });
+  delete store.save;
+  ctx.dispose();
+});
+
+test('an unlisted endpoint, a payload without sessionId, a malformed score map and an invalid pricing input answer ok false with their codes', async () => {
   const sessionId = 's-errors';
   const { ctx, handler } = mountHost({
     sessions: [fakeSession({ id: sessionId })], snapshots: { [sessionId]: reusedCallIdAcrossSteps() },
   });
   await settled();
-  const overridesMessage = 'Body must contain { overrides: { path: "include"|"exclude" } }';
+  const scoresMessage = 'Body must contain { scores: { key: "N"|"R"|"S"|"A" } }';
+  assert.equal(INVALID_SCORES_MESSAGE, scoresMessage, 'the message is the one the express route answers');
 
   assert.deepEqual(await call(handler, 'stream', { sessionId }), failure('unknown_endpoint', 'unknown endpoint stream'));
   assert.deepEqual(await call(handler, 'status', {}), failure('invalid_body', 'Body must contain { sessionId: string }'));
   assert.deepEqual(await call(handler, 'status', { sessionId: 7 }), failure('invalid_body', 'Body must contain { sessionId: string }'));
-  assert.deepEqual(await call(handler, 'user-overrides', { sessionId, overrides: ['/repo/src/a.js'] }),
-    failure('invalid_body', overridesMessage));
-  assert.deepEqual(await call(handler, 'preview', { sessionId }), failure('invalid_body', overridesMessage));
+  for (const body of [{ scores: ['/repo/src/a.js'] }, { overrides: { '/repo/src/a.js': 'exclude' } }, { scores: null }]) {
+    assert.deepEqual(await call(handler, 'user-overrides', { sessionId, ...body }), failure('invalid_body', scoresMessage), JSON.stringify(body));
+    assert.deepEqual(await call(handler, 'preview', { sessionId, ...body }), failure('invalid_body', scoresMessage), JSON.stringify(body));
+  }
+  assert.deepEqual(await call(handler, 'preview', { sessionId }), failure('invalid_body', scoresMessage));
   assert.deepEqual(await call(handler, 'pricing/save', { sessionId, readPrice: 'cheap', writePrice: 2 }),
     failure('invalid_input', 'readPrice and writePrice must be finite numbers'));
   ctx.dispose();
@@ -425,7 +478,7 @@ test('a pricing save publishes only the live sessions whose read policies change
   ctx.dispose();
 });
 
-test('a successful user-overrides publishes the caller\'s session once and an invalid body publishes nothing', async () => {
+test('a successful user-overrides publishes the caller\'s session once and an invalid body or a refused batch publishes nothing', async () => {
   const { ctx, table } = mountHost({
     sessions: ['s-caller', 's-bystander'].map(id => fakeSession({ id })),
     snapshots: { 's-caller': reusedCallIdAcrossSteps(), 's-bystander': reusedCallIdAcrossSteps() },
@@ -433,9 +486,11 @@ test('a successful user-overrides publishes the caller\'s session once and an in
   await settled();
   const { handler, published } = publishingHandler(table);
 
-  assert.equal((await call(handler, 'user-overrides', { sessionId: 's-caller', overrides: [] })).ok, false);
+  assert.equal((await call(handler, 'user-overrides', { sessionId: 's-caller', scores: [] })).ok, false);
   assert.deepEqual(published, [], 'the invalid body publishes nothing');
-  assert.equal((await call(handler, 'user-overrides', { sessionId: 's-caller', overrides: { '/repo/src/a.js': 'exclude' } })).ok, true);
+  assert.equal((await call(handler, 'user-overrides', { sessionId: 's-caller', scores: { '/repo/src/not-held.js': 'N' } })).ok, false);
+  assert.deepEqual(published, [], 'a batch refused whole publishes nothing');
+  assert.equal((await call(handler, 'user-overrides', { sessionId: 's-caller', scores: {} })).ok, true);
   assert.deepEqual(published, ['s-caller']);
   ctx.dispose();
 });
@@ -451,7 +506,7 @@ test('preview and the read endpoints publish nothing', async () => {
   for (const endpoint of ['status', 'history', 'buckets', 'turn/browse', 'pricing', 'handoff/list']) {
     assert.equal((await call(handler, endpoint, { sessionId })).ok, true, endpoint);
   }
-  assert.equal((await call(handler, 'preview', { sessionId, overrides: { '/repo/src/a.js': 'exclude' } })).ok, true);
+  assert.equal((await call(handler, 'preview', { sessionId, scores: {} })).ok, true);
   assert.equal((await call(handler, 'status', { sessionId: 's-nobody' })).ok, true);
   assert.deepEqual(published, []);
   ctx.dispose();
@@ -471,6 +526,7 @@ test('bucket/file answers the held lines of a held path as the host\'s working t
   assert.deepEqual(await file(held), liveReply({
     path: held, total: 2,
     runs: [{ offset: 1, lines: [{ number: 1, text: 'export const b = 2;' }, { number: 2, text: 'export default b;' }] }],
+    selectedLines: [1, 2],
   }));
   const notHeld = failure('not_held', 'The path is not held in the current context.');
   assert.deepEqual(await file(join(cwd, 'src/c.js')), notHeld);
@@ -486,6 +542,246 @@ test('bucket/file answers the held lines of a held path as the host\'s working t
   ctx.dispose();
 });
 
+// The session the score cases run on: two files, written under `cwd` for the host to read and value, and a skill, each read by a
+// call of its own, and the log of those calls with the cut after each.
+const SCORED_A_LINES = ['export const a = 1;', 'export const a2 = 2;'];
+const SCORED_B_LINES = ['export const b = 2;', 'export default b;'];
+const SCORED_SKILL = 'skill:tdd';
+function scoredSession(cwd) {
+  writeFilesUnder(cwd, { 'src/a.js': SCORED_A_LINES, 'src/b.js': SCORED_B_LINES });
+  const [a, b] = ['src/a.js', 'src/b.js'].map(file => join(cwd, file));
+  const skillText = ['<skill_content name="tdd">', '<skill_instructions>', '# Test-Driven Development', 'Red, then green.', '</skill_instructions>', '</skill_content>'].join('\n');
+  const { events, cuts } = dshCallLog([
+    { name: 'read', args: { file_path: 'src/a.js' }, text: readResultText(a, SCORED_A_LINES) },
+    { name: 'read', args: { file_path: 'src/b.js' }, text: readResultText(b, SCORED_B_LINES) },
+    { name: 'skill', args: { name: 'tdd' }, text: skillText },
+  ]);
+  return { a, b, events, cuts };
+}
+
+test('user-overrides and preview score the files and the skill of a live session, and refuse a batch whole', async () => {
+  const sessionId = 's-scores';
+  const cwd = join(dir, 'repo');
+  const { a, b, events } = scoredSession(cwd);
+  const { ctx, table, handler: hostHandler } = mountHost({ sessions: [fakeSession({ id: sessionId, cwd })], snapshots: { [sessionId]: events } });
+  await settled();
+  const { watcher } = table.get(sessionId);
+  const { handler, published } = publishingHandler(table);
+  const tiers = async () => {
+    const { payload } = (await call(handler, 'buckets', { sessionId })).value;
+    return Object.fromEntries([...payload.paths.map(row => [row.path, row.tier]), ...payload.skills.map(row => [`skill:${row.name}`, row.tier])]);
+  };
+  const SKILL = SCORED_SKILL;
+  const base = watcher.getStatus().bDefault;
+  assert.deepEqual(await tiers(), { [a]: 'A', [b]: 'A', [SKILL]: 'N' }, 'a skill is at N until scored');
+
+  const scores = { [a]: 'N' };
+  const previewed = await call(handler, 'preview', { sessionId, scores });
+  assert.equal(previewed.value.payload.scenario.reliable, true);
+  assert.deepEqual(published, [], 'a preview publishes nothing');
+  assert.equal(watcher.getStatus().bDefault, base, 'and moves nothing');
+  const applied = await call(handler, 'user-overrides', { sessionId, scores });
+  assert.deepEqual(applied, liveReply({ ...statusWire(watcher.getStatus()), changed: true }));
+  assert.equal(applied.value.payload.bDefault, previewed.value.payload.scenario.bDefault, 'the apply reads what the preview read');
+  assert.ok(applied.value.payload.bDefault < base);
+  assert.deepEqual(await tiers(), { [a]: 'N', [b]: 'A', [SKILL]: 'N' });
+  assert.deepEqual(published, [sessionId]);
+
+  // The lines a path holds are read as they were before the score, and the tier it is at selects none of them.
+  assert.deepEqual(await call(hostHandler, 'bucket/file', { sessionId, path: a }), liveReply({
+    path: a, total: 2, runs: [{ offset: 1, lines: SCORED_A_LINES.map((text, index) => ({ number: index + 1, text })) }],
+    selectedLines: [],
+  }));
+
+  const before = { status: watcher.getStatus(), history: watcher.getHistory(), bucket: watcher.getBucketData() };
+  const mixed = { [b]: 'N', [`${a}#a`]: 'S', [SKILL]: 'R', [a]: 'include' };
+  const refused = watcher.readScenario(mixed).rejected;
+  assert.deepEqual(refused.map(({ code, key }) => [code, key]), [['unknown_resource', `${a}#a`], ['invalid_tier', SKILL], ['invalid_tier', a]]);
+  const refusal = failure('invalid_scores', scoreRejection(refused).message);
+  assert.deepEqual(await call(handler, 'user-overrides', { sessionId, scores: mixed }), refusal);
+  assert.deepEqual(await call(handler, 'preview', { sessionId, scores: mixed }), refusal);
+  for (const { key } of refused) assert.ok(refusal.error.message.includes(JSON.stringify(key)), key);
+  assert.deepEqual({ status: watcher.getStatus(), history: watcher.getHistory(), bucket: watcher.getBucketData() }, before);
+  assert.deepEqual(published, [sessionId], 'a refused batch publishes nothing');
+
+  assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [a]: 'A' } })).ok, true);
+  assert.deepEqual(await tiers(), { [a]: 'A', [b]: 'A', [SKILL]: 'N' });
+  assert.equal(watcher.getStatus().bDefault, base, 'a file at A is the baseline as it was');
+  assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [SKILL]: 'A' } })).ok, true);
+  assert.deepEqual(await tiers(), { [a]: 'A', [b]: 'A', [SKILL]: 'A' });
+  assert.ok(watcher.getStatus().bDefault > base, 'a skill scored at A adds its resident total to the baseline');
+  ctx.dispose();
+});
+
+// A file whose attributed lines do not fit the R budget whole, read by a call of its own, and a short one after it, so the long
+// file is in a point the baseline was read at.
+const LONG_LINES = Array.from({ length: 150 }, (_, at) => `export const value${at + 1} = ${at + 1};`);
+function longSession(cwd) {
+  writeFilesUnder(cwd, { 'src/long.js': LONG_LINES, 'src/short.js': SCORED_B_LINES });
+  const [long, short] = ['src/long.js', 'src/short.js'].map(file => join(cwd, file));
+  const { events } = dshCallLog([
+    { name: 'read', args: { file_path: 'src/long.js' }, text: readResultText(long, LONG_LINES) },
+    { name: 'read', args: { file_path: 'src/short.js' }, text: readResultText(short, SCORED_B_LINES) },
+    { name: 'read', args: { file_path: 'src/short.js' }, text: readResultText(short, SCORED_B_LINES) },
+  ]);
+  return { long, short, events };
+}
+
+test('bucket/file selects the held lines of the tier the file is at, and the rows of buckets state what the baseline counts of each', async () => {
+  const sessionId = 's-selected';
+  const cwd = join(dir, 'repo');
+  const { long, events } = longSession(cwd);
+  const { ctx, table, handler: hostHandler } = mountHost({ sessions: [fakeSession({ id: sessionId, cwd })], snapshots: { [sessionId]: events } });
+  await settled();
+  const { watcher } = table.get(sessionId);
+  const { handler } = publishingHandler(table);
+  const held = Array.from({ length: 150 }, (_, at) => at + 1);
+  const selected = async () => (await call(hostHandler, 'bucket/file', { sessionId, path: long })).value.payload;
+  const buckets = async () => (await call(handler, 'buckets', { sessionId })).value.payload;
+  const rowOf = payload => payload.paths.find(row => row.path === long);
+  const reconciled = payload => {
+    const counted = payload.dead + [...payload.paths, ...payload.skills].reduce((sum, row) => sum + row.bContribution, 0);
+    assert.ok(Math.abs(counted - payload.bDefault) < 1e-6, `${counted} against ${payload.bDefault}`);
+  };
+
+  const asA = await buckets();
+  reconciled(asA);
+  assert.ok(rowOf(asA).bContribution > 0);
+  assert.deepEqual((await selected()).selectedLines, held);
+  const state = () => JSON.stringify({ status: watcher.getStatus(), history: watcher.getHistory(), bucket: watcher.getBucketData() });
+  const before = state();
+  await selected();
+  assert.equal(state(), before, 'the drawer read moves no formal reading');
+
+  assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [long]: 'R' } })).ok, true);
+  const clipped = (await selected()).selectedLines;
+  assert.equal(clipped[0], 1);
+  assert.equal(clipped.at(-1), 150);
+  assert.ok(clipped.length > 2 && clipped.length < held.length);
+  const asR = await buckets();
+  reconciled(asR);
+  assert.deepEqual([rowOf(asR).tokens, rowOf(asR).lineNumbers, rowOf(asR).tier], [rowOf(asA).tokens, rowOf(asA).lineNumbers, 'R']);
+  assert.ok(rowOf(asR).bContribution < rowOf(asA).bContribution);
+
+  assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [long]: 'N' } })).ok, true);
+  assert.deepEqual((await selected()).selectedLines, []);
+  assert.equal(rowOf(await buckets()).bContribution, 0);
+  ctx.dispose();
+});
+
+// A function whose declaration head spans four lines, of which a call read only the body: the head is no held line.
+const RENDER_LINES = ['export function render(', '  alpha,', '  beta,', ') {', '  const one = 1;', '  const two = 2;', '  return one + two;', '}'];
+
+test('bucket/file at S selects the declaration head lines the held lines lack, which its runs do not hold, and at R and A none of them', async () => {
+  const sessionId = 's-head';
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, { 'src/render.js': RENDER_LINES });
+  const render = join(cwd, 'src/render.js');
+  const { events } = dshCallLog([
+    { name: 'read', args: { file_path: 'src/render.js' }, text: readResultText(render, RENDER_LINES, { from: 5, to: 7 }) },
+    { name: 'read', args: { file_path: 'src/render.js' }, text: readResultText(render, RENDER_LINES, { from: 5, to: 7 }) },
+  ]);
+  await prepareSymbolGrammars();
+  const { ctx, table, handler: hostHandler } = mountHost({
+    sessions: [fakeSession({ id: sessionId, cwd })], snapshots: { [sessionId]: events }, symbols: symbolPort,
+  });
+  await settled();
+  const { handler } = publishingHandler(table);
+  const at = async tier => {
+    assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [render]: tier } })).ok, true, tier);
+    const reply = await call(hostHandler, 'bucket/file', { sessionId, path: render });
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    return reply.value.payload;
+  };
+  const asS = await at('S');
+  assert.deepEqual(asS.runs.flatMap(run => run.lines.map(({ number }) => number)), [5, 6, 7], 'the lines the call showed are the lines held');
+  assert.deepEqual(asS.selectedLines, [1, 2, 3, 4, 5, 6, 7], 'S supplies the head the held lines lack');
+  assert.deepEqual((await at('R')).selectedLines, [5, 6, 7]);
+  assert.deepEqual((await at('A')).selectedLines, [5, 6, 7]);
+  ctx.dispose();
+});
+
+test('score-candidates answers the keys a live session holds with their kind and tier, publishes nothing, and follows a score', async () => {
+  const sessionId = 's-candidates';
+  const cwd = join(dir, 'repo');
+  const { a, b, events } = scoredSession(cwd);
+  const { ctx, table } = mountHost({ sessions: [fakeSession({ id: sessionId, cwd })], snapshots: { [sessionId]: events } });
+  await settled();
+  const { handler, published } = publishingHandler(table);
+  const byKey = rows => [...rows].sort((x, y) => x.key.localeCompare(y.key));
+  const candidates = async () => {
+    const reply = await call(handler, 'score-candidates', { sessionId });
+    assert.deepEqual(Object.keys(reply.value.payload), ['candidates']);
+    return byKey(reply.value.payload.candidates);
+  };
+
+  assert.deepEqual(await call(handler, 'score-candidates', { sessionId }), liveReply({ candidates: table.get(sessionId).watcher.scoreCandidates() }));
+  assert.deepEqual(await candidates(), byKey([
+    { key: a, kind: 'file', tier: 'A' }, { key: b, kind: 'file', tier: 'A' }, { key: SCORED_SKILL, kind: 'skill', tier: 'N' },
+  ]));
+  assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [a]: 'N', [SCORED_SKILL]: 'A' } })).ok, true);
+  assert.deepEqual(await candidates(), byKey([
+    { key: a, kind: 'file', tier: 'N' }, { key: b, kind: 'file', tier: 'A' }, { key: SCORED_SKILL, kind: 'skill', tier: 'A' },
+  ]), 'a key scored out stays a candidate');
+  assert.deepEqual(published, [sessionId], 'only the score published, the read none');
+  assert.deepEqual(await call(handler, 'score-candidates', {}), failure('invalid_body', 'Body must contain { sessionId: string }'));
+  ctx.dispose();
+});
+
+test('before a point has stock, a valid preview waits for the reading and a mixed batch is refused first, while a valid apply is written and prices the points that follow', async () => {
+  const cwd = join(dir, 'repo');
+  const { a, events, cuts } = scoredSession(cwd);
+  // The first step reports no usage, so the file its call read is held with no stock to measure it against until the second step.
+  const head = events.slice(0, cuts[0]).map(event => {
+    if (event.type !== 'assistant/message') return event;
+    const { usage, ...data } = event.data;
+    return { ...event, data };
+  });
+  const rest = events.slice(cuts[0]);
+  const [early, control] = ['s-scores-early', 's-scores-control'];
+  const { ctx, table } = mountHost({
+    sessions: [early, control].map(id => fakeSession({ id, cwd })), snapshots: { [early]: head, [control]: head },
+  });
+  await settled();
+  const { handler, published } = publishingHandler(table);
+  const { watcher } = table.get(early);
+  assert.equal(watcher.getStatus().rateLamp.reliable, false, 'no point has stock');
+  assert.deepEqual(watcher.scoreCandidates(), [{ key: a, kind: 'file', tier: 'A' }]);
+
+  // The batch is valid: the preview waits for a reading and answers none, and applies nothing.
+  assert.deepEqual(await call(handler, 'preview', { sessionId: early, scores: { [a]: 'N' } }), liveReply({ scenario: { reliable: false } }));
+  // A batch with an unknown key and a tier that is none is refused before the reading is looked at, by the preview and the write alike.
+  const mixed = { [a]: 'include', [`${a}#a`]: 'S' };
+  const refused = watcher.readScenario(mixed).rejected;
+  assert.deepEqual(refused.map(({ code, key }) => [code, key]), [['invalid_tier', a], ['unknown_resource', `${a}#a`]]);
+  const refusal = failure('invalid_scores', scoreRejection(refused).message);
+  assert.deepEqual(await call(handler, 'preview', { sessionId: early, scores: mixed }), refusal);
+  assert.deepEqual(await call(handler, 'user-overrides', { sessionId: early, scores: mixed }), refusal);
+  assert.deepEqual(watcher.scoreCandidates(), [{ key: a, kind: 'file', tier: 'A' }]);
+  assert.deepEqual(published, [], 'a preview and a refused batch publish nothing');
+
+  // The write is not held to the reading: it lands, and the reading stays as it was.
+  const applied = await call(handler, 'user-overrides', { sessionId: early, scores: { [a]: 'N' } });
+  assert.deepEqual(applied, liveReply({ ...statusWire(watcher.getStatus()), changed: true }));
+  assert.deepEqual(watcher.scoreCandidates(), [{ key: a, kind: 'file', tier: 'N' }]);
+  assert.equal(watcher.getStatus().rateLamp.reliable, false);
+  assert.deepEqual(published, [early]);
+
+  // The later steps give every point stock. The one session carries the score from its first point and the other none, so each
+  // of their points is apart by what the file counts at the point, which is one figure however many points follow. The file's
+  // estimate, with its header, stands over the two rows it holds, so it counts the rows.
+  for (const event of rest) for (const id of [early, control]) table.feed(id, event);
+  const { watcher: unscored } = table.get(control);
+  assert.equal(watcher.getStatus().rateLamp.reliable, true);
+  const ctp = watcher.getCurrentCtp();
+  const worth = charsToTokens(SCORED_A_LINES.map((line, index) => `${index + 1}: ${line}`).join(''), ctp);
+  assert.ok(worth > 0);
+  const histories = [watcher, unscored].map(one => one.getHistory().map(point => point.bDefault));
+  assert.equal(histories[0].length, 3);
+  histories[1].forEach((bDefault, index) => near(bDefault - histories[0][index], worth, `the point ${index + 1}`));
+  ctx.dispose();
+});
+
 test('a pricing write with no epoch model answers no_model', async () => {
   const sessionId = 's-unmeasured';
   const { ctx, table, handler } = mountHost({ sessions: [fakeSession({ id: sessionId })] });
@@ -498,41 +794,27 @@ test('a pricing write with no epoch model answers no_model', async () => {
   ctx.dispose();
 });
 
-test('a watcher whose ignore matcher throws reports each refresh diagnostic on stderr and the save still restamps the others', async (t) => {
+test('a watcher whose refresh reports a diagnostic has it written on stderr under its session and the save still restamps the others', async (t) => {
   const lines = captureStderr(t);
   const log = reusedCallIdAcrossSteps();
-  // The host attributes by the lines a call shows, so each session's directory holds the files the log reads; the
-  // clean session then has resources to resolve and reports none.
-  const throwsCwd = join(dir, 'throws');
-  const cleanCwd = join(dir, 'clean');
-  for (const cwd of [throwsCwd, cleanCwd]) writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
-  // Armed once both are live: a throw while the log applies fails the watcher on the frame path instead.
-  let broken = false;
-  const throwing = () => {
-    if (broken) throw new Error('matcher broke');
-    return false;
-  };
   const { ctx, table, handler } = mountHost({
-    sessions: [fakeSession({ id: 's-throws', cwd: throwsCwd }), fakeSession({ id: 's-clean', cwd: cleanCwd })],
-    snapshots: { 's-throws': log, 's-clean': log },
-    loadIsIgnored: cwd => (cwd === throwsCwd ? throwing : null),
+    sessions: [fakeSession({ id: 's-reports' }), fakeSession({ id: 's-clean' })],
+    snapshots: { 's-reports': log, 's-clean': log },
   });
   await settled();
-  for (const sessionId of ['s-throws', 's-clean']) assert.equal(table.get(sessionId).state, 'live', sessionId);
-  broken = true;
+  for (const sessionId of ['s-reports', 's-clean']) assert.equal(table.get(sessionId).state, 'live', sessionId);
+  // A refresh that reports one is the watcher's own answer; the shape is the Engine's `{ changed, diagnostics }`.
+  table.get('s-reports').watcher.refreshReadPolicies = () => ({
+    changed: false,
+    diagnostics: [{ scope: 'measurement-engine', code: 'model_policy_failed', message: 'model policy resolver threw: price source broke' }],
+  });
   const before = lines.length;
 
   const saved = await call(handler, 'pricing/save', { sessionId: 's-clean', readPrice: 1, writePrice: 7 });
   assert.equal(saved.ok, true);
-  for (const sessionId of ['s-throws', 's-clean']) assert.equal(table.get(sessionId).watcher.getStatus().cRatio, 7, sessionId);
+  assert.equal(table.get('s-clean').watcher.getStatus().cRatio, 7);
 
-  const written = lines.slice(before);
-  const failedLine = 's-throws [measurement-engine] resource_policy_failed: resource policy resolver threw: matcher broke';
-  assert.deepEqual(written.filter(line => line.includes(' resource_policy_failed: ')), [failedLine, failedLine],
-    'one line per file the log reads');
-  assert.deepEqual(written.filter(line => line.includes(' resource_policy_invalid: ')), ['a', 'b'].map(file =>
-    `s-throws [measurement-engine] resource_policy_invalid: resource policy for ${throwsCwd}/src/${file}.js is unusable; defaulting to selected`));
-  assert.deepEqual(written.filter(line => line.startsWith('s-clean ')), []);
+  assert.deepEqual(lines.slice(before), ['s-reports [measurement-engine] model_policy_failed: model policy resolver threw: price source broke']);
   ctx.dispose();
 });
 
@@ -614,24 +896,21 @@ test('an unobserved session the listing lacks answers unobserved and leaves no e
   ctx.dispose();
 });
 
-test('two concurrent requests for one persisted session compose one watcher, read one snapshot and both answer bootstrapping', async () => {
+test('two concurrent requests for one persisted session read one snapshot and both answer bootstrapping', async () => {
   let releaseListing;
   const listed = new Promise((resolve) => { releaseListing = resolve; });
   let releaseSnapshot;
   const snapshot = new Promise((resolve) => { releaseSnapshot = resolve; });
-  let composes = 0;
   const reads = [];
   const { ctx, handler } = mountHost({
     listSessions: () => listed,
     readSession: (sessionId) => { reads.push(sessionId); return snapshot; },
-    loadIsIgnored: () => { composes += 1; return null; },
   });
 
   const first = call(handler, 'status', { sessionId: 's-twice' });
   const second = call(handler, 'history', { sessionId: 's-twice' });
   releaseListing([persisted('s-twice')]);
   assert.deepEqual(await Promise.all([first, second]), [bootstrapping, bootstrapping]);
-  assert.equal(composes, 1);
   assert.deepEqual(reads, ['s-twice']);
 
   releaseSnapshot({ session: {}, inheritedEventCount: 0, events: reusedCallIdAcrossSteps() });
@@ -643,26 +922,23 @@ test('two concurrent requests for one persisted session compose one watcher, rea
 test('a listing that rejects and a composition that throws answer ok false under handler_failed, write one stderr line and leave no entry, and the next request lists again', async (t) => {
   const lines = captureStderr(t);
   let listings = 0;
+  // The second listing holds a header whose `cwd` is no string, which the composition rejects: the project key resolves a path from it.
+  const notAPath = (() => { try { resolvePath(42); } catch (error) { return error.message; } return null; })();
+  assert.ok(notAPath, 'the header is one the composition rejects');
   const listSessions = () => {
     listings += 1;
     if (listings === 1) return Promise.reject(new Error('listing broke'));
-    return [persisted('s-broken')];
+    return [persisted('s-broken', listings === 2 ? { cwd: 42 } : {})];
   };
-  let composes = 0;
-  const loadIsIgnored = () => {
-    composes += 1;
-    if (composes === 1) throw new Error('compose broke');
-    return null;
-  };
-  const { ctx, table, handler } = mountHost({ listSessions, loadIsIgnored });
+  const { ctx, table, handler } = mountHost({ listSessions });
 
   assert.deepEqual(await call(handler, 'status', { sessionId: 's-broken' }), failure('handler_failed', 'listing broke'));
   assert.deepEqual(table.get('s-broken'), { state: 'unobserved' });
-  assert.deepEqual(await call(handler, 'status', { sessionId: 's-broken' }), failure('handler_failed', 'compose broke'));
+  assert.deepEqual(await call(handler, 'status', { sessionId: 's-broken' }), failure('handler_failed', notAPath));
   assert.deepEqual(table.get('s-broken'), { state: 'unobserved' });
   assert.deepEqual(lines.filter(line => line.startsWith('s-broken ')), [
     's-broken [dsh-host] handler_failed: listing broke',
-    's-broken [dsh-host] handler_failed: compose broke',
+    `s-broken [dsh-host] handler_failed: ${notAPath}`,
   ]);
 
   assert.deepEqual(await call(handler, 'status', { sessionId: 's-broken' }), bootstrapping);
@@ -727,17 +1003,14 @@ test('a bootstrapping or failed entry answers its state without listing', async 
 });
 
 test('the host lists on the sessionQuery service and matches a record by its header id', async () => {
-  const cwds = [];
   const { reads, readSession } = recordingReader();
   const { ctx, handler } = mountHost({
     listSessions: () => [persisted('s-first'), persisted('s-target', { cwd: '/target' }), persisted('s-last')],
     readSession,
-    loadIsIgnored: (cwd) => { cwds.push(cwd); return null; },
   });
 
   assert.deepEqual(await call(handler, 'status', { sessionId: 's-target' }), bootstrapping);
   assert.deepEqual(reads, ['s-target']);
-  assert.deepEqual(cwds, ['/target'], 'the watcher is composed over the matched record\'s header');
   await settled();
   ctx.dispose();
 });
@@ -1103,7 +1376,7 @@ function mountModeHost({
   const tools = [];
   ctx.tools.register = (definition) => { tools.push(definition); };
   const { table } = applyHost(ctx, {
-    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR, innerKit: kit, readSettings: () => INHERITING_SETTINGS, queryKit,
   });
   return { ctx, table, projections, routes, handler: handled[0].handler, tools };
@@ -1218,7 +1491,7 @@ test('the host answers the monitor\'s rows over its channel once its projection 
   const { ctx, handler } = mountModeHost({ sessions: [session], readSession });
   await settled();
   assert.deepEqual(await call(handler, 'status', { sessionId: session.id }), bootstrapping, 'the measurement is not live');
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: session.id }), { ok: true, value: { attempts: [], handoffs: [] } });
+  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: session.id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] } });
 
   const start = modeKit.appendPluginRecord(session, INNER_ATTEMPT_RECORD_TYPE, innerAttempt({ range: [3, 4, 5] }).data);
   const { value } = await call(handler, 'inner-monitor', { sessionId: session.id });
@@ -1276,7 +1549,7 @@ test('a monitor registration that is refused costs one inner_monitor_register li
   modeKit.appendPluginRecord(invalid, MODE_RECORD_TYPE, { v: 2 });
   const payload = { agent: { id: invalid.id, session: invalid }, messages: [], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: { provider: 'p', model: 'm' } };
   const decision = { kind: 'enter', messages: [] };
-  assert.deepEqual(await ctx.emit('agent/pre-step', payload, async () => decision), [decision, decision], 'the seal listener stands beside the epoch model listener');
+  assert.deepEqual(await ctx.emit('agent/pre-step', payload, async () => decision), [decision, decision, decision], 'the seal listener stands beside the epoch model listener and the calibration\'s');
   assert.equal(lines.filter(line => line.includes('inner_mode_invalid')).length, 1, 'and it ran');
   assert.deepEqual(await call(handler, 'inner-mode/select', { sessionId: parent.id, enabled: false }), { ok: true, value: {} });
   assert.deepEqual(projections.registered.map(definition => definition.key), REGISTRATION_ORDER, 'nothing registered the monitor again');
@@ -1389,22 +1662,35 @@ test('a finished session the host no longer holds lists its attempts from its st
 test('a session the host stores answers its handoffs and their detail over the channel: the rows carry the next task the host\'s store holds under the payload\'s handoff id, the detail reads the log at the seqs the row names, and an address the monitor holds none of is one read failure', async (t) => {
   const lines = captureStderr(t);
   let events = [];
+  // The session that prepared the handoff: its log holds the turn its stored note belongs to, at the seq of the user message, and the carrier that sealed it.
+  const priorEvents = sessionLog([
+    systemMessage(), userMessage({ text: 'ask' }), assistantMessage({ text: 'answer' }),
+    innerSealCarrier({ sourceEventSeqs: [1, 2], slots: [{ seqs: [1], text: 'user: ask' }, { seqs: [2], text: 'answered' }], changes: { verbatimSeqs: [1] } }),
+  ]);
   const readSession = async (id) => {
-    if (id !== 's-stored-handoff') throw sessionQueryError(`session "${id}" not found`, SESSION_NOT_FOUND);
-    return { session: sessionHeader(id), inheritedEventCount: 0, events };
+    if (id !== 's-stored-handoff' && id !== 's-prior') throw sessionQueryError(`session "${id}" not found`, SESSION_NOT_FOUND);
+    return { session: sessionHeader(id), inheritedEventCount: 0, events: id === 's-prior' ? priorEvents : events };
   };
   const { ctx, handler } = mountModeHost({ readSession });
   await settled();
   const { handoffId } = getStore().insertHandoff({
-    sessionId: 's-prior', segment: 0, loadToken: 'amber-falcon', createdAt: 1, pathsToKeep: '[]', summary: 'stored summary', summaryTokens: 3,
-    nextTask: 'Carry on from step two', projectId: 'p',
+    sessionId: 's-prior', segment: 0, loadToken: 'amber-falcon', createdAt: priorEvents.at(-1).time, pathsToKeep: '[]', summary: 'stored summary', summaryTokens: 3,
+    nextTask: 'Carry on from step two', projectId: 'p', transcriptPath: 's-prior',
+  });
+  getStore().upsertTurnNotes([{
+    sourceSessionId: 's-prior', anchorUuid: String(priorEvents[1].seq), uText: 'ask', uOriginalChars: 3, note: 'note', searchTerms: '', sourceTimestamp: priorEvents[1].time,
+  }]);
+  // The payload the load would have sent: the production payload over the same store and the same logs the host reads.
+  const sent = await loadedHandoffPayload({ found: true, handoff_id: handoffId, load_token: 'amber-falcon', created_at: priorEvents.at(-1).time, summary: 'the summary as sent', paths_to_keep: ['/repo/src/a.js'] }, {
+    store: getStore(), turnPageBuilder: buildTurnPage, dialogueSource: createDshDialogueSource({ readSession }), dialogueProjection: createDshDialogueProjection(),
+    notice: createDshTurnRecovery().notice,
   });
   const ask = userMessage({ text: 'please work' });
   const before = assistantMessage({ text: 'reply', usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 300, cacheWriteTokens: 40 } });
   const after = assistantMessage({ text: 'resumed', usage: { inputTokens: 500, outputTokens: 90, cacheReadTokens: 200, cacheWriteTokens: 10 } });
   events = sessionLog([
     ask, before, continueCheckpoint({ token: 'amber-falcon', startSeq: ask.seq, endSeq: before.seq }),
-    loadPayload({ token: 'amber-falcon', handoffId, summary: 'the summary as sent', paths: ['/repo/src/a.js'], turnPage: 'notice\n\nS1  /logs/a.jsonl\n\nS1:4 | U: ask\n     | A: note' }),
+    loadPayload({ token: 'amber-falcon', handoffId, text: JSON.stringify(sent) }),
     loadReads({ files: [{ path: '/repo/src/a.js', ranges: [{ offset: 1, limit: 1 }], text: '/repo/src/a.js (total lines: 1)\n1: a\n', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'a' }] }] }] }),
     loadFollowUp({ token: 'amber-falcon' }), after,
   ]);
@@ -1424,7 +1710,8 @@ test('a session the host stores answers its handoffs and their detail over the c
   assert.deepEqual(detail.value.row, rows.value.handoffs[0]);
   assert.deepEqual([detail.value.summary, detail.value.followUp.startsWith('Handoff "amber-falcon" is loaded.')], ['the summary as sent', true]);
   assert.deepEqual(detail.value.files, [{ path: '/repo/src/a.js', total: 1, runs: [{ offset: 1, lines: [{ number: 1, text: 'a' }] }] }]);
-  assert.deepEqual(detail.value.turns, [{ address: 'S1:4', user: 'ask', note: 'note' }]);
+  assert.equal(detail.value.turnPage, sent.turn_page);
+  assert.deepEqual(detail.value.turns, [{ address: 'S1:1', user: 'ask', note: 'note', rows: [{ text: 'seq 2: answered', user: false }] }]);
 
   assert.deepEqual(await call(handler, 'inner-monitor/handoff', { sessionId: 's-stored-handoff', handoff: 9999 }), failure('inner_monitor_read_failed', 'the inner monitor holds no handoff 9999'));
   assert.deepEqual(lines, ['s-stored-handoff [dsh-host] inner_monitor_read_failed: the inner monitor holds no handoff 9999']);
@@ -1788,6 +2075,15 @@ test('sw_event_read refuses an event the monitor holds in the caller\'s context,
   await settled();
   assert.equal(await codeOf(unmonitored.tools.find(({ name }) => name === 'sw_event_read'), session, session.ask.seq), 'read');
   unmonitored.ctx.dispose();
+});
+
+test('the calibrated model families need no session and answer the family of each CTP_TABLE row, in the table\'s order', async () => {
+  const { ctx, handler } = mountHost();
+  const families = CTP_TABLE.map(row => row.family);
+  assert.ok(families.length > 0 && families.every(family => typeof family === 'string' && family.length > 0), 'every calibrated row names its family');
+  assert.deepEqual(await call(handler, 'model-policy/calibrated', {}), { ok: true, value: { families } });
+  assert.deepEqual(await call(handler, 'model-policy/calibrated', undefined), { ok: true, value: { families } });
+  ctx.dispose();
 });
 
 // The context the host shares with the pi-ai entry, as far as the host reads it: `get(name)` answers the service the entry provides while `provided.service` holds one.

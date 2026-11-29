@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createRecallJudge, judgeOf } from '../lib/harness/dsh/recall-judge.js';
-import { assistantMessage, ignorableEvent, readBlockRecord, toolCall, toolResult, userMessage } from './helpers/dsh-events.js';
+import { assistantMessage, ignorableEvent, readBlockRecord, readOverlapRecord, toolCall, toolResult, userMessage } from './helpers/dsh-events.js';
 
 const SESSION = 's-judge';
 const file = id => ({ id, name: 'read', arguments: JSON.stringify({ file_path: 'a.js' }) });
@@ -29,6 +29,18 @@ test('a request of reads the guard blocked is pure once each call has its record
   assert.equal(judged([request, ...dispatched, records[0]]).verdict(), 'other', 'one of two');
   assert.equal(judged([request, ...dispatched, ...records]).verdict(), 'pure');
   assert.equal(judged([request, ...dispatched, ...records, ...answers]).verdict(), 'pure');
+});
+
+test('a read overlap record is no block: the request it names is judged as it was without it, and the call it names is no blocked call', () => {
+  const calls = [file('a'), file('b')];
+  const request = assistantMessage({ toolCalls: calls });
+  const dispatched = dispatchOf(calls);
+  const records = calls.map(({ id }) => readOverlapRecord({ callId: id }));
+  assert.equal(judged([request, ...dispatched, ...records]).verdict(), 'other');
+  const { answers } = judged([request, ...dispatched, readBlockRecord({ callId: 'a' }), ...records]);
+  assert.equal(answers.at(-1), undefined, 'a record the judge does not read answers nothing');
+  assert.equal(judged([request, ...dispatched, readBlockRecord({ callId: 'a' }), readBlockRecord({ callId: 'b' }), ...records]).verdict(), 'pure', 'beside the blocks that make it pure');
+  assert.equal(judged([request, ...dispatched, readBlockRecord({ callId: 'a' }), ...records]).verdict(), 'other', 'one call blocked and the other only overlapped');
 });
 
 test('a blocked read stands beside a read of an event the request makes, and a call that is neither leaves the request none', () => {

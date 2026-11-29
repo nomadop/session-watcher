@@ -2,12 +2,12 @@
 // The process starts with `HOME`, `DSH_HOME` and `TMPDIR` inside the fixture the parent made. A temporary profile there links the DSH package of this repository; `loadProfileDirectory`, `createRuntimeResolution` and `PluginPackages` of the checkout's `dsh-app-boot` resolve the built `dsh/dist/index.js` and the peers it imports, and its exported plugin is mounted on the real Cordis `Context` beside the real session store, Connection and WebServer.
 // The services the mode's child consumes are doubles, except in the `real-projection` and `created-recovery` scenarios, which mount the real `SessionProjectionRegistry` and `AgentRegistry`, and the loop scenarios, which mount the real loop's services. A scenario that fails an assertion exits non-zero with it on stderr.
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { fakeFs, fakeTokenMeter } from './dsh-fake-context.js';
 import {
-  channelOn, CHECKOUT, DSH_HOME, eventsOn, fromCheckout, IMPORTER, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShippedLoop, PROFILE_DIR, RecordCredentials, REPLY_PADDING, SEAL_STEPS, SLOT_COUNT, sleep, slotNotes, turnOf,
+  DSH_HOME, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShipped, mountShippedLoop, pinCRatio, readHeld, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
 import { turnBoundaryOf } from './dsh-mode-kit.js';
 import { modelPolicyFor } from '../../lib/model-policy.js';
@@ -53,93 +53,7 @@ const attachmentsDouble = () => ({ imageLimits: { maxMessageImageBytes: 1024 } }
 // An `agents` that states the turn boundary of a session's log, as the real service does for it.
 const agentsDouble = () => ({ turnBoundaryOf: session => turnBoundaryOf(session) });
 
-
-
-// The log of a session the store holds, as the session query service reads it, and for an id it neither holds nor lists the failure the service rejects with.
-async function readHeld(ctx, sessionId) {
-  const session = ctx.sessions.get(sessionId);
-  if (session === undefined) {
-    const { SessionQueryError } = await fromCheckout('packages/session-query/session-query/lib/index.js');
-    throw new SessionQueryError(`session "${sessionId}" not found`, 'SESSION_QUERY_SESSION_NOT_FOUND');
-  }
-  return { session: {}, inheritedEventCount: 0, events: session.snapshotEvents() };
-}
-
 const callRecords = session => session.snapshotEvents().filter(event => event.type === INNER_CALL_RECORD_TYPE);
-
-/**
- * The real context and its real session store, Connection and WebServer, the shipped entry mounted on them over the services in `provided`.
- * `readSession(sessionId)` is the persisted read the host's watcher table bootstraps from; the default reads the live session's own log. `listSessions` is the persisted listing the on-demand bootstrap reads, empty by default.
- * Answers the context, the entry's fiber, an authenticated `call(endpoint, payload)` over the real channel, the real events route's reader and the helpers a scenario drives.
- */
-// `settings` is the entry's configuration as the Loader would hand it; these scenarios hold the mode child's wiring, in which a plain subagent is given its parent's mode, so the user's inheritance choice is on.
-async function mountShipped({ provided, readSession, listSessions = async () => [], withRealRegistry = false, settings = { subagentsInheritCompaction: true } }) {
-  const [
-    { Context }, { SessionStore }, connectionPlugin, { WebServer }, appBoot,
-  ] = await Promise.all([
-    'vendor/cordis/lib/index.js',
-    'packages/core/session/lib/index.js',
-    'packages/client/connection/lib/index.js',
-    'packages/host/webserver/lib/index.js',
-    'packages/boot/app-boot/lib/index.js',
-  ].map(fromCheckout));
-  const { loadProfileDirectory, createRuntimeResolution, PluginPackages } = appBoot;
-
-  const installAnchor = join(CHECKOUT, 'apps/cli/package.json');
-  const profile = loadProfileDirectory('sw-shipped-fixture', PROFILE_DIR, installAnchor, { userLayer: false });
-  assert.deepEqual(profile.layers.map(layer => layer.packageName), ['@nomadop/session-watcher-dsh'], JSON.stringify(profile.skippedBundles));
-  const resolution = await createRuntimeResolution({ installAnchor, profile, home: DSH_HOME });
-
-  const ctx = new Context();
-  await ctx.plugin(PluginPackages, { resolution });
-  // The entry and the peers it imports resolve through the profile's runtime resolution alone: the repository holds no DSH package.
-  const { loadEntry } = await import(pathToFileURL(IMPORTER).href);
-  const entry = await loadEntry();
-  assert.deepEqual(Object.keys(entry).sort(), ['Config', 'apply', 'inject', 'name']);
-
-  ctx.provide('credentials', new RecordCredentials());
-  await ctx.plugin(SessionStore);
-  await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
-  await ctx.plugin(connectionPlugin);
-  if (withRealRegistry) {
-    const [{ SessionProjectionRegistry }, { AgentRegistry }] = await Promise.all([
-      'packages/session/session-projection/lib/index.js',
-      'packages/core/agent/lib/index.js',
-    ].map(fromCheckout));
-    await ctx.plugin(SessionProjectionRegistry);
-    await ctx.plugin(AgentRegistry);
-  }
-  const sessionQuery = {
-    async readSession(sessionId) {
-      if (readSession !== undefined) return readSession(sessionId);
-      return readHeld(ctx, sessionId);
-    },
-    async listSessions() { return listSessions(); },
-  };
-  ctx.provide('sessionQuery', sessionQuery);
-  ctx.provide('tools', { register() {} });
-  ctx.provide('skills', { register() { return () => {}; } });
-  ctx.provide('llm', {
-    async resolveModelInfo(provider) { throw Object.assign(new Error(`no adapter for "${provider}"`), { code: 'NO_ADAPTER' }); },
-    listConfigurableProviders: () => [],
-  });
-  const disposers = {};
-  for (const [name, value] of Object.entries(provided)) disposers[name] = ctx.provide(name, value);
-
-  const fiber = ctx.plugin({ name: entry.name, inject: entry.inject, Config: entry.Config, apply: entry.apply }, settings);
-  await fiber;
-
-  const channel = channelOn(ctx);
-  // The frames the route has written so far, read until none arrives for `quiet` ms.
-  const events = await eventsOn(channel);
-
-  const errors = () => ctx.logger.buffer.filter(message => message.type === 'error');
-  const finish = async () => {
-    await events.close();
-    await ctx.fiber.dispose();
-  };
-  return { ctx, fiber, call: channel.call, quiet: events.quiet, errors, finish, disposers };
-}
 
 // The session the real store lists, created blank in the fixture's directory.
 const blankSession = (ctx, meta = {}) => ctx.sessions.create(undefined, { meta: { cwd: process.env.TMPDIR, ...meta } });
@@ -218,11 +132,16 @@ const SCENARIOS = {
     const CONTEXT_WINDOW = 16_000;
     const THRESHOLD = 8_000;
     const big = Array.from({ length: 8_000 }, (_, index) => `word${index % 97}`).join(' ');
+    // The big text stands ahead of the tool call of the sealing turn's first step, so the range of its second step holds it: a seal ahead of a turn's first step leaves the previous turn's final answer out.
+    const readFile = join(process.env.TMPDIR, 'g4.txt');
+    writeFileSync(readFile, 'line one\n');
     const rig = await mountShippedLoop({
+      tools: true,
       contextWindow: CONTEXT_WINDOW,
       // A provider usage below the surface's own price, so the meter prices the surface itself.
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
-      reply: n => (n === SEAL_STEPS ? big : `reply ${n}`),
+      reply: n => (n === SEAL_STEPS ? { toolCalls: [{ id: 'g4-read', name: 'read', arguments: JSON.stringify({ file_path: readFile }) }] } : `reply ${n}`),
+      padding: n => (n === SEAL_STEPS ? big : undefined),
       async* summary(count) {
         const text = slotNotes(count);
         yield { type: 'block-start', index: 0, blockType: 'text' };
@@ -234,6 +153,8 @@ const SCENARIOS = {
       stock: { compaction: { thresholdRatio: THRESHOLD / CONTEXT_WINDOW, headroomTokens: 0, maxTokens: 1_000, retainTokens: 500 } },
     });
     const { ctx, call, adapter, harness, llm } = rig;
+    // The fixtures are sized to a quote taken at a cache-write ratio of 10, which no table row gives `loop-model`.
+    pinCRatio(['loop-model'], 10);
     const isCarrier = event => event.data?.source?.kind === 'session-watcher-inner-seal';
     const flushes = [];
     ctx.on('session/flush', (session) => {
@@ -247,10 +168,11 @@ const SCENARIOS = {
     const agents = {};
     for (const [name, enabled] of [['sealed', true], ['control', false]]) {
       const agent = await harness.create(`g4-${name}-${Date.now().toString(16)}`, { provider: 'mock', model: 'loop-model' }, { cwd: process.env.TMPDIR });
+      await untilLive(call, agent.session.id);
       assert.deepEqual(await call('inner-mode/select', { sessionId: agent.session.id, enabled }), { ok: true, value: {} });
-      for (let turn = 1; turn <= SEAL_STEPS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
-      assert.ok(pressure(agent.session) >= THRESHOLD, `${name}: the unsealed surface is above the stock threshold (${pressure(agent.session)})`);
-      assert.deepEqual(agent.session.snapshotEvents().filter(event => event.type === 'compaction/start'), [], `${name}: no stock compaction before the last step`);
+      for (let turn = 1; turn < SEAL_STEPS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
+      assert.ok(pressure(agent.session) < THRESHOLD, `${name}: the surface is below the stock threshold before the big text (${pressure(agent.session)})`);
+      assert.deepEqual(agent.session.snapshotEvents().filter(event => event.type === 'compaction/start'), [], `${name}: no stock compaction before the sealing turn`);
       agents[name] = agent;
     }
 
@@ -268,7 +190,7 @@ const SCENARIOS = {
     assert.ok(quote.trigger === 'quote' && quote.n === SEAL_STEPS && quote.sEst > 0 && (quote.arm === 'right' || quote.q < quote.kappa), `the quote permits the seal: ${JSON.stringify(quote)}`);
     assert.deepEqual(types.filter(type => type.startsWith('compaction/') && type !== 'compaction/prune'), [], 'the stock pressure check read the sealed surface and compacted nothing');
     assert.ok(pressure(session) < THRESHOLD, `the sealed surface is below the threshold (${pressure(session)})`);
-    const afterSeal = flushes.filter(flush => flush.sessionId === session.id && flush.carrier && flush.mains === mainsBefore);
+    const afterSeal = flushes.filter(flush => flush.sessionId === session.id && flush.carrier && flush.mains === mainsBefore + 1);
     assert.equal(afterSeal.length, 2, `the checkpoint's pre-step flush and the main request's checkpoint both persist the sealed surface: ${JSON.stringify(flushes.filter(flush => flush.sessionId === session.id).slice(-4))}`);
     const main = adapter.requests.filter(request => !request.summary && request.sessionId === session.id).at(-1);
     assert.ok(main.messages.some(message => message.source?.kind === 'session-watcher-inner-seal'), 'the main request carries the carrier');
@@ -313,9 +235,10 @@ const SCENARIOS = {
     });
     const { ctx, call, adapter, harness, llm } = rig;
     const agent = await harness.create(`g3-${Date.now().toString(16)}`, { provider: 'mock', model: 'loop-model' }, { cwd: process.env.TMPDIR });
+    await untilLive(call, agent.session.id);
     const { session } = agent;
     assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
-    for (let turn = 1; turn <= SEAL_STEPS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
+    for (let turn = 1; turn <= SEAL_TURNS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
     assert.deepEqual(await call('inner-mode', { sessionId: session.id }), { ok: true, value: { mode: 'on', locked: true } });
     assert.deepEqual(callRecords(session), [], 'no seal below the threshold');
     assert.equal(adapter.requests.filter(request => request.summary).length, 0);
@@ -653,7 +576,7 @@ const SCENARIOS = {
     assert.deepEqual(projections.registered.map(definition => definition.key), [MODE_KEY, MONITOR_KEY], 'the monitor follows the mode');
 
     for (const session of [failed, healthy]) {
-      assert.deepEqual(await call('inner-monitor', { sessionId: session.id }), { ok: true, value: { attempts: [], handoffs: [] } }, `${session.id} reads whatever its measurement says`);
+      assert.deepEqual(await call('inner-monitor', { sessionId: session.id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] } }, `${session.id} reads whatever its measurement says`);
     }
     assert.deepEqual(await call('inner-monitor', { sessionId: 's-nobody' }), monitorUnavailable, 'a session the host does not hold');
 
@@ -732,7 +655,7 @@ const SCENARIOS = {
     await sleep(100);
     assert.equal((await call('status', { sessionId: id })).value.state, 'live');
     assert.deepEqual(await call('inner-mode', { sessionId: id }), unavailable, 'the store holds no instance yet, and its stored log has started no turn');
-    assert.deepEqual(await call('inner-monitor', { sessionId: id }), { ok: true, value: { attempts: [], handoffs: [] } }, 'the stored log has no attempt');
+    assert.deepEqual(await call('inner-monitor', { sessionId: id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] } }, 'the stored log has no attempt');
     await rig.quiet();
 
     const { Session, appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
@@ -818,6 +741,7 @@ const SCENARIOS = {
     });
     const { ctx, call, adapter, harness, llm, events } = rig;
     const agent = await harness.create(`monitor-${Date.now().toString(16)}`, { provider: 'mock', model: 'loop-model' }, { cwd: process.env.TMPDIR });
+    await untilLive(call, agent.session.id);
     const { session } = agent;
     const rowsNow = async () => {
       const reply = await call('inner-monitor', { sessionId: session.id });
@@ -829,7 +753,7 @@ const SCENARIOS = {
     // The slots the model is asked for, as the attempt's request tail numbers them: a user's own slot takes a note the program wrote and no number.
     const askedOf = start => Number(SLOT_COUNT.exec(start.data.request.messages.tail.content.map(block => block.text).join(''))?.[1]);
     assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
-    for (let turn = 1; turn <= SEAL_STEPS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
+    for (let turn = 1; turn <= SEAL_TURNS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
     assert.deepEqual(await rowsNow(), [], 'no attempt below the threshold');
 
     await turnOf(agent, llm, 'the failing turn');

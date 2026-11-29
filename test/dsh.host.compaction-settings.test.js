@@ -67,7 +67,8 @@ function sessionAtMinimum(id, modelOf = () => undefined) {
     if (step === 1 || modelOf(step) !== modelOf(step - 1)) events.push(requestHeader({ model: modelOf(step) }));
     events.push(assistantMessage({ text: `reply 1.${step} ${'z'.repeat(40_000)}`, step, model: modelOf(step), usage: STEP_USAGE }), stepEnd({ step }));
   }
-  events.push(turnEnd());
+  // The turn is still open: it ends on the empty message of the step that has produced nothing yet, which is no finished answer, so the seal takes every step.
+  events.push(assistantMessage({ step: INNER_QUOTE.minSteps + 1 }), turnEnd());
   for (const event of events) session.append(event.type, event.data, ...(event.surfaceOp === undefined ? [] : [{ surfaceOp: event.surfaceOp }]));
   return session;
 }
@@ -94,7 +95,7 @@ function llmScripted({ filteredCalls = [] } = {}) {
         return;
       }
       const count = Number(/slot numbers "1" to "(\d+)"/.exec(options.messages.at(-1).content[0].text)[1]);
-      const text = JSON.stringify(Object.fromEntries(Array.from({ length: count }, (_, index) => [String(index + 1), `summary ${index + 1}`])));
+      const text = JSON.stringify({ scores: {}, notes: Object.fromEntries(Array.from({ length: count }, (_, index) => [String(index + 1), `summary ${index + 1}`])) });
       yield { type: 'block-start', index: 0, blockType: 'text' };
       yield { type: 'text-delta', index: 0, text };
       yield { type: 'block-end', index: 0, block: { type: 'text', text } };
@@ -113,7 +114,7 @@ async function hostOver(t, sessions, settings, llm) {
     llm, tokenMeter: fakeTokenMeter(), fs: fakeFs(), agents: fakeAgents(), attachments: {}, sessionProjections: projections(),
   });
   applyHost(ctx, {
-    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR, innerKit: innerKit(), readSettings: () => settings,
   });
   await settled();
@@ -186,4 +187,30 @@ test('the seal the host builds prices its quote under the pair of the session\'s
   const lAOf = session => session.snapshotEvents().find(event => event.type === INNER_ATTEMPT_RECORD_TYPE).data.quote.lA;
   assert.notEqual(lAOf(sessions.claude), lAOf(sessions.deepseek), 'the two models are quoted apart');
   assert.equal(lAOf(sessions.switched), lAOf(sessions.claude), 'a switch to the other model\'s request leaves the quote under the epoch model\'s pair');
+});
+
+test('the host registers the calibration of resource scores apart from the inner mode: a pre-step reads the switch from the settings at each step where no service of the mode\'s child stands, and a host given no stream kit has none to read it', { skip }, async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const session = newSession('s-switch', { header: { cwd: '/repo' } });
+  const preStepOf = (ctx, session) => ctx.emit('agent/pre-step', { agent: { id: session.id, session }, messages: [], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => ({ kind: 'enter', messages: [] }));
+  const hostWith = async (kit) => {
+    const reads = [];
+    const ctx = createFakeContext({ sessions: [session], readSession: async () => ({ session: session.header, inheritedEventCount: 0, events: session.snapshotEvents() }) });
+    applyHost(ctx, {
+      defineTool: definition => definition, storePath: join(dir, `store-${reads.length}.sqlite`), turnNotesRoot: join(dir, 'turn-notes'), skillsDir: SKILLS_DIR,
+      ...(kit === undefined ? {} : { innerKit: kit }), readSettings: () => { reads.push('read'); return { preset: 'M2', fallbackModel: null, inheritInSubagents: false, bucketScoreCalibration: false }; },
+    });
+    await settled();
+    return { ctx, reads };
+  };
+  const withKit = await hostWith(innerKit());
+  await preStepOf(withKit.ctx, session);
+  await preStepOf(withKit.ctx, session);
+  assert.equal(withKit.reads.length, 2, 'read at each pre-step, though the mode\'s child never mounted');
+  withKit.ctx.dispose();
+  closeStoreGlobal();
+  const bare = await hostWith(undefined);
+  await preStepOf(bare.ctx, session);
+  assert.equal(bare.reads.length, 0);
+  bare.ctx.dispose();
 });

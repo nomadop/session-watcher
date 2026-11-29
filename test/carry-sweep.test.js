@@ -28,7 +28,7 @@ const numbered = (lines) => lines.map((line, i) => `${i + 1}\t${line}`).join('\n
 // The host's own composition callback, on the project context this fixture's resources sit under.
 const createWatcher = ({ store, sessionId, sourceLocator }) => createWatcherComposition({
   sessionId, sourceLocator, projectId: PROJECT, projectRoot: PROJECT,
-  stateDir: mkdtempSync(join(tmpdir(), 'sw-sweep-state-')), store, isIgnored: null,
+  stateDir: mkdtempSync(join(tmpdir(), 'sw-sweep-state-')), store,
   workingTree: treeOf({ [`${PROJECT}/a.js`]: linesText(LINES) }, CC_HOME),
 });
 

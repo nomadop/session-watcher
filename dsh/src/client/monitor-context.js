@@ -39,7 +39,6 @@ function StockChart({ stock, geometry: g, cursor, shown, dispatch, t }) {
     role: 'group',
     'aria-roledescription': t('monitor.context.chart.kind'),
     'aria-label': stock.label,
-    onFocus() { if (cursor === null) dispatch({ type: 'cursor', at: series.drawn[0].at }); },
     onKeyDown(event) {
       const at = cursorKeyAt(series, cursor, event.key, event.shiftKey, shown);
       if (at === null) return;
@@ -95,21 +94,22 @@ function Legend({ t }) {
     h('li', null, swatch(14, 12, 'sw-cx-sw-seal', 'M7 0 V10'), t('monitor.context.seal')));
 }
 
-// The readout over the chart, sticky: what to do while there is no call to read, else the call's two lines.
-function Readout({ lines, t }) {
-  return h('div', { className: 'sw-cx-read', 'aria-live': 'polite' }, lines === null
-    ? h('span', { className: 'sw-cx-r sw-cx-hint' }, t('monitor.context.read.hint'))
-    : [h('span', { key: 'where', className: 'sw-cx-r sw-cx-r1' }, lines[0]), h('span', { key: 'stock', className: 'sw-cx-r' }, lines[1])]);
+function Readout({ lines }) {
+  return h('div', { className: 'sw-cx-read', 'aria-live': 'polite' },
+    h('span', { className: 'sw-cx-r sw-cx-r1' }, lines[0]),
+    h('span', { className: 'sw-cx-r' }, lines[1]),
+    h('span', { className: 'sw-cx-r' }, lines[2]));
 }
 
-// The chart with its heading and the buttons that step the cursor to the compaction before and after the call shown, the facts line, the chart whose container `chartRef` measures and the legend.
-function StockBlock({ stock, geometry, state, shown, chartRef, dispatch, t }) {
+// The stock chart with its navigation controls, facts, keyboard hint and legend. `chartRef` measures the chart container.
+function StockBlock({ stock, geometry, cursor, shown, chartRef, dispatch, t }) {
   const step = direction => () => { dispatch({ type: 'cursor', at: sealStepAt(stock.series, shown, direction) }); };
   const button = (direction, label, text) => h('button', { type: 'button', className: 'sw-cx-btn', 'aria-label': t(label), onClick: step(direction) }, text);
   return h(React.Fragment, null,
     h('div', { className: 'sw-cx-h' }, h('h3', null, t('monitor.context.stock')), h('span', { className: 'sw-cx-tag' }, button(-1, 'monitor.context.seal.prev', '‹'), ` ${t('monitor.context.seal')} `, button(1, 'monitor.context.seal.next', '›'))),
     h('div', { className: 'sw-cx-facts' }, h('span', null, stock.facts)),
-    h('div', { className: 'sw-cx-chartbox', ref: chartRef }, h(StockChart, { stock, geometry, cursor: state.cursor, shown, dispatch, t })),
+    h('p', { className: 'sw-cx-hint' }, t('monitor.context.read.hint')),
+    h('div', { className: 'sw-cx-chartbox', ref: chartRef }, h(StockChart, { stock, geometry, cursor, shown, dispatch, t })),
     h(Legend, { t }));
 }
 
@@ -264,14 +264,15 @@ function Note({ state, dispatch, t }) {
  */
 export function ContextView({ model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice, text = null, t }) {
   const { stock } = model;
-  const shown = state.hover ?? state.cursor;
+  const cursor = state.cursor ?? stock?.series.drawn.at(-1).at;
+  const shown = state.hover ?? cursor;
   const graph = targetGraphOf(model.view, stock === null ? null : stock.series, graphWidth, t);
   const rings = selectionOf(graph, state.target, t)?.reads.flatMap(({ call }) => (call === null ? [] : [call])) ?? [];
   return h('div', { className: 'sw-cx' },
-    stock === null ? null : h(Readout, { lines: readoutOf(stock.series, stock.line, shown, t), t }),
+    stock === null ? null : h(Readout, { lines: readoutOf(stock.series, stock.line, shown, t) }),
     h('p', { className: 'sw-cx-ctx' }, [model.count, model.calls].filter(value => value !== null).join(PART_SEPARATOR)),
     model.loading ? h(Notice, { state: 'context-loading' }, t('monitor.detail.loading')) : null,
-    stock === null ? null : h(StockBlock, { stock, geometry: stockGeometryOf(stock.series, stock.line, width, t, rings), state, shown, chartRef, dispatch, t }),
+    stock === null ? null : h(StockBlock, { stock, geometry: stockGeometryOf(stock.series, stock.line, width, t, rings), cursor, shown, chartRef, dispatch, t }),
     notice,
     model.composition === null ? null : h(CompositionSection, { composition: model.composition, t }),
     model.cache.list === null ? null : h(RebuildList, { list: model.cache.list, state, dispatch, t }),

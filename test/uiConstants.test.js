@@ -6,7 +6,6 @@ import {
   AUTO_COLLAPSE_THRESHOLD,
   GHOST_OPACITY,
   HOVER_LINE_COLOR,
-  COPY_FEEDBACK_MS,
   OTHERS_DRIFT_WARN_PCT,
   MAG_VISIBLE_TICKS as UI_MAG_VISIBLE_TICKS,
   CHURN_ELEVATED_THRESHOLD as UI_CHURN_ELEVATED_THRESHOLD,
@@ -42,11 +41,6 @@ describe('uiConstants', () => {
   it('HOVER_LINE_COLOR is a string equal to "#6cc6f0"', () => {
     assert.equal(typeof HOVER_LINE_COLOR, 'string');
     assert.equal(HOVER_LINE_COLOR, '#6cc6f0');
-  });
-
-  it('COPY_FEEDBACK_MS is a number equal to 1500', () => {
-    assert.equal(typeof COPY_FEEDBACK_MS, 'number');
-    assert.equal(COPY_FEEDBACK_MS, 1500);
   });
 
   it('OTHERS_DRIFT_WARN_PCT is a number equal to 0.02', () => {

@@ -9,8 +9,6 @@ import assert from 'node:assert/strict';
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { createMeasurementProjection } from '../lib/measurement-projection.js';
 
-const NOOP_POLICY = { resolve: () => ({ selectedByDefault: true, defaultDiscardReason: null }), infer: () => ({}) };
-const ENRICHMENT = { warm: () => {} };
 const STORED_RECORD = { v: 1, effects: [], residual: null };
 
 // An Engine that keeps what it ingested; nothing here closes a segment, so nothing else of it is read.
@@ -89,8 +87,6 @@ function build({ sessionId = 'sid-a', store = makeStore() } = {}) {
     projectId: '/proj',
     projectRoot: '/proj',
     turnNotesRoot: '/state/turn-notes',
-    resourcePolicy: NOOP_POLICY,
-    resourceEnrichment: ENRICHMENT,
     handoffComposition: {},
     loaderVersion: '1.0.0',
     store,

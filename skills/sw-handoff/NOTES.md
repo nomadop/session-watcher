@@ -20,9 +20,11 @@ T   26 | A   : …所以按 turn 采样，护栏落在 turn 的行数上而不�
 
 **A turn runs from its `U` head to the row before the next block's `U` head.** A sub-agent's returned result, a tool result, a skill payload — none of these opens a turn; the block's last `A` row is the last thing this turn said, and the note covers everything up to it.
 
+Some turns are in the conversation only as lines that start with seq numbers. A seq and a `T` use the same numbering. Each line belongs to the last turn whose `T` is not greater than the line's first seq. Use these lines as the messages and results of that turn.
+
 ## What to write in each note
 
-The note covers what the **assistant** did in that turn, at the length the turn earns: a one-line span yields a one-clause note. Never restate the user's message: the `U` row already carries it and the user's decision, so open on the assistant's first act.
+The note covers what the **assistant** did in that turn, at the length the turn earns: a one-line span yields a one-clause note, and a turn of many steps earns the bearing of what it established, not a retelling of its steps. Never restate the user's message: the `U` row already carries it and the user's decision, so open on the assistant's first act.
 
 Per turn the next session decides: pull this turn in full, or move on. The note carries the bearing; the turn carries the evidence.
 

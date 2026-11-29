@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import { createCarrierCache } from '../dsh/src/carrier-cache.js';
 import { isCarrierResult } from '../lib/llm-adapter/carrier-results.js';
-import { assembleCarrierSource, carrierPrefixOf, renderCarrier } from '../lib/inner-seal/carrier.js';
+import { CARRIER_WORDING, assembleCarrierSource, carrierPrefixOf, renderCarrier } from '../lib/inner-seal/carrier.js';
 import { CARRIER_TABLE } from '../lib/harness/dsh/carrier-table.js';
 
 const PREFIX = 'These summaries stand in for the earlier turns.';
@@ -159,7 +159,7 @@ test('the prefix is asked of the host at each call of the hook, so a carrier is 
 
 test('a carrier whose user\'s own text follows its reminder is told by its first block and given the point at the end of its message, after that text', async () => {
   const source = assembleCarrierSource({
-    slots: [{ seqs: [4] }, { seqs: [5], step: { turn: 1, step: 1 } }], summaries: ['user: Stop and wait.', 'A note.'], questions: [[], []], attachments: [[], []],
+    slots: [{ seqs: [4], labels: [CARRIER_WORDING.labels.user] }, { seqs: [5], labels: [CARRIER_WORDING.labels.assistant], step: { turn: 1, step: 1 } }], summaries: ['Stop and wait.', 'A note.'], questions: [[], []], attachments: [[], []],
     verbatimSeqs: [4], changes: { paths: [] }, state: null,
   });
   const blocks = renderCarrier(source, CARRIER_TABLE);

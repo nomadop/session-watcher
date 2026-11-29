@@ -37,8 +37,8 @@ const MODEL = carriedFilesOf(CARRIED, t);
 
 // The rows of an open file as `[kind, ...]`: a line `['line', number, text]`, a gap or withdrawn row `['sep' | 'wd', text]`.
 function rowsOf(body) {
-  return body.split(/(?=<div class="sw-fl-(?:row|sep|wd)">)/).filter(chunk => /^<div class="sw-fl-(?:row|sep|wd)">/.test(chunk)).map((chunk) => {
-    if (chunk.startsWith('<div class="sw-fl-row">')) return ['line', textOf(/<div class="sw-fl-n">(.*?)<\/div>/s.exec(chunk)[1]), textOf(/<div class="sw-fl-t">(.*?)<\/div>/s.exec(chunk)[1])];
+  return body.split(/(?=<div class="sw-fl-(?:row|sep|wd)"[ >])/).filter(chunk => /^<div class="sw-fl-(?:row|sep|wd)"[ >]/.test(chunk)).map((chunk) => {
+    if (chunk.startsWith('<div class="sw-fl-row"')) return ['line', textOf(/<div class="sw-fl-n">(.*?)<\/div>/s.exec(chunk)[1]), textOf(/<div class="sw-fl-t">(.*?)<\/div>/s.exec(chunk)[1])];
     return [chunk.startsWith('<div class="sw-fl-sep">') ? 'sep' : 'wd', textOf(chunk.replace(/<\/div>.*$/s, ''))];
   });
 }
@@ -219,6 +219,24 @@ test('the files page is one group of the files read under the root they share, a
   assert.deepEqual(rowsOf(open), [
     ['line', '1', 'line 1'], ['line', '2', 'line 2'], ['sep', 'monitor.files.row.gap(range=3–49)'], ['line', '50', 'line 50'], ['sep', 'monitor.files.row.gap(range=51–100)'],
   ]);
+});
+
+test('an explicit tier overlays the held lines without replacing them, while a handoff treats all recorded lines as carried at A', () => {
+  const [a] = FILES;
+  const b = { ...a, path: '/work/src/b.js', selectedLines: [] };
+  const unavailable = { path: '/work/src/c.js', reason: 'unavailable' };
+  const scored = readFilesOf([{ ...a, selectedLines: [2, 10] }, b, unavailable], t, { tiersByPath: { [a.path]: 'S', [b.path]: 'N', [unavailable.path]: 'R' } });
+  const historic = readFilesOf([a], t);
+  const markedOf = html => [...html.matchAll(/<div class="sw-fl-row" data-counted="true"><div class="sw-fl-n">(\d+)<\/div>/g)].map(([, number]) => Number(number));
+  const scoredHtml = view(scored, opened(scored));
+  const historicHtml = view(historic, opened(historic));
+  assert.deepEqual(attrs(scoredHtml, 'sw-fl-tier', 'data-tier'), ['S', 'N', 'R']);
+  assert.match(scoredHtml, />monitor\.files\.unavailable</);
+  assert.match(scoredHtml, /monitor\.files\.counted/);
+  assert.deepEqual(markedOf(scoredHtml), [2], 'the unheld S declaration head is not inserted, and N has no mark');
+  assert.deepEqual(rowsOf(scoredHtml), [...rowsOf(historicHtml), ...rowsOf(historicHtml)], 'both lists use the same body, including gaps');
+  assert.deepEqual(markedOf(historicHtml), [1, 2, 50]);
+  assert.deepEqual(attrs(historicHtml, 'sw-fl-tier', 'data-tier'), ['A']);
 });
 
 // ── What the buttons dispatch ─────────────────────────────────────────────────

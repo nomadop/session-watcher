@@ -101,6 +101,36 @@ export function createIntegrationStatus({ call }) {
 }
 
 /**
+ * The model families the host answers `model-policy/calibrated` with, as a store of `{ families }`, empty until it has answered.
+ * `load()` asks again; a refusal or a transport failure leaves what the store held, and an answer that changes nothing notifies nobody.
+ *
+ * @param {{ call: (endpoint: string, payload: object) => Promise<object> }} options
+ */
+export function createCalibratedFamilies({ call }) {
+  let snapshot = { families: [] };
+  const listeners = new Set();
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    async load() {
+      let reply;
+      try {
+        reply = await call('model-policy/calibrated', {});
+      } catch {
+        return;
+      }
+      const families = reply?.ok === true && Array.isArray(reply.value?.families) ? reply.value.families : null;
+      if (families === null || families.join('\n') === snapshot.families.join('\n')) return;
+      snapshot = { families };
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+/**
  * The owner's switch of the carrier cache bundle as the host reports it, as a store of `{ state, cause?, reason?, install?, confirming?, busy, outcome }`.
  * `state` is `loading` until the host has answered `carrier-cache/status`, then what it answers (`unavailable`, `not-installed`, `off`, `on` or `pending`, `cause` the opt-in entry's own failure beside `pending`), and `hidden` where the host answers `forbidden`, which says the caller is not its owner: a presentation only, since the host decides who may change anything.
  * `load()` asks again; a refusal or a transport failure leaves what the store held. `set(enabled)` asks the host for the change with a body naming the state alone, never a target, keeps `busy` true until the host has answered and the status is read again, and ignores a second request meanwhile; its `outcome` is the host's answer, or `{ outcome: 'failed' }` where none came.
@@ -327,18 +357,20 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
 }
 
 /**
- * The category's page: two groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, and the owner's carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`), rows of their own that act at once and never wait for Save.
- * Leaving the page drops the unsaved draft; nothing is written before Save.
+ * The category's page: three groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named under the footer once known, and the owner's carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`), rows of their own that act at once and never wait for Save.
+ * Leaving the page drops the unsaved draft.
  */
-export function CompactionSettings({ form, integration, carrier, responses, t }) {
+export function CompactionSettings({ form, integration, calibrated, carrier, responses, t }) {
   const snapshot = useSnapshot(form);
   const { failure } = useSnapshot(integration);
+  const { families } = useSnapshot(calibrated);
   const id = React.useId();
   React.useEffect(() => {
     void form.loadModels();
     return () => { form.cancel(); };
   }, [form]);
   React.useEffect(() => { void integration.load(); }, [integration]);
+  React.useEffect(() => { void calibrated.load(); }, [calibrated]);
   const heading = h('h2', { className: 'sw-set-heading' }, t('settings.title'));
   if (snapshot.status !== 'ready') {
     return h('section', { className: 'sw-set' }, heading, h(IntegrationFailure, { failure, t }), h('p', { className: 'sw-set-note', role: 'status' }, t(NOTICE_TEXT[snapshot.status])), h(CarrierCacheRow, { carrier, responses, id, t }));
@@ -361,8 +393,12 @@ export function CompactionSettings({ form, integration, carrier, responses, t })
     snapshot.writable ? null : h('p', { className: 'sw-set-note', role: 'status' }, t('settings.readOnly')),
     h('h3', { className: 'sw-set-group' }, t('settings.group.experimental')),
     h(Row, { id: `${id}-show`, title: t('settings.show.title'), description: t('settings.show.description'), notes: [] }, toggle('showCompactionOption', t('settings.show.title'))),
+    h(Row, { id: `${id}-handoff`, title: t('settings.autoHandoff.title'), description: t('settings.autoHandoff.description'), notes: [] }, toggle('autoHandoff', t('settings.autoHandoff.title'))),
     h('h3', { className: 'sw-set-group' }, t('settings.group.preferences')),
-    h(Row, { id: `${id}-policy`, title: t('settings.policy.title'), description: t('settings.policy.description'), notes: [] },
+    h(Row, {
+      id: `${id}-policy`, title: t('settings.policy.title'), description: t('settings.policy.description'),
+      notes: [],
+    },
       h('select', {
         className: 'sw-set-select', value: values.compactionPreset, disabled: locked, 'aria-labelledby': `${id}-policy-title`,
         onChange: (event) => { form.set('compactionPreset', event.target.value); },
@@ -370,12 +406,22 @@ export function CompactionSettings({ form, integration, carrier, responses, t })
     h(Row, { id: `${id}-backup`, title: t('settings.backup.title'), description: t('settings.backup.description'), notes: modelNotes },
       h(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })),
     h(Row, { id: `${id}-inherit`, title: t('settings.inherit.title'), description: t('settings.inherit.description'), notes: [] }, toggle('subagentsInheritCompaction', t('settings.inherit.title'))),
+    h('h3', { className: 'sw-set-group' }, t('settings.group.scoring')),
+    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
+    h(Row, {
+      id: `${id}-score`, title: t('settings.score.title'), description: t('settings.score.description'),
+      notes: values.autoHandoff ? [h('p', { key: 'locked', className: 'sw-set-note', role: 'status' }, t('settings.score.lockedByAutoHandoff'))] : [],
+    }, h(Switch, {
+      checked: values.bucketScoreCalibration || values.autoHandoff === true, label: t('settings.score.title'), disabled: locked || values.autoHandoff === true,
+      onChange: (next) => { form.set('bucketScoreCalibration', next); },
+    })),
     h(CarrierCacheRow, { carrier, responses, id, t }),
     h('div', { className: 'sw-set-footer' },
       snapshot.failed ? h('p', { className: 'sw-set-failed', role: 'status' }, t('settings.saveFailed')) : null,
       h('button', { type: 'button', className: 'sw-set-button', disabled: !snapshot.dirty || snapshot.saving, onClick: () => { form.cancel(); } }, t('settings.cancel')),
       h('button', { type: 'button', className: 'sw-set-button sw-set-save', disabled: !snapshot.dirty || snapshot.saving || !snapshot.writable, onClick: () => { void form.save(); } },
-        t(snapshot.saving ? 'settings.saving' : 'settings.save'))));
+        t(snapshot.saving ? 'settings.saving' : 'settings.save'))),
+    families.length > 0 ? h('p', { className: 'sw-set-note', 'data-sw-calibrated': '' }, t('settings.policy.calibrated', { models: families.join('/') })) : null);
 }
 
 /** The category's `order` in the settings navigation, after the agent presets'. */
@@ -391,6 +437,7 @@ export const SETTINGS_SECTION_ORDER = 30;
 export function registerSettingsSection(child, { t, call }) {
   const form = bindSettingsForm(child);
   const integration = createIntegrationStatus({ call });
+  const calibrated = createCalibratedFamilies({ call });
   const carrier = createCarrierCacheStore({ call });
   const responses = createResponsesBreakpointStore({ entry: child.configForms.get(SETTINGS_ENTRY) });
   child.slots.inject('settings.section', () => child.slots.register({
@@ -399,6 +446,6 @@ export function registerSettingsSection(child, { t, call }) {
     order: SETTINGS_SECTION_ORDER,
     locale: NS,
     label: () => t('settings.nav'),
-    inject: () => ({ form, integration, carrier, responses }),
+    inject: () => ({ form, integration, calibrated, carrier, responses }),
   }, CompactionSettings));
 }

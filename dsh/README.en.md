@@ -34,7 +34,7 @@ The curve is a schematic, not a measurement. To see real curves without installi
 
 ![The SW Meter tab in a conversation](assets/sw-meter-tab.png)
 
-The **SW Meter** tab in the conversation view shows the position chart and its verdict, the carry-rent bars, the usage history and the context buckets. In the bucket panel you check or uncheck files, skills and tools to preview where the session would sit before you decide what to keep.
+The **SW Meter** tab in the conversation view shows the position chart and its verdict, the carry-rent bars, the usage history and the context buckets. In the bucket panel, choose tiers for files and skills to preview where the session would sit. Click **Apply** to make those tiers take effect.
 
 ## Hand off and keep going
 
@@ -50,10 +50,34 @@ Clearing does not discard the history. Each turn stays recorded, and the agent c
 
 ![The rotation: what is carried across a restart, and what stays in the lineage](assets/lineage.png)
 
+## Automatic handoff
+
+**Automatic handoff** is an experimental switch, off until you turn it on and save under Settings → Session Watcher → Experimental. While it is on, the next working step that can be checked makes an extra model call over the latest wallet reminder still pending, to decide whether to hand off; if it does, it replaces the old context and resumes work in the same session, with no command from you. **Calibrate measurement periodically** stays on while it is on. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff-experimental) give the check, the handoff and what happens when either fails.
+
+![The SW Events tab: alerts, handoff checks and a handoff on the left, the files the segment holds on the right](assets/monitor-handoff.en.webp)
+
+This is a session with automatic handoff on. In segment #1 the alert is followed by a handoff check that proceeds, and the session goes on as segment #2 with the files its tiers keep. In segment #2 the check after the next alert says to continue. On the right are the files the segment holds, each with its tier and the lines attributed to it.
+
+## The SW Events tab
+
+The **SW Events** tab in the conversation view lists the session's alerts, handoff checks, handoffs, compactions and resource calibrations in the order they happened. It filters by category, and **Warnings only** narrows it further while every alert stays listed under All. The current segment's settlement and files open from its top right.
+
+## Inner compaction
+
+Inner compaction is experimental. Once **Show compaction option** is on and saved under Settings → Session Watcher → Experimental, a new session's options show an **Enable compaction** switch; it is chosen per session and only before the first turn starts. With it on, once enough completed steps have accumulated in the unsealed work, Session Watcher estimates before a main step what a seal would save, and the compaction policy decides whether to seal: finished work is replaced by one summary, the replaced records stay in the session log, and the agent can read them back by event with `sw_event_read`. Automatic handoff does not depend on it.
+
+![One compaction expanded: a line per step, a preview of the step's source on the left and the summary's record of it on the right](assets/monitor-log.en.webp)
+
+A compaction expands into its summary: a line per step, a preview of the step's source on the left and the summary's record of it on the right. The **Context** page beside it compares the actual context with an estimate of the uncompressed one and lists what the settlement cost is made of, and the recall targets, which are the originals the model read back by event number.
+
+![A segment's compaction settlement: the payback page's breakdown and the cumulative net curve](assets/monitor-settlement.en.webp)
+
+The **Payback** page keeps the savings and the cost of a segment's compactions in one account, and prices recall: a pure recall request counts as cost on its own, and what recalled results leave resident is taken off the savings. In the picture segment #1 settles at a loss, and segment #2's cumulative net falls below zero before it pays back. The unit is read-price tokens, converted at the session's cache write-to-read price ratio; it is not a bill.
+
 ## Data and limits
 
 - The plugin reads the session event log of the DSH host it loads into, and the files that log names. It writes its state under `~/.session-watcher`, which it shares with the Claude Code plugin; a handoff in preparation also keeps its turn notes as working files in the system temp directory. The plugin uploads nothing and has no telemetry; what the agent sends to its model provider is the host's usual traffic, handoff text included.
-- The dock only observes. The tab also applies keep/discard overrides and saves price overrides, which reprice every session of the host that runs that model; neither changes the conversation. `/sw-continue` and `/sw-load` change the session, and both run only while the agent is idle. `/sw-continue` leaves the session untouched when it has prepared no handoff or when its newest handoff predates the latest context reset.
+- The dock only observes. The tab applies resource tiers and saves price overrides. A price override reprices every session of the host that runs that model. Neither action changes the conversation. `/sw-continue` and `/sw-load` change the session, and both run only while the agent is idle. `/sw-continue` leaves the session untouched when it has prepared no handoff or when its newest handoff predates the latest context reset.
 - A handoff summary is written by the agent and can leave things out. `/sw-load` waits for you to confirm the state it loads; `/sw-continue` carries on from the next step without waiting, so read the summary first.
 - The tab and the dock are supported on `dsh web`. The DSH Desktop shell is unverified. The commands work from the Web composer only, not over ACP, in a headless run or from an SDK.
 - The readings model the cost of a prompt-cached context. They are not a judgement of task quality and not a promise of savings.

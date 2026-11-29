@@ -9,6 +9,7 @@ import { loads } from 'ai-json-repair';
 import { summarizeSlots } from '../dsh/src/inner-summary.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { assistantMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
+import { sessionCallOver } from './helpers/dsh-summary-call.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const SESSION_LIB = 'packages/core/session/lib/index.js';
@@ -33,6 +34,9 @@ const kitOf = (recoveries = []) => ({
     return loads(text);
   },
 });
+
+// The summary call's port: the production entry over `llm`.
+const callOver = llm => sessionCallOver(llm, kitOf());
 
 const SELECTION = { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' };
 const STOP = { type: 'finish', reason: { kind: 'stop' } };
@@ -66,15 +70,17 @@ async function outcomeOf(list, recoveries = []) {
   const { session, slots } = twoSlots();
   const llm = { stream: () => chunks(...list) };
   return summarizeSlots({
-    llm, session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
+    sessionCall: callOver(llm), session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
     slots, range: slots.flatMap(slot => slot.seqs), held: { paths: new Map(), skills: new Map() }, signal: new AbortController().signal, kit: kitOf(recoveries),
   });
 }
 
-test('a reply that stopped without a tool call and whose text is not exactly a JSON object of one string per slot, keyed "1" to the slot count, is the format failure, whatever way it is wrong', { skip }, async () => {
+test('a reply that stopped without a tool call and whose text has no `notes` object of one string per slot, keyed "1" to the slot count, is the format failure, whatever way it is wrong and whatever its scores say', { skip }, async () => {
+  const wrapped = notes => JSON.stringify({ scores: {}, notes });
   const texts = [
-    '', 'not json', '["a", "b"]', '"abc"', 'null', '{}', '{"1": "a"}', '{"1": "a", "2": "b", "3": "c"}', '{"1": "a", "3": "b"}', '{"0": "a", "1": "b"}',
-    '{"1": "a", "2": 2}', '{"1": "a", "2": null}', '{"1": "a", "2": ["b"]}', '{"1": "a", "2": {"x": "b"}}',
+    '', 'not json', '["a", "b"]', '"abc"', 'null', '{}', '{"scores": {}}', '{"1": "a", "2": "b"}', '{"scores": {}, "note": {"1": "a", "2": "b"}}',
+    wrapped(null), wrapped('a'), wrapped(['a', 'b']), wrapped({}), wrapped({ 1: 'a' }), wrapped({ 1: 'a', 2: 'b', 3: 'c' }), wrapped({ 1: 'a', 3: 'b' }), wrapped({ 0: 'a', 1: 'b' }),
+    wrapped({ 1: 'a', 2: 2 }), wrapped({ 1: 'a', 2: null }), wrapped({ 1: 'a', 2: ['b'] }), wrapped({ 1: 'a', 2: { x: 'b' } }),
   ];
   for (const text of texts) {
     const outcome = await outcomeOf(textReply(text, STOP));
@@ -86,9 +92,9 @@ test('a reply that stopped without a tool call and whose text is not exactly a J
 
 test('a reply that stopped without a tool call and fails JSON syntax alone is recovered once by the local library, its notes mapped to their own slots: the unescaped inner quotes of a quoted array, a quoted object and a quoted slot-like key stay in their note, and the raw stream keeps the reply as it was', { skip }, async () => {
   const cases = [
-    ['an array quoted in the note', `{"1": "Found: '["one","two","three"]'.", "2": "second"}`, [`Found: '["one","two","three"]'.`, 'second']],
-    ['an object quoted in the note', '{"1": "Found: {"x":"y"}.", "2": "second"}', ['Found: {"x":"y"}.', 'second']],
-    ['a slot-like key quoted in the note', '{"1": "Example {"2":"literal"}, not another slot.", "2": "actual second"}', ['Example {"2":"literal"}, not another slot.', 'actual second']],
+    ['an array quoted in the note', `{"scores": {}, "notes": {"1": "Found: '["one","two","three"]'.", "2": "second"}}`, [`Found: '["one","two","three"]'.`, 'second']],
+    ['an object quoted in the note', '{"scores": {}, "notes": {"1": "Found: {"x":"y"}.", "2": "second"}}', ['Found: {"x":"y"}.', 'second']],
+    ['a slot-like key quoted in the note', '{"scores": {}, "notes": {"1": "Example {"2":"literal"}, not another slot.", "2": "actual second"}}', ['Example {"2":"literal"}, not another slot.', 'actual second']],
   ];
   for (const [why, text, notes] of cases) {
     const recoveries = [];
@@ -101,8 +107,11 @@ test('a reply that stopped without a tool call and fails JSON syntax alone is re
   }
 });
 
-test('a reply that is legal JSON is read as it stands and never reaches the library: the notes object with surrounding whitespace, reordered keys and empty notes carries no failure category', { skip }, async () => {
-  for (const text of ['{"1": "a", "2": "b"}', '\n  {"2": "b", "1": "a"}\n', '{"1": "", "2": "b"}']) {
+test('a reply that is legal JSON is read as it stands and never reaches the library: the reply with surrounding whitespace, reordered keys, empty notes, an extra key and scores of any shape carries no failure category', { skip }, async () => {
+  for (const text of [
+    '{"scores": {}, "notes": {"1": "a", "2": "b"}}', '\n  {"notes": {"2": "b", "1": "a"}, "scores": {"lib/a.js": "S"}}\n', '{"scores": {}, "notes": {"1": "", "2": "b"}}',
+    '{"scores": "none", "notes": {"1": "a", "2": "b"}, "remark": 1}', '{"notes": {"1": "a", "2": "b"}}',
+  ]) {
     const recoveries = [];
     const outcome = await outcomeOf(textReply(text, STOP), recoveries);
     assert.equal(outcome.ok, true, JSON.stringify(text));
@@ -112,7 +121,7 @@ test('a reply that is legal JSON is read as it stands and never reaches the libr
 });
 
 test('a reply that is a tool call is the format failure, like a text that is not the notes: a finish of tool-calls and a stop with a tool call block, whatever the text beside the call says', { skip }, async () => {
-  const valid = '{"1": "a", "2": "b"}';
+  const valid = '{"scores": {}, "notes": {"1": "a", "2": "b"}}';
   const invalid = 'not the notes';
   const toolCall = { type: 'block-end', index: 1, block: { type: 'tool-call', id: 'call-1', name: 'read', arguments: '{}' } };
   const finishedWithCalls = { type: 'finish', reason: { kind: 'tool-calls' } };
@@ -131,7 +140,7 @@ test('a reply that is a tool call is the format failure, like a text that is not
 });
 
 test('every other way a summary call fails is no format failure: a stream that threw, one with no finish chunk and a finish that is neither a stop nor tool-calls', { skip }, async () => {
-  const valid = '{"1": "a", "2": "b"}';
+  const valid = '{"scores": {}, "notes": {"1": "a", "2": "b"}}';
   const invalid = 'not the notes';
   const cases = [
     ['no chunk at all', []],
@@ -149,7 +158,7 @@ test('every other way a summary call fails is no format failure: a stream that t
 
   const { session, slots } = twoSlots();
   const thrown = await summarizeSlots({
-    llm: { stream: () => ({ [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error('the connection reset')) }) }) },
+    sessionCall: callOver({ stream: () => ({ [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error('the connection reset')) }) }) }),
     session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
     slots, range: slots.flatMap(slot => slot.seqs), held: { paths: new Map(), skills: new Map() }, signal: new AbortController().signal, kit: kitOf(),
   });

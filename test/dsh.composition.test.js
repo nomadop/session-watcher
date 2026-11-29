@@ -29,7 +29,7 @@ test('get_turn_skeleton\'s notes_path sits in the epoch directory directly under
   try {
     const { watcher } = composeWatcher({
       sessionId: session.id, cwd: session.cwd, store, turnNotesRoot,
-      readSession: async () => ({ session, inheritedEventCount: 0, events }), isIgnored: null, cacheTtl: () => null,
+      readSession: async () => ({ session, inheritedEventCount: 0, events }),cacheTtl: () => null,
     });
     const { notes_path: notesPath } = await watcher.getTurnSkeleton();
     assert.equal(basename(notesPath), 'notes.md');
@@ -57,7 +57,7 @@ function composed(events, options, run) {
   try {
     return run(composeWatcher({
       sessionId: 's-switch', cwd: '/repo', store, turnNotesRoot: join(tmpdir(), 'sw-dsh-switch-notes'),
-      readSession: async () => ({ events }), isIgnored: null, cacheTtl: () => null, ...options,
+      readSession: async () => ({ events }),cacheTtl: () => null, ...options,
     }));
   } finally {
     closeStore(store);

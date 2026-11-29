@@ -28,7 +28,7 @@
 //     `GET /api/status` body and `sessionId` the server handle's current id, which `rotate_session` changes.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +37,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { userMessage, assistantObservation, usage, ts } from './helpers/transcript-fixtures.js';
+import { ccCallLog, ccReadResultText } from './helpers/attribution-fixtures.js';
 import { statusDigest } from '../lib/wire.js';
+import { partsOfLine, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
 
 const INDEX_JS = join(dirname(fileURLToPath(import.meta.url)), '..', 'index.js');
 
@@ -60,7 +62,7 @@ const TRANSCRIPT_ENTRIES = [
 ];
 
 const EXPECTED_TOOLS = [
-  'get_bucket_summary', 'get_turn_skeleton', 'lineage_headlines', 'load_handoff', 'prepare_handoff', 'rotate_session',
+  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'lineage_headlines', 'load_handoff', 'prepare_handoff', 'rotate_session',
   'submit_turn_notes', 'turn_locate', 'turn_page', 'turn_search',
   'watcher_status',
 ];
@@ -222,30 +224,40 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
       { status: 404, body: { error: 'not_found' } });
 
     // A store write that committed, reached through the MCP handler's in-process HTTP surface.
-    const prepared = await call('prepare_handoff', { paths_to_keep: [], summary: 'wiring probe summary' });
+    const prepared = await call('prepare_handoff', { summary: 'wiring probe summary' });
     assert.equal(prepared.status, 'ready');
     assert.equal(typeof prepared.load_token, 'string');
     assert.ok(prepared.load_token.length > 0);
   });
 
   test('prepare_handoff accepts a partial argument set through the zod layer', async () => {
-    const { load_token } = await call('prepare_handoff', { paths_to_keep: [], summary: 'wiring patch summary' });
+    const { load_token } = await call('prepare_handoff', { summary: 'wiring patch summary' });
     // `call` fails on an MCP error envelope, so a reply here is data and not a protocol error.
     const patched = await call('prepare_handoff', { load_token, summary: 'wiring patched summary' });
     assert.equal(patched.status, 'ready');
-    assert.deepEqual(patched.patched, ['summary']);
+    assert.deepEqual(patched.patched, ['summary', 'paths_to_keep', 'skills_to_keep']);
     assert.equal(patched.load_token, load_token);
 
-    const created = await call('prepare_handoff', { summary: 'wiring create without paths' });
+    const bare = await call('prepare_handoff', { load_token });
+    assert.deepEqual(bare.patched, ['paths_to_keep', 'skills_to_keep'], 'the token alone is a complete call');
+
+    const created = await call('prepare_handoff', { next_task: 'a task and no summary' });
     assert.equal(created.status, 'error');
-    assert.equal(created.error, 'paths_to_keep_required');
+    assert.equal(created.error, 'summary_required');
+  });
+
+  test('prepare_handoff refuses a name it no longer takes, as data, through the zod layer', async () => {
+    for (const old of [{ paths_to_keep: [{ path: 'a.js' }] }, { skills_to_keep: ['tdd'] }, { observed_segment: 1 }]) {
+      const refused = await call('prepare_handoff', { summary: 'wiring old names', ...old });
+      assert.deepEqual([refused.status, refused.error, refused.parameters], ['error', 'unknown_parameters', Object.keys(old)]);
+    }
   });
 
   test('load_handoff reaches the real load route and returns its own outcomes', async () => {
     // No token, no query, nothing delivered into this project: the auto-match path's own answer.
     assert.deepEqual(await call('load_handoff', {}), { found: false });
 
-    const { load_token } = await call('prepare_handoff', { paths_to_keep: [], summary: 'wiring load summary' });
+    const { load_token } = await call('prepare_handoff', { summary: 'wiring load summary' });
     const loaded = await call('load_handoff', { load_token });
     assert.equal(loaded.found, true);
     assert.equal(loaded.load_token, load_token);
@@ -258,7 +270,7 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
   });
 
   test('withLoadRecovery adds the delivery-failure sentence at the tool boundary, not in the route', async (t) => {
-    const { load_token } = await call('prepare_handoff', { paths_to_keep: [], summary: 'wiring recovery summary' });
+    const { load_token } = await call('prepare_handoff', { summary: 'wiring recovery summary' });
 
     // Out-of-process equivalent of the in-repo store-method injection: an ABORT trigger makes the
     // delivery insert fail for real, inside the child, on the same connection production uses. SQLite
@@ -343,5 +355,248 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     assert.equal(reply.url, `http://127.0.0.1:${port}`);
     assert.equal(reply.reading.reliable, true, 'a metered session, so the equality below cannot pass on an all-null digest');
     await readingMatchesStatus(reply);
+  });
+});
+
+// ── Scoring tools over a scored session ──────────────────────────────────────
+// A second real stdio server whose transcript reads two files and a skill, so its epoch holds resources to score. The
+// files are real, under the child's working directory, which the child's Working Tree reads.
+describe('the scoring tools, over a real MCP stdio session that holds resources', { timeout: 120_000 }, () => {
+  let dir, client, transport, port, stateDir, projDir, sessionId, files, childStderr = '';
+  const LINES = ['alpha', 'beta', 'gamma', 'delta'].map((name, index) => `const ${name} = ${index + 1};`);
+  const SKILL = 'skill:tdd';
+
+  const callTool = (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: REQUEST_TIMEOUT_MS });
+  // The reply a tool gave as data: an MCP error envelope is no tool answer.
+  const call = async (name, args) => {
+    const result = await callTool(name, args);
+    const text = result?.content?.[0]?.text;
+    assert.notEqual(result?.isError, true, `${name}: MCP error envelope — ${text}`);
+    return JSON.parse(text);
+  };
+  const status = async () => (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
+  // The text of a tool that answers a list: an MCP error envelope is no tool answer either.
+  const textOf = async (name, args) => {
+    const result = await callTool(name, args);
+    const text = result?.content?.[0]?.text;
+    assert.notEqual(result?.isError, true, `${name}: MCP error envelope — ${text}`);
+    return text;
+  };
+  const tiers = async () => tiersOfText(await textOf('get_score_candidates', {}), join(dir, 'work'), dir);
+  const waitFor = async (what, ready) => {
+    const deadline = Date.now() + BOOT_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const value = await ready();
+      if (value) return value;
+      await sleep(50);
+    }
+    return assert.fail(`${what} never held — child stderr:\n${childStderr}`);
+  };
+
+  before(async () => {
+    // The real path, so the child's working directory and the keys of its transcript spell the same place.
+    dir = mkdtempSync(join(realpathSync(tmpdir()), 'sw-mcp-scores-'));
+    try {
+      stateDir = join(dir, 'state');
+      mkdirSync(stateDir, { recursive: true });
+      projDir = join(dir, '.claude', 'projects', 'enc');
+      mkdirSync(projDir, { recursive: true });
+      const cwd = join(dir, 'work');
+      mkdirSync(cwd, { recursive: true });
+      // One file under the child's working directory and one outside it under its home, which `HOME` below is.
+      files = { a: join(cwd, 'a.js'), b: join(dir, 'b.js') };
+      for (const file of Object.values(files)) writeFileSync(file, `${LINES.join('\n')}\n`);
+
+      sessionId = `mcp-scores-${process.pid}-${Date.now()}`;
+      const { entries } = ccCallLog([
+        { name: 'Read', input: { file_path: files.a }, content: ccReadResultText(LINES) },
+        { name: 'Read', input: { file_path: files.b }, content: ccReadResultText(LINES) },
+        { name: 'Skill', input: { skill: 'tdd' }, content: 'Launching skill: tdd', payload: 'Base directory for this skill: /skills/tdd\n\n# Test-Driven Development\nRed, then green.' },
+      ]);
+      writeFileSync(join(projDir, `${sessionId}.jsonl`), entries.map(e => JSON.stringify(e) + '\n').join(''));
+
+      transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [INDEX_JS],
+        cwd,
+        stderr: 'pipe',
+        env: { PATH: process.env.PATH, HOME: dir, SW_STATE_DIR: stateDir, CLAUDE_CODE_SESSION_ID: sessionId, SW_NO_OPEN: '1', SW_PROBE: '1', SW_GRACE_MS: '1' },
+      });
+      transport.stderr?.on('data', (chunk) => { childStderr = (childStderr + chunk).slice(-4000); });
+      client = new Client({ name: 'mcp-scores-test-client', version: '0.0.0' });
+      await client.connect(transport, { timeout: BOOT_TIMEOUT_MS });
+      const stateFile = join(stateDir, `${sessionId}.json`);
+      await waitFor('the state file', () => existsSync(stateFile));
+      port = JSON.parse(readFileSync(stateFile, 'utf8')).port;
+      await waitFor('the held resources', async () => Object.keys(await tiers()).length === 3);
+    } catch (err) {
+      try { await client?.close(); } catch { /* transport already gone */ }
+      try { await transport?.close(); } catch { /* already closed */ }
+      rmSync(dir, { recursive: true, force: true });
+      err.message = `${err.message}\n--- child stderr ---\n${childStderr}`;
+      throw err;
+    }
+  });
+
+  after(async () => {
+    try { await client?.close(); } catch { /* transport already gone */ }
+    try { await transport?.close(); } catch { /* already closed */ }
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('get_score_candidates answers every held key one line each with its tier as a bracketed column: a file under the working directory written from it, one under home from ~/, a skill by its key', async () => {
+    assert.equal(await textOf('get_score_candidates', {}), ['a.js  [A]', '~/b.js  [A]', `${SKILL}  [N]`].join('\n'));
+    const { tools } = await client.listTools(undefined, { timeout: REQUEST_TIMEOUT_MS });
+    assert.equal(tools.find(({ name }) => name === 'get_score_candidates').annotations.readOnlyHint, true);
+    assert.equal(tools.find(({ name }) => name === 'apply_scores').annotations.readOnlyHint, false);
+  });
+
+  test('apply_scores keys a file as get_score_candidates lists it or by its whole path, and a refusal names each key as it was submitted', async () => {
+    const reset = { [files.a]: 'A', [files.b]: 'A', [SKILL]: 'N' };
+    assert.deepEqual(await call('apply_scores', { scores: { 'a.js': 'N', '~/b.js': 'R' } }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'N', [files.b]: 'R', [SKILL]: 'N' });
+    assert.deepEqual(await call('apply_scores', { scores: { './a.js': 'R' }, others: 'N' }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'N', [SKILL]: 'N' }, 'a key written from the working directory is the candidate scores names, so others leaves it be');
+
+    const held = await tiers();
+    for (const [scores, rejected] of [
+      [{ 'a.js': 'include' }, [{ code: 'invalid_tier', key: 'a.js', value: 'include' }]],
+      [{ '~/b.js': 'include', 'nope.js': 'N' }, [{ code: 'invalid_tier', key: '~/b.js', value: 'include' }, { code: 'unknown_resource', key: 'nope.js', value: 'N' }]],
+      [{ 'a.js': 'N', [files.a]: 'A' }, [{ code: 'unknown_resource', key: 'a.js', value: 'N' }]],
+    ]) {
+      const reply = await call('apply_scores', { scores });
+      assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
+      assert.deepEqual(reply.rejected, rejected);
+      for (const { key } of rejected) assert.ok(reply.message.includes(JSON.stringify(key)), `the message names ${key}`);
+      assert.deepEqual(await tiers(), held, 'a refused batch applies none of it');
+    }
+    await call('apply_scores', { scores: reset });
+    assert.deepEqual(await tiers(), reset);
+  });
+
+  test('apply_scores takes a path through a symlink as the held file it leads to, and refuses it whole beside the file as listed', async () => {
+    symlinkSync(join(dir, 'work'), join(dir, 'work-alias'), 'dir');
+    const alias = join(dir, 'work-alias', 'a.js');
+    const held = await tiers();
+    assert.deepEqual(await call('apply_scores', { scores: { [alias]: 'N' } }), { changed: true });
+    assert.deepEqual(await tiers(), { ...held, [files.a]: 'N' });
+
+    const refused = await call('apply_scores', { scores: { [alias]: 'R', [files.a]: 'A' } });
+    assert.equal(refused.error, 'invalid_scores');
+    assert.deepEqual(refused.rejected, [{ code: 'unknown_resource', key: alias, value: 'R' }]);
+    assert.deepEqual(await tiers(), { ...held, [files.a]: 'N' }, 'a refused batch applies none of it');
+    await call('apply_scores', { scores: { [files.a]: held[files.a] } });
+    assert.deepEqual(await tiers(), held);
+  });
+
+  test('a valid batch answers { changed } alone, moves the formal reading and the tiers, and a repeat changes nothing', async () => {
+    const before = await status();
+    const applied = await call('apply_scores', { scores: { [files.a]: 'N' } });
+    assert.deepEqual(applied, { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'N', [files.b]: 'A', [SKILL]: 'N' });
+    assert.ok((await status()).bDefault < before.bDefault, 'the resource no longer counts in the baseline');
+
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'N' } }), { changed: false });
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'A', [SKILL]: 'A' } }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'A', [files.b]: 'A', [SKILL]: 'A' });
+    assert.deepEqual(await call('apply_scores', { scores: { [SKILL]: 'N' } }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'A', [files.b]: 'A', [SKILL]: 'N' });
+  });
+
+  test('a mixed batch is refused whole with the structured rejection as data, and nothing it held moves', async () => {
+    const before = { tiers: await tiers(), status: await status() };
+    // JSON text makes `__proto__` a key of its own, as the wire carries it.
+    const batches = [
+      { scores: { [files.b]: 'N', '/work/nope.js': 'A' }, rejected: [{ code: 'unknown_resource', key: '/work/nope.js', value: 'A' }] },
+      { scores: { [files.b]: 'N', [`${files.a}#render`]: 'S' }, rejected: [{ code: 'unknown_resource', key: `${files.a}#render`, value: 'S' }] },
+      { scores: { [files.b]: 'N', [`${files.a}:2-4`]: 'R' }, rejected: [{ code: 'unknown_resource', key: `${files.a}:2-4`, value: 'R' }] },
+      { scores: { [files.b]: 'N', [files.a]: 'include' }, rejected: [{ code: 'invalid_tier', key: files.a, value: 'include' }] },
+      { scores: { [files.b]: 'N', [SKILL]: 'R' }, rejected: [{ code: 'invalid_tier', key: SKILL, value: 'R' }] },
+      { scores: { [files.b]: 'N', [SKILL]: 'S' }, rejected: [{ code: 'invalid_tier', key: SKILL, value: 'S' }] },
+      { scores: JSON.parse('{"__proto__":"N","' + files.b + '":"N"}'), rejected: [{ code: 'unknown_resource', key: '__proto__', value: 'N' }] },
+    ];
+    assert.ok(Object.hasOwn(batches.at(-1).scores, '__proto__'), 'precondition: the batch carries the key as its own');
+    for (const { scores, rejected } of batches) {
+      const result = await callTool('apply_scores', { scores });
+      assert.notEqual(result.isError, true, 'a refusal is data, not a transport failure');
+      const reply = JSON.parse(result.content[0].text);
+      assert.equal(reply.error, 'invalid_scores', JSON.stringify(rejected));
+      assert.deepEqual(reply.rejected, rejected);
+      for (const { key } of rejected) assert.ok(reply.message.includes(JSON.stringify(key)), `the message names ${key}`);
+      assert.equal('changed' in reply, false);
+      assert.deepEqual(await tiers(), before.tiers, 'the valid entry beside the refused one did not take effect');
+    }
+    assert.equal((await status()).bDefault, before.status.bDefault);
+
+    // Measurement goes on after a refusal: a call appended to the transcript is read and counted.
+    const calls = (await status()).apiCalls;
+    appendFileSync(join(projDir, `${sessionId}.jsonl`), JSON.stringify(assistantObservation({
+      uuid: 'a-after-refusal', parentUuid: 'a-4', messageId: 'm-after-refusal', timestamp: ts(60),
+      blocks: [{ type: 'text', text: 'later' }], usage: usage({ input: 3, output: 40, cacheRead: 60_000, cacheWrite: 400 }),
+    })) + '\n');
+    await waitFor('the appended call', async () => (await status()).apiCalls === calls + 1);
+  });
+
+  test('a call without scores is refused by the route as invalid_body', async () => {
+    assert.deepEqual(Object.keys(await call('apply_scores', {})).sort(), ['error', 'message']);
+    assert.equal((await call('apply_scores', {})).error, 'invalid_body');
+    assert.equal((await call('apply_scores', { scores: [] })).error, 'invalid_body');
+  });
+
+  test('others sets every resource scores leaves out, a batch without it leaves them, and an invalid others is refused by parameter validation', async () => {
+    const reset = { [files.a]: 'A', [files.b]: 'A', [SKILL]: 'N' };
+    await call('apply_scores', { scores: reset });
+    assert.deepEqual(await tiers(), reset);
+
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'N' }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'N', [SKILL]: 'N' });
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'A' }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'A', [SKILL]: 'A' });
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'A' }), { changed: false });
+
+    assert.deepEqual(await call('apply_scores', { scores: { [files.b]: 'N' } }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'N', [SKILL]: 'A' }, 'without others the keys scores leaves out keep their tier');
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'N', [files.b]: 'N' }, others: 'A' }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'N', [files.b]: 'N', [SKILL]: 'A' }, 'an N in scores stays N beside others');
+
+    const held = { tiers: await tiers(), bDefault: (await status()).bDefault };
+    for (const others of ['R', 'S', 'n', '', null, 1]) {
+      const result = await callTool('apply_scores', { scores: { [files.a]: 'A' }, others });
+      assert.equal(result.isError, true, `others ${JSON.stringify(others)} is refused before the tool runs`);
+    }
+    // The batch is whole: an unknown key or an invalid tier in scores refuses the entries others adds with it.
+    for (const [scores, rejected] of [
+      [{ [files.a]: 'A', '/work/nope.js': 'A' }, [{ code: 'unknown_resource', key: '/work/nope.js', value: 'A' }]],
+      [{ [files.a]: 'include' }, [{ code: 'invalid_tier', key: files.a, value: 'include' }]],
+      [{ [SKILL]: 'R' }, [{ code: 'invalid_tier', key: SKILL, value: 'R' }]],
+    ]) {
+      for (const others of ['N', 'A']) {
+        const reply = await call('apply_scores', { scores, others });
+        assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
+        assert.deepEqual(reply.rejected, rejected);
+        assert.equal('changed' in reply, false);
+        assert.deepEqual(await tiers(), held.tiers);
+      }
+    }
+    assert.equal((await status()).bDefault, held.bDefault);
+    await call('apply_scores', { scores: reset });
+    assert.deepEqual(await tiers(), reset);
+  });
+
+  test('the scored session still reads its bucket summary and prepares a handoff', async () => {
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'N' } }), { changed: true });
+    const [identity, segment, ...lines] = (await textOf('get_bucket_summary', {})).split('\n');
+    assert.equal(identity, `session_id: ${sessionId}`);
+    assert.match(segment, /^segment: \d+$/u);
+    const rows = rowsOfText(lines.join('\n'), join(dir, 'work'), dir);
+    for (const row of rows) assert.match(row.column, /^\d+$/u, `${row.key} has a whole-token size`);
+    assert.deepEqual(rows.map(row => row.key).sort(), [files.a, files.b, SKILL].sort());
+    assert.deepEqual(lines.map(line => partsOfLine(line).written), ['a.js', '~/b.js', SKILL], 'written as the candidates are, files before skills');
+    const prepared = await call('prepare_handoff', {
+      summary: 'scored session handoff',
+    });
+    assert.equal(prepared.status, 'ready');
+    assert.equal(prepared.kept_paths, 1, 'the file at A is kept and the skill at N is not');
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'A' } }), { changed: true });
   });
 });

@@ -34,7 +34,7 @@ function composeOwner({ sessionId, sourceLocator, projectsRoot, stateDir, dir })
   const store = openStore(join(dir, `store-${sessionId}.sqlite`));
   stores.push(store);
   const watcher = createWatcherComposition({
-    sessionId, sourceLocator, projectId: null, projectRoot: dir, stateDir, store, isIgnored: null,
+    sessionId, sourceLocator, projectId: null, projectRoot: dir, stateDir, store,
   });
   return createServer({
     watcher: strictWatcherFacade(watcher), pollIntervalMs: 0, sessionId, onIdleShutdown: null,

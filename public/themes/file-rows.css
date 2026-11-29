@@ -1,5 +1,5 @@
 /* file-rows.css — the block of one file's lines that `public/lib/fileRows.js` draws, for the dashboard's file drawer and the DSH tab's file lists.
-   Each rule starts at `.sw-fl-scroll` and reads only the `--sw-fl-*` variables, which the host sets on an ancestor of the block: --sw-fl-bg and --sw-fl-text (the block's fill and text), --sw-fl-dim (line numbers and gap rows), --sw-fl-edge (borders), --sw-fl-hover (a hovered line and a gap row), --sw-fl-warn (withdrawn rows), --sw-fl-mono (the code font) and --sw-fl-sep-font (the `font` shorthand of gap rows).
+   Each rule starts at `.sw-fl-scroll` and reads only the `--sw-fl-*` variables, which the host sets on an ancestor of the block: --sw-fl-bg and --sw-fl-text (the block's fill and text), --sw-fl-dim (line numbers and gap rows), --sw-fl-edge (borders), --sw-fl-hover (a hovered line and a gap row), --sw-fl-warn (withdrawn rows), --sw-fl-count (the lines a row marks as counted, where the host marks any), --sw-fl-mono (the code font) and --sw-fl-sep-font (the `font` shorthand of gap rows).
    A gap and a withdrawn row stay at the left of a sideways-scrolled block and are as wide as the block shows, `100cqw`, so an ancestor of the block must be a size container. */
 .sw-fl-scroll {
   background: var(--sw-fl-bg);
@@ -79,6 +79,14 @@
   flex: none;
   width: 1ch;
   font-weight: 600;
+}
+/* A line the host marks as counted: a bar beside its number and a faint fill under its text. */
+.sw-fl-scroll .sw-fl-row[data-counted] > .sw-fl-n {
+  box-shadow: inset 3px 0 0 var(--sw-fl-count, currentColor);
+  color: var(--sw-fl-text);
+}
+.sw-fl-scroll .sw-fl-row[data-counted] > .sw-fl-t {
+  background: color-mix(in srgb, var(--sw-fl-count, currentColor) 10%, transparent);
 }
 @media (hover: hover) {
   .sw-fl-scroll .sw-fl-row:hover > .sw-fl-t {

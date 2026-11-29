@@ -153,6 +153,65 @@ test('a carrier that changes no batch does not rewind', () => {
   assert.deepEqual(coordinates(fold.batches()), sealed);
 });
 
+// --- The open epoch's batches ---
+
+// An epoch that no boundary opened, its first compaction and the epoch behind it.
+function twoEpochs() {
+  const first = [S.quiet(), S.question(), S.call({ tools: ['read'], usage: USAGE }), S.result('read')];
+  const second = [S.call({ text: 'Again.', tools: ['again'], usage: USAGE }), S.result('again'), S.call({ text: 'Done.', usage: USAGE })];
+  return { first, second, log: S.sourceLog([...first, S.boundary(), ...second]) };
+}
+
+test('epochBatches() lists the batches of the epoch the last boundary opened, the boundary itself left out, and every batch while no boundary has', () => {
+  const { first, log } = twoEpochs();
+  const fold = createSourceFold();
+  pushAll(fold, log.slice(0, first.length));
+  assert.deepEqual(fold.epochBatches(), fold.batches());
+  pushAll(fold, log.slice(first.length));
+
+  assert.deepEqual(coordinates(fold.epochBatches()), [
+    [[5, 'main-call'], [5, 'text'], [5, 'tool-use'], [5, 'usage']],
+    [[6, 'tool-result']],
+    [[7, 'main-call'], [7, 'text'], [7, 'usage']],
+  ]);
+});
+
+test('a seal in the open epoch shows in its batches, and the closed epoch behind the boundary stays out of them', () => {
+  const { first, second } = twoEpochs();
+  const fold = createSourceFold();
+  const pushed = pushAll(fold, S.sourceLog([...first, S.boundary(), ...second, S.seal(...second.slice(0, 2))]));
+
+  assert.equal(pushed.at(-1).rewound, true);
+  assert.deepEqual(coordinates(fold.epochBatches()), [
+    [[5, 'main-call'], [5, 'tool-use'], [5, 'usage']],
+    [[6, 'tool-result', 'effectsOnly']],
+    [[7, 'main-call'], [7, 'text'], [7, 'usage']],
+  ]);
+});
+
+test('a recall fact for a call of a closed epoch rewrites nothing, as a seal does not: its epoch stands as it closed', () => {
+  const { log } = twoEpochs();
+  const fold = createSourceFold();
+  pushAll(fold, log);
+  const kept = JSON.stringify(fold.batches());
+  const call = log.find(input => input.mainCall);
+  const late = { ...S.sourceLog([S.quiet()])[0], seq: log.length, recall: [{ seq: call.seq, recall: { net: 12 }, verdict: 'pure' }] };
+
+  assert.equal(fold.push(late).rewound, false);
+  assert.equal(JSON.stringify(fold.batches()), kept);
+});
+
+test('a recall fact for a call of the open epoch rewrites that call\'s batch and answers a rewind', () => {
+  const { log } = twoEpochs();
+  const fold = createSourceFold();
+  pushAll(fold, log);
+  const call = log.findLast(input => input.mainCall);
+  const late = { ...S.sourceLog([S.quiet()])[0], seq: log.length, recall: [{ seq: call.seq, recall: { net: 12 }, verdict: 'pure' }] };
+
+  assert.equal(fold.push(late).rewound, true);
+  assert.deepEqual(fold.epochBatches().at(-1)[0], { type: 'main-call', sourceOrdinal: call.seq, recall: { net: 12 }, verdict: 'pure' });
+});
+
 // --- The stage points ---
 
 test('the call right behind a carrier stays through the next seal though admitted input opens its range, and the unsealed calls around it go', () => {
@@ -272,11 +331,55 @@ test('qualifiedCalls reads the open epoch\'s kept usages ahead of the first one 
   const carrier = S.seal(head, second);
   const post = S.call({ usage: S.usage(3_000, { input: 1, cacheWrite: 0 }) });
   const pending = S.call({ usage: S.usage(4_000, { input: 1, cacheWrite: 0 }) });
-  const log = S.sourceLog([S.quiet(), S.question(), head, second, carrier, post, pending]);
+  const log = S.sourceLog([S.quiet(), S.question(), head, second, carrier, post, pending, S.settle()]);
   const fold = createSourceFold();
   assert.equal(fold.qualifiedCalls(), 0);
   const counts = log.map((input) => { fold.push(input); return fold.qualifiedCalls(); });
-  assert.deepEqual(counts, [0, 0, 1, 1, 1, 2, 2]);
+  assert.deepEqual(counts, [0, 0, 0, 0, 0, 0, 0, 2], 'the settling input closes every call before it, the pending one still out of the prefix');
   const usages = fold.batches().flat().filter(observation => observation.type === 'usage');
   assert.equal(usages.length, 3, 'the head, the post and the pending call are the usages the fold keeps');
+});
+
+test('a call is qualified once a settling input follows it, not before: the event that settles a call never counts it, a later one does', () => {
+  const head = S.call({ usage: S.usage(1_000, { input: 1, cacheWrite: 0 }) });
+  const next = S.call({ usage: S.usage(2_000, { input: 1, cacheWrite: 0 }) });
+  const carrier = S.seal(head);
+  const log = S.sourceLog([S.settle(), S.question(), head, S.quiet(), carrier, S.settle(), next, S.quiet(), S.settle()]);
+  const fold = createSourceFold();
+  const counts = log.map((input) => { fold.push(input); return fold.qualifiedCalls(); });
+  assert.deepEqual(counts, [0, 0, 0, 0, 0, 1, 1, 1, 2], 'a settling input ahead of a call closes nothing of it');
+});
+
+test('a settling input moves no batch and rewinds nothing: it yields none and leaves the kept batches as they were', () => {
+  const head = S.call({ usage: S.usage(1_000, { input: 1, cacheWrite: 0 }) });
+  const [question, call, settle] = S.sourceLog([S.question(), head, S.settle()]);
+  const fold = createSourceFold();
+  pushAll(fold, [question, call]);
+  const kept = fold.batches();
+  const answer = fold.push(settle);
+  assert.deepEqual([answer.batch, answer.rewound], [null, false]);
+  assert.deepEqual(fold.batches(), kept);
+});
+
+// --- The epoch's progress ---
+
+test('progress() counts the main calls of the open epoch whatever their usage holds, leaves a seal and a recall fact out of the count and restarts it at a true epoch', () => {
+  const read = S.call({ tools: ['read'], usage: USAGE });
+  const bare = S.call({ text: 'No usage reported.' });
+  const malformed = S.callWithoutObservations();
+  const answer = S.call({ text: 'Done.', usage: USAGE });
+  const seal = S.seal(read, bare);
+  const events = [S.quiet(), S.question(), read, S.result('read'), bare, malformed, answer, seal, S.call({ text: 'Again.', usage: USAGE }), S.boundary(), S.call({ text: 'Fresh.', usage: USAGE })];
+  const log = S.sourceLog(events);
+  const fold = createSourceFold();
+  assert.deepEqual(fold.progress(), { epoch: 0, calls: 0 }, 'before any input');
+  const seen = log.map((input) => {
+    fold.push(input);
+    return [fold.progress().epoch, fold.progress().calls];
+  });
+  assert.deepEqual(seen, [[0, 0], [0, 0], [0, 1], [0, 1], [0, 2], [0, 3], [0, 4], [0, 4], [0, 5], [1, 0], [1, 1]]);
+
+  const late = { ...S.sourceLog([S.quiet()])[0], seq: log.length, recall: [{ seq: log.at(-1).seq, recall: { net: 12 }, verdict: 'pure' }] };
+  assert.equal(fold.push(late).rewound, true);
+  assert.deepEqual(fold.progress(), { epoch: 1, calls: 1 }, 'a rewrite of a call is no call');
 });

@@ -11,11 +11,6 @@ import { LOAD_PAYLOAD_CALL, loadMessageInput } from '../../lib/harness/dsh/load-
 import { renderFileEvidence } from '../../lib/working-tree-text.js';
 import { loadedLead, quoted } from './handoff-text.js';
 
-/** The window read from an entry that names no lines. */
-const HEAD_LINES = 40;
-
-const RANGED = /\(lines (\d+)-(\d+)\)/;
-
 const NO_ROUTE = 'No model route is known for this session yet.';
 const messageOf = error => (error instanceof Error ? error.message : String(error));
 
@@ -25,35 +20,26 @@ function locate(path, cwd, projectDir) {
   return candidates.find(candidate => statSync(candidate, { throwIfNoEntry: false })?.isFile()) ?? null;
 }
 
-// The `[offset, end]` windows of one kept entry, by the first row that applies: its line ranges, the ranges its resolved symbols carry, or the file's head.
-function windowsOf(entry) {
-  if (entry.lines?.length) return entry.lines.map(([from, to]) => [from, to]);
-  const ranged = (entry.resolvedSymbols ?? []).map(text => RANGED.exec(text)).filter(Boolean)
-    .map(([, from, to]) => [Number(from), Number(to)]);
-  return ranged.length > 0 ? ranged : null;
-}
-
 /**
- * The reads a delivered keep list plans, in entry order: `reads` each `{ file_path, offset, limit }` with `file_path` absolute and `limit` the length of the range; `skipped` each `{ path, reason }` for a path no candidate resolves to a regular file; `toPlace` each `{ path, names }` for an entry read from its head whose `symbols` name what to find in it.
- * A relative path resolves against `cwd`, then the payload's `project_dir`.
+ * The reads a delivered keep list plans, in entry order: `reads` each `{ file_path, offset, limit }` with `file_path` absolute and `limit` the length of the range, one per range of the entry's `lines`; `skipped` each `{ path, reason }` for an entry that keeps no line ranges, or whose path no candidate resolves to a regular file.
+ * An absolute path is its own candidate; a relative one resolves against `cwd`, then the payload's `project_dir`.
  */
 export function planReads({ paths_to_keep: entries = [], project_dir: projectDir }, { cwd }) {
   const reads = [];
   const skipped = [];
-  const toPlace = [];
   for (const entry of entries) {
-    const file = locate(entry.path, cwd, projectDir);
-    if (file === null) {
-      skipped.push({ path: entry.path, reason: 'no regular file at this path under the working directory or the project directory' });
+    if (!entry.lines?.length) {
+      skipped.push({ path: entry.path, reason: 'no line ranges kept; read it when a step needs it' });
       continue;
     }
-    const windows = windowsOf(entry);
-    if (windows === null && entry.symbols?.length) toPlace.push({ path: file, names: entry.symbols });
-    for (const [offset, end] of windows ?? [[1, HEAD_LINES]]) {
-      reads.push({ file_path: file, offset, limit: end - offset + 1 });
+    const file = locate(entry.path, cwd, projectDir);
+    if (file === null) {
+      skipped.push({ path: entry.path, reason: 'no regular file at this path' });
+      continue;
     }
+    for (const [offset, end] of entry.lines) reads.push({ file_path: file, offset, limit: end - offset + 1 });
   }
-  return { reads, skipped, toPlace };
+  return { reads, skipped };
 }
 
 function routeOf(agent) {
@@ -86,7 +72,7 @@ const failed = reason => ({ failed: { reason } });
  * Nothing is handed to the agent and no session event is appended here.
  *
  * @returns {Promise<{ loaded: { token: string, reads: number, files: number, skipped: { path: string, reason: string }[],
- *   unread: { path: string, range: [number, number] }[], toPlace: { path: string, names: string[] }[], skills: string[],
+ *   unread: { path: string, range: [number, number] }[], skills: string[],
  *   empty: boolean, messages: object[] } } | { failed: { reason: string } }>}
  */
 export async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cwdOf, readFile }) {
@@ -171,7 +157,6 @@ export async function loadHandoffInto({ agent, session, deliver, kit, signal, to
       files: readCalls.length,
       skipped,
       unread,
-      toPlace: plan.toPlace,
       skills: payload.skills_to_keep ?? [],
       empty: (payload.paths_to_keep ?? []).length === 0,
       messages,
@@ -179,23 +164,25 @@ export async function loadHandoffInto({ agent, session, deliver, kit, signal, to
   };
 }
 
-const TURN_PAGE_CLAUSE = 'When a step needs a detail they leave out, `turn_page` reads older turns (an `S{k}:{T}` cursor or an `S{k}` label as `before`) and `lineage_headlines` the headlines of an omitted run (its numbers as `k`, `S2-S5` being `2-5`).';
+const TURN_PAGE_CLAUSE = 'When a step needs a detail the payload leaves out, `turn_page` reads older turns and `lineage_headlines` the headlines of an omitted run.';
 
 // `invoke` is the sentence that has the kept skills invoked, or the empty text where there are none.
-const presentBody = invoke => `Treat the summary, the kept files and the newest turns in the payload as the established current state of the task.${invoke} Then present, and hold: write the objective, in one line; the working state, as the summary states it; the next task and its entry points, with where the names to place below sit; blockers and risks; the kept paths now in context and the load token. Then stop and wait for the user to confirm or correct it. The next task's first act begins after the reply and builds on that state without checking or restating it. ${TURN_PAGE_CLAUSE}`;
+const presentBody = invoke => `Treat the summary, the kept files and the newest turns in the payload as the established current state of the task.${invoke} Then present it: write the objective, in one line; the working state, as the summary states it; the next task and its entry points; the skipped entries, if any; blockers and risks; the kept paths now in context and the load token. Then stop and wait for the user to confirm or correct it. After that reply, the next task's first act builds on that state without checking or restating it. ${TURN_PAGE_CLAUSE}`;
 
 const resumeBody = invoke => `Treat the summary, the kept files and the newest turns in the payload as the established current state of the task, and build on them without checking or restating them.${invoke} Then continue the task directly from its next step, within what it was already authorized to do; a question, approval or permission it left open is still open: ask it and wait. ${TURN_PAGE_CLAUSE}`;
 
 /**
- * The follow-up that wakes the model on a loaded handoff: what the message before it holds, or the two before it when `reads` is positive, then one paragraph that treats the payload as the task's established state, and the `skipped`, `unread` and `toPlace` entries.
- * The paragraph names the kept `skills` to invoke first. By default it then has the model present the state and wait for the user to confirm it; with `resume`, the `/sw-continue` variant, it has the model continue the task directly from its next step.
+ * The follow-up that wakes the model on a loaded handoff: what the message before it holds, or the two before it when `reads` is positive, then one paragraph that treats the payload as the task's established state, and the `skipped` and `unread` entries.
+ * The paragraph names the kept `skills` to invoke first, each whose content the conversation does not hold yet. By default it then has the model present the state and wait for the user to confirm it; with `resume`, used after a handoff clear, it has the model continue the task directly from its next step.
  * Every value goes through `quoted`, so none forms the whitespace-bounded `/name` token by which DSH's scan of a user message (`SKILL_GESTURE` in the DSH checkout's `packages/skill/tool-skill/src/index.ts`) injects a skill without a `skill` call.
  */
-export function loadedText({ token, skipped, unread, toPlace, skills, empty, reads }, { resume = false } = {}) {
+export function loadedText({ token, skipped, unread, skills, empty, reads }, { resume = false } = {}) {
   const placed = reads > 0
-    ? `${loadedLead(token)} The two messages before this one are the handoff's \`load_handoff\` call with its payload, then the \`read\` calls of the kept files, one per file, each result the file's current text, except those listed as skipped below; a range listed below as not reached is shown in part or not at all. Do not repeat any of those calls; where a result says part of a range was cut, read the rest as that result says.`
+    ? `${loadedLead(token)} The two messages before this one are the handoff's \`load_handoff\` call with its payload, then the \`read\` calls of the kept files, one per file, each result the file's current text. Do not repeat any of those calls; where a result says part of a range was cut, read the rest as that result says.`
     : `${loadedLead(token)} The message before this one is the handoff's \`load_handoff\` call with its payload. Do not repeat that call.`;
-  const invoke = skills.length > 0 ? ` First invoke ${skills.map(quoted).join(', ')} through the skill tool.` : '';
+  const invoke = skills.length === 0 ? ''
+    : skills.length === 1 ? ` First invoke ${quoted(skills[0])} through the skill tool unless this conversation already holds its content.`
+      : ` First invoke through the skill tool each of ${skills.map(quoted).join(', ')} whose content this conversation does not already hold.`;
   const sections = [placed, (resume ? resumeBody : presentBody)(invoke)];
   if (skipped.length > 0) {
     sections.push(['Skipped, not read:', ...skipped.map(({ path, reason }) => `- ${quoted(path)}: ${quoted(reason)}`)].join('\n'));
@@ -203,22 +190,24 @@ export function loadedText({ token, skipped, unread, toPlace, skills, empty, rea
   if (unread.length > 0) {
     sections.push(['Not reached by its read; read the rest of the range:', ...unread.map(({ path, range: [from, to] }) => `- ${quoted(path)} lines ${from}-${to}`)].join('\n'));
   }
-  if (toPlace.length > 0) {
-    sections.push(['Names to place with a `grep -n` in the file:', ...toPlace.map(({ path, names }) => `- ${quoted(path)}: ${names.map(quoted).join(', ')}`)].join('\n'));
-  }
   if (empty) sections.push(resume ? 'The handoff keeps no paths: resume from the summary and the history.' : 'The handoff keeps no paths: ask the user what they are working on.');
   return sections.join('\n\n');
 }
 
 /**
- * Hand a loaded handoff to `agent`: `agent.inject` takes each of its messages in order, the payload message and then the read message when there is one, and `agent.followup` queues the follow-up user message of `loadedText` (with `resume` its resuming variant), which wakes the agent. A throw propagates and retracts nothing injected before it.
+ * The follow-up user message of a loaded handoff, with a fresh id: the text of `loadedText` (with `resume` its resuming variant) as the user's own message, so it opens a History Turn and a measurement turn as a typed message does. A command queues it (`handOver`) and the stop point of a continuing turn queues it behind the load's messages in the agent's next-step inbox.
+ */
+export function followupMessageOf(loaded, { resume } = {}) {
+  return { id: randomUUID(), role: 'user', content: [{ type: 'text', text: loadedText(loaded, { resume }) }], source: { kind: 'user' } };
+}
+
+/**
+ * Hand a loaded handoff to `agent`: `agent.inject` takes each of its messages in order, the payload message and then the read message when there is one, and `agent.followup` queues its follow-up message (`followupMessageOf`), which wakes the agent. A throw propagates and retracts nothing injected before it.
  */
 export function handOver({ agent, loaded, resume }) {
   // The messages are injected and the follow-up queued back to back after the maintenance task has settled, because `cancel()` clears the inbox; and the plugin appends no session event itself, because a lifecycle-valid assistant and tool exchange cannot be written while the agent is idle.
   for (const message of loaded.messages) agent.inject(message);
-  agent.followup({
-    id: randomUUID(), role: 'user', content: [{ type: 'text', text: loadedText(loaded, { resume }) }], source: { kind: 'user' },
-  });
+  agent.followup(followupMessageOf(loaded, { resume }));
 }
 
 const COMMAND_NAME = 'sw-load';

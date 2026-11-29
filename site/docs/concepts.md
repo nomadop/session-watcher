@@ -40,13 +40,13 @@ The baseline measures how many tokens the model would need to re-ingest if the s
 
 **Units.** tokens
 
-**Definition.** The subset of B_full that the user would actually carry into a new session: the system overhead floor plus only those files that pass the inclusion filter (not gitignored, not outside the project, plus any user overrides). This is the value used as the position denominator throughout the cost model.
+**Definition.** The subset of B_full that a restart would rebuild: the system overhead floor plus what each tracked resource contributes at its score. A file is scored N (nothing), R (its first and last lines), S (the symbols its lines fall in) or A (every line it holds); a skill is scored N or A. A file counts at most what the session holds of it. Until scored, a file counts at A and a skill at N. This is the value used as the position denominator throughout the cost model.
 
-When all tracked files are excluded, B_default equals the system overhead floor. While B_default is zero, the baseline validity gate withholds every position quantity except the position ratio, which reports its fallback.
+When every tracked resource is scored N, B_default equals the system overhead floor. While B_default is zero, the baseline validity gate withholds every position quantity except the position ratio, which reports its fallback.
 
 The public API field `B` is a display-capped version of B_full that ensures the physical invariant B ≤ totalStock holds during transient cache-creation lag. The cap self-releases once the provider's cache catches up.
 
-**Validity.** `0 ≤ B_default ≤ B_full`. Positive once the system overhead floor is positive or the baseline holds selected content. It stays zero when the first stock was wholly covered by tracked content that the inclusion filter leaves out, since the floor is then zero.
+**Validity.** `0 ≤ B_default ≤ B_full`. Positive once the system overhead floor is positive or the baseline holds content its scores count. It stays zero when the first stock was wholly covered by tracked content that the scores leave out, since the floor is then zero.
 
 ### System Overhead (Floor)
 
@@ -257,17 +257,11 @@ Quantities describing the per-path token map and its maintenance.
 
 **Validity.** Non-negative.
 
-### discardReason
-
-**API field.** `defaultDiscardReason` (in bucket data)
-
-**Definition.** Why a path is excluded from B_default. Values: `'outside-project'`, `'gitignore'`, or null (included). Users can override via include/exclude.
-
 ### scenario (Position Preview)
 
 **API field.** `scenario`, the answer of `POST /api/preview`
 
-**Definition.** The session's whole position history re-folded under a candidate set of include/exclude choices, so the dashboard can show where the session would sit if those choices were applied. It carries the candidate path, its landmarks and its premium. Asking for one applies nothing and tells nothing else: the position already on screen stays where it was, and applying the same choices afterwards produces the same numbers. A transcript replay refuses the request, because the preview would be folded from the replay's context while the apply would land on the live one.
+**Definition.** The session's whole position history re-folded under a candidate batch of resource scores, so the dashboard can show where the session would sit if those scores were applied. It carries the candidate path, its landmarks and its premium. Asking for one applies nothing and tells nothing else: the position already on screen stays where it was, and applying the same scores afterwards produces the same numbers. A transcript replay refuses the request, because the preview would be folded from the replay's context while the apply would land on the live one.
 
 **Validity.** Reported when measurement is reliable; otherwise the answer says only that it is unavailable.
 
@@ -278,7 +272,7 @@ The system tracks different categories of content:
 | Type | Description |
 |------|-------------|
 | **File path** | A file whose lines a tool call's text holds, recognized by matching the text against the file on disk whichever tool or command printed or wrote it (Read, Write, Edit, grep, a shell command, an MCP tool) |
-| **Skill** | Skill/instruction content loaded into context (included in B_default by default) |
+| **Skill** | Skill/instruction content loaded into context (counted in B_default only when scored A; defaults to N, so it is not counted) |
 | **Bash/MCP residual** | The part of a tool call's text that holds no file line, grouped under the tool or command that made the call (contributes to residual growth, not B) |
 
 File paths are canonicalized so that different representations of the same file (`./a.js`, `/cwd/a.js`) map to a single entry, preventing baseline inflation from path fragmentation.

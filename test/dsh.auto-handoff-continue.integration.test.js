@@ -1,0 +1,56 @@
+// The auto handoff's continuation through the shipped host entry of the checkout `SW_DSH_CHECKOUT` names, over the real DSH loop: the built entry is loaded through a temporary profile's runtime resolution in a fresh process (`test/helpers/dsh-shipped-entry.js`). Without the checkout the case skips.
+import test from 'node:test';
+
+import { runShippedScenario, shippedEntrySkip } from './helpers/dsh-shipped-entry.js';
+
+const CHECKOUT = process.env.SW_DSH_CHECKOUT;
+const SHIPPED = { skip: shippedEntrySkip(CHECKOUT), timeout: 240_000 };
+const CONTINUE = { child: 'dsh-auto-handoff-continue-child.js', timeout: 240_000 };
+
+test('the handoff the model prepared behind the entry is loaded at the stop point of the turn that prepared it, after the model\'s own reply to the ready result on the old surface, replaces the old surface behind the system head and is admitted by the turn\'s next step, and the model works on from the tail message in the same turn with no wait for the user', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-main', CHECKOUT, CONTINUE);
+});
+
+test('a load that began and did not come to its end, by a failure, a cancel or the switch turned off while it reads, writes no clear and queues no payload, the ready handoff stands on the old surface and the next message, admitted there once as the host admits any, has its stop point continue it', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-load-faults', CHECKOUT, CONTINUE);
+});
+
+test('only an owned entry\'s ready handoff is continued: a preparation with no entry, one that failed and a switch that is off at the stop point continue nothing, the user\'s request to continue has the model prepare again and that ready handoff continues, and an input the host took while the preparation\'s step ran is admitted once on the old surface with the continuation waiting for that step\'s stop point and no gate asked', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-gates', CHECKOUT, CONTINUE);
+});
+
+test('the continuation opens a new Context Epoch the measurement and the capture read: the segment advances, the work the tail message started with no user input is the skeleton\'s last turn with its note slot, and the real log of the clear is accepted by the V4 reader from JSONL and refused once its automatic compaction names no turn', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-capture', CHECKOUT, CONTINUE);
+});
+
+test('a clear committed with its payload refused by the log leaves the checkpoint with the token, the steps after it load and clear nothing again and `/sw-load` by that token in a new session of the workspace loads it by hand, the original session left as it was', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-payload-gap', CHECKOUT, CONTINUE);
+});
+
+test('a new Context Epoch the stock compaction wrote behind the ready handoff ends it: nothing is loaded at the stop point behind it or after it', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-new-epoch', CHECKOUT, CONTINUE);
+});
+
+test('under the inner mode the ready handoff is continued as well: the gate and the one summary are the step the quote hands off in, and the turn that prepared it goes on with the new epoch and its tail, with nothing sealed', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-inner', CHECKOUT, CONTINUE);
+});
+
+test('a local subagent continues its own ready handoff the same way: the clear and the payload land in its log and its parent\'s log is as it was', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-subagent', CHECKOUT, CONTINUE);
+});
+
+test('a host with no working directory service continues nothing and fails nothing: the ready handoff stays on the surface, the model answers the preparation and no message delivers, loads or clears', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-no-directory', CHECKOUT, CONTINUE);
+});
+
+test('a session forked from a log holding a ready handoff the parent had not continued continues nothing of the parent\'s: no delivery, load or clear at its first message, and the handoff the fork prepares itself is continued with its own token', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-fork', CHECKOUT, CONTINUE);
+});
+
+test('the first request of the continued segment holds the workspace rules as the file stands then and the skill catalog, committed after the new checkpoint and ahead of that request\'s header, in the turn that prepared the handoff, after the one request that carried the ready result to the model on the old surface', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-native-rules', CHECKOUT, CONTINUE);
+});
+
+test('under the inner mode the continued segment\'s first request holds the same native rules and catalog, behind the checkpoint and the payload, in the one turn', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-native-rules-inner', CHECKOUT, CONTINUE);
+});

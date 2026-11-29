@@ -24,7 +24,7 @@ const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
 
 // The Claude Code set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
 const EXPECTED_TOOLS = [
-  'get_bucket_summary', 'get_turn_skeleton', 'lineage_headlines', 'prepare_handoff',
+  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'lineage_headlines', 'prepare_handoff',
   'submit_turn_notes', 'turn_locate', 'turn_page', 'turn_search',
   'watcher_status',
 ];
@@ -170,7 +170,7 @@ test('the plugin loads on a real context, measures an appended session, serves i
     inject: HOST_INJECT,
     // Cordis takes the value `apply` returns as an effect and rejects an object, so the table is discarded as the plugin face discards it.
     apply(pluginCtx) {
-      applyHost(pluginCtx, { defineTool, storePath, turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null, skillsDir: SKILLS_DIR });
+      applyHost(pluginCtx, { defineTool, storePath, turnNotesRoot: join(dir, 'turn-notes'), skillsDir: SKILLS_DIR });
     },
   });
   await fiber;
@@ -231,8 +231,16 @@ test('the plugin loads on a real context, measures an appended session, serves i
   assert.equal(parameters.required, undefined, 'sessionId is optional');
   // `test/dsh.host.tools.test.js` defines tools on an identity `defineTool` that never compiles a schema, so a `required: true` left on either parameter is seen here alone.
   const prepare = ctx.tools.schemas().find(schema => schema.name === 'prepare_handoff').parameters;
-  assert.ok('paths_to_keep' in prepare.properties && 'summary' in prepare.properties);
-  assert.equal(prepare.required, undefined, 'neither paths_to_keep nor summary is required');
+  assert.deepEqual(Object.keys(prepare.properties).sort(), ['load_token', 'next_task', 'summary']);
+  assert.equal(prepare.required, undefined, 'none of them is required');
+  // The batch's keys are the Engine's to judge, so its schema bounds the shape only: an object with any keys, and required.
+  const scoring = ctx.tools.schemas().find(schema => schema.name === 'apply_scores').parameters;
+  assert.deepEqual(Object.keys(scoring.properties), ['scores', 'others']);
+  assert.equal(scoring.properties.scores.type, 'object');
+  assert.equal(scoring.properties.scores.additionalProperties, true);
+  assert.deepEqual(scoring.properties.others.enum, ['N', 'A']);
+  assert.deepEqual(scoring.required, ['scores'], 'others is optional');
+  assert.deepEqual(Object.keys(ctx.tools.schemas().find(schema => schema.name === 'get_score_candidates').parameters.properties ?? {}), []);
   assert.deepEqual((await ctx.skills.list()).map(skill => skill.name).sort(), EXPECTED_SKILLS);
 
   await fiber.dispose();

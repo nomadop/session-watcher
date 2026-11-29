@@ -4,12 +4,14 @@
 // the session log a composed watcher is fed. The DSH half comes first and the Claude Code half after it; the tree,
 // the limits, the models and the Engine are shared. Every path and line a test puts in a tree or a log is authored;
 // nothing here reads a session log, a home directory or a real working tree.
+import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { createMemoryWorkingTree } from '../../lib/working-tree.js';
 import { createResourceAttribution } from '../../lib/resource-attribution.js';
 import { createToolEvidenceInterpreter } from '../../lib/tool-evidence.js';
+import { createFileValues } from '../../lib/file-valuation.js';
 import { dshToolEvidenceProfile } from '../../lib/harness/dsh/tool-evidence-profile.js';
 import { claudeCodeToolEvidenceProfile } from '../../lib/harness/claude-code/tool-evidence-profile.js';
 import { createDshMeasurementProjection } from '../../lib/harness/dsh/measurement-projection.js';
@@ -111,6 +113,59 @@ export function watchedTree(files, homeDir = null) {
   };
 }
 
+/**
+ * What a rebuild from Attribution Records asks of a `watchedTree`: matching is replayed, so no path is resolved, while the
+ * per-point file estimates ask whether each file they fold is there, and read its text where it is.
+ * @param {{ resolve: number, stat: number, readText: number }} calls
+ * @param {string} message
+ * @param {{ text: boolean }} reads whether a file is there to be read
+ */
+export function assertEstimateReads(calls, message, { text }) {
+  assert.equal(calls.resolve, 0, `${message}: no path is matched`);
+  assert.ok(calls.stat > 0, `${message}: the estimates ask the tree`);
+  assert.equal(calls.readText > 0, text, `${message}: ${text ? 'the files are read' : 'no file is there to read'}`);
+}
+
+/**
+ * What a rebuild over a tree that values its files otherwise reads of the baseline: the `bDefault` of each point from
+ * `valuedFrom`, where a file the calls touched has been valued, and of the bucket, which is the last point's, is not the
+ * live run's, and the `bDefault` of each point before it, where no file has been, is. A figure read against the baseline
+ * (`x`, `u`, `pp`) is not told apart by this: it moves with the growth the estimates take out of the stock as well.
+ * @param {{ bucket: number, history: { bDefault: number }[] }} rebuilt `baselineOf` of the rebuilt watcher
+ * @param {{ bucket: number, history: { bDefault: number }[] }} live `baselineOf` of the live run's
+ * @param {number} valuedFrom the index of the first point a file is valued at
+ * @param {string} message
+ */
+export function assertValuedApart(rebuilt, live, valuedFrom, message) {
+  assert.equal(rebuilt.history.length, live.history.length, `${message}: the same points`);
+  assert.ok(valuedFrom < live.history.length, `${message}: a point holds a valued file`);
+  live.history.forEach(({ bDefault }, index) => {
+    if (index < valuedFrom) assert.equal(rebuilt.history[index].bDefault, bDefault, `${message}: point ${index + 1} has no valued file`);
+    else assert.notEqual(rebuilt.history[index].bDefault, bDefault, `${message}: point ${index + 1} values its files`);
+  });
+  assert.notEqual(rebuilt.bucket, live.bucket, `${message}: the bucket reads the last point`);
+}
+
+const rowsOf = bucket => [...bucket.paths, ...bucket.skills];
+
+/**
+ * A bucket reading with each resource row's `bContribution` left out and `bDefault` too: what a row contributes to the
+ * baseline is the tree's, as `bDefault` is, and `contributionsOf` states it.
+ * @param {object} bucket `getBucketData()` of a watcher
+ */
+export function bucketWithoutBaseline({ bDefault: _bDefault, ...bucket }) {
+  const without = ({ bContribution: _contribution, ...row }) => row;
+  return { ...bucket, paths: bucket.paths.map(without), skills: bucket.skills.map(without) };
+}
+
+/**
+ * What each resource row of a bucket reading contributes to its `bDefault`, by the path or the skill name.
+ * @param {object} bucket `getBucketData()` of a watcher
+ */
+export function contributionsOf(bucket) {
+  return Object.fromEntries(rowsOf(bucket).map(row => [row.path ?? `skill:${row.name}`, row.bContribution]));
+}
+
 /** A working tree that answers nothing: no path resolves, no file exists. */
 export const SILENT_TREE = { resolve: () => null, stat: () => null, readText: () => null };
 
@@ -124,12 +179,15 @@ export const SILENT_TREE = { resolve: () => null, stat: () => null, readText: ()
  *   the matcher's shape. Default is the real matcher over `files`.
  * @param {object} [options.profile] replaces the DSH profile.
  * @param {object} [options.limits] replaces `LIMITS`.
- * @returns {{ workingTree: object, attribution: object, interpreter: object, interpreters: object,
- *   projection: object, context: object }} `interpreters` is what a Projection factory takes of them, to spread into
- *   a Projection a test builds itself; `context` is what the Projection hands the interpreter's two functions.
+ * @param {object|null} [options.symbols] the port the rig's `valueFiles` groups S by. Default none.
+ * @returns {{ workingTree: object, attribution: object, interpreter: object, interpreters: object, valueFiles: function,
+ *   selectedLinesOf: function, projection: object, context: object }} `interpreters` is what a Projection factory takes of them, to spread into
+ *   a Projection a test builds itself, `valueFiles` what it takes to state per-point file values, which the rig's own
+ *   `projection` does not, and `selectedLinesOf` the selection a watcher takes as `selectLines`; `context` is what the Projection hands the interpreter's two functions.
  */
 export function dshRig({
   files = {}, workingTree = treeOf(files), cwd = CWD, attribute, profile = dshToolEvidenceProfile, limits = LIMITS,
+  symbols = null,
 } = {}) {
   const attribution = attribute ? { attribute } : createResourceAttribution({ workingTree, limits });
   const interpreter = createToolEvidenceInterpreter({ attribution, profile, limits });
@@ -138,8 +196,9 @@ export function dshRig({
     completeToolResult: interpreter.completeToolResult,
   };
   const projection = createDshMeasurementProjection({ cwd, resolveModelPolicy, ...interpreters });
+  const { valueFiles, selectedLinesOf } = createFileValues({ interpreter, tree: workingTree, symbols, limits });
   return {
-    workingTree, attribution, interpreter, interpreters, projection,
+    workingTree, attribution, interpreter, interpreters, valueFiles, selectedLinesOf, projection,
     context: { sessionCwd: cwd, resolveModelPolicy },
   };
 }
@@ -168,7 +227,6 @@ export function dshObservations({ name, args = {}, text = '', isError = false, m
 export function makeEngine() {
   return createMeasurementEngine({
     resolveModelPolicy: () => ({ cRatio: 10, contextCapacity: 1_000_000 }),
-    resolveResourcePolicy: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
   });
 }
 
@@ -272,13 +330,15 @@ export function dshCallLog(calls, { question = 'Work on the module.', asking = f
  *   the matcher's shape. Default is the real matcher over `files`.
  * @param {object} [options.profile] replaces the Claude Code profile.
  * @param {object} [options.limits] replaces `LIMITS`.
- * @returns {{ workingTree: object, attribution: object, interpreter: object, interpreters: object,
- *   projection: object, context: object }} `interpreters` is what a Projection factory takes of them, to spread into
- *   a Projection a test builds itself; `context` is what the Projection hands the interpreter's two functions.
+ * @param {object|null} [options.symbols] the port the rig's `valueFiles` groups S by. Default none.
+ * @returns {{ workingTree: object, attribution: object, interpreter: object, interpreters: object, valueFiles: function,
+ *   selectedLinesOf: function, projection: object, context: object }} `interpreters` is what a Projection factory takes of them, to spread into
+ *   a Projection a test builds itself, `valueFiles` what it takes to state per-point file values, which the rig's own
+ *   `projection` does not, and `selectedLinesOf` the selection a watcher takes as `selectLines`; `context` is what the Projection hands the interpreter's two functions.
  */
 export function ccRig({
   files = {}, workingTree = treeOf(files, CC_HOME), cwd = CWD, attribute, profile = claudeCodeToolEvidenceProfile,
-  limits = LIMITS,
+  limits = LIMITS, symbols = null,
 } = {}) {
   const attribution = attribute ? { attribute } : createResourceAttribution({ workingTree, limits });
   const interpreter = createToolEvidenceInterpreter({ attribution, profile, limits });
@@ -291,8 +351,9 @@ export function ccRig({
   const projection = createClaudeCodeMeasurementProjection({
     cwd, projectRoot: cwd, resolveModelPolicy, ...interpreters,
   });
+  const { valueFiles, selectedLinesOf } = createFileValues({ interpreter, tree: workingTree, symbols, limits });
   return {
-    workingTree, attribution, interpreter, interpreters, projection,
+    workingTree, attribution, interpreter, interpreters, valueFiles, selectedLinesOf, projection,
     context: { sessionCwd: cwd, resolveModelPolicy },
   };
 }

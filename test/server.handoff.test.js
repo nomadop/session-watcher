@@ -11,7 +11,7 @@ process.on('exit', () => { try { closeStoreGlobal(); } catch {} try { rmSync(TMP
 
 import { createServer } from '../server.js';
 import { bootTestServer, composeForTranscript, writeMeasuredTranscript } from './helpers/server-boot.js';
-import { assistantToolUse, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
+import { assistantToolUse, skillPayloadRow, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
 import { CC_HOME, linesText, treeOf } from './helpers/attribution-fixtures.js';
 
 void createServer;   // wired by the composition helper below
@@ -120,116 +120,113 @@ test('GET /api/buckets is enriched with metrics + session_id + snake_case last_a
   });
 });
 
+const prepareRoute = (port, body) => fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+});
+const loadRoute = async (port, token) => (await fetch(`http://127.0.0.1:${port}/api/handoff/load?load_token=${token}`)).json();
+
+// A file read in two parts, which the transcript makes resident at the lines the reads saw.
+const PARTS = { extraEntries: partialReads('src/injected.js', [[10, 12], [20, 21]]), projectRoot: PROJECT_ROOT, files: { [`${PROJECT_ROOT}/src/injected.js`]: linesText(PARTIAL_LINES) } };
+
 test('POST /api/handoff/prepare → ready + load_token; GET load by token round-trips', async () => {
   await withServer(async (port) => {
-    const prep = await (await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ paths_to_keep: [{ path: 'src/app.js', symbols: ['handleAuth'] }], summary: 'Refactor auth middleware', next_task: 'fix token refresh' }),
-    })).json();
+    const prep = await (await prepareRoute(port, { summary: 'Refactor auth middleware', next_task: 'fix token refresh' })).json();
     assert.equal(prep.status, 'ready');
     assert.ok(prep.load_token && prep.load_token.split('-').length === 3);
     assert.equal(typeof prep.summary_tokens, 'number');
+    assert.deepEqual(Object.keys(prep).sort(), ['instruction', 'kept_paths', 'kept_tokens', 'load_token', 'status', 'summary_tokens']);
     // Same-session no-param load → found:false (auto-match excludes own session)
     const load = await (await fetch(`http://127.0.0.1:${port}/api/handoff/load`)).json();
     assert.equal(load.found, false, 'auto-match excludes own session');
     // Token load still works
-    const byTok = await (await fetch(`http://127.0.0.1:${port}/api/handoff/load?load_token=${prep.load_token}`)).json();
+    const byTok = await loadRoute(port, prep.load_token);
     assert.equal(byTok.found, true);
     assert.equal(byTok.load_token, prep.load_token);
     assert.strictEqual(byTok.next_task, undefined, 'next_task removed from load response');
-    assert.equal(byTok.paths_to_keep[0].path, 'src/app.js');
-    assert.deepEqual(byTok.paths_to_keep[0].symbols, ['handleAuth']);
+    assert.equal(byTok.paths_to_keep[0].path, `${PROJECT_ROOT}/src/injected.js`, 'the file at A, by its resource key');
     assert.strictEqual(byTok.previous_segment, undefined, 'previous_segment should not be exposed in load response');
     assert.equal(byTok.project_dir, 'proj-srv', 'load response includes project_dir from DB record');
+  }, PARTS);
+});
+
+test('POST prepare refuses a name it no longer takes with one reply, and writes nothing', async () => {
+  await withServer(async (port, watcher, store) => {
+    for (const body of [
+      { summary: 'x', paths_to_keep: [{ path: 'src/app.js' }] }, { summary: 'x', skills_to_keep: ['tdd'] }, { summary: 'x', observed_segment: 1 },
+      { summary: 'x', paths_to_keep: [], skills_to_keep: [], observed_segment: 1, other: 1 },
+    ]) {
+      const res = await prepareRoute(port, body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      const reply = await res.json();
+      assert.equal(reply.error, 'unknown_parameters');
+      assert.deepEqual(reply.parameters, Object.keys(body).filter(name => name !== 'summary'));
+      assert.match(reply.instruction, /apply_scores/);
+    }
+    assert.equal(store._db.prepare('SELECT COUNT(*) c FROM handoff').get().c, 0);
   });
 });
 
-test('POST prepare rejects oversized summary + too many paths + secret redaction', async () => {
+test('POST prepare rejects an oversized summary and redacts a secret', async () => {
   await withServer(async (port) => {
-    const tooLong = await (await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ paths_to_keep: [], summary: 'x'.repeat(10001) }),
-    })).json();
+    const tooLong = await (await prepareRoute(port, { summary: 'x'.repeat(10001) })).json();
     assert.equal(tooLong.error, 'summary_too_long');
-    const secret = await (await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ paths_to_keep: [{ path: 'src/app.js' }], summary: 'key sk-ABCDEF0123456789ABCDEF', next_task: 'ghp_ABCDEF0123456789ABCDEFGHIJ' }),
-    })).json();
+    const secret = await (await prepareRoute(port, { summary: 'key sk-ABCDEF0123456789ABCDEF', next_task: 'ghp_ABCDEF0123456789ABCDEFGHIJ' })).json();
     assert.equal(secret.status, 'ready');
-    const load = await (await fetch(`http://127.0.0.1:${port}/api/handoff/load?load_token=${secret.load_token}`)).json();
+    const load = await loadRoute(port, secret.load_token);
     assert.ok(!load.summary.includes('sk-ABCDEF'), 'secret redacted in stored summary');
   });
 });
 
-test('prepare auto-injects line ranges from the resident coverage when the path was read in parts', async () => {
-  // Two PARTIAL Reads of one path. Injecting the coverage directly is no longer possible, and would not be
-  // the same fact anyway: these ranges are what the Source says was actually read.
-  const testPath = 'src/injected.js';
+test('prepare keeps the lines the resident coverage holds of a file read in parts, as ranges', async () => {
   await withServer(async (port) => {
-    const prep = await (await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ paths_to_keep: [{ path: testPath }], summary: 'Lines injection test' }),
-    })).json();
+    const prep = await (await prepareRoute(port, { summary: 'Lines test' })).json();
     assert.equal(prep.status, 'ready');
-
-    const load = await (await fetch(`http://127.0.0.1:${port}/api/handoff/load?load_token=${prep.load_token}`)).json();
-    const entry0 = load.paths_to_keep[0];
-    assert.equal(entry0.path, testPath);
+    const entry0 = (await loadRoute(port, prep.load_token)).paths_to_keep[0];
     assert.deepEqual(entry0.lines, [[10, 12], [20, 21]], 'the resident lines collapse into ranges');
-  }, {
-    extraEntries: partialReads(testPath, [[10, 12], [20, 21]]), projectRoot: PROJECT_ROOT,
-    files: { [`${PROJECT_ROOT}/${testPath}`]: linesText(PARTIAL_LINES) },
-  });
+  }, PARTS);
 });
 
-test('prepare skips lines injection when the path was read whole (full snapshot)', async () => {
-  // A whole-content read marks the resource `fullSnapshot`, and that flag is what suppresses line ranges —
-  // that is what makes the entry arrive with no `lines`.
+test('prepare writes ranges for a file read whole as well', async () => {
   const testPath = 'src/full.js';
   await withServer(async (port) => {
-    const prep = await (await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ paths_to_keep: [{ path: testPath }], summary: 'Full snapshot test' }),
-    })).json();
+    const prep = await (await prepareRoute(port, { summary: 'Full snapshot test' })).json();
     assert.equal(prep.status, 'ready');
-
-    const load = await (await fetch(`http://127.0.0.1:${port}/api/handoff/load?load_token=${prep.load_token}`)).json();
-    const entry0 = load.paths_to_keep[0];
-    assert.equal(entry0.path, testPath);
-    assert.strictEqual(entry0.lines, undefined, 'a whole-file read injects no line ranges');
+    const entry0 = (await loadRoute(port, prep.load_token)).paths_to_keep[0];
+    assert.equal(entry0.path, `${PROJECT_ROOT}/${testPath}`);
+    assert.deepEqual(entry0.lines, [[1, 3]], 'a whole-file read keeps the whole file');
   }, {
     extraEntries: fullRead(testPath), projectRoot: PROJECT_ROOT,
     files: { [`${PROJECT_ROOT}/${testPath}`]: linesText(FULL_LINES) },
   });
 });
 
-// The symbol-range sibling of the lines-injection cases above, and the only symbol-range case over the
-// REAL Engine: the ranges are computed against the coverage the Read observation recorded. The file GROWS
-// between the read and the prepare, which is what tells that coverage apart from the file's current
-// length — a substitution that reaches the appended section instead. Appending past the end leaves the
-// text as of the read and the text as it stands agreeing on every covered line, so which of them a range
-// is parsed from is outside what this case pins. The Store row is the oracle rather than the load
-// response, so nothing after prepare can supply the shape. A Markdown fixture keeps the outline on the
-// regex path, so the case needs no grammar wasm to run.
-test('prepare captures symbol ranges from the real read-time coverage, leaving an appended section out', async () => {
-  const projectDir = mkdtempSync(join(tmpdir(), 'sw-shf-proj-'));
+test('a file scored at N is left out of the handoff and one scored back at A is kept', async () => {
+  await withServer(async (port, watcher) => {
+    const path = `${PROJECT_ROOT}/src/injected.js`;
+    watcher.applyScores({ [path]: 'N' });
+    const out = await (await prepareRoute(port, { summary: 'Scored out' })).json();
+    assert.equal(out.kept_paths, 0);
+    assert.deepEqual((await loadRoute(port, out.load_token)).paths_to_keep, []);
+    watcher.applyScores({ [path]: 'A' });
+    const back = await (await prepareRoute(port, { summary: 'Scored back' })).json();
+    assert.equal(back.kept_paths, 1);
+  }, PARTS);
+});
+
+test('prepare reads the file as it is now, so an appended section is kept at A only through the lines the read saw', async () => {
+  const projectDir = mkdtempSync(join(tmpdir(), 'sw-shf-grow-'));
   const notesPath = join(projectDir, 'notes.md');
   writeFileSync(notesPath, NOTES_DOC);
   try {
     await withServer(async (unusedPort, watcher, store) => {
-      // Appended after the read the transcript records: `Gamma` is outside every covered line, and the parse
-      // at prepare time still sees it, so a range for it could only come from the file's own current length.
-      appendFileSync(notesPath, '\n# Gamma\n\ngamma body\n');
-      const prep = watcher.prepareHandoff({
-        pathsToKeep: [{ path: 'notes.md', symbols: ['Alpha', 'Beta', 'Gamma'] }],
-        summary: 'keep the sections the read actually saw',
-      });
+      appendFileSync(notesPath, GAMMA_SECTION);
+      const prep = watcher.prepareHandoff({ summary: 'keep the lines the read actually saw' });
       assert.equal(prep.status, 'ready');
       const row = store._db.prepare('SELECT paths_to_keep FROM handoff WHERE load_token = ?').get(prep.load_token);
-      // No kept skills, so the stored payload is the bare entry array rather than the object form.
       const entry = JSON.parse(row.paths_to_keep)[0];
-      assert.deepEqual(entry.symbolRanges, { Alpha: [[1, 4]], Beta: [[5, 7]] });
-      assert.equal(entry.symbols, undefined, 'the ranges replaced the bare names');
+      assert.deepEqual(entry.lines, [[1, 7]], 'the appended Gamma section is no line the read saw');
+      assert.equal(entry.symbolRanges, undefined);
+      assert.equal(entry.symbols, undefined);
     }, { extraEntries: wholeMarkdownRead(notesPath), projectRoot: projectDir });
   } finally {
     rmSync(projectDir, { recursive: true, force: true });
@@ -270,87 +267,74 @@ test('an overlapping partial read extends the coverage without re-counting the l
       assert.equal(grown.tokens, control.tokens, 'the repeated lines are covered, never counted a second time');
       assert.ok(grown.totalSpent > control.totalSpent, 'and the repeated read is charged in spend');
 
-      const prep = watcher.prepareHandoff({
-        pathsToKeep: [{ path: 'notes.md', symbols: ['Alpha', 'Beta', 'Gamma'] }],
-        summary: 'keep the sections both reads saw',
-      });
+      const prep = watcher.prepareHandoff({ summary: 'keep the lines both reads saw' });
       assert.equal(prep.status, 'ready');
       const row = store._db.prepare('SELECT paths_to_keep FROM handoff WHERE load_token = ?').get(prep.load_token);
-      const entry = JSON.parse(row.paths_to_keep)[0];
-      assert.deepEqual(entry.symbolRanges, { Alpha: [[1, 4]], Beta: [[5, 8]], Gamma: [[9, 11]] });
+      const kept = JSON.parse(row.paths_to_keep).find(entry => entry.path === notesPath);
+      assert.deepEqual(kept.lines, [[1, 11]]);
     }, { extraEntries: entries, projectRoot: projectDir });
   } finally {
     rmSync(projectDir, { recursive: true, force: true });
   }
 });
 
-test('skills_to_keep round-trips through prepare → load', async () => {
-  await withServer(async (port) => {
-    const prep = await (await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ paths_to_keep: [{ path: 'src/a.js' }], skills_to_keep: ['systematic-debugging', 'TDD'], summary: 'Skills test' }),
-    })).json();
-    assert.equal(prep.status, 'ready');
+// A skill launched in the session: its resident total is a resource of its own, at N until scored.
+function skillLaunch(name) {
+  return [
+    assistantToolUse({
+      uuid: 'xs0', messageId: 'xsm0', toolUseId: 'xst0', name: 'Skill', input: { skill: name }, timestamp: ts(3),
+      model: 'deepseek-v4-pro', usage: usage({ input: 40, output: 30, cacheRead: 64000 }),
+    }),
+    toolResult({ uuid: 'xsr0', parentUuid: 'xs0', toolUseId: 'xst0', content: `Launching skill: ${name}` }),
+    skillPayloadRow({ uuid: 'xsr1', parentUuid: 'xsr0', sourceToolUseID: 'xst0', text: `Base directory for this skill: /skills/${name}\n\n# ${name}\n\n${'content '.repeat(60)}`, timestamp: ts(3) }),
+  ];
+}
 
-    const load = await (await fetch(`http://127.0.0.1:${port}/api/handoff/load?load_token=${prep.load_token}`)).json();
-    assert.deepEqual(load.skills_to_keep, ['systematic-debugging', 'TDD']);
-  });
+test('a skill is kept when it is scored at A and not before, and the handoff reads skills_to_keep from the tiers', async () => {
+  await withServer(async (port, watcher) => {
+    const unscored = await (await prepareRoute(port, { summary: 'Skills test' })).json();
+    assert.equal(unscored.status, 'ready');
+    assert.strictEqual((await loadRoute(port, unscored.load_token)).skills_to_keep, undefined, 'no skills_to_keep for a skill at N');
+
+    assert.equal(watcher.applyScores({ 'skill:tdd': 'A' }).changed, true);
+    const scored = await (await prepareRoute(port, { summary: 'Skills scored' })).json();
+    assert.deepEqual((await loadRoute(port, scored.load_token)).skills_to_keep, ['tdd']);
+  }, { extraEntries: skillLaunch('tdd') });
 });
 
-test('skills_to_keep omitted from load when not provided in prepare', async () => {
-  await withServer(async (port) => {
-    const prep = await (await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ paths_to_keep: [{ path: 'src/b.js' }], summary: 'No skills test' }),
-    })).json();
-    assert.equal(prep.status, 'ready');
-
-    const load = await (await fetch(`http://127.0.0.1:${port}/api/handoff/load?load_token=${prep.load_token}`)).json();
-    assert.strictEqual(load.skills_to_keep, undefined, 'no skills_to_keep when none provided');
-  });
-});
-
-test('POST prepare with a load_token patches only the passed parameters; GET load shows the patch', async () => {
-  await withServer(async (port) => {
+test('POST prepare with a load_token revises from the tiers and keeps what it is not passed', async () => {
+  await withServer(async (port, watcher) => {
     const post = async (body) => {
-      const res = await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      });
+      const res = await prepareRoute(port, body);
       return { status: res.status, body: await res.json() };
     };
-    const created = await post({ paths_to_keep: [{ path: 'src/app.js', symbols: ['handleAuth'] }], summary: 'old summary', next_task: 'old next' });
+    const created = await post({ summary: 'old summary', next_task: 'old next' });
     assert.equal(created.body.status, 'ready');
+    assert.equal(created.body.kept_paths, 1);
+    watcher.applyScores({ [`${PROJECT_ROOT}/src/injected.js`]: 'N' });
+    const bare = await post({ load_token: created.body.load_token });
+    assert.equal(bare.status, 200);
+    assert.deepEqual(bare.body.patched, ['paths_to_keep', 'skills_to_keep']);
+    assert.equal(bare.body.kept_paths, 0, 'the rescore reaches the handoff with the token alone');
     const patched = await post({ load_token: created.body.load_token, summary: 'new summary' });
-    assert.equal(patched.status, 200);
-    assert.equal(patched.body.status, 'ready');
-    assert.deepEqual(patched.body.patched, ['summary']);
-    assert.equal(patched.body.load_token, created.body.load_token, 'a patch keeps the token');
-    // The load delivers the row and a delivered token is create mode, so it comes after every patch.
-    const load = await (await fetch(`http://127.0.0.1:${port}/api/handoff/load?load_token=${created.body.load_token}`)).json();
+    assert.deepEqual(patched.body.patched, ['summary', 'paths_to_keep', 'skills_to_keep']);
+    assert.equal(patched.body.load_token, created.body.load_token, 'a revision keeps the token');
+    // The load delivers the row and a delivered token is create mode, so it comes after every revision.
+    const load = await loadRoute(port, created.body.load_token);
     assert.equal(load.found, true);
     assert.equal(load.summary, 'new summary');
-    assert.deepEqual(load.paths_to_keep.map(entry => [entry.path, entry.symbols]), [['src/app.js', ['handleAuth']]]);
-  });
+    assert.deepEqual(load.paths_to_keep, []);
+  }, PARTS);
 });
 
-test('POST prepare answers 400 for a patch with nothing to patch and for a create missing a required parameter', async () => {
+test('POST prepare answers 400 for a create without a summary', async () => {
   await withServer(async (port) => {
-    const post = async (body) => {
-      const res = await fetch(`http://127.0.0.1:${port}/api/handoff/prepare`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      });
-      return { status: res.status, body: await res.json() };
-    };
-    const created = await post({ paths_to_keep: [], summary: 'to be patched' });
-    const empty = await post({ load_token: created.body.load_token });
-    assert.equal(empty.status, 400);
-    assert.equal(empty.body.error, 'nothing_to_patch');
-    const noPaths = await post({ summary: 'no paths' });
-    assert.equal(noPaths.status, 400);
-    assert.equal(noPaths.body.error, 'paths_to_keep_required');
-    const noSummary = await post({ paths_to_keep: [] });
+    const noSummary = await prepareRoute(port, {});
     assert.equal(noSummary.status, 400);
-    assert.equal(noSummary.body.error, 'summary_required');
+    assert.equal((await noSummary.json()).error, 'summary_required');
+    const unknown = await prepareRoute(port, { load_token: 'no-such-token', summary: 'x' });
+    assert.equal(unknown.status, 404);
+    assert.equal((await unknown.json()).error, 'token_not_found');
   });
 });
 

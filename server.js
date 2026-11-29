@@ -8,8 +8,6 @@ import { dirname, join, resolve, basename, extname, isAbsolute, normalize } from
 import { readdirSync, statSync, readFileSync, mkdirSync, unlinkSync, openSync, writeSync, closeSync, writeFileSync, appendFileSync, rmSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { SessionWatcher } from './lib/session-watcher.js';
-import { createResourcePolicy } from './lib/resource-policy.js';
-import { createResourceEnrichment } from './lib/resource-enrichment.js';
 import { createMeasurementEngine } from './lib/measurement/engine.js';
 import { createClaudeCodeSourceDriver } from './lib/harness/claude-code/source-driver.js';
 import { createClaudeCodeMeasurementProjection } from './lib/harness/claude-code/measurement-projection.js';
@@ -17,10 +15,12 @@ import { claudeCodeToolEvidenceProfile } from './lib/harness/claude-code/tool-ev
 import { createNodeWorkingTree } from './lib/working-tree.js';
 import { createResourceAttribution } from './lib/resource-attribution.js';
 import { createToolEvidenceInterpreter } from './lib/tool-evidence.js';
+import { createFileValues } from './lib/file-valuation.js';
+import { readableTextOf } from './lib/working-tree-text.js';
 import { resolveClaudeCodeCacheTtl } from './lib/harness/claude-code/cache-ttl.js';
 import { advanceRateLampToCurrent, getLiveLedger, flushAll, getDebugCounters, isEnospcPaused } from './lib/rate-lamp-manager.js';
 import {
-  statusWire, statusWireWithLedger, bucketsPayload, overrideWarnings, pricingResponse, turnPageWire, loadedHandoffPayload, isOverrideMap, INVALID_OVERRIDES_MESSAGE,
+  statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, turnPageWire, loadedHandoffPayload, isScoreMap, INVALID_SCORES_MESSAGE, scoreRejection,
   heldFilePayload, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE,
 } from './lib/wire.js';
 import {
@@ -37,9 +37,8 @@ import { sweepStaleState, sweepStalePortFiles, sweepStaleTurnNotes } from './lib
 import {
   formatLine,
 } from './lib/statusline-format.js';
-import { loadIsIgnored } from './gitignore-loader.js';
 import { replaySessionTelemetry } from './lib/carry-sweep.js';
-import { createHandoffComposition } from './lib/handoff.js';
+import { createHandoffComposition, unknownPrepareParameters, unknownPrepareReply } from './lib/handoff.js';
 import { PLUGIN_VERSION } from './lib/version.js';
 import { parseTurnAddress } from './lib/turn.js';
 import { HISTORY_EXCERPT_CHARS } from './lib/turn-history-budget.js';
@@ -191,13 +190,19 @@ function nodeWorkingTree() {
 // interpreter over a matcher that reads `workingTree`, the process's Node tree when none is handed over; the matcher
 // and the interpreter take the same limits. `projectRoot`, as given, is the base of both ends: with none, a relative
 // path under no row `cwd` is attributed to nothing and has no key at capture, and neither the transcript's directory
-// nor the process's is a rung.
-function interpretersFor({ workingTree, projectRoot }) {
-  const attribution = createResourceAttribution({ workingTree: workingTree ?? nodeWorkingTree(), limits: ATTRIBUTION_LIMITS });
+// nor the process's is a rung. The per-point file estimates read the same tree, grouping S by `symbols` when a port is given.
+function interpretersFor({ workingTree, projectRoot, symbols }) {
+  const tree = workingTree ?? nodeWorkingTree();
+  const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
   const interpreter = createToolEvidenceInterpreter({
     attribution, profile: claudeCodeToolEvidenceProfile, limits: ATTRIBUTION_LIMITS,
   });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
   return {
+    valueFiles,
+    lazyValues: lazy,
+    selectLines: selectedLinesOf,
+    readText: path => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
     interpretToolUse: interpreter.interpretToolUse,
     completeToolResult: interpreter.completeToolResult,
     interpretSkillPayload: claudeCodeToolEvidenceProfile.interpretSkillPayload,
@@ -210,14 +215,14 @@ function interpretersFor({ workingTree, projectRoot }) {
 // Engine and the concrete Claude Code Measurement Projection factory are wired here, so neither
 // `lib/measurement/` nor `lib/session-watcher.js` names a Harness and `lib/harness/` names no application.
 //
-// Every composition creates exactly one Resource Policy and one Resource Enrichment. The Engine takes the
-// policy's `resolve` (per-resource default selection) and `SessionWatcher` takes its `infer` (sibling
-// inference) — one object, two roles, so a manual override and an inferred one share the same set. The CLI
-// owner, the in-process MCP owner and each carry reconstruction all call this, so every one of them resolves
-// selection through the same Resource Policy, against the project context its own caller supplies.
+// The CLI owner, the in-process MCP owner and each carry reconstruction all call this, so every one of them
+// builds the application the same way, against the project context its own caller supplies.
 //
 // A call's text is attributed to the lines of the files it holds, matched against `workingTree` (the Node tree of the
 // Claude Code namespace the process shares, unless one is handed over), and each live call keeps its record.
+//
+// `persistResourceScores` makes the Store keep the user's resource scores of the session's open epoch and restore them
+// (`CONTEXT.md` Resource Score): the MCP owner passes it, and no other caller, a telemetry backfill included.
 export function createWatcherComposition({
   sessionId = null,
   sourceLocator = null,
@@ -225,7 +230,6 @@ export function createWatcherComposition({
   projectRoot = null,
   stateDir = null,
   store,
-  isIgnored = null,
   dialogueSource = null,
   // Absent an injected lifetime, the one this host process declared for itself. This factory is the only
   // place production reads the declaration, and every layer below receives the lifetime already bound into
@@ -233,12 +237,12 @@ export function createWatcherComposition({
   cacheTtl = resolveClaudeCodeCacheTtl(),
   now = () => Date.now(),
   workingTree,
+  symbols = null,
+  persistResourceScores = false,
 } = {}) {
-  const resourcePolicy = createResourcePolicy({ projectRoot, isIgnored });
-  const resourceEnrichment = createResourceEnrichment();
   const {
-    interpretToolUse, completeToolResult, interpretSkillPayload, interpretTaskNotification, resourceKeysOf,
-  } = interpretersFor({ workingTree, projectRoot });
+    interpretToolUse, completeToolResult, interpretSkillPayload, interpretTaskNotification, resourceKeysOf, valueFiles, lazyValues, selectLines, readText,
+  } = interpretersFor({ workingTree, projectRoot, symbols });
   return new SessionWatcher({
     sessionId,
     sourceLocator,
@@ -247,26 +251,27 @@ export function createWatcherComposition({
     // Derived once from the host's existing state directory. `SessionWatcher` has no state-directory
     // fallback, so a composition that forgot this cannot silently write Turn Notes into the real install.
     turnNotesRoot: join(stateDir || PORT_DIR, 'turn-notes'),
-    resourcePolicy,
-    resourceEnrichment,
     handoffComposition: createHandoffComposition(),
     loaderVersion: PLUGIN_VERSION,
     store,
     dialogueSource: dialogueSource || createClaudeCodeDialogueSource(),
     dialogueProjection: createClaudeCodeDialogueProjection(),
     createEngine: createMeasurementEngine,
-    // The Projection is rebuilt per `replace` and per `rotate`, so the factory takes the effective model resolver
-    // the application owns rather than closing over it. The locator the application hands first is not read: a
+    // The Projection is rebuilt per `replace` and per `rotate`, so the factory takes the effective model resolver and the
+    // readings of the files the application owns rather than closing over them. The locator the application hands first is not read: a
     // relative path resolves against the row's own `cwd`, else `projectRoot`.
-    createMeasurementProjection: (_locator, resolveModelPolicy) => createClaudeCodeMeasurementProjection({
+    createMeasurementProjection: (_locator, resolveModelPolicy, readings) => createClaudeCodeMeasurementProjection({
       cwd: projectRoot, projectRoot, resolveModelPolicy,
-      interpretToolUse, completeToolResult, interpretSkillPayload, interpretTaskNotification,
+      interpretToolUse, completeToolResult, interpretSkillPayload, interpretTaskNotification, valueFiles, lazyValues, readings,
     }),
     resourceKeysOf,
+    selectLines,
+    readText,
     // The C ratio is a function of the model AND the prompt-cache lifetime this host declared, and that
     // lifetime is one fact for the whole composition. Binding it here leaves the measured layers below
     // passing a model id and nothing else, so no cache lifetime enters their vocabulary.
     modelPolicyFor: (modelId) => modelPolicyFor(modelId, cacheTtl),
+    persistResourceScores,
     now,
   });
 }
@@ -421,12 +426,31 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     }
   }
 
+  // One application at a time. `inflight` is the promise of the tick or rotation whose frame waits for a symbol grammar: a poll tick that finds
+  // one is dropped, and a rotation takes its place behind it. It is null while nothing waits, which is every moment of an owner whose frames
+  // need no grammar that is not loaded, and such a frame is applied before the call that carries it returns.
+  let inflight = null;
+  function track(promise) {
+    const tracked = promise.finally(() => { if (inflight === tracked) inflight = null; });
+    inflight = tracked;
+    return tracked;
+  }
+
+  // The owner has stopped (`stopTimers`): the Store may be closed, so a frame that waited applies nothing.
+  let stopped = false;
+
   // Apply one frame and route its result through the same changed postprocessing an installed-driver tick
-  // uses. Returns the application result so a caller can decide on `changed`.
+  // uses. The application result when no point of the frame waits for a grammar, else a promise of it; the
+  // result is null where the owner stopped while the frame waited, and nothing of the frame was applied.
   function applyFrame(frame) {
-    const result = watcher.applyHarnessFrame(frame);
-    recordDiagnostics(result.diagnostics);
-    return result;
+    const prepared = watcher.prepareHarnessFrame(frame);
+    const commit = () => {
+      const result = prepared.commit();
+      recordDiagnostics(result.diagnostics);
+      return result;
+    };
+    if (prepared.wait === null) return commit();
+    return prepared.wait.then(() => (stopped ? null : commit()));
   }
 
   // pid + startedAt come from the immutable owner metadata, the same values the discovery record carries.
@@ -470,8 +494,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
 
   app.get('/api/buckets', (req, res, next) => {
     try {
-      const includeSymbols = req.query.symbols === '1';
-      const bd = activeWatcher.getBucketData({ includeSymbols });
+      const bd = activeWatcher.getBucketData();
       const s = activeWatcher.getStatus();
       res.json(bucketsPayload({ bucketData: bd, status: s, sessionId: currentSessionId, now: Date.now() }));
     } catch (e) { next(e); }
@@ -500,22 +523,21 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // HANDOFF_MAX_SUMMARY_CHARS, plus paths and JSON framing.
   app.use(express.json({ limit: '64kb' }));
 
-  // ── User overrides (§6: bDefault override) ────────────────────────────────
+  // ── Resource scores ───────────────────────────────────────────────────────
+  // The route keeps the name it had as the override write. A batch is applied whole or refused whole with 400
+  // `invalid_scores`; a valid one answers the status it leaves and whether any tier changed.
   app.post('/api/user-overrides', (req, res) => {
     // Gate: reject during replay mode (activeWatcher !== watcher)
     if (_replayController) {
-      return res.status(409).json({ error: 'replay_active', message: 'Cannot modify overrides during replay' });
+      return res.status(409).json({ error: 'replay_active', message: 'Cannot modify scores during replay' });
     }
-    const { overrides } = req.body || {};
-    if (!isOverrideMap(overrides)) {
-      return res.status(400).json({ error: 'invalid_body', message: INVALID_OVERRIDES_MESSAGE });
+    const { scores } = req.body || {};
+    if (!isScoreMap(scores)) {
+      return res.status(400).json({ error: 'invalid_body', message: INVALID_SCORES_MESSAGE });
     }
 
-    // Whole-set replacement through the named operation. The Engine owns the current epoch's override set and
-    // reports each rejected entry structurally; `overrideWarnings` is the one place those structures become
-    // the baseline warning STRINGS, because the wording is a wire fact and the Engine has no wire.
-    const replaced = watcher.replaceUserOverrides(overrides);
-    const warnings = overrideWarnings(replaced.warnings);
+    const { changed, rejected } = watcher.applyScores(scores);
+    if (rejected.length > 0) return res.status(400).json(scoreRejection(rejected));
 
     // Broadcast SSE scan so dashboard refreshes
     if (sseClients.size > 0) {
@@ -523,36 +545,46 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
       for (const c of sseClients) { try { c.write(msg); } catch { sseClients.delete(c); } }
     }
 
-    const response = statusWire(watcher.getStatus());
-    if (warnings.length > 0) response.warnings = warnings;
-    res.json(response);
+    res.json({ ...statusWire(watcher.getStatus()), changed });
   });
 
   // ── Preview ──────────────────────────────────────────────────────────────────
-  // A candidate override set folded on read: nothing is applied and nothing is broadcast, so the position
-  // a consumer already sees stays where it was and the Apply it may follow with reads the same numbers.
+  // A candidate batch folded on read: nothing is applied and nothing is broadcast, so the position a consumer
+  // already sees stays where it was and the Apply it may follow with reads the same numbers.
   app.post('/api/preview', (req, res) => {
     // Refused rather than answered during Transcript Playback: the scenario would fold from the playback
     // watcher's segment, while the Apply it precedes reaches the live one.
     if (_replayController) {
-      return res.status(409).json({ error: 'replay_active', message: 'Cannot preview overrides during replay' });
+      return res.status(409).json({ error: 'replay_active', message: 'Cannot preview scores during replay' });
     }
-    const { overrides } = req.body || {};
-    if (!isOverrideMap(overrides)) {
-      return res.status(400).json({ error: 'invalid_body', message: INVALID_OVERRIDES_MESSAGE });
+    const { scores } = req.body || {};
+    if (!isScoreMap(scores)) {
+      return res.status(400).json({ error: 'invalid_body', message: INVALID_SCORES_MESSAGE });
     }
-    res.json({ scenario: watcher.readScenario(overrides) });
+    const scenario = watcher.readScenario(scores);
+    if (scenario.rejected) return res.status(400).json(scoreRejection(scenario.rejected));
+    res.json({ scenario });
+  });
+
+  // ── Score candidates ─────────────────────────────────────────────────────────
+  // The keys the live watcher's epoch holds with the tier each is scored at, the choice a score batch is made from.
+  // Refused during Transcript Playback like the writes, which reach the live watcher while the dashboard shows the playback.
+  app.get('/api/score-candidates', (req, res) => {
+    if (_replayController) {
+      return res.status(409).json({ error: 'replay_active', message: 'Cannot read score candidates during replay' });
+    }
+    res.json({ candidates: watcher.scoreCandidates() });
   });
 
   // ── Held file ────────────────────────────────────────────────────────────────
-  // The lines the active watcher holds of one path, read from the working tree now. A path it has no resource at is
-  // refused, so the route reads no file the session never held.
+  // The lines the active watcher holds of one path, read from the working tree now, with the lines its tier selects
+  // from that same text. A path it has no resource at is refused, so the route reads no file the session never held.
   app.post('/api/bucket/file', (req, res) => {
     const { path } = req.body || {};
     if (typeof path !== 'string') return res.status(400).json({ error: 'invalid_body', message: INVALID_BUCKET_FILE_MESSAGE });
     const lineNumbers = activeWatcher.getHeldLines(path);
     if (lineNumbers === null) return res.status(404).json({ error: 'not_held', message: NOT_HELD_MESSAGE });
-    res.json(heldFilePayload(path, lineNumbers, nodeWorkingTree(), { fileBytes: ATTRIBUTION_LIMITS.fileBytes }));
+    res.json(heldFilePayload(path, lineNumbers, nodeWorkingTree(), { fileBytes: ATTRIBUTION_LIMITS.fileBytes }, text => activeWatcher.selectHeldLines(path, text)));
   });
 
   // ── Replay (post-v3: transcript replay for demo recording) ──────────────
@@ -587,12 +619,12 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
         replayWatcher = composeWatcher({
           sessionId: null, cwd: source.header.cwd, store: resolveStore(),
           turnNotesRoot: join(effectiveStateDir, 'turn-notes'),
-          readSession: async () => source.dialogueSnapshot, isIgnored: null, cacheTtl: () => cacheTtl,
+          readSession: async () => source.dialogueSnapshot, cacheTtl: () => cacheTtl,
         }).watcher;
       } else {
         replayWatcher = createWatcherComposition({
           sessionId: null, sourceLocator: replayPath, projectId, projectRoot,
-          stateDir: effectiveStateDir, store: resolveStore(), isIgnored: null,
+          stateDir: effectiveStateDir, store: resolveStore(),
           cacheTtl,
         });
       }
@@ -658,21 +690,17 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
 
   // Identity and consistency failures keep their explicit HTTP status.
   const PREPARE_ERROR_STATUS = {
-    stale_bucket_summary: 409,
     token_not_found: 404,
     token_collision: 500,
   };
 
   app.post('/api/handoff/prepare', (req, res, next) => {
     try {
-      const {
-        paths_to_keep, skills_to_keep, summary, next_task,
-        observed_segment, load_token: existingToken,
-      } = req.body || {};
-      const out = watcher.prepareHandoff({
-        pathsToKeep: paths_to_keep, skillsToKeep: skills_to_keep, summary, nextTask: next_task,
-        observedSegment: observed_segment, loadToken: existingToken,
-      });
+      const body = req.body || {};
+      const unknown = unknownPrepareParameters(body);
+      if (unknown) return res.status(400).json(unknownPrepareReply(unknown));
+      const { summary, next_task, load_token } = body;
+      const out = watcher.prepareHandoff({ summary, nextTask: next_task, loadToken: load_token });
       if (out.status === 'error') {
         return res.status(PREPARE_ERROR_STATUS[out.error] ?? 400).json(out);
       }
@@ -991,13 +1019,14 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // unwired owner has nothing to be idle about, and a dashboard-less session must still attach.
   //
   // The caller ends its tick as soon as this has run, so an acquisition tick performs no live advance — one
-  // Source advance per tick, and no frame ends the tick.
+  // Source advance per tick, and no frame ends the tick. A frame that waits for a grammar leaves the retained
+  // candidate as it is, and the tick is the promise of the installation.
   function runAcquisition() {
     // Resolution runs only while no candidate has been retained. Once a locator resolves, recursive
     // directory scans stop for good and the candidate itself is what gets retried.
     if (candidate === null) {
       const now = _nowMono();
-      if (now < nextResolveMono) return;
+      if (now < nextResolveMono) return undefined;
       // An explicitly supplied locator is ALREADY resolved, so it never costs a directory scan. Only an
       // owner that was given none searches, and only that search follows the backoff schedule.
       const found = sourceLocator
@@ -1007,44 +1036,58 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
         const step = RESOLVE_BACKOFF_MS[Math.min(resolveAttempts, RESOLVE_BACKOFF_MS.length - 1)];
         resolveAttempts += 1;
         nextResolveMono = now + step;
-        return;
+        return undefined;
       }
       candidate = createSourceDriver({ sourceLocator: found, firstReadableTransition: 'replace' });
     }
     // The retained candidate is advanced in Source Reconstruction mode on every tick until its Source is
     // readable. No frame means the Source is not readable yet, which ends the tick.
     const frame = candidate.advance({ captureMode: 'replay' });
-    if (!frame) return;
+    if (!frame) return undefined;
+    const installing = candidate;
+    const installed = (result) => {
+      if (result === null) return;
+      driver = installing;
+      candidate = null;
+      // Discovery already exists from listen time, so this is a rewrite from the installed driver. Its failure
+      // keeps the installed driver and the previous record, with no public warning: the record is a discovery
+      // convenience and the owner is already serving.
+      if (publishedDiscoveryPaths.size > 0) writeDiscovery(currentSessionId);
+      // The successful initial `replace` takes the SAME changed postprocessing an installed-driver tick takes,
+      // so it writes the normal changed snapshot and emits one SSE scan.
+      afterApplication(result.changed);
+    };
     // Application failure installs nothing: the candidate is discarded so a later tick rebuilds from a
     // fresh reader rather than continuing from a cursor whose frame never landed.
+    const discarded = (error) => { candidate = null; throw error; };
     let result;
-    try { result = applyFrame(frame); }
-    catch (error) { candidate = null; throw error; }
-    driver = candidate;
-    candidate = null;
-    // Discovery already exists from listen time, so this is a rewrite from the installed driver. Its failure
-    // keeps the installed driver and the previous record, with no public warning: the record is a discovery
-    // convenience and the owner is already serving.
-    if (publishedDiscoveryPaths.size > 0) writeDiscovery(currentSessionId);
-    // The successful initial `replace` takes the SAME changed postprocessing an installed-driver tick takes,
-    // so it writes the normal changed snapshot and emits one SSE scan.
-    afterApplication(result.changed);
+    try { result = applyFrame(frame); } catch (error) { return discarded(error); }
+    return result instanceof Promise ? result.then(installed, discarded) : installed(result);
   }
 
-  // One tick. Shared by the synchronous bootstrap and the recurring timer.
-  function runPollTick() {
-    if (driver === null) { runAcquisition(); return; }
+  // The installed driver's tick: at most one Source advance and one frame, applied before the tick ends or, when it waits for a grammar, by the promise the tick answers.
+  function runLiveTick() {
     // The idle gate applies ONLY to installed-driver polling: if the last advance was recent and no SSE
     // client needs a push, skip the tick.
     const now = _nowMono();
-    if (sseClients.size === 0 && (now - lastAdvanceMono) < IDLE_HEARTBEAT_MS) return;
+    if (sseClients.size === 0 && (now - lastAdvanceMono) < IDLE_HEARTBEAT_MS) return undefined;
     const frame = driver.advance({ captureMode: 'live' });
     // Recorded BEFORE the application so a throwing advance still marks this tick as recent work, which is
     // what stops a persistently failing Source from being retried at full timer frequency.
     lastAdvanceMono = _nowMono();
     // No frame is not distinguished from temporary Source unavailability: both mean no applicable increment,
     // and the tick still owes its rate-lamp advance, its SSE tick and its idle check.
-    afterApplication(frame ? applyFrame(frame).changed : false);
+    if (!frame) { afterApplication(false); return undefined; }
+    const result = applyFrame(frame);
+    if (!(result instanceof Promise)) { afterApplication(result.changed); return undefined; }
+    return result.then((applied) => { if (applied !== null) afterApplication(applied.changed); });
+  }
+
+  // One tick. Shared by the synchronous bootstrap and the recurring timer. A promise answers a tick whose frame waits for a grammar, and none a tick that is done; a tick that finds one waiting is dropped, not queued.
+  function runPollTick() {
+    if (inflight !== null) return undefined;
+    const tick = driver === null ? runAcquisition() : runLiveTick();
+    return tick instanceof Promise ? track(tick) : undefined;
   }
 
   function startPolling() {
@@ -1053,11 +1096,12 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
       // A blocking Source-advance or application error after startup is owner-fatal: it stops the timer and
       // notifies the sink at most once. The non-blocking operations inside the tick catch their own faults,
       // so anything reaching here is the Source or the application itself.
-      try { runPollTick(); }
-      catch (error) {
+      const fatal = (error) => {
         if (process.env.SW_DEBUG) console.error('[poll]', error);
         failOwner(error);
-      }
+      };
+      try { runPollTick()?.catch(fatal); }
+      catch (error) { fatal(error); }
     }, pollIntervalMs);
     pollTimer.unref?.();
   }
@@ -1075,7 +1119,14 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // `rotate_session` MCP fallback). There is no rotation coordinator Module: rotation is a host concern
   // because only the host owns the driver, and the application is told about it through one `rotate` frame.
 
+  // The rotation behind both ingresses, in order behind the frame that waits: the result when nothing waits, else a promise of it.
   function doRotation(newSessionId, transcriptPath) {
+    if (inflight !== null) return track(inflight.then(() => rotate(newSessionId, transcriptPath)));
+    const result = rotate(newSessionId, transcriptPath);
+    return result instanceof Promise ? track(result) : result;
+  }
+
+  function rotate(newSessionId, transcriptPath) {
     // A duplicate-session notification retains driver, application and discovery state and produces no frame.
     if (newSessionId === currentSessionId) return { ok: true, noop: true };
 
@@ -1100,56 +1151,59 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
       captureMode: 'live',
     };
 
+    const rotatedTo = (result) => {
+      if (result === null) throw new Error('the owner has stopped');
+      const oldSessionId = currentSessionId;
+      driver = rotated;
+      currentSessionId = newSessionId;
+      // The new session gets an immediate snapshot on its first changed tick, so a snapshot written
+      // just before the rotation cannot suppress it.
+      lastSnapshotMono = -Infinity;
+
+      // Discovery: write the new record, then retire the old path. A rewrite failure keeps the installed
+      // candidate and the previous record and returns the existing warning.
+      const oldStateFile = join(effectiveStateDir, `${safeSessionId(oldSessionId)}.json`);
+      const published = writeDiscovery(newSessionId);
+      let warning;
+      if (published.ok) {
+        if (published.path !== oldStateFile) {
+          try { unlinkSync(oldStateFile); publishedDiscoveryPaths.delete(oldStateFile); } catch { /* already gone */ }
+        }
+      } else {
+        warning = 'state_file_write_failed';
+      }
+
+      // Rate Lamp advances ONCE under the new session identity, so the new session's ledger is keyed before any
+      // reader sees it. No snapshot is written and no SSE is sent from rotation: the installed driver's ordinary
+      // live polling owns both, and the throttle reset above guarantees the next changed tick writes.
+      try { advanceRateLampToCurrent(watcher, currentSessionId, { forcePoll: false }); }
+      catch (e) { if (process.env.SW_DEBUG) console.error('[rotate rate-lamp]', e.message); }
+
+      const port = server.address()?.port;
+      const url = port ? `http://127.0.0.1:${port}` : null;
+      const out = { ok: true, old_session_id: oldSessionId, new_session_id: newSessionId, url };
+      if (warning) out.warning = warning;
+      return out;
+    };
+
     // Blocking finalization failure must leave driver, discovery, application identity and the snapshot
     // throttle exactly as they were, then take the owner-fatal path — the application has already refused
     // the transition, so continuing would serve a half-rotated owner.
+    const refused = (error) => { failOwner(error); throw error; };
     let result;
-    try { result = applyFrame(frame); }
-    catch (error) { failOwner(error); throw error; }
-
-    const oldSessionId = currentSessionId;
-    driver = rotated;
-    currentSessionId = newSessionId;
-    // The new session gets an immediate snapshot on its first changed tick, so a snapshot written
-    // just before the rotation cannot suppress it.
-    lastSnapshotMono = -Infinity;
-
-    // Discovery: write the new record, then retire the old path. A rewrite failure keeps the installed
-    // candidate and the previous record and returns the existing warning.
-    const oldStateFile = join(effectiveStateDir, `${safeSessionId(oldSessionId)}.json`);
-    const published = writeDiscovery(newSessionId);
-    let warning;
-    if (published.ok) {
-      if (published.path !== oldStateFile) {
-        try { unlinkSync(oldStateFile); publishedDiscoveryPaths.delete(oldStateFile); } catch { /* already gone */ }
-      }
-    } else {
-      warning = 'state_file_write_failed';
-    }
-
-    // Rate Lamp advances ONCE under the new session identity, so the new session's ledger is keyed before any
-    // reader sees it. No snapshot is written and no SSE is sent from rotation: the installed driver's ordinary
-    // live polling owns both, and the throttle reset above guarantees the next changed tick writes.
-    try { advanceRateLampToCurrent(watcher, currentSessionId, { forcePoll: false }); }
-    catch (e) { if (process.env.SW_DEBUG) console.error('[rotate rate-lamp]', e.message); }
-    void result;
-
-    const port = server.address()?.port;
-    const url = port ? `http://127.0.0.1:${port}` : null;
-    const out = { ok: true, old_session_id: oldSessionId, new_session_id: newSessionId, url };
-    if (warning) out.warning = warning;
-    return out;
+    try { result = applyFrame(frame); } catch (error) { return refused(error); }
+    return result instanceof Promise ? result.then(rotatedTo, refused) : rotatedTo(result);
   }
 
   // Registered after the terminal error boundary, so a throw here would reach Express's default HTML page;
   // this route answers with the boundary's JSON instead. An application that refuses the rotate frame has
   // already taken the owner-fatal path inside doRotation, so what arrives here is a candidate Source failure,
   // which nothing else logs: its cause is written whatever SW_DEBUG says.
-  app.post('/api/rotate', (req, res) => {
+  app.post('/api/rotate', async (req, res) => {
     const { session_id, transcript_path } = req.body || {};
     if (!session_id) return res.status(400).json({ ok: false, error: 'missing_session_id' });
     let result;
-    try { result = doRotation(session_id, transcript_path); }
+    try { result = await doRotation(session_id, transcript_path); }
     catch (err) {
       console.error('[rotate]', err);
       return res.status(500).json({ error: 'internal' });
@@ -1175,7 +1229,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // path — a failed sweep is best-effort and the rows stay pending for the next process start.
   let sweepTimer = null;
   function scheduleStartupMaintenance() {
-    if (disableTelemetrySweep || sweepTimer) return;
+    if (disableTelemetrySweep || sweepTimer || stopped) return;
     sweepTimer = setTimeout(() => {
       // Wrap the SYNCHRONOUS resolveStore() in the promise chain too: getStore() throws if the store is
       // not yet initialized, and a throw escaping this timer callback would be an uncaughtException (no
@@ -1212,14 +1266,14 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
           // archival path is this owner's own rather than a second table. It reconstructs into THIS owner's
           // store, which is what keeps an injected-store harness sweeping its own database. The project
           // context is the composition's NEUTRAL one: the sweep selects by pending telemetry, so the session
-          // it reaches may belong to another project, and this owner's `projectRoot` would exclude that
-          // session's resources against a boundary they were never inside.
+          // it reaches may belong to another project, and this owner's `projectRoot` would be the base of that
+          // session's relative paths, which they were never under.
           replaySession: (sid, txPath) => replaySessionTelemetry(sid, txPath, {
             store: resolveStore(),
             onDiagnostics: recordDiagnostics,
             createWatcher: ({ store: reconciled, sessionId: sid2, sourceLocator }) => createWatcherComposition({
               sessionId: sid2, sourceLocator, projectId: null, projectRoot: null,
-              stateDir: effectiveStateDir, store: reconciled, isIgnored: null,
+              stateDir: effectiveStateDir, store: reconciled,
               // The cache lifetime is NOT neutral the way the project context is: it prices the C ratio, so a
               // reconstructed session is measured under this owner's lifetime rather than resolving one of
               // its own.
@@ -1261,14 +1315,21 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // first /api/status, /api/history and /api/buckets are populated rather than racing a promise. A bootstrap
   // acquisition or application error THROWS out of `createServer` and prevents owner startup: there is no
   // half-started owner, and the caller's startup-failure cleanup skips current-segment finalization.
-  runPollTick();
-  scheduleStartupMaintenance();
+  // The owner has a first frame or none yet to acquire, and publishes nothing before it: a first frame that waits for a grammar is the promise `started` is, which
+  // the caller awaits before it lists, and which rejects with the cause where the frame cannot be applied.
+  const bootstrap = runPollTick();
+  let started = Promise.resolve();
+  if (bootstrap === undefined) {
+    scheduleStartupMaintenance();
+  } else {
+    started = bootstrap.then(scheduleStartupMaintenance);
+  }
 
   // startMs goes out as `startedAt` so the CLI writes the SAME timestamp to the state file that
   // /api/health reports — the two report one reading.
   return {
-    app, server, sseClients, startPolling, startedAt: startMs, applyEffectiveRatio,
-    stopTimers: () => { clearInterval(pollTimer); clearInterval(pingTimer); if (sweepTimer) clearTimeout(sweepTimer); },
+    app, server, sseClients, startPolling, startedAt: startMs, applyEffectiveRatio, started,
+    stopTimers: () => { stopped = true; clearInterval(pollTimer); clearInterval(pingTimer); if (sweepTimer) clearTimeout(sweepTimer); },
     doRotation, currentSessionId: () => currentSessionId, turnService, turnReadService,
     // Listen-time discovery creation, and every later republication, go through the one writer. It REPORTS
     // its outcome: the caller decides whether a failure prevents startup or is merely logged.
@@ -1392,7 +1453,7 @@ if (typeof __CLI_BUNDLE__ === 'undefined' && process.argv[1] && import.meta.url 
   const cacheTtl = resolveClaudeCodeCacheTtl();
   const watcher = createWatcherComposition({
     sessionId, sourceLocator: jsonlPath, projectId, projectRoot,
-    stateDir: PORT_DIR, store: getStore(), isIgnored: projectRoot ? loadIsIgnored(projectRoot) : null,
+    stateDir: PORT_DIR, store: getStore(),
     cacheTtl,
   });
   let failOwner;   // forward-declared: the sink is defined below, beside the shutdown it reuses

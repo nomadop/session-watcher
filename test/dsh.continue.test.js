@@ -12,11 +12,11 @@ const COMMAND_ID = 'command-1';
 const TOKEN = 'sw-handoff-token';
 const CHECKPOINT_TEXT = `[Session Watcher] Context cleared by /sw-continue. Handoff token: ${TOKEN}`;
 
-// The DSH values `clearSurface` is handed, in the shapes DSH gives them: a brand that is the identity, the frozen checkpoint source and a user message carrying an id.
+// The DSH values `clearSurface` is handed, in the shapes DSH gives them: a brand that is the identity, the frozen checkpoint source, which names the command only when there is one, and a user message carrying an id.
 let messages = 0;
 const kit = {
   CompactionId: id => id,
-  compactCheckpointSource: (compactionId, sourceCommandId) => Object.freeze({ kind: 'compact-checkpoint', compactionId, sourceCommandId }),
+  compactCheckpointSource: (compactionId, sourceCommandId) => Object.freeze({ kind: 'compact-checkpoint', compactionId, ...(sourceCommandId === undefined ? {} : { sourceCommandId }) }),
   createUserMessage: ({ content, source }) => ({ id: `message-${++messages}`, role: 'user', content, source }),
 };
 
@@ -77,6 +77,29 @@ test('every event of the transaction carries the one compaction id and the comma
   assert.equal(summary.data.sourceCommandId, COMMAND_ID);
   assert.deepEqual(replacement.data.source, kit.compactCheckpointSource(compactionId, COMMAND_ID));
   assert.deepEqual(end.data, { compactionId, sourceCommandId: COMMAND_ID, turn: null });
+});
+
+test('a clear that names the turn it runs in and no command carries that turn on its start and end and no command id anywhere, not even an undefined one', () => {
+  const { session, run } = clear({ commandId: undefined, turn: 3 });
+  run();
+  const [start, summary, replacement, end] = session.appended;
+  const { compactionId } = start.data;
+  assert.deepEqual(start.data, { compactionId, turn: 3 });
+  assert.deepEqual(end.data, { compactionId, turn: 3 });
+  assert.equal(Object.hasOwn(summary.data, 'sourceCommandId'), false);
+  assert.deepEqual(replacement.data.source, kit.compactCheckpointSource(compactionId));
+  assert.equal(Object.hasOwn(replacement.data.source, 'sourceCommandId'), false);
+  const automaticText = [{ type: 'text', text: `[Session Watcher] Context cleared for automatic handoff. Handoff token: ${TOKEN}` }];
+  assert.deepEqual(replacement.data.content, automaticText);
+  assert.deepEqual(summary.data.summary, automaticText);
+  assert.deepEqual(typesOf(session), ['compaction/start', 'compaction/summary', 'user/message', 'compaction/end']);
+});
+
+test('a clear that is told no turn is owned by none, as the command\'s is', () => {
+  const { session, run } = clear();
+  run();
+  assert.equal(session.appended[0].data.turn, null);
+  assert.equal(session.appended[3].data.turn, null);
 });
 
 test('the summary lists every node after the head in surface order, priced by their heuristic tokens, with no model call record', () => {

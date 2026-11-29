@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { composeWatcher } from '../dsh/src/composition.js';
+import { planSummary } from '../lib/inner-seal/summary.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { openStore, closeStore } from '../lib/store.js';
 import { dshCallLog, editableTree, readResultText, toolUseIdOf } from './helpers/attribution-fixtures.js';
@@ -36,7 +37,7 @@ function composed(t, files = FILES) {
   const tree = editableTree(files);
   const composition = composeWatcher({
     sessionId: SESSION, cwd: '/repo', store, turnNotesRoot: join(tmpdir(), 'sw-held-view-notes'),
-    readSession: async () => ({ events: [] }), isIgnored: null, cacheTtl: () => null, workingTree: tree.workingTree,
+    readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree: tree.workingTree,
   });
   return { ...composition, store, tree };
 }
@@ -166,5 +167,34 @@ describe('the held skills', () => {
     const { skills } = heldView(events);
     assert.deepEqual(skills, new Map([['domain', 'Domain body']]));
     assert.deepEqual([...skills.keys()], liveSkills(watcher));
+  });
+});
+
+// ── The keys the summary tail lists ──────────────────────────────────────────
+
+// The keys a summary tail lists of a held view, which the model answers its scores under.
+// With no working directory a file is written by its whole key, so a line is a key.
+const listedKeys = held => planSummary([{ own: false, kind: 'other', text: 'a note' }], held).tailText
+  .split('\n').filter(line => /^(\/|skill:)/u.test(line)).sort();
+const candidateKeys = watcher => watcher.scoreCandidates().map(({ key }) => key).sort();
+
+describe('the keys the summary tail lists', () => {
+  test('are the very keys the live watcher offers as score candidates: a file by its path as the Engine keys it, a skill behind the `skill:` prefix', (t) => {
+    const { watcher, heldView } = composed(t);
+    const { events } = dshCallLog(CALLS);
+    feedLive(watcher, events);
+    assert.deepEqual(listedKeys(heldView(events)), ['/repo/src/a.js', '/repo/src/b.js']);
+    assert.deepEqual(listedKeys(heldView(events)), candidateKeys(watcher));
+
+    const skilled = composed(t);
+    const log = sessionLog([
+      turnStart(), userMessage({ text: 'Work.' }),
+      stepStart({ step: 1 }), skillCall(1, 'c1', 'tdd'), skillResult(1, 'c1', 'TDD body'), stepEnd({ step: 1 }),
+      stepStart({ step: 2 }), skillCall(2, 'c2', 'grill'), skillResult(2, 'c2', 'Grill body'), stepEnd({ step: 2 }),
+      turnEnd(),
+    ]);
+    feedLive(skilled.watcher, log);
+    assert.deepEqual(listedKeys(skilled.heldView(log)), ['skill:grill', 'skill:tdd']);
+    assert.deepEqual(listedKeys(skilled.heldView(log)), candidateKeys(skilled.watcher));
   });
 });

@@ -16,7 +16,6 @@ const CAP_BINDING_GROWTH = 100_000;
 function makeEngine() {
   return createMeasurementEngine({
     resolveModelPolicy: () => ({ cRatio: 10, contextCapacity: 1_000_000 }),
-    resolveResourcePolicy: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
   });
 }
 

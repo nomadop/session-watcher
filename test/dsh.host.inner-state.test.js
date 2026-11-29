@@ -70,7 +70,8 @@ function sessionAtMinimum(id, listed = STATE_TOOLS) {
     if (step === 1) events.push(listed.length === 0 ? requestHeader() : { ...requestHeader(), data: { ...requestHeader().data, header: { ...requestHeader().data.header, tools: listed } } });
     events.push(assistantMessage({ text: `reply 1.${step} ${'z'.repeat(40_000)}`, step }), stepEnd({ step }));
   }
-  events.push(turnEnd());
+  // The turn is still open: it ends on the empty message of the step that has produced nothing yet, which is no finished answer, so the seal takes every step.
+  events.push(assistantMessage({ step: INNER_QUOTE.minSteps + 1 }), turnEnd());
   for (const event of events) session.append(event.type, event.data, ...(event.surfaceOp === undefined ? [] : [{ surfaceOp: event.surfaceOp }]));
   return session;
 }
@@ -98,7 +99,7 @@ const llmSummarizing = () => ({
   listConfigurableProviders: () => [],
   async* stream(options) {
     const count = Number(/slot numbers "1" to "(\d+)"/.exec(options.messages.at(-1).content[0].text)[1]);
-    const text = JSON.stringify(Object.fromEntries(Array.from({ length: count }, (_, index) => [String(index + 1), `summary ${index + 1}`])));
+    const text = JSON.stringify({ scores: {}, notes: Object.fromEntries(Array.from({ length: count }, (_, index) => [String(index + 1), `summary ${index + 1}`])) });
     yield { type: 'block-start', index: 0, blockType: 'text' };
     yield { type: 'text-delta', index: 0, text };
     yield { type: 'block-end', index: 0, block: { type: 'text', text } };
@@ -118,15 +119,15 @@ async function sealThroughHost(t, session, answer, { services = {}, agents = fak
     llm: llmSummarizing(), tokenMeter: fakeTokenMeter(), fs: fakeFs(), agents, attachments: {}, sessionProjections: projections, ...services,
   });
   applyHost(ctx, {
-    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR, innerKit: innerKit(), readSettings: () => DEFAULT_SETTINGS,
   });
   await settled();
   const before = session.seq;
   const decision = { kind: 'enter', messages: [] };
   const payload = { agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal, modelSelection: SELECTION };
-  // The epoch model listener answers beside the seal, each with the decision `next()` answered.
-  if (cancelled === undefined) assert.deepEqual(await ctx.emit('agent/pre-step', payload, async () => decision), [decision, decision]);
+  // The epoch model listener and the calibration's answer beside the seal, each with the decision `next()` answered.
+  if (cancelled === undefined) assert.deepEqual(await ctx.emit('agent/pre-step', payload, async () => decision), [decision, decision, decision]);
   else await assert.rejects(ctx.emit('agent/pre-step', payload, async () => decision), cancelled);
   ctx.dispose();
   return { projections, appended: session.snapshotEvents().slice(before), lines };

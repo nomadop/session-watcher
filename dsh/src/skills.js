@@ -28,3 +28,16 @@ export function registerSkills(ctx, { skillsDir }) {
     });
   }
 }
+
+/** The skill whose directory holds the auto handoff's instructions beside the manual skill's. */
+const HANDOFF_SKILL = 'sw-handoff';
+
+/**
+ * The text of the auto handoff's entry: the body of `AUTO.md` in the manual skill's own directory under `skillsDir`, behind the absolute path of that directory, which the instructions' relative resources (`NOTES.md`, `SUMMARY.md`) resolve against. The file is read at each call, and a read that fails throws.
+ * It is no skill: `registerSkills` registers a directory's `SKILL.md` alone, so the file adds no skill and no command.
+ */
+export function autoEntryText({ skillsDir }) {
+  const directory = join(skillsDir, HANDOFF_SKILL);
+  const body = readFileSync(join(directory, 'AUTO.md'), 'utf8').trim();
+  return [`Base directory for this handoff: ${directory}`, 'Resolve the relative paths below against the base directory before using them.', '', body].join('\n');
+}

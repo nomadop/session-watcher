@@ -122,7 +122,7 @@ async function ratiosOf(real, routes) {
   initStore(join(process.env.TMPDIR, 'store.sqlite'));
   const fake = createFakeContext({ sessions, readSession: async () => ({ session: {}, inheritedEventCount: 0, events: [] }), llm: real.llm, settings: real.settings, sibling: real });
   const { table } = applyHost(fake, {
-    defineTool: definition => definition, storePath: join(process.env.TMPDIR, 'store.sqlite'), turnNotesRoot: join(process.env.TMPDIR, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: join(process.env.TMPDIR, 'store.sqlite'), turnNotesRoot: join(process.env.TMPDIR, 'turn-notes'),
     skillsDir: fileURLToPath(new URL('../../skills/', import.meta.url)),
   });
   await new Promise(resolve => setImmediate(resolve));

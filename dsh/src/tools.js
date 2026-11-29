@@ -1,7 +1,12 @@
-// dsh/src/tools.js — the session watcher's agent tools on the DSH host: the Claude Code MCP tool set minus `rotate_session` and `load_handoff`, each answering for the calling agent's own session, `watcher_status` also for any session it names.
-// Descriptions and the parameter descriptions `index.js` declares are `index.js`'s, word for word; `watcher_status`'s `sessionId` exists on this host alone. A returned value is the JSON the Claude Code tool's text encodes, `watcher_status`'s without its `url`, and a watcher method's throw propagates as the tool's error.
-import { bucketsPayload, bucketSummaryPayload, loadedHandoffPayload, statusDigest, statusWireWithLedger } from '../../lib/wire.js';
+// dsh/src/tools.js — the session watcher's agent tools on the DSH host: the Claude Code MCP tool set minus `rotate_session` and `load_handoff`, each answering for the calling agent's own session, `watcher_status` and `get_bucket_summary` also for any session they name.
+// Descriptions and the parameter descriptions `index.js` declares are `index.js`'s, word for word; the `sessionId` of `watcher_status` and `get_bucket_summary` exists on this host alone. A returned value is what the Claude Code tool's text carries: the JSON it encodes, `watcher_status`'s without its `url` and with a `reuse` beside its `reading`, or, for `get_bucket_summary` and `get_score_candidates`, the text itself; a watcher method's throw propagates as the tool's error.
+import {
+  bucketSummaryText, loadedHandoffPayload, scoreBatchOf, scoreCandidatesText, statusDigest, statusWireWithLedger,
+} from '../../lib/wire.js';
+import { unknownPrepareParameters, unknownPrepareReply } from '../../lib/handoff.js';
+import { realPathOf } from '../../lib/real-path.js';
 import { getLiveLedger } from '../../lib/rate-lamp-manager.js';
+import { reuseTable } from '../../lib/reuse-table.js';
 import { buildTurnPage } from '../../lib/turn-page.js';
 import { createTurnReadService } from '../../lib/turn-read-service.js';
 import { UNUSABLE_POSITIONS_MESSAGE, withLoadRecovery } from '../../lib/turn-tool-recovery.js';
@@ -9,11 +14,18 @@ import { parseLineagePositions } from '../../lib/lineage-headlines.js';
 import { TURN_ADDRESS_RE, TURN_PAGE_BOUNDARY_RE } from '../../lib/turn.js';
 import { HISTORY_EXCERPT_CHARS } from '../../lib/turn-history-budget.js';
 import { createDshTurnRecovery } from '../../lib/harness/dsh/turn-recovery.js';
+import { autoEntryOf } from '../../lib/harness/dsh/auto-entry.js';
 import { titleRenameFailed, writeDiagnostic } from './watcher-table.js';
 
 const OUTPUT = {
   schema: { type: 'object', additionalProperties: true },
   render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+};
+
+// A tool whose reply is text a model reads as it stands: the two lists of resources, each path written from the session's working directory and never from a home directory, since DSH reads `~` as a directory's name (`nodeWorkingTree`).
+const TEXT_OUTPUT = {
+  schema: { type: 'string' },
+  render: (_args, value) => [{ type: 'text', text: value }],
 };
 
 // The checks `index.js`'s zod schemas make and a DSH string parameter cannot declare.
@@ -82,21 +94,28 @@ export function createHandoffDelivery({ table, store, sessionTitle = () => undef
 
 /**
  * The tool definitions over `table`.
- * Each call waits for its target session's watcher to leave `bootstrapping` — the calling session's, or the one `watcher_status` names — and lets the wait's rejection — a failed watcher's diagnostic message, an abort, a missing entry — propagate as the tool's error.
+ * Each permitted call waits for its target session's watcher to leave `bootstrapping` — the calling session's, or the one `watcher_status` or `get_bucket_summary` names — and lets the wait's rejection — a failed watcher's diagnostic message, an abort, a missing entry — propagate as the tool's error.
  * A `sessionId` the table has not observed goes through `resolvePersisted(sessionId, signal)`, which ensures the persisted record it finds and answers it, or null when the host has no such session, which the tool reports as an error naming the id.
- * `store` is the store the turn reads go through; `now` stamps `get_bucket_summary`.
+ * `store` is the store the turn reads go through; `publish(sessionId)` signals that a session's readings changed, which `apply_scores` does when a tier changed.
+ * `get_turn_skeleton` and `submit_turn_notes` capture the calling session up to the entry its surface owns when an auto handoff is under way (`captureBoundOf`), the conversation before it with the last working turn, and as the manual handoff does otherwise, the turn that asks excluded.
+ * When `bucketScoreEnabled()` is true, both scoring tools throw with instructions to skip scoring. Otherwise `apply_scores` answers `{ changed }`, or the shared rejection body of a batch refused whole, as data, its keys as the call submitted them; a call without `scores`, or with an `others` outside `N` and `A`, fails in the registry's parameter check before the tool runs. `others` sets each candidate `scores` leaves out, in the one batch the watcher judges whole.
  *
- * @param {{ defineTool: Function, table: { get: Function, waitLive: Function }, store: object, now?: () => number,
- *   resolvePersisted?: (sessionId: string, signal: AbortSignal) => Promise<object|null> }} options
+ * @param {{ defineTool: Function, table: { get: Function, waitLive: Function, eventFacts: Function }, store: object, publish?: (sessionId: string) => void,
+ *   resolvePersisted?: (sessionId: string, signal: AbortSignal) => Promise<object|null>, bucketScoreEnabled?: () => boolean }} options
  * @returns {object[]}
  */
 export function createTools({
-  defineTool, table, store, now = Date.now, resolvePersisted = async () => null,
+  defineTool, table, store, publish = () => {}, resolvePersisted = async () => null, bucketScoreEnabled = () => false,
 }) {
   const recovery = createDshTurnRecovery();
+  const assertScoringAvailable = () => {
+    if (bucketScoreEnabled()) {
+      throw new Error('Automatic resource scoring is enabled. Skip this scoring step and do not retry. If preparing a handoff, continue with the current resource tiers.');
+    }
+  };
 
-  const tool = ({ name, description, parameters = {}, check = () => {}, run }) => defineTool({
-    name, description, parameters, output: OUTPUT,
+  const tool = ({ name, description, parameters = {}, output = OUTPUT, check = () => {}, run }) => defineTool({
+    name, description, parameters, output,
     async execute(args, exec) {
       check(args);
       const sessionId = exec.agent.session.id;
@@ -104,6 +123,24 @@ export function createTools({
       return lossless(await run(args, { ...entry, sessionId, session: exec.agent.session }));
     },
   });
+
+  // The bound of a capture the calling session's auto handoff holds: the seq of the entry its surface owns (`autoEntryOf`), read from the session's event facts at each call, so the skeleton and a submission in a later host turn keep to the same bound; none with no entry owned, which leaves the manual capture.
+  const captureBoundOf = ({ sessionId, session }) => {
+    const index = table.eventFacts(sessionId);
+    const entry = index === null ? null : autoEntryOf(index, session.surface.nodes);
+    return entry?.owned ? entry.seq : undefined;
+  };
+
+  // The watcher of the session a tool reads: the one `sessionId` names, else the calling session's.
+  const targetWatcher = async (sessionId, exec) => {
+    const target = sessionId ?? exec.agent.session.id;
+    if (sessionId !== undefined && table.get(sessionId).state === 'unobserved'
+      && await resolvePersisted(sessionId, exec.signal) === null) {
+      throw new Error(`session ${sessionId} is neither running nor persisted on this host`);
+    }
+    const { watcher, cwd } = await table.waitLive(target, exec.signal);
+    return { target, watcher, cwd };
+  };
 
   const turnReads = ({ sessionId, dialogueSource, dialogueProjection }) => createTurnReadService({
     store: () => store, sessionId: () => sessionId, dialogueSource, dialogueProjection, recovery,
@@ -114,61 +151,77 @@ export function createTools({
       name: 'watcher_status',
       description: "Report whether the Session Watcher is running, the dashboard URL where the host serves one, and one session's current reading: lamp, phase (the wallet clock's), br, u, gEma (smoothed context growth, tokens per call), L, B, model and alert.",
       parameters: {
-        sessionId: { type: 'string', description: 'Session to read. Defaults to the calling session; any session this host has run or persisted is readable, and one that has ended is reconstructed first.' },
+        sessionId: { type: 'string', description: 'Session to read. Defaults to the calling session; any session this host has run or persisted is readable, and one that has ended is reconstructed first. Before continuing a subagent, read it by its agent id: estimate the share of reuse.bucketTokens the next task needs from get_bucket_summary on the same id, and continue the subagent where reuse.continueAtShare at that share is true, else start a fresh one; a minor fix within 5 calls may continue it either way.' },
       },
       output: OUTPUT,
       async execute({ sessionId }, exec) {
-        const target = sessionId ?? exec.agent.session.id;
-        if (sessionId !== undefined && table.get(sessionId).state === 'unobserved'
-          && await resolvePersisted(sessionId, exec.signal) === null) {
-          throw new Error(`session ${sessionId} is neither running nor persisted on this host`);
-        }
-        const { watcher } = await table.waitLive(target, exec.signal);
-        return lossless({
-          running: true, sessionId: target, reading: statusDigest(statusWireWithLedger(watcher.getStatus(), getLiveLedger(target))),
-        });
+        const { target, watcher } = await targetWatcher(sessionId, exec);
+        const status = watcher.getStatus();
+        const reading = statusDigest(statusWireWithLedger(status, getLiveLedger(target)));
+        const { dead, paths, skills } = watcher.getBucketData();
+        const { L, g, cRatio } = status;
+        const reuse = reuseTable({ L, g, cRatio, dead, rows: [...paths, ...skills] });
+        return lossless({ running: true, sessionId: target, reading, reuse });
+      },
+    }),
+    defineTool({
+      name: 'get_bucket_summary',
+      description: "List what the session's current context holds: each file and skill with its token size, beside the session id and the segment.",
+      parameters: {
+        sessionId: { type: 'string', description: 'Session to read. Defaults to the calling session; any session this host has run or persisted is readable, and one that has ended is reconstructed first.' },
+      },
+      output: TEXT_OUTPUT,
+      async execute({ sessionId }, exec) {
+        const { target, watcher, cwd } = await targetWatcher(sessionId, exec);
+        return bucketSummaryText(watcher.getBucketData(), target, { cwd });
       },
     }),
     tool({
-      name: 'get_bucket_summary',
-      description: "Return the current context bucket structure (files, skills) with each row's token size and the session's br, so the agent can decide what to carry over before the context reset the host offers.",
-      run: (_args, { watcher, sessionId }) => bucketSummaryPayload(bucketsPayload({
-        bucketData: watcher.getBucketData({ includeSymbols: true }), status: watcher.getStatus(), sessionId, now: now(),
-      })),
+      name: 'get_score_candidates',
+      description: 'List the resources the session holds and the tier each counts at.',
+      output: TEXT_OUTPUT,
+      check: assertScoringAvailable,
+      run: (_args, { watcher, cwd }) => {
+        assertScoringAvailable();
+        return scoreCandidatesText(watcher.scoreCandidates(), { cwd });
+      },
+    }),
+    tool({
+      name: 'apply_scores',
+      description: 'Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill takes N or A.',
+      parameters: {
+        scores: { type: 'object', required: true, additionalProperties: true, description: '{ "<key>": "N" | "R" | "S" | "A" } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file\'s whole path' },
+        others: { type: 'string', enum: ['N', 'A'], description: '"N" | "A": the tier of every resource scores leaves out; omit to leave them unchanged' },
+      },
+      check: assertScoringAvailable,
+      run: ({ scores, others }, { watcher, sessionId, cwd }) => {
+        assertScoringAvailable();
+        const { batch, refusal } = scoreBatchOf(scores, others, watcher.scoreCandidates(), { cwd }, realPathOf);
+        const { changed, rejected } = watcher.applyScores(batch);
+        if (rejected.length > 0) return refusal(rejected);
+        if (changed) publish(sessionId);
+        return { changed };
+      },
     }),
     tool({
       name: 'prepare_handoff',
-      description: 'Persist a keep/discard decision + structured summary before the context reset the host offers; returns a human-readable token to restore context in the next segment.',
+      description: 'Store a handoff of the current work before the context reset the host offers. It keeps the files and skills the tiers set by apply_scores give, and returns the load token the next segment restores it by.',
       parameters: {
-        paths_to_keep: {
-          type: 'array',
-          description: 'Files to carry over with optional symbol hints; lines are auto-populated from B_rebuild data',
-          items: {
-            type: 'object',
-            additionalProperties: true,
-            properties: {
-              path: { type: 'string', required: true, description: 'File path (project-relative)' },
-              symbols: { type: 'array', items: { type: 'string' }, description: 'Key symbols to focus on in this file (function/class names)' },
-            },
-          },
-        },
-        skills_to_keep: { type: 'array', items: { type: 'string' }, description: 'Skill names to carry over (e.g. "systematic-debugging", "brainstorming")' },
-        load_token: { type: 'string', description: 'Existing token to revise. An undelivered handoff keeps its token and changes only the parameters passed — the others keep their stored values, and `skills_to_keep: []` or `next_task: ""` clears its own. A delivered handoff is immutable, so passing its token creates a new handoff from the parameters given, under a new token. Omit to create new' },
-        summary: { type: 'string', description: 'Structured summary of current work state' },
-        next_task: { type: 'string', description: 'What comes next' },
-        observed_segment: { type: 'integer', description: 'Segment index from get_bucket_summary, for a consistency check' },
+        load_token: { type: 'string', description: 'Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one.' },
+        summary: { type: 'string', description: 'Structured summary of the current work state' },
+        next_task: { type: 'string', description: 'The task the handoff carries on, in one line, such as the user\'s request under way; handoffs are listed and found by it. On a revision "" clears it' },
       },
-      run: ({
-        paths_to_keep, skills_to_keep, summary, next_task, observed_segment, load_token,
-      }, { watcher }) => watcher.prepareHandoff({
-        pathsToKeep: paths_to_keep, skillsToKeep: skills_to_keep, summary, nextTask: next_task,
-        observedSegment: observed_segment, loadToken: load_token,
-      }),
+      // The registry's schema does not bound the names, so a call naming one this tool no longer takes is refused here, as data.
+      run: (args, { watcher }) => {
+        const unknown = unknownPrepareParameters(args);
+        if (unknown) return unknownPrepareReply(unknown);
+        return watcher.prepareHandoff({ summary: args.summary, nextTask: args.next_task, loadToken: args.load_token });
+      },
     }),
     tool({
       name: 'get_turn_skeleton',
       description: 'Write the current context epoch to a turn skeleton file and a notes file whose `## NOTE[T]` headings are the slot set, and return both paths, the snapshot id to submit against, and the protocol for filling them.',
-      run: (_args, { watcher }) => watcher.getTurnSkeleton(),
+      run: (_args, entry) => entry.watcher.getTurnSkeleton({ upTo: captureBoundOf(entry) }),
     }),
     tool({
       name: 'submit_turn_notes',
@@ -176,7 +229,7 @@ export function createTools({
       parameters: {
         snapshot_id: { type: 'string', required: true, description: 'snapshot_id from get_turn_skeleton' },
       },
-      run: ({ snapshot_id }, { watcher }) => watcher.submitTurnNotes({ snapshot_id }),
+      run: ({ snapshot_id }, entry) => entry.watcher.submitTurnNotes({ snapshot_id }, { upTo: captureBoundOf(entry) }),
     }),
     tool({
       name: 'turn_page',

@@ -12,22 +12,25 @@ export const RATIO = 12.5;
 
 const cached = (cacheRead, { input = 0, cacheWrite = 0 } = {}) => ({ inputTokens: input, outputTokens: 100, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite });
 
-// A request that reads `target` back: its step, the model request, the loop's dispatch and the answer. The dispatch is what proves the request a recall.
-function recallStep({ turn, step, target, usage }) {
+// A request that reads `target` back: its step, the model request, the loop's dispatch and the answer. The dispatch is what proves the request a recall. The events are made in the order the log holds them, so their seqs rise with it. With `proofAfterEnd` the step ends on the request alone and the dispatch and the answer follow, the order of a log whose step end came before the evidence.
+function recallStep({ turn, step, target, usage, proofAfterEnd = false }) {
   const call = readCall(`r${turn}-${step}`, target);
+  const start = stepStart({ turn, step });
   const request = assistantMessage({ text: 'reading back', model: MODEL, turn, step, toolCalls: [call], usage });
+  const early = proofAfterEnd ? stepEnd({ turn, step }) : null;
   const dispatch = toolCall({ turn, step, callId: call.id, name: call.name, arguments: call.arguments });
   const answer = toolResult({ turn, step, callId: call.id, text: 'the event text' });
-  return { request, dispatch, answer, events: [stepStart({ turn, step }), request, dispatch, answer, stepEnd({ turn, step })] };
+  const end = early ?? stepEnd({ turn, step });
+  return { request, dispatch, answer, end, events: early === null ? [start, request, dispatch, answer, end] : [start, request, end, dispatch, answer] };
 }
 
 const plain = (turn, step, usage) => assistantMessage({ text: 'work', model: MODEL, turn, step, usage });
 
 /**
- * The log as `{ event, tag }` entries to feed in order, `tag` naming the events a test reads: `P` the first post's request, `P-proof` its dispatch, `d3` the withdrawn recall request, `d3-proof` its dispatch, `carrier-2`, `P2`, `P2-proof`.
- * The head is the first main call; a carrier lists the 7 calls before each post, whole steps. With `usageFirstBehind` false the first call behind the first carrier is an interrupted call that reported no usage, and the recall request follows it.
+ * The log as `{ event, tag }` entries to feed in order, `tag` naming the events a test reads: `P` the first post's request, `P-proof` its dispatch, `P-end` the end of its step, `d3` the withdrawn recall request, `d3-proof` its dispatch, `d3-end`, `carrier-2`, `P2`, `P2-proof`, `P2-end`.
+ * The head is the first main call; a carrier lists the 7 calls before each post, whole steps. With `usageFirstBehind` false the first call behind the first carrier is an interrupted call that reported no usage, and the recall request follows it. `secondPostRead` is the cached read of the second post, which the recall's bill follows, and `secondProofAfterEnd` puts the second post's dispatch and answer behind the end of its step.
  */
-export function recallLog({ usageFirstBehind = true } = {}) {
+export function recallLog({ usageFirstBehind = true, secondPostRead = 16_500, secondProofAfterEnd = false } = {}) {
   const head = plain(1, 1, cached(3000));
   const first = Array.from({ length: 7 }, (_, index) => plain(1, index + 2, cached(3100 + 100 * index)));
   const seal1 = pricedSeal(first, undefined, { cRatio: RATIO });
@@ -38,7 +41,7 @@ export function recallLog({ usageFirstBehind = true } = {}) {
     ...first.map(event => ({ event, tag: 'work' })),
     ...seal1.events.map(event => ({ event, tag: 'seal-1' })),
     ...(usageFirstBehind ? [] : [{ event: interrupted, tag: 'interrupted' }]),
-    ...post.events.map(event => ({ event, tag: event === post.request ? 'P' : event === post.dispatch ? 'P-proof' : 'P-step' })),
+    ...post.events.map(event => ({ event, tag: event === post.request ? 'P' : event === post.dispatch ? 'P-proof' : event === post.end ? 'P-end' : 'P-step' })),
   ];
   if (!usageFirstBehind) return entries;
   const pending = Array.from({ length: 7 }, (_, index) => (index === 2
@@ -46,14 +49,14 @@ export function recallLog({ usageFirstBehind = true } = {}) {
     : { request: plain(3, index + 1, cached(10_000 + 100 * (index + 1))), events: [] }));
   const withdrawn = pending.flatMap(each => [each.request, ...each.events.filter(event => event !== each.request)]);
   for (const [index, each] of pending.entries()) {
-    if (index === 2) entries.push(...each.events.map(event => ({ event, tag: event === each.request ? 'd3' : event === each.dispatch ? 'd3-proof' : 'd3-step' })));
+    if (index === 2) entries.push(...each.events.map(event => ({ event, tag: event === each.request ? 'd3' : event === each.dispatch ? 'd3-proof' : event === each.end ? 'd3-end' : 'd3-step' })));
     else entries.push({ event: each.request, tag: 'work' });
   }
   const seal2 = pricedSeal(withdrawn, undefined, { cRatio: RATIO });
-  const second = recallStep({ turn: 4, step: 1, target: head.seq, usage: cached(16_500, { input: 100, cacheWrite: 400 }) });
+  const second = recallStep({ turn: 4, step: 1, target: head.seq, usage: cached(secondPostRead, { input: 100, cacheWrite: 400 }), proofAfterEnd: secondProofAfterEnd });
   entries.push(
     ...seal2.events.map(event => ({ event, tag: event === seal2.carrier ? 'carrier-2' : 'seal-2' })),
-    ...second.events.map(event => ({ event, tag: event === second.request ? 'P2' : event === second.dispatch ? 'P2-proof' : 'P2-step' })),
+    ...second.events.map(event => ({ event, tag: event === second.request ? 'P2' : event === second.dispatch ? 'P2-proof' : event === second.end ? 'P2-end' : 'P2-step' })),
   );
   return entries;
 }
@@ -63,7 +66,7 @@ export function recallLog({ usageFirstBehind = true } = {}) {
  */
 export function afterPostLog(how) {
   const entries = recallLog();
-  const through = entries.findLastIndex(entry => entry.tag === 'P-step') + 1;
+  const through = entries.findLastIndex(entry => entry.tag === 'P-end') + 1;
   const head = entries[0].event;
   const call = readCall('x', head.seq);
   const request = assistantMessage({ text: 'reading back', model: MODEL, turn: 3, step: 1, toolCalls: [call], usage: cached(10_100) });

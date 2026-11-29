@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { INNER_QUOTE } from '../../lib/inner-seal/quote.js';
 import { standingUsages } from './dsh-selection-oracle.js';
-import { CARRIER_KIND, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_STEPS, slotNotes, turnOf } from './dsh-shipped-loop.js';
+import { CARRIER_KIND, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_STEPS, slotNotes, turnOf, untilLive } from './dsh-shipped-loop.js';
 
 const [scenario] = process.argv.slice(2);
 const ROOT = realpathSync(process.env.TMPDIR);
@@ -165,6 +165,7 @@ async function sessionOf(rig, name) {
   for (const file of FILES) writeFileSync(join(dir, file), textOf(lines(file, 30)));
   const selection = { provider: 'mock', model: 'loop-model' };
   const agent = await harness.create(`${name}-${Date.now().toString(16)}`, selection, { cwd: dir });
+  await untilLive(call, agent.session.id);
   assert.deepEqual(await call('inner-mode/select', { sessionId: agent.session.id, enabled: true }), { ok: true, value: {} });
   return { dir, agent, session: agent.session, turn: text => turnOf(agent, llm, text) };
 }
@@ -219,7 +220,7 @@ async function ordinaryScenario({ name, toolUpdate }) {
 }
 
 const SCENARIOS = {
-  // Mid-turn seals over real tool calls, then seals at a turn's start: the ranges open with a model step or with the admitted question.
+  // Mid-turn seals over real tool calls, then seals at a turn's start, which leave the previous turn's final answer behind their carrier: every range opens with a model step.
   async 'stage-points-chain'() {
     const model = modelOf(join(ROOT, 'chain'));
     const rig = await mountShippedLoop({ tools: true, summary, reply: model.reply });
@@ -234,9 +235,9 @@ const SCENARIOS = {
     const result = await qualify({ session: run.session, call: rig.call, model, label: 'chain' });
     assert.equal(result.seals.length, 6);
     assert.ok(result.counts.every(count => count === SEAL_STEPS), `each seal falls at the count the long turn's script is sized by: ${result.counts.join(', ')}`);
-    assert.deepEqual(result.heads, ['assistant', 'assistant', 'assistant', 'assistant', 'user/message:user', 'user/message:user'],
-      'the first range and each seal fired in the middle of the long turn open with the model step that follows the carrier, the seals at a turn\'s start with the admitted question');
-    assert.ok(result.posts.length === 6 && result.posts.every(post => post.stands), 'the call behind every carrier stands, those behind a seal at a turn\'s start after the question that opens their range');
+    assert.deepEqual(result.heads, ['assistant', 'assistant', 'assistant', 'assistant', 'assistant', 'assistant'],
+      'the first range and each seal fired in the middle of the long turn open with the model step that follows the carrier, the seals at a turn\'s start with the final answer the seal before left behind its carrier');
+    assert.ok(result.posts.length === 6 && result.posts.every(post => post.stands), 'the call behind every carrier stands, those behind a seal at a turn\'s start after the question that follows the answer left behind');
     console.log(JSON.stringify({ chain: { seals: result.seals.length, requests: result.requests, standing: result.standing, heads: result.heads, counts: result.counts, posts: result.posts } }));
     await rig.ctx.fiber.dispose();
   },

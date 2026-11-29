@@ -20,9 +20,11 @@ import { LOCATE_HIT_RECOVERY, SEARCH_HIT_RECOVERY, TURN_NOTICE } from '../lib/ha
 import { createTurnReadService } from '../lib/turn-read-service.js';
 import { closeStore, openStore } from '../lib/store.js';
 import { countsToTokens } from '../lib/token-estimate.js';
+import * as transcript from './helpers/transcript-fixtures.js';
 import { observationsOf, transcriptBytes } from './helpers/transcript-fixtures.js';
 import {
-  CC_HOME, CWD, SILENT_TREE, ccCallLog, ccReadResultText, ccToolUseIdOf, editableTree, linesText, watchedTree,
+  CC_HOME, CWD, SILENT_TREE, assertEstimateReads, assertValuedApart, bucketWithoutBaseline, ccCallLog, ccReadResultText, ccToolUseIdOf, contributionsOf,
+  editableTree, linesText, watchedTree,
 } from './helpers/attribution-fixtures.js';
 
 const SESSION = 's-attributed';
@@ -59,7 +61,7 @@ function watch({
 }) {
   const watcher = createWatcherComposition({
     sessionId, sourceLocator: file, projectId: 'p-attributed', projectRoot, stateDir: join(dir, 'state'), store,
-    isIgnored: null, cacheTtl: null, workingTree,
+    cacheTtl: null, workingTree,
   });
   const diagnostics = [];
   let driver = null;
@@ -85,8 +87,20 @@ function watch({
   };
 }
 
-// Everything a reader of the watcher can see of the Engine's belief, as the JSON it writes.
-const stateOf = watcher => JSON.parse(JSON.stringify({ buckets: watcher.getBucketData(), history: watcher.getHistory() }));
+// What a reader of the watcher can see of the Engine's belief, as the JSON it writes, in two parts. The state is what the
+// Source and the records fix: the attribution, the resident totals, the residual and the growth. The baseline is what the
+// tree at the time of the reading adds, the estimates each point's files are valued at, and every figure read against it.
+const BASELINE_FIELDS = ['bDefault', 'x', 'u', 'pp', 'amberStockL'];
+const omit = (row, keys) => Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
+const stateOf = watcher => JSON.parse(JSON.stringify({
+  buckets: bucketWithoutBaseline(watcher.getBucketData()),
+  history: watcher.getHistory().map(point => omit(point, BASELINE_FIELDS)),
+}));
+const baselineOf = watcher => JSON.parse(JSON.stringify({
+  bucket: watcher.getBucketData().bDefault,
+  contributions: contributionsOf(watcher.getBucketData()),
+  history: watcher.getHistory().map(({ bDefault, x, u, pp }) => ({ bDefault, x, u, pp })),
+}));
 const pathsOf = watcher => watcher.getBucketData().paths;
 const pathKeysOf = watcher => pathsOf(watcher).map(row => row.path).sort();
 const rowFor = (watcher, path) => pathsOf(watcher).find(row => row.path === path);
@@ -97,14 +111,16 @@ function runLive({ store, workingTree, entries, cuts = [], sessionId }) {
   const rig = watch({ store, workingTree, sessionId });
   rig.snapshot(entries.slice(0, 1));
   const states = [];
+  const baselines = [];
   let from = 1;
   for (const cut of cuts) {
     rig.feed(entries.slice(from, cut));
     from = cut;
     states.push(stateOf(rig.watcher));
+    baselines.push(baselineOf(rig.watcher));
   }
   rig.feed(entries.slice(from));
-  return { rig, states, final: stateOf(rig.watcher) };
+  return { rig, states, baselines, final: stateOf(rig.watcher), finalBaseline: baselineOf(rig.watcher) };
 }
 
 const recordCount = (store, sessionId) => store._db
@@ -159,6 +175,8 @@ const SESSION_CALLS = [
 const SESSION_LOG = ccCallLog(SESSION_CALLS);
 // The resources the Engine holds once each of those calls is folded in.
 const PATHS_AFTER_CALL = [[A], [A], [A], [A], [A, B]];
+// The read of the first call is valued at the usage of the step after it, the second point.
+const FIRST_VALUED = 1;
 
 // ── Which frames write a record ──────────────────────────────────────────────
 
@@ -246,7 +264,7 @@ describe('the Attribution Records a session keeps', () => {
 
   test('replay frames and a frame that names no capture mode write no record and still replay the records the session holds', () => {
     const store = newStore();
-    const { final } = runLive({ store, workingTree: treeOf().workingTree, entries: SESSION_LOG.entries });
+    const { final, finalBaseline } = runLive({ store, workingTree: treeOf().workingTree, entries: SESSION_LOG.entries });
     const { batches } = reduceClaudeCodeSnapshot(readClaudeCodeRows(transcriptBytes(SESSION_LOG.entries), { atEof: true }).rows);
     const appendFrame = mode => ({ transition: 'append', batches, sourceObserved: true, ...mode });
     const frames = {
@@ -260,7 +278,8 @@ describe('the Attribution Records a session keeps', () => {
       const rig = watch({ store, workingTree: emptied.workingTree });
       replay(rig);
       assert.deepEqual(stateOf(rig.watcher), final, `${name} replays the records over a tree that holds nothing`);
-      assert.deepEqual(emptied.calls, UNTOUCHED, name);
+      assertValuedApart(baselineOf(rig.watcher), finalBaseline, FIRST_VALUED, `${name} values the files at the tree the rebuild finds, which holds none`);
+      assertEstimateReads(emptied.calls, name, { text: false });
       assert.equal(recordCount(store, SESSION), 4, `${name} wrote nothing`);
       assert.deepEqual(rig.diagnostics, []);
     }
@@ -269,6 +288,7 @@ describe('the Attribution Records a session keeps', () => {
       const rig = watch({ store, workingTree: treeOf().workingTree, sessionId: ELSEWHERE });
       replay(rig);
       assert.deepEqual(stateOf(rig.watcher), final, `${name} matches a session with no record against the tree`);
+      assert.deepEqual(baselineOf(rig.watcher), finalBaseline, `${name} reads the baseline of the same tree as the live run`);
       assert.equal(recordCount(store, ELSEWHERE), 0, `${name} wrote nothing for it either`);
     }
   });
@@ -373,9 +393,9 @@ describe('Source Reconstruction', () => {
     ...entry, message: { ...entry.message, model },
   }));
 
-  test('with records, a tree that is emptied or rewritten changes nothing, and nothing is read from it', () => {
+  test('with records, a tree that is emptied or rewritten changes nothing, and nothing is matched against it', () => {
     const store = newStore();
-    const { final } = runLive({ store, workingTree: treeOf().workingTree, entries: SESSION_LOG.entries });
+    const { final, finalBaseline } = runLive({ store, workingTree: treeOf().workingTree, entries: SESSION_LOG.entries });
 
     const afters = {
       emptied: {},
@@ -386,10 +406,16 @@ describe('Source Reconstruction', () => {
       const rig = watch({ store, workingTree: tree.workingTree });
       rig.snapshot(SESSION_LOG.entries);
       assert.deepEqual(stateOf(rig.watcher), final, name);
+      assertValuedApart(baselineOf(rig.watcher), finalBaseline, FIRST_VALUED, `${name}: the baseline is the tree's of the rebuild`);
       assert.deepEqual(pathKeysOf(rig.watcher), PATHS_AFTER_CALL.at(-1), name);
-      assert.deepEqual(tree.calls, UNTOUCHED, name);
+      assertEstimateReads(tree.calls, name, { text: name === 'rewritten' });
       assert.deepEqual(rig.diagnostics, [], name);
     }
+
+    const same = watch({ store, workingTree: treeOf().workingTree });
+    same.snapshot(SESSION_LOG.entries);
+    assert.deepEqual(stateOf(same.watcher), final);
+    assert.deepEqual(baselineOf(same.watcher), finalBaseline, 'over the tree the live run read, each point is as the live run left it');
 
     const bare = watch({ store, workingTree: watchedTreeOf({}).workingTree, sessionId: ELSEWHERE });
     bare.snapshot(SESSION_LOG.entries);
@@ -398,7 +424,7 @@ describe('Source Reconstruction', () => {
 
   test('a Source cut back to an earlier prefix, rebuilt from the records, leaves the calls before the cut as the live run had them', () => {
     const store = newStore();
-    const { states } = runLive({
+    const { states, baselines } = runLive({
       store, workingTree: treeOf().workingTree, entries: SESSION_LOG.entries, cuts: SESSION_LOG.cuts,
     });
     assert.ok(new Set(states.map(state => JSON.stringify(state))).size === states.length, 'each call moved the state');
@@ -409,7 +435,14 @@ describe('Source Reconstruction', () => {
       rig.snapshot(SESSION_LOG.entries.slice(0, cut));
       assert.deepEqual(stateOf(rig.watcher), states[index], `after call ${index + 1}`);
       assert.deepEqual(pathKeysOf(rig.watcher), PATHS_AFTER_CALL[index], `after call ${index + 1}`);
-      assert.deepEqual(tree.calls, UNTOUCHED, `after call ${index + 1}`);
+      const sameTree = watch({ store, workingTree: treeOf().workingTree });
+      sameTree.snapshot(SESSION_LOG.entries.slice(0, cut));
+      assert.deepEqual(baselineOf(sameTree.watcher), baselines[index], `after call ${index + 1}, over the tree the live run read`);
+      // The calls before the first usage after a read are not valued yet, and the tree holds nothing to value afterwards.
+      if (index > 0) assertValuedApart(baselineOf(rig.watcher), baselines[index], FIRST_VALUED, `after call ${index + 1}, over a tree that holds nothing`);
+      // A call's files are valued at the next step's usage: the cut after the first call has none to value.
+      if (index === 0) assert.deepEqual(tree.calls, UNTOUCHED, `after call ${index + 1}`);
+      else assertEstimateReads(tree.calls, `after call ${index + 1}`, { text: false });
     });
   });
 
@@ -438,6 +471,7 @@ describe('Source Reconstruction', () => {
     second.snapshot(SESSION_LOG.entries);
 
     assert.deepEqual(stateOf(first.watcher), stateOf(second.watcher));
+    assert.deepEqual(baselineOf(first.watcher), baselineOf(second.watcher));
     assert.deepEqual(pathKeysOf(first.watcher), [A, B], 'the reconstruction attributes by match');
 
     tree.set({ [B]: TREE[B] });
@@ -650,6 +684,110 @@ describe('attribution by text', () => {
     near(skill.totalSpent, 75.10204081632654, 'the skill\'s spend');
     assert.deepEqual(pathKeysOf(rig.watcher), []);
     assert.equal(recordCount(store, SESSION), 0, 'a skill is not matched, so it keeps no record');
+    assert.deepEqual(rig.diagnostics, []);
+  });
+});
+
+// ── The readings a rebuild takes again ───────────────────────────────────────
+
+describe('the readings of the files a Claude Code rebuild takes again', () => {
+  // Two branches off the first call's result: the one the transcript is first fed with reads b.js and ends, the one written
+  // after it reads b.js again under another tool use id. The rows of a call carry the usage the stock grows by.
+  const stock = (read, written) => transcript.usage({ input: 2, output: 40, cacheRead: read, cacheWrite: written });
+  const QUESTION = transcript.userMessage({ uuid: 'u-q', text: 'Work on the module.', timestamp: transcript.ts(1) });
+  const callOf = (uuid, parentUuid, file, toolUseId, at, usage) => transcript.assistantToolUse({
+    uuid, parentUuid, messageId: `m-${uuid}`, toolUseId, name: 'Read', input: { file_path: file }, timestamp: transcript.ts(at), usage,
+  });
+  const resultOf = (uuid, parentUuid, toolUseId, lines, at) => transcript.toolResult({
+    uuid, parentUuid, toolUseId, content: ccReadResultText(lines), timestamp: transcript.ts(at),
+  });
+  const endOf = (uuid, parentUuid, at, usage) => transcript.assistantObservation({
+    uuid, parentUuid, messageId: `m-${uuid}`, blocks: [{ type: 'text', text: 'That is done.' }], timestamp: transcript.ts(at), usage,
+  });
+  // A file of rows too many for the R budget, whose estimate at R is the rows it clips to under a header that counts the
+  // lines the disk holds: at a longer disk the same rows are worth a longer header.
+  const LONG_LINES = Array.from({ length: 60 }, (_, index) => `export const row${index + 1} = '${'x'.repeat(30)}';`);
+  const LONG = { [A]: linesText(LONG_LINES) };
+  const LONGER = { [A]: linesText([...LONG_LINES, ...LONG_LINES]) };
+  const FIRST = [
+    callOf('a-1', 'u-q', 'src/a.js', 'toolu_a', 2, transcript.usage({ input: 3, output: 40, cacheWrite: 50_000 })),
+    resultOf('r-1', 'a-1', 'toolu_a', A_LINES, 3),
+  ];
+  const ABANDONED = [
+    callOf('a-2', 'r-1', 'src/b.js', 'toolu_b', 4, stock(50_000, 2_000)),
+    resultOf('r-2', 'a-2', 'toolu_b', LONG_LINES, 5),
+    endOf('a-3', 'r-2', 6, stock(52_000, 2_000)),
+  ];
+  const REPLACING = [
+    callOf('a-2x', 'r-1', 'src/b.js', 'toolu_b2', 7, stock(50_000, 2_000)),
+    resultOf('r-2x', 'a-2x', 'toolu_b2', LONG_LINES, 8),
+    endOf('a-3x', 'r-2x', 9, stock(52_000, 2_000)),
+  ];
+  // The first file has lost its later lines since the first call read it, and the second, which the branches read, holds
+  // what they read twice over. A file is worth the smaller of its estimate and the rows held of it, so the first is worth
+  // less at the disk now than the rows its call held, and the second, scored R, is worth its clip of them under a longer
+  // header: each tells the estimate it was read at from the one at the disk now.
+  const READ_ON = { [A]: linesText(A_LINES), [B]: linesText(LONG_LINES) };
+  const SHORTENED = {
+    [A]: linesText(A_LINES.slice(0, 2)),
+    [B]: linesText([...LONG_LINES, ...LONG_LINES]),
+  };
+
+  test('after a stale branch, the points of the calls the new branch shares with the old are valued as they were read, and the calls only the new branch makes at the disk of the rebuild', () => {
+    const tree = treeOf(READ_ON);
+    const rig = watch({ store: newStore(), workingTree: tree.workingTree });
+    rig.snapshot([QUESTION]);
+    rig.feed([...FIRST, ...ABANDONED]);
+    tree.set(SHORTENED);
+    const frame = rig.feed(REPLACING);
+    assert.deepEqual([frame.transition, frame.captureMode], ['replace', 'replay'], 'the new branch makes the old one stale');
+
+    // The run that was on the new branch all along, the disk shortened after the first call's file was valued at the second
+    // point and before the new branch's own call was folded.
+    const oracleTree = treeOf(READ_ON);
+    const oracle = watch({ store: newStore(), workingTree: oracleTree.workingTree, sessionId: ELSEWHERE });
+    oracle.snapshot([QUESTION]);
+    oracle.feed([...FIRST, REPLACING[0]]);
+    oracleTree.set(SHORTENED);
+    oracle.feed(REPLACING.slice(1));
+    // The scores are the epoch's own, so the run that was rebuilt and the one that was not take the same.
+    for (const watcher of [rig.watcher, oracle.watcher]) watcher.applyScores({ [B]: 'R' });
+
+    assert.equal(rig.watcher.getHistory().length, 3, 'the abandoned branch\'s points are gone');
+    assert.deepEqual(baselineOf(rig.watcher), baselineOf(oracle.watcher));
+    assert.deepEqual(stateOf(rig.watcher), stateOf(oracle.watcher));
+
+    // A cold install of the new branch over the shortened disk takes the first file at it, and so is told from both.
+    const cold = watch({ store: newStore(), workingTree: treeOf(SHORTENED).workingTree, sessionId: 's-cold' });
+    cold.snapshot([QUESTION, ...FIRST, ...REPLACING]);
+    cold.watcher.applyScores({ [B]: 'R' });
+    assert.notDeepEqual(baselineOf(cold.watcher), baselineOf(rig.watcher));
+    assert.deepEqual(rig.diagnostics, []);
+  });
+
+  test('a rotate frame leaves the readings of the session it leaves behind, so a call of the new one that carries the same tool use id is valued at the disk of the rotate', () => {
+    const log = ccCallLog([{ name: 'Read', input: { file_path: 'src/a.js' }, content: ccReadResultText(LONG_LINES) }]);
+    const tree = treeOf(LONG);
+    const rig = watch({ store: newStore(), workingTree: tree.workingTree });
+    rig.snapshot(log.entries.slice(0, 1));
+    rig.feed(log.entries.slice(1));
+    rig.watcher.applyScores({ [A]: 'R' });
+    const before = rig.watcher.getBucketData().bDefault;
+
+    tree.set(LONGER);
+    const rotatedFile = join(dir, 'rotated.jsonl');
+    writeFileSync(rotatedFile, transcriptBytes(log.entries));
+    const initial = createClaudeCodeSourceDriver({ sourceLocator: rotatedFile, firstReadableTransition: 'append' }).advance({ captureMode: 'live' });
+    rig.apply({
+      transition: 'rotate', sessionId: ELSEWHERE, sourceLocator: rotatedFile, batches: initial.batches, sourceObserved: true, captureMode: 'live',
+    });
+    rig.watcher.applyScores({ [A]: 'R' });
+
+    const cold = watch({ store: newStore(), workingTree: treeOf(LONGER).workingTree, sessionId: 's-cold' });
+    cold.snapshot(log.entries);
+    cold.watcher.applyScores({ [A]: 'R' });
+    assert.notEqual(cold.watcher.getBucketData().bDefault, before, 'precondition: the same rows under a longer header are worth more');
+    assert.equal(rig.watcher.getBucketData().bDefault, cold.watcher.getBucketData().bDefault);
     assert.deepEqual(rig.diagnostics, []);
   });
 });

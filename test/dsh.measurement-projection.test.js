@@ -8,7 +8,9 @@ import { reduceDshEvent, reduceDshSnapshot } from '../lib/harness/dsh/transcript
 import { modelPolicyFor } from '../lib/model-policy.js';
 import { DEFAULT_CACHE_TTL } from '../lib/constants.js';
 import { assistantMessage, toolResult, reusedCallIdAcrossSteps, REUSED_CALL_ID_FILES } from './helpers/dsh-events.js';
-import { dshRig, filesUnder } from './helpers/attribution-fixtures.js';
+import {
+  MODEL, dshObservations, dshRig, filesUnder, readResultText,
+} from './helpers/attribution-fixtures.js';
 
 // The files the log of the reused call id reads, under the session directory the Projection is built with.
 const { interpreters } = dshRig({ files: filesUnder('/repo', REUSED_CALL_ID_FILES), cwd: '/repo' });
@@ -100,5 +102,27 @@ describe('DSH Measurement Projection', () => {
       assert.ok(!('scratch' in call.context) && !('frameCtx' in call.context));
     }
     assert.ok(calls[0].run.scratch instanceof Map);
+  });
+
+  describe('per-point file values', () => {
+    const FILES = { 'src/a.js': ['one', 'two', 'three'] };
+    const usage = { type: 'usage', messageId: 'step-1', model: MODEL, timestamp: 1, usage: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } };
+
+    test('a read and a skill load make one file-values record before the step, which holds the file and not the skill', () => {
+      const rig = dshRig({ files: filesUnder('/repo', FILES), cwd: '/repo' });
+      const projection = createDshMeasurementProjection({
+        cwd: '/repo', resolveModelPolicy: rig.context.resolveModelPolicy, ...rig.interpreters, valueFiles: rig.valueFiles,
+      });
+      const read = dshObservations({
+        name: 'read', args: { file_path: 'src/a.js' }, text: readResultText('/repo/src/a.js', FILES['src/a.js']), callId: 'call_1',
+      });
+      const skill = dshObservations({ name: 'skill', args: { name: 'tdd' }, text: SKILL_TEXT, callId: 'call_2' });
+      const records = recordsOf(projection, [read.use, read.result, skill.use, skill.result, usage]);
+
+      assert.deepEqual(records.map(record => record.type), ['effect', 'residual', 'effect', 'file-values', 'step']);
+      const { values } = records.find(record => record.type === 'file-values');
+      // '/repo/src/a.js (total lines: 3)\n1: one\n2: two\n3: three' is 54 characters, at MODEL's 4 to the token.
+      assert.deepEqual(values, [{ resourceKey: '/repo/src/a.js', R: 54 / 4, S: 54 / 4, A: 54 / 4 }]);
+    });
   });
 });

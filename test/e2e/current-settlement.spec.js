@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
-import { zh } from '../../dsh/src/client/locales.js';
+import { en, zh } from '../../dsh/src/client/locales.js';
 import { MONITOR_CSS } from '../../dsh/src/client/scope.js';
+import { clearing, handoffPayload, handoffRow, paying, scoreRow, slotRow } from '../helpers/dsh-monitor-wire.js';
 
 if (process.env.SW_PLAYWRIGHT_CHANNEL) test.use({ channel: process.env.SW_PLAYWRIGHT_CHANNEL });
 
@@ -16,12 +17,15 @@ test.beforeAll(async () => {
         import { createRoot } from 'react-dom/client';
         import { InnerCompactionView } from './dsh/src/client/monitor-view.js';
         import { createMonitorStores } from './dsh/src/client/monitor-store.js';
-        import { zh } from './dsh/src/client/locales.js';
+        import { en, zh } from './dsh/src/client/locales.js';
         const stores = createMonitorStores({ call: (endpoint, body) => globalThis.monitorCall(endpoint, body) });
-        const t = (key, params) => zh[key].replace(/\\{(\\w+)\\}/g, (_, name) => params[name]);
+        const locale = document.documentElement.lang === 'en' ? en : zh;
+        const t = (key, params) => locale[key].replace(/\\{(\\w+)\\}/g, (_, name) => params[name]);
+        const root = createRoot(document.getElementById('root'));
         globalThis.signalRows = () => stores.signal('session');
-        createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode, null,
-          React.createElement(InnerCompactionView, { monitor: stores.for('session'), t })));
+        globalThis.showMonitorSession = sessionId => root.render(React.createElement(React.StrictMode, null,
+          React.createElement(InnerCompactionView, { monitor: stores.for(sessionId), sessionId, t })));
+        globalThis.showMonitorSession('session');
       `,
     },
     bundle: true, write: false,
@@ -52,11 +56,126 @@ const initial = {
 // The adjusted cost is 100 for the summary call, 30 for the cache rebuild and 600 for the recall request net of the rebuild it already counted.
 const composition = [/压缩摘要.*100.*13\.7%/, /缓存重建.*30.*4\.1%/, /召回请求净增.*600.*82\.2%/];
 
-async function mount(page, read) {
+async function mount(page, read, lang = 'zh') {
   await page.exposeFunction('monitorCall', async (endpoint, body) => ({ ok: true, value: await read(endpoint, body) }));
-  await page.setContent('<div id="root"></div>');
+  await page.setContent(`<html lang="${lang}"><div id="root"></div></html>`);
   await page.addScriptTag({ content: client });
 }
+
+test('SW Events numbers live wallet alarms within each segment in log order and keeps them under Warnings only without opening a drawer', async ({ page }) => {
+  const first = { id: 4, time: 1, epoch: 0, lap: 3, lamp: 'amber', br: 0.129, u: 2.44, L: 84_000, bDefault: 60_000.25 };
+  const next = { ...first, id: 8, lap: 8, lamp: 'red', br: 0.31, L: 90_000 };
+  const newSegment = { ...first, id: 9, epoch: 1 };
+  let rows = { attempts: [], handoffs: [], walletAlerts: [first] };
+  await mount(page, (endpoint) => {
+    expect(endpoint).toBe('inner-monitor');
+    return rows;
+  });
+
+  await page.addStyleTag({ content: MONITOR_CSS });
+  await page.evaluate(() => {
+    const theme = document.documentElement.style;
+    theme.setProperty('--dsw-alias-interactive-bg-hover', 'rgb(1, 2, 3)');
+    theme.setProperty('--dsw-alias-state-warn-primary', 'rgb(162, 96, 0)');
+    theme.setProperty('--dsw-alias-state-error-primary', 'rgb(173, 36, 52)');
+    theme.setProperty('--dsw-alias-label-tertiary', 'rgb(98, 102, 108)');
+  });
+  const row = page.getByRole('treeitem').filter({ hasText: '分段 #1', has: page.getByText('渐深', { exact: true }) });
+  await expect(row.locator('[data-part="title"]')).toHaveText('分段 #1 提醒 #1');
+  await expect(row.locator('sub')).toHaveCount(0);
+  await row.hover();
+  await expect(row).not.toHaveCSS('background-color', 'rgb(1, 2, 3)');
+  for (const reading of ['渐深', '账单溢价 12%', '归一化位置 2.4', '上下文存量 84000', '重建基线 60000', '工作上下文 24000']) {
+    await expect(row.getByText(reading, { exact: true })).toBeVisible();
+  }
+  await expect(row.getByText('渐深', { exact: true })).toHaveCSS('color', 'rgb(162, 96, 0)');
+  await expect(row.getByText('归一化位置 2.4', { exact: true })).toHaveCSS('color', 'rgb(98, 102, 108)');
+  await expect(row.getByText('账单溢价 12%', { exact: true })).toHaveCSS('color', 'rgb(98, 102, 108)');
+  await expect(row).not.toContainText(/下一圈|每次调用增长/);
+  await expect(row.getByRole('button')).toHaveCount(0);
+  await expect(row).not.toHaveAttribute('aria-expanded', /.+/);
+  await row.click();
+  await expect(page.getByRole('complementary')).toHaveCount(0);
+
+  rows = { ...rows, attempts: [{ ...attempt, epoch: 0 }], walletAlerts: [first, next, newSegment] };
+  await page.evaluate(() => globalThis.signalRows());
+  const titles = page.getByRole('treeitem').locator('[data-part="title"]');
+  const alarms = titles.filter({ hasText: '提醒' });
+  await expect(titles).toHaveText(['分段 #1 提醒 #1', '分段 #1 压缩 #1', '分段 #1 提醒 #2', '分段 #2 提醒 #1']);
+  const nextRow = page.getByRole('treeitem').filter({ has: page.getByText('偏深', { exact: true }) });
+  await expect(nextRow.getByText('偏深', { exact: true })).toHaveCSS('color', 'rgb(173, 36, 52)');
+  await expect(nextRow.getByText('归一化位置 2.4', { exact: true })).toHaveCSS('color', 'rgb(98, 102, 108)');
+  await expect(row.getByText('渐深', { exact: true })).toHaveCSS('color', 'rgb(162, 96, 0)');
+  await page.getByRole('button', { name: '仅警告', exact: true }).click();
+  await expect(alarms).toHaveText(['分段 #1 提醒 #1', '分段 #1 提醒 #2', '分段 #2 提醒 #1']);
+  await page.getByRole('button', { name: '压缩', exact: true }).click();
+  await expect(alarms).toHaveCount(0);
+});
+
+test('at narrow widths event titles stay on one line, with wrapped readings and previews aligned underneath', async ({ page }) => {
+  const handoff = clearing(10, 1, 2);
+  const load = handoffRow(11, { epoch: 2 });
+  const alert = { id: 8, time: 1, epoch: 0, lap: 1, lamp: 'amber', br: 0.129, u: 2.44, L: 84_000, bDefault: 60_000 };
+  const gate = { ...scoreRow(9), status: 'handoff', endedAt: null, verdict: { alertSeq: alert.id, decision: 'HANDOFF' } };
+  await page.setViewportSize({ width: 280, height: 640 });
+  await mount(page, (endpoint, body) => ({
+    'inner-monitor': { attempts: [paying(6)], handoffs: [handoff, load], scores: [scoreRow(7)], gates: [gate], walletAlerts: [alert] },
+    'inner-monitor/slots': { slots: [slotRow(5)] },
+    'inner-monitor/handoff': body.handoff === load.id ? handoffPayload(load) : handoffPayload(handoff, { turns: [] }),
+  })[endpoint], 'en');
+  await page.addStyleTag({ content: `${MONITOR_CSS}\n:root { --dsw-font-xxs-12: 12px/16px system-ui; --dsw-font-xxxs-11: 11px/14px system-ui; }` });
+  const row = kind => page.getByRole('treeitem').and(page.locator(`[data-sw-row="${kind}"]`));
+  const titleOf = item => item.locator('[data-part="title"]');
+  for (const [kind, summary] of [['attempt', '["note one","note two"]'], ['handoff', 'ship the handoff rows']]) {
+    const item = row(kind).first();
+    const title = await titleOf(item).boundingBox();
+    const preview = await item.getByText(summary, { exact: true }).boundingBox();
+    expect(preview.x, kind).toBe(title.x);
+    expect(preview.y, kind).toBeGreaterThanOrEqual(title.y + title.height);
+  }
+
+  await page.getByRole('button', { name: 'Segment #1 Compaction #1' }).click();
+  await page.getByRole('button', { name: 'Segment #2 Handoff', exact: true }).click();
+  await page.getByRole('button', { name: 'Segment #3 Handoff', exact: true }).click();
+
+  const compaction = await titleOf(row('attempt')).boundingBox();
+  for (const kind of ['wallet-alert', 'handoff', 'settlement', 'score', 'gate']) {
+    expect((await titleOf(row(kind).first()).boundingBox()).x, kind).toBe(compaction.x);
+  }
+  for (const kind of ['attempt', 'wallet-alert', 'handoff']) {
+    const item = row(kind).first();
+    const title = await titleOf(item).boundingBox();
+    const readings = await item.locator('.sw-mon-meta-item, [data-part="status"]').evaluateAll(elements => elements.map(element => {
+      const { x, y } = element.getBoundingClientRect();
+      return { x, y };
+    }));
+    if (kind !== 'attempt') expect(readings[0].y, kind).toBeLessThan(title.y + title.height);
+    expect(readings.at(-1).y, kind).toBeGreaterThanOrEqual(title.y + title.height);
+    for (const [index, reading] of readings.entries()) {
+      if (reading.y >= title.y + title.height && reading.y !== readings[index - 1]?.y) {
+        expect(reading.x, kind).toBe(title.x);
+      }
+    }
+  }
+  const slot = row('slot');
+  const slotTitle = await titleOf(slot).boundingBox();
+  expect((await slot.getByText('a note for the slot').boundingBox()).y).toBeGreaterThanOrEqual(slotTitle.y + slotTitle.height);
+
+  await page.setViewportSize({ width: 124, height: 640 });
+  const rowText = page.getByRole('treeitem').locator('[data-part="title"], [data-part="text"]');
+  await expect(rowText).toHaveCount(14);
+  for (const text of await rowText.all()) {
+    const lines = await text.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
+    });
+    expect(lines, await text.textContent()).toBe(1);
+  }
+  const longTitle = titleOf(row('settlement'));
+  expect(await longTitle.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  await expect(longTitle).toHaveAttribute('title', 'Segment #1 Compaction settlement');
+});
 
 test('the toolbar opens a frozen current settlement, and only reopening reads a new one', async ({ page }) => {
   const requests = [];
@@ -85,6 +204,14 @@ test('the toolbar opens a frozen current settlement, and only reopening reads a 
   await expect(drawer.getByText('合计 730', { exact: true })).toBeVisible();
   await expect(drawer.locator('.sw-cx-comp-row')).toHaveText(composition);
   await expect(drawer.getByText('主调用 3 次')).toBeVisible();
+  const readout = drawer.locator('.sw-cx-read');
+  await expect(readout).toContainText('第 3/3 次调用');
+  await expect(readout).toContainText('累计输入 token：实际 2,220 · 未压缩 3,080');
+  const chart = drawer.getByRole('group', { name: /^输入存量随/ });
+  await chart.focus();
+  await expect(readout).toContainText('第 3/3 次调用');
+  await chart.press('ArrowLeft');
+  await expect(readout).toContainText('累计输入 token：实际 1,600 · 未压缩 2,030');
   await drawer.getByRole('tab', { name: '回本' }).click();
   await button.click();
   await expect(drawer.getByText('截至第 3 步', { exact: true })).toBeVisible();
@@ -96,6 +223,109 @@ test('the toolbar opens a frozen current settlement, and only reopening reads a 
   await expect(drawer.getByRole('heading', { level: 2 })).toContainText('#3');
   await expect(drawer.getByText('本段暂无已提交的压缩')).toBeVisible();
   expect(requests).toHaveLength(2);
+});
+
+test('current file tiers only read on open, mark attributed lines in place and refresh on reopening', async ({ page }) => {
+  let rows = [];
+  let tier = 'N';
+  const path = '/repo/example.js';
+  const reads = [];
+  await mount(page, (endpoint, body) => {
+    if (endpoint === 'inner-monitor') return { attempts: rows, handoffs: [] };
+    reads.push([endpoint, body]);
+    const live = payload => ({ state: 'live', payload });
+    if (endpoint === 'score-candidates') return live({ candidates: [{ kind: 'file', key: path, tier }] });
+    if (endpoint === 'bucket/file') return live({ path, total: 3,
+      runs: [{ offset: 2, lines: [{ number: 2, text: 'attributed line' }, { number: 3, text: 'unselected line' }] }],
+      selectedLines: tier === 'N' ? [] : [1, 2],
+    });
+    throw new Error(`Unexpected read: ${endpoint}`);
+  });
+  await page.addStyleTag({ content: `
+    :root { --dsw-font-xxs-12: 12px/16px Arial; --dsw-alias-file-diff-added-marker: green; }
+    html, body, #root { height: 100%; margin: 0; }
+    ${MONITOR_CSS}
+  ` });
+  await page.addStyleTag({ path: fileURLToPath(new URL('../../public/themes/file-rows.css', import.meta.url)) });
+  const button = page.getByRole('button', { name: '当前分段文件', exact: true });
+  const drawer = page.getByRole('complementary');
+  await expect(page.getByText(zh['monitor.rows.empty'])).toBeVisible();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  expect(reads).toEqual([]);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await expect(drawer.getByRole('heading', { name: '当前分段文件', exact: true })).toBeVisible();
+  await expect(drawer.getByText('高亮行是按当前设置选中、用于恢复上下文的内容。')).toBeVisible();
+  const file = drawer.getByRole('button', { name: /example\.js/ });
+  await expect(file.getByText('N', { exact: true })).toHaveCSS('border-top-style', 'dashed');
+  await file.click();
+  await expect(drawer.getByText('attributed line', { exact: true })).toBeVisible();
+  await expect(drawer.locator('[data-counted]')).toHaveCount(0);
+
+  tier = 'S';
+  rows = [attempt];
+  await page.evaluate(() => globalThis.signalRows());
+  await expect(page.getByRole('treeitem').first()).toBeVisible();
+  await button.click();
+  await expect(file.getByText('N', { exact: true })).toBeVisible();
+  const oneOpen = [['score-candidates', { sessionId: 'session' }], ['bucket/file', { sessionId: 'session', path }]];
+  expect(reads).toEqual(oneOpen);
+
+  await drawer.getByRole('button', { name: zh['monitor.drawer.close'] }).click();
+  await button.click();
+  await expect(file.getByText('S', { exact: true })).toBeVisible();
+  await file.click();
+  const counted = drawer.locator('[data-counted]');
+  await expect(counted).toHaveText('2attributed line');
+  await expect(counted.getByText('2', { exact: true })).toHaveCSS('box-shadow', /rgb\(0, 128, 0\).* inset/);
+  await expect(drawer.getByText('unselected line', { exact: true })).toBeVisible();
+  expect(reads).toEqual([...oneOpen, ...oneOpen]);
+});
+
+test('switching sessions closes current file tiers and does not show the previous read', async ({ page }) => {
+  const old = Promise.withResolvers();
+  const reads = [];
+  await mount(page, (endpoint, { sessionId }) => {
+    if (endpoint === 'inner-monitor') return { attempts: [], handoffs: [] };
+    reads.push([endpoint, sessionId]);
+    if (sessionId === 'session') return old.promise;
+    return { state: 'live', payload: { candidates: [] } };
+  });
+  const button = page.getByRole('button', { name: zh['monitor.toolbar.currentFiles'], exact: true });
+  const drawer = page.getByRole('complementary');
+  await button.click();
+  await expect(drawer.getByRole('status')).toHaveText(zh['monitor.detail.loading']);
+  await expect.poll(() => reads).toEqual([['score-candidates', 'session']]);
+  await page.evaluate(() => globalThis.showMonitorSession('other'));
+  await expect(drawer).toHaveCount(0);
+  expect(reads).toEqual([['score-candidates', 'session']]);
+  await button.click();
+  await expect(drawer.getByRole('status')).toHaveText('当前没有归因文件。');
+  old.resolve({ state: 'live', payload: { candidates: [{ kind: 'file', key: '/old.js', tier: 'A' }] } });
+  await expect(drawer.getByRole('status')).toHaveText('当前没有归因文件。');
+  expect(reads).toEqual([['score-candidates', 'session'], ['score-candidates', 'other']]);
+});
+
+test('the narrow context drawer leaves room to scroll focused content below the readout', async ({ page }) => {
+  const calls = initial.calls.map(call => ({ ...call, stock: 999_999 }));
+  await mount(page, endpoint => endpoint === 'inner-monitor' ? { attempts: [], handoffs: [] } : { ...initial, calls }, 'en');
+  await page.addStyleTag({ content: `
+    :root { --dsw-font-xxs-12: 12px/16px Arial; --dsw-font-xxxs-11: 11px/14px Arial; }
+    html, body, #root { height: 100%; margin: 0; }
+    ${MONITOR_CSS}
+  ` });
+  await page.getByRole('button', { name: en['monitor.toolbar.currentSettlement'], exact: true }).click();
+  const drawer = page.getByRole('complementary');
+  await drawer.getByRole('tab', { name: en['monitor.settlementPage.context'] }).click();
+  const separator = drawer.getByRole('separator');
+  const minWidth = Number(await separator.getAttribute('aria-valuemin'));
+  while (Number(await separator.getAttribute('aria-valuenow')) > minWidth) await separator.press('ArrowRight');
+  const readout = drawer.locator('.sw-cx-read');
+  await expect(readout).toContainText('Cumulative input tokens: Actual 2,999,997 · Uncompressed 3,000,857');
+  expect(await readout.evaluate(el => {
+    const scrollport = el.closest('.sw-mon-drawer-body');
+    return parseFloat(getComputedStyle(scrollport).scrollPaddingTop) >= el.getBoundingClientRect().height;
+  })).toBe(true);
 });
 
 test('closing while a snapshot is loading keeps its late reply out of the next opening', async ({ page }) => {

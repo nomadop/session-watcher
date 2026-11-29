@@ -28,7 +28,8 @@ function makeEngine(script = {}) {
     id: script.id ?? 'engine',
     ingested: [],
     closeCalls: 0,
-    overrideReplacements: [],
+    rewinds: 0,
+    scoreWrites: [],
     refreshes: 0,
     rateLampReads: [],
     bucket: script.bucket ?? { dead: 0, paths: [], residual: [], totalB: 0, totalL: 0, bDefault: 0, totalResidualRaw: 0, totalResidual: 0, currentTurnSeq: 0, segment: 0 },
@@ -72,11 +73,21 @@ function makeEngine(script = {}) {
       engine.rateLampReads.push([sinceFoldedSeq, qualifiedCalls]);
       return { status: { reliable: true }, progress: { segment: 3, measuredCalls: 2, sinceFoldedSeq }, samples: [], turnSeq: 9, foldedCallSeq: 4 };
     },
-    replaceResourceOverrides(overrides) {
-      engine.overrideReplacements.push(overrides);
-      return { changed: true, warnings: script.overrideWarnings ?? [], diagnostics: [] };
+    // The tiers the batch leaves are handed to `persist` before the answer, and a refused batch hands none.
+    applyScores(scores, persist) {
+      engine.scoreWrites.push(scores);
+      const rejected = script.rejected ?? [];
+      if (rejected.length === 0) persist?.({ ...scores });
+      return { changed: true, rejected };
+    },
+    scoreCandidates() {
+      return script.candidates ?? [];
+    },
+    readScenario(scores) {
+      return script.scenario ? script.scenario(scores) : { reliable: true };
     },
     refreshReadPolicies() { engine.refreshes += 1; return { changed: true, diagnostics: [] }; },
+    rewindEpoch() { engine.rewinds += 1; },
   };
   return engine;
 }
@@ -87,6 +98,8 @@ function makeProjection(locator, script = {}) {
     locator,
     seen: [],
     finishes: [],
+    rewinds: 0,
+    rewindEpoch() { projection.rewinds += 1; },
     project(observation) {
       if (script.projectThrowsOn && script.projectThrowsOn(observation)) throw new Error('projection invariant');
       projection.seen.push(observation);
@@ -124,27 +137,12 @@ function makeStore(script = {}) {
   return store;
 }
 
-const NOOP_POLICY = { resolve: () => ({ selectedByDefault: true, defaultDiscardReason: null }), infer: () => ({}) };
-
-function makeEnrichment(script = {}) {
-  const enrichment = {
-    warmed: [],
-    warm(keys) { enrichment.warmed.push(keys); },
-    activeSymbols: script.activeSymbols ?? (() => null),
-    symbolRanges: script.symbolRanges ?? (() => null),
-    async resolveSymbols() { return { parsed: false, resolved: [], stale: [] }; },
-  };
-  return enrichment;
-}
-
 const REQUIRED = () => ({
   sessionId: 'sid',
   sourceLocator: null,
   projectId: '/repo',
   projectRoot: '/repo',
   turnNotesRoot: '/state/turn-notes',
-  resourcePolicy: NOOP_POLICY,
-  resourceEnrichment: makeEnrichment(),
   handoffComposition: {},
   loaderVersion: '9.9.9',
   store: makeStore(),
@@ -162,12 +160,13 @@ function build(over = {}) {
 
 const appendFrame = (batches = [], over = {}) => ({ transition: 'append', batches, sourceObserved: false, captureMode: 'live', ...over });
 const replaceFrame = (locator, batches = [], over = {}) => ({ transition: 'replace', sourceLocator: locator, batches, sourceObserved: true, captureMode: 'live', ...over });
+const rewindFrame = (batches = [], over = {}) => ({ transition: 'rewind', batches, sourceObserved: true, captureMode: 'replay', ...over });
 const rotateFrame = (sessionId, locator, batches = [], over = {}) => ({ transition: 'rotate', sessionId, sourceLocator: locator, batches, sourceObserved: false, captureMode: 'live', ...over });
 
 // ── Construction ─────────────────────────────────────────────────────────────
 
 describe('construction', () => {
-  for (const key of ['store', 'dialogueProjection', 'dialogueSource', 'resourcePolicy', 'resourceEnrichment', 'handoffComposition', 'loaderVersion']) {
+  for (const key of ['store', 'dialogueProjection', 'dialogueSource', 'handoffComposition', 'loaderVersion']) {
     test(`construction requires ${key}`, () => {
       const deps = REQUIRED();
       delete deps[key];
@@ -202,14 +201,15 @@ describe('construction', () => {
 // ── Frame transitions ────────────────────────────────────────────────────────
 
 describe('applyHarnessFrame', () => {
-  test('append, replace and rotate frames are accepted', () => {
+  test('append, replace, rewind and rotate frames are accepted', () => {
     const watcher = build();
     assert.deepEqual(Object.keys(watcher.applyHarnessFrame(appendFrame())).sort(), ['changed', 'diagnostics']);
     assert.deepEqual(Object.keys(watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl'))).sort(), ['changed', 'diagnostics']);
+    assert.deepEqual(Object.keys(watcher.applyHarnessFrame(rewindFrame())).sort(), ['changed', 'diagnostics']);
     assert.deepEqual(Object.keys(watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl'))).sort(), ['changed', 'diagnostics']);
   });
 
-  test('changed is newCalls > 0 || revisedCalls > 0 || runtimeReplaced', () => {
+  test('changed is newCalls > 0 || revisedCalls > 0 || the runtime rebuilt', () => {
     const observation = { type: 'usage' };
     const newCall = build({
       createEngine: () => makeEngine({ ingest: () => ({ newCalls: 1 }) }),
@@ -227,6 +227,7 @@ describe('applyHarnessFrame', () => {
     assert.equal(quiet.applyHarnessFrame(appendFrame([[observation]])).changed, false);
     // A replace changed the runtime even with no batches at all.
     assert.equal(quiet.applyHarnessFrame(replaceFrame('/t/a.jsonl')).changed, true);
+    assert.equal(quiet.applyHarnessFrame(rewindFrame()).changed, true, 'and so did a rewind');
     assert.equal(quiet.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl')).changed, false);
   });
 
@@ -252,6 +253,24 @@ describe('applyHarnessFrame', () => {
     assert.equal(projections[1].locator, '/t/new.jsonl');
     assert.deepEqual(projections[1].seen.map(o => o.tag), ['second'], 'the replacement Projection saw the frame batches');
     assert.deepEqual(projections[0].seen.map(o => o.tag), ['first'], 'the replaced Projection saw none of them');
+  });
+
+  test('a rewind rewinds the Engine and the Projection the watcher holds, takes its batches through them and closes no segment', () => {
+    const engines = [];
+    const projections = [];
+    const watcher = build({
+      createEngine: () => { const e = makeEngine({ close: () => ({ closedSegments: [closedSegment()] }) }); engines.push(e); return e; },
+      createMeasurementProjection: (locator) => { const p = makeProjection(locator); projections.push(p); return p; },
+      store: makeStore(),
+    });
+    watcher.applyHarnessFrame(appendFrame([[{ type: 'text', tag: 'first' }]]));
+    watcher.applyHarnessFrame(rewindFrame([[{ type: 'text', tag: 'second' }]]));
+
+    assert.deepEqual([engines.length, projections.length], [1, 1], 'neither runtime is installed again');
+    assert.deepEqual([engines[0].rewinds, projections[0].rewinds], [1, 1]);
+    assert.deepEqual(projections[0].seen.map(o => o.tag), ['first', 'second']);
+    assert.deepEqual([engines[0].closeCalls, projections[0].finishes.length], [0, 0], 'the epoch behind the rewound one is not closed again');
+    assert.equal(watcher.getStatus().sourceLocator, null, 'the locator is the frame-less one it was');
   });
 
   test('rotate creates its candidate before closing the old segment through the old Projection', () => {
@@ -344,7 +363,7 @@ describe('applyHarnessFrame', () => {
     assert.equal(emptyProjection[0].finishes[0].closed, null, 'an empty Engine result passes null');
   });
 
-  test('successful replace and rotate increment streamRevision; append only on the first observed source', () => {
+  test('successful replace, rewind and rotate increment streamRevision; append only on the first observed source', () => {
     const watcher = build();
     const revision = () => watcher.readRateLampFrame(0).streamRevision;
     const start = revision();
@@ -356,8 +375,78 @@ describe('applyHarnessFrame', () => {
     assert.equal(revision(), start + 1, 'a later observed append does not');
     watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl'));
     assert.equal(revision(), start + 2);
-    watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl'));
+    watcher.applyHarnessFrame(rewindFrame());
     assert.equal(revision(), start + 3);
+    watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl'));
+    assert.equal(revision(), start + 4);
+  });
+
+  // A rewind over an Engine whose samples read `before` until the rewind and `after` from it on, the count the frames state cutting what the Engine reads.
+  describe('a rewind under a qualified count', () => {
+    const sample = (seq, over = {}) => ({
+      seq, reliable: true, turnSeq: 1, L_read: 100 * seq, deltaW: 0.1 * seq, mf: 0.3, position: { bDefault: 70, u: 0.5, br: 0.1, mf: 0.3 }, ...over,
+    });
+    const BEFORE = [sample(1), sample(2)];
+
+    function rewound({ after, stated = [2, 3], first = {}, batches = [], projection = {}, fails = false }) {
+      let samples = BEFORE;
+      const watcher = build({
+        createEngine: () => {
+          const engine = makeEngine();
+          engine.readRateLampFrame = (sinceFoldedSeq, qualified) => ({
+            status: { reliable: true }, progress: { segment: 3, measuredCalls: samples.length, sinceFoldedSeq },
+            samples: samples.slice(0, qualified ?? samples.length), turnSeq: 9, foldedCallSeq: 4,
+          });
+          engine.rewindEpoch = () => { engine.rewinds += 1; samples = after; };
+          return engine;
+        },
+        createMeasurementProjection: locator => makeProjection(locator, projection),
+      });
+      const revision = () => watcher.readRateLampFrame(0).streamRevision;
+      watcher.applyHarnessFrame(appendFrame([], { sourceObserved: true, ...(stated[0] === null ? {} : { qualifiedCalls: stated[0] }), ...first }));
+      const before = revision();
+      let failure = null;
+      try {
+        watcher.applyHarnessFrame(rewindFrame(batches, stated[1] === null ? {} : { qualifiedCalls: stated[1] }));
+      } catch (error) {
+        if (!fails) throw error;
+        failure = error;
+      }
+      return { moved: revision() !== before, failure };
+    }
+
+    test('keeps the stream whole when the samples the budget has read stand as they were and the prefix only grows', () => {
+      assert.equal(rewound({ after: [...BEFORE, sample(3)] }).moved, false);
+      assert.equal(rewound({ after: BEFORE, stated: [2, 2] }).moved, false, 'a rewind that changes nothing the budget has read');
+    });
+
+    test('moves the stream when a sample the budget has read is priced again, whether the prefix grows or not', () => {
+      assert.equal(rewound({ after: [sample(1), sample(2, { deltaW: 0.9 }), sample(3)] }).moved, true, 'the rent changed');
+      assert.equal(rewound({ after: [sample(1, { mf: 0.4 }), sample(2), sample(3)] }).moved, true, 'the exchange rate changed');
+      assert.equal(rewound({ after: [sample(1), sample(2, { deltaW: null })], stated: [2, 2] }).moved, true, 'the prefix keeps its length');
+      assert.equal(rewound({ after: [sample(1, { reliable: false, deltaW: undefined, mf: undefined, unavailableReason: 'insufficient_data' }), sample(2), sample(3)] }).moved, true, 'the lamp became unreliable');
+      assert.equal(rewound({ after: [sample(1), sample(5)] }).moved, true, 'a read sample went and another took its place');
+    });
+
+    test('moves the stream when the rewound prefix is shorter than the one the budget has read', () => {
+      assert.equal(rewound({ after: [sample(1)], stated: [2, 1] }).moved, true);
+    });
+
+    test('reads the budget alone of a sample: its position, its L and its turn follow the latest facts and move nothing', () => {
+      const display = [sample(1, { turnSeq: 4, L_read: 1, position: { bDefault: 1, u: 9, br: 9, mf: 0.9 } }), sample(2, { L_read: 7 }), sample(3)];
+      assert.equal(rewound({ after: display }).moved, false);
+    });
+
+    test('moves the stream when the rewind fails before the budget can be read again', () => {
+      const answer = rewound({ after: [...BEFORE, sample(3)], batches: [[{ type: 'boom' }]], projection: { projectThrowsOn: observation => observation.type === 'boom' }, fails: true });
+      assert.match(answer.failure.message, /projection invariant/);
+      assert.equal(answer.moved, true);
+    });
+
+    test('moves the stream for a rewind of a budget nobody qualified, before it or after it', () => {
+      assert.equal(rewound({ after: [...BEFORE, sample(3)], stated: [null, 3] }).moved, true, 'the frames before stated no count');
+      assert.equal(rewound({ after: [...BEFORE, sample(3)], stated: [2, null] }).moved, true, 'the rewind states no count');
+    });
   });
 
   test('sourceObserved latches for append and replace and resets from the rotate frame', () => {
@@ -393,95 +482,6 @@ describe('applyHarnessFrame', () => {
     assert.equal(diagnostics[0], p1);
     assert.equal(diagnostics[1], e1);
     assert.equal(diagnostics[2], p2);
-  });
-});
-
-// ── Resource-policy flush scheduling ─────────────────────────────────────────
-
-describe('resource-policy flush scheduling', () => {
-  function flushHarness(over = {}) {
-    const flushes = [];
-    const policy = {
-      resolve: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
-      infer: (input) => { flushes.push(input.newResourceKeys.slice()); return {}; },
-    };
-    const enrichment = makeEnrichment();
-    const watcher = build({
-      resourcePolicy: policy,
-      resourceEnrichment: enrichment,
-      ...over,
-    });
-    return { watcher, flushes, enrichment };
-  }
-
-  test('inference flushes before each epoch closes, before rotate, before explicit close, and at frame end', () => {
-    let step = 0;
-    const { watcher, flushes } = flushHarness({
-      createEngine: () => makeEngine({
-        ingest: (records) => (records[0].type === 'step' ? { newResourceKeys: [`/repo/f${step++}.js`] } : {}),
-        close: () => ({ closedSegments: [closedSegment()] }),
-      }),
-      createMeasurementProjection: (l) => makeProjection(l, {
-        project: (observation) => ({ records: [observation.type === 'epoch-boundary' ? { type: 'epoch' } : { type: 'step' }] }),
-      }),
-    });
-    watcher.applyHarnessFrame(appendFrame([[{ type: 'usage' }, { type: 'epoch-boundary' }, { type: 'usage' }]]));
-    assert.deepEqual(flushes, [['/repo/f0.js'], ['/repo/f1.js']],
-      'one flush before the epoch record, one at frame end for the still-open epoch');
-
-    flushes.length = 0;
-    watcher.applyHarnessFrame(appendFrame([[{ type: 'usage' }]]));
-    watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl'));
-    assert.deepEqual(flushes, [['/repo/f2.js']], 'rotate flushes the open epoch before closing it');
-
-    flushes.length = 0;
-    watcher.applyHarnessFrame(appendFrame([[{ type: 'usage' }]]));
-    watcher.closeCurrentSegment();
-    assert.deepEqual(flushes, [['/repo/f3.js']], 'explicit close flushes first');
-  });
-
-  test('replace discards pending resource-policy keys with the replaced Engine', () => {
-    const { watcher, flushes } = flushHarness({
-      createEngine: () => makeEngine({ ingest: (records) => (records[0].type === 'step' ? { newResourceKeys: ['/repo/discarded.js'] } : {}) }),
-      createMeasurementProjection: (l) => makeProjection(l, { project: () => ({ records: [{ type: 'step' }] }) }),
-    });
-    // A frame whose transition is replace: its own batches' keys flush at frame end, and nothing from a
-    // prior frame survives. Drive one append that leaves a pending key, then a replace with no batches.
-    watcher.applyHarnessFrame(appendFrame([[{ type: 'usage' }]]));
-    flushes.length = 0;
-    watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl'));
-    assert.deepEqual(flushes, [], 'the pending keys went with the replaced Engine');
-  });
-
-  test('a flush hands the pending keys unchanged to resourceEnrichment.warm', () => {
-    const { watcher, enrichment } = flushHarness({
-      createEngine: () => makeEngine({ ingest: (records) => (records[0].type === 'step' ? { newResourceKeys: ['/repo/a.py', 'skill:brainstorming'] } : {}) }),
-      createMeasurementProjection: (l) => makeProjection(l, { project: () => ({ records: [{ type: 'step' }] }) }),
-    });
-    watcher.applyHarnessFrame(appendFrame([[{ type: 'usage' }]]));
-    assert.deepEqual(enrichment.warmed, [['/repo/a.py', 'skill:brainstorming']]);
-  });
-
-  test('Engine defaults and sibling inference read the same injected resource-policy semantics', () => {
-    const seen = { resolve: [], infer: [] };
-    const policy = {
-      resolve: (key) => { seen.resolve.push(key); return { selectedByDefault: !key.includes('/vendor/'), defaultDiscardReason: key.includes('/vendor/') ? 'gitignore' : null }; },
-      infer: (input) => { seen.infer.push(input); return {}; },
-    };
-    let resolveInjected = null;
-    const watcher = build({
-      resourcePolicy: policy,
-      createEngine: ({ resolveResourcePolicy }) => {
-        resolveInjected = resolveResourcePolicy;
-        return makeEngine({ ingest: (records) => (records[0].type === 'step' ? { newResourceKeys: ['/repo/vendor/x.js'] } : {}) });
-      },
-      createMeasurementProjection: (l) => makeProjection(l, { project: () => ({ records: [{ type: 'step' }] }) }),
-    });
-    assert.equal(typeof resolveInjected, 'function', 'the Engine receives a resource-policy resolver');
-    assert.deepEqual(resolveInjected('/repo/vendor/x.js'), { selectedByDefault: false, defaultDiscardReason: 'gitignore' });
-    watcher.applyHarnessFrame(appendFrame([[{ type: 'usage' }]]));
-    assert.equal(seen.infer.length, 1);
-    assert.deepEqual(seen.infer[0].newResourceKeys, ['/repo/vendor/x.js']);
   });
 });
 
@@ -547,6 +547,14 @@ describe('segment archival', () => {
     const { watcher, store } = archiveHarness();
     watcher.applyHarnessFrame(LIVE_FRAME);
     watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl', [], { captureMode: 'replay' }));
+    watcher.closeCurrentSegment();
+    assert.deepEqual(sources(store), [[0, 'replay']]);
+  });
+
+  test('a replay rewind after a live frame clears the mark, so the close archives as replay', () => {
+    const { watcher, store } = archiveHarness();
+    watcher.applyHarnessFrame(LIVE_FRAME);
+    watcher.applyHarnessFrame(rewindFrame());
     watcher.closeCurrentSegment();
     assert.deepEqual(sources(store), [[0, 'replay']]);
   });
@@ -655,7 +663,7 @@ describe('named reads', () => {
   test('getTerminalSnapshot deep-matches its exact snake_case shape', () => {
     const bucket = {
       dead: 40,
-      paths: [{ path: '/repo/a.js', tokens: 30, lastTurn: 1, lastCallSeq: 1, totalSpent: 30, churn: 1, efficiency: 100, readCount: 1, editCount: 0, touchSeqs: [], pureRereads: 0, defaultSelected: true, defaultDiscardReason: null, userOverride: null, lineNumbers: [1, 2], fullSnapshot: false }],
+      paths: [{ path: '/repo/a.js', tokens: 30, lastTurn: 1, lastCallSeq: 1, totalSpent: 30, churn: 1, efficiency: 100, readCount: 1, editCount: 0, touchSeqs: [], pureRereads: 0, userOverride: null, lineNumbers: [1, 2], fullSnapshot: false }],
       residual: [], totalB: 55, totalL: 100, bDefault: 70, totalResidualRaw: 45, totalResidual: 45, currentTurnSeq: 9, segment: 3,
     };
     const watcher = build({ createEngine: () => makeEngine({ bucket, status: { B: 55, L: 100 } }) });
@@ -790,12 +798,12 @@ describe('named reads', () => {
     const row = (over) => ({
       path: '/repo/a.js', tokens: 30, lastTurn: 1, lastCallSeq: 2, totalSpent: 40, churn: 1.33,
       efficiency: 75, readCount: 2, editCount: 0, touchSeqs: [1, 2], pureRereads: 1,
-      defaultSelected: true, defaultDiscardReason: null, userOverride: null,
+      userOverride: null,
       lineNumbers: [1, 2, 3], fullSnapshot: false, ...over,
     });
     const bucket = {
       dead: 40,
-      paths: [row({}), row({ path: 'skill:brainstorming', tokens: 20 }), row({ path: '/repo/vendor/b.js', tokens: 10, defaultSelected: false, defaultDiscardReason: 'gitignore' })],
+      paths: [row({}), row({ path: 'skill:brainstorming', tokens: 20 }), row({ path: '/repo/vendor/b.js', tokens: 10 })],
       residual: [
         { groupKey: 'npm test', tokens: 12.4, count: 2, lastTurn: 3, lastCallSeq: 4, touchSeqs: [3], meta: { kind: 'bash', detail: 'suite' } },
         { groupKey: 'serena.find', tokens: 9.6, count: 1, lastTurn: 2, lastCallSeq: 2, touchSeqs: [2], meta: { kind: 'mcp' } },
@@ -804,8 +812,7 @@ describe('named reads', () => {
       ],
       totalB: 55, totalL: 100, bDefault: 70, totalResidualRaw: 45, totalResidual: 45, currentTurnSeq: 9, segment: 3,
     };
-    const enrichment = makeEnrichment({ activeSymbols: ({ path }) => (path === '/repo/a.js' ? ['alpha'] : ['never']) });
-    const watcher = build({ resourceEnrichment: enrichment, createEngine: () => makeEngine({ bucket }) });
+    const watcher = build({ createEngine: () => makeEngine({ bucket }) });
 
     const plain = watcher.getBucketData();
     assert.deepEqual(Object.keys(plain), [
@@ -822,12 +829,7 @@ describe('named reads', () => {
     assert.deepEqual(plain.residual.bash, [{ name: 'npm test', detail: 'suite', tokens: 12, count: 2, lastTurn: 3, lastCallSeq: 4, touchSeqs: [3] }]);
     assert.deepEqual(plain.residual.mcp, [{ tool: 'serena.find', tokens: 10, count: 1, lastTurn: 2, lastCallSeq: 2, touchSeqs: [2] }]);
     assert.deepEqual(plain.residual.agent, [{ name: 'agent:ab12', detail: 'explore', tokens: 5, count: 1, lastTurn: 1, lastCallSeq: 1, touchSeqs: [1] }]);
-    assert.equal(plain.paths[0].activeSymbols, undefined, 'symbols are not computed unless asked for');
-
-    const enriched = watcher.getBucketData({ includeSymbols: true });
-    assert.deepEqual(enriched.paths[0].activeSymbols, ['alpha']);
-    assert.equal('activeSymbols' in enriched.paths[1], false, 'a non-default-selected row is never enriched');
-    assert.equal('activeSymbols' in enriched.skills[0], false, 'a skill row is never enriched');
+    for (const entry of [...plain.paths, ...plain.skills]) assert.equal('activeSymbols' in entry, false);
   });
 
   test('getHeldLines answers the Engine\'s held lines of a path, and null for a path it does not hold and for a Skill', () => {
@@ -837,6 +839,28 @@ describe('named reads', () => {
     assert.deepEqual(watcher.getHeldLines('/repo/blank.txt'), [], 'a held path with no numbered line is held');
     assert.equal(watcher.getHeldLines('/repo/b.js'), null);
     assert.equal(watcher.getHeldLines('skill:tdd'), null, 'a Skill key has no file to show');
+  });
+
+  test('selectHeldLines hands the injected selection the held lines of a file at its tier and the Epoch Model\'s chars-per-token pair, and answers null for what it cannot', () => {
+    const held = new Map([['/repo/a.js', [1, 2, 5]], ['/repo/b.js', []], ['skill:tdd', [1]]]);
+    const candidates = [
+      { key: '/repo/a.js', kind: 'file', tier: 'R' }, { key: '/repo/b.js', kind: 'file', tier: 'A' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' },
+    ];
+    const asked = [];
+    const selectLines = request => { asked.push(request); return [1, 5]; };
+    const policy = model => ({ ctp: { ascii: model === 'epoch-model' ? 3 : 7, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 200000, pricing: {} });
+    const watcher = build({ createEngine: () => makeEngine({ held, candidates }), modelPolicyFor: policy, selectLines });
+    assert.deepEqual(watcher.selectHeldLines('/repo/a.js', 'one\ntwo\n'), [1, 5]);
+    assert.deepEqual(asked, [{ resourceKey: '/repo/a.js', text: 'one\ntwo\n', lines: [1, 2, 5], tier: 'R', ctp: { ascii: 3, cjk: 1, version: 1 } }],
+      'the epoch model of the status, not the model of the latest measured step');
+    assert.deepEqual(watcher.selectHeldLines('/repo/b.js', ''), [1, 5], 'a held file with no line is held');
+    assert.equal(asked.at(-1).tier, 'A');
+    const before = asked.length;
+    assert.equal(watcher.selectHeldLines('/repo/never-read.js', 'x'), null);
+    assert.equal(watcher.selectHeldLines('skill:tdd', 'x'), null, 'a Skill key has no file to select from');
+    assert.equal(asked.length, before, 'the selection is not asked for either');
+    assert.equal(build({ createEngine: () => makeEngine({ held, candidates }) }).selectHeldLines('/repo/a.js', 'x'), null,
+      'composed with no selection, there is none to answer');
   });
 
   test('getBucketData maps a tool-kind residual group into residual.tool and no other family', () => {
@@ -859,7 +883,7 @@ describe('named reads', () => {
   test('every public read is detached', () => {
     const bucket = {
       dead: 40,
-      paths: [{ path: '/repo/a.js', tokens: 30, lastTurn: 1, lastCallSeq: 2, totalSpent: 30, churn: 1, efficiency: 100, readCount: 1, editCount: 0, touchSeqs: [1], pureRereads: 0, defaultSelected: true, defaultDiscardReason: null, userOverride: null, lineNumbers: [], fullSnapshot: true }],
+      paths: [{ path: '/repo/a.js', tokens: 30, lastTurn: 1, lastCallSeq: 2, totalSpent: 30, churn: 1, efficiency: 100, readCount: 1, editCount: 0, touchSeqs: [1], pureRereads: 0, userOverride: null, lineNumbers: [], fullSnapshot: true }],
       residual: [], totalB: 55, totalL: 100, bDefault: 70, totalResidualRaw: 45, totalResidual: 45, currentTurnSeq: 9, segment: 3,
     };
     const watcher = build({ createEngine: () => makeEngine({ bucket }) });
@@ -968,15 +992,16 @@ describe('named reads', () => {
     assert.deepEqual(watcher.getCurrentCtp(), { ascii: 4, cjk: 1, version: 5 });
   });
 
-  test('replaceUserOverrides delegates whole-set replacement and returns the Engine warnings', () => {
+  test('applyScores, scoreCandidates and readScenario delegate to the Engine and return what it answers', () => {
     const engines = [];
+    const candidates = [{ key: '/repo/a.js', kind: 'file', tier: 'A' }];
     const watcher = build({
-      createEngine: () => { const e = makeEngine({ overrideWarnings: [{ code: 'unknown_resource', resourceKey: 'x', value: 'include' }] }); engines.push(e); return e; },
+      createEngine: () => { const e = makeEngine({ candidates, scenario: scores => ({ reliable: true, scores }) }); engines.push(e); return e; },
     });
-    const result = watcher.replaceUserOverrides({ '/repo/a.js': 'exclude' });
-    assert.deepEqual(engines[0].overrideReplacements, [{ '/repo/a.js': 'exclude' }]);
-    assert.equal(result.changed, true);
-    assert.deepEqual(result.warnings, [{ code: 'unknown_resource', resourceKey: 'x', value: 'include' }]);
+    assert.deepEqual(watcher.applyScores({ '/repo/a.js': 'N' }), { changed: true, rejected: [] });
+    assert.deepEqual(engines[0].scoreWrites, [{ '/repo/a.js': 'N' }]);
+    assert.deepEqual(watcher.scoreCandidates(), candidates);
+    assert.deepEqual(watcher.readScenario({ '/repo/a.js': 'R' }), { reliable: true, scores: { '/repo/a.js': 'R' } });
   });
 
   // The two model reads are deliberately different sources: a status display wants the latest measured
@@ -993,7 +1018,7 @@ describe('named reads', () => {
     assert.equal(watcher.getStatus().model, 'latest-model', 'status keeps the display identity');
   });
 
-  test('host code receives no resource-policy getter or private-state forwarder', () => {
+  test('host code receives no private-state getter or forwarder', () => {
     const watcher = build();
     const surface = new Set();
     for (let proto = watcher; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
@@ -1002,11 +1027,165 @@ describe('named reads', () => {
     }
     surface.delete('constructor');
     assert.deepEqual([...surface].sort(), [
-      'applyHarnessFrame', 'closeCurrentSegment', 'deliverHandoff', 'getBucketData', 'getCurrentCtp',
+      'applyHarnessFrame', 'applyScores', 'closeCurrentSegment', 'deliverHandoff', 'getBucketData', 'getCurrentCtp',
       'getCurrentModel', 'getEpochModel', 'getHeldLines', 'getHistory', 'getStatus', 'getTerminalSnapshot', 'getTurnSkeleton',
-      'listHandoffCandidates', 'prepareHandoff', 'readRateLampFrame', 'readScenario', 'refreshReadPolicies', 'replaceUserOverrides', 'searchHandoffs',
-      'setRatioOverride', 'submitTurnNotes',
+      'listHandoffCandidates', 'prepareHandoff', 'prepareHarnessFrame', 'readRateLampFrame', 'readScenario', 'refreshReadPolicies', 'scoreCandidates', 'searchHandoffs',
+      'selectHeldLines', 'setRatioOverride', 'submitTurnNotes',
     ]);
+  });
+});
+
+// ── Score restoration across a replace frame ─────────────────────────────────
+
+// The restore is decided by the identity of the open Context Epoch: the session and the Source entry the epoch started
+// at (`CONTEXT.md` Source Reconstruction). The Engine fake holds the tiers it was given and clears them with its epoch
+// as the real one does, and both runtimes hold the one resource, so a refusal can only be the identity's. Each Engine
+// answers the local `segment` number its position in `segments` names, which is what a rebuilt Engine counts differently
+// from the live one and what two different epochs may share.
+describe('score restoration across a replace frame', () => {
+  const KEY = '/repo/a.js';
+  const boundary = sourceEntryId => ({ type: 'epoch-boundary', sourceEntryId });
+  const epochRecords = observation => (observation.type === 'epoch-boundary' ? { records: [{ type: 'epoch' }] } : null);
+
+  function rig({ segments = [], sessionId = 'sid-a', closeThrows = false, ingestThrows = false } = {}) {
+    const engines = [];
+    const watcher = build({
+      sessionId,
+      createEngine: () => {
+        const engine = makeEngine({
+          status: { segment: segments[engines.length] ?? 0 },
+          closeThrows,
+          close: held => { held.tiers = {}; },
+          ingest: (records, held) => {
+            if (records.some(record => record.type !== 'epoch')) return null;
+            if (ingestThrows) throw new Error('engine ingest failed');
+            held.tiers = {};
+            return null;
+          },
+        });
+        engine.tiers = {};
+        engine.rewindEpoch = () => { engine.tiers = {}; };
+        engine.applyScores = (scores, persist) => {
+          engine.scoreWrites.push(scores);
+          persist?.({ ...engine.tiers, ...scores });
+          Object.assign(engine.tiers, scores);
+          return { changed: true, rejected: [] };
+        };
+        engine.scoreCandidates = () => [{ key: KEY, kind: 'file', tier: engine.tiers[KEY] ?? 'A' }];
+        engines.push(engine);
+        return engine;
+      },
+      createMeasurementProjection: locator => makeProjection(locator, { project: epochRecords }),
+    });
+    return { watcher, engines, tierNow: () => engines.at(-1).tiers[KEY] ?? 'A' };
+  }
+  const replayOf = (...ids) => replaceFrame('/t/b.jsonl', ids.map(id => [boundary(id)]));
+
+  test('a rebuild ending in the epoch the scores were written in restores them, whatever local segment number the rebuilt Engine counts', () => {
+    const { watcher, tierNow } = rig({ segments: [2, 0] });
+    watcher.applyScores({ [KEY]: 'N' });
+    watcher.applyHarnessFrame(replaceFrame('/t/b.jsonl'));
+    assert.equal(tierNow(), 'N', 'the epoch that began with the session is the same epoch');
+
+    const second = rig({ segments: [1, 2] });
+    second.watcher.applyHarnessFrame(appendFrame([[boundary('50')]]));
+    second.watcher.applyScores({ [KEY]: 'R' });
+    second.watcher.applyHarnessFrame(replayOf('10', '50'));
+    assert.equal(second.tierNow(), 'R', 'an epoch that began at the same entry is the same epoch, however many boundaries the rebuild replayed before it');
+  });
+
+  test('a rebuild ending in another epoch, or in none, restores nothing, and a later rebuild back to the first does not revive them', () => {
+    const { watcher, tierNow } = rig();
+    watcher.applyHarnessFrame(appendFrame([[boundary('50')]]));
+    watcher.applyScores({ [KEY]: 'N' });
+
+    watcher.applyHarnessFrame(replayOf('60'));
+    assert.equal(tierNow(), 'A', 'another start entry');
+    watcher.applyHarnessFrame(replayOf('50'));
+    assert.equal(tierNow(), 'A', 'the epoch they were written in, once left, takes none back');
+
+    const none = rig();
+    none.watcher.applyHarnessFrame(appendFrame([[boundary('50')]]));
+    none.watcher.applyScores({ [KEY]: 'N' });
+    none.watcher.applyHarnessFrame(replaceFrame('/t/b.jsonl'));
+    assert.equal(none.tierNow(), 'A', 'a rebuild with no boundary ends in the session\'s first epoch');
+  });
+
+  test('entering the next epoch by append drops them, so a rebuild back to the epoch they were written in revives nothing', () => {
+    const { watcher, tierNow } = rig();
+    watcher.applyScores({ [KEY]: 'N' });
+    watcher.applyHarnessFrame(appendFrame([[boundary('50')]]));
+    watcher.applyHarnessFrame(replaceFrame('/t/b.jsonl'));
+    assert.equal(tierNow(), 'A');
+
+    const later = rig();
+    later.watcher.applyHarnessFrame(appendFrame([[boundary('50')]]));
+    later.watcher.applyScores({ [KEY]: 'N' });
+    later.watcher.applyHarnessFrame(appendFrame([[boundary('90')]]));
+    later.watcher.applyHarnessFrame(replayOf('50'));
+    assert.equal(later.tierNow(), 'A');
+    later.watcher.applyHarnessFrame(replayOf('50', '90'));
+    assert.equal(later.tierNow(), 'A', 'nor the epoch entered, which holds none');
+  });
+
+  test('a rewind restores them, the epoch it takes again being the one they were written in, and a boundary entered by append has dropped those of the epoch before', () => {
+    const { watcher, engines, tierNow } = rig();
+    watcher.applyScores({ [KEY]: 'N' });
+    watcher.applyHarnessFrame(rewindFrame());
+    assert.equal(tierNow(), 'N');
+    assert.equal(engines.length, 1, 'the Engine rewound is the one that held them');
+
+    const later = rig();
+    later.watcher.applyScores({ [KEY]: 'N' });
+    later.watcher.applyHarnessFrame(appendFrame([[boundary('50')]]));
+    later.watcher.applyHarnessFrame(rewindFrame());
+    assert.equal(later.tierNow(), 'A', 'written in the epoch before');
+    later.watcher.applyScores({ [KEY]: 'R' });
+    later.watcher.applyHarnessFrame(rewindFrame());
+    assert.equal(later.tierNow(), 'R');
+  });
+
+  test('a rotate drops them, even to the session they were written in, and scores written after it are the new session\'s own', () => {
+    const { watcher, tierNow } = rig();
+    watcher.applyScores({ [KEY]: 'N' });
+    watcher.applyHarnessFrame(rotateFrame('sid-b', '/t/b.jsonl', [[boundary('c1')]]));
+    watcher.applyHarnessFrame(replayOf('c1'));
+    assert.equal(tierNow(), 'A', 'the other session\'s epoch began at the same entry and holds the same resource');
+
+    const roundTrip = rig();
+    roundTrip.watcher.applyHarnessFrame(appendFrame([[boundary('c1')]]));
+    roundTrip.watcher.applyScores({ [KEY]: 'N' });
+    roundTrip.watcher.applyHarnessFrame(rotateFrame('sid-b', '/t/b.jsonl', [[boundary('c1')]]));
+    roundTrip.watcher.applyHarnessFrame(rotateFrame('sid-a', '/t/a.jsonl', [[boundary('c1')]]));
+    roundTrip.watcher.applyHarnessFrame(replayOf('c1'));
+    assert.equal(roundTrip.tierNow(), 'A', 'back in the first session, the epoch is a new one');
+
+    const own = rig({ segments: [3, 0] });
+    own.watcher.applyScores({ [KEY]: 'N' });
+    own.watcher.applyHarnessFrame(rotateFrame('sid-b', '/t/b.jsonl', [[boundary('c1')]]));
+    own.watcher.applyScores({ [KEY]: 'R' });
+    own.watcher.applyHarnessFrame(replayOf('c1'));
+    assert.equal(own.tierNow(), 'R', 'the new session\'s own scores survive the Engine\'s renumbering');
+  });
+
+  test('a rotate or an epoch whose application fails moves neither the identity nor the scores', () => {
+    const rotating = rig({ closeThrows: true });
+    rotating.watcher.applyScores({ [KEY]: 'N' });
+    assert.throws(() => rotating.watcher.applyHarnessFrame(rotateFrame('sid-b', '/t/b.jsonl')), /engine finalization failed/);
+    rotating.watcher.applyHarnessFrame(replaceFrame('/t/b.jsonl'));
+    assert.equal(rotating.tierNow(), 'N');
+
+    const epoch = rig({ ingestThrows: true });
+    epoch.watcher.applyScores({ [KEY]: 'N' });
+    assert.throws(() => epoch.watcher.applyHarnessFrame(appendFrame([[boundary('50')]])), /engine ingest failed/);
+    epoch.watcher.applyHarnessFrame(replaceFrame('/t/b.jsonl'));
+    assert.equal(epoch.tierNow(), 'N');
+  });
+
+  test('a watcher nothing was scored in restores nothing across a rebuild', () => {
+    const { watcher, engines } = rig();
+    watcher.applyHarnessFrame(replaceFrame('/t/b.jsonl'));
+    assert.deepEqual(engines.at(-1).scoreWrites, []);
   });
 });
 

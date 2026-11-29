@@ -9,6 +9,9 @@ import * as S from './helpers/source-inputs.js';
 
 const U = n => S.usage(1_000 * n);
 
+// The settling seq of a cut behind every point: what the pending logic is read against, with no point left open for want of a step's end.
+const SETTLED = Infinity;
+
 // The facts after the first `count` inputs of `log`, the whole log when none is given.
 const factsOf = (log, count = log.length) => log.slice(0, count).reduce((facts, input) => foldSourceFacts(facts, input), initialSourceFacts());
 const rolesOf = facts => facts.points.map(({ seq, role }) => [seq, role]);
@@ -82,13 +85,13 @@ test('the qualified calls are the points ahead of the first one still pending, a
   const second = S.seal(post, current);
   const log = S.sourceLog([S.quiet(), S.question(), head, mid, first, post, current, second]);
 
-  assert.equal(qualifiedCalls(initialSourceFacts()), 0, 'no point yet');
-  assert.equal(qualifiedCalls(factsOf(log, 3)), 1, 'the head');
-  assert.equal(qualifiedCalls(factsOf(log, 4)), 1, 'the unsealed call after the head is pending');
-  assert.equal(qualifiedCalls(factsOf(log, 5)), 1, 'its seal takes it away and leaves the head');
-  assert.equal(qualifiedCalls(factsOf(log, 6)), 2, 'the post behind the carrier is qualified at once');
-  assert.equal(qualifiedCalls(factsOf(log, 7)), 2, 'a call behind the post is pending');
-  assert.equal(qualifiedCalls(factsOf(log, 8)), 2, 'a seal that lists the post and the pending call keeps the post');
+  assert.equal(qualifiedCalls(initialSourceFacts(), SETTLED), 0, 'no point yet');
+  assert.equal(qualifiedCalls(factsOf(log, 3), SETTLED), 1, 'the head');
+  assert.equal(qualifiedCalls(factsOf(log, 4), SETTLED), 1, 'the unsealed call after the head is pending');
+  assert.equal(qualifiedCalls(factsOf(log, 5), SETTLED), 1, 'its seal takes it away and leaves the head');
+  assert.equal(qualifiedCalls(factsOf(log, 6), SETTLED), 2, 'the post behind the carrier is qualified at once');
+  assert.equal(qualifiedCalls(factsOf(log, 7), SETTLED), 2, 'a call behind the post is pending');
+  assert.equal(qualifiedCalls(factsOf(log, 8), SETTLED), 2, 'a seal that lists the post and the pending call keeps the post');
 });
 
 test('a partial seal leaves its post behind a pending point: the prefix stops there and does not skip to the post', () => {
@@ -100,7 +103,21 @@ test('a partial seal leaves its post behind a pending point: the prefix stops th
   const facts = factsOf(S.sourceLog([S.quiet(), S.question(), head, first, second, partial, post]));
 
   assert.deepEqual(rolesOf(facts), [[2, 'head'], [3, 'current'], [6, 'post']]);
-  assert.equal(qualifiedCalls(facts), 1);
+  assert.equal(qualifiedCalls(facts, SETTLED), 1);
+});
+
+test('a point is qualified only behind the settling seq: the points a step\'s end has not closed wait, and the prefix stops at the first of them', () => {
+  const head = S.call({ usage: U(1) });
+  const carrier = S.seal(head);
+  const post = S.call({ usage: U(2) });
+  const facts = factsOf(S.sourceLog([S.quiet(), S.question(), head, carrier, post]));
+
+  assert.deepEqual(rolesOf(facts), [[2, 'head'], [4, 'post']]);
+  assert.equal(qualifiedCalls(facts, -1), 0, 'no event settles yet');
+  assert.equal(qualifiedCalls(facts, 2), 0, 'an event ahead of the head settles nothing of it');
+  assert.equal(qualifiedCalls(facts, 3), 1, 'an event behind the head and ahead of the post settles the head');
+  assert.equal(qualifiedCalls(facts, 4), 1, 'the post is no event of its own to settle');
+  assert.equal(qualifiedCalls(facts, 5), 2, 'an event behind the post settles it');
 });
 
 test('a main call that reports no usage is no point, so it moves no prefix and is no one\'s stand-in', () => {
@@ -110,8 +127,8 @@ test('a main call that reports no usage is no point, so it moves no prefix and i
   const later = S.call({ usage: U(3) });
   const log = S.sourceLog([S.quiet(), S.question(), head, carrier, missing, later]);
 
-  assert.equal(qualifiedCalls(factsOf(log, 5)), 1, 'the head alone, whose post reported nothing');
-  assert.equal(qualifiedCalls(factsOf(log)), 1, 'the call after it is pending and fills nothing back');
+  assert.equal(qualifiedCalls(factsOf(log, 5), SETTLED), 1, 'the head alone, whose post reported nothing');
+  assert.equal(qualifiedCalls(factsOf(log), SETTLED), 1, 'the call after it is pending and fills nothing back');
 });
 
 test('a main call whose message yielded no Observation is still a main call: it is the post of a carrier waiting, with no usage', () => {

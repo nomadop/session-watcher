@@ -106,6 +106,28 @@ test('turnSearch matches the result of any tool pair', async () => {
   assert.equal(found.found, true);
 });
 
+test('turnSearch answers a miss under a scope with the scoped recovery', async () => {
+  const observations = observationsOf(chain([
+    userMessage({ uuid: 'u-1', text: 'ask', timestamp: ts(1) }),
+    assistantToolUse({ uuid: 'a-1', messageId: 'm-1', toolUseId: 'tu-1', name: 'Bash',
+      input: { command: 'ls' }, timestamp: ts(2) }),
+    toolResult({ uuid: 'r-1', toolUseId: 'tu-1', content: 'bash-output-literal' }),
+  ]));
+  const reads = service({
+    store: () => ({ ...deliveredStore(), listTurnNotes: () => [] }),
+    dialogueSource: { read: async () => ({ status: 'ok', observations }) },
+    dialogueProjection: createClaudeCodeDialogueProjection(),
+  });
+  assert.equal((await reads.turnSearch({ q: 'bash-output-literal', scope: 'S1:1' })).found, true);
+  const missing = 'literal-held-by-no-turn';
+  const scoped = await reads.turnSearch({ q: missing, scope: 'S1:1' });
+  const unscoped = await reads.turnSearch({ q: missing });
+  assert.equal(scoped.found, false);
+  assert.deepEqual(scoped, withSearchRecovery({ found: false }, { scoped: true }));
+  assert.deepEqual(unscoped, withSearchRecovery({ found: false }));
+  assert.notEqual(scoped.recovery, unscoped.recovery);
+});
+
 test('a failing store answers the retryable recovery results', async () => {
   const reads = service({ store: () => ({ findLatestDeliveryInSession: () => { throw new Error('database is locked'); } }) });
   assert.deepEqual(await reads.turnPage({}), withPageRecovery({ error: 'turn_page_unavailable', retryable: true }));

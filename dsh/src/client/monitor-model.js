@@ -1,9 +1,11 @@
 // dsh/src/client/monitor-model.js — the inner compaction monitor's display model: what a parent row's meta, a content block and a slot's overview say, as plain data with the texts already worded.
-// The React pages and the Markdown export each render this one model, so the two never disagree on what a detail says. It imports the pure modules beside it, the economics model's `paybackPercent` (`public/lib/compactionEconomics.js`) and the settings form's `PRESET_IDS` (`public/lib/compactionSettings.js`), nothing else, so Node and the browser bundle load it alike.
-import { NOT_AVAILABLE, elapsedOf, formatElapsed, handoffSegmentOf, contextChangeText, contextRangeText, contextMissText, costWarningsOf, slotWarningCount } from './monitor-state.js';
+// The React pages and the Markdown export share these display models. Pure dependencies let Node and the browser bundle load them alike.
+import { NOT_AVAILABLE, elapsedOf, formatElapsed, displaySegmentOf, contextChangeText, contextRangeText, contextMissText, costWarningsOf, slotWarningCount } from './monitor-state.js';
 import { compactCount } from './monitor-files-model.js';
+import { contextStockOf } from './dock-readings.js';
 import { paybackPercent } from '../../../public/lib/compactionEconomics.js';
 import { PRESET_IDS } from '../../../public/lib/compactionSettings.js';
+import { formatBr, formatU } from '../../../public/lib/format.js';
 
 /** A value as indented JSON text; a value JSON has no text for is shown as `String` makes it. */
 export const jsonText = value => JSON.stringify(value, null, 2) ?? String(value);
@@ -71,7 +73,20 @@ export function parentMetaParts(attempt, now, t, missWarned = false) {
 }
 
 /** A handoff's title, by the segment its payload was delivered in; it has no ordinal and no status. `handoff` is a row of the host's `handoffs`. */
-export const handoffTitle = (handoff, t) => t('monitor.object.handoff', { epoch: handoffSegmentOf(handoff) });
+export const handoffTitle = (handoff, t) => t('monitor.object.handoff', { epoch: displaySegmentOf(handoff) });
+
+/** The firing point's recorded readings, in the Dock's vocabulary. */
+export function walletAlertMetaParts(alert, t) {
+  const { baseline, effective } = contextStockOf(alert);
+  return [
+    { part: 'lamp', text: t(`dock.zone.${alert.lamp}`), zone: alert.lamp },
+    { part: 'br', text: `${t('dock.br')} ${formatBr(alert.br)}` },
+    { part: 'u', text: `${t('dock.u')} ${formatU(alert.u)}` },
+    { part: 'stock', text: `${t('dock.stock')} ${Math.round(alert.L)}` },
+    { part: 'baseline', text: `${t('dock.baseline')} ${Math.round(baseline)}` },
+    { part: 'effective', text: `${t('dock.effective')} ${Math.round(effective)}` },
+  ];
+}
 
 /**
  * The parts of a handoff row's meta in the order the row shows them, each `{ part, text, title?, type? }`: its `type` (load or continue) and its `token`, both as they are with no label, the `files` read of those kept, the `skills` kept, the `lineage` number, the `range` of the context before and after it, the `context` change in words, and the row's own `seq`. The type part alone carries `type`, the handoff's type for the row to colour.
@@ -90,6 +105,34 @@ export function handoffMetaParts(handoff, t) {
     { part: 'range', text: contextRangeText(contextChange, t, 'monitor.handoff.meta.range'), title: t('monitor.handoff.meta.range.title') },
     { part: 'context', text: contextChangeText(contextChange, t), title: t('monitor.meta.context') },
     { part: 'seq', text: t('monitor.overview.seq', { seq: handoff.id }) },
+  ];
+}
+
+// The resource contribution as whole tokens and the position `u` to the decimals of a deviation.
+export const scoreResourceText = ({ before, after }) => `${Math.round(before)} → ${Math.round(after)}`;
+export const scorePositionText = ({ before, after }) => `${before.toFixed(DECIMALS)} → ${after.toFixed(DECIMALS)}`;
+
+/**
+ * The parts of a calibration row's meta. `score` is a row of the host's `scores`, `now` the display clock a running span reads.
+ */
+export function scoreMetaParts(score, now, t) {
+  const elapsed = elapsedOf(score, 'attempt', now);
+  const { change } = score;
+  return [
+    { part: 'time', text: elapsed === null ? NOT_AVAILABLE : formatElapsed(elapsed), title: t('monitor.meta.time') },
+    { part: 'calls', text: t('monitor.meta.score.calls', { count: score.calls }), title: t('monitor.meta.score.calls.title') },
+    ...(change?.resources == null ? [] : [{ part: 'resources', text: `${t('monitor.meta.score.resources')} ${scoreResourceText(change.resources)}`, title: t('monitor.meta.score.resources.title') }]),
+    ...(change?.u == null ? [] : [{ part: 'u', text: `${t('dock.u')} ${scorePositionText(change.u)}`, title: t('monitor.meta.score.u.title', { label: t('dock.u') }) }]),
+    { part: 'seq', text: t('monitor.overview.seq', { seq: score.id }) },
+  ];
+}
+
+export function gateMetaParts(gate, now, t) {
+  // A recorded verdict has no end record; its timing ends with the call's stream.
+  const elapsed = elapsedOf(gate, gate.verdict === null ? 'attempt' : 'call', now);
+  return [
+    { part: 'time', text: elapsed === null ? NOT_AVAILABLE : formatElapsed(elapsed), title: t('monitor.meta.time') },
+    { part: 'seq', text: t('monitor.overview.seq', { seq: gate.id }) },
   ];
 }
 

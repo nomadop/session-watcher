@@ -26,7 +26,7 @@ function composed(t) {
   const tree = editableTree(FILES);
   const composition = composeWatcher({
     sessionId: SESSION, cwd: '/repo', store, turnNotesRoot: join(tmpdir(), 'sw-held-scratch-notes'),
-    readSession: async () => ({ events: [] }), isIgnored: null, cacheTtl: () => null, workingTree: tree.workingTree,
+    readSession: async () => ({ events: [] }), cacheTtl: () => null, workingTree: tree.workingTree,
   });
   return { ...composition, tree };
 }

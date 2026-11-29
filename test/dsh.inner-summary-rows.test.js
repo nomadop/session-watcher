@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { summarizeSlots } from '../dsh/src/inner-summary.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { assistantMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolResult, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
+import { sessionCallOver } from './helpers/dsh-summary-call.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const SESSION_LIB = 'packages/core/session/lib/index.js';
@@ -27,6 +28,9 @@ const kitOf = () => ({
   lastAssistantStreamChunk: llmPackage.lastAssistantStreamChunk,
   errorChain: llmPackage.errorChain,
 });
+
+// The summary call's port: the production entry over `llm`.
+const callOver = llm => sessionCallOver(llm, kitOf());
 
 const SELECTION = { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' };
 
@@ -53,7 +57,7 @@ async function rowsOf(calls, failing = []) {
     },
   };
   await summarizeSlots({
-    llm, session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
+    sessionCall: callOver(llm), session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
     slots, range: slots.flatMap(slot => slot.seqs), held: { paths: new Map(), skills: new Map() }, signal: new AbortController().signal, kit: kitOf(),
   });
   return rowLinesOf(sent[0].messages.at(-1));

@@ -29,7 +29,7 @@ function boot({ sessionId, projectsRoot, createSourceDriver, resolveSourceLocato
   const stateDir = mkdtempSync(join(TMP, 'state-'));
   const store = openStore(join(dir, 'store.sqlite'));
   const watcher = createWatcherComposition({
-    sessionId, sourceLocator, projectId: null, projectRoot: dir, stateDir, store, isIgnored: null,
+    sessionId, sourceLocator, projectId: null, projectRoot: dir, stateDir, store,
   });
   const handle = createServer({
     watcher: strictWatcherFacade(watcher), pollIntervalMs: 0, sessionId, projectsRoot,

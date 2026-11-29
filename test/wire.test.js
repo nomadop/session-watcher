@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import nodePath from 'node:path';
 import {
-  statusWire, statusWireWithLedger, statusDigest, bucketsPayload, bucketSummaryPayload, overrideWarnings, pricingResponse, turnPageWire, loadedHandoffPayload, isOverrideMap, heldFilePayload,
+  statusWire, statusWireWithLedger, statusDigest, bucketsPayload, bucketSummaryPayload, bucketSummaryText, scoreCandidatesText, scoreBatchOf, pricingResponse, turnPageWire, loadedHandoffPayload, isScoreMap, scoreRejection, expandOthers, INVALID_SCORES_MESSAGE, heldFilePayload,
 } from '../lib/wire.js';
 import { createMemoryWorkingTree } from '../lib/working-tree.js';
 import { formatLine, renderBr, renderU, renderDelta, renderLB, renderMeterV3, renderBackstopProgress } from '../lib/statusline-format.js';
@@ -87,47 +87,120 @@ test('bucketsPayload spreads bucket data and derives metrics from status', () =>
   assert.deepEqual(payload.metrics, { br: 0.1, mf: 0.2, pp: 0.3, g: 0.4, b_total: 500, c_ratio: 12 });
 });
 
-test('bucketSummaryPayload keeps the fields the handoff decision reads and drops the dashboard timelines', () => {
+test('bucketSummaryPayload answers the session id, the segment and each file and skill with its rounded token size', () => {
   const row = {
-    path: '/a.js', tokens: 1728.1764705882342, lastTurn: 4, last_active_turn: 4, lastCallSeq: 9, totalSpent: 1789,
+    path: '/a.js', tokens: 1728.1764705882342, lastTurn: 4, lastCallSeq: 9, totalSpent: 1789,
     churn: 1.0351952074611124, efficiency: 97, readCount: 2, editCount: 1, touchSeqs: [{ seq: 1, mode: 'r' }],
-    pureRereads: 0, defaultSelected: true, defaultDiscardReason: null, userOverride: null, activeSymbols: ['a', 'a > b'],
+    pureRereads: 0, tier: 'A',
   };
-  const ignored = { ...row, path: '/tmp/brief.md', defaultSelected: false, defaultDiscardReason: 'outside-project', userOverride: 'include' };
-  delete ignored.activeSymbols;
-  const skill = { ...row, name: 'tdd' };
-  delete skill.path; delete skill.activeSymbols;
-  const full = bucketsPayload({
-    bucketData: {
-      paths: [row, ignored], skills: [skill],
-      residual: { bash: [{ name: 'ls', tokens: 1473, touchSeqs: [] }], mcp: [], agent: [], tool: [] },
-      dead: 20564, totalB: 43711.49, totalL: 47101, bDefault: 33958.49, totalResidualRaw: 8240.5, totalResidual: 8240.5,
-      currentTurnSeq: 1, segment: 2,
-    },
-    status: { br: 0.3759100722706997, mf: 0.3764680165893116, pp: 0.9985179502799024, g: 479.9145209411763, B: 43711.49, cRatio: 10 },
-    sessionId: 'sess-1', now: 1700000000000,
-  });
+  const scored = { ...row, path: '/tmp/brief.md', tokens: 99.5, tier: 'N' };
+  const skill = { ...row, name: 'tdd', tokens: 12.4 };
+  delete skill.path;
+  const bucketData = {
+    paths: [row, scored], skills: [skill],
+    residual: { bash: [{ name: 'ls', tokens: 1473, touchSeqs: [] }], mcp: [], agent: [], tool: [] },
+    dead: 20564, totalB: 43711.49, totalL: 47101, bDefault: 33958.49, totalResidualRaw: 8240.5, totalResidual: 8240.5,
+    currentTurnSeq: 1, segment: 2,
+  };
 
-  assert.deepEqual(bucketSummaryPayload(full), {
-    skills: [{ name: 'tdd', tokens: 1728, readCount: 2, editCount: 1, defaultSelected: true, userOverride: null }],
-    paths: [
-      { path: '/a.js', tokens: 1728, readCount: 2, editCount: 1, defaultSelected: true, userOverride: null, activeSymbols: ['a', 'a > b'] },
-      { path: '/tmp/brief.md', tokens: 1728, readCount: 2, editCount: 1, defaultSelected: false, defaultDiscardReason: 'outside-project', userOverride: 'include' },
-    ],
+  assert.deepEqual(bucketSummaryPayload(bucketData, 'sess-1'), {
     session_id: 'sess-1', segment: 2,
-    metrics: { br: 0.3759100722706997 },
-  }, 'an ignored row stays a candidate with its reason; residual, totals, per-touch history and the other metrics are gone');
+    paths: [{ path: '/a.js', tokens: 1728 }, { path: '/tmp/brief.md', tokens: 100 }],
+    skills: [{ name: 'tdd', tokens: 12 }],
+  }, 'each file and skill row is a name or path and a whole-token size, at every tier');
 });
 
-test('overrideWarnings spells unknown_resource and invalid values', () => {
-  const warnings = overrideWarnings([
-    { code: 'unknown_resource', resourceKey: '/nope.js' },
-    { code: 'invalid_value', resourceKey: '/a.js', value: 'sideways' },
-  ]);
-  assert.deepEqual(warnings, [
-    'ignored: path "/nope.js" not in current bRebuild',
-    'ignored: invalid value "sideways" for path "/a.js"',
-  ]);
+const PLACES = { cwd: '/r', home: '/Users/x' };
+
+test('bucketSummaryText is the session id and the segment, then the files and skills of bucketSummaryPayload one line each with the rounded size as its bracketed column', () => {
+  const bucketData = {
+    paths: [
+      { path: '/r/lib/a.js', tokens: 1728.18 }, { path: '/Users/x/notes.md', tokens: 99.5 }, { path: '/r/c.md', tokens: 3 }, { path: '/etc/hosts', tokens: 7 },
+    ],
+    skills: [{ name: 'tdd', tokens: 12.4 }], segment: 2,
+  };
+  assert.equal(bucketSummaryText(bucketData, 'sess-1', PLACES), [
+    'session_id: sess-1', 'segment: 2', '/etc/hosts  [7]', 'c.md  [3]', 'lib/a.js  [1728]', '~/notes.md  [100]', 'skill:tdd  [12]',
+  ].join('\n'));
+  assert.equal(bucketSummaryText({ paths: [], skills: [], segment: 0 }, 'sess-2', PLACES), ['session_id: sess-2', 'segment: 0'].join('\n'), 'a context holding nothing is the identity alone');
+});
+
+test('scoreCandidatesText is the candidates one line each with the tier as its bracketed column, and a fixed word where none is held', () => {
+  const candidates = [
+    { key: '/r/lib/a.js', kind: 'file', tier: 'S' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' }, { key: '/r/b.js', kind: 'file', tier: 'A' },
+  ];
+  assert.equal(scoreCandidatesText(candidates, PLACES), ['b.js  [A]', 'lib/a.js  [S]', 'skill:tdd  [N]'].join('\n'));
+  assert.equal(scoreCandidatesText(candidates, {}), ['/r/b.js  [A]', '/r/lib/a.js  [S]', 'skill:tdd  [N]'].join('\n'), 'a host with no place writes every key whole');
+  assert.notEqual(scoreCandidatesText([], PLACES), '', 'a tool reply is never an empty text');
+});
+
+test('scoreBatchOf lengthens the keys against the candidates before others is laid over them, and the refusal names each key as submitted', () => {
+  const candidates = [
+    { key: '/r/lib/a.js', kind: 'file', tier: 'A' }, { key: '/r/b.js', kind: 'file', tier: 'S' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' },
+  ];
+  const { batch, refusal } = scoreBatchOf({ 'lib/a.js': 'R', 'skill:tdd': 'A' }, 'N', candidates, PLACES);
+  assert.deepEqual(batch, { '/r/lib/a.js': 'R', 'skill:tdd': 'A', '/r/b.js': 'N' }, 'the written key counts as the candidate scores names, so others does not set it again');
+  const body = refusal([{ code: 'invalid_tier', key: '/r/lib/a.js', value: 'include' }, { code: 'unknown_resource', key: 'nope.js', value: 'N' }]);
+  assert.deepEqual(body, scoreRejection([{ code: 'invalid_tier', key: 'lib/a.js', value: 'include' }, { code: 'unknown_resource', key: 'nope.js', value: 'N' }]));
+  assert.deepEqual(scoreBatchOf({ 'lib/a.js': 'R' }, undefined, candidates, PLACES).batch, { '/r/lib/a.js': 'R' }, 'without others the batch is the lengthened scores alone');
+  for (const notMap of [undefined, null, [], 'N']) assert.equal(scoreBatchOf(notMap, 'N', candidates, PLACES).batch, notMap, 'a scores the route refuses is left for it to refuse');
+  const collided = scoreBatchOf({ 'lib/a.js': 'N', '/r/lib/a.js': 'A' }, undefined, candidates, PLACES);
+  assert.deepEqual(collided.batch, { 'lib/a.js': 'N', '/r/lib/a.js': 'A' });
+});
+
+test('scoreBatchOf hands the keys the resolver it is given, so a symlink alias is the candidate it leads to, others is laid over the rest and the refusal names the key as submitted', () => {
+  const candidates = [
+    { key: '/link/lib/a.js', kind: 'file', tier: 'A' }, { key: '/link/b.js', kind: 'file', tier: 'S' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' },
+  ];
+  const realOf = (path) => {
+    const real = { '/real/lib/a.js': '/real/lib/a.js', '/link/lib/a.js': '/real/lib/a.js', '/link/b.js': '/real/b.js' }[path];
+    if (real === undefined) throw new Error(`ENOENT: ${path}`);
+    return real;
+  };
+  const { batch, refusal } = scoreBatchOf({ '/real/lib/a.js': 'R' }, 'N', candidates, { cwd: '/link' }, realOf);
+  assert.deepEqual(batch, { '/link/lib/a.js': 'R', '/link/b.js': 'N', 'skill:tdd': 'N' }, 'the alias is the candidate scores names, so others does not set it again');
+  assert.deepEqual(refusal([{ code: 'invalid_tier', key: '/link/lib/a.js', value: 'include' }]), scoreRejection([{ code: 'invalid_tier', key: '/real/lib/a.js', value: 'include' }]));
+  assert.deepEqual(scoreBatchOf({ '/real/lib/a.js': 'R' }, 'N', candidates, { cwd: '/link' }).batch, { '/real/lib/a.js': 'R', '/link/lib/a.js': 'N', '/link/b.js': 'N', 'skill:tdd': 'N' }, 'without a resolver the alias is no candidate, and the Engine refuses it');
+  const collided = scoreBatchOf({ '/real/lib/a.js': 'N', '/link/lib/a.js': 'A' }, undefined, candidates, { cwd: '/link' }, realOf);
+  assert.deepEqual(collided.batch, { '/real/lib/a.js': 'N', '/link/lib/a.js': 'A' }, 'a key that also is the candidate literally is refused whole with it');
+  for (const notMap of [undefined, null, [], 'N']) assert.equal(scoreBatchOf(notMap, 'N', candidates, {}, realOf).batch, notMap);
+});
+
+test('scoreRejection names each rejected entry and carries them as the route\'s error body', () => {
+  const rejected = [
+    { code: 'unknown_resource', key: '/nope.js', value: 'N' },
+    { code: 'invalid_tier', key: 'skill:tdd', value: 'R' },
+    { code: 'unknown_resource', key: '__proto__', value: 'A' },
+  ];
+  const body = scoreRejection(rejected);
+  assert.deepEqual(Object.keys(body), ['error', 'message', 'rejected']);
+  assert.equal(body.error, 'invalid_scores');
+  assert.deepEqual(body.rejected, rejected);
+  assert.equal(body.message,
+    'The batch was refused whole: unknown_resource "/nope.js" "N"; invalid_tier "skill:tdd" "R"; unknown_resource "__proto__" "A"');
+});
+
+test('expandOthers sets every candidate scores leaves out to the tier, and hands scores back untouched otherwise', () => {
+  const candidates = [
+    { key: '/a.js', kind: 'file', tier: 'A' }, { key: '/b.js', kind: 'file', tier: 'S' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' },
+  ];
+  const scores = { '/a.js': 'R' };
+  assert.deepEqual(expandOthers(scores, 'N', candidates), { '/a.js': 'R', '/b.js': 'N', 'skill:tdd': 'N' });
+  assert.deepEqual(expandOthers(scores, 'A', candidates), { '/a.js': 'R', '/b.js': 'A', 'skill:tdd': 'A' });
+  assert.deepEqual(scores, { '/a.js': 'R' }, 'the caller\'s scores are not written to');
+  assert.deepEqual(expandOthers({ '/a.js': 'N', '/b.js': 'N' }, 'A', candidates), { '/a.js': 'N', '/b.js': 'N', 'skill:tdd': 'A' }, 'an N in scores stays N');
+  assert.deepEqual(expandOthers({}, 'N', candidates), { '/a.js': 'N', '/b.js': 'N', 'skill:tdd': 'N' });
+  assert.deepEqual(expandOthers({}, 'N', []), {});
+
+  assert.equal(expandOthers(scores, undefined, candidates), scores, 'without others the batch is scores itself');
+  for (const notMap of [undefined, null, [], 'N']) assert.equal(expandOthers(notMap, 'N', candidates), notMap, 'a scores the route refuses is left for it to refuse');
+
+  // A key of scores that is no candidate stays in the batch for the Engine to reject, an own `__proto__` among them.
+  const own = JSON.parse('{"__proto__":"N","/nope.js":"A"}');
+  const merged = expandOthers(own, 'N', candidates);
+  assert.deepEqual(Object.keys(merged).sort(), ['/a.js', '/b.js', '/nope.js', '__proto__', 'skill:tdd']);
+  assert.ok(Object.hasOwn(merged, '__proto__'));
+  assert.equal(merged['/nope.js'], 'A');
 });
 
 test('pricingResponse ranks saved over cli over model_default and detects preset drift', () => {
@@ -205,6 +278,7 @@ test('loadedHandoffPayload attaches lineage headlines and the page, and names tu
   assert.equal(built[0].dialogueSource, history.dialogueSource);
   assert.equal(built[0].dialogueProjection, history.dialogueProjection);
   assert.equal(built[0].notice, 'notice');
+  assert.equal(built[0].carrierRegion, true, 'the load asks for the carrier region');
 
   const failing = async () => { throw new Error('transcript unreadable'); };
   assert.deepEqual(await loadedHandoffPayload(core, { store, turnPageBuilder: failing, ...history }),
@@ -246,12 +320,13 @@ test('loadedHandoffPayload carries the lineage within its budget, the older rema
     { found: true, handoff_id: 7, turn_page_error: 'turn_page_unavailable' });
 });
 
-test('isOverrideMap accepts a plain object and rejects arrays, null and primitives', () => {
-  assert.equal(isOverrideMap({}), true);
-  assert.equal(isOverrideMap({ '/a.js': 'exclude' }), true);
-  for (const value of [[], [['/a.js', 'exclude']], null, undefined, '', 'overrides', 0, 1, true, false]) {
-    assert.equal(isOverrideMap(value), false, `rejects ${JSON.stringify(value)}`);
+test('isScoreMap accepts a plain object and rejects arrays, null and primitives', () => {
+  assert.equal(isScoreMap({}), true);
+  assert.equal(isScoreMap({ '/a.js': 'N' }), true);
+  for (const value of [[], [['/a.js', 'N']], null, undefined, '', 'scores', 0, 1, true, false]) {
+    assert.equal(isScoreMap(value), false, `rejects ${JSON.stringify(value)}`);
   }
+  assert.equal(INVALID_SCORES_MESSAGE, 'Body must contain { scores: { key: "N"|"R"|"S"|"A" } }');
 });
 
 // A reliable status the way the hosts hand it to `statusWireWithLedger`: the ledger, keyed to the status's segment, turns the wallet clock on and carries the stop event.
@@ -342,6 +417,27 @@ describe('heldFilePayload', () => {
 
   test('a file with no held line answers its total and no run', () => {
     assert.deepEqual(payloadOf('/repo/five.txt', []), { path: '/repo/five.txt', total: 5, runs: [] });
+  });
+
+  test('a selection is asked of the one text the windows are read from, and its lines go out beside them', () => {
+    const reads = [];
+    const counting = { ...tree, readText: key => { reads.push(key); return tree.readText(key); } };
+    const asked = [];
+    const select = text => { asked.push(text); return [2, 7]; };
+    assert.deepEqual(heldFilePayload('/repo/nine.txt', [2, 3, 4, 7], counting, { fileBytes: FILE_BYTES }, select), {
+      path: '/repo/nine.txt', total: 9, runs: [{ offset: 2, lines: lines(2, 3, 4) }, { offset: 7, lines: lines(7) }], selectedLines: [2, 7],
+    });
+    assert.deepEqual(asked, [FILES['/repo/nine.txt']], 'the text the tree gave');
+    assert.deepEqual(reads, ['/repo/nine.txt'], 'read once for both');
+  });
+
+  test('a selection that answers none leaves the payload as it is, and a file that cannot be read asks for none', () => {
+    assert.deepEqual(payloadOf('/repo/five.txt', [2]), { path: '/repo/five.txt', total: 5, runs: [{ offset: 2, lines: lines(2) }] });
+    assert.deepEqual(heldFilePayload('/repo/five.txt', [2], tree, { fileBytes: FILE_BYTES }, () => null),
+      { path: '/repo/five.txt', total: 5, runs: [{ offset: 2, lines: lines(2) }] });
+    const select = () => { throw new Error('there is no text to select from'); };
+    assert.deepEqual(heldFilePayload('/repo/absent.txt', [1], tree, { fileBytes: FILE_BYTES }, select), { path: '/repo/absent.txt', reason: 'missing' });
+    assert.deepEqual(heldFilePayload('/repo/over.txt', [1], tree, { fileBytes: FILE_BYTES }, select), { path: '/repo/over.txt', reason: 'too-large' });
   });
 
   test('a file that cannot be read answers its reason and no text', () => {

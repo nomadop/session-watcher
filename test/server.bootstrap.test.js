@@ -139,11 +139,9 @@ describe("cutover: the host acquires its Source and serves every wire off the sh
     assert.ok(buckets.paths.some(p => p.path.endsWith("/lib/alpha.js")), JSON.stringify(buckets.paths));
     assert.ok(buckets.paths.every(p => "last_active_turn" in p), "the compatibility alias is still emitted");
 
-    const prepared = await ctx.prepareHandoffFull({
-      paths_to_keep: [{ path: "lib/alpha.js" }], summary: "cutover wire check",
-    });
+    const prepared = await ctx.prepareHandoffFull({ summary: "cutover wire check" });
     assert.equal(prepared.response.status, "ready");
-    assert.equal(prepared.response.kept_paths, 1);
+    assert.equal(prepared.response.kept_paths, 2, "the opening read and lib/alpha.js, each at A");
     const loaded = await ctx.get(`/api/handoff/load?load_token=${encodeURIComponent(prepared.token)}`);
     assert.equal(loaded.found, true);
     assert.equal(loaded.load_token, prepared.token);

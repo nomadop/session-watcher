@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ATTEMPT_RECORD_NAME, attemptQuoteOf, attemptRecordOf, isAttemptRecord } from '../lib/inner-seal/attempt-record.js';
+import { ATTEMPT_RECORD_NAME, attemptQuoteOf, attemptRecordOf, isAttemptRecord, isScoreAttemptRecord } from '../lib/inner-seal/attempt-record.js';
 
 const TAIL = { role: 'user', content: [{ type: 'text', text: 'Write concise continuity notes.' }] };
 const QUOTE = {
@@ -103,4 +103,17 @@ test('the quote an attempt record keeps is read through the quote check: one of 
     assert.equal(attemptQuoteOf(data), null, why);
     assert.equal(isAttemptRecord(data), true, `${why}: the record is still an attempt record`);
   }
+});
+
+test('a calibration\'s attempt record carries the main calls it was started after and no range or quote, which makes it no seal\'s attempt record, and a call of any other caller carries only its request', () => {
+  const request = { options: { purpose: 'bucket-score' }, messages: { count: 4, tail: TAIL }, throughSeq: 5, headerSeq: null };
+  const score = attemptRecordOf({ request, score: { calls: 20 } });
+  assert.deepEqual(score, { v: 1, request, score: { calls: 20 } });
+  assert.equal(isScoreAttemptRecord(JSON.parse(JSON.stringify(score))), true);
+  assert.equal(isAttemptRecord(score), false);
+  assert.equal(isScoreAttemptRecord(recordOf()), false, 'a seal\'s record is no calibration\'s');
+  assert.equal(isScoreAttemptRecord({ ...score, score: { calls: -1 } }), false);
+  const third = attemptRecordOf({ request });
+  assert.deepEqual(third, { v: 1, request });
+  assert.deepEqual([isAttemptRecord(third), isScoreAttemptRecord(third)], [false, false]);
 });

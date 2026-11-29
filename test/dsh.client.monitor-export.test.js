@@ -74,11 +74,12 @@ const SHOT = slotDetail(14, 3, {
   events: [eventOf(14, 'user/message', true, [{ type: 'image', attachment: { name: 'shot.png' } }])],
 });
 
-/** A stub reader over `rows`, and the `slots` list and `details` by attempt id: the calls it answers are recorded into `calls`. */
-function readerOf({ rows, handoffs, slots = {}, details = {} }, calls = []) {
+/** A stub reader over `rows`, and the `slots` list, `details` and the `scores` of the call by attempt id, none where an attempt has no entry: the calls it answers are recorded into `calls`. */
+function readerOf({ rows, handoffs, slots = {}, details = {}, scores = {} }, calls = []) {
   return {
     rows: async () => { calls.push(['rows']); return handoffs === undefined ? { attempts: rows } : { attempts: rows, handoffs }; },
     slots: async (attempt) => { calls.push(['slots', attempt]); return { slots: slots[attempt].map(({ key }) => slotRow(key)) }; },
+    call: async (attempt) => { calls.push(['call', attempt]); return { scores: scores[attempt] ?? null }; },
     slot: async (attempt, key) => { calls.push(['slot', attempt, key]); return details[attempt].find(detail => detail.key === key); },
   };
 }
@@ -278,10 +279,25 @@ test('an attempt is a title and the meta line, then a section per slot in the ca
   ]));
 });
 
-test('the reader is asked for the rows once, then the slots of the attempt, then each slot by its key in the list\'s order', async () => {
+test('the reader is asked for the rows once, then the slots of the attempt and its call, then each slot by its key in the list\'s order', async () => {
   const calls = [];
   await exportAttempt({ reader: committedReader(calls), attemptId: 7, t, now: NOW });
-  assert.deepEqual(calls, [['rows'], ['slots', 7], ['slot', 7, 10], ['slot', 7, 11], ['slot', 7, 14]]);
+  assert.deepEqual(calls, [['rows'], ['slots', 7], ['call', 7], ['slot', 7, 10], ['slot', 7, 11], ['slot', 7, 14]]);
+});
+
+test('the scores the call recorded stand between the meta line and the slots as their JSON, whole, in a fence no run of backticks in them can close; a call that recorded none leaves no section', async () => {
+  const scores = { '/repo/a.js': 'S', 'skill:tdd': 'N', 'odd`````key': 3 };
+  const reader = readerOf({ rows: [COMMITTED], slots: { 7: [ASK] }, details: { 7: [ASK] }, scores: { 7: scores } });
+  const exported = await exportAttempt({ reader, attemptId: 7, t, now: NOW });
+  const body = JSON.stringify(scores, null, 2);
+  const at = exported.indexOf('monitor.call.scores');
+  assert.ok(at > exported.indexOf(COMMITTED_LINE.replace('monitor.status.committed · ', '')) && at < exported.indexOf('## #1'), 'after the meta line, before the first slot');
+  assert.equal(fencedCount(exported, '``````', body), 1);
+
+  const empty = readerOf({ rows: [COMMITTED], slots: { 7: [ASK] }, details: { 7: [ASK] }, scores: { 7: {} } });
+  assert.equal(fencedCount(await exportAttempt({ reader: empty, attemptId: 7, t, now: NOW }), FENCE, '{}'), 1, 'an empty object is a recorded answer');
+  const none = await exportAttempt({ reader: committedReader(), attemptId: 7, t, now: NOW });
+  assert.equal(none.includes('monitor.call.scores'), false);
 });
 
 test('an attempt with no slots is its title and meta line alone', async () => {

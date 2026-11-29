@@ -15,7 +15,8 @@ import { reduceDshEvent, reduceDshSnapshot } from '../lib/harness/dsh/transcript
 import { openStore, closeStore } from '../lib/store.js';
 import { countsToTokens } from '../lib/token-estimate.js';
 import {
-  CWD, SILENT_TREE, dshCallLog, editableTree, linesText, readResultText, toolUseIdOf, watchedTree,
+  CWD, SILENT_TREE, assertEstimateReads, assertValuedApart, bucketWithoutBaseline, contributionsOf, dshCallLog, editableTree, linesText, readResultText,
+  toolUseIdOf, watchedTree,
 } from './helpers/attribution-fixtures.js';
 
 const SESSION = 's-attributed';
@@ -48,7 +49,7 @@ const numbers = (from, to) => Array.from({ length: to - from + 1 }, (_, index) =
 function watch({ store, workingTree, sessionId = SESSION, readable = [] }) {
   const { watcher } = composeWatcher({
     sessionId, cwd: CWD, store, turnNotesRoot: join(dir, 'turn-notes'),
-    readSession: async () => ({ events: readable }), isIgnored: null, cacheTtl: () => null,
+    readSession: async () => ({ events: readable }),cacheTtl: () => null,
     workingTree,
   });
   const diagnostics = [];
@@ -71,8 +72,20 @@ function watch({ store, workingTree, sessionId = SESSION, readable = [] }) {
   };
 }
 
-// Everything a reader of the watcher can see of the Engine's belief, as the JSON it writes.
-const stateOf = watcher => JSON.parse(JSON.stringify({ buckets: watcher.getBucketData(), history: watcher.getHistory() }));
+// What a reader of the watcher can see of the Engine's belief, as the JSON it writes, in two parts. The state is what the
+// Source and the records fix: the attribution, the resident totals, the residual and the growth. The baseline is what the
+// tree at the time of the reading adds, the estimates each point's files are valued at, and every figure read against it.
+const BASELINE_FIELDS = ['bDefault', 'x', 'u', 'pp', 'amberStockL'];
+const omit = (row, keys) => Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
+const stateOf = watcher => JSON.parse(JSON.stringify({
+  buckets: bucketWithoutBaseline(watcher.getBucketData()),
+  history: watcher.getHistory().map(point => omit(point, BASELINE_FIELDS)),
+}));
+const baselineOf = watcher => JSON.parse(JSON.stringify({
+  bucket: watcher.getBucketData().bDefault,
+  contributions: contributionsOf(watcher.getBucketData()),
+  history: watcher.getHistory().map(({ bDefault, x, u, pp }) => ({ bDefault, x, u, pp })),
+}));
 const pathsOf = watcher => watcher.getBucketData().paths;
 const pathKeysOf = watcher => pathsOf(watcher).map(row => row.path).sort();
 const rowFor = (watcher, path) => pathsOf(watcher).find(row => row.path === path);
@@ -82,14 +95,16 @@ function runLive({ store, workingTree, events, cuts = [], sessionId }) {
   const rig = watch({ store, workingTree, sessionId, readable: events });
   rig.snapshot([]);
   const states = [];
+  const baselines = [];
   let from = 0;
   for (const cut of cuts) {
     rig.feed(events.slice(from, cut));
     from = cut;
     states.push(stateOf(rig.watcher));
+    baselines.push(baselineOf(rig.watcher));
   }
   rig.feed(events.slice(from));
-  return { rig, states, final: stateOf(rig.watcher) };
+  return { rig, states, baselines, final: stateOf(rig.watcher), finalBaseline: baselineOf(rig.watcher) };
 }
 
 const recordCount = (store, sessionId) => store._db
@@ -145,6 +160,8 @@ const SESSION_CALLS = [
 const SESSION_LOG = dshCallLog(SESSION_CALLS);
 // The resources the Engine holds once each of those calls is folded in.
 const PATHS_AFTER_CALL = [[A], [A], [A], [A], [A, B]];
+// The read of the first call is valued at the usage of the step after it, the second point.
+const FIRST_VALUED = 1;
 
 // ── Which frames write a record ──────────────────────────────────────────────
 
@@ -180,7 +197,7 @@ describe('the Attribution Records a session keeps', () => {
 
   test('replace and replay frames, and a frame that names no capture mode, write no record and still replay the records the session holds', () => {
     const store = newStore();
-    const { final } = runLive({ store, workingTree: editableTree(TREE).workingTree, events: SESSION_LOG.events });
+    const { final, finalBaseline } = runLive({ store, workingTree: editableTree(TREE).workingTree, events: SESSION_LOG.events });
     const { batches } = reduceDshSnapshot(SESSION_LOG.events);
     const appendFrame = mode => ({ transition: 'append', batches, sourceObserved: true, ...mode });
     const frames = {
@@ -194,7 +211,8 @@ describe('the Attribution Records a session keeps', () => {
       const rig = watch({ store, workingTree: emptied.workingTree });
       replay(rig);
       assert.deepEqual(stateOf(rig.watcher), final, `${name} replays the records over a tree that holds nothing`);
-      assert.deepEqual(emptied.calls, UNTOUCHED, name);
+      assertValuedApart(baselineOf(rig.watcher), finalBaseline, FIRST_VALUED, `${name} values the files at the tree the rebuild finds, which holds none`);
+      assertEstimateReads(emptied.calls, name, { text: false });
       assert.equal(recordCount(store, SESSION), 4, `${name} wrote nothing`);
       assert.deepEqual(rig.diagnostics, []);
     }
@@ -203,6 +221,7 @@ describe('the Attribution Records a session keeps', () => {
       const rig = watch({ store, workingTree: editableTree(TREE).workingTree, sessionId: ELSEWHERE });
       replay(rig);
       assert.deepEqual(stateOf(rig.watcher), final, `${name} matches a session with no record against the tree`);
+      assert.deepEqual(baselineOf(rig.watcher), finalBaseline, `${name} reads the baseline of the same tree as the live run`);
       assert.equal(recordCount(store, ELSEWHERE), 0, `${name} wrote nothing for it either`);
     }
   });
@@ -359,7 +378,7 @@ describe('a command that changes directory', () => {
     const rebuilt = watch({ store, workingTree: tree.workingTree });
     rebuilt.snapshot(log.events);
     assert.deepEqual(stateOf(rebuilt.watcher), final, 'the records carry the keys');
-    assert.deepEqual(tree.calls, UNTOUCHED);
+    assertEstimateReads(tree.calls, 'the rebuild', { text: false });
     assert.deepEqual(rig.diagnostics, []);
   });
 });
@@ -478,9 +497,9 @@ describe('Source Reconstruction', () => {
     data: { ...event.data, message: { ...event.data.message, source: { ...event.data.message.source, model } } },
   }));
 
-  test('with records, a tree that is emptied or rewritten changes nothing, and nothing is read from it', () => {
+  test('with records, a tree that is emptied or rewritten changes nothing, and nothing is matched against it', () => {
     const store = newStore();
-    const { final } = runLive({ store, workingTree: editableTree(TREE).workingTree, events: SESSION_LOG.events });
+    const { final, finalBaseline } = runLive({ store, workingTree: editableTree(TREE).workingTree, events: SESSION_LOG.events });
 
     const afters = {
       emptied: {},
@@ -491,10 +510,16 @@ describe('Source Reconstruction', () => {
       const rig = watch({ store, workingTree: tree.workingTree });
       rig.snapshot(SESSION_LOG.events);
       assert.deepEqual(stateOf(rig.watcher), final, name);
+      assertValuedApart(baselineOf(rig.watcher), finalBaseline, FIRST_VALUED, `${name}: the baseline is the tree's of the rebuild`);
       assert.deepEqual(pathKeysOf(rig.watcher), PATHS_AFTER_CALL.at(-1), name);
-      assert.deepEqual(tree.calls, UNTOUCHED, name);
+      assertEstimateReads(tree.calls, name, { text: name === 'rewritten' });
       assert.deepEqual(rig.diagnostics, [], name);
     }
+
+    const same = watch({ store, workingTree: editableTree(TREE).workingTree });
+    same.snapshot(SESSION_LOG.events);
+    assert.deepEqual(stateOf(same.watcher), final);
+    assert.deepEqual(baselineOf(same.watcher), finalBaseline, 'over the tree the live run read, each point is as the live run left it');
 
     const bare = watch({ store, workingTree: watchedTree({}).workingTree, sessionId: ELSEWHERE });
     bare.snapshot(SESSION_LOG.events);
@@ -503,7 +528,7 @@ describe('Source Reconstruction', () => {
 
   test('a Source cut back to an earlier prefix, reconstructed from the records, leaves the calls before the cut as the live run had them', () => {
     const store = newStore();
-    const { states } = runLive({
+    const { states, baselines } = runLive({
       store, workingTree: editableTree(TREE).workingTree, events: SESSION_LOG.events, cuts: SESSION_LOG.cuts,
     });
     assert.ok(new Set(states.map(state => JSON.stringify(state))).size > 1, 'each call moved the state');
@@ -514,7 +539,12 @@ describe('Source Reconstruction', () => {
       rig.snapshot(SESSION_LOG.events.slice(0, cut));
       assert.deepEqual(stateOf(rig.watcher), states[index], `after call ${index + 1}`);
       assert.deepEqual(pathKeysOf(rig.watcher), PATHS_AFTER_CALL[index], `after call ${index + 1}`);
-      assert.deepEqual(tree.calls, UNTOUCHED, `after call ${index + 1}`);
+      const sameTree = watch({ store, workingTree: editableTree(TREE).workingTree });
+      sameTree.snapshot(SESSION_LOG.events.slice(0, cut));
+      assert.deepEqual(baselineOf(sameTree.watcher), baselines[index], `after call ${index + 1}, over the tree the live run read`);
+      // A call's files are valued at the next step's usage: the cut after the first call has none to value.
+      if (index === 0) assert.deepEqual(tree.calls, UNTOUCHED, `after call ${index + 1}`);
+      else assertEstimateReads(tree.calls, `after call ${index + 1}`, { text: false });
     });
   });
 
@@ -543,6 +573,7 @@ describe('Source Reconstruction', () => {
     second.snapshot(SESSION_LOG.events);
 
     assert.deepEqual(stateOf(first.watcher), stateOf(second.watcher));
+    assert.deepEqual(baselineOf(first.watcher), baselineOf(second.watcher));
     assert.deepEqual(pathKeysOf(first.watcher), [A, B], 'the reconstruction attributes by match');
 
     tree.set({ [B]: TREE[B] });

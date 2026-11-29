@@ -2,7 +2,7 @@
 // Every payload but `handoff/list`'s comes from the shapers and reads the express routes call, so a live session answers what its route answers; the handoff catalog has no route.
 import { getLiveLedger } from '../../lib/rate-lamp-manager.js';
 import {
-  statusWire, statusWireWithLedger, bucketsPayload, overrideWarnings, pricingResponse, isOverrideMap, INVALID_OVERRIDES_MESSAGE,
+  statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, isScoreMap, INVALID_SCORES_MESSAGE, scoreRejection,
   heldFilePayload, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE,
 } from '../../lib/wire.js';
 import { buildTurnBrowse } from '../../lib/turn-browse.js';
@@ -12,7 +12,7 @@ import {
   loadPricingOverride, savePricingOverride, deletePricingOverride, validatePricingInput, sanitizePresetId, NO_MODEL_MESSAGE,
 } from '../../lib/pricing-store.js';
 import { modelPolicyFor } from '../../lib/model-policy.js';
-import { DEFAULT_CACHE_TTL, ATTRIBUTION_LIMITS } from '../../lib/constants.js';
+import { DEFAULT_CACHE_TTL, ATTRIBUTION_LIMITS, CTP_TABLE } from '../../lib/constants.js';
 import { writeDiagnostic, handlerFailed, hostDiagnostic } from './watcher-table.js';
 
 const failure = (code, message) => ({ ok: false, error: { code, message, details: {} } });
@@ -34,15 +34,17 @@ const NO_CARRIER = { not_committed: MONITOR_NOT_COMMITTED };
  * A throw from that call is written as a `handler_failed` line under the session and answered as `{ ok: false }` under `handler_failed`, leaving no entry.
  * A `live` entry answers its endpoint's payload, or the route's 4xx as a failure under the route's code and message.
  * A pricing save or delete under the caller's epoch model refreshes the read policies of every live watcher, writes each refresh diagnostic to stderr under its session and publishes each session whose read policies changed.
- * A user-overrides apply publishes the caller's session; no other endpoint publishes.
+ * A user-overrides apply publishes the caller's session; no other endpoint publishes, and a refused batch publishes nothing.
+ * `score-candidates` answers `{ candidates }`, the watcher's `scoreCandidates()`: each held key with its kind and tier.
  * `inner-mode` and `inner-mode/select` answer from the session mode's access (`innerMode()`, null while none is published) straight after the body check, before the table and the persisted listing, so a bootstrapping, failed or unobserved measurement changes neither: `inner-mode` awaits the access's `display` and answers `{ mode, locked }`, and `inner_mode_unavailable` when no access is published or the session is neither held nor stored with a turn started; a throw or a rejection from the read is one `inner_mode_read_failed` line under the session and the same failure as an envelope, never a failed request. `inner-mode/select` with a boolean `enabled` answers from the held instance alone, synchronously, `{}` once it has appended the record, `inner_mode_locked` once a turn has started, and `inner_mode_unavailable` at once when no access is published or the host holds no such live session. Their notification is the session/event listener's, so neither publishes.
- * `inner-monitor` answers from the monitor's access (`innerMonitor()`, null while none is published) at the same place, so the measurement's state changes nothing there either: it answers the access's `rows` as `{ attempts, handoffs }`, and `inner_monitor_unavailable` when no access is published or the access answers `undefined` for a session that is neither held nor stored. Every method of the access is awaited, and a throw or a rejection from it is one `inner_monitor_read_failed` line under the session and the same failure as an envelope, never a failed request. It publishes nothing.
- * `inner-monitor/call`, `inner-monitor/slots`, `inner-monitor/slot`, `inner-monitor/handoff` and `inner-monitor/settlement` answer the access's `call`, `slots`, `slot`, `handoff` and `settlement` the same way, an `attempt`, `slot` or `handoff` (the seq of the handoff's payload message, the `id` of its row) that is not a non-negative safe integer being `invalid_body` with the access not consulted. The access's closed `{ kind: 'not_committed' }` for an attempt with no carrier is `inner_monitor_not_committed`; an address or a fact the access cannot find is its throw, so `inner_monitor_read_failed`, and only an absent access or a session neither held nor stored is `inner_monitor_unavailable`.
+ * `inner-monitor` answers from the monitor's access (`innerMonitor()`, null while none is published) at the same place, so the measurement's state changes nothing there either: it answers the access's `rows` as `{ attempts, handoffs, scores, gates, walletAlerts }`, and `inner_monitor_unavailable` when no access is published or the access answers `undefined` for a session that is neither held nor stored. Every method of the access is awaited, and a throw or a rejection from it is one `inner_monitor_read_failed` line under the session and the same failure as an envelope, never a failed request. It publishes nothing.
+ * The monitor's detail endpoints read the named `attempt`, `slot`, `score`, `gate` or `handoff` by seq. An address that is not a non-negative safe integer is `invalid_body` without consulting the access. An absent address or record in the log is `inner_monitor_read_failed`; an absent access or a session neither held nor stored is `inner_monitor_unavailable`. A slots read for an attempt without a carrier is `inner_monitor_not_committed`.
  * `inner-monitor/settlement/current` answers the access's `currentSettlement` with only a `sessionId`; no handoff is needed.
  * `inner-monitor/settlement/target` answers the access's `settlementTarget`, the text of one original event that a settlement shows as a recall target, `{ seq, type, text }`, `text` null where the event holds none. The body names the cut the settlement answered, `{ segment, through }`, and the `seq`, each a non-negative integer. Like the carrier cache it answers the owner alone, the peer checked before the body: a peer whose `principal.kind` is not `owner`, or none, is `forbidden` with the access not consulted. A `seq` that is no confirmed target at that cut is `inner_monitor_not_recalled`.
  * `pi-ai/status` names no session and answers before any session is looked up: `{ failure }`, null or the `{ cause }` of the opt-in pi-ai entry (`pi-ai-integration.js`) that `piAiFailure()` reads at each call, null while that entry is not mounted or serves its routes.
+ * `model-policy/calibrated` names no session either and answers `{ families }`, the `family` of each `CTP_TABLE` row in its order.
  * `carrier-cache/status` and `carrier-cache/set` name no session and answer for the owner of the host alone: the fourth argument of the channel's handler is the `PeerScope` the connection layer admitted the call for, and a call whose `peer.principal.kind` is not `owner` (or that has no peer) is `forbidden` before the switch (`carrierCache()`, null where the host holds none, `carrier_cache_unavailable`) is read. The bundles the switch acts on and the one package it may install are fixed in the switch; the body of `set` is `{ enabled: boolean, confirmInstall?: boolean }` and nothing else is read, `confirmInstall` counting only as the literal `true`.
- * `bucket/file` answers `heldFilePayload` of the watcher's held lines of the body's `path`, read from `workingTree`; a `path` that is no string is `invalid_body` and one the watcher has no resource at is `not_held`.
+ * `bucket/file` answers `heldFilePayload` of the watcher's held lines of the body's `path`, read from `workingTree`, with the lines its tier selects (`selectHeldLines`); a `path` that is no string is `invalid_body` and one the watcher has no resource at is `not_held`.
  * `store` is the store the lineage and the turn browse read; `workingTree` is the tree `bucket/file` reads; `now` stamps the buckets payload; `publish(sessionId)` signals that a session's readings changed.
  *
  * @param {{ table: { get: Function, live: Function }, store: object, workingTree: object, now?: () => number, publish?: (sessionId: string) => void,
@@ -51,7 +53,8 @@ const NO_CARRIER = { not_committed: MONITOR_NOT_COMMITTED };
  *   resolvePersisted?: (sessionId: string) => Promise<object|null>,
  *   innerMode?: () => ({ display: (sessionId: string) => Promise<object|undefined>, select: (sessionId: string, enabled: boolean) => string } | null),
  *   innerMonitor?: () => ({ rows: (sessionId: string) => Reply, call: (sessionId: string, attempt: number) => Reply, slots: (sessionId: string, attempt: number) => Reply,
- *     slot: (sessionId: string, attempt: number, slot: number) => Reply, handoff: (sessionId: string, handoff: number) => Reply,
+ *     slot: (sessionId: string, attempt: number, slot: number) => Reply, score: (sessionId: string, score: number) => Reply,
+ *     gate: (sessionId: string, gate: number) => Reply, handoff: (sessionId: string, handoff: number) => Reply,
  *     settlement: (sessionId: string, handoff: number) => Reply, currentSettlement: (sessionId: string) => Reply,
  *     settlementTarget: (sessionId: string, cut: { segment: number, through: number, seq: number }) => Reply } | null) }} options `Reply` is `(object|undefined|Promise<object|undefined>)`, the payload of the endpoint, `{ kind: 'not_committed' }` or `undefined`
  * @returns {(endpoint: string, payload: unknown, signal?: AbortSignal, peer?: { principal: { kind: string } }) => Promise<object>}
@@ -88,31 +91,35 @@ export function createRpcHandler({
     status: ({ watcher }, { sessionId }) => live(statusWireWithLedger(watcher.getStatus(), getLiveLedger(sessionId))),
     history: ({ watcher }) => live(watcher.getHistory()),
     buckets: ({ watcher }, { sessionId }) => live(bucketsPayload({
-      bucketData: watcher.getBucketData({ includeSymbols: false }), status: watcher.getStatus(), sessionId, now: now(),
+      bucketData: watcher.getBucketData(), status: watcher.getStatus(), sessionId, now: now(),
     })),
     // The held lines of one path, read from the host's working tree now; a path the watcher has no resource at is refused, so the endpoint reads no file the session never held.
     'bucket/file': ({ watcher }, { path }) => {
       if (typeof path !== 'string') return failure('invalid_body', INVALID_BUCKET_FILE_MESSAGE);
       const lineNumbers = watcher.getHeldLines(path);
       if (lineNumbers === null) return failure('not_held', NOT_HELD_MESSAGE);
-      return live(heldFilePayload(path, lineNumbers, workingTree, { fileBytes: ATTRIBUTION_LIMITS.fileBytes }));
+      return live(heldFilePayload(path, lineNumbers, workingTree, { fileBytes: ATTRIBUTION_LIMITS.fileBytes }, text => watcher.selectHeldLines(path, text)));
     },
     'turn/browse': (_entry, { sessionId }) => {
       const { sections } = buildTurnBrowse({ store, lineage: forLoadedHandoff({ store, sessionId }) });
       return live({ sections });
     },
-    'user-overrides': ({ watcher }, { sessionId, overrides }) => {
-      if (!isOverrideMap(overrides)) return failure('invalid_body', INVALID_OVERRIDES_MESSAGE);
-      const warnings = overrideWarnings(watcher.replaceUserOverrides(overrides).warnings);
-      const response = statusWire(watcher.getStatus());
-      if (warnings.length > 0) response.warnings = warnings;
-      const reply = live(response);
+    // The scores of the session, applied whole or refused whole as `invalid_scores`, whose message names each entry that failed.
+    'user-overrides': ({ watcher }, { sessionId, scores }) => {
+      if (!isScoreMap(scores)) return failure('invalid_body', INVALID_SCORES_MESSAGE);
+      const { changed, rejected } = watcher.applyScores(scores);
+      if (rejected.length > 0) return failure('invalid_scores', scoreRejection(rejected).message);
+      const reply = live({ ...statusWire(watcher.getStatus()), changed });
       publish(sessionId);
       return reply;
     },
-    preview: ({ watcher }, { overrides }) => {
-      if (!isOverrideMap(overrides)) return failure('invalid_body', INVALID_OVERRIDES_MESSAGE);
-      return live({ scenario: watcher.readScenario(overrides) });
+    // The keys the session's epoch holds with the tier each is scored at, the choice a score batch is made from.
+    'score-candidates': ({ watcher }) => live({ candidates: watcher.scoreCandidates() }),
+    preview: ({ watcher }, { scores }) => {
+      if (!isScoreMap(scores)) return failure('invalid_body', INVALID_SCORES_MESSAGE);
+      const scenario = watcher.readScenario(scores);
+      if (scenario.rejected) return failure('invalid_scores', scoreRejection(scenario.rejected).message);
+      return live({ scenario });
     },
     pricing: entry => live(pricing(entry)),
     'pricing/save': (entry, { readPrice, writePrice, presetId }) => {
@@ -160,6 +167,8 @@ export function createRpcHandler({
     'inner-monitor/call': { addresses: ['attempt'], read: (access, { sessionId, attempt }) => access?.call(sessionId, attempt) },
     'inner-monitor/slots': { addresses: ['attempt'], read: (access, { sessionId, attempt }) => access?.slots(sessionId, attempt) },
     'inner-monitor/slot': { addresses: ['attempt', 'slot'], read: (access, { sessionId, attempt, slot }) => access?.slot(sessionId, attempt, slot) },
+    'inner-monitor/score': { addresses: ['score'], read: (access, { sessionId, score }) => access?.score(sessionId, score) },
+    'inner-monitor/gate': { addresses: ['gate'], read: (access, { sessionId, gate }) => access?.gate(sessionId, gate) },
     'inner-monitor/handoff': { addresses: ['handoff'], read: (access, { sessionId, handoff }) => access?.handoff(sessionId, handoff) },
     'inner-monitor/settlement': { addresses: ['handoff'], read: (access, { sessionId, handoff }) => access?.settlement(sessionId, handoff) },
     'inner-monitor/settlement/current': { addresses: [], read: (access, { sessionId }) => access?.currentSettlement(sessionId) },
@@ -212,6 +221,7 @@ export function createRpcHandler({
 
   return async (endpoint, payload, _signal, peer) => {
     if (endpoint === 'pi-ai/status') return { ok: true, value: { failure: piAiFailure() } };
+    if (endpoint === 'model-policy/calibrated') return { ok: true, value: { families: CTP_TABLE.map(row => row.family) } };
     if (Object.hasOwn(carrierEndpoints, endpoint)) return answerCarrierCache(endpoint, payload, peer);
     if (!Object.hasOwn(endpoints, endpoint) && !Object.hasOwn(modeEndpoints, endpoint) && !Object.hasOwn(monitorEndpoints, endpoint)) {
       return failure('unknown_endpoint', `unknown endpoint ${endpoint}`);

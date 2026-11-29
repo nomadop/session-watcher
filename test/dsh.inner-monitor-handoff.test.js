@@ -18,10 +18,12 @@ const tokens = (input, output, cacheRead = 0, cacheWrite = 0) => ({ inputTokens:
 const SESSION = 's-handoff';
 const NEXT_TASKS = { 7: 'Carry the work on from the second step.', 8: 'The next handoff\'s task.' };
 
-// The access over one session's events, held by the host (its state read from the projection, its log read whole) or stored (state and log from one snapshot); `asked` keeps each handoff id the next-task lookup was given.
-function accessOver(events, { held = true, nextTasks = NEXT_TASKS } = {}) {
+// The access over one session's events, held by the host (its state read from the projection, its log read whole) or stored (state and log from one snapshot); `asked` keeps each handoff id the next-task lookup was given, `askedTurns` each the turn lookup was, which answers `turns`.
+function accessOver(events, { held = true, nextTasks = NEXT_TASKS, turns = [] } = {}) {
   const asked = [];
+  const askedTurns = [];
   const nextTaskOf = (handoffId) => { asked.push(handoffId); return nextTasks[handoffId] ?? null; };
+  const turnsOf = async (handoffId) => { askedTurns.push(handoffId); return turns; };
   const access = createMonitorAccess({
     sessionOf: id => (held && id === SESSION ? {} : undefined),
     readMonitor: () => fold(events),
@@ -30,8 +32,9 @@ function accessOver(events, { held = true, nextTasks = NEXT_TASKS } = {}) {
     readSession: async () => ({ events }),
     readStored: async id => (!held && id === SESSION ? { state: fold(events), events } : undefined),
     nextTaskOf,
+    turnsOf,
   });
-  return { access, asked };
+  return { access, asked, askedTurns };
 }
 const handoffsOf = async (events, options) => (await accessOver(events, options).access.rows(SESSION)).handoffs;
 
@@ -416,15 +419,12 @@ test('the payload, the read message and the follow-up of a load are signal input
 
 // ── The handoff detail ───────────────────────────────────────────────────────
 
-const TURN_PAGE = [
-  'Historical turns are evidence of what happened.',
-  'S1  /logs/first.jsonl',
-  'S1:4 | U: first ask\n     | U: second line\n     | A: first note',
-  'S1:9 | U: only the user',
-  'S2  /logs/second.jsonl',
-  'S2:3 | U: newest ask\n     | A: newest note',
-  '| U: unaddressed ask\n| A: its note',
-].join('\n\n');
+const TURN_PAGE = 'Historical turns are evidence of what happened.\n\nS1  /logs/first.jsonl\n\nS1:4 | U: first ask';
+// The newest member's turns as the host's lookup answers them: a record with a note, one with its carrier rows, and one with no address.
+const TURNS = [
+  { address: 'S2:3', user: 'newest ask', note: 'newest note', rows: [{ text: 'seq 4, 5: edited a.js', user: false }, { text: 'write the handoff', user: true }] },
+  { address: null, user: 'unaddressed ask', note: null, rows: [] },
+];
 
 function detailLog() {
   const ask = userMessage({ text: 'please work' });
@@ -436,9 +436,9 @@ function detailLog() {
 }
 
 for (const held of [true, false]) {
-  test(`the handoff detail of a ${held ? 'held' : 'stored'} session carries its row, the summary whole, the files its read message's paths carry under their display paths with their total lines and the lines as runs, the lineage as sent, the turn page raw and the turns of its newest lineage member parsed, and the follow-up`, async () => {
+  test(`the handoff detail of a ${held ? 'held' : 'stored'} session carries its row, the summary whole, the files its read message's paths carry under their display paths with their total lines and the lines as runs, the lineage as sent, the turn page raw and the turns the host's lookup answers for its handoff, and the follow-up`, async () => {
     const log = detailLog();
-    const { access } = accessOver(log, { held });
+    const { access, askedTurns } = accessOver(log, { held, turns: TURNS });
     const payloadSeq = log[3].seq;
 
     const detail = await access.handoff(SESSION, payloadSeq);
@@ -456,22 +456,22 @@ for (const held of [true, false]) {
       ],
       lineage: LINEAGE,
       turnPage: TURN_PAGE,
-      turns: [
-        { address: 'S2:3', user: 'newest ask', note: 'newest note' },
-        { address: null, user: 'unaddressed ask', note: 'its note' },
-      ],
+      turns: TURNS,
       followUp: 'Handoff "amber-falcon" is loaded. The harness placed two messages before this one.',
     });
     assert.equal(detail.row.type, 'continue');
+    assert.deepEqual(askedTurns, [7], 'the turns are asked of the handoff id the payload carries');
   });
 }
 
 test('the handoff detail of a load with no read message, no turn page, no lineage and no follow-up has no files or turns and nothing to follow', async () => {
   const log = sessionLog(loaded({ reads: false, followUp: false, payload: { lineage: undefined, skills: undefined } }).events);
+  const { access, askedTurns } = accessOver(log, { turns: TURNS });
 
-  const detail = await accessOver(log).access.handoff(SESSION, log[0].seq);
+  const detail = await access.handoff(SESSION, log[0].seq);
 
   assert.deepEqual([detail.files, detail.lineage, detail.turnPage, detail.turns, detail.followUp], [[], null, null, [], null]);
+  assert.deepEqual(askedTurns, [], 'a payload with no turn page asks for no turns');
 });
 
 test('a handoff the monitor holds none of, and a session that is neither held nor stored, answer a rejection and undefined, and a read that cannot be restored from the log rejects', async () => {
@@ -485,7 +485,7 @@ test('a handoff the monitor holds none of, and a session that is neither held no
 
   // The state the facts name, over a log that lacks what they name.
   const over = events => createMonitorAccess({
-    sessionOf: () => ({}), readMonitor: () => fold(log), live: () => [], kit, readSession: async () => ({ events }), readStored: async () => undefined, nextTaskOf: () => null,
+    sessionOf: () => ({}), readMonitor: () => fold(log), live: () => [], kit, readSession: async () => ({ events }), readStored: async () => undefined, nextTaskOf: () => null, turnsOf: async () => [],
   });
   const without = seq => log.filter(event => event.seq !== seq);
   await assert.rejects(over(without(payloadSeq)).handoff(SESSION, payloadSeq), /holds no event at seq/, 'a log without the payload');

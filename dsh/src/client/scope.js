@@ -156,6 +156,17 @@ export const LIGHT_CSS = `@scope (${TAB_SCOPE}) {
 }
 `;
 
+const LAMP_ZONE_TOKENS = {
+  white: '--dsw-alias-label-tertiary',
+  green: '--dsw-alias-state-success-primary',
+  amber: '--dsw-alias-state-warn-primary',
+  red: '--dsw-alias-state-error-primary',
+};
+
+const lampZoneRules = selector => Object.entries(LAMP_ZONE_TOKENS).map(([zone, token]) => `${selector}[data-zone="${zone}"] {
+  color: var(${token});
+}`).join('\n');
+
 /**
  * The composer dock's rules, outside every `@scope` wrapper and each starting at a `[data-sw-dock]` element: the pill with its lamp ring, arm arrow and lap badge, and the popover with its header, position track, context stock and alert clock.
  * The popover carries `data-sw-dock` itself because the portal moves it out of the pill's subtree, and wears the host stat dialog's menu surface, prominent elevation and width.
@@ -189,18 +200,7 @@ button[data-sw-dock]:hover, button[data-sw-dock][aria-expanded="true"] {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
 }
-[data-sw-dock] [data-zone="white"] {
-  color: var(--dsw-alias-label-tertiary);
-}
-[data-sw-dock] [data-zone="green"] {
-  color: var(--dsw-alias-state-success-primary);
-}
-[data-sw-dock] [data-zone="amber"] {
-  color: var(--dsw-alias-state-warn-primary);
-}
-[data-sw-dock] [data-zone="red"] {
-  color: var(--dsw-alias-state-error-primary);
-}
+${lampZoneRules('[data-sw-dock] ')}
 [data-sw-dock] .sw-lamp {
   flex: none;
   overflow: visible;
@@ -743,7 +743,7 @@ const DRAWER_OVERLAY_BELOW_PX = LIST_MIN_WIDTH + DRAWER_MIN_WIDTH;
  * The root fills the view area and the list pane scrolls inside it, so the pane, and not the conversation's scrollport, is what is placed at its tail when the view first lays out.
  * The toolbar above the split is one row of buttons that wraps with the width, its warning toggle at the right end; a pressed button takes the hover fill.
  * The drawer never narrows the list below its smallest width; where the split is narrower than the list and the drawer need together, a size container query lays the drawer over the list's right edge instead, at the width the user set up to the split's.
- * A row is a compact item: a title line whose status and meta wrap onto further lines as the width needs, and a preview line cut with an ellipsis: a call's response takes the whole line, a slot's width is shared between the input and the response in the golden ratio. A placeholder row, which stands where an open group's leaves are being read, could not be read or are none, is one line of secondary text, with a spinner while the read is in progress. A settlement row has no toggle, so its title is indented by `--sw-mon-chevron-width` plus `--sw-mon-chevron-gap`, the variables the chevron and the toggle read, and starts where the titles of the rows that fold start.
+ * A row starts with a single-line title. The group toggle extends into the chevron gutter, so wrapped status and readings and the preview below share the title's start. A placeholder uses the same title layout with a spinner while loading. A call's response takes the whole preview line, and a slot's input and response share it in the golden ratio.
  * The drawer's pages set text and JSON in wrapping preformatted blocks, so a long line is read whole without widening the drawer; the pages' tabs, folds and tags use the same tokens as the list.
  * The file list of the evidence and files pages is a size container of its own, as wide as the drawer body: below its narrow width the statistics column shrinks and the segment count goes. An open file's head, its path and statistics, sticks to the top edge of the body; its `top` is the body's upper padding negated, a sticky offset being measured inside that padding. The block of a file's lines is `public/themes/file-rows.css`, outside every `@scope` wrapper, which reads the `--sw-fl-*` variables the root maps to the host's tokens. The host defines no `--dsw-alias-fill-*` token, so the position bar's track and a gap row take the host's hover fill; the light theme's first and second layer are one colour, so a file's head and meta line take a tint of the second layer toward the label.
  * The drawer body is a size container named `body`, which the settlement drawer's payback page reads: its narrow rules lay a row's three numbers out as small labelled cells over a thin plot, and a wider body gets a taller plot. The page's axis header and unit line stick to the body's edges at the body's padding negated, as the file list's head does, and only its data table scrolls sideways. A mark of the plot or the curve is told from the others by its shape or dash as well as its colour, the loss under zero is hatched, and the area above it takes the host's hover fill, as the position bar's track does.
@@ -752,12 +752,14 @@ const DRAWER_OVERLAY_BELOW_PX = LIST_MIN_WIDTH + DRAWER_MIN_WIDTH;
 export const MONITOR_CSS = `[data-sw-monitor] {
   --sw-mon-chevron-width: 5px;
   --sw-mon-chevron-gap: 6px;
+  --sw-mon-chevron-gutter: calc(var(--sw-mon-chevron-width) + var(--sw-mon-chevron-gap));
   --sw-fl-bg: var(--dsw-alias-bg-layer-1);
   --sw-fl-text: var(--dsw-alias-label-primary);
   --sw-fl-dim: var(--dsw-alias-label-tertiary);
   --sw-fl-edge: var(--dsw-alias-border-l2);
   --sw-fl-hover: var(--dsw-alias-interactive-bg-hover);
   --sw-fl-warn: var(--dsw-alias-state-warn-primary);
+  --sw-fl-count: var(--dsw-alias-file-diff-added-marker);
   --sw-fl-mono: var(--ds-font-family-code);
   --sw-fl-sep-font: var(--dsw-font-xxxs-11);
   display: flex;
@@ -837,16 +839,18 @@ export const MONITOR_CSS = `[data-sw-monitor] {
   overflow-y: auto;
 }
 [data-sw-monitor] .sw-mon-row {
+  --sw-mon-row-inset: 12px;
   position: relative;
   box-sizing: border-box;
-  padding: 6px 12px;
+  padding: 6px var(--sw-mon-row-inset);
   border-bottom: 0.5px solid var(--dsw-alias-border-l1);
-  cursor: pointer;
   outline: none;
 }
-[data-sw-monitor] .sw-mon-row[data-sw-row="attempt"],
-[data-sw-monitor] .sw-mon-row[data-sw-row="handoff"],
-[data-sw-monitor] .sw-mon-row[data-sw-row="settlement"] {
+[data-sw-monitor] .sw-mon-row:where([aria-expanded], [aria-selected]) {
+  cursor: pointer;
+}
+[data-sw-monitor] .sw-mon-row[aria-level="1"] {
+  padding-inline-start: calc(var(--sw-mon-row-inset) + var(--sw-mon-chevron-gutter));
   border-bottom-color: var(--dsw-alias-border-l2);
 }
 [data-sw-monitor] .sw-mon-row[aria-level="2"] {
@@ -866,44 +870,46 @@ export const MONITOR_CSS = `[data-sw-monitor] {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 10px;
+  column-gap: 10px;
   min-width: 0;
+}
+[data-sw-monitor] .sw-mon-leading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sw-mon-chevron-gap);
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
 }
 [data-sw-monitor] .sw-mon-title {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-[data-sw-monitor] .sw-mon-row[data-sw-row="attempt"] .sw-mon-title,
-[data-sw-monitor] .sw-mon-row[data-sw-row="handoff"] .sw-mon-title,
-[data-sw-monitor] .sw-mon-row[data-sw-row="settlement"] .sw-mon-title {
+[data-sw-monitor] .sw-mon-row[aria-level="1"] .sw-mon-title {
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
 }
-[data-sw-monitor] .sw-mon-row[data-sw-row="settlement"] .sw-mon-title {
-  padding-left: calc(var(--sw-mon-chevron-width) + var(--sw-mon-chevron-gap));
-}
-[data-sw-monitor] .sw-mon-row[aria-level="2"] .sw-mon-title {
+[data-sw-monitor] .sw-mon-row[aria-level="2"] .sw-mon-title:not([data-part="text"]) {
   margin-bottom: 2px;
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xxxs-11);
   font-variant-numeric: inherit;
 }
-[data-sw-monitor] .sw-mon-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
+[data-sw-monitor] .sw-mon-meta-item {
   min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--dsw-alias-label-tertiary);
 }
 @media (hover: hover) {
-  [data-sw-monitor] .sw-mon-row:hover {
+  [data-sw-monitor] .sw-mon-row:where([aria-expanded], [aria-selected]):hover {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
 [data-sw-monitor] .sw-mon-row[data-sw-row="placeholder"] {
-  background: none;
   color: var(--dsw-alias-label-secondary);
-  cursor: default;
 }
 [data-sw-monitor] .sw-mon-spinner {
   flex: none;
@@ -943,10 +949,8 @@ export const MONITOR_CSS = `[data-sw-monitor] {
   box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary);
 }
 [data-sw-monitor] .sw-mon-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sw-mon-chevron-gap);
-  max-width: 100%;
+  margin-inline-start: calc(-1 * var(--sw-mon-chevron-gutter));
+  max-width: calc(100% + var(--sw-mon-chevron-gutter));
   padding: 0;
   border: 0;
   background: none;
@@ -1001,17 +1005,23 @@ export const MONITOR_CSS = `[data-sw-monitor] {
   color: var(--dsw-alias-label-secondary);
 }
 [data-sw-monitor] .sw-mon-status[data-status="committed"],
-[data-sw-monitor] .sw-mon-status[data-status="received"] {
+[data-sw-monitor] .sw-mon-status[data-status="received"],
+[data-sw-monitor] .sw-mon-status[data-status="applied"],
+[data-sw-monitor] .sw-mon-status[data-status="continue"] {
   color: var(--dsw-alias-state-success-primary);
 }
-[data-sw-monitor] .sw-mon-status[data-status="paid"] {
+[data-sw-monitor] .sw-mon-status[data-status="paid"],
+[data-sw-monitor] .sw-mon-status[data-status="handoff"] {
   color: var(--dsw-alias-state-business-primary);
 }
 [data-sw-monitor] .sw-mon-status[data-status="failed"],
 [data-sw-monitor] .sw-mon-status[data-status="error"] {
   color: var(--dsw-alias-state-error-primary);
 }
-[data-sw-monitor] .sw-mon-status[data-status="cancelled"] {
+[data-sw-monitor] .sw-mon-status[data-status="cancelled"],
+[data-sw-monitor] .sw-mon-status[data-status="invalid"],
+[data-sw-monitor] .sw-mon-status[data-status="rejected"],
+[data-sw-monitor] .sw-mon-status[data-status="timeout"] {
   color: var(--dsw-alias-state-warn-primary);
 }
 [data-sw-monitor] .sw-mon-status[data-status="generating"],
@@ -1034,6 +1044,7 @@ export const MONITOR_CSS = `[data-sw-monitor] {
 [data-sw-monitor] .sw-mon-meta-item[data-sw-attention] {
   color: var(--dsw-alias-state-warn-primary);
 }
+${lampZoneRules('[data-sw-monitor] .sw-mon-meta-item')}
 [data-sw-monitor] .sw-mon-meta-item[data-part="step"] {
   position: relative;
 }
@@ -1149,9 +1160,10 @@ export const MONITOR_CSS = `[data-sw-monitor] {
   padding: 12px ${DRAWER_BODY_PADDING_X}px;
   overflow-y: auto;
 }
-/* A sticky bar covers an edge of the scrollport, which the scroll that brings a focused element into view does not count: the page keeps that much clear. Each size is the bar's border and padding with the lines its text takes where it wraps: the readout a small line over two lines of text, the axis header one line, the unit line two. */
+/* Leave room for sticky bars when scrolling focused content into view. The readout reserves a line for wrapping. */
 [data-sw-monitor] .sw-mon-drawer-body:has(.sw-cx-read) {
-  scroll-padding-top: calc(0.5px + 8px + 6px + 3lh);
+  --sw-cx-read-height: calc(0.5px + 8px + 6px + 4lh);
+  scroll-padding-top: var(--sw-cx-read-height);
 }
 [data-sw-monitor] .sw-mon-drawer-body:has(.sw-pb-axis) {
   scroll-padding-top: calc(6px + 4px + 0.5px + 1lh);
@@ -1175,6 +1187,36 @@ export const MONITOR_CSS = `[data-sw-monitor] {
   margin: 0;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
+}
+[data-sw-monitor] .sw-mon-score-tiers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+[data-sw-monitor] .sw-mon-score-tiers > li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 10px;
+  padding: 6px 0;
+}
+[data-sw-monitor] .sw-mon-score-tiers > li + li {
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+}
+[data-sw-monitor] .sw-mon-score-tier {
+  justify-self: start;
+  padding: 0 6px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code);
+  line-height: 18px;
+  white-space: nowrap;
+}
+@container body (max-width: 300px) {
+  [data-sw-monitor] .sw-mon-score-tiers > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 [data-sw-monitor] [data-sw-usage="output"] {
   color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 80%, var(--dsw-alias-label-primary));
@@ -1538,6 +1580,36 @@ export const MONITOR_CSS = `[data-sw-monitor] {
 }
 [data-sw-monitor] .sw-fl-base {
   color: var(--dsw-alias-label-primary);
+}
+[data-sw-monitor] .sw-fl-tier {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  margin-inline-start: 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+[data-sw-monitor] .sw-fl-tier[data-tier="A"] {
+  border-color: var(--sw-fl-count);
+  background: var(--dsw-alias-state-success-tertiary);
+  color: var(--dsw-alias-label-primary);
+}
+[data-sw-monitor] .sw-fl-tier[data-tier="N"] {
+  border-color: var(--dsw-alias-label-tertiary);
+  border-style: dashed;
+}
+[data-sw-monitor] .sw-fl-tier[data-tier="R"] {
+  border-color: var(--dsw-alias-state-warn-primary);
+}
+[data-sw-monitor] .sw-fl-tier[data-tier="S"] {
+  border-color: var(--dsw-alias-state-business-primary);
 }
 [data-sw-monitor] .sw-fl-cnt {
   display: flex;
@@ -2101,7 +2173,7 @@ export const MONITOR_CSS = `[data-sw-monitor] {
   z-index: 4;
   top: -12px;
   box-sizing: border-box;
-  min-height: 62px;
+  min-height: var(--sw-cx-read-height);
   margin: -12px -14px 8px;
   padding: 8px 14px 6px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
@@ -2118,6 +2190,7 @@ export const MONITOR_CSS = `[data-sw-monitor] {
   font-variant-numeric: inherit;
 }
 [data-sw-monitor] .sw-cx-hint {
+  margin: 0 0 4px;
   color: var(--dsw-alias-label-tertiary);
 }
 [data-sw-monitor] .sw-cx-ctx {

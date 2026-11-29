@@ -2,21 +2,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { eventFactOf, eventFactsOf, TURN_SKELETON_TOOL } from '../lib/harness/dsh/event-facts.js';
+import { eventFactOf, eventFactsOf, PREPARE_HANDOFF_TOOL, TURN_SKELETON_TOOL } from '../lib/harness/dsh/event-facts.js';
 import { createTools } from '../dsh/src/tools.js';
+import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
 import {
   userMessage, assistantMessage, toolResult, loadMessage, compactCheckpoint, innerSealCarrier, systemMessage, turnStart,
-  attempt, toolCall, sessionLog, stepStart, stepEnd, unknownEvent, compactionPrune, prunedResult, requestHeader,
+  attempt, toolCall, sessionLog, stepStart, stepEnd, unknownEvent, compactionPrune, prunedResult, requestHeader, innerEnd, innerCall, ignorableEvent,
 } from './helpers/dsh-events.js';
 
 // The facts of an event that is none of the kinds a fact names, with `rest` set; `owner` is the event's own turn and step.
 const fact = (event, rest = {}) => ({
-  system: false, header: false, marker: null, epoch: false, step: null, owner: { turn: event.data?.turn, step: event.data?.step }, assistant: false, skeletonCall: false, pruned: null, ...rest,
+  system: false, header: false, marker: null, epoch: false, step: null, owner: { turn: event.data?.turn, step: event.data?.step }, assistant: false, answer: false, skeletonCall: false, summarized: false, scored: false, walletAlert: null, gateVerdict: null, autoEntry: false, prepareCall: null, ready: null, pruned: null, ...rest,
 });
 const factOf = (event, rest) => [eventFactOf(event), fact(event, rest)];
 
 test('eventFactOf names the system head, the request header and the carrier and checkpoint markers', () => {
-  for (const event of [userMessage({ text: 'hello' }), toolResult({ callId: 'c1', text: 'ok' }), turnStart({ turn: 4 })]) assert.deepEqual(...factOf(event));
+  for (const event of [userMessage({ text: 'hello' }), toolResult({ callId: 'c1', text: 'ok' })]) assert.deepEqual(...factOf(event));
   assert.deepEqual(...factOf(systemMessage(), { system: true }));
   assert.deepEqual(...factOf(requestHeader(), { header: true }));
   assert.deepEqual(...factOf(compactCheckpoint({ startSeq: 1, endSeq: 2 }), { marker: 'checkpoint', epoch: true }));
@@ -54,7 +55,7 @@ test('a load message is a payload marker when its first call is the delivery, an
 });
 
 test('only a non-empty assistant/message is a step, named by its turn and step; an attempt, an empty message and other events are not', () => {
-  assert.deepEqual(...factOf(assistantMessage({ text: 'done', turn: 2, step: 3 }), { assistant: true, step: { turn: 2, step: 3 } }));
+  assert.deepEqual(...factOf(assistantMessage({ text: 'done', turn: 2, step: 3 }), { assistant: true, answer: true, step: { turn: 2, step: 3 } }));
   const calling = eventFactOf(assistantMessage({ toolCalls: [{ id: 'c1', name: 'read' }], turn: 5, step: 1 }));
   assert.deepEqual(calling.step, { turn: 5, step: 1 }, 'a message holding only a tool call is a step');
   const cut = eventFactOf(assistantMessage({ text: 'partial', interrupted: true, turn: 1, step: 4 }));
@@ -64,6 +65,25 @@ test('only a non-empty assistant/message is a step, named by its turn and step; 
   assert.equal(empty.assistant, true, 'an empty message is still an assistant message');
   assert.deepEqual(...factOf(attempt({ turn: 1, step: 2 })), 'a failed attempt appended no message');
   assert.equal(eventFactOf(toolResult({ callId: 'c1', text: 'ok', turn: 1, step: 2 })).step, null, 'a tool result is no step of its own');
+});
+
+test('an assistant/message is an answer when its content holds a text block and no tool-call block: a reasoning block beside the text does not matter, a call beside it or no text does, and no other event is one', () => {
+  const answerOf = event => eventFactOf(event).answer;
+  const withContent = (content) => {
+    const event = assistantMessage({ text: 'x' });
+    return { ...event, data: { ...event.data, message: { ...event.data.message, content } } };
+  };
+  assert.equal(answerOf(assistantMessage({ text: 'done' })), true, 'text alone');
+  assert.equal(answerOf(assistantMessage({ text: 'reading it', toolCalls: [{ id: 'c1', name: 'read' }] })), false, 'text beside a call');
+  assert.equal(answerOf(withContent([{ type: 'reasoning', text: 'thinking' }, { type: 'text', text: 'done' }])), true, 'reasoning then text');
+  assert.equal(answerOf(withContent([{ type: 'reasoning', text: 'thinking' }, { type: 'tool-call', id: 'c1', name: 'read', arguments: '{}' }])), false, 'reasoning and a call');
+  assert.equal(answerOf(withContent([{ type: 'reasoning', text: 'thinking' }])), false, 'reasoning alone');
+  assert.equal(answerOf(assistantMessage({ toolCalls: [{ id: 'c1', name: 'read' }] })), false, 'a call alone');
+  assert.equal(answerOf(assistantMessage()), false, 'an empty message');
+  assert.equal(answerOf(assistantMessage({ text: 'cut', interrupted: true })), true, 'an interrupted reply keeps its text and stands as the answer given');
+  assert.equal(answerOf(withContent('done')), false, 'a content that is no list');
+  assert.equal(answerOf(withContent([null, 3])), false, 'blocks that are no objects');
+  for (const event of [userMessage({ text: 'done' }), toolResult({ callId: 'c1', text: 'done' }), systemMessage()]) assert.equal(answerOf(event), false);
 });
 
 test('the owner of an event is the turn and step its data names, whether or not it completes a step', () => {
@@ -109,6 +129,56 @@ test('only a replacing compact checkpoint opens a Context Epoch: an inner-seal c
   assert.equal(eventFactOf({ ...checkpoint, surfaceOp: 'append' }).epoch, false, 'an append replaces nothing');
   assert.equal(eventFactOf({ ...checkpoint, time: undefined }).epoch, false, 'the reducer states no boundary for a malformed envelope');
   assert.equal(eventFactOf(userMessage({ text: 'hello' })).epoch, false);
+});
+
+test('only an inner-end record of a summarized attempt that reads as one is summarized: another outcome, another record, another event type and a malformed summary are not', () => {
+  const slots = [{ seqs: [3], text: 'user: fix it' }];
+  const summarized = innerEnd({ attempt: 7, outcome: 'summarized', reason: '', slots, verbatimSeqs: [3] });
+  assert.deepEqual(...factOf(summarized, { summarized: true }));
+  assert.equal(eventFactOf(innerEnd({ attempt: 7, outcome: 'failed', reason: 'no' })).summarized, false, 'a failure');
+  assert.equal(eventFactOf(innerEnd({ attempt: 7, outcome: 'cancelled', reason: 'user' })).summarized, false, 'a cancel');
+  assert.equal(eventFactOf({ ...summarized, type: 'plugin:session-watcher/inner-call' }).summarized, false, 'another record');
+  assert.equal(eventFactOf({ ...summarized, type: 'user/message' }).summarized, false, 'a message');
+  assert.equal(eventFactOf(ignorableEvent({ type: summarized.type, data: { ...summarized.data, slots: [null] } })).summarized, false, 'a summary that is no list of slots');
+  assert.equal(eventFactOf({ ...summarized, data: undefined }).summarized, false, 'no data');
+});
+
+test('only a call record of the calibration\'s purpose is scored: a call of another purpose, another record, another event type and malformed data are not', () => {
+  const scoring = innerCall({ purpose: 'bucket-score', range: [3], attempt: 7, endedAt: 9 });
+  assert.deepEqual(...factOf(scoring, { scored: true }));
+  assert.equal(eventFactOf(innerCall({ purpose: 'bucket-score', thrown: 'the stream threw' })).scored, true, 'a calibration whose stream threw');
+  assert.equal(eventFactOf(innerCall({ purpose: 'bucket-score', scores: { '/repo/a.js': 'S' } })).scored, true, 'a calibration that scored');
+  assert.equal(eventFactOf(innerCall({ purpose: 'inner-compaction' })).scored, false, 'a summary call');
+  assert.equal(eventFactOf(innerCall({ purpose: 'handoff-gate', gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } })).scored, false, 'a gate call');
+  assert.equal(eventFactOf({ ...scoring, type: 'plugin:session-watcher/inner-end' }).scored, false, 'another record');
+  assert.equal(eventFactOf({ ...scoring, type: 'user/message' }).scored, false, 'a message');
+  assert.equal(eventFactOf(ignorableEvent({ type: scoring.type, data: { ...scoring.data, stream: 'none' } })).scored, false, 'a record that is no call record');
+  assert.equal(eventFactOf({ ...scoring, data: undefined }).scored, false, 'no data');
+});
+
+test('only a wallet-alert record whose data reads as a reminder states its epoch and lap: another record, another event type and malformed readings state none', () => {
+  const readings = { v: 1, epoch: 2, lap: 3, lamp: 'amber', L: 1, bDefault: 1, u: 1, br: 1 };
+  const alert = ignorableEvent({ type: 'plugin:session-watcher/wallet-alert', data: readings });
+  assert.deepEqual(...factOf(alert, { walletAlert: { epoch: 2, lap: 3 } }));
+  assert.equal(eventFactOf({ ...alert, type: 'plugin:session-watcher/inner-call' }).walletAlert, null, 'another record');
+  assert.equal(eventFactOf({ ...alert, type: 'user/message' }).walletAlert, null, 'a message');
+  for (const [label, data] of [['another version', { ...readings, v: 2 }], ['a lap of none', { ...readings, lap: 0 }], ['an epoch that is no index', { ...readings, epoch: -1 }], ['a lamp that is none', { ...readings, lamp: 'blue' }], ['a reading that is no number', { ...readings, br: 'high' }], ['no data', undefined]]) {
+    assert.equal(eventFactOf({ ...alert, data }).walletAlert, null, label);
+  }
+});
+
+test('only a call record of the gate that carries a verdict of its shape states one: a call of another purpose that carries the member, another decision and another record state none', () => {
+  const verdict = { alertSeq: 7, decision: 'HANDOFF' };
+  const gate = innerCall({ purpose: 'handoff-gate', gateVerdict: verdict });
+  assert.deepEqual(...factOf(gate, { gateVerdict: verdict }));
+  assert.equal(eventFactOf(innerCall({ purpose: 'handoff-gate' })).gateVerdict, null, 'a gate call that decided nothing');
+  assert.equal(eventFactOf(innerCall({ purpose: 'inner-compaction', gateVerdict: verdict })).gateVerdict, null, 'a call of another purpose');
+  assert.equal(eventFactOf(innerCall({ purpose: 'bucket-score', gateVerdict: verdict })).gateVerdict, null, 'the calibration\'s call');
+  for (const [label, gateVerdict] of [['a decision that is none', { alertSeq: 7, decision: 'WAIT' }], ['an alert that is no seq', { alertSeq: -1, decision: 'CONTINUE' }], ['no alert', { decision: 'CONTINUE' }], ['no object', 'CONTINUE']]) {
+    assert.equal(eventFactOf(innerCall({ purpose: 'handoff-gate', gateVerdict })).gateVerdict, null, label);
+  }
+  assert.equal(eventFactOf({ ...gate, type: 'plugin:session-watcher/inner-end' }).gateVerdict, null, 'another record');
+  assert.equal(eventFactOf({ ...gate, type: 'user/message' }).gateVerdict, null, 'a message');
 });
 
 // ── The facts of a log ───────────────────────────────────────────────────────────────────────────────────────
@@ -164,4 +234,44 @@ test('the pause names the tool the host registers', () => {
   const definitions = createTools({ defineTool: definition => definition, table: {}, store: {} });
 
   assert.ok(definitions.some(definition => definition.name === TURN_SKELETON_TOOL));
+});
+
+test('the auto handoff\'s entry is a fact of a user/message alone and is no marker: it moves no frontier, and an assistant or result message carrying its source is none', () => {
+  const entry = userMessage({ text: 'handoff instructions', kind: AUTO_HANDOFF_KIND });
+  assert.deepEqual(...factOf(entry, { autoEntry: true }));
+  const { source } = entry.data;
+  const reply = assistantMessage({ text: 'done' });
+  const result = toolResult({ callId: 'c1', text: 'ok' });
+  assert.equal(eventFactOf({ ...reply, data: { ...reply.data, message: { ...reply.data.message, source } } }).autoEntry, false);
+  assert.equal(eventFactOf({ ...result, data: { ...result.data, message: { ...result.data.message, source } } }).autoEntry, false);
+  assert.equal(eventFactOf(userMessage({ text: 'hello' })).autoEntry, false);
+});
+
+test('the pause and the handoff\'s preparation name the tools the host registers', () => {
+  const definitions = createTools({ defineTool: definition => definition, table: {}, store: {} });
+
+  assert.ok(definitions.some(definition => definition.name === PREPARE_HANDOFF_TOOL));
+});
+
+test('only a tool/call event naming prepare_handoff states its call id: another tool, another event type and a malformed call state none', () => {
+  assert.deepEqual(...factOf(toolCall({ callId: 'p1', name: PREPARE_HANDOFF_TOOL, turn: 2, step: 3 }), { prepareCall: 'p1' }));
+  assert.deepEqual(...factOf(toolCall({ callId: 'p2', name: 'read' })));
+  assert.equal(eventFactOf(assistantMessage({ toolCalls: [{ id: 'p3', name: PREPARE_HANDOFF_TOOL }] })).prepareCall, null, 'the model\'s request is no logged call');
+  assert.equal(eventFactOf({ ...toolCall({ callId: 'p4', name: PREPARE_HANDOFF_TOOL }), data: { name: PREPARE_HANDOFF_TOOL } }).prepareCall, null, 'a call with no id');
+  assert.equal(eventFactOf({ ...toolCall({ callId: 'p5', name: PREPARE_HANDOFF_TOOL }), data: undefined }).prepareCall, null);
+});
+
+test('only a tool/result whose reply reads as a ready handoff states its call id and token: an error, another status, a missing or empty token and a text that is no object state none', () => {
+  const ready = text => eventFactOf(toolResult({ callId: 'p1', text, turn: 2, step: 3 })).ready;
+  assert.deepEqual(ready(JSON.stringify({ status: 'ready', load_token: 'amber-falcon', instruction: 'x' })), { callId: 'p1', token: 'amber-falcon' });
+  assert.equal(ready(JSON.stringify({ status: 'error', error: 'token_not_found' })), null);
+  assert.equal(ready(JSON.stringify({ status: 'ready' })), null, 'no token');
+  assert.equal(ready(JSON.stringify({ status: 'ready', load_token: '' })), null, 'an empty token');
+  assert.equal(ready(JSON.stringify({ status: 'ready', load_token: 7 })), null, 'a token that is no text');
+  for (const text of ['not json', '[1]', 'null', '"ready"', '{"status":"ready"', '']) assert.equal(ready(text), null, text);
+  assert.equal(eventFactOf(toolResult({ callId: 'p1', text: JSON.stringify({ status: 'ready', load_token: 't' }), isError: true })).ready, null, 'a result marked as an error');
+  assert.equal(eventFactOf(toolResult({ callId: 'p1' })).ready, null, 'a result with no text');
+  const reply = assistantMessage({ text: JSON.stringify({ status: 'ready', load_token: 't' }) });
+  assert.equal(eventFactOf(reply).ready, null, 'another event type');
+  assert.equal(eventFactOf({ ...toolResult({ callId: 'p1', text: 'x' }), data: undefined }).ready, null);
 });

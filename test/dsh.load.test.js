@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import nodePath, { dirname, join } from 'node:path';
 
-import { handOver, loadHandoffInto, loadedText } from '../dsh/src/load.js';
+import { followupMessageOf, handOver, loadHandoffInto, loadedText } from '../dsh/src/load.js';
 import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { LOAD_MESSAGE_KIND, isLoadPayload } from '../lib/harness/dsh/load-message.js';
@@ -89,41 +89,37 @@ const readArgsOf = reads => reads.calls.flatMap(({ key, ranges }) => ranges.map(
 
 // --- The read plan ---
 
-test('the plan reads each kept range whole, each ranged symbol, or the first 40 lines, at absolute paths', async (t) => {
-  const cwd = directoryWith(t, {
-    'ranges.js': 60, 'symbols.js': 60, 'stale-beside.js': 60, 'all-stale.js': 60, 'removed.js': 60, 'unparsed.js': 60,
-    'plain.js': 60, 'named.js': 60, 'long.js': 2600,
-  });
+test('the plan reads each kept range at absolute paths, and skips an entry that keeps no line ranges, whatever else it names', async (t) => {
+  const cwd = directoryWith(t, { 'ranges.js': 60, 'long.js': 2600, 'bare.js': 60, 'old-symbols.js': 60, 'old-resolved.js': 60 });
   const at = name => join(cwd, name);
   const { outcome, reads } = await load({
     cwd,
     payload: delivered([
       { path: 'ranges.js', lines: [[3, 5], [10, 12]] },
-      { path: 'symbols.js', resolvedSymbols: ['parse (lines 7-9)', 'emit (lines 20-31)'] },
-      { path: 'stale-beside.js', resolvedSymbols: ['kept (lines 4-6)', 'gone — symbol not found in current file; originally at lines 30-33'] },
-      { path: 'all-stale.js', resolvedSymbols: ['⚠️ all symbols stale (a, b) — file may have been refactored', 'a — symbol not found; originally at lines 2-3'] },
-      { path: 'removed.js', resolvedSymbols: ['a — file removed; originally at lines 2-3'] },
-      { path: 'unparsed.js', resolvedSymbols: ['a — parser not ready; originally at lines 2-3'] },
-      { path: 'plain.js' },
-      { path: 'named.js', symbols: ['first', 'second'] },
+      { path: 'bare.js' },
+      { path: 'old-symbols.js', symbols: ['first', 'second'] },
+      { path: 'old-resolved.js', resolvedSymbols: ['parse (lines 7-9)'], lines: [] },
       { path: 'long.js', lines: [[100, 2400]] },
     ]),
   });
-  assert.deepEqual(outcome.loaded.skipped, []);
   assert.deepEqual(readArgsOf(reads), [
     { file_path: at('ranges.js'), offset: 3, limit: 3 },
     { file_path: at('ranges.js'), offset: 10, limit: 3 },
-    { file_path: at('symbols.js'), offset: 7, limit: 3 },
-    { file_path: at('symbols.js'), offset: 20, limit: 12 },
-    { file_path: at('stale-beside.js'), offset: 4, limit: 3 },
-    { file_path: at('all-stale.js'), offset: 1, limit: 40 },
-    { file_path: at('removed.js'), offset: 1, limit: 40 },
-    { file_path: at('unparsed.js'), offset: 1, limit: 40 },
-    { file_path: at('plain.js'), offset: 1, limit: 40 },
-    { file_path: at('named.js'), offset: 1, limit: 40 },
     { file_path: at('long.js'), offset: 100, limit: 2301 },
   ]);
-  assert.deepEqual(outcome.loaded.toPlace, [{ path: at('named.js'), names: ['first', 'second'] }]);
+  const NO_LINES = 'no line ranges kept; read it when a step needs it';
+  assert.deepEqual(outcome.loaded.skipped, ['bare.js', 'old-symbols.js', 'old-resolved.js'].map(path => ({ path, reason: NO_LINES })),
+    'the entry as stored, not as resolved, and the reason a step can act on');
+  assert.equal(outcome.loaded.toPlace, undefined, 'no names to place');
+});
+
+test('an entry skipped for want of lines is listed in the follow-up text, and the text no longer asks for names to place', async (t) => {
+  const cwd = directoryWith(t, { 'kept.js': 10 });
+  const { outcome } = await load({ cwd, payload: delivered([{ path: 'kept.js', lines: [[1, 2]] }, { path: join(cwd, 'bare.js'), symbols: ['first'] }]) });
+  const text = loadedText(outcome.loaded);
+  assert.match(text, /Skipped, not read:\n- ".*bare\.js": "no line ranges kept; read it when a step needs it"/);
+  assert.doesNotMatch(text, /Names to place|where the names to place/);
+  assert.match(text, /the next task and its entry points; the skipped entries, if any;/);
 });
 
 test('a relative path resolves against the current directory, then the project directory, never the header or process directory', async (t) => {
@@ -137,10 +133,10 @@ test('a relative path resolves against the current directory, then the project d
 
   const { outcome, reads } = await load({
     cwd: current, headerCwd: header,
-    payload: delivered([{ path: 'src/a.js' }, { path: 'src/b.js' }, { path: 'src/d.js' }, { path: join(header, 'src/a.js') }], { project_dir: project }),
+    payload: delivered([{ path: 'src/a.js', lines: [[1, 40]] }, { path: 'src/b.js', lines: [[1, 40]] }, { path: 'src/d.js', lines: [[1, 40]] }, { path: join(header, 'src/a.js'), lines: [[1, 40]] }], { project_dir: project }),
   });
   assert.deepEqual(outcome.loaded.skipped.map(entry => entry.path), ['src/d.js']);
-  assert.equal(typeof outcome.loaded.skipped[0].reason, 'string');
+  assert.equal(outcome.loaded.skipped[0].reason, 'no regular file at this path');
   assert.deepEqual(readArgsOf(reads).map(args => args.file_path), [
     join(current, 'src/a.js'), join(project, 'src/b.js'), join(header, 'src/a.js'),
   ]);
@@ -169,7 +165,7 @@ test('a kept path the read finds unreadable is skipped with the reason it answer
   const { outcome } = await load({
     cwd,
     reading: { fileBytes: 3000, scripted: { [at('gone.js')]: { status: 'unreadable', reason: 'missing' } } },
-    payload: delivered([{ path: 'big.js' }, { path: 'blob.bin' }, { path: 'gone.js' }, { path: 'ok.js' }]),
+    payload: delivered([{ path: 'big.js', lines: [[1, 40]] }, { path: 'blob.bin', lines: [[1, 40]] }, { path: 'gone.js', lines: [[1, 40]] }, { path: 'ok.js', lines: [[1, 40]] }]),
   });
   const { loaded } = outcome;
   assert.deepEqual(loaded.skipped, [
@@ -200,7 +196,7 @@ test('an empty kept file is its header alone, and read anywhere but its first li
   const at = name => join(cwd, name);
   const { outcome } = await load({
     cwd,
-    payload: delivered([{ path: 'empty.js' }, { path: 'also-empty.js', lines: [[3, 5]] }]),
+    payload: delivered([{ path: 'empty.js', lines: [[1, 40]] }, { path: 'also-empty.js', lines: [[3, 5]] }]),
   });
   const { loaded } = outcome;
   assert.equal(blockOf(loaded, at('empty.js')), `${at('empty.js')} (total lines: 0)\n`);
@@ -288,7 +284,7 @@ test('the rows of a file\'s call and its unread ranges together cover each reque
 test('the payload message holds the delivery alone and the read message each surviving read, as calls with their results, both under the session\'s route', async (t) => {
   const cwd = directoryWith(t, { 'a.js': 10, 'b.js': 10 });
   const at = name => join(cwd, name);
-  const payload = delivered([{ path: 'a.js', lines: [[2, 3]] }, { path: 'b.js' }], {
+  const payload = delivered([{ path: 'a.js', lines: [[2, 3]] }, { path: 'b.js', lines: [[1, 40]] }], {
     turn_page_error: 'page failed', recovery: 'Call turn_page to obtain the page.',
   });
   const { outcome, delivery, reads, agent, signal } = await load({
@@ -339,7 +335,7 @@ test('the read message\'s source holds the lines its blocks show as canonical ca
     cwd,
     reading: { displayPaths: { [at('other.js')]: '/execution/other.js' }, scripted: { [at('gone.js')]: { status: 'unreadable', reason: 'missing' } } },
     payload: delivered([
-      { path: 'multi.js', lines: [[2, 3], [10, 11]] }, { path: 'other.js', lines: [[1, 2]] }, { path: 'empty.js' }, { path: 'gone.js' },
+      { path: 'multi.js', lines: [[2, 3], [10, 11]] }, { path: 'other.js', lines: [[1, 2]] }, { path: 'empty.js', lines: [[1, 40]] }, { path: 'gone.js', lines: [[1, 40]] },
     ]),
   });
   const [payloadMessage, readMessage] = outcome.loaded.messages;
@@ -381,7 +377,7 @@ test('what a cut block shows is the evidence and what it leaves unread is not: t
 
 test('the evidence in the read message\'s source changes what the Source reads of it by nothing: the same observations and the same source facts as the message without it', async (t) => {
   const cwd = directoryWith(t, { 'a.js': 10, 'empty.js': 0 });
-  const { outcome } = await load({ cwd, payload: delivered([{ path: 'a.js', lines: [[2, 3]] }, { path: 'empty.js' }]) });
+  const { outcome } = await load({ cwd, payload: delivered([{ path: 'a.js', lines: [[2, 3]] }, { path: 'empty.js', lines: [[1, 40]] }]) });
   const [, message] = outcome.loaded.messages;
   const { paths, ...source } = message.source;
   assert.ok(paths.length > 0, 'fixture: the message holds evidence');
@@ -394,7 +390,7 @@ test('the evidence in the read message\'s source changes what the Source reads o
 
 test('isLoadPayload holds of the payload message\'s source alone, not of the read message\'s nor of another kind\'s', async (t) => {
   const cwd = directoryWith(t, { 'a.js': 10 });
-  const { outcome } = await load({ cwd, payload: delivered([{ path: 'a.js' }]) });
+  const { outcome } = await load({ cwd, payload: delivered([{ path: 'a.js', lines: [[1, 40]] }]) });
   const [payloadMessage, readMessage] = outcome.loaded.messages;
   assert.equal(isLoadPayload(payloadMessage.source), true);
   assert.equal(isLoadPayload(readMessage.source), false);
@@ -403,7 +399,7 @@ test('isLoadPayload holds of the payload message\'s source alone, not of the rea
 });
 
 test('a load none of whose reads survives hands over the payload message alone, and an auto-match delivers with no token', async (t) => {
-  const { outcome, delivery } = await load({ cwd: directoryWith(t), payload: delivered([{ path: 'absent.js' }]), token: undefined });
+  const { outcome, delivery } = await load({ cwd: directoryWith(t), payload: delivered([{ path: 'absent.js', lines: [[1, 40]] }]), token: undefined });
   assert.deepEqual(delivery.calls.map(call => call.args), [{}]);
   const { messages } = outcome.loaded;
   assert.equal(messages.length, 1);
@@ -418,7 +414,7 @@ test('call ids are unique across two loads into one session', async (t) => {
   const agent = recordingAgent(session, SELECTED);
   const ids = [];
   for (let run = 0; run < 2; run += 1) {
-    const { outcome } = await load({ cwd, payload: delivered([{ path: 'a.js' }, { path: 'a.js', lines: [[2, 4]] }]), session, agent });
+    const { outcome } = await load({ cwd, payload: delivered([{ path: 'a.js', lines: [[1, 40]] }, { path: 'a.js', lines: [[2, 4]] }]), session, agent });
     ids.push(...outcome.loaded.messages.flatMap(message => message.source.calls.map(call => call.id)));
   }
   assert.equal(new Set(ids).size, ids.length);
@@ -426,7 +422,7 @@ test('call ids are unique across two loads into one session', async (t) => {
 
 test('the route is the provider and model of the agent\'s current selection, and without one nothing is delivered or read', async (t) => {
   const cwd = directoryWith(t, { 'a.js': 10 });
-  const payload = delivered([{ path: 'a.js' }]);
+  const payload = delivered([{ path: 'a.js', lines: [[1, 40]] }]);
   const { outcome } = await load({ cwd, payload, selection: { ...ROUTE, reasoningEffort: 'high' } });
   assert.deepEqual(outcome.loaded.messages.map(message => message.source.route), [ROUTE, ROUTE]);
 
@@ -463,7 +459,7 @@ test('each failed delivery outcome answers its reason and hands nothing over', a
 test('a throw while the message is built answers that the load did not finish and hands nothing over', async (t) => {
   const cwd = directoryWith(t, { 'a.js': 10 });
   const broken = { createUserMessage: () => { throw new Error('not lossless'); } };
-  const { outcome, agent } = await load({ cwd, payload: delivered([{ path: 'a.js' }]), kit: broken });
+  const { outcome, agent } = await load({ cwd, payload: delivered([{ path: 'a.js', lines: [[1, 40]] }]), kit: broken });
   assert.deepEqual(outcome, { failed: { reason: 'Loading did not finish: not lossless' } });
   assert.deepEqual(agent.handed, []);
 });
@@ -472,7 +468,7 @@ test('a throw while the message is built answers that the load did not finish an
 
 test('handOver injects the payload message, then the read message, then queues the follow-up, in one synchronous stretch', async (t) => {
   const cwd = directoryWith(t, { 'a.js': 10, 'b.js': 10 });
-  const { outcome, agent } = await load({ cwd, payload: delivered([{ path: 'a.js' }, { path: 'b.js' }]) });
+  const { outcome, agent } = await load({ cwd, payload: delivered([{ path: 'a.js', lines: [[1, 40]] }, { path: 'b.js', lines: [[1, 40]] }]) });
 
   const returned = handOver({ agent, loaded: outcome.loaded });
   assert.equal(returned, undefined);
@@ -496,6 +492,18 @@ test('handOver of a load none of whose reads survives injects the payload messag
   assert.deepEqual(agent.handed[1][1].content, [{ type: 'text', text: loadedText(outcome.loaded, { resume: true }) }]);
 });
 
+test('the follow-up message is a user message of the text the load states, the one handOver queues for a command and a continuing step appends', async (t) => {
+  const { outcome, agent } = await load({ cwd: directoryWith(t), payload: delivered([]) });
+  const resumed = followupMessageOf(outcome.loaded, { resume: true });
+  assert.deepEqual([resumed.role, resumed.source, resumed.content], ['user', { kind: 'user' }, [{ type: 'text', text: loadedText(outcome.loaded, { resume: true }) }]]);
+  assert.ok(typeof resumed.id === 'string' && resumed.id !== followupMessageOf(outcome.loaded, { resume: true }).id, 'each message has an id of its own');
+  assert.deepEqual(followupMessageOf(outcome.loaded).content, [{ type: 'text', text: loadedText(outcome.loaded) }]);
+
+  handOver({ agent, loaded: outcome.loaded, resume: true });
+  const [, queued] = agent.handed.at(-1);
+  assert.deepEqual({ ...queued, id: undefined }, { ...resumed, id: undefined });
+});
+
 // --- The follow-up text ---
 
 // The pattern of DSH's skill-gesture scan, copied from `SKILL_GESTURE` in `packages/skill/tool-skill/src/index.ts` of the DSH checkout, which does not export it.
@@ -507,24 +515,23 @@ const gesturesIn = text => [...text.matchAll(SKILL_GESTURE)].map(match => match[
 const INTENTS = [['load', undefined], ['resume', { resume: true }]];
 
 for (const [intent, options] of INTENTS) {
-  test(`the ${intent} follow-up text carries the token, every skipped, unread and unplaced entry and every kept skill, and differs when the load is empty`, () => {
+  test(`the ${intent} follow-up text carries the token, every skipped and unread entry and every kept skill, and differs when the load is empty`, () => {
     const full = loadedText({
       token: 'sw-token', skills: ['tdd', 'sw-handoff'], empty: false,
       skipped: [{ path: 'gone.js', reason: 'not found' }],
       unread: [{ path: '/repo/long.js', range: [2001, 2400] }],
-      toPlace: [{ path: '/repo/named.js', names: ['first', 'second'] }],
     }, options);
-    for (const part of ['sw-token', 'gone.js', 'not found', '/repo/long.js', '2001', '2400', '/repo/named.js', 'first', 'second', 'tdd', 'sw-handoff']) {
+    for (const part of ['sw-token', 'gone.js', 'not found', '/repo/long.js', '2001', '2400', 'tdd', 'sw-handoff']) {
       assert.ok(full.includes(part), part);
     }
-    const bare = loadedText({ token: 'sw-token', skills: [], empty: false, skipped: [], unread: [], toPlace: [] }, options);
-    const empty = loadedText({ token: 'sw-token', skills: [], empty: true, skipped: [], unread: [], toPlace: [] }, options);
+    const bare = loadedText({ token: 'sw-token', skills: [], empty: false, skipped: [], unread: [] }, options);
+    const empty = loadedText({ token: 'sw-token', skills: [], empty: true, skipped: [], unread: [] }, options);
     assert.notEqual(empty, bare);
   });
 }
 
 // The follow-up of a load whose reads survived (`reads` of them) or none did, with nothing else to report.
-const textOfReads = (reads, options) => loadedText({ token: 'sw-token', skills: [], empty: false, skipped: [], unread: [], toPlace: [], reads, ...options });
+const textOfReads = (reads, options) => loadedText({ token: 'sw-token', skills: [], empty: false, skipped: [], unread: [], reads, ...options });
 
 for (const [intent, options] of INTENTS) {
   test(`the ${intent} follow-up names the one message holding the delivery when no read survived, and the two messages when one did`, () => {
@@ -537,7 +544,7 @@ for (const [intent, options] of INTENTS) {
 }
 
 test('the resume follow-up differs from the load follow-up', () => {
-  const loaded = { token: 'sw-token', skills: ['tdd'], empty: false, skipped: [], unread: [], toPlace: [] };
+  const loaded = { token: 'sw-token', skills: ['tdd'], empty: false, skipped: [], unread: [] };
   assert.notEqual(loadedText(loaded, { resume: true }), loadedText(loaded));
 });
 
@@ -561,8 +568,6 @@ const FIELDS = {
   'skipped path': value => ({ skipped: [{ path: value, reason: 'r' }] }),
   'skipped reason': value => ({ skipped: [{ path: 'p', reason: value }] }),
   'unread path': value => ({ unread: [{ path: value, range: [1, 2] }] }),
-  'unplaced path': value => ({ toPlace: [{ path: value, names: ['n'] }] }),
-  'unplaced name': value => ({ toPlace: [{ path: 'p', names: [value] }] }),
 };
 
 // Every JSON string literal in the text, decoded.
@@ -577,7 +582,7 @@ for (const [intent, options] of INTENTS) {
     const problems = [];
     for (const [field, fill] of Object.entries(FIELDS)) {
       for (const value of HOSTILE) {
-        const text = loadedText({ token: 'sw-token', skills: [], empty: false, skipped: [], unread: [], toPlace: [], ...fill(value) }, options);
+        const text = loadedText({ token: 'sw-token', skills: [], empty: false, skipped: [], unread: [], ...fill(value) }, options);
         if (gesturesIn(text).length > 0) problems.push(`${field} ${JSON.stringify(value)}: forms a gesture`);
         if (!stringsIn(text).includes(value)) problems.push(`${field} ${JSON.stringify(value)}: does not read back`);
       }

@@ -381,3 +381,252 @@ describe('shared Measurement Projection', () => {
     });
   });
 });
+
+describe('a rewound epoch', () => {
+  const call = (verdict, recall) => ({ type: 'main-call', sourceOrdinal: 1, ...(verdict === undefined ? {} : { verdict }), ...(recall === undefined ? {} : { recall }) });
+  const usage = id => ({
+    type: 'usage', messageId: id, model: 'fake-model', timestamp: 1000, provenance: 'assistant', sourceOrdinal: 1,
+    usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+  });
+  const run = (projection, observations) => observations.flatMap(observation => projection.project(observation).records);
+  const stepsOf = records => records.filter(record => record.type === 'step');
+
+  // A closed epoch whose last main call reported no usage and states a bill, so the bill is still owed to the epoch that follows.
+  const CLOSED = [call('pure'), usage('c1'), call('other'), usage('c2'), call('pure', { net: 3 })];
+  // The epoch after it: two classified main calls, a read, and a step for each.
+  const OPEN = [
+    call('pure'), toolUse({ toolUseId: 't1', messageId: 'o1', path: 'a.js' }), toolResult({ toolUseId: 't1' }), usage('o1'),
+    call('other', { net: 5 }), usage('o2'),
+  ];
+
+  // What a pass states, the count of main calls read as the distance from the pass's first step and the bill owed ahead of the
+  // epoch left to the first step, whose frame the position reads neither of.
+  function readsOf(records) {
+    const first = stepsOf(records)[0];
+    return records.map((record) => {
+      if (record.type !== 'step') return record;
+      const { mainCallOrdinal, recall, ...rest } = record;
+      return { ...rest, ordinalFrom: mainCallOrdinal - first.mainCallOrdinal, ...(record === first || recall === undefined ? {} : { recall }) };
+    });
+  }
+
+  test('the epoch taken again states what it stated the first time: its reads, its estimate, the bills of its calls and the distance between its main calls', () => {
+    const projection = makeProjection();
+    run(projection, CLOSED);
+    projection.project(epochBoundary());
+    const first = run(projection, OPEN);
+    projection.rewindEpoch();
+    const second = run(projection, OPEN);
+
+    assert.deepEqual(readsOf(second), readsOf(first));
+    assert.deepEqual(stepsOf(first).map(record => record.mainCallOrdinal), [4, 5], 'control: the first pass counted on from the closed epoch');
+    assert.deepEqual(stepsOf(first)[0].recall, { priced: 1, net: 3 }, 'control: the bill the closed epoch owed rode the first step');
+    assert.deepEqual(stepsOf(first)[1].recall, { priced: 1, net: 5 }, 'control: the bill of a later call rides its own step');
+    assert.ok(first.some(record => record.type === 'effect'), 'control: the read charged its resource');
+    assert.ok(stepsOf(second)[1].p > 0, 'the estimate the first call moved is read by the second');
+  });
+
+  test('an epoch that no boundary opened is taken again as a Projection that has taken nothing takes it', () => {
+    const projection = makeProjection();
+    const first = run(projection, [...CLOSED, ...OPEN]);
+    projection.rewindEpoch();
+    assert.deepEqual(readsOf(run(projection, [...CLOSED, ...OPEN])), readsOf(first));
+  });
+
+  test('the Segment Telemetry of the epoch is collected once: a rewound epoch closes with the facts of one pass', () => {
+    const closing = { segment: 1, steps: [closedStep('o1', 1), closedStep('o2', 2)] };
+    const once = makeProjection();
+    run(once, CLOSED);
+    once.project(epochBoundary());
+    run(once, OPEN);
+    const rewound = makeProjection();
+    run(rewound, CLOSED);
+    rewound.project(epochBoundary());
+    run(rewound, OPEN);
+    rewound.rewindEpoch();
+    run(rewound, OPEN);
+
+    const payloadOf = projection => projection.finishSegment(closing, { captureMode: 'live' }).artifact.payload;
+    assert.deepEqual(payloadOf(rewound), payloadOf(once));
+    assert.equal(payloadOf(once).events.length, 0, 'control: the first finish took the facts of the epoch');
+  });
+
+  test('the files the epoch touched since its last usage are not carried into the rewound epoch', () => {
+    const { valueFiles, calls } = (() => {
+      const recorded = [];
+      return { calls: recorded, valueFiles: (args) => { recorded.push(args.resourceKeys); return []; } };
+    })();
+    const projection = makeProjection({ context: { resolveModelPolicy: () => ({ ctp: { ascii: 4, cjk: 2 } }) }, valueFiles });
+    run(projection, CLOSED);
+    projection.project(epochBoundary());
+    run(projection, [toolUse({ toolUseId: 't1', messageId: 'o1', path: 'a.js' }), toolResult({ toolUseId: 't1' })]);
+    projection.rewindEpoch();
+    run(projection, [call(), usage('o1')]);
+    assert.deepEqual(calls, [], 'the read of the first pass is gone with it');
+  });
+});
+
+describe('per-point file values', () => {
+  const CTP_A = { ascii: 4, cjk: 2 };
+  const CTP_B = { ascii: 2, cjk: 0.5 };
+  const POLICIES = { 'model-a': { ctp: CTP_A }, 'model-b': { ctp: CTP_B } };
+  const resolveModelPolicy = model => ({ ctp: POLICIES[model] ?.ctp ?? { ascii: 1, cjk: 1 } });
+
+  // A `valueFiles` that records its calls and values each key at the number of calls made so far, so a value says
+  // which call produced it.
+  function recordingValueFiles({ answer } = {}) {
+    const calls = [];
+    const valueFiles = (args) => {
+      calls.push(args);
+      return answer ? answer(args) : args.resourceKeys.map(resourceKey => ({
+        resourceKey, R: calls.length, S: calls.length, A: calls.length,
+      }));
+    };
+    return { calls, valueFiles };
+  }
+
+  const projectionWith = (valueFiles, extra = {}) => makeProjection({
+    context: { resolveModelPolicy }, valueFiles, ...extra,
+  });
+  const usage = (id, model = 'model-a') => ({
+    type: 'usage', messageId: id, model, timestamp: 1000, provenance: 'assistant', sourceOrdinal: 1,
+    usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+  });
+  const read = (projection, toolUseId, path, messageId = 'msg-a') => {
+    projection.project(toolUse({ toolUseId, messageId, path }));
+    return projection.project(toolResult({ toolUseId }));
+  };
+  const typesOf = projected => projected.records.map(record => record.type);
+
+  test('a new usage is preceded by the values of the files the effects since the last one touched, in the Engine\'s shape', () => {
+    const { calls, valueFiles } = recordingValueFiles();
+    const projection = projectionWith(valueFiles);
+    read(projection, 't1', 'a.js');
+    read(projection, 't2', 'b.js');
+    read(projection, 't3', 'a.js');
+    const projected = projection.project(usage('msg-a'));
+
+    assert.deepEqual(typesOf(projected), ['file-values', 'step']);
+    assert.deepEqual(projected.records[0], {
+      type: 'file-values', values: [{ resourceKey: 'a.js', R: 1, S: 1, A: 1 }, { resourceKey: 'b.js', R: 1, S: 1, A: 1 }],
+    });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].resourceKeys, ['a.js', 'b.js']);
+    assert.equal(calls[0].ctp, CTP_A);
+  });
+
+  test('the values are asked of the scratch the epoch\'s interpreters wrote', () => {
+    const { calls, valueFiles } = recordingValueFiles();
+    const seen = [];
+    const projection = projectionWith(valueFiles, {
+      interpretToolUse(observation, context, { scratch }) {
+        seen.push(scratch);
+        return interpretToolUse(observation);
+      },
+    });
+    read(projection, 't1', 'a.js');
+    projection.project(usage('msg-a'));
+    assert.equal(calls[0].scratch, seen[0]);
+  });
+
+  test('a usage with no file touched since the last one, or a Projection with no valueFiles, states nothing', () => {
+    const { calls, valueFiles } = recordingValueFiles();
+    const projection = projectionWith(valueFiles);
+    assert.deepEqual(typesOf(projection.project(usage('msg-a'))), ['step']);
+    read(projection, 't1', 'a.js');
+    projection.project(usage('msg-b'));
+    assert.deepEqual(typesOf(projection.project(usage('msg-c'))), ['step'], 'the touched set was emptied by msg-b');
+    assert.equal(calls.length, 1);
+
+    const bare = makeProjection({ context: { resolveModelPolicy } });
+    read(bare, 't1', 'a.js');
+    assert.deepEqual(typesOf(bare.project(usage('msg-a'))), ['step']);
+  });
+
+  test('a valueFiles answer with no entry states no record', () => {
+    const projection = projectionWith(recordingValueFiles({ answer: () => [] }).valueFiles);
+    read(projection, 't1', 'a.js');
+    assert.deepEqual(typesOf(projection.project(usage('msg-a'))), ['step']);
+  });
+
+  test('the files of an effects-only result count as touched', () => {
+    const { calls, valueFiles } = recordingValueFiles();
+    const projection = projectionWith(valueFiles);
+    projection.project(toolUse({ toolUseId: 't1', messageId: 'msg-a', path: 'a.js' }));
+    projection.project({ ...toolResult({ toolUseId: 't1' }), effectsOnly: true });
+    projection.project(usage('msg-a'));
+    assert.deepEqual(calls.map(call => call.resourceKeys), [['a.js']]);
+  });
+
+  test('a revision of a usage states nothing and does not empty the touched set', () => {
+    const { calls, valueFiles } = recordingValueFiles();
+    const projection = projectionWith(valueFiles);
+    projection.project(usage('msg-a'));
+    read(projection, 't1', 'a.js');
+    assert.deepEqual(typesOf(projection.project(usage('msg-a'))), ['step'], 'the same messageId again is a revision');
+    assert.equal(calls.length, 0);
+    assert.deepEqual(typesOf(projection.project(usage('msg-b'))), ['file-values', 'step']);
+    assert.deepEqual(calls.map(call => call.resourceKeys), [['a.js']]);
+  });
+
+  test('a usage whose stock is zero is a new usage like any other: the Engine, not the Projection, holds its values for the next frame', () => {
+    const { valueFiles } = recordingValueFiles();
+    const projection = projectionWith(valueFiles);
+    read(projection, 't1', 'a.js');
+    const empty = { ...usage('msg-a'), usage: { input: 0, output: 2, cacheRead: 0, cacheWrite: 0 } };
+    assert.deepEqual(typesOf(projection.project(empty)), ['file-values', 'step']);
+  });
+
+  test('the model of the epoch\'s first new usage prices every point of the epoch, a first usage that touched nothing included', () => {
+    const { calls, valueFiles } = recordingValueFiles();
+    const resolved = [];
+    const projection = makeProjection({
+      context: { resolveModelPolicy: (model) => { resolved.push(model); return resolveModelPolicy(model); } },
+      valueFiles,
+    });
+    projection.project(usage('msg-a', 'model-a'));
+    read(projection, 't1', 'a.js');
+    projection.project(usage('msg-b', 'model-b'));
+    read(projection, 't2', 'b.js');
+    projection.project(usage('msg-c', 'model-b'));
+    assert.deepEqual(calls.map(call => call.ctp), [CTP_A, CTP_A]);
+    assert.deepEqual(resolved, ['model-a'], 'the policy is resolved once, at the first new usage');
+  });
+
+  test('an epoch boundary empties the touched set, the usage ids and the epoch model', () => {
+    const { calls, valueFiles } = recordingValueFiles();
+    const projection = projectionWith(valueFiles);
+    projection.project(usage('msg-a', 'model-a'));
+    read(projection, 't1', 'a.js');
+    projection.project(epochBoundary());
+    assert.deepEqual(typesOf(projection.project(usage('msg-a', 'model-b'))), ['step'], 'nothing is touched in the new epoch, and the id is new again');
+    read(projection, 't2', 'b.js', 'msg-b');
+    projection.project(usage('msg-b', 'model-b'));
+    assert.deepEqual(calls.map(call => [call.resourceKeys, call.ctp]), [[['b.js'], CTP_B]]);
+  });
+
+  test('finishSegment empties them as well', () => {
+    const { calls, valueFiles } = recordingValueFiles();
+    const projection = projectionWith(valueFiles);
+    projection.project(usage('msg-a', 'model-a'));
+    read(projection, 't1', 'a.js');
+    projection.finishSegment({ segment: 1, steps: [closedStep('msg-a', 1)] }, { captureMode: 'live' });
+    projection.project(usage('msg-a', 'model-b'));
+    read(projection, 't2', 'b.js', 'msg-b');
+    projection.project(usage('msg-b', 'model-b'));
+    assert.deepEqual(calls.map(call => [call.resourceKeys, call.ctp]), [[['b.js'], CTP_B]]);
+  });
+
+  test('a resource the effects touch warms its grammar when it is a file, and a Skill whose name ends like one asks for none', () => {
+    const warmed = [];
+    const lazyValues = { warm: key => warmed.push(key), prepare: () => ({ wait: null, settle: () => [] }) };
+    const projection = projectionWith(() => [], { lazyValues });
+    read(projection, 't1', '/repo/a.js');
+    read(projection, 't2', 'skill:react.js');
+    assert.deepEqual(warmed, ['/repo/a.js']);
+  });
+
+  test('a valueFiles that is not a function is refused where the Projection is built', () => {
+    assert.throws(() => makeProjection({ valueFiles: {} }), { message: /invariant: valueFiles must be a function$/ });
+  });
+});

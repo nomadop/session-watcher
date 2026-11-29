@@ -65,11 +65,11 @@ export async function exportSession({ reader, t, now }) {
 }
 
 /**
- * One attempt as a Markdown document: its title and meta line, then a section per slot in the order `reader.slots(attemptId)` lists them.
+ * One attempt as a Markdown document: its title and meta line, the scores its call recorded where it recorded any, then a section per slot in the order `reader.slots(attemptId)` lists them.
  * A section holds the slot's facts, its whole C string and the source events the call saw (`visible`) with their text blocks, tool calls, tool results and attachments as the drawer shows them; reasoning, a block of an unknown kind and an event's raw JSON are not written, and nothing is cut.
- * `reader.slots(attemptId)` resolves `{ slots }` and `reader.slot(attemptId, key)` the `inner-monitor/slot` payload; a read that rejects, an attempt that has no slots to read included, rejects the export with that error, and no part of the document is returned.
+ * `reader.slots(attemptId)` resolves `{ slots }`, `reader.call(attemptId)` the `inner-monitor/call` payload, of which only its `scores` are read, as the call recorded them (a key the model wrote as the tail listed it is the held key it names, any other key and every value as the model gave it, none checked), and `reader.slot(attemptId, key)` the `inner-monitor/slot` payload; a read that rejects, an attempt that has no slots to read included, rejects the export with that error, and no part of the document is returned.
  *
- * @param {{ reader: { rows: Function, slots: Function, slot: Function }, attemptId: number, t: Function, now: number }} options
+ * @param {{ reader: { rows: Function, slots: Function, call: Function, slot: Function }, attemptId: number, t: Function, now: number }} options
  * @returns {Promise<string>}
  */
 export async function exportAttempt({ reader, attemptId, t, now }) {
@@ -77,7 +77,11 @@ export async function exportAttempt({ reader, attemptId, t, now }) {
   const attempt = attempts.find(each => each.id === attemptId);
   if (attempt === undefined) throw new Error(`the inner monitor holds no attempt ${attemptId}`);
   const { slots } = await reader.slots(attemptId);
-  const chunks = [`# ${titleOf(ordinalsOf(attempts)[attemptId], attempt, paybackOf(attempts, handoffs), t)}`, metaOf(attempt, now, t)];
+  const { scores } = await reader.call(attemptId);
+  const chunks = [
+    `# ${titleOf(ordinalsOf(attempts)[attemptId], attempt, paybackOf(attempts, handoffs), t)}`, metaOf(attempt, now, t),
+    ...(scores === null ? [] : [`## ${t('monitor.call.scores')}`, fenced(JSON.stringify(scores, null, 2))]),
+  ];
   // One slot at a time: a read of a slot reads the whole log, so the reads are not issued together.
   for (const { key } of slots) chunks.push(...slotChunks(await reader.slot(attemptId, key), t));
   return `${chunks.join('\n\n')}\n`;

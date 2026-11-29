@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
 import { createResidentLedger, TOUCH_HISTORY_MAX, TOUCH_HISTORY_KEEP }
   from '../lib/measurement/resident-ledger.js';
+import { fileValuesAt } from './helpers/file-values.js';
 
 // Resident mutations, spend/touch accounting and residual grouping. All inputs are plain record
 // literals: the resident ledger sees opaque resource keys, resource-local fragment keys and numbers.
@@ -10,7 +11,6 @@ import { createResidentLedger, TOUCH_HISTORY_MAX, TOUCH_HISTORY_KEEP }
 function makeEngine() {
   return createMeasurementEngine({
     resolveModelPolicy: () => ({ cRatio: 10, contextCapacity: 1_000_000 }),
-    resolveResourcePolicy: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
   });
 }
 
@@ -70,6 +70,23 @@ test('merge-fragments upserts by resource-local natural key', () => {
   assert.equal(row(engine, 'r1').tokens, 10 + 200 + 5);
   assert.deepEqual(row(engine, 'r1').lineNumbers, [1, 2, 9]);
   assert.equal(row(engine, 'r1').fullSnapshot, false);
+});
+
+test('the file values a case states of a point are its resident totals, which two effects on one key make a sum of and a read-down leaves at zero', () => {
+  const engine = makeEngine();
+  engine.ingest([stock('m1', 1000)]);
+  engine.ingest([effect([lines('r1', [[1, 10], [2, 20]])], { spentTokens: 30 })]);
+  engine.ingest([effect([lines('r1', [[2, 200], [9, 5]])], { spentTokens: 205 })]);
+  const total = row(engine, 'r1').tokens;
+  assert.equal(total, 215, 'the total of the two effects, neither effect\'s own tokens');
+  assert.deepEqual(fileValuesAt({ r1: total }).values, [{ resourceKey: 'r1', R: 215, S: 215, A: 215 }]);
+
+  engine.ingest([effect([adjust('r1', -total)], { access: 'write' })]);
+  assert.equal(row(engine, 'r1'), undefined, 'the file has left the ledger');
+  assert.deepEqual(fileValuesAt({ r1: 0 }).values, [{ resourceKey: 'r1', R: 0, S: 0, A: 0 }]);
+  const before = engine.getStatus();
+  engine.ingest([fileValuesAt({ r1: total }), fileValuesAt({ r1: 0 }), stock('m2', 1100)]);
+  assert.equal(engine.getStatus().apiCalls, before.apiCalls + 1);
 });
 
 test('adjust-total takes a signed delta, allocates no effect overhead, keeps spend independent of it, preserves prior overhead, and clamps reads at zero', () => {

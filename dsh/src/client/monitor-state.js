@@ -23,8 +23,11 @@ const FAILED_STATUSES = ['failed', 'cancelled'];
 const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60 * MS_PER_SECOND;
 
-/** The categories of event the list's filter takes: every one, the handoffs with the settlements before them, and the compactions. */
-export const FILTER_CATEGORIES = ['all', 'handoff', 'compaction'];
+/** The categories of event the list's filter takes: every one, the handoffs with the settlements before them, the compactions and the score calibrations. */
+export const FILTER_CATEGORIES = ['all', 'handoff', 'compaction', 'score'];
+
+// The ends of a calibration the warning filter keeps: a deadline passed, a reply that was invalid, a batch refused whole and a call or save that failed.
+const SCORE_WARNING_STATUSES = ['timeout', 'invalid', 'rejected', 'failed'];
 
 /** A new view: `overrides` holds the open choice by attempt or handoff id, `selected` the drawer selection or null, `drawerWidth` the drawer's width, and `filter` the selected category and warnings filter. */
 export function createViewState() {
@@ -36,13 +39,16 @@ export function isOpen(state, id) {
   return state.overrides[id] ?? false;
 }
 
-/** The segment a handoff's title names: the host's count of the epoch boundaries before its payload, plus one. */
-export const handoffSegmentOf = ({ epoch }) => epoch + 1;
+/** The display segment of a row whose epoch is the count of boundaries before its event. */
+export const displaySegmentOf = ({ epoch }) => epoch + 1;
 
-/** The identity of a row, made of its kind (`attempt`, `call`, `slot`, `handoff`, `settlement`, `content`, `turn` or `placeholder`), its attempt or handoff id and, for a slot, the slot's key, the seq it starts at, and for a turn its place in its handoff's turns; no list position of the rows takes part. A settlement is of the handoff that cleared the segment and has its own kind. */
-export function rowIdentity({ kind, attemptId, slotKey, handoffId, turn }) {
+/** A row's kind and the native event seq it belongs to give its identity, with a slot's key or a turn's index where needed. */
+export function rowIdentity({ kind, attemptId, slotKey, handoffId, turn, scoreId, gateId, walletAlertId }) {
   switch (kind) {
     case 'slot': return `slot:${attemptId}:${slotKey}`;
+    case 'score': return `score:${scoreId}`;
+    case 'gate': return `gate:${gateId}`;
+    case 'wallet-alert': return `wallet-alert:${walletAlertId}`;
     case 'handoff':
     case 'settlement':
     case 'content': return `${kind}:${handoffId}`;
@@ -54,8 +60,9 @@ export function rowIdentity({ kind, attemptId, slotKey, handoffId, turn }) {
 /**
  * The state after `action`, never changed in place; an action that changes nothing answers the state it was given.
  * `{ type: 'toggle', attemptId, open }` (a handoff's `handoffId` in its place) is a click on the parent row of a group that showed `open`; the user's choice becomes the opposite, and the selection stays.
- * `{ type: 'select', kind, attemptId, slotKey }` selects a `call` or a `slot` row, `{ type: 'select', kind, handoffId, turn }` a handoff's `content` or `turn` row or the `settlement` of the segment it cleared: the identity already selected stays selected, another replaces it, and the expansion stays.
+ * `{ type: 'select', kind, attemptId, slotKey }` selects a `call` or a `slot` row, `{ type: 'select', kind, handoffId, turn }` a handoff's `content` or `turn` row or the `settlement` of the segment it cleared, `{ type: 'select', kind: 'score', scoreId }` a calibration's row, and `{ type: 'select', kind: 'gate', gateId }` a handoff check's row: the identity already selected stays selected, another replaces it, and the expansion stays.
  * `{ type: 'open-current-settlement', request }` opens the current settlement drawer with a pending result. `{ type: 'current-settlement-result', request, result }` fills it only if that opening is still selected.
+ * `{ type: 'open-current-files' }` selects the current file tiers drawer, which owns its read.
  * `{ type: 'clear' }` selects nothing.
  * `{ type: 'resize', width, containerWidth }` sets the drawer to `clampDrawerWidth(width, containerWidth)`.
  * `{ type: 'category', category }` and `{ type: 'warned', warned }` set a part of the filter: a part that changes closes the drawer whether the selected row stays listed or not, and the expansion stays; the value it already has changes nothing.
@@ -67,10 +74,15 @@ export function reduceView(state, action) {
     case 'open-current-settlement':
       return { ...state, selected: { identity: 'current-settlement', kind: 'current-settlement', request: action.request, result: null } };
     case 'current-settlement-result':
+    case 'current-files-result':
       return state.selected?.request !== action.request ? state : { ...state, selected: { ...state.selected, result: action.result } };
+    case 'open-current-files':
+      return state.selected?.kind === 'current-files' ? state : { ...state, selected: { identity: 'current-files', kind: 'current-files', request: action.request, result: null } };
     case 'select': {
       const identity = rowIdentity(action);
       if (state.selected?.identity === identity) return state;
+      if (action.scoreId !== undefined) return { ...state, selected: { identity, kind: action.kind, scoreId: action.scoreId } };
+      if (action.gateId !== undefined) return { ...state, selected: { identity, kind: action.kind, gateId: action.gateId } };
       if (action.handoffId !== undefined) return { ...state, selected: { identity, kind: action.kind, handoffId: action.handoffId, turn: action.kind === 'turn' ? action.turn : null } };
       const slotKey = action.kind === 'slot' ? action.slotKey : null;
       return { ...state, selected: { identity, kind: action.kind, attemptId: action.attemptId, slotKey } };
@@ -84,7 +96,7 @@ export function reduceView(state, action) {
   }
 }
 
-/** The unit the drawer's own token counts carry; the list's metadata is compact and carries none. */
+/** The unit the compaction drawer's token counts carry. */
 export const TOKEN_UNIT = 'token';
 
 /**
@@ -186,36 +198,72 @@ export const slotWarningCount = ({ slotWarnings }) => (slotWarnings === undefine
 /** Whether an attempt has a slot warning, without loading the slots. */
 export const hasSlotWarnings = attempt => slotWarningCount(attempt) > 0;
 
+// Whether a kind of event shows under `category`: in All, and in its own category alone. The wallet reminder has no category of its own and shows in All alone.
+const inCategory = (category, own) => category === 'all' || category === own;
+
 /** The attempts and handoffs in `filter`'s category, in their given order. The warning filter keeps a compaction with a slot warning, context growth, an unexpected cache rebuild, a cold summary call or a short one. */
 export function visibleGroups(attempts, handoffs, { category, warned }) {
   const unexpectedMiss = unexpectedMissOf(attempts);
   return {
-    attempts: category === 'handoff' ? [] : attempts.filter(attempt => !warned || hasSlotWarnings(attempt) || Object.keys(costWarningsOf(attempt, unexpectedMiss.has(attempt.id))).length > 0),
-    handoffs: category === 'compaction' || warned ? [] : handoffs,
+    attempts: !inCategory(category, 'compaction') ? [] : attempts.filter(attempt => !warned || hasSlotWarnings(attempt) || Object.keys(costWarningsOf(attempt, unexpectedMiss.has(attempt.id))).length > 0),
+    handoffs: !inCategory(category, 'handoff') || warned ? [] : handoffs,
   };
 }
 
+/** Whether a calibration ended in a warning: a deadline passed, an invalid reply, a batch refused whole, or a call or a save that failed. */
+export const isScoreWarned = ({ status }) => SCORE_WARNING_STATUSES.includes(status);
+
+/** The calibrations in `filter`'s category (`all` and `score`), in their given order; the warning filter keeps those `isScoreWarned`. */
+export function visibleScores(scores, { category, warned }) {
+  if (!inCategory(category, 'score')) return [];
+  return warned ? scores.filter(isScoreWarned) : scores;
+}
+
+export const isGateWarned = ({ status }) => status === 'failed';
+
 /**
- * The rows the list shows for `attempts` and `handoffs`, both the host's rows, in one order by id (the seqs of the events they began at), under the view `state`.
+ * The host's rows in one order by native event seq, under the view `state`.
  * Each attempt has its own row `{ identity, kind: 'attempt', attempt, epoch, ordinal, shownStatus, missWarned, open, preview }`, `epoch` and `ordinal` as `ordinalsOf` gives them over all the attempts (a handoff takes no number from them), `shownStatus` as `shownStatusOf` gives it with `paybackOf` of all the attempts and handoffs, `missWarned` whether `unexpectedMissOf` over all the attempts names it, and an open one its call row `{ identity, kind: 'call', attempt, preview, warningKeys }`, with warning text keys from `costWarningsOf`,
  * and, where the open, committed attempt has a slot list, its slots in source order.
+ * Calibration, handoff check and wallet alarm rows each get their segment and ordinal from `ordinalsOf` over their own unfiltered list.
  * Each handoff has its own row `{ identity, kind: 'handoff', handoff, open, preview }`, in front of it, whether it is open or not, the settlement row `{ identity, kind: 'settlement', handoff, settlement }` of the segment it cleared where `settlementsOf` has one, and an open one its content row `{ identity, kind: 'content', handoff, preview }`
- * and, only where it has an entry in `turnsByHandoff` (the turns lists by handoff id), a turn row `{ identity, kind: 'turn', handoff, at, turn, preview }` per turn in page order, `turn` the host's `{ address, user, note }` and `at` its place among them.
+ * and, only where it has an entry in `turnsByHandoff` (the turns lists by handoff id), a turn row `{ identity, kind: 'turn', handoff, at, turn, preview }` per turn in page order, `turn` the host's `{ address, user, note, rows }` and `at` its place among them.
  * An entry is the list itself or, while the list is being read or where it could not be read, `LEAVES_LOADING` or `LEAVES_FAILED`; an open group whose entry is one of those or an empty list has one placeholder row `{ identity, kind: 'placeholder', attempt | handoff, state }` in the place of its leaves, `state` being `loading`, `failed` or `empty`; a group with no entry, and a compaction that is not committed, has none.
  * Every group is closed unless the user opened it.
- * Only the groups `visibleGroups` lists under `state.filter` have rows. The warning filter also hides unmarked call and slot rows; numbers, statuses and settlements still use all the attempts and handoffs.
- * `preview` is of an attempt or its call `{ output }`, the one-line response as the host displays it, `outputDisplay`, else the raw `output` of a host that sent none (null where there is no text to show), a reason in its place where the attempt failed or was cancelled; of a handoff or its content row `{ output }`, its next task in the same way; of a slot `{ input, output }`, its source as the host displays it, `inputDisplay`, else its `input`, and its C string; of a turn `{ input, output }`, its user text and its note, an empty string for a note it has none of.
+ * The filter shows attempt and handoff groups from `visibleGroups`, calibrations from `visibleScores`, handoff checks in All and Handoffs (only failures under Warnings only), and wallet alerts only in All, with or without Warnings only. Warnings only also hides unmarked call and slot rows; numbers, statuses and settlements still use the unfiltered lists.
+ * `preview` is of an attempt or its call `{ output }`, the one-line response as the host displays it, `outputDisplay`, else the raw `output` of a host that sent none (null where there is no text to show), a reason in its place where the attempt failed or was cancelled; of a handoff or its content row `{ output }`, its next task in the same way; of a slot `{ input, output }`, its source as the host displays it, `inputDisplay`, else its `input`, and its C string; of a turn `{ input, output }`, its user text and its note, else its carrier rows' texts, an empty string for neither.
  */
-export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}) {
+export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}, scores = [], walletAlerts = [], gates = []) {
   const ordinals = ordinalsOf(attempts);
+  const scoreOrdinals = ordinalsOf(scores);
+  const gateOrdinals = ordinalsOf(gates);
+  const walletOrdinals = ordinalsOf(walletAlerts);
   const payback = paybackOf(attempts, handoffs);
   const settlements = settlementsOf(attempts, handoffs);
   const unexpectedMiss = unexpectedMissOf(attempts);
   const shown = visibleGroups(attempts, handoffs, state.filter);
-  const { warned } = state.filter;
-  const groups = [...shown.attempts.map(attempt => ({ id: attempt.id, attempt })), ...shown.handoffs.map(handoff => ({ id: handoff.id, handoff }))].sort((a, b) => a.id - b.id);
+  const { category, warned } = state.filter;
+  const visibleGates = !inCategory(category, 'handoff') ? [] : warned ? gates.filter(isGateWarned) : gates;
+  const groups = [
+    ...shown.attempts.map(attempt => ({ id: attempt.id, attempt })), ...shown.handoffs.map(handoff => ({ id: handoff.id, handoff })),
+    ...visibleScores(scores, state.filter).map(score => ({ id: score.id, score })),
+    ...visibleGates.map(gate => ({ id: gate.id, gate })),
+    ...(category === 'all' ? walletAlerts.map(walletAlert => ({ id: walletAlert.id, walletAlert })) : []),
+  ].sort((a, b) => a.id - b.id);
   const rows = [];
-  for (const { id, attempt, handoff } of groups) {
+  for (const { id, attempt, handoff, score, gate, walletAlert } of groups) {
+    if (gate !== undefined) {
+      rows.push({ identity: rowIdentity({ kind: 'gate', gateId: id }), kind: 'gate', gate, ...gateOrdinals[id] });
+      continue;
+    }
+    if (walletAlert !== undefined) {
+      rows.push({ identity: rowIdentity({ kind: 'wallet-alert', walletAlertId: id }), kind: 'wallet-alert', walletAlert, ...walletOrdinals[id] });
+      continue;
+    }
+    if (score !== undefined) {
+      rows.push({ identity: rowIdentity({ kind: 'score', scoreId: id }), kind: 'score', score, ...scoreOrdinals[id] });
+      continue;
+    }
     const open = isOpen(state, id);
     if (handoff !== undefined) {
       const settlement = settlements.get(id);
@@ -230,7 +278,7 @@ export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turn
         handoff,
         at,
         turn,
-        preview: { input: previewOf(turn.user), output: previewOf(turn.note ?? '') },
+        preview: { input: previewOf(turn.user), output: previewOf(turn.note ?? turn.rows.map(({ text }) => text).join(' ')) },
       })));
       continue;
     }

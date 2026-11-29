@@ -78,7 +78,7 @@ function mountHost({ sessions, llm, readSession = async () => ({ session: {}, in
   });
   const { table } = applyHost(ctx, {
     defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
-    loadIsIgnored: () => null, skillsDir: SKILLS_DIR,
+    skillsDir: SKILLS_DIR,
   });
   return { ctx, table, call: (endpoint, payload) => handled[0].handler(endpoint, payload, new AbortController().signal, { kind: 'operator' }) };
 }

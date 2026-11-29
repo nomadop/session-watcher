@@ -1,4 +1,4 @@
-// test/override-e2e.test.js
+// test/override-e2e.test.js — the score route end to end over a composed server: a path left out of the baseline moves x and br.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -17,8 +17,8 @@ import { composeForTranscript, writeMeasuredTranscript } from './helpers/server-
 import { assistantToolUse, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
 import { CC_HOME, linesText, treeOf } from './helpers/attribution-fixtures.js';
 
-// Both paths become resident through real Read tool pairs in the Source — a big one and a small one, so an
-// override that excludes the big path moves bDefault enough to move x and br with it.
+// Both paths become resident through real Read tool pairs in the Source — a big one and a small one, so a score
+// that takes the big path out of the baseline moves bDefault enough to move x and br with it.
 const BIG = '/workspace/src/big.ts';
 const SMALL = '/workspace/src/small.ts';
 
@@ -47,7 +47,7 @@ const readOf = (path, tag) => [
   }),
 ];
 
-// Two siblings resident from the start, so the third can be inferred from them.
+// Two siblings resident from the start, so the third arrives beside them.
 async function withServerWithSiblings(fn) {
   const composed = composeForTranscript({
     transcriptPath: writeMeasuredTranscript({ steps: 10, paths: [SIB_A, SIB_B], content: SIB_CONTENT }),
@@ -72,23 +72,25 @@ async function withServer(fn) {
   try { await fn(port, composed.watcher); } finally { stopTimers(); await composed.teardown(); }
 }
 
-test('Apply override changes bDefault which changes x/br in status', async () => {
+const scoreOf = (port, scores) => fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ scores }),
+});
+
+test('Scoring a path at N changes bDefault which changes x/br in status', async () => {
   await withServer(async (port, w) => {
     const before = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
     const bDefaultBefore = w.getBucketData().bDefault;
 
-    // Exclude the big file
-    const res = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { [BIG]: 'exclude' } }),
-    });
+    // Take the big file out of the baseline
+    const res = await scoreOf(port, { [BIG]: 'N' });
     assert.equal(res.status, 200);
 
     const bDefaultAfter = w.getBucketData().bDefault;
     assert.ok(bDefaultAfter < bDefaultBefore, `bDefault should decrease: ${bDefaultAfter} < ${bDefaultBefore}`);
 
-    // `x` is read against the SELECTED basis, so the identity has to hold on both sides of the override —
+    // `x` is read against the scored basis, so the identity has to hold on both sides of the score —
     // a disjunction over "something moved" would stay green if x silently switched to the unfiltered total.
     const after = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
     assert.equal(before.bDefault, bDefaultBefore);
@@ -97,59 +99,38 @@ test('Apply override changes bDefault which changes x/br in status', async () =>
       assert.ok(Math.abs(status.x - status.L / status.bDefault) < 1e-9,
         `x must be L/bDefault: got ${status.x}, L=${status.L}, bDefault=${status.bDefault}`);
     }
-    assert.ok(after.x > before.x, 'excluding a resource shrinks the basis, so x rises');
+    assert.ok(after.x > before.x, 'taking a resource out shrinks the basis, so x rises');
   });
 });
 
-test('Reset (empty overrides) restores original bDefault', async () => {
+test('Scoring the path at A again restores the original bDefault', async () => {
   await withServer(async (port, w) => {
     const bOriginal = w.getBucketData().bDefault;
 
-    await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { [BIG]: 'exclude' } }),
-    });
+    await scoreOf(port, { [BIG]: 'N' });
     assert.notEqual(w.getBucketData().bDefault, bOriginal);
 
-    await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: {} }),
-    });
+    await scoreOf(port, { [BIG]: 'A' });
     assert.equal(w.getBucketData().bDefault, bOriginal);
   });
 });
 
-// Sibling inference is driven by the SOURCE now: a resource key the Engine reports as newly created is what
-// triggers the resource-policy flush, and the flush takes ONE snapshot of the resident set per Engine epoch.
-// So the new sibling has to arrive as a real Read in the Source rather than as an injected map entry — which
-// is also the only way the inference under test is the one production runs.
-test('a new sibling of excluded siblings is inferred excluded, and an Apply preserves it', async () => {
+// A file that arrives beside paths scored at N is at A like any other, and a later write leaves the others as they were.
+test('a new sibling of paths at N is at A, and a later score keeps the others', async () => {
   await withServerWithSiblings(async (port, w, composed) => {
-    const overrideOf = (path) => w.getBucketData().paths.find(row => row.path === path)?.userOverride ?? null;
+    const tierOf = (path) => w.getBucketData().paths.find(row => row.path === path)?.tier ?? null;
 
-    // Exclude the two siblings through the route, which is the only way a manual override is established.
-    const res = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { [SIB_A]: 'exclude', [SIB_B]: 'exclude' } }),
-    });
+    const res = await scoreOf(port, { [SIB_A]: 'N', [SIB_B]: 'N' });
     assert.equal(res.status, 200);
-    assert.equal(overrideOf(SIB_A), 'exclude');
-    assert.equal(overrideOf(SIB_B), 'exclude');
+    assert.equal(tierOf(SIB_A), 'N');
+    assert.equal(tierOf(SIB_B), 'N');
 
-    // A THIRD file in the same directory arrives in the Source. The flush infers from its siblings.
+    // A THIRD file in the same directory arrives in the Source.
     composed.appendRows(readOf(SIB_C, 'zz'), { parentUuid: LAST_LEAF });
-    assert.equal(overrideOf(SIB_C), 'exclude', 'the new sibling is inferred excluded from its siblings');
+    assert.equal(tierOf(SIB_C), 'A', 'nothing infers a tier from the siblings');
 
-    // An Apply that re-sends every non-default entry keeps all three: manual and inferred share one set.
-    const applied = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { [SIB_A]: 'exclude', [SIB_B]: 'exclude', [SIB_C]: 'exclude' } }),
-    });
+    const applied = await scoreOf(port, { [SIB_C]: 'R' });
     assert.equal(applied.status, 200);
-    assert.equal(overrideOf(SIB_C), 'exclude');
+    assert.deepEqual([SIB_A, SIB_B, SIB_C].map(tierOf), ['N', 'N', 'R']);
   });
 });

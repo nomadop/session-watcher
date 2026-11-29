@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { en, zh, resultSignalState } from '../dsh/src/client/locales.js';
 import { KAPPA_PRESETS } from '../lib/inner-seal/quote.js';
+import { SCORE_OUTCOMES, SUMMARIZED_OUTCOME } from '../lib/inner-seal/end-record.js';
 import { SOURCE_FAILURES } from '../dsh/src/pi-ai-integration.js';
 import { SKIP_REASONS } from '../lib/llm-adapter/carrier-results.js';
 
@@ -56,6 +57,12 @@ test('the tools page words each direct-read kind as the attempt its dispatch was
   }
 });
 
+test('the read overlap warning is worded in both locales as a fact of the result, once, on a card and in the header alike, with no attempt wording', () => {
+  assert.deepEqual([zh['monitor.warning.read-overlap'], en['monitor.warning.read-overlap']], ['读取结果的大部分行已在上下文中', 'Most lines the read returned were already in context']);
+  assert.equal(zh['monitor.tool.attempt.read-overlap'], undefined);
+  assert.equal(en['monitor.tool.attempt.read-overlap'], undefined);
+});
+
 test('every preset the host prices a quote under has a name in both locales', () => {
   for (const id of Object.keys(KAPPA_PRESETS)) {
     const key = `monitor.quote.preset.${id}`;
@@ -107,4 +114,11 @@ test('every text the first install of the carrier cache bundle adds to the Setti
   assert.deepEqual(placeholders(en['settings.carrier.install.confirm']), ['name', 'version']);
   const carrierKeys = dictionary => Object.keys(dictionary).filter(key => key.startsWith('settings.carrier.')).sort();
   assert.deepEqual(carrierKeys(zh), carrierKeys(en));
+});
+
+test('calibration statuses and the status of an attempt that only summarized have text in both locales', () => {
+  for (const status of [...SCORE_OUTCOMES, SUMMARIZED_OUTCOME, 'generating', 'validating', 'unknown']) {
+    assert.equal(typeof en[`monitor.status.${status}`], 'string', `en ${status}`);
+    assert.equal(typeof zh[`monitor.status.${status}`], 'string', `zh ${status}`);
+  }
 });

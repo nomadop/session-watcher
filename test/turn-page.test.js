@@ -11,7 +11,7 @@ import { openStore, closeStore } from '../lib/store.js';
 import { charsToTokens } from '../lib/token-estimate.js';
 import { DEFAULT_CTP } from '../lib/constants.js';
 import { HISTORY_TOKEN_BUDGET } from '../lib/turn-history-budget.js';
-import { buildTurnPage, parseTurnPage } from '../lib/turn-page.js';
+import { buildTurnPage, newestMemberTurns, selectTurnPage } from '../lib/turn-page.js';
 import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialogue-source.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
 import { TURN_NOTICE } from '../lib/harness/claude-code/turn-recovery.js';
@@ -334,14 +334,12 @@ test('多行 U/note 的每个物理行都保留角色前缀，且 renderer 统�
   assert.ok(!turnPage.includes('\r'));
 });
 
-test('parseTurnPage reads back the records of a page buildTurnPage built over the real Source: the address, the lines of U and A joined, and the notice and the session header skipped', async () => {
-  const { turnPage } = await buildTurnPage({ store, lineage: [multilineSession], ...HISTORY });
-  assert.deepEqual(parseTurnPage(turnPage), [{ address: 'S1:13', user: 'u-first\nu-second\n\nu-fourth', note: 'a-first\na-second' }]);
-
-  const wide = (await buildTurnPage({ store, lineage: [wideOrdinalSession], ...HISTORY })).turnPage;
-  assert.deepEqual(parseTurnPage(wide), [
-    { address: 'S1:13', user: 'u-wide-narrow', note: 'wide-note-narrow' },
-    { address: 'S1:1719', user: 'u-wide-broad', note: 'wide-note-broad' },
+test('newestMemberTurns reads the turns of the entries selectTurnPage chose over the real Source: the address and the user and note lines unified, none of the notice or the session header', async () => {
+  const turnsOf = async session => newestMemberTurns((await selectTurnPage({ store, lineage: [session], ...HISTORY })).entries);
+  assert.deepEqual(await turnsOf(multilineSession), [{ address: 'S1:13', user: 'u-first\nu-second\n\nu-fourth', note: 'a-first\na-second', rows: [] }]);
+  assert.deepEqual(await turnsOf(wideOrdinalSession), [
+    { address: 'S1:13', user: 'u-wide-narrow', note: 'wide-note-narrow', rows: [] },
+    { address: 'S1:1719', user: 'u-wide-broad', note: 'wide-note-broad', rows: [] },
   ]);
 });
 

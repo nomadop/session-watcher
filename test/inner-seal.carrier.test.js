@@ -159,7 +159,7 @@ describe('the body', () => {
     const note = `${W.slotLine([3, 4])}Asked twice.\nThe note has two lines.`;
     const { inside, outside } = splitFrame(renderCarrier(source, CARRIER_TABLE));
     assert.deepEqual(inside, [
-      { type: 'text', text: `${[`${CARRIER_TABLE.addresses} ${W.questionMark}`, note, W.questionLine(LONG_QUESTION), W.answerAnchor, W.questionLine('Who owns it?'), W.answerAnchor].join('\n')}\n` },
+      { type: 'text', text: `${[`${CARRIER_TABLE.addresses} ${W.legacyQuestionMark}`, note, W.questionLine(LONG_QUESTION), W.answerAnchor, W.questionLine('Who owns it?'), W.answerAnchor].join('\n')}\n` },
       { type: 'file', attachment: FILE },
       { type: 'text', text: `\n${W.slotLine([5])}Next.` },
     ]);
@@ -273,13 +273,17 @@ describe('the user\'s own text', () => {
   const TAGGED_ASK = `Do not stop at ${TAG} even here`;
   const LONG_ANSWER = `Split\nShip the API, hold the UI. ${'A long custom answer. '.repeat(120)}`;
 
-  // The source a seal assembles over: a user's slot, a step that asked two questions, a user's slot holding the closing tag, a note, and a user's slot with a file.
-  const sourceOf = ({ verbatimSeqs = [4, 11, 13] } = {}) => assembleCarrierSource({
-    slots: [{ seqs: [4] }, { seqs: [6, 7], step: { turn: 1, step: 1 } }, { seqs: [9] }, { seqs: [11] }, { seqs: [13] }],
-    summaries: [`user: ${LONG_ASK}`, 'The agent asked.', 'A note of the model.', `user: ${TAGGED_ASK}`, 'user: See the file.'],
-    questions: [[], [{ question: 'Which plan?', user: LONG_ANSWER, seqs: [7] }, { question: 'Who owns it?', user: 'Platform', seqs: [7] }], [], [], []],
-    attachments: [[], [], [], [], [{ file: FILE }]],
-    verbatimSeqs, changes: { paths: [] }, state: null,
+  // The source an older seal persisted: no labels, a user's words behind `userLine`'s mark in the note, the questions with no seqs of their answers, and the seq of the answers' result among `verbatimSeqs` beside the user's own slots.
+  const sourceOf = ({ verbatimSeqs = [4, 11, 13, 7] } = {}) => ({
+    kind: INNER_SEAL_KIND, v: 1,
+    slots: [
+      { seqs: [4], text: `user: ${LONG_ASK}` },
+      { seqs: [6, 7], text: 'The agent asked.', questions: [{ question: 'Which plan?', user: LONG_ANSWER }, { question: 'Who owns it?', user: 'Platform' }] },
+      { seqs: [9], text: 'A note of the model.' },
+      { seqs: [11], text: `user: ${TAGGED_ASK}` },
+      { seqs: [13], text: 'user: See the file.', attachments: [{ file: FILE }] },
+    ],
+    verbatimSeqs, paths: [],
   });
   const ask = { 4: `user: ${LONG_ASK}`, 11: `user: ${TAGGED_ASK}`, 13: 'user: See the file.' };
 
@@ -290,7 +294,7 @@ describe('the user\'s own text', () => {
       {
         type: 'text',
         text: `${[
-          `${CARRIER_TABLE.addresses} ${W.questionMark}`,
+          `${CARRIER_TABLE.addresses} ${W.legacyQuestionMark}`,
           W.userAnchor([4]),
           `${W.slotLine([6, 7])}The agent asked.`,
           W.questionLine('Which plan?'), W.answerAnchor, W.questionLine('Who owns it?'), W.answerAnchor,
@@ -369,12 +373,123 @@ describe('the user\'s own text', () => {
   });
 });
 
+// ── Labelled seqs ────────────────────────────────────────────────────────────
+
+// A source a seal assembles over labelled slots: the labels name each seq's event, the user's own words live in the slot's note as they are, and each answer records the seq of its own event.
+describe('a carrier whose slots carry labels', () => {
+  const TAG = '</system-reminder>';
+  const W = CARRIER_WORDING;
+  const L = W.labels;
+  const ASK = `Plan the migration first.\n${'A long request that goes on. '.repeat(400)}`;
+  const ANSWER = 'Split\nShip the API, hold the UI.';
+
+  const slotsOf = () => [
+    { seqs: [4], labels: [L.user] },
+    { seqs: [6, 7, 8], labels: [L.assistant, 'ask_user_question', 'todo_write'], step: { turn: 1, step: 1 } },
+    { seqs: [10, 11], labels: [L.assistant, 'bash'], step: { turn: 1, step: 2 } },
+  ];
+  const sourceOf = ({ verbatimSeqs = [4], state = null, slots = slotsOf() } = {}) => assembleCarrierSource({
+    slots,
+    summaries: [ASK, 'The agent asked and noted.', 'The agent ran the build.'],
+    questions: [[], [{ question: 'Which plan?', user: ANSWER, seqs: [7] }, { question: 'Who owns it?', user: 'Platform', seqs: [7] }], []],
+    attachments: [[], [], []],
+    verbatimSeqs, changes: { paths: [] }, state,
+  });
+
+  test('assembleCarrierSource keeps each slot\'s labels beside its seqs and each question\'s seqs, and a slot without labels holds no field', () => {
+    const source = sourceOf();
+    assert.deepEqual(source.slots.map(({ seqs, labels }) => [seqs, labels]), slotsOf().map(({ seqs, labels }) => [seqs, labels]));
+    assert.deepEqual(source.slots[1].questions, [{ question: 'Which plan?', user: ANSWER, seqs: [7] }, { question: 'Who owns it?', user: 'Platform', seqs: [7] }]);
+    assert.deepEqual(source.verbatimSeqs, [4, 7], 'the seq of an answer is still held in context whole');
+    const bare = assembleCarrierSource({ slots: [{ seqs: [3] }], summaries: ['a'], questions: [[]], attachments: [[]], changes: { paths: [] }, state: null });
+    assert.equal(Object.hasOwn(bare.slots[0], 'labels'), false);
+  });
+
+  test('every slot line names each seq with its label: a step of several events is one line, each of its seqs followed by what it is', () => {
+    const { inside } = splitFrame(renderCarrier(sourceOf(), CARRIER_TABLE));
+    const text = joined(inside);
+    assert.ok(text.includes(`${W.slotLine([6, 7, 8], [L.assistant, 'ask_user_question', 'todo_write'])}The agent asked and noted.`));
+    assert.ok(text.includes(`${W.slotLine([10, 11], [L.assistant, 'bash'])}The agent ran the build.`));
+    // Independent of the wording: on that line each seq is followed by its own label, in the order of the seqs.
+    const line = text.split('\n').find(each => each.includes('The agent asked and noted.'));
+    const places = ['6', L.assistant, '7', 'ask_user_question', '8', 'todo_write'].map(part => line.indexOf(part));
+    assert.ok(places.every((at, index) => at >= 0 && (index === 0 || at > places[index - 1])), line);
+  });
+
+  test('a user\'s slot is an anchor inside that names its seq as the user\'s, and its note, the user\'s text and no mark of its own, is the line after the closing tag under the same seq and label', () => {
+    const source = sourceOf();
+    assert.equal(source.slots[0].text, ASK, 'the note is the text as it is');
+    const { inside, outside } = splitFrame(renderCarrier(source, CARRIER_TABLE));
+    const text = joined(inside);
+    assert.ok(text.includes(W.userAnchor([4], [L.user])));
+    assert.ok(!text.includes(ASK) && !text.includes(W.userAnchor([4])), 'neither the text nor the anchor of a carrier without labels');
+    assert.equal(outside[0].text.split('\n')[1], `${W.slotLine([4], [L.user])}${ASK.split('\n')[0]}`, 'the line opens with the seq and its label and the text follows');
+    assert.ok(outside[0].text.includes(`${W.slotLine([4], [L.user])}${ASK}`), 'whole');
+  });
+
+  test('each answer is an anchor under its question that names the answer\'s own seq as the user\'s, and its line after the closing tag carries that seq and the user label, the answer whole', () => {
+    const { inside, outside } = splitFrame(renderCarrier(sourceOf(), CARRIER_TABLE));
+    const text = joined(inside);
+    const anchor = W.userAnchor([7], [L.user]);
+    assert.ok(text.includes(`${W.questionLine('Which plan?')}\n${anchor}\n${W.questionLine('Who owns it?')}\n${anchor}`));
+    assert.ok(!text.includes(W.answerAnchor), 'not the anchor of a carrier without labels');
+    assert.ok(joined(outside).includes(`${W.slotLine([7], [L.user])}${ANSWER}\n${W.slotLine([7], [L.user])}Platform`));
+  });
+
+  test('the user\'s lines are written in order after the closing tag, whole and apart from the slots\' lines', () => {
+    const { outside } = splitFrame(renderCarrier(sourceOf(), CARRIER_TABLE));
+    assert.equal(outside.length, 1);
+    assert.equal(outside[0].text, `\n${[
+      `${W.slotLine([4], [L.user])}${ASK}`,
+      `${W.slotLine([7], [L.user])}${ANSWER}`,
+      `${W.slotLine([7], [L.user])}Platform`,
+    ].join('\n')}`);
+  });
+
+  test('a carrier with a line after the closing tag ends its reminder with the closing sentence: after B and the state block, in a section of its own and the last line inside the frame, the frame\'s closing tag on the next line; one with no such line has none', () => {
+    const state = { asOfSeq: 41, items: { workingDirectory: { value: '/repo/app' } } };
+    const source = { ...sourceOf({ state }), paths: [entryOf('/r/a.txt', 1, BODY)] };
+    const blocks = renderCarrier(source, CARRIER_TABLE);
+    const texts = splitFrame(blocks).inside.map(block => block.text);
+    const [carriedAt, stateAt, closingAt] = [renderCarried(source), renderState(state, CARRIER_TABLE.stateItems), W.closing].map(text => texts.indexOf(`\n\n${text}`));
+    assert.ok(carriedAt > 0 && carriedAt < stateAt && stateAt < closingAt, 'B, the state block, then the closing sentence, each a block of its own');
+    assert.equal(closingAt, texts.length - 1, 'the last block inside the frame');
+    assert.ok(joined(blocks).includes(`${W.closing}\n${TAG}`), 'the frame\'s closing tag follows it on the next line');
+    const none = renderCarrier({ ...sourceOf(), slots: sourceOf().slots.slice(2) }, CARRIER_TABLE);
+    assert.ok(!joined(none).includes(W.closing), 'no line after the closing tag, no sentence');
+    assert.equal(splitFrame(none).outside.length, 0);
+  });
+
+  test('a carrier without labels has no closing sentence, whatever stands after its closing tag', () => {
+    const old = {
+      kind: INNER_SEAL_KIND, v: 1,
+      slots: [{ seqs: [4], text: W.userLine(ASK) }, { seqs: [6, 7], text: 'The agent asked.', questions: [{ question: 'Which plan?', user: ANSWER }] }],
+      verbatimSeqs: [4, 7], paths: [],
+    };
+    const { inside, outside } = splitFrame(renderCarrier(old, CARRIER_TABLE));
+    assert.ok(outside.length > 0);
+    assert.ok(!joined(inside).includes(W.closing));
+  });
+
+  test('the address sentence of a carrier that holds questions names the question line with the question mark of its kind: a carrier with labels the one that tells the question alone, one without them the one that points to its answer under the same seq, and a carrier with no question names none', () => {
+    const questions = [{ question: 'Which plan?', user: ANSWER }];
+    const labelled = splitFrame(renderCarrier(sourceOf(), CARRIER_TABLE)).inside[0].text;
+    assert.ok(labelled.startsWith(`${CARRIER_TABLE.addresses} ${W.questionMark}\n`));
+    assert.ok(!labelled.includes(W.legacyQuestionMark));
+    const old = { kind: INNER_SEAL_KIND, v: 1, slots: [{ seqs: [6, 7], text: 'The agent asked.', questions }], paths: [] };
+    assert.ok(splitFrame(renderCarrier(old, CARRIER_TABLE)).inside[0].text.startsWith(`${CARRIER_TABLE.addresses} ${W.legacyQuestionMark}\n`));
+    assert.notEqual(W.questionMark, W.legacyQuestionMark);
+    const unasking = splitFrame(renderCarrier({ ...sourceOf(), slots: sourceOf().slots.slice(2) }, CARRIER_TABLE)).inside[0].text;
+    assert.ok(unasking.startsWith(`${CARRIER_TABLE.addresses}\n`) && !unasking.includes(W.questionMark));
+  });
+});
+
 // ── The source a seal assembles ──────────────────────────────────────────────
 
 describe('assembleCarrierSource', () => {
   const SLOTS = [{ seqs: [4, 5], step: { turn: 1, step: 1 } }, { seqs: [6] }];
   const CHANGES = { paths: [entryOf('/r/a.txt', 1, BODY)], removed: ['/r/gone.txt'], skills: [{ name: 'tdd', text: 'Test first.' }] };
-  const QUESTION = { question: 'Which parser?', user: 'The fast one' };
+  const QUESTION = { question: 'Which parser?', user: 'The fast one', seqs: [5] };
   const STATE = { asOfSeq: 9, items: { todos: [] } };
 
   test('holds each slot\'s seqs and summary, with its questions and attachments where it has any, then the changes and the state, under the carrier\'s kind', () => {
@@ -384,6 +499,7 @@ describe('assembleCarrierSource', () => {
     assert.deepEqual(source, {
       kind: INNER_SEAL_KIND, v: 1,
       slots: [{ seqs: [4, 5], text: 'first', questions: [QUESTION] }, { seqs: [6], text: 'second', attachments: [{ file: FILE }] }],
+      verbatimSeqs: QUESTION.seqs,
       ...CHANGES,
       state: STATE,
     });

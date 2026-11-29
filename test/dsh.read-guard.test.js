@@ -2,8 +2,9 @@
 import test, { describe, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createReadGuard, READ_BLOCK_RECORD_TYPE, readBlockFeedback } from '../dsh/src/read-guard.js';
+import { createReadGuard, READ_BLOCK_RECORD_TYPE, READ_OVERLAP_RECORD_TYPE, readBlockFeedback } from '../dsh/src/read-guard.js';
 import { isReadBlockRecord } from '../lib/inner-seal/read-block-record.js';
+import { isReadOverlapRecord } from '../lib/inner-seal/read-overlap-record.js';
 import { createScratchView } from '../lib/scratch-view.js';
 import { createDshMeasurementProjection } from '../lib/harness/dsh/measurement-projection.js';
 import { INNER_SEAL_KIND } from '../lib/inner-seal/carrier.js';
@@ -319,6 +320,150 @@ describe('the record of a block', () => {
     twice.guard.observeResult(twice.exec, { isError: true, content: twice.decision.feedback });
     mock.restoreAll();
     assert.equal(twice.appended.length, 1);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /read_guard_record_failed.*log is closed/);
+  });
+});
+
+describe('a read whose lines the context holds in large part', () => {
+  const LONG = Array.from({ length: 10 }, (_, index) => `export const item${index + 1} = ${index + 1};`);
+  const longScratch = () => scratchAfter([{ name: 'read', args: { file_path: 'src/a.js' }, text: readResultText(FILE, LONG) }], { [FILE]: textOf(LONG) });
+  const longRig = (options = {}) => rig({ scratch: longScratch(), tree: treeOf({ [FILE]: textOf(LONG) }), ...options });
+  // The read of `LONG` with the lines at `numbers` (1-based) changed.
+  const changedAt = (...numbers) => LONG.map((text, index) => (numbers.includes(index + 1) ? `${text} // changed` : text));
+  // The result the loop hands `tools/result`: its own objects, equal in structure to the candidate's.
+  const finalOf = result => ({ isError: false, value: structuredClone(result.value), content: structuredClone(result.content) });
+  const warned = async (setup, lines, { exec: overrides, final = finalOf } = {}) => {
+    const exec = execOf(setup.session, overrides);
+    const result = successOf(shown(lines));
+    const decision = await blockOf(setup.guard, exec, result);
+    setup.guard.observeResult(exec, final(result));
+    return decision;
+  };
+
+  test('is recorded, once its final result stands, as the call alone, and the result goes on as it was, at exactly the share the threshold names', async () => {
+    const setup = longRig();
+    const exec = execOf(setup.session);
+    const result = successOf(shown(changedAt(4)));
+    assert.equal(await blockOf(setup.guard, exec, result), ACCEPT, 'the very decision the listeners behind it came to');
+    assert.equal(setup.appended.length, 0, 'nothing is recorded before the result stands');
+    setup.guard.observeResult(exec, finalOf(result));
+    assert.equal(setup.appended.length, 1);
+    assert.equal(setup.appended[0].owner, setup.session);
+    assert.equal(setup.appended[0].type, READ_OVERLAP_RECORD_TYPE);
+    assert.deepEqual(setup.appended[0].data, { v: 1, turn: 2, step: 3, callId: 'c1' });
+    assert.ok(isReadOverlapRecord(setup.appended[0].data));
+    setup.guard.observeResult(exec, finalOf(result));
+    assert.equal(setup.appended.length, 1, 'a result is observed once');
+  });
+
+  test('is not recorded below the threshold, and no execution world is asked for a path then', async () => {
+    const lines = diagnostics();
+    const asked = [];
+    const fs = { processPathFromHostPath: (key) => { asked.push(key); return key; }, resolve: async mapped => ({ target: mapped }), processPath: target => target.target };
+    const below = longRig({ fs });
+    assert.equal((await warned(below, changedAt(4, 7))).kind, 'accept');
+    assert.deepEqual(asked, []);
+    assert.equal(below.appended.length, 0);
+    const at = longRig({ fs });
+    await warned(at, changedAt(4));
+    assert.equal(asked.length, 1, 'the share reached asks for the file once');
+    assert.equal(at.appended.length, 1);
+    mock.restoreAll();
+    assert.deepEqual(lines, []);
+  });
+
+  test('is a block only where every line is held, and a block leaves no overlap record', async () => {
+    const setup = longRig();
+    const exec = execOf(setup.session);
+    const decision = await blockOf(setup.guard, exec, successOf(shown(LONG)));
+    assert.equal(decision.kind, 'block');
+    setup.guard.observeResult(exec, { isError: true, content: decision.feedback });
+    assert.deepEqual(setup.appended.map(({ type }) => type), [READ_BLOCK_RECORD_TYPE]);
+  });
+
+  test('counts a line a carrier omitted or withdrew as no hit, and a read held throughout but for such a line is let through with the warning', async () => {
+    const one = longRig({ messages: [carrierOf({ omit: [3] })] });
+    assert.equal((await warned(one, LONG)).kind, 'accept', 'every line held, one of them in doubt: no block');
+    assert.deepEqual(one.appended.map(({ type }) => type), [READ_OVERLAP_RECORD_TYPE]);
+    const withdrawn = longRig({ messages: [carrierOf({ withdraw: [3] })] });
+    await warned(withdrawn, LONG);
+    assert.equal(withdrawn.appended.length, 1);
+    const two = longRig({ messages: [carrierOf({ omit: [3], withdraw: [5] })] });
+    await warned(two, LONG);
+    assert.equal(two.appended.length, 0, 'two of ten are in doubt');
+  });
+
+  test('is not recorded where the file is in doubt: a carrier chain that no longer carries it, a pruner\'s result that may have cut it, or a mapping, a step or a fact the guard lacks', async () => {
+    const lines = diagnostics();
+    const removed = { role: 'user', source: { kind: INNER_SEAL_KIND, v: 1, slots: [], paths: [], removed: [FILE] } };
+    const gone = longRig({ messages: [carrierOf({}), removed] });
+    await warned(gone, changedAt(4));
+    const PRUNED = { turn: 1, step: 1, callId: 'c0' };
+    const recordOf = { v: 1, effects: [{ access: 'read', impacts: [{ resourceKey: FILE, kind: 'merge-fragments', entries: [{ key: 1, chars: 4, cjk: 0 }] }] }], residual: null };
+    const cut = longRig({ nodes: [10, 11], facts: new Map([[10, asAssistant], [11, { step: null, pruned: PRUNED }]]), recall: () => recordOf });
+    await warned(cut, changedAt(4));
+    const noStep = longRig({ facts: new Map([[10, { step: null, pruned: null }]]) });
+    await warned(noStep, changedAt(4));
+    const noFact = longRig({ nodes: [10, 11], facts: new Map([[10, asAssistant]]) });
+    await warned(noFact, changedAt(4));
+    const unmapped = longRig({ fs: { processPathFromHostPath: key => key, resolve: async mapped => ({ target: mapped }), processPath: () => '/elsewhere/a.js' } });
+    await warned(unmapped, changedAt(4));
+    for (const setup of [gone, cut, noStep, noFact, unmapped]) assert.equal(setup.appended.length, 0);
+    mock.restoreAll();
+    assert.deepEqual(lines.map(line => /read_guard_\w+/.exec(line)[0]), ['read_guard_unavailable', 'read_guard_unavailable', 'read_guard_unmapped'], 'one line a degraded candidate that a fact, a step or a mapping decided; a carrier chain and a pruned file are no degradation');
+  });
+
+  test('is not recorded for a read that failed, was cancelled, was rewritten by a listener or whose final result is another read', async () => {
+    const base = longRig();
+    const result = successOf(shown(changedAt(4)));
+    const finals = {
+      failed: { ...finalOf(result), isError: true },
+      'another text': { ...finalOf(result), content: [{ type: 'text', text: 'rewritten' }] },
+      'another value': { ...finalOf(result), value: valueOf(shown(changedAt(4, 5))) },
+      'another path': { ...finalOf(result), value: valueOf(shown(changedAt(4)), OTHER) },
+      'one line less': { ...finalOf(result), value: valueOf(shown(changedAt(4)).slice(1)) },
+      'no value': { isError: false, content: result.content },
+    };
+    for (const [name, final] of Object.entries(finals)) {
+      const setup = longRig();
+      const exec = execOf(setup.session);
+      await blockOf(setup.guard, exec, result);
+      setup.guard.observeResult(exec, final);
+      assert.equal(setup.appended.length, 0, name);
+    }
+    for (const [name, overrides, decision] of [
+      ['cancelled', { signal: AbortSignal.abort() }, ACCEPT],
+      ['content replaced', {}, { kind: 'accept', content: [{ type: 'text', text: 'spilled' }] }],
+      ['value replaced', {}, { kind: 'accept', value: { path: FILE } }],
+      ['blocked behind', {}, { kind: 'block', feedback: [{ type: 'text', text: 'other' }] }],
+      ['nested', { parent: {} }, ACCEPT],
+      ['another tool', { name: 'grep' }, ACCEPT],
+    ]) {
+      const setup = longRig();
+      const exec = execOf(setup.session, overrides);
+      await blockOf(setup.guard, exec, result, decision);
+      setup.guard.observeResult(exec, finalOf(result));
+      assert.equal(setup.appended.length, 0, name);
+    }
+    for (const mode of ['off', 'invalid']) {
+      const setup = longRig({ mode });
+      await warned(setup, changedAt(4));
+      assert.equal(setup.appended.length, 0, mode);
+    }
+    const stranger = longRig();
+    stranger.guard.observeResult(execOf(stranger.session), finalOf(result));
+    assert.equal(base.appended.length + stranger.appended.length, 0, 'a result the guard never judged has none');
+  });
+
+  test('is one line and no throw when the record cannot be appended, and nothing when the watcher is not live', async () => {
+    const lines = diagnostics();
+    await warned(longRig({ append: () => { throw new Error('log is closed'); } }), changedAt(4));
+    for (const setup of [longRig({ scratch: null }), longRig({ facts: null })]) {
+      await warned(setup, changedAt(4));
+      assert.equal(setup.appended.length, 0);
+    }
+    mock.restoreAll();
     assert.equal(lines.length, 1);
     assert.match(lines[0], /read_guard_record_failed.*log is closed/);
   });

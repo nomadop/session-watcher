@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join } from 'node:path';
 
 import { composeWatcher } from '../../dsh/src/composition.js';
+import { eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
+import { innerSource } from '../../lib/inner-seal/source.js';
 import { INNER_QUOTE } from '../../lib/inner-seal/quote.js';
 import { SUMMARY_FILTER_RETRIES, SUMMARY_MAX_REQUESTS } from '../../lib/inner-seal/ladder.js';
 import { COALESCED_PERSIST_MS } from '../../lib/constants.js';
@@ -12,13 +14,14 @@ import { modelPolicyFor } from '../../lib/model-policy.js';
 import { createDshSourceDriver } from '../../lib/harness/dsh/source-driver.js';
 import { STATE_WORDING } from '../../lib/inner-seal/state-block.js';
 import { CARRIER_TABLE } from '../../lib/harness/dsh/carrier-table.js';
+import { CARRIER_WORDING } from '../../lib/inner-seal/carrier.js';
 import { foldCarried } from '../../lib/carried-evidence.js';
 import { closeStore, openStore } from '../../lib/store.js';
 import { splitLines } from '../../lib/line-align.js';
-import { watchedTree } from './attribution-fixtures.js';
+import { assertEstimateReads, watchedTree } from './attribution-fixtures.js';
 import { unframed } from './reminder-frame.js';
 import {
-  CARRIER_KIND, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_STEPS, SEAL_WAIT_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf,
+  CARRIER_KIND, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, pinCRatio, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SEAL_WAIT_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
 
 const [scenario] = process.argv.slice(2);
@@ -60,7 +63,7 @@ async function* summary(count) {
 
 // A summary whose first note quotes an array with its inner quotes unescaped, so its JSON syntax fails alone; the other notes are those `slotNotes` writes.
 const QUOTED_NOTE = `Found: '["one","two","three"]'.`;
-const unescapedNotes = count => `{${Array.from({ length: count }, (_, index) => `"${index + 1}": "${index === 0 ? QUOTED_NOTE : `summary of slot ${index + 1}`}"`).join(', ')}}`;
+const unescapedNotes = count => `{"scores": {}, "notes": {${Array.from({ length: count }, (_, index) => `"${index + 1}": "${index === 0 ? QUOTED_NOTE : `summary of slot ${index + 1}`}"`).join(', ')}}}`;
 
 const callRecordsOf = session => session.snapshotEvents().filter(event => event.type === INNER_CALL_RECORD_TYPE);
 const isCarrierEvent = event => event?.type === 'user/message' && event.data?.source?.kind === CARRIER_KIND;
@@ -119,19 +122,30 @@ function sealOf({ session, at, adapter, requestsAt, selection, quiet }) {
   assert.deepEqual({ provider: aux.provider, model: aux.model }, selection, 'the auxiliary call runs under the pre-step selection');
   const userText = textsIn(events[userSeq].data);
   assert.ok(aux.messages.slice(0, -1).some(message => textsIn(message) === userText), 'the auxiliary input holds the active history through the last-admitted user message');
-  // The tail numbers the slots the model is asked for; a user's own message is a slot whose note the program wrote, `user: ` and the text.
-  const asked = carrier.data.source.slots.filter(slot => !slot.text.startsWith('user: ')).length;
+  // The tail numbers the slots the model is asked for; a user's own message is a slot whose note the program wrote, the text, its seq labelled the user's.
+  const asked = carrier.data.source.slots.filter(slot => !isUserSlot(slot)).length;
   assert.equal(Number(SLOT_COUNT.exec(aux.messages.at(-1).content[0].text)?.[1]), asked, 'the tail numbers the carrier\'s slots the model is asked for');
   assert.ok(requestCarriers(main).some(message => message.id === carrier.data.id), 'the step\'s main request, after the commit, carries the carrier');
   return { attempt, record, prune, carrier, range, aux, main };
 }
+
+// The block right behind the state block `shown`, found in a carrier's reminder by its own text: the closing sentence, where the carrier has the user's lines after the reminder.
+function behindStateOf(carrier, shown) {
+  const blocks = unframed(carrier.data.content);
+  const at = blocks.findIndex(block => block.text === `\n\n${shown}`);
+  assert.ok(at >= 0, 'the state block is a block of its own');
+  return blocks[at + 1];
+}
+
+// A slot of a user's own message: its one seq is labelled the user's.
+const isUserSlot = slot => slot.labels[0] === CARRIER_WORDING.labels.user;
 
 // A watcher over `store`, fed as the host feeds it: a cold install of `events`.
 function coldWatcher({ store, sessionId, cwd, events }) {
   const tree = watchedTree({});
   const { watcher } = composeWatcher({
     sessionId, cwd, store, turnNotesRoot: join(ROOT, 'turn-notes'),
-    readSession: async () => ({ events: [] }), isIgnored: null, cacheTtl: () => null, workingTree: tree.workingTree,
+    readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree: tree.workingTree,
   });
   const diagnostics = [];
   const driver = createDshSourceDriver({ sessionId, onDiagnostics: reported => diagnostics.push(...reported) });
@@ -198,7 +212,8 @@ const plainView = paths => [...paths].map(([path, { state, reason, lines: held }
 // A model's window stays this large until a case sets the one its stock entry fires under.
 const HUGE_WINDOW = 10_000_000;
 const THRESHOLD_RATIO = 0.5;
-const RETAIN_RATIO = 0.2;
+// The share of the window the retained tail may take: the tail behind a carrier opens with the padded final answer its seal left out.
+const RETAIN_RATIO = 0.3;
 // The retention of the model a switch goes to: its retained tail is a long user message, beside a fixed overhead the tail after a carrier does not need.
 const SWITCH_RETAIN_RATIO = 0.05;
 // What the stock's framed summary may price at most.
@@ -243,6 +258,7 @@ async function stockSession(rig, name, model) {
   writeFileSync(join(dir, 'after.txt'), textOf(lines('after', 6)));
   const selection = { provider: 'mock', model };
   const agent = await harness.create(`stock-${name}-${Date.now().toString(16)}`, selection, { cwd: dir });
+  await untilLive(call, agent.session.id);
   assert.deepEqual(await call('inner-mode/select', { sessionId: agent.session.id, enabled: true }), { ok: true, value: {} });
   const { session } = agent;
   const turn = async (text) => {
@@ -342,33 +358,47 @@ async function lampCase({ growth, counters = false }) {
   const buckets = async () => (await call('buckets', { sessionId: session.id })).value.payload;
   const clocks = ({ rateLamp: lamp }) => ({ reliable: lamp.reliable, bill: lamp.billProgress, cycles: lamp.billCycleCount, phase: lamp.rentMeter.depthProgress, laps: lamp.rentMeter.backstopLapCount });
   await handle.turn(directive('read', { file_path: at('kept.txt') }));
-  await handle.turn(directive('prepare_handoff', { summary: 'The work so far.', paths_to_keep: [{ path: 'kept.txt' }] }));
+  await handle.turn(directive('prepare_handoff', { summary: 'The work so far.' }));
   assert.equal((await commandOf(ctx, agent, '/sw-continue')).kind, 'success');
   const trace = [];
+  // Two non-default tiers in the epoch the handoff opened, written in separate batches ahead of the seal.
   await handle.turn(directive('read', { file_path: at('mid.txt') }));
-  assert.equal((await call('user-overrides', { sessionId: session.id, overrides: { [at('mid.txt')]: 'exclude' } })).ok, true);
+  assert.equal((await call('user-overrides', { sessionId: session.id, scores: { [at('mid.txt')]: 'N' } })).ok, true);
+  await handle.turn(directive('read', { file_path: at('after.txt') }));
+  assert.equal((await call('user-overrides', { sessionId: session.id, scores: { [at('after.txt')]: 'R' } })).ok, true);
   if (counters) for (let index = 0; index < COUNTER_STEPS; index += 1) await handle.turn(`measured ${index + 1}`);
   const store = openStore(STORE_PATH);
   let before = null;
+  let sealedTurn = null;
   let segmentsBefore = null;
   let deadBefore = null;
   for (let index = 0; index < SEAL_WAIT_TURNS; index += 1) {
-    const turned = await handle.turn(`lamp turn ${index + 1}`);
+    // The seal falls in the middle of a turn: a seal ahead of a turn's first step leaves the previous turn's final answer behind its carrier, a call that stays pending and holds the post behind it. The turn that reaches the minimum with its first step calls a tool, and its second step seals.
+    const { stepN } = innerSource(eventFactsOf(session.snapshotEvents()), session.surface.nodes);
+    const turned = await handle.turn(stepN >= SEAL_STEPS - 1 ? directive('read', { file_path: at('kept.txt') }) : `lamp turn ${index + 1}`);
     const now = await status();
     const sealed = turned.appended.some(event => event.type === INNER_CALL_RECORD_TYPE);
-    trace.push({ turn: index + 1, sealed, segment: now.segment, ...clocks(now) });
+    if (sealed) sealedTurn = turned;
+    trace.push({ turn: index + 1, sealed, segment: now.segment, apiCalls: now.apiCalls, ...clocks(now) });
     if (sealed) break;
-    before = { segment: now.segment, ...clocks(now) };
+    before = { segment: now.segment, apiCalls: now.apiCalls, ...clocks(now) };
     segmentsBefore = store.getProfileSegments(session.id);
     deadBefore = (await buckets()).dead;
   }
   const sealedAt = trace.at(-1);
   assert.equal(sealedAt.sealed, true, 'the session sealed');
+  // The turn that sealed appended these main calls' usages, each a call the open epoch would count if the seal withdrew none.
+  const appendedUsages = sealedTurn.appended.filter(event => event.type === 'assistant/message' && event.data.usage !== undefined).length;
+  assert.ok(appendedUsages >= 1, 'the sealed turn made a measured call');
   assert.ok(before.segment > 0 && before.reliable, `the lamp of a later segment was reliable before the seal: ${JSON.stringify(before)}`);
   assert.deepEqual([before.bill, before.cycles, before.phase, before.laps], [0, 0, 0, 0], `the pending calls counted nothing before the seal: ${JSON.stringify(trace)}`);
   // A ledger is merged into the status only under the state key the status reads now, so its clocks standing positive say the seal kept the key. The sealed turn also made the call right behind the carrier, the post of its Stage Point, which the prefix now holds beside the head.
   const sealed = { segment: sealedAt.segment, ...clocks(await status()) };
   assert.equal(sealed.segment, before.segment, 'the seal keeps the state key');
+  // The rebuild is the same epoch's: the calls the seal withdrew leave its measurement, so it counts fewer than the
+  // turn's appended usages would add to it.
+  assert.ok(sealedAt.apiCalls < before.apiCalls + appendedUsages,
+    `the seal withdrew measured calls: ${before.apiCalls} before, ${appendedUsages} appended, ${sealedAt.apiCalls} after`);
   assert.ok(sealed.bill + sealed.cycles > 0, `the post's interval moved the bill clock: ${JSON.stringify({ before, sealed })}`);
   if (counters) assert.ok(sealed.cycles > 0, `the bill cycle counter is past zero after the seal: ${JSON.stringify(trace)}`);
   // The seal keeps the epoch's first call, so the dead it observed stands: every call that stays carries more stock.
@@ -384,7 +414,7 @@ async function lampCase({ growth, counters = false }) {
   assert.deepEqual([after.bill, after.cycles, after.phase, after.laps], [sealed.bill, sealed.cycles, sealed.phase, sealed.laps], 'the calls behind the post are pending, so no clock moves');
   const closing = await buckets();
   assert.equal(closing.dead, deadBefore, 'the dead stands through the calls after the seal');
-  assert.equal(closing.paths.find(row => row.path === at('mid.txt'))?.userOverride, 'exclude', 'the user\'s override stays in force across the seal');
+  assert.deepEqual(['mid.txt', 'after.txt'].map(name => closing.paths.find(row => row.path === at(name))?.tier), ['N', 'R'], 'the user\'s two scores stay in force across the seal');
   assert.deepEqual(store.getProfileSegments(session.id), segmentsBefore, 'no saved archive moves');
   // The persisted ledger, written behind the live one at the write-behind interval: not wound back past `sealed`, the clocks the seal left.
   await sleep(COALESCED_PERSIST_MS * 2);
@@ -429,6 +459,7 @@ async function askingSession(answering) {
   }
   const selection = { provider: 'mock', model: 'loop-model' };
   const agent = await harness.create(`asks-${Date.now().toString(16)}`, selection, { cwd: process.env.TMPDIR });
+  await untilLive(call, agent.session.id);
   const { session } = agent;
   assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
   const finish = async () => {
@@ -443,10 +474,11 @@ async function askingSession(answering) {
     assert.ok(carrier !== undefined, 'the session sealed');
     const callEvent = events.find(event => event.type === 'assistant/message' && event.data.message.content.some(block => block.type === 'tool-call'));
     const [{ id }] = callEvent.data.message.content.filter(block => block.type === 'tool-call');
-    const answer = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === id).data.message;
+    const answerEvent = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === id);
+    const answer = answerEvent.data.message;
     const [main] = adapter.requests.slice(requestsAt).filter(request => request.sessionId === session.id && request.kind === 'main');
     const [message] = requestCarriers(main);
-    return { carrier, call: callEvent.data.message, callSeq: callEvent.seq, answer, message };
+    return { carrier, call: callEvent.data.message, callSeq: callEvent.seq, answer, answerSeq: answerEvent.seq, message };
   };
   return { rig, finish };
 }
@@ -468,10 +500,11 @@ const SCENARIOS = {
       mkdirSync(dir, { recursive: true });
       for (const [file, rows] of Object.entries(FILES)) writeFileSync(join(dir, file), textOf(rows));
       const agent = await harness.create(`seals-${name}-${Date.now().toString(16)}`, selection, { cwd: dir });
+      await untilLive(call, agent.session.id);
       assert.deepEqual(await call('inner-mode/select', { sessionId: agent.session.id, enabled }), { ok: true, value: {} });
       run[name] = { dir, agent, session: agent.session, at: path => join(dir, path) };
     }
-    // The first range holds each kind of held evidence once, in tool calls made together so that they fit; the second holds two reads of its own. Plain turns fill both ranges up to the seal's step count: a turn is two counted steps when it calls tools and one when it does not, and a sealing turn's own step opens the next range.
+    // The first range holds each kind of held evidence once, in tool calls made together so that they fit; the second holds two reads of its own. Plain turns fill both ranges up to the seal's step count: a turn is two counted steps when it calls tools and one when it does not, and the final answer of the turn before a sealing turn stays behind the carrier and opens the next range.
     const turns = at => {
       const opening = [
         inOneStep(['read', { file_path: at('a.txt') }], ['read', { file_path: at('b.txt'), offset: 2, limit: 4 }]),
@@ -482,13 +515,13 @@ const SCENARIOS = {
         directive('read', { file_path: at('b.txt') }),
         directive('read', { file_path: at('c.txt'), offset: 1, limit: 4 }),
       ];
-      const plainTurns = [SEAL_STEPS - 2 * opening.length, SEAL_STEPS - 1 - 2 * later.length];
+      const plainTurns = [SEAL_STEPS + 1 - 2 * opening.length, SEAL_STEPS - 1 - 2 * later.length];
       assert.ok(plainTurns.every(count => count >= 0), 'the seal\'s step count holds the scripted turns of each range');
       const plain = count => Array.from({ length: count }, () => null);
       return [...opening, ...plain(plainTurns[0]), 'the first sealing turn', ...later, ...plain(plainTurns[1]), 'the second sealing turn']
         .map((text, index) => text ?? `plain ${index + 1}`);
     };
-    const SEAL_TURNS = ['the first sealing turn', 'the second sealing turn'].map(text => turns(file => file).indexOf(text) + 1);
+    const SEALING_TURNS = ['the first sealing turn', 'the second sealing turn'].map(text => turns(file => file).indexOf(text) + 1);
     // The second seal is not quiet: one plugin record is appended right after its slice is taken, another while its auxiliary stream is consumed.
     const PROBE = 'plugin:sw-test/probe';
     const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
@@ -514,7 +547,7 @@ const SCENARIOS = {
       const script = turns(at);
       for (const [index, text] of script.entries()) {
         const turn = index + 1;
-        if (turn === SEAL_TURNS[1]) {
+        if (turn === SEALING_TURNS[1]) {
           // Before the second seal: a held line changes, a held file goes, an observed file is rewritten behind the agent's back, and in the sealed run a held file is rewritten between B's `stat` and its read (the control gets the same text at the same point).
           const a = [...FILES['a.txt']];
           a[2] = 'alpha line 3, changed on disk';
@@ -549,8 +582,8 @@ const SCENARIOS = {
         const at0 = session.seq;
         const requestsAt = adapter.requests.length;
         await turnOf(agent, llm, text);
-        if (name === 'sealed' && SEAL_TURNS.includes(turn)) {
-          const seal = sealOf({ session, at: at0, adapter, requestsAt, selection, quiet: turn === SEAL_TURNS[0] });
+        if (name === 'sealed' && SEALING_TURNS.includes(turn)) {
+          const seal = sealOf({ session, at: at0, adapter, requestsAt, selection, quiet: turn === SEALING_TURNS[0] });
           const measured = ctx.tokenMeter.measure(session);
           assert.deepEqual(measured.nodes.map(node => node.seq), session.surface.nodes, 'the meter prices the sealed surface');
           assert.ok(seal.range.every(seq => !measured.nodes.some(node => node.seq === seq)), 'and none of the shadowed nodes');
@@ -573,7 +606,8 @@ const SCENARIOS = {
     // The second seal's B: changes against the first carrier, which lies outside its range on the commit-time surface.
     const [first, second] = seals;
     const sources = [first, second].map(seal => seal.carrier.data.source);
-    assert.ok(!second.range.includes(first.carrier.seq) && second.range[0] > first.carrier.seq, 'the first carrier, the frontier, is outside the second range');
+    assert.ok(!second.range.includes(first.carrier.seq), 'the first carrier, the frontier, is outside the second range');
+    assert.ok(second.range[0] < first.carrier.seq && sealed.snapshotEvents()[second.range[0]].type === 'assistant/message', 'the second range opens with the final answer the first seal left behind its carrier');
     assert.equal(sealed.surface.nodes.indexOf(second.carrier.seq), sealed.surface.nodes.indexOf(first.carrier.seq) + 1, 'the second carrier replaced what followed the first');
     const entry = (source, file) => source.paths.find(each => each.path === run.sealed.at(file));
     assert.deepEqual(entry(sources[0], 'a.txt').write.map(([number]) => number), Array.from({ length: 20 }, (_, index) => index + 1), 'the first seal carries every held line of a.txt');
@@ -586,9 +620,11 @@ const SCENARIOS = {
     const gone = entry(sources[1], 'gone.txt');
     assert.deepEqual({ state: gone.state, reason: gone.reason, withdraw: gone.withdraw }, { state: 'unreadable', reason: 'missing', withdraw: [1, 2, 3, 4, 5] });
     // The tail of each auxiliary call names the held files and skills its range touched: the first range holds every read and the skill load, the second two reads of its own, so the files and the skill held from the first range stay out of its tail.
-    const listedIn = seal => seal.record.data.input.tail.content[0].text.split('\n').filter(line => /^- (file|skill) /u.test(line)).sort();
-    assert.deepEqual(listedIn(first), [...['a.txt', 'b.txt', 'gone.txt', 'obs.txt', 'stale.txt'].map(file => `- file ${run.sealed.at(file)}`), `- skill ${SKILL}`].sort());
-    assert.deepEqual(listedIn(second), ['b.txt', 'c.txt'].map(file => `- file ${run.sealed.at(file)}`).sort());
+    // A held file is a line written from the working directory the session was created in, a skill a line of its `skill:` key.
+    const listsLine = (seal, line) => seal.record.data.input.tail.content[0].text.split('\n').includes(line);
+    const everyHeld = ['a.txt', 'b.txt', 'gone.txt', 'obs.txt', 'stale.txt', 'c.txt', `skill:${SKILL}`];
+    assert.deepEqual(everyHeld.map(line => listsLine(first, line)), [true, true, true, true, true, false, true]);
+    assert.deepEqual(everyHeld.map(line => listsLine(second, line)), [false, true, false, false, false, true, false]);
     // The adapter's request after the seal carries the unreadable path, its reason and the hint.
     const mainText = requestCarriers(second.main).map(textsIn).join('\n');
     assert.ok(mainText.includes(`${gone.displayPath} could not be read (missing). This is not its text and not a tool failure; read the file directly when it is needed.`), 'the main request carries the unreadable path, reason and hint');
@@ -651,7 +687,7 @@ const SCENARIOS = {
       const inSealed = text => text.replaceAll(run.control.dir, run.sealed.dir);
       for (const side of ['sealed', 'control']) {
         assert.deepEqual(cold[side].diagnostics, [], `${side}: the cold rebuild reports nothing`);
-        assert.deepEqual(cold[side].treeCalls, { resolve: 0, stat: 0, readText: 0 }, `${side}: the cold rebuild replays every record and reads no file`);
+        assertEstimateReads(cold[side].treeCalls, `${side}: the cold rebuild replays every record`, { text: false });
       }
       assert.equal(cold.sealed.watcher.getStatus().segment, 0, 'no seal opens a Context Epoch');
       // spec:110: attribution, fragments, resource quantities and read/edit/reread statistics equal the off-mode run's.
@@ -706,6 +742,8 @@ const SCENARIOS = {
     });
     const { ctx, call } = rig;
     const evidence = {};
+    // The capacity section's seals are sized to quotes taken at a cache-write ratio of 10, which no table row gives `cap-model`.
+    pinCRatio(['cap-model'], 10);
     const store = openStore(STORE_PATH);
 
     // Capacity: `/sw-continue`, its first seal, a second seal, a held skeleton call answered by `/sw-load`, then the step pressure compacts all before the second carrier.
@@ -713,7 +751,7 @@ const SCENARIOS = {
       const cap = await stockSession(rig, 'capacity', 'cap-model');
       const { session, agent, at } = cap;
       await cap.turn(directive('read', { file_path: at('kept.txt') }));
-      await cap.turn(directive('prepare_handoff', { summary: 'The work so far.', paths_to_keep: [{ path: 'kept.txt' }] }));
+      await cap.turn(directive('prepare_handoff', { summary: 'The work so far.' }));
       assert.equal((await commandOf(ctx, agent, '/sw-continue')).kind, 'success');
       const events0 = session.snapshotEvents();
       const payload0 = events0.findLast(isPayloadEvent);
@@ -737,8 +775,9 @@ const SCENARIOS = {
       const second = await cap.untilSeal('before the second seal');
       assert.equal(second.carrier.data.source.paths.find(each => each.path === at('kept.txt'))?.write, undefined, 'the first carrier is the baseline: kept.txt has nothing new');
       // A skeleton call pauses until the `/sw-load` payload follows it.
-      // Both calls in one step: the steps from the second carrier to the read after the checkpoint stay under the seal's step count, so that read falls in the range of the seal that follows the checkpoint.
-      await cap.turn(inOneStep(['get_turn_skeleton', {}], ['prepare_handoff', { summary: 'The second handoff.', paths_to_keep: [{ path: 'kept.txt' }] }]));
+      // The handoff keeps what the tiers give: the two files read since the first load go to N, so the payload carries kept.txt alone and the window below prices a tail that stays a fraction of the request.
+      // All calls in one step: the steps from the second carrier to the read after the checkpoint stay under the seal's step count, so that read falls in the range of the seal that follows the checkpoint.
+      await cap.turn(inOneStep(['get_turn_skeleton', {}], ['apply_scores', { scores: { [at('big.txt')]: 'N', [at('mid.txt')]: 'N' } }], ['prepare_handoff', { summary: 'The second handoff.' }]));
       const token = handoffToken(session);
       assert.equal((await commandOf(ctx, agent, `/sw-load ${token}`)).kind, 'success');
       const payload1 = session.snapshotEvents().findLast(isPayloadEvent);
@@ -748,7 +787,8 @@ const SCENARIOS = {
       await cap.turn(LOAD_FOLLOW_UP);
       const { window } = windowKeeping(ctx, session, second.carrier.seq, RETAIN_RATIO);
       contextWindows['cap-model'] = window;
-      const triggered = await cap.turn('the capacity turn');
+      // The turn that reads after.txt is the one the step pressure fires in, ahead of its first step, so the read is the new epoch's first and the steps behind the second carrier stay under the seal's step count until the recount.
+      const triggered = await cap.turn(directive('read', { file_path: at('after.txt') }));
       contextWindows['cap-model'] = HUGE_WINDOW;
       const checkpoint = triggered.appended.find(isKind(CHECKPOINT_KIND));
       assert.ok(checkpoint !== undefined, `the step pressure compacted: ${triggered.appended.map(event => event.type).join(', ')}`);
@@ -757,11 +797,10 @@ const SCENARIOS = {
       assert.equal(stockLog(ctx, 'step pressure').length, 1, 'the capacity entry fired');
       assert.deepEqual(session.surface.nodes.slice(1, 3), [checkpoint.seq, second.carrier.seq], 'the kept tail starts at the second carrier');
       for (const seq of [payload1.seq, skeletonCall.seq]) assert.ok(session.surface.nodes.includes(seq), 'the kept tail holds the payload and the skeleton call');
-      // A later segment: the user's override and the lamp's clocks before the recount's seal.
-      await cap.turn(directive('read', { file_path: at('after.txt') }));
+      // A later segment: the user's score and the lamp's clocks before the recount's seal.
       const segmentsBefore = store.getProfileSegments(session.id);
-      const overridden = await call('user-overrides', { sessionId: session.id, overrides: { [at('after.txt')]: 'exclude' } });
-      assert.equal(overridden.ok, true, JSON.stringify(overridden));
+      const scored = await call('user-overrides', { sessionId: session.id, scores: { [at('after.txt')]: 'N' } });
+      assert.equal(scored.ok, true, JSON.stringify(scored));
       const statusBefore = (await call('status', { sessionId: session.id })).value.payload;
       const deadBefore = (await call('buckets', { sessionId: session.id })).value.payload.dead;
       const third = await cap.untilSeal('after the checkpoint');
@@ -779,8 +818,8 @@ const SCENARIOS = {
       assert.ok(statusBefore.segment > 0, 'a later segment');
       assert.deepEqual(store.getProfileSegments(session.id), segmentsBefore, 'no saved archive moves');
       const buckets = (await call('buckets', { sessionId: session.id })).value.payload;
-      assert.equal(buckets.paths.find(row => row.path === at('after.txt'))?.userOverride, 'exclude', 'the user\'s override in this segment stays in force across the seal');
-      // The seal keeps the segment's first call, which keeps the lamp reliable. Its baseline is the dead that call observed, which the excluded file leaves alone.
+      assert.equal(buckets.paths.find(row => row.path === at('after.txt'))?.tier, 'N', 'the user\'s score in this segment stays in force across the seal');
+      // The seal keeps the segment's first call, which keeps the lamp reliable. Its baseline is the dead that call observed, which the file at N leaves alone.
       assert.equal(buckets.dead, deadBefore);
       assert.equal(statusAfter.rateLamp.B_default, deadBefore);
       assert.ok(deadBefore > 0, 'the segment was anchored before the seal');
@@ -857,6 +896,7 @@ const SCENARIOS = {
     const evidence = {};
     for (const name of ['no-record', 'late-record']) {
       const agent = await harness.create(`off-${name}-${Date.now().toString(16)}`, selection, { cwd: ROOT });
+      await untilLive(call, agent.session.id);
       const { session } = agent;
       await turnOf(agent, llm, 'the first turn');
       if (name === 'late-record') {
@@ -877,6 +917,7 @@ const SCENARIOS = {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'long.txt'), textOf(lines(`long ${'l'.repeat(40)}`, 200)));
     const agent = await harness.create(`pruned-${Date.now().toString(16)}`, selection, { cwd: dir });
+    await untilLive(call, agent.session.id);
     const { session } = agent;
     assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
     await turnOf(agent, llm, directive('read', { file_path: join(dir, 'long.txt') }));
@@ -950,9 +991,10 @@ const SCENARIOS = {
       return next();
     });
     const agent = await harness.create(`repeat-${Date.now().toString(16)}`, { provider: 'mock', model: 'loop-model' }, { cwd: process.env.TMPDIR });
+    await untilLive(call, agent.session.id);
     const { session } = agent;
     assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
-    for (let turn = 1; turn <= SEAL_STEPS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
+    for (let turn = 1; turn <= SEAL_TURNS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
     assert.equal(dispatches.length, 0, 'no seal below the threshold');
 
     const mainsOf = () => adapter.requests.filter(request => request.kind === 'main' && request.sessionId === session.id).length;
@@ -1049,9 +1091,10 @@ const SCENARIOS = {
       return next();
     });
     const agent = await harness.create(`format-${Date.now().toString(16)}`, { provider: 'mock', model: 'loop-model' }, { cwd: process.env.TMPDIR });
+    await untilLive(call, agent.session.id);
     const { session } = agent;
     assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
-    for (let turn = 1; turn <= SEAL_STEPS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
+    for (let turn = 1; turn <= SEAL_TURNS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
     assert.equal(dispatches.length, 0, 'no seal below the threshold');
 
     const mainsOf = () => adapter.requests.filter(request => request.kind === 'main' && request.sessionId === session.id).length;
@@ -1087,6 +1130,60 @@ const SCENARIOS = {
     console.log(JSON.stringify({ requests: dispatches.length, statuses: value.attempts.map(row => row.status), range: [calls[0].data.range[0], calls[0].data.range.at(-1), calls[0].data.range.length] }));
     await ctx.fiber.dispose();
   },
+  async 'loop-stop-summary'() {
+    let started;
+    let release;
+    let invalid;
+    const { ctx, call, adapter, harness, llm } = await mountShippedLoop({
+      padding: REPLY_PADDING,
+      async* summary(count, { signal }) {
+        started.resolve();
+        await release.promise;
+        signal.throwIfAborted();
+        if (invalid) {
+          yield { type: 'finish', reason: { kind: 'stop' } };
+          return;
+        }
+        yield* summary(count);
+      },
+    });
+    for (const [label, kind, shouldCommit] of [['valid', 'user', true], ['invalid', 'user', false], ['disposed', 'disposed', false]]) {
+      started = Promise.withResolvers();
+      release = Promise.withResolvers();
+      invalid = label === 'invalid';
+      const agent = await harness.create(`stop-summary-${label}`, { provider: 'mock', model: 'loop-model' }, { cwd: process.env.TMPDIR });
+      const { session } = agent;
+      await untilLive(call, session.id);
+      assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
+      for (let turn = 1; turn <= SEAL_TURNS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
+
+      const at = session.seq;
+      const requestsAt = adapter.requests.length;
+      const stopped = turnOf(agent, llm, 'stop before admitting this message');
+      await started.promise;
+      agent.cancel({ kind }, { keepInbox: true });
+      await new Promise(resolve => setImmediate(resolve));
+      const appended = () => session.snapshotEvents().slice(at);
+      assert.ok(!appended().some(event => event.type === 'turn/end'), 'turn/end is still waiting for the summary');
+      release.resolve();
+      await stopped;
+
+      const [end] = appended().filter(event => event.type === 'turn/end');
+      const [carrier] = appended().filter(isCarrierEvent);
+      if (shouldCommit) assert.ok(carrier && carrier.seq < end.seq, 'the carrier was committed before turn/end');
+      else {
+        assert.equal(carrier, undefined, label);
+        const attemptEnd = appended().find(event => event.type === 'plugin:session-watcher/inner-end');
+        assert.equal(attemptEnd.data.outcome, invalid ? 'failed' : 'cancelled');
+        assert.ok(attemptEnd.seq < end.seq, label);
+      }
+      assert.deepEqual(end.data.reason, { kind: 'aborted', reason: { kind } });
+      assert.deepEqual(appended().filter(event => event.type === 'user/message'), carrier ? [carrier] : []);
+      assert.ok(!appended().some(event => event.type === 'step/start'));
+      assert.deepEqual(adapter.requests.slice(requestsAt).map(request => request.kind), ['summary'], label);
+    }
+    await ctx.fiber.dispose();
+  },
   // A summary reply that stops normally and fails JSON syntax alone, its first note quoting an array with the inner quotes unescaped: through the shipped entry, which carries the library bundled, and the real loop the seal recovers it locally and commits after the one request, with no failed attempt and no second dispatch.
   async 'loop-summary-recovery'() {
     const dispatches = [];
@@ -1112,9 +1209,10 @@ const SCENARIOS = {
       return next();
     });
     const agent = await harness.create(`recovery-${Date.now().toString(16)}`, { provider: 'mock', model: 'loop-model' }, { cwd: process.env.TMPDIR });
+    await untilLive(call, agent.session.id);
     const { session } = agent;
     assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
-    for (let turn = 1; turn <= SEAL_STEPS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
+    for (let turn = 1; turn <= SEAL_TURNS; turn += 1) await turnOf(agent, llm, `ask ${turn}`);
     assert.equal(dispatches.length, 0, 'no seal below the threshold');
 
     const mainsOf = () => adapter.requests.filter(request => request.kind === 'main' && request.sessionId === session.id).length;
@@ -1135,7 +1233,7 @@ const SCENARIOS = {
     const [carrier] = appended.filter(isCarrierEvent);
     assert.ok(carrier.sourceEventSeqs.includes(record.seq), 'the carrier cites the recovered call');
     // The notes the model was asked for, in order; a user's own slot holds the program's verbatim note.
-    const asked = carrier.data.source.slots.map(slot => slot.text).filter(text => !text.startsWith('user: '));
+    const asked = carrier.data.source.slots.filter(slot => !isUserSlot(slot)).map(slot => slot.text);
     assert.deepEqual(asked, [QUOTED_NOTE, ...Array.from({ length: dispatches[0].count - 1 }, (_, index) => `summary of slot ${index + 2}`)], 'every note as the model meant it, the first with its quotes');
     assert.equal(appended.findLast(event => event.type === 'turn/end').data.reason.kind, 'completed');
     assert.equal(mainsOf(), mainsBefore + 1, 'the step is entered once, after the seal');
@@ -1211,7 +1309,7 @@ const SCENARIOS = {
     const parent = await stockSession(rig, 'fork-parent', 'loop-model');
     const { at } = parent;
     await parent.turn(directive('read', { file_path: at('kept.txt') }));
-    await parent.turn(directive('prepare_handoff', { summary: 'The work so far.', paths_to_keep: [{ path: 'kept.txt' }] }));
+    await parent.turn(directive('prepare_handoff', { summary: 'The work so far.' }));
     assert.equal((await commandOf(ctx, parent.agent, '/sw-continue')).kind, 'success');
     await parent.turn(directive('read', { file_path: at('after.txt') }));
     for (let index = 1; index <= 3; index += 1) await parent.turn(`parent turn ${index}`);
@@ -1261,6 +1359,7 @@ const SCENARIOS = {
     const sealed = {};
     for (const model of ['deepseek-quote', 'loop-model']) {
       const agent = await harness.create(`quote-${model}-${Date.now().toString(16)}`, { provider: 'mock', model }, { cwd: process.env.TMPDIR });
+      await untilLive(call, agent.session.id);
       const { session } = agent;
       assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
       let record;
@@ -1306,8 +1405,8 @@ const SCENARIOS = {
     assert.equal(slots.length, 1, 'the one asking step has the field');
     assert.ok(slots[0].seqs.includes(logged.callSeq), 'the questions stand in the slot of the step that asked');
     assert.deepEqual(slots[0].questions, [
-      { question: QUESTIONS.questions[0].question, user: `Ship now\nSplit\n${CUSTOM_ANSWER}` },
-      { question: 'Who owns the rollout?', user: 'Platform' },
+      { question: QUESTIONS.questions[0].question, user: `Ship now\nSplit\n${CUSTOM_ANSWER}`, seqs: [logged.answerSeq] },
+      { question: 'Who owns the rollout?', user: 'Platform', seqs: [logged.answerSeq] },
     ]);
     // Whatever the bundled renderer's wording, the body stored and the body the model's request carries hold each question whole in order inside the reminder and each answer whole in order after its closing tag, and none of the model's explanation.
     for (const [where, body] of [['the stored carrier', textsIn(logged.carrier.data)], ['the request\'s carrier', textsIn(logged.message)]]) {
@@ -1341,6 +1440,7 @@ const SCENARIOS = {
     const { ctx, call, adapter, harness, llm } = rig;
     const selection = { provider: 'mock', model: 'loop-model' };
     const agent = await harness.create(`state-${Date.now().toString(16)}`, selection, { cwd: process.env.TMPDIR });
+    await untilLive(call, agent.session.id);
     const { session } = agent;
     assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
     const LIST = [{ content: 'Write the tests', status: 'completed' }, { content: 'Ship it\nand check the bundle', status: 'in_progress' }];
@@ -1375,7 +1475,7 @@ const SCENARIOS = {
     assert.deepEqual(state, { asOfSeq: record.seq - 1, items: { workingDirectory: { value: DIRECTORY }, todos: { value: LIST } } }, 'the directory the service holds and the list the official unit held at the commit, cut at the event before the call record, and no item of a tool that is not listed');
     assert.deepEqual(ctx.sessionProjections.snapshot(session, ['todos']).values, { todos: LIST }, 'the registry\'s own snapshot holds that list');
     const shown = blockOf(state.asOfSeq, DIRECTORY, JSON.stringify(LIST));
-    assert.equal(unframed(carrier.data.content).at(-1).text, `\n\n${shown}`, 'the block closes the body');
+    assert.equal(behindStateOf(carrier, shown).text, `\n\n${CARRIER_WORDING.closing}`, 'the closing sentence follows the block');
     assert.ok(carriersText(writing.requests.at(-1)).includes(shown), 'the next main request carries it');
     const attempt = session.snapshotEvents()[record.data.attempt];
     assert.equal(Object.hasOwn(attempt.data.quote, 'todoEst'), false, 'the quote prices no state block');
@@ -1393,7 +1493,7 @@ const SCENARIOS = {
     assert.ok(second.appended.findIndex(event => event.type === 'turn/start') < second.appended.indexOf(secondRecord), 'the turn started before the seal read the state');
     assert.deepEqual(secondCarrier.data.source.state, { asOfSeq: secondRecord.seq - 1, items: { workingDirectory: { value: DIRECTORY, unchanged: true }, todos: { value: [] } } }, 'the reset is a state of its own: the empty list, beside the directory as unchanged');
     const secondBlock = blockOf(secondCarrier.data.source.state.asOfSeq, W.unchanged, W.empty);
-    assert.equal(unframed(secondCarrier.data.content).at(-1).text, `\n\n${secondBlock}`);
+    assert.equal(behindStateOf(secondCarrier, secondBlock).text, `\n\n${CARRIER_WORDING.closing}`);
     assert.ok(carriersText(second.requests.at(-1)).includes(secondBlock));
     assert.ok(carriersText(second.requests.at(-1)).includes(shown), 'the first carrier still stands on the request');
 
@@ -1407,7 +1507,7 @@ const SCENARIOS = {
     const thirdCarrier = third.appended.find(isCarrierEvent);
     const thirdRecord = third.appended.find(event => event.type === INNER_CALL_RECORD_TYPE);
     assert.deepEqual(thirdCarrier.data.source.state, { asOfSeq: thirdRecord.seq - 1, items: { workingDirectory: { value: DIRECTORY, unchanged: true }, todos: { value: [] } } }, 'the directory is shown as unchanged, the empty list as empty');
-    assert.equal(unframed(thirdCarrier.data.content).at(-1).text, `\n\n${blockOf(thirdCarrier.data.source.state.asOfSeq, W.unchanged, W.empty)}`);
+    assert.equal(behindStateOf(thirdCarrier, blockOf(thirdCarrier.data.source.state.asOfSeq, W.unchanged, W.empty)).text, `\n\n${CARRIER_WORDING.closing}`);
     assert.deepEqual(stderrLines.filter(line => line.includes('inner_')), [], 'no inner diagnostic');
     console.log(JSON.stringify(evidence));
     await ctx.fiber.dispose();

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Session Watcher — Measure Claude Code context costs in real time</title>
-    <meta name="description" content="Replay and monitor Claude Code sessions, attribute context cost to buckets, and handoff chosen paths to a fresh session." />
+    <meta name="description" content="Replay and monitor Claude Code sessions, attribute context cost to buckets, and hand off what the tier scores in force keep to a fresh session." />
 
     <!-- Favicon -->
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -14,7 +14,7 @@
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Session Watcher" />
-    <meta property="og:description" content="Replay and monitor Claude Code sessions, attribute context cost to buckets, and handoff chosen paths to a fresh session." />
+    <meta property="og:description" content="Replay and monitor Claude Code sessions, attribute context cost to buckets, and hand off what the tier scores in force keep to a fresh session." />
     <meta property="og:url" content="https://nomadop.github.io/session-watcher/" />
 
     <!-- Twitter Card -->
@@ -549,8 +549,9 @@
           <h3>Context buckets</h3>
           <p>
             Per-path token attribution shows exactly which files, skills, and
-            tools are eating context. Check what to keep, uncheck what to
-            discard. The rebuild cost is the number you negotiate against.
+            tools are eating context. Score each file by tier — all lines, first
+            and last lines, by symbol, or none — and each skill counted or not.
+            The rebuild cost is the number you negotiate against.
           </p>
           <span class="vs"
             ><em>vs.</em> opaque: "200k tokens used" (but from where?)</span
@@ -560,9 +561,10 @@
           <span class="badge">Act</span>
           <h3>Handoff & reload</h3>
           <p>
-            One click captures your selected paths + working state as a handoff
-            package. Next session loads it in one command — only what you chose
-            is rebuilt — no blind re-read of the whole working set.
+            One command captures the scored resources + working state as a
+            handoff package. Next session loads it in one command — only what
+            the scores kept is rebuilt — no blind re-read of the whole working
+            set.
           </p>
           <span class="vs"
             ><em>vs.</em> manual: re-read everything, re-explain the task, lose
@@ -663,8 +665,8 @@
         </div>
       </div>
       <p class="handoff-caption">
-        Prepare → clear stale context → reload in a fresh session. Only what you
-        chose is rebuilt.
+        Prepare → clear stale context → reload in a fresh session. Only what the
+        scores kept is rebuilt.
       </p>
     </section>
 

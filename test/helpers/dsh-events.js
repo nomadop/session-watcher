@@ -359,24 +359,33 @@ export function innerAttempt({ range = [3, 4, 5], tail = 'Write concise continui
  * before the monitor. `thrown` is the message of an error thrown while the stream was consumed or assembled.
  * `carrierCache`, the evidence of the opt-in pi-ai entry's payload hook, is a field a call carries only where the hook reported.
  */
-export function innerCall({ range = [3, 4, 5], tail = 'Write concise continuity notes.', stream = [], attempt: began, endedAt, thrown, carrierCache } = {}) {
+export function innerCall({ purpose = 'inner-compaction', range = [3, 4, 5], tail = 'Write concise continuity notes.', stream = [], attempt: began, endedAt, thrown, carrierCache, scores, gateVerdict } = {}) {
   return ignorableEvent({
     type: 'plugin:session-watcher/inner-call',
     data: {
-      v: 1, purpose: 'inner-compaction', selection: { provider: PROVIDER, model: MODEL },
+      v: 1, purpose, selection: { provider: PROVIDER, model: MODEL },
       input: { throughSeq: range.at(-1), headerSeq: null, tail: summaryTail(tail) },
       range, stream,
       ...(endedAt === undefined ? {} : { endedAt }),
       ...(thrown === undefined ? {} : { thrown: { message: thrown } }),
       ...(began === undefined ? {} : { attempt: began }),
       ...(carrierCache === undefined ? {} : { carrierCache }),
+      ...(scores === undefined ? {} : { scores }),
+      ...(gateVerdict === undefined ? {} : { gateVerdict }),
     },
   });
 }
 
-/** The `inner-end` record of an attempt that failed or was cancelled: `{ v: 1, attempt, outcome, reason }`. */
-export function innerEnd({ attempt: began, outcome = 'failed', reason = 'the summary failed' } = {}) {
-  return ignorableEvent({ type: 'plugin:session-watcher/inner-end', data: { v: 1, attempt: began, outcome, reason } });
+/**
+ * The `inner-end` record of an attempt that failed or was cancelled: `{ v: 1, attempt, outcome, reason }`. An attempt that
+ * only summarized ends `summarized` with the `slots` of its summary and its `verbatimSeqs`, which a record of any other
+ * outcome has only where given.
+ */
+export function innerEnd({ attempt: began, outcome = 'failed', reason = 'the summary failed', slots, verbatimSeqs } = {}) {
+  return ignorableEvent({
+    type: 'plugin:session-watcher/inner-end',
+    data: { v: 1, attempt: began, outcome, reason, ...(slots === undefined ? {} : { slots }), ...(verbatimSeqs === undefined ? {} : { verbatimSeqs }) },
+  });
 }
 
 /** A `compaction/start` taking the compaction lock inside turn `turn`. */
@@ -460,6 +469,13 @@ export function ignorableEvent({ type = 'plugin/note', data = {} } = {}) {
  */
 export function readBlockRecord({ callId, turn = 1, step = 1, path = 'a.js', first = 1, last = 3 } = {}) {
   return ignorableEvent({ type: 'plugin:session-watcher/inner-read-block', data: { v: 1, turn, step, callId, path, first, last } });
+}
+
+/**
+ * The `inner-read-overlap` plugin record the read guard appends for a read let through that returned mostly lines the context holds: `{ v: 1, turn, step, callId }`, in the log between the call's `tool/call` and its `tool/result`.
+ */
+export function readOverlapRecord({ callId, turn = 1, step = 1 } = {}) {
+  return ignorableEvent({ type: 'plugin:session-watcher/inner-read-overlap', data: { v: 1, turn, step, callId } });
 }
 
 /**

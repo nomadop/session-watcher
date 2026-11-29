@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMonitorStores } from '../dsh/src/client/monitor-store.js';
 import {
-  ok, fail, UNAVAILABLE_REPLY, attemptRow, rowsValue, handoffRow, handoffPayload, callPayload, slotsValue, slotRow, slotValue,
+  ok, fail, UNAVAILABLE_REPLY, attemptRow, rowsValue, handoffRow, handoffPayload, callPayload, slotsValue, slotRow, slotValue, scoreRow, scorePayload,
 } from './helpers/dsh-monitor-wire.js';
 
 // A macrotask hop drains every pending promise continuation.
@@ -57,12 +57,12 @@ test('a rows handle is unread before its first read, reads when subscribed witho
   assert.deepEqual(heard, [], 'a new subscriber reads the result first');
   assert.deepEqual(host.log, [{ endpoint: 'inner-monitor', payload: { sessionId: 's1' } }], 'a subscription reads');
   await flush();
-  assert.deepEqual(rows.result, { kind: 'ready', attempts, handoffs: [] });
+  assert.deepEqual(rows.result, { kind: 'ready', attempts, handoffs: [], scores: [], gates: [], walletAlerts: [] });
   const expected = [
     { kind: 'unavailable' },
     { kind: 'unreachable', message: 'the log could not be read' },
     { kind: 'unreachable', message: 'transport down' },
-    { kind: 'ready', attempts: [], handoffs: [] },
+    { kind: 'ready', attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] },
   ];
   for (const result of expected) {
     unsubscribe();
@@ -70,7 +70,7 @@ test('a rows handle is unread before its first read, reads when subscribed witho
     await flush();
     assert.deepEqual(rows.result, result);
   }
-  assert.deepEqual(heard, [{ kind: 'ready', attempts, handoffs: [] }], 'an unsubscribed listener hears nothing more');
+  assert.deepEqual(heard, [{ kind: 'ready', attempts, handoffs: [], scores: [], gates: [], walletAlerts: [] }], 'an unsubscribed listener hears nothing more');
 });
 
 test('a success without an attempts list is unreachable and not ready', async () => {
@@ -87,7 +87,7 @@ test('for answers the same handles for one session, and a frame reads that sessi
   const stores = createMonitorStores({ call: host.call });
   assert.equal(stores.for('s1'), stores.for('s1'), 'one store per session');
   assert.notEqual(stores.for('s1'), stores.for('s2'));
-  assert.deepEqual(Object.keys(stores.for('s1')).sort(), ['readCurrentSettlement', 'resource', 'rows', 'settlementTarget']);
+  assert.deepEqual(Object.keys(stores.for('s1')).sort(), ['readCurrentFiles', 'readCurrentSettlement', 'resource', 'rows', 'settlementTarget']);
   const sessionsRead = () => host.log.map(({ payload }) => payload.sessionId);
   const unsubscribe = stores.for('s1').rows.subscribe(() => {});
   stores.for('s2').rows.subscribe(() => {});
@@ -123,6 +123,34 @@ test('one-shot current settlement reads distinguish an unavailable session, tran
 });
 
 // ── The text of one recall target ────────────────────────────────────────────
+
+test('current files read the held file tiers separately from the attributed bodies, only on request', async () => {
+  const a = '/repo/src/a.js';
+  const b = '/repo/src/b.js';
+  const file = { path: a, total: 6, runs: [{ offset: 4, lines: [{ number: 4, text: 'let a;' }] }], selectedLines: [1, 4] };
+  const host = channel((endpoint, { path }) => {
+    const live = payload => ok({ state: 'live', payload });
+    if (endpoint === 'score-candidates') return live({ candidates: [
+      { key: a, kind: 'file', tier: 'S' }, { key: 'skill:tdd', kind: 'skill', tier: 'A' }, { key: b, kind: 'file', tier: 'N' },
+    ] });
+    if (endpoint === 'bucket/file' && path === a) return live(file);
+    if (endpoint === 'bucket/file' && path === b) return live({ path: b, reason: 'missing' });
+    throw new Error(`Unexpected read: ${endpoint} ${path}`);
+  });
+  const stores = createMonitorStores({ call: host.call });
+  const monitor = stores.for('s1');
+  stores.signal('s1');
+  assert.deepEqual(host.log, []);
+  const reads = [
+    { endpoint: 'score-candidates', payload: { sessionId: 's1' } },
+    { endpoint: 'bucket/file', payload: { sessionId: 's1', path: a } },
+    { endpoint: 'bucket/file', payload: { sessionId: 's1', path: b } },
+  ];
+  const expected = { kind: 'ready', value: { files: [file, { path: b, reason: 'missing' }], tiersByPath: { [a]: 'S', [b]: 'N' } } };
+  assert.deepEqual(await monitor.readCurrentFiles(), expected);
+  assert.deepEqual(await monitor.readCurrentFiles(), expected);
+  assert.deepEqual(host.log, [...reads, ...reads], 'a second opening reads again without reading skills or measurement history');
+});
 
 const CUT = { segment: 1, through: 99 };
 const textOf = seq => ({ seq, type: 'user/message', text: `text of ${seq}` });
@@ -219,10 +247,10 @@ test('signals that arrive while a rows read is in flight cost one more read, and
   assert.equal(host.held.length, 1, 'one read in flight');
   await settle(host, ok(rowsValue([attemptRow(1)])));
   assert.equal(host.held.length, 1, 'the signals that arrived meanwhile cost one more read');
-  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1)], handoffs: [] });
+  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1)], handoffs: [], scores: [], gates: [], walletAlerts: [] });
   await settle(host, ok(rowsValue([attemptRow(1), attemptRow(2)])));
   assert.equal(host.held.length, 0);
-  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1), attemptRow(2)], handoffs: [] });
+  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1), attemptRow(2)], handoffs: [], scores: [], gates: [], walletAlerts: [] });
   assert.equal(heard.length, 2, 'the subscriber hears each completed read');
 });
 
@@ -234,7 +262,7 @@ test('a rows read in flight when the last subscriber leaves still sets the resul
   stores.signal('s1');
   unsubscribe();
   await settle(host, ok(rowsValue([attemptRow(1)])));
-  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1)], handoffs: [] });
+  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1)], handoffs: [], scores: [], gates: [], walletAlerts: [] });
   assert.equal(host.held.length, 0);
 });
 
@@ -715,11 +743,11 @@ test('the rows hold the handoffs the host answers beside its attempts, none wher
   const withHandoffs = createMonitorStores({ call: channel(() => ok(rowsValue(attempts, handoffs))).call }).for('s1').rows;
   withHandoffs.subscribe(() => {});
   await flush();
-  assert.deepEqual(withHandoffs.result, { kind: 'ready', attempts, handoffs });
+  assert.deepEqual(withHandoffs.result, { kind: 'ready', attempts, handoffs, scores: [], gates: [], walletAlerts: [] });
   const old = createMonitorStores({ call: channel(() => ok({ attempts })).call }).for('s1').rows;
   old.subscribe(() => {});
   await flush();
-  assert.deepEqual(old.result, { kind: 'ready', attempts, handoffs: [] });
+  assert.deepEqual(old.result, { kind: 'ready', attempts, handoffs: [], scores: [], gates: [], walletAlerts: [] });
 });
 
 test('a handoff resource reads the rows first, then the handoff endpoint with the handoff it names, and holds the endpoint\'s complete payload', async () => {
@@ -787,4 +815,47 @@ test('a handoff the rows do not name reads nothing until a later read of the row
   await flush();
   assert.equal(readsOf(host, HANDOFF), 1);
   assert.equal(detail.result.value.marker, 6);
+});
+
+const SCORE = 'inner-monitor/score';
+
+test('the rows hold the calibrations the host answers beside its attempts and handoffs, none where a host answers none, and a calibration resource reads the rows first, then the score endpoint with the calibration it names, and holds its complete payload', async () => {
+  const scores = [scoreRow(7)];
+  const host = channel((endpoint, payload) => (endpoint === 'inner-monitor' ? ok(rowsValue([attemptRow(1)], [], scores)) : ok(scorePayload(scores.find(row => row.id === payload.score)))));
+  const session = createMonitorStores({ call: host.call }).for('s1');
+  const detail = session.resource({ endpoint: SCORE, score: 7 });
+  assert.equal(session.resource({ endpoint: SCORE, score: 7 }), detail, 'one handle for one identity');
+  assert.notEqual(session.resource({ endpoint: 'inner-monitor/call', attempt: 7 }), detail, 'a compaction of the same id is another identity');
+  session.rows.subscribe(() => {});
+  detail.subscribe(() => {});
+  await flush();
+  assert.deepEqual(session.rows.result, { kind: 'ready', attempts: [attemptRow(1)], handoffs: [], scores, gates: [], walletAlerts: [] });
+  assert.deepEqual(host.log.filter(entry => entry.endpoint === SCORE), [{ endpoint: SCORE, payload: { sessionId: 's1', score: 7 } }]);
+  assert.deepEqual(detail.result, { kind: 'ready', value: scorePayload(scoreRow(7)) });
+
+  const old = createMonitorStores({ call: channel(() => ok({ attempts: [] })).call }).for('s1').rows;
+  old.subscribe(() => {});
+  await flush();
+  assert.deepEqual(old.result, { kind: 'ready', attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] });
+});
+
+test('a calibration in flight is read again at every signal and one settled is read once for its status and revision: the row that closes moves the detail to its end', async () => {
+  const pending = scoreRow(7, { status: 'generating', endedAt: null, revision: 7, call: { state: 'generating', endedAt: null, finish: null, output: null, usage: null }, change: null });
+  const host = channel((endpoint, payload) => (endpoint === 'inner-monitor' ? ok(rowsValue([], [], [host.row])) : ok(scorePayload(host.row, { marker: payload.score }))));
+  host.row = pending;
+  const stores = createMonitorStores({ call: host.call });
+  const detail = stores.for('s1').resource({ endpoint: SCORE, score: 7 });
+  detail.subscribe(() => {});
+  await flush();
+  stores.signal('s1');
+  await flush();
+  assert.equal(host.log.filter(entry => entry.endpoint === SCORE).length, 2, 'generating, it is read at each signal');
+  host.row = scoreRow(7);
+  stores.signal('s1');
+  await flush();
+  assert.equal(host.log.filter(entry => entry.endpoint === SCORE).length, 3, 'the closed row is read once more');
+  assert.equal(detail.result.value.row.status, 'applied');
+  stores.signal('s1');
+  await flush();
+  assert.equal(host.log.filter(entry => entry.endpoint === SCORE).length, 3, 'and settled it is read no more');
 });

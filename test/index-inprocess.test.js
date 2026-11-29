@@ -353,6 +353,85 @@ test('[delta] an unclassified application exception is owner-fatal instead of di
   }
 });
 
+// A step whose call reads `file` whole, chained onto `parent`: the point it states values the file at S, which reaches the symbol port.
+function readStep(parent, file, cacheRead) {
+  const tag = `ix${++stepSeq}`;   // `leafOf` names the result row by this tag
+  return [
+    JSON.stringify({
+      type: 'assistant', uuid: `u-${tag}`, parentUuid: parent, isSidechain: false,
+      timestamp: `2026-07-01T00:00:0${Math.min(9, stepSeq)}Z`,
+      message: {
+        id: `m-${tag}`, role: 'assistant', model: 'claude-sonnet-4-20250514',
+        content: [{ type: 'tool_use', id: `t-${tag}`, name: 'Read', input: { file_path: file } }],
+        usage: { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: 0 },
+      },
+    }),
+    JSON.stringify({
+      type: 'user', uuid: `r-${tag}`, parentUuid: `u-${tag}`, isSidechain: false,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t-${tag}`, content: '1\texport function f() {}\n2\texport const x = 1;' }] },
+    }),
+  ].map(line => line + '\n').join('');
+}
+
+const SYMBOL_FAULT = join(__dirname, 'helpers', 'fail-symbol-extract.js');
+
+// The loaded grammars fail to parse while a point is valued: the symbol port is the real one with a throwing `extract`, so the fault is the parser's own, not a bad grammar file or a bad text.
+test('[delta] a symbol extraction fault while the Source is rebuilt at startup is an owner startup failure: nonzero exit and no discovery record', async () => {
+  const box = sandbox('symfault-start');
+  const file = join(box.dir, 'sym.js');
+  writeFileSync(file, 'export function f() {}\nexport const x = 1;\n');
+  const marker = join(box.dir, 'fault');
+  writeFileSync(marker, '');
+  writeFileSync(box.transcriptPath, measuredStep(null, 20000) + readStep(leafOf(), file, 25000) + measuredStep(leafOf(), 30000));
+  const child = spawnMcp({ ...box.env, SW_TEST_SYMBOL_FAULT: marker }, { preload: SYMBOL_FAULT });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const exit = new Promise(resolve => child.on('exit', code => resolve(code)));
+  try {
+    const code = await Promise.race([exit, sleep(10000).then(() => 'timeout')]);
+    assert.equal(code, 1, `the owner exits 1 rather than serving a Source it could not value\n${stderr}`);
+    assert.match(stderr, /fatal: owner startup failed — .*injected symbol extraction fault/);
+    assert.equal(existsSync(box.stateFile), false, 'the owner never published a record');
+  } finally { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
+});
+
+test('[delta] a symbol extraction fault on a later frame is owner-fatal: nonzero exit, and the open segment is not archived', async () => {
+  const box = sandbox('symfault-poll');
+  const file = join(box.dir, 'sym.js');
+  writeFileSync(file, 'export function f() {}\nexport const x = 1;\n');
+  const marker = join(box.dir, 'fault');
+  // A closed epoch first, so there is archived history the failure must leave as it is, then an open segment the file is read in.
+  writeFileSync(box.transcriptPath,
+    measuredStep(null, 20000)
+    + JSON.stringify({ type: 'user', uuid: 'c-sf', parentUuid: null, isSidechain: false,
+      isCompactSummary: true, timestamp: '2026-07-01T00:00:05Z',
+      message: { role: 'user', content: 'summary' } }) + '\n'
+    + readStep('c-sf', file, 25000));
+  const child = spawnMcp({ ...box.env, SW_TEST_SYMBOL_FAULT: marker }, { preload: SYMBOL_FAULT });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const exit = new Promise(resolve => child.on('exit', code => resolve(code)));
+  let watcher = null;
+  try {
+    assert.ok(await waitFor(() => existsSync(box.stateFile)), `the owner started with the grammars standing: the startup rebuild valued the file\n${stderr}`);
+    const closedBefore = await profilesOf(box.dir, box.sessionId);
+    assert.ok(closedBefore.length >= 1, 'precondition: an epoch archived during bootstrap');
+
+    watcher = await attachSseClient(box.stateFile);
+    writeFileSync(marker, '');
+    appendFileSync(box.transcriptPath, readStep(leafOf(), file, 30000));
+    const code = await Promise.race([exit, sleep(8000).then(() => 'timeout')]);
+    assert.equal(code, 1, `the owner exits 1 on the frame it could not value\n${stderr}`);
+    assert.match(stderr, /\[session-watcher\] fatal: .*injected symbol extraction fault/);
+    assert.doesNotMatch(stderr, /owner startup failed/, 'the fault is the polling one, not a startup one');
+    const closedAfter = await profilesOf(box.dir, box.sessionId);
+    assert.deepEqual(closedAfter.map(p => p.segment), closedBefore.map(p => p.segment), 'the open segment did not archive');
+  } finally {
+    if (watcher) watcher.abort();
+    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+  }
+});
+
 test('stdin EOF starts the grace period, and HTTP, discovery and polling stay active until it expires', async () => {
   const box = sandbox('grace');
   writeFileSync(box.transcriptPath, measuredStep(null, 20000));

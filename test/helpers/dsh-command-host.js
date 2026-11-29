@@ -75,7 +75,7 @@ export function mountClear({
   }
   const { table } = applyHost(ctx, {
     defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
-    loadIsIgnored: () => null, skillsDir: SKILLS_DIR, commandKit,
+    skillsDir: SKILLS_DIR, commandKit,
   });
   return { ctx, table, session, commands };
 }

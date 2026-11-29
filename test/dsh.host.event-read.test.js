@@ -49,7 +49,7 @@ function mountHost({ logs, titles, rejectTitle, sessionReads, systemPrompt } = {
   const registered = [];
   ctx.tools.register = (definition) => { registered.push(definition); };
   applyHost(ctx, {
-    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR, queryKit: { extractSessionEventText, HarnessError },
   });
   return { ctx, tool: registered.find(definition => definition.name === TOOL) };

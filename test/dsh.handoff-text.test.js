@@ -13,6 +13,12 @@ test('the checkpoint of /sw-continue names the token after its fixed lead and re
   assert.equal(checkpointTokenOf(undefined), null);
 });
 
+test('the monitor can read the token from an automatic checkpoint as well as the command\'s, but no token from an empty one', () => {
+  const lead = '[Session Watcher] Context cleared for automatic handoff. Handoff token: ';
+  assert.equal(checkpointTokenOf(`${lead}amber-falcon`), 'amber-falcon');
+  assert.equal(checkpointTokenOf(lead), null);
+});
+
 test('the lead of a load\'s follow-up names the token as a JSON string and reads back to it, a token with a slash after whitespace included, and only a text that opens with it does', () => {
   assert.equal(loadedLead('amber-falcon'), 'Handoff "amber-falcon" is loaded.');
   assert.equal(loadedLead('a /b'), 'Handoff "a \\/b" is loaded.');
@@ -27,7 +33,7 @@ test('the lead of a load\'s follow-up names the token as a JSON string and reads
 });
 
 test('the follow-up `loadedText` writes opens with that lead, whichever variant and however many messages precede it', () => {
-  const loaded = { token: 'amber-falcon', skipped: [], unread: [], toPlace: [], skills: [], empty: false, reads: 0 };
+  const loaded = { token: 'amber-falcon', skipped: [], unread: [], skills: [], empty: false, reads: 0 };
   for (const [reads, resume] of [[0, false], [2, false], [0, true], [2, true]]) {
     const text = loadedText({ ...loaded, reads }, { resume });
     assert.equal(loadedTokenOf(text), 'amber-falcon', `${reads} reads, resume ${resume}`);

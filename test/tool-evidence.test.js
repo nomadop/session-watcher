@@ -878,3 +878,30 @@ describe('the counts a real Engine keeps from the effects (BC#17)', () => {
     assert.deepEqual(counts.map(count => count.pureRereads), [0, 1]);
   });
 });
+
+describe('heldLinesOf', () => {
+  // A read of lines 9, 2 and 5 of a nine-line file, which the interpreter folds into the scratch it is handed.
+  function scratchAfterRead() {
+    const interpreter = interpreterOver(answer({
+      matches: [group(A, 'output', [9, 'nine'], [2, 'two'], [5, 'five'])],
+      files: { [A]: [11, 12, 13, 14, 15, 16, 17, 18, 19] },
+    }));
+    const { use, result } = callOf();
+    const { pending } = interpreter.interpretToolUse(use, CONTEXT, {});
+    const scratch = new Map();
+    interpreter.completeToolResult(pending, result, CONTEXT, { scratch });
+    return { interpreter, scratch };
+  }
+
+  test('lists the line keys the scratch holds of a resource, ascending', () => {
+    const { interpreter, scratch } = scratchAfterRead();
+    assert.deepEqual(interpreter.heldLinesOf(scratch, A), [2, 5, 9]);
+  });
+
+  test('answers null for a resource the scratch has no entry of, and an empty list for one it holds nothing of', () => {
+    const { interpreter, scratch } = scratchAfterRead();
+    assert.equal(interpreter.heldLinesOf(scratch, B), null);
+    scratch.set(B, new Map());
+    assert.deepEqual(interpreter.heldLinesOf(scratch, B), []);
+  });
+});

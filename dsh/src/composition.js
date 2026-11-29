@@ -3,8 +3,6 @@ import { tmpdir } from 'node:os';
 import nodePath, { join } from 'node:path';
 
 import { SessionWatcher } from '../../lib/session-watcher.js';
-import { createResourcePolicy } from '../../lib/resource-policy.js';
-import { createResourceEnrichment } from '../../lib/resource-enrichment.js';
 import { createHandoffComposition } from '../../lib/handoff.js';
 import { createMeasurementEngine } from '../../lib/measurement/engine.js';
 import { createHeldView } from '../../lib/held-view.js';
@@ -18,6 +16,8 @@ import {
 import { createNodeWorkingTree } from '../../lib/working-tree.js';
 import { createResourceAttribution } from '../../lib/resource-attribution.js';
 import { createToolEvidenceInterpreter } from '../../lib/tool-evidence.js';
+import { createFileValues } from '../../lib/file-valuation.js';
+import { readableTextOf } from '../../lib/working-tree-text.js';
 import { createScratchView } from '../../lib/scratch-view.js';
 import { createDshDialogueSource } from '../../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../../lib/harness/dsh/history-turn-rules.js';
@@ -45,13 +45,20 @@ export function nodeWorkingTree() {
 // The interpreters the Measurement Projection is built with and the capture-time keys of Turn History: the one
 // interpreter over a matcher that reads `workingTree`, the process's Node tree when none is handed over; the
 // matcher and the interpreter take the same limits, and the keys at capture resolve a relative path against the
-// session's directory as the interpreter does.
-function interpretersFor({ workingTree, cwd }) {
-  const attribution = createResourceAttribution({ workingTree: workingTree ?? nodeWorkingTree(), limits: ATTRIBUTION_LIMITS });
+// session's directory as the interpreter does. The per-point file estimates read the same tree, grouping S by `symbols`
+// when a port is given.
+function interpretersFor({ workingTree, cwd, symbols }) {
+  const tree = workingTree ?? nodeWorkingTree();
+  const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
   const interpreter = createToolEvidenceInterpreter({
     attribution, profile: dshToolEvidenceProfile, limits: ATTRIBUTION_LIMITS,
   });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
   return {
+    valueFiles,
+    lazyValues: lazy,
+    selectLines: selectedLinesOf,
+    readText: path => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
     interpretToolUse: interpreter.interpretToolUse,
     completeToolResult: interpreter.completeToolResult,
     resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: cwd }),
@@ -60,15 +67,16 @@ function interpretersFor({ workingTree, cwd }) {
 
 /**
  * A `SessionWatcher` for one DSH session and the Dialogue pair it reads through.
- * The session id is its Source locator, and a null id, the replay route's, archives no profile row; `cwd` is the session header's, the project root and the base a relative tool target resolves against, and `projectId` derives from it through `lib/project-key.js`; Turn Notes live under `turnNotesRoot`; `readSession` is the host's snapshot acquisition; `isIgnored` is the project's ignore matcher, or null.
+ * The session id is its Source locator, and a null id, the replay route's, archives no profile row; `cwd` is the session header's, the project root and the base a relative tool target resolves against, and `projectId` derives from it through `lib/project-key.js`; Turn Notes live under `turnNotesRoot`; `readSession` is the host's snapshot acquisition.
  * The host, `server.js`'s replay route and the tests compose through it.
+ * `persistResourceScores` makes the store keep the user's resource scores of the session's open epoch and restore them (`CONTEXT.md` Resource Score); the host passes it for every session it composes, the replay route does not.
  * The model policy prices a model under `cacheTtl()`, the lifetime the route of the session's latest measured call declares, or under `DEFAULT_CACHE_TTL` when it declares none, and takes a saved pricing override's `ratio` as its `cRatio`, read from the store singleton on every resolution.
  * A call's text is attributed to the lines of the files it holds, matched against `workingTree` (the Node tree of the DSH namespace the process shares, unless one is handed over), and each live call keeps its record.
  *
  * @param {{ sessionId: string|null, cwd: string|null, store: object, turnNotesRoot: string,
  *   readSession: (sessionId: string) => Promise<{ events: object[] }>,
- *   isIgnored: ((path: string) => boolean)|null, cacheTtl: () => string|null,
- *   workingTree?: object }} options
+ *   cacheTtl: () => string|null,
+ *   workingTree?: object, symbols?: ?object, persistResourceScores?: boolean }} options
  * `heldView(events)` answers what a raw event slice holds, apart from the watcher and whatever its state (`lib/held-view.js`): each held file's line keys, each held skill's text, and the event each effect belongs to. The slice is reduced as the Dialogue side reads it (`reduceDshSnapshot`), and projected under a frame context that recalls the session's saved records, none for a null session id, and keeps none.
  * @returns {{ watcher: SessionWatcher, dialogueSource: object, dialogueProjection: object,
  *   heldView: (events: object[]) => { paths: Map<string, number[]>, skills: Map<string, string>,
@@ -77,11 +85,11 @@ function interpretersFor({ workingTree, cwd }) {
  * `heldScratch()` answers the scratch the watcher's Projection keeps of its open epoch, as the latest call the interpreter took was handed it (`lib/scratch-view.js`), null before the first: the read guard reads it, and nothing writes it.
  */
 export function composeWatcher({
-  sessionId, cwd, store, turnNotesRoot, readSession, isIgnored, cacheTtl, workingTree,
+  sessionId, cwd, store, turnNotesRoot, readSession, cacheTtl, workingTree, symbols = null, persistResourceScores = false,
 }) {
   const dialogueSource = createDshDialogueSource({ readSession });
   const dialogueProjection = createDshDialogueProjection();
-  const { interpretToolUse, completeToolResult, resourceKeysOf } = interpretersFor({ workingTree, cwd });
+  const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols });
   // Only the watcher's own Projection is observed: the held view's passes each build a scratch of their own.
   const scratchView = createScratchView();
   const policyFor = (modelId) => {
@@ -96,19 +104,20 @@ export function composeWatcher({
     projectId: resolveProjectKey({ cwd }),
     projectRoot: cwd,
     turnNotesRoot,
-    resourcePolicy: createResourcePolicy({ projectRoot: cwd, isIgnored }),
-    resourceEnrichment: createResourceEnrichment(),
     handoffComposition: createHandoffComposition(),
     loaderVersion: PLUGIN_VERSION,
     store,
     dialogueSource,
     dialogueProjection,
     createEngine: createMeasurementEngine,
-    createMeasurementProjection: (_locator, resolveModelPolicy) => createDshMeasurementProjection({
-      cwd, projectRoot: cwd, resolveModelPolicy, ...scratchView.observing({ interpretToolUse, completeToolResult }),
+    createMeasurementProjection: (_locator, resolveModelPolicy, readings) => createDshMeasurementProjection({
+      cwd, projectRoot: cwd, resolveModelPolicy, ...scratchView.observing({ interpretToolUse, completeToolResult }), valueFiles, lazyValues, readings,
     }),
     resourceKeysOf,
+    selectLines,
+    readText,
     modelPolicyFor: policyFor,
+    persistResourceScores,
   });
   const recall = (toolUseId) => {
     try {

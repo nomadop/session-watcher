@@ -12,7 +12,7 @@ import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
 import { closeStore, closeStoreGlobal, getStore, initStore, openStore } from '../lib/store.js';
 import { getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
-import { CWD, watchedTree } from './helpers/attribution-fixtures.js';
+import { CWD, assertEstimateReads, bucketWithoutBaseline, contributionsOf, watchedTree } from './helpers/attribution-fixtures.js';
 import { B, changedSession, DISK, sealedSession } from './helpers/dsh-authored-seals.js';
 import { standingUsages } from './helpers/dsh-selection-oracle.js';
 
@@ -41,7 +41,7 @@ function newStore() {
 function watch({ store, sessionId = SESSION }) {
   const { watcher } = composeWatcher({
     sessionId, cwd: CWD, store, turnNotesRoot: join(dir, 'turn-notes'),
-    readSession: async () => ({ events: [] }), isIgnored: null, cacheTtl: () => null, workingTree: watchedTree(DISK).workingTree,
+    readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree: watchedTree(DISK).workingTree,
   });
   const diagnostics = [];
   const frames = [];
@@ -73,13 +73,29 @@ const runLive = (log, store = newStore()) => {
   return { ...rig, store };
 };
 
-// What a reader of the watcher sees; the uptime and the stream revision are the only fields it does not compare.
+// What a reader of the watcher sees in two parts; the uptime and the stream revision are the only fields it does not
+// compare. The state is what the Source and the records fix; the baseline is what the tree at the time of the reading adds,
+// the estimates each point's files are valued at and every figure read against them.
 const withoutUptime = ({ uptime: _ignored, ...status }) => status;
+const omit = (row, keys) => Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
+const pick = (row, keys) => Object.fromEntries(keys.filter(key => key in row).map(key => [key, row[key]]));
+const BASELINE_STATUS = ['bDefault', 'x', 'dhat', 'xSweet', 'u', 'pp', 'mf', 'br', 'rateLamp'];
+const BASELINE_POINT = ['bDefault', 'x', 'u', 'pp', 'amberStockL'];
+const BASELINE_SAMPLE = ['deltaW', 'mf', 'position'];
 const stateOf = watcher => JSON.parse(JSON.stringify({
-  status: withoutUptime(watcher.getStatus()),
-  history: watcher.getHistory(),
-  buckets: watcher.getBucketData(),
-  frame: (({ streamRevision: _ignored, ...frame }) => frame)(watcher.readRateLampFrame(-1)),
+  status: omit(withoutUptime(watcher.getStatus()), BASELINE_STATUS),
+  history: watcher.getHistory().map(point => omit(point, BASELINE_POINT)),
+  buckets: bucketWithoutBaseline(watcher.getBucketData()),
+  frame: (({ streamRevision: _ignored, status: _status, samples, ...frame }) => ({
+    ...frame, samples: samples.map(sample => omit(sample, BASELINE_SAMPLE)),
+  }))(watcher.readRateLampFrame(-1)),
+}));
+const baselineOf = watcher => JSON.parse(JSON.stringify({
+  status: pick(watcher.getStatus(), BASELINE_STATUS),
+  history: watcher.getHistory().map(point => pick(point, BASELINE_POINT)),
+  bucket: watcher.getBucketData().bDefault,
+  contributions: contributionsOf(watcher.getBucketData()),
+  frame: (({ status, samples }) => ({ status, samples: samples.map(sample => pick(sample, BASELINE_SAMPLE)) }))(watcher.readRateLampFrame(-1)),
 }));
 
 // The observations the watcher takes of an ordinary session, written from the log: every event of an unsealed span in
@@ -122,12 +138,12 @@ describe('the head and the call behind each carrier stand through every seal, wh
     assert.equal(new Set(stepsOf(log).map(splitOf)).size, stepsOf(log).length, 'every request has its own cache split, so a retained usage names its step');
   });
 
-  test('the watcher keeps exactly those usages beside every call, each carrier one replay replace', () => {
+  test('the watcher keeps exactly those usages beside every call, each carrier one replay rewind', () => {
     const log = sealedSession();
     const rig = runLive(log);
 
     assert.deepEqual(rig.watcher.getHistory().map(splitOfPoint), retainedSplits(log));
-    assert.deepEqual(rig.frames.slice(1).map(frame => `${frame.transition}/${frame.captureMode}`).filter(mode => mode === 'replace/replay').length, 3);
+    assert.deepEqual(rig.frames.slice(1).map(frame => `${frame.transition}/${frame.captureMode}`).filter(mode => mode === 'rewind/replay').length, 3);
     assert.deepEqual(rig.diagnostics, []);
   });
 
@@ -138,6 +154,7 @@ describe('the head and the call behind each carrier stand through every seal, wh
     control.install(retainedBatches(log));
 
     assert.deepEqual(stateOf(live.watcher), stateOf(control.watcher));
+    assert.deepEqual(baselineOf(live.watcher), baselineOf(control.watcher), 'over one tree, each point is valued as the retained observations value it');
     assert.ok(live.watcher.getBucketData().paths.length > 0 && live.watcher.getBucketData().totalB > live.watcher.getBucketData().dead, 'the calls left resident resources');
     assert.ok(live.watcher.getHistory().length > 1);
   });
@@ -161,25 +178,35 @@ function agreeAtEveryCut(log) {
       const control = watch({ store: newStore() });
       control.install(retainedBatches(cut));
       const expected = stateOf(control.watcher);
+      const expectedBaseline = baselineOf(control.watcher);
 
       const live = runLive(cut);
       assert.deepEqual(stateOf(live.watcher), expected, 'live');
+      assert.deepEqual(baselineOf(live.watcher), expectedBaseline, 'live baseline');
       assert.deepEqual(live.diagnostics, []);
 
       const snapshot = watch({ store: newStore() });
       snapshot.snapshot(cut.events);
       assert.deepEqual(stateOf(snapshot.watcher), expected, 'snapshot');
+      assert.deepEqual(baselineOf(snapshot.watcher), expectedBaseline, 'snapshot baseline');
 
-      // The cold install over the records the live feed kept: the matcher is not asked again.
+      // The cold install over the records the live feed kept: the matcher is not asked again, the estimates are.
       const tree = watchedTree({});
       const { watcher } = composeWatcher({
         sessionId: SESSION, cwd: CWD, store: live.store, turnNotesRoot: join(dir, 'turn-notes'),
-        readSession: async () => ({ events: [] }), isIgnored: null, cacheTtl: () => null, workingTree: tree.workingTree,
+        readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree: tree.workingTree,
       });
       const driver = createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {} });
       watcher.applyHarnessFrame(driver.install(cut.events));
       assert.deepEqual(stateOf(watcher), expected, 'cold');
-      assert.deepEqual(tree.calls, { resolve: 0, stat: 0, readText: 0 });
+      // A cut that ends at a carrier may have no usage after the files its last calls touched, so only the whole log is
+      // certain to have valued one. The tree holds nothing, so what it values is nothing.
+      if (count === log.events.length) {
+        assertEstimateReads(tree.calls, 'cold', { text: false });
+        assert.notDeepEqual(baselineOf(watcher), expectedBaseline, 'cold baseline: the files are valued at the tree the rebuild finds');
+      } else {
+        assert.deepEqual([tree.calls.resolve, tree.calls.readText], [0, 0], 'cold');
+      }
     });
   }
 }
@@ -235,24 +262,25 @@ describe('a replaced system head and a changed tool declaration leave the stage 
 
 // ── A user's resource selection ──────────────────────────────────────────────
 
-test('a user\'s override on a resource stays in force across the rebuild and prices as the retained observations price it', () => {
+test('a user\'s score on a resource stays in force across the rebuild and prices as the retained observations price it', () => {
   const log = sealedSession();
-  const overrides = { [B]: 'exclude' };
+  const scores = { [B]: 'N' };
   const rig = watch({ store: newStore() });
   rig.snapshot([]);
   log.events.forEach((event, index) => {
-    if (index === log.carriers[0]) rig.watcher.replaceUserOverrides(overrides);
+    if (index === log.carriers[0]) rig.watcher.applyScores(scores);
     rig.feed(event);
   });
   const control = watch({ store: newStore() });
   control.install(retainedBatches(log));
-  control.watcher.replaceUserOverrides(overrides);
+  control.watcher.applyScores(scores);
 
-  assert.equal(rig.watcher.getBucketData().paths.find(row => row.path === B).userOverride, 'exclude');
+  assert.equal(rig.watcher.getBucketData().paths.find(row => row.path === B).tier, 'N');
   assert.deepEqual(stateOf(rig.watcher), stateOf(control.watcher));
-  const unrestricted = watch({ store: newStore() });
-  unrestricted.install(retainedBatches(log));
-  assert.notEqual(stateOf(unrestricted.watcher).status.bDefault, stateOf(rig.watcher).status.bDefault, 'the selection moves the baseline');
+  assert.deepEqual(baselineOf(rig.watcher), baselineOf(control.watcher));
+  const unscored = watch({ store: newStore() });
+  unscored.install(retainedBatches(log));
+  assert.notEqual(baselineOf(unscored.watcher).bucket, baselineOf(rig.watcher).bucket, 'the score moves the baseline');
 });
 
 // ── The epoch head and the clocks already paid ──────────────────────────────
@@ -274,7 +302,7 @@ describe('the clocks already paid and the epoch head across the rebuild', () => 
       readSession: () => new Promise((resolve) => { release = resolve; }),
       compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
         sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'),
-        readSession: async () => ({ events: [] }), isIgnored: null, workingTree: watchedTree(DISK).workingTree,
+        readSession: async () => ({ events: [] }),workingTree: watchedTree(DISK).workingTree,
       }),
     });
     table.ensure({ id: SESSION, header: { cwd: CWD } });

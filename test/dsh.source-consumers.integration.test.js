@@ -90,7 +90,7 @@ function authoredLog() {
 function measure(events, live = 0) {
   const { watcher } = composeWatcher({
     sessionId: SESSION, cwd: '/repo', store, turnNotesRoot: join(dir, 'turn-notes'),
-    readSession: async () => ({ events: [] }), isIgnored: null, cacheTtl: () => null, workingTree: watchedTree({}).workingTree,
+    readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree: watchedTree({}).workingTree,
   });
   const driver = createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {} });
   const apply = (frame) => { if (frame !== null) watcher.applyHarnessFrame(frame); };

@@ -39,16 +39,26 @@ test('a call record is built with its version and members as given, the optional
   });
   assert.equal(isCallRecord(bare), true);
 
-  const whole = callOf({ attempt: 9, carrierCache: EVIDENCE, thrown: { message: 'the stream broke' } });
-  assert.deepEqual(whole, { ...bare, attempt: 9, carrierCache: EVIDENCE, thrown: { message: 'the stream broke' } });
+  const scores = { '/repo/a.js': 'S', 'skill:tdd': 'N' };
+  const whole = callOf({ attempt: 9, carrierCache: EVIDENCE, thrown: { message: 'the stream broke' }, scores });
+  assert.deepEqual(whole, { ...bare, attempt: 9, carrierCache: EVIDENCE, thrown: { message: 'the stream broke' }, scores });
   assert.equal(isCallRecord(JSON.parse(JSON.stringify(whole))), true);
 });
 
 test('an optional member given as none is no member of the record, as an explicit undefined would make the log\'s append throw', () => {
-  const record = callOf({ attempt: null, carrierCache: null, thrown: undefined });
+  const record = callOf({ attempt: null, carrierCache: null, thrown: undefined, scores: undefined });
   assert.deepEqual(Object.keys(record).sort(), ['endedAt', 'input', 'purpose', 'range', 'selection', 'stream', 'v']);
   assert.equal(Object.values(record).includes(undefined), false);
   assert.equal(JSON.stringify(record), JSON.stringify(callOf()));
+  assert.equal('scores' in callOf({ scores: null }), false);
+});
+
+test('the scores a call records are the model\'s own object, whatever its keys and values, and the record that holds them is still a call record', () => {
+  const given = { '/repo/a.js': 'Q', 'unlisted': 3, 'skill:tdd': null };
+  const record = callOf({ scores: given });
+  assert.deepEqual(record.scores, given);
+  assert.equal(isCallRecord(JSON.parse(JSON.stringify(record))), true);
+  assert.deepEqual(callOf({ scores: {} }).scores, {}, 'an empty object is a recorded answer');
 });
 
 test('a record whose shell is broken is no call record', () => {
@@ -57,7 +67,6 @@ test('a record whose shell is broken is no call record', () => {
     'data that is text': 'text',
     'a list': [],
     'another version': changed((data) => { data.v = 2; }),
-    'no range': changed((data) => { delete data.range; }),
     'an empty range': changed((data) => { data.range = []; }),
     'a range that is text': changed((data) => { data.range = 'all'; }),
     'a range holding text': changed((data) => { data.range = ['a']; }),
@@ -136,4 +145,12 @@ test('evidence that is not a bounded list of results with a count is none', () =
     'a count that is not finite': { results: [{ result: 'added' }], omitted: Infinity },
   };
   for (const [why, value] of Object.entries(none)) assert.equal(isCarrierCache(value), false, why);
+});
+
+test('a call that summarizes no range has no range member, and is a call record all the same', () => {
+  const { range, ...withoutRange } = callOf();
+  for (const record of [callOf({ range: undefined }), callOf({ range: null })]) {
+    assert.deepEqual(record, withoutRange);
+    assert.equal(isCallRecord(record), true);
+  }
 });

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { modelPolicyFor } from '../lib/model-policy.js';
-import { MODEL_PRICING_PRESETS, DEFAULT_CACHE_TTL } from '../lib/constants.js';
+import { MODEL_PRICING_PRESETS, DEFAULT_CACHE_TTL, DEFAULT_C_RATIO } from '../lib/constants.js';
 
-const CLAUDE_CTP = { ascii: 2.45, cjk: 0.59, version: 1 };
-const DEEPSEEK_CTP = { ascii: 3.24, cjk: 0.94, version: 1 };
-const FALLBACK_CTP = { ascii: 3.0, cjk: 1.0, version: 1 };
+const CLAUDE_CTP = { ascii: 2.45, cjk: 0.59, version: 2 };
+const DEEPSEEK_CTP = { ascii: 3.24, cjk: 0.94, version: 2 };
+const GPT_CTP = { ascii: 4.08, cjk: 1.0, version: 2 };
+const FALLBACK_CTP = { ascii: 3.0, cjk: 1.0, version: 2 };
 const NO_MODEL_PRICES = { readPrice: null, writePrice: null };
 
 function pricing() {
@@ -34,7 +35,7 @@ test('modelPolicyFor: every calibrated and fallback model prefix', () => {
     ['claude-haiku-4-5', CLAUDE_CTP, 1_000_000],
     ['deepseek-v4-flash', DEEPSEEK_CTP, 1_000_000],
     ['deepseek-v4-pro', DEEPSEEK_CTP, 1_000_000],
-    ['gpt-5', FALLBACK_CTP, 1_000_000],
+    ['gpt-5', GPT_CTP, 1_000_000],
     ['some-new-model', FALLBACK_CTP, 1_000_000],
     ['test-short-window', FALLBACK_CTP, 200_000],
   ];
@@ -47,7 +48,12 @@ test('modelPolicyFor: a vendor-prefixed claude id resolves the calibrated CTP', 
   const prefixed = withoutRatio('us.anthropic.claude-fable-5-1');
   assert.deepEqual(prefixed.ctp, CLAUDE_CTP);
   assert.deepEqual(prefixed, withoutRatio('claude-sonnet-4-6'));
-  assert.deepEqual(withoutRatio('us.openai.gpt-6-sol').ctp, FALLBACK_CTP);
+});
+
+test('modelPolicyFor: a GPT-family id resolves the calibrated CTP, bare or vendor-prefixed', () => {
+  for (const modelId of ['gpt-6.1-sol', 'keysmith/GPT-6.2-Sol', 'global.openai.gpt-6.1-terra', 'us.openai.gpt-6-sol']) {
+    assert.deepEqual(withoutRatio(modelId).ctp, GPT_CTP, modelId);
+  }
 });
 
 test('modelPolicyFor: absent model identity resolves the fallback policy', () => {
@@ -60,8 +66,10 @@ test('modelPolicyFor: absent model identity resolves the fallback policy', () =>
   }
 });
 
-test('modelPolicyFor: the C ratio is never zero for an unrecognised model', () => {
-  assert.ok(modelPolicyFor('a-model-nobody-has-heard-of').cRatio > 0);
+test('modelPolicyFor: an unrecognised model resolves the fallback ratio', () => {
+  for (const modelId of ['a-model-nobody-has-heard-of', 'some-new-model']) {
+    assert.equal(modelPolicyFor(modelId).cRatio, DEFAULT_C_RATIO, modelId);
+  }
 });
 
 test('modelPolicyFor: every known model and the fallback carry a valid CTP version', () => {

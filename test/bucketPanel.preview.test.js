@@ -1,9 +1,9 @@
 // test/bucketPanel.preview.test.js — the preview publisher's async lifecycle, driven through the
 // module-level factory `mount` builds its dispatcher from. No DOM: the event sink, the selection
-// predicate and the override payload all arrive as callbacks.
+// predicate and the score payload all arrive as callbacks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPreviewPublisher } from '../public/elements/bucketPanel.js';
+import { createPreviewPublisher, latestOnly } from '../public/elements/bucketPanel.js';
 
 function deferred() {
   let resolve, reject;
@@ -25,7 +25,7 @@ function makePublisher() {
   const events = [];
   const requests = [];
   let selection = false;
-  let overrides = {};
+  let scores = {};
   const dispatchPreview = createPreviewPublisher({
     fetchImpl: (url, init) => {
       const res = deferred();
@@ -46,16 +46,16 @@ function makePublisher() {
     },
     emit: (detail) => events.push(detail),
     hasSelection: () => selection,
-    overridesOf: () => overrides,
+    scoresOf: () => scores,
   });
   return {
     events,
     requests,
     dispatchPreview,
-    select(next) { selection = true; overrides = next; },
+    select(next) { selection = true; scores = next; },
     // What the panel's own garbage collection does to the map, rather than a user action: a resource whose
-    // tokens fall to zero leaves the bucket data, so its label leaves the tree and its override with it.
-    clearSelection() { selection = false; overrides = {}; },
+    // tokens fall to zero leaves the bucket data, so its label leaves the tree and its draft with it.
+    clearSelection() { selection = false; scores = {}; },
   };
 }
 
@@ -69,7 +69,7 @@ async function withoutErrorLog(fn) {
 test('the clear path burns the gate token and publishes not-dirty before the call returns', async () => {
   const h = makePublisher();
   const ghost = scenarioAt(1);
-  h.select({ 'a.js': 'exclude' });
+  h.select({ 'a.js': 'N' });
   const inFlight = h.dispatchPreview();
   assert.equal(h.requests.length, 1);
 
@@ -84,11 +84,11 @@ test('the clear path burns the gate token and publishes not-dirty before the cal
     'the withdrawn ghost is not resurrected by the response still in flight');
 });
 
-test('after a clear, the same override map withdraws again', async () => {
+test('after a clear, the same score map withdraws again', async () => {
   const h = makePublisher();
   const folded = scenarioAt(1);
   const refolded = scenarioAt(2);
-  h.select({ 'a.js': 'exclude' });
+  h.select({ 'a.js': 'N' });
   const first = h.dispatchPreview();
   h.requests[0].ok();
   h.requests[0].body.resolve({ scenario: folded });
@@ -118,7 +118,7 @@ test('a withdrawal reaches the listeners once, and a dispatch with nothing stand
   await h.dispatchPreview(true);
   assert.deepEqual(h.events, [], 'a forced clear with nothing standing is silent too');
 
-  h.select({ 'a.js': 'exclude' });
+  h.select({ 'a.js': 'N' });
   const first = h.dispatchPreview();
   h.requests[0].ok();
   h.requests[0].body.resolve({ scenario: folded });
@@ -135,23 +135,23 @@ test('a withdrawal reaches the listeners once, and a dispatch with nothing stand
   assert.equal(h.events.length, 3, 'the ghost is withdrawn once, not once per snapshot');
 });
 
-test('a changed override map withdraws the picture before the request goes out', async () => {
+test('a changed score map withdraws the picture before the request goes out', async () => {
   const h = makePublisher();
   const forA = scenarioAt(1);
   const forB = scenarioAt(2);
-  h.select({ 'a.js': 'exclude' });
+  h.select({ 'a.js': 'N' });
   const first = h.dispatchPreview();
   h.requests[0].ok();
   h.requests[0].body.resolve({ scenario: forA });
   await first;
 
-  h.select({ 'b.js': 'exclude' });
+  h.select({ 'b.js': 'N' });
   const second = h.dispatchPreview();
   assert.equal(h.requests.length, 2);
   assert.equal(h.requests[1].eventsBefore, 3, 'the withdraw is published before the request is issued');
   assert.deepEqual(h.events[2], { dirty: true, scenario: null });
   assert.equal(h.requests[1].url, '/api/preview');
-  assert.deepEqual(JSON.parse(h.requests[1].init.body), { overrides: { 'b.js': 'exclude' } });
+  assert.deepEqual(JSON.parse(h.requests[1].init.body), { scores: { 'b.js': 'N' } });
 
   h.requests[1].ok();
   h.requests[1].body.resolve({ scenario: forB });
@@ -159,11 +159,11 @@ test('a changed override map withdraws the picture before the request goes out',
   assert.equal(h.events.at(-1).scenario, forB);
 });
 
-test('an unchanged override map keeps the picture until the response lands', async () => {
+test('an unchanged score map keeps the picture until the response lands', async () => {
   const h = makePublisher();
   const shown = scenarioAt(1);
   const refreshed = scenarioAt(2);
-  h.select({ 'a.js': 'exclude' });
+  h.select({ 'a.js': 'N' });
   const first = h.dispatchPreview();
   h.requests[0].ok();
   h.requests[0].body.resolve({ scenario: shown });
@@ -185,9 +185,9 @@ test('a response superseded before the ok-check parses no body and publishes not
   const h = makePublisher();
   const staleScenario = scenarioAt(9);
   const freshScenario = scenarioAt(2);
-  h.select({ 'a.js': 'exclude' });
+  h.select({ 'a.js': 'N' });
   const stale = h.dispatchPreview();
-  h.select({ 'b.js': 'exclude' });
+  h.select({ 'b.js': 'N' });
   const latest = h.dispatchPreview();
   assert.equal(h.events.length, 2, 'one withdraw per map');
 
@@ -208,13 +208,13 @@ test('a response superseded while its body parses publishes no scenario', async 
   const h = makePublisher();
   const staleScenario = scenarioAt(9);
   const freshScenario = scenarioAt(2);
-  h.select({ 'a.js': 'exclude' });
+  h.select({ 'a.js': 'N' });
   const stale = h.dispatchPreview();
   h.requests[0].ok();
   await flush();
   assert.equal(h.requests[0].bodyRead, true, 'the response is past the ok-check and parsing');
 
-  h.select({ 'b.js': 'exclude' });
+  h.select({ 'b.js': 'N' });
   const latest = h.dispatchPreview();
   h.requests[0].body.resolve({ scenario: staleScenario });
   await stale;
@@ -231,7 +231,7 @@ test('a response superseded while its body parses publishes no scenario', async 
 test('a non-ok response withdraws the picture and keeps the dirty flag', async () => {
   const h = makePublisher();
   const shown = scenarioAt(1);
-  h.select({ 'a.js': 'exclude' });
+  h.select({ 'a.js': 'N' });
   const first = h.dispatchPreview();
   h.requests[0].ok();
   h.requests[0].body.resolve({ scenario: shown });
@@ -251,7 +251,7 @@ test('a thrown request withdraws the picture while it is still latest', async ()
   await withoutErrorLog(async () => {
     const h = makePublisher();
     const shown = scenarioAt(1);
-    h.select({ 'a.js': 'exclude' });
+    h.select({ 'a.js': 'N' });
     const first = h.dispatchPreview();
     h.requests[0].ok();
     h.requests[0].body.resolve({ scenario: shown });
@@ -271,9 +271,9 @@ test('a thrown request that has been superseded publishes nothing', async () => 
   await withoutErrorLog(async () => {
     const h = makePublisher();
     const freshScenario = scenarioAt(2);
-    h.select({ 'a.js': 'exclude' });
+    h.select({ 'a.js': 'N' });
     const stale = h.dispatchPreview();
-    h.select({ 'b.js': 'exclude' });
+    h.select({ 'b.js': 'N' });
     const latest = h.dispatchPreview();
     assert.equal(h.events.length, 2);
 
@@ -296,10 +296,18 @@ test('a selection whose payload folds to an empty map still takes the request pa
   const only = h.dispatchPreview();
   assert.equal(h.requests.length, 1, 'the empty payload is a scenario to fold, not a clear');
   assert.deepEqual(h.events.at(-1), { dirty: true, scenario: null });
-  assert.deepEqual(JSON.parse(h.requests[0].init.body), { overrides: {} });
+  assert.deepEqual(JSON.parse(h.requests[0].init.body), { scores: {} });
 
   h.requests[0].ok();
   h.requests[0].body.resolve({ scenario: folded });
   await only;
   assert.equal(h.events.at(-1).scenario, folded);
+});
+
+test('latestOnly drops a response whose token is not the latest', () => {
+  const gate = latestOnly();
+  const first = gate.next();
+  const second = gate.next();
+  assert.equal(gate.isLatest(first), false);
+  assert.equal(gate.isLatest(second), true);
 });

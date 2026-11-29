@@ -427,7 +427,7 @@ test('a load clears no segment and a handoff the monitor does not hold names non
   const cleared = clear('amber-falcon', { from: ask, to: call });
   const { access, reads } = accessOver([ask, call, load, ...cleared.events]);
 
-  await assert.rejects(access.settlement(SESSION, load.seq), { message: `the handoff ${load.seq} is no /sw-continue clear` });
+  await assert.rejects(access.settlement(SESSION, load.seq), { message: `the handoff ${load.seq} did not clear the context` });
   await assert.rejects(access.settlement(SESSION, 9999), { message: 'the inner monitor holds no handoff 9999' });
   assert.equal(reads.held, 0, 'the log is read for a clear alone');
   assert.deepEqual((await access.settlement(SESSION, cleared.payload.seq)).calls.map(entry => entry.seq), [call.seq]);
@@ -460,7 +460,7 @@ async function measuredOver(events) {
   try {
     const { watcher } = composeWatcher({
       sessionId: SESSION, cwd: '/repo', store, turnNotesRoot: join(tmpdir(), 'sw-dsh-settlement-notes'),
-      readSession: async () => ({ events }), isIgnored: null, cacheTtl: () => null,
+      readSession: async () => ({ events }),cacheTtl: () => null,
     });
     const driver = createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {} });
     watcher.applyHarnessFrame(driver.install(events));
@@ -504,7 +504,7 @@ function historiesOf(events) {
     const store = openStore(':memory:');
     const { watcher } = composeWatcher({
       sessionId: SESSION, cwd: '/repo', store, turnNotesRoot: join(tmpdir(), 'sw-dsh-settlement-notes'),
-      readSession: async () => ({ events }), isIgnored: null, cacheTtl: () => null,
+      readSession: async () => ({ events }),cacheTtl: () => null,
     });
     return { store, watcher, driver: createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {} }) };
   };
@@ -518,7 +518,7 @@ function historiesOf(events) {
     for (const event of events) {
       const frame = live.driver.feed(event);
       if (frame === null) continue;
-      if (frame.transition === 'replace') rebuilds += 1;
+      if (frame.transition === 'rewind') rebuilds += 1;
       live.watcher.applyHarnessFrame(frame);
     }
     return { whole: whole.watcher.getHistory(), live: live.watcher.getHistory(), rebuilds };

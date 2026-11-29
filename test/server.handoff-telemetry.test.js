@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, openSync, ftruncateSync, closeSync } from 'node:fs';
+import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { bootTestServer } from './helpers/server-boot.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
@@ -48,7 +48,8 @@ beforeEach(async () => { ctx = await bootTestServer({ entries: openingEntries() 
 afterEach(async () => { await ctx.teardown(); });
 
 test('load stamps delivered_session_id + loader_version from the live server context', async () => {
-  const token = await ctx.prepareHandoff({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  await ctx.touchBucketPaths(['a.js']);
+  const token = await ctx.prepareHandoff({ summary: 's' });
   const res = await ctx.get(`/api/handoff/load?load_token=${token}`);
   assert.equal(res.found, true);
   const row = ctx.store._db.prepare("SELECT delivered_session_id, loader_version FROM handoff WHERE load_token=?").get(token);
@@ -57,8 +58,8 @@ test('load stamps delivered_session_id + loader_version from the live server con
 });
 
 test('load attaches content_hash_load (hl) to each kept path entry', async () => {
-  writeFileSync(join(ctx.cwd, 'a.js'), 'export const x = 1;\n');
-  const token = await ctx.prepareHandoff({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  await ctx.touchBucketPaths(['a.js'], { content: 'export const x = 1;\n' });
+  const token = await ctx.prepareHandoff({ summary: 's' });
   await ctx.get(`/api/handoff/load?load_token=${token}`);
   const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
   const entries = Array.isArray(stored) ? stored : stored.paths;
@@ -66,7 +67,9 @@ test('load attaches content_hash_load (hl) to each kept path entry', async () =>
 });
 
 test('load degradation: a deleted kept path yields hl=null and does not fail the load', async () => {
-  const token = await ctx.prepareHandoff({ paths_to_keep: [{ path: 'gone.js' }], summary: 's' });
+  const [gone] = await ctx.touchBucketPaths(['gone.js']);
+  const token = await ctx.prepareHandoff({ summary: 's' });
+  rmSync(gone);
   const res = await ctx.get(`/api/handoff/load?load_token=${token}`);
   assert.equal(res.found, true, 'load still succeeds');
   const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
@@ -75,12 +78,12 @@ test('load degradation: a deleted kept path yields hl=null and does not fail the
 });
 
 test('agent-visible load response carries NO server-only telemetry fields', async () => {
-  writeFileSync(join(ctx.cwd, 'a.js'), 'export const x = 1;\n');
-  const token = await ctx.prepareHandoff({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  const [file] = await ctx.touchBucketPaths(['a.js'], { content: 'export const x = 1;\n' });
+  const token = await ctx.prepareHandoff({ summary: 's' });
   const res = await ctx.get(`/api/handoff/load?load_token=${token}`);
   const entries = Array.isArray(res.paths_to_keep) ? res.paths_to_keep : res.paths_to_keep.paths;
   const e = entries[0];
-  assert.equal(e.path, 'a.js', 'the agent still sees the path (+ symbols/lines if any)');
+  assert.equal(e.path, file, 'the agent still sees the path and its lines');
   for (const leaked of ['hp', 'hl', 'bucket_id', 'match_status', 'candidate_bucket_ids', 'total_line_count', 'selected_line_count']) {
     assert.equal(e[leaked], undefined, `server-only telemetry field ${leaked} must be stripped from the agent response`);
   }
@@ -92,8 +95,8 @@ test('agent-visible load response carries NO server-only telemetry fields', asyn
 });
 
 test('a duplicate/second-session load does NOT overwrite the primary consumer content_hash_load', async () => {
-  writeFileSync(join(ctx.cwd, 'a.js'), 'export const x = 1;\n');
-  const token = await ctx.prepareHandoff({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  await ctx.touchBucketPaths(['a.js'], { content: 'export const x = 1;\n' });
+  const token = await ctx.prepareHandoff({ summary: 's' });
   // Primary consumer (ctx.sessionId) loads → stamps hl.
   await ctx.get(`/api/handoff/load?load_token=${token}`);
   const primaryHl = (() => { const st = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep); return (Array.isArray(st) ? st : st.paths)[0].hl; })();
@@ -107,8 +110,8 @@ test('a duplicate/second-session load does NOT overwrite the primary consumer co
 });
 
 test('claim-then-crash: the SAME primary session back-fills hl on retry when it is still missing', async () => {
-  writeFileSync(join(ctx.cwd, 'a.js'), 'export const x = 1;\n');
-  const token = await ctx.prepareHandoff({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  await ctx.touchBucketPaths(['a.js'], { content: 'export const x = 1;\n' });
+  const token = await ctx.prepareHandoff({ summary: 's' });
   // Simulate: the claim txn committed but the process crashed before hl was written. We reproduce that
   // state by claiming the binding directly (no hash stamp), leaving entries with no `hl` key.
   ctx.store.deliverHandoffByToken(token, { sessionId: ctx.sessionId, loaderVersion: '0.5.0', consumerSegment: 0 });
@@ -121,24 +124,22 @@ test('claim-then-crash: the SAME primary session back-fills hl on retry when it 
   assert.match((Array.isArray(afterStored) ? afterStored : afterStored.paths)[0].hl, /^[0-9a-f]{64}$/, 'same-primary retry back-filled the missing hl');
 });
 
-// Compat fixture (Step 3b): the agent whitelist ['path','symbols','lines'] must drop no legitimate
-// public field. Prepare a handoff carrying every public entry field a pre-v3 load response could
-// return (path + symbols + lines), load it, and assert all three round-trip — WHILE the telemetry
-// keys stay absent. If a future change adds a public entry field, this fails until it is whitelisted.
-test('compat: path + symbols + lines round-trip through the projection; telemetry keys stay absent', async () => {
+// Compat fixture: the agent whitelist must drop no legitimate public field. Prepare a handoff carrying every
+// public entry field a handoff produces (path + lines), load it, and assert both round-trip — WHILE the
+// telemetry keys stay absent. If a future change adds a public entry field, this fails until it is whitelisted.
+test('compat: path + lines round-trip through the projection; telemetry keys stay absent', async () => {
   // A PARTIAL Read of the path in the Source: a line-fragment update keyed by source line is the only thing
   // that gives a kept entry its `lines`, and the coverage is what the result's own `N\t` prefixes say.
   const testPath = 'src/compat.js';
   mkdirSync(join(ctx.cwd, 'src'), { recursive: true });
   writeFileSync(join(ctx.cwd, testPath), linesText(Array.from({ length: 12 }, (unused, i) => lineOf(i + 1))));
   ctx.appendRows(partialRead(join(ctx.cwd, testPath), 10, 12));
-  const token = await ctx.prepareHandoff({ paths_to_keep: [{ path: testPath, symbols: ['doThing'] }], summary: 's' });
+  const token = await ctx.prepareHandoff({ summary: 's' });
   const res = await ctx.get(`/api/handoff/load?load_token=${token}`);
   assert.equal(res.found, true);
   const entries = Array.isArray(res.paths_to_keep) ? res.paths_to_keep : res.paths_to_keep.paths;
-  const e = entries[0];
-  assert.ok(e.path.endsWith('src/compat.js'), 'path preserved');
-  assert.deepEqual(e.symbols, ['doThing'], 'symbols preserved');
+  const e = entries.find(entry => entry.path.endsWith('src/compat.js'));
+  assert.ok(e, 'path preserved');
   assert.deepEqual(e.lines, [[10, 12]], 'lines preserved (collapsed range)');
   for (const leaked of ['hp', 'hl', 'bucket_id', 'match_status', 'candidate_bucket_ids', 'total_line_count', 'selected_line_count']) {
     assert.equal(e[leaked], undefined, `telemetry field ${leaked} must not be in the agent response`);
@@ -152,7 +153,7 @@ test('prepare stores bucket_snapshot server-side; the agent-visible response nev
   // making the every() shape assertion below run on a real entry instead of vacuously over zero. Keeping
   // the single touched candidate makes it kept-matched, so its canonical_path is filled (a string).
   await ctx.touchBucketPaths(['a.js']);
-  const { token, response } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  const { token, response } = await ctx.prepareHandoffFull({ summary: 's' });
   assert.equal(response.bucket_snapshot, undefined, 'not in the agent-visible payload');
   const snapRaw = ctx.store._db.prepare("SELECT bucket_snapshot FROM handoff WHERE load_token=?").get(token).bucket_snapshot;
   assert.ok(snapRaw, 'bucket_snapshot persisted');
@@ -166,12 +167,12 @@ test('prepare stores bucket_snapshot server-side; the agent-visible response nev
   assert.ok(snap.paths.every(p => typeof p.id === 'string' && typeof p.canonical_path === 'string' && typeof p.whole_ctp === 'number'));
 });
 
-test('prepare binds each kept path to exactly one bucket_id with match_status=exact', async () => {
-  // touchBucketPaths (not writeFileSync) so a.js is BOTH on disk AND a bucket candidate. The test's own
-  // `bucket_id ∈ snapshot.paths` assertion is unsatisfiable by ANY correct impl unless a.js ∈ bd.paths —
-  // the frozen candidate universe is bd.paths (touched files), and a write-only path is never in it.
+test('prepare binds each kept path to exactly one bucket candidate by its own key, match_status=exact', async () => {
+  // touchBucketPaths (not writeFileSync) so a.js is BOTH on disk AND a bucket candidate: the frozen candidate
+  // universe is bd.paths (touched files), a kept path binds to its candidate by key, and one with no candidate is
+  // `unmatched` with a null `bucket_id`, so the `bucket_id ∈ snapshot.paths` assertion needs the candidate.
   await ctx.touchBucketPaths(['a.js'], { content: 'line1\nline2\n' });
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  const { token } = await ctx.prepareHandoffFull({ summary: 's' });
   const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
   const entries = Array.isArray(stored) ? stored : stored.paths;
   assert.equal(entries[0].match_status, 'exact');
@@ -181,45 +182,20 @@ test('prepare binds each kept path to exactly one bucket_id with match_status=ex
 });
 
 test('prepare attaches content_hash_prepare (hp) to each kept path', async () => {
-  // touchBucketPaths so a.js is a matched bucket candidate — hp is the hash of the MATCHED candidate's
-  // physical file, so the kept path must resolve to a candidate (write-only paths are unmatched → hp=null).
+  // touchBucketPaths so a.js is a held resource the tiers keep — hp is the hash of the kept path's file on disk,
+  // whether or not the path binds to a bucket candidate.
   await ctx.touchBucketPaths(['a.js'], { content: 'export const x = 1;\n' });
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  const { token } = await ctx.prepareHandoffFull({ summary: 's' });
   const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
   const entries = Array.isArray(stored) ? stored : stored.paths;
   assert.match(entries[0].hp, /^[0-9a-f]{64}$/);
 });
 
-test('prepare records match_status=ambiguous AND stores candidate_bucket_ids', async () => {
-  // Two bucket paths ending in the same relative path → the kept identity is ambiguous.
-  // Arrange two touched files api/src/server.js and admin/src/server.js in the bucket, keep src/server.js.
-  await ctx.touchBucketPaths(['api/src/server.js', 'admin/src/server.js']);   // helper: fold reads of both
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'src/server.js' }], summary: 's' });
-  const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
-  const entries = Array.isArray(stored) ? stored : stored.paths;
-  assert.equal(entries[0].match_status, 'ambiguous', 'ambiguity recorded, not silently resolved for identity');
-  assert.equal(entries[0].bucket_id, null);
-  assert.ok(Array.isArray(entries[0].candidate_bucket_ids) && entries[0].candidate_bucket_ids.length === 2,
-    'the ambiguous candidate ids are persisted so offline analysis never re-runs suffix matching');
-  assert.equal(entries[0].hp, null, 'ambiguous → hp is null, never a hash of a guessed non-authoritative file');
-});
-
-test('an exact match is NOT downgraded to ambiguous by a coexisting suffix match', async () => {
-  // A kept path that exactly matches one candidate AND suffix-matches another must bind to the exact
-  // one, not be flagged ambiguous. Arrange cwd/a.js (exact) + nested/dir/a.js (suffix of 'a.js').
-  await ctx.touchBucketPaths(['a.js', 'nested/dir/a.js']);   // both touched; keep 'a.js' → exact wins
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
-  const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
-  const entries = Array.isArray(stored) ? stored : stored.paths;
-  assert.equal(entries[0].match_status, 'exact', 'exact match takes priority over a coexisting suffix match');
-  assert.equal(typeof entries[0].bucket_id, 'string');
-  assert.match(entries[0].hp, /^[0-9a-f]{64}$/, 'and hp is the exact file hash');
-});
-
 test('a KEPT-matched bucket_snapshot entry carries a non-null whole_bytes basis; un-kept ones stay null', async () => {
   writeFileSync(join(ctx.cwd, 'a.js'), 'export const x = 1;\n');
-  await ctx.touchBucketPaths(['a.js', 'other/untouched-by-keep.js']);   // two candidates, keep only a.js
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'a.js' }], summary: 's' });
+  const [, unkeptPath] = await ctx.touchBucketPaths(['a.js', 'other/untouched-by-keep.js']);   // two candidates, keep only a.js
+  ctx.watcher.applyScores({ [unkeptPath]: 'N' });
+  const { token } = await ctx.prepareHandoffFull({ summary: 's' });
   const snap = JSON.parse(ctx.store._db.prepare("SELECT bucket_snapshot FROM handoff WHERE load_token=?").get(token).bucket_snapshot);
   const kept = snap.paths.find(p => p.raw_path.endsWith('a.js'));
   assert.equal(typeof kept.whole_bytes, 'number', 'whole_bytes (bytes) filled from an fs stat for the KEPT-matched candidate');
@@ -234,59 +210,31 @@ test('EVERY candidate is persisted (no truncation) even for a large touched set'
   // No 2000-path/512KB cap. A large touched set persists in full; cost is bounded because only the
   // (few) kept-matched candidates are stat'd/canonicalized, not the whole list.
   await ctx.touchBucketPaths(Array.from({ length: 2100 }, (_, i) => `pkg/mod${i}/file.js`));
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'mod5/file.js' }], summary: 's' });
+  const { token } = await ctx.prepareHandoffFull({ summary: 's' });
   const snap = JSON.parse(ctx.store._db.prepare("SELECT bucket_snapshot FROM handoff WHERE load_token=?").get(token).bucket_snapshot);
   assert.equal(snap.total_candidates, snap.paths.length, 'total_candidates == persisted paths (nothing truncated out)');
   assert.ok(snap.paths.length >= 2100, 'every touched candidate persisted');
   const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
   const entries = Array.isArray(stored) ? stored : stored.paths;
-  if (entries[0].match_status === 'exact') assert.ok(snap.paths.some(p => p.id === entries[0].bucket_id), 'kept bucket_id resolves to a persisted entry');
+  assert.ok(entries.length > 0);
+  for (const entry of entries) assert.ok(snap.paths.some(p => p.id === entry.bucket_id), 'kept bucket_id resolves to a persisted entry');
 });
 
-test('a unique suffix match hashes the matched candidate file, not cwd/entry.path', async () => {
-  // The kept path src/server.js uniquely suffix-matches api/src/server.js (which exists on disk);
-  // cwd/src/server.js does NOT exist. hp must be the matched file's hash, not null.
-  await ctx.touchBucketPaths(['api/src/server.js']);   // helper writes the real file under cwd/api/src/
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'src/server.js' }], summary: 's' });
+test('a file over the size limit the working tree reads gives no text and is not kept', async () => {
+  const { ATTRIBUTION_LIMITS } = await import('../lib/constants.js');
+  const [big] = await ctx.touchBucketPaths(['big.bin']);   // a real candidate and on-disk file, small when read
+  writeFileSync(big, 'x'.repeat(ATTRIBUTION_LIMITS.fileBytes + 1));
+  const { token } = await ctx.prepareHandoffFull({ summary: 's' });
   const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
   const entries = Array.isArray(stored) ? stored : stored.paths;
-  assert.equal(entries[0].match_status, 'exact');
-  assert.match(entries[0].hp, /^[0-9a-f]{64}$/, 'hp is the matched candidate file hash, not null from a non-existent cwd/src/server.js');
+  assert.equal(entries.some(entry => entry.path === big), false);
 });
 
-test('total_line_count is bounded and never buffers an over-cap file', async () => {
-  // A binary/huge file must yield null (over-cap) rather than a full utf8 string + split array — and it
-  // must do so via the SIZE GATE, not the unmatched short-circuit. touchBucketPaths makes big.bin a real
-  // bucket CANDIDATE, so the kept path binds match_status='exact' + a non-null hashTarget →
-  // countFileLinesBounded ACTUALLY RUNS on it. We then grow the physical file past HASH_MAX_BYTES so the
-  // statSync gate (st.size > HASH_MAX_BYTES) is what returns null. Asserting match_status==='exact' proves
-  // the count came from the size gate, not from hashTarget=null (which would pass even if the gate were
-  // deleted). A write-only file would classify as 'unmatched' and never invoke countFileLinesBounded.
-  const { HASH_MAX_BYTES } = await import('../lib/handoff.js');
-  const [big] = await ctx.touchBucketPaths(['big.bin']);   // real candidate + on-disk file (small content)
-  const fd = openSync(big, 'r+'); ftruncateSync(fd, HASH_MAX_BYTES + 1); closeSync(fd);   // now OVER cap
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'big.bin' }], summary: 's' });
+test('total_line_count has no trailing-newline off-by-one', async () => {
+  const [two, unterminated] = [await ctx.touchBucketPaths(['two.js'], { content: 'line1\nline2\n' }), await ctx.touchBucketPaths(['open.js'], { content: 'line1\nline2' })].map(([path]) => path);
+  const { token } = await ctx.prepareHandoffFull({ summary: 's' });
   const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
   const entries = Array.isArray(stored) ? stored : stored.paths;
-  assert.equal(entries[0].match_status, 'exact', 'it matched a candidate → countFileLinesBounded ran (not the unmatched short-circuit)');
-  assert.equal(entries[0].total_line_count, null, 'over-cap file → null via the size gate, never buffered/split');
-});
-
-test('total_line_count has no trailing-newline off-by-one; empty file → 0', async () => {
-  // touchBucketPaths so both files are matched bucket candidates (total_line_count counts the MATCHED
-  // candidate's physical file; a write-only path is unmatched → count=null). Content differs per file.
-  await ctx.touchBucketPaths(['two.js'], { content: 'line1\nline2\n' });   // 2 logical lines
-  // `empty.js` is read with content, so it becomes a bucket candidate, and is THEN truncated on disk. That is
-  // the reachable shape of this case — a file emptied after it was read — and it keeps the count end-to-end:
-  // a zero-token resource is no candidate at all, in this runtime and in the pinned baseline alike, so a Read
-  // returning nothing could never reach the counter being asserted.
-  await ctx.touchBucketPaths(['empty.js'], { content: 'placeholder\n' });
-  writeFileSync(join(ctx.cwd, 'empty.js'), '');
-  const { token } = await ctx.prepareHandoffFull({ paths_to_keep: [{ path: 'two.js' }, { path: 'empty.js' }], summary: 's' });
-  const stored = JSON.parse(ctx.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
-  const entries = Array.isArray(stored) ? stored : stored.paths;
-  const two = entries.find(e => e.path.endsWith('two.js'));
-  const empty = entries.find(e => e.path.endsWith('empty.js'));
-  assert.equal(two.total_line_count, 2, 'trailing newline does not inflate the count to 3');
-  assert.equal(empty.total_line_count, 0, 'empty file is 0 lines, not 1');
+  assert.equal(entries.find(e => e.path === two).total_line_count, 2, 'trailing newline does not inflate the count to 3');
+  assert.equal(entries.find(e => e.path === unterminated).total_line_count, 2, 'a last line with no newline still counts');
 });

@@ -9,7 +9,9 @@ import { createClaudeCodeMeasurementProjection } from '../lib/harness/claude-cod
 import { readClaudeCodeRows, reduceClaudeCodeSnapshot } from '../lib/harness/claude-code/transcript-observation.js';
 import { charsToTokens } from '../lib/token-estimate.js';
 import { SKILL_FRAMING_TOKENS } from '../lib/constants.js';
-import { ccRig, linesText } from './helpers/attribution-fixtures.js';
+import {
+  MODEL, ccObservations, ccReadResultText, ccRig, filesUnder, linesText,
+} from './helpers/attribution-fixtures.js';
 import {
   ts, chain, usage, userMessage, assistantObservation, assistantToolUse, toolResult, skillPayloadRow,
   compactSummary,
@@ -779,6 +781,28 @@ describe('Claude Code Measurement Projection', () => {
 
       assert.deepEqual(recording.notified.map(observation => observation.type), ['task-notification']);
       assert.ok(recording.calls.every(call => call.observation.type !== 'task-notification'));
+    });
+  });
+
+  describe('per-point file values', () => {
+    const LINES = ['one', 'two', 'three'];
+    const stockUsage = { type: 'usage', messageId: 'm-9', model: MODEL, timestamp: 1, usage: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } };
+
+    test('a read and a skill load make one file-values record before the step, which holds the file and not the skill', () => {
+      const rig = ccRig({ files: filesUnder('/repo', { 'src/a.js': LINES }), cwd: '/repo' });
+      const projection = createClaudeCodeMeasurementProjection({
+        cwd: '/repo', projectRoot: '/repo', resolveModelPolicy: rig.context.resolveModelPolicy, ...rig.interpreters,
+        valueFiles: rig.valueFiles,
+      });
+      const read = ccObservations({ name: 'Read', input: { file_path: 'src/a.js' }, content: ccReadResultText(LINES), toolUseId: 'toolu_1' });
+      const skill = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: 'Launching skill: tdd', toolUseId: 'toolu_2' });
+      const records = [read.use, read.result, skill.use, skill.result, stockUsage]
+        .flatMap(observation => projection.project(observation).records);
+
+      assert.deepEqual(records.map(record => record.type).slice(-2), ['file-values', 'step']);
+      const { values } = records.find(record => record.type === 'file-values');
+      // '/repo/src/a.js (total lines: 3)\n1: one\n2: two\n3: three' is 54 characters, at MODEL's 4 to the token.
+      assert.deepEqual(values, [{ resourceKey: '/repo/src/a.js', R: 54 / 4, S: 54 / 4, A: 54 / 4 }]);
     });
   });
 });

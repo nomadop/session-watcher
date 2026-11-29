@@ -1,4 +1,4 @@
-// public/lib/compactionSettings.js — the compaction settings form's logic: the shape and validation of the four settings and the staged draft over them.
+// public/lib/compactionSettings.js — the Session Watcher settings form's logic: the shape and validation of its settings and the staged draft over them.
 // It sees plain data and two capabilities handed in, `settings` (read, subscribe, write) and `models` (list), so a DSH page and a dashboard page can each supply their own: no Cordis, DSH, React or DOM is behind it.
 
 /** The compaction policies, from the most aggressive to the most conservative; the host's presets hold the same ids. */
@@ -12,6 +12,8 @@ const VALID = {
   compactionPreset: value => PRESET_IDS.includes(value),
   summaryFallbackModel: value => value === null || isRoute(value),
   subagentsInheritCompaction: value => typeof value === 'boolean',
+  bucketScoreCalibration: value => typeof value === 'boolean',
+  autoHandoff: value => typeof value === 'boolean',
 };
 const FIELDS = Object.keys(VALID);
 

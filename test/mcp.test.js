@@ -45,7 +45,7 @@ test('handoff launcher helpers return {error:no_server} when no live server', as
   const env = { CLAUDE_CODE_SESSION_ID: `qf3-test-${randomUUID()}` };
   assert.equal((await getBucketSummary(env)).error, 'no_server');
   assert.equal((await loadHandoff(env, {})).error, 'no_server');
-  assert.equal((await prepareHandoff(env, { paths_to_keep: [], summary: 'x' })).error, 'no_server');
+  assert.equal((await prepareHandoff(env, { summary: 'x' })).error, 'no_server');
 });
 
 // These pin the launcher's own exports, re-exported from index.js: a caller of these helpers gets URLs and
@@ -56,7 +56,7 @@ test('every no-server launcher reply is free of metric keys', async () => {
     watcherStatus(noServerEnv()),
     getBucketSummary(noServerEnv()),
     loadHandoff(noServerEnv(), {}),
-    prepareHandoff(noServerEnv(), { paths_to_keep: [], summary: 'x' }),
+    prepareHandoff(noServerEnv(), { summary: 'x' }),
     rotateSession(noServerEnv(), {}),
   ]);
   for (const res of replies) {

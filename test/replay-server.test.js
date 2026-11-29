@@ -59,7 +59,7 @@ function playbackFixture(rows, tail) {
   const store = openStore(join(dir, 'store.sqlite'));
   const watcher = createWatcherComposition({
     sessionId: 'playback', sourceLocator: path, projectId: null, projectRoot: dir,
-    stateDir: dir, store, isIgnored: null,
+    stateDir: dir, store,
   });
   const driver = createClaudeCodeSourceDriver({ sourceLocator: path, firstReadableTransition: 'replace' });
   const index = indexTranscript(path);
@@ -133,6 +133,42 @@ test('a complete non-usage row after the final indexed row is submitted by the f
     assert.ok(fx.watcher.getBucketData().currentTurnSeq >= turnsBefore,
       'the final unbounded advance applied the frame it returned');
   } finally { fx.controller.stop(); closeStore(fx.store); rmSync(fx.dir, { recursive: true, force: true }); }
+});
+
+// Playback composes its watcher with no symbol port, so a file the Source read and the disk still holds values S as R whatever its format. The file is long enough that R clips it while A shows every line, so A is the control that the held file moves the baseline at all.
+test('Transcript Playback over the real controller values a held supported file at S as at R, with A reading apart', () => {
+  const lines = Array.from({ length: 60 }, (_, index) => `export function f${index + 1}() { return ${index + 1}; }`);
+  const fileDir = mkdtempSync(join(tmpdir(), 'sw-replay-file-'));
+  const file = join(fileDir, 'big.js');
+  writeFileSync(file, `${lines.join('\n')}\n`);
+  const numbered = lines.map((line, index) => `${index + 1}\t${line}`).join('\n');
+  const rows = [
+    userRow({ uuid: 'u-root', parent: null, text: 'start', second: 1 }),
+    { ...usageRow({ uuid: 'a-one', parent: 'u-root', id: 'm1', output: 5, cacheRead: 5000, second: 2 }),
+      message: { id: 'm1', role: 'assistant', model: 'claude-opus-4-8', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: file } }],
+        usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0 } } },
+    { type: 'user', uuid: 'r-one', parentUuid: 'a-one', isSidechain: false, timestamp: '2026-07-01T00:00:03Z',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: numbered }] } },
+    usageRow({ uuid: 'a-two', parent: 'r-one', id: 'm2', output: 5, cacheRead: 6000, second: 4 }),
+  ];
+  const fx = playbackFixture(rows, null);
+  try {
+    stepOnce(fx.controller);
+    stepOnce(fx.controller);
+    assert.equal(fx.controller.progress.current, 2);
+    assert.notEqual(fx.watcher.getHeldLines(file), null, 'the playback watcher holds the file');
+
+    const baselineAt = (tier) => {
+      fx.watcher.applyScores({ [file]: tier });
+      return fx.watcher.getHistory()[1].bDefault;
+    };
+    // The tier is set apart from its previous one at each step, so each write changes it.
+    const atR = baselineAt('R');
+    const atS = baselineAt('S');
+    const atA = baselineAt('A');
+    assert.equal(atS, atR, 'with no port S is R');
+    assert.ok(atA > atR, `A shows every line where R clips them: ${atA} against ${atR}`);
+  } finally { fx.controller.stop(); closeStore(fx.store); rmSync(fx.dir, { recursive: true, force: true }); rmSync(fileDir, { recursive: true, force: true }); }
 });
 
 test('the controller drains every step of a multi-step frame into one ledger and restarts it on a segment change', () => {
@@ -222,13 +258,25 @@ describe('replay-server', () => {
   });
 
   // Playback owns the position the dashboard is reading, so a preview folded from the playback segment would
-  // describe a different application than the Apply it precedes. The route refuses instead of answering.
-  it('refuses a preview while playback holds the controller', async () => {
-    const res = await fetch(`${instance.url}/api/preview`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: {} }),
-    });
+  // describe a different application than the Apply it precedes. The route refuses instead of answering, and a
+  // score write is refused the same way, whatever its body.
+  it('refuses a preview and a score write while playback holds the controller', async () => {
+    for (const path of ['/api/preview', '/api/user-overrides']) {
+      for (const body of [{ scores: {} }, { overrides: {} }]) {
+        const res = await fetch(`${instance.url}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        assert.equal(res.status, 409, `${path} ${JSON.stringify(body)}`);
+        assert.equal((await res.json()).error, 'replay_active');
+      }
+    }
+  });
+
+  // The candidates are the live watcher's while the dashboard shows the playback, so the read is refused like the writes.
+  it('refuses the score candidates while playback holds the controller', async () => {
+    const res = await fetch(`${instance.url}/api/score-candidates`);
     assert.equal(res.status, 409);
     assert.equal((await res.json()).error, 'replay_active');
   });

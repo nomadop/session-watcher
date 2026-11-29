@@ -29,7 +29,7 @@ test('E2E linkage: prepare → load(primary) → fold captures load_token → ar
   try {
     // 1. Producer prepares a handoff keeping one real, bucket-candidate file.
     producer.touchBucketPaths(['k.js'], { content: 'export const k = 1;\n' });
-    const token = await producer.prepareHandoff({ paths_to_keep: [{ path: 'k.js' }], summary: 'carry me' });
+    const token = await producer.prepareHandoff({ summary: 'carry me' });
 
     // handoff row has hp (content_hash_prepare on the matched candidate) + bucket_snapshot server-side.
     const stored0 = JSON.parse(producer.store._db.prepare("SELECT paths_to_keep FROM handoff WHERE load_token=?").get(token).paths_to_keep);
@@ -86,7 +86,7 @@ test('E2E linkage holds for an AUTO-MATCH load too — load_token back-filled fr
   const producer = await bootTestServer({ disableTelemetrySweep: true });
   try {
     producer.touchBucketPaths(['k.js'], { content: 'export const k = 1;\n' });
-    const token = await producer.prepareHandoff({ paths_to_keep: [{ path: 'k.js' }], summary: 'carry me' });
+    const token = await producer.prepareHandoff({ summary: 'carry me' });
     const consumer = await producer.bootSecondConsumer();
     // Auto-match load: NO load_token param — the server resolves it (project-scoped, most-recent
     // auto-match, excluding the producer's own session) and returns the resolved token in the response,

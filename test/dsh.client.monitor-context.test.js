@@ -246,8 +246,6 @@ test('the keys move the cursor over the drawn calls: one at a time, ten with shi
   assert.equal(key(8, 'ArrowLeft', true), 1);
   assert.equal(key(3, 'Home'), 1);
   assert.equal(key(3, 'End'), 8);
-  assert.equal(key(null, 'ArrowRight'), 1, 'with no cursor yet the first key puts it on the first call');
-  assert.equal(key(null, 'ArrowLeft'), 1);
   assert.equal(key(1, 'PageDown'), 2);
   assert.equal(key(2, 'PageUp'), 8, 'before the first seal it wraps to the last, whose first call after it reported nothing');
   assert.equal(key(1, 'a'), null, 'any other key is not the cursor\'s');
@@ -271,15 +269,14 @@ test('the compactions are stepped to from the call the readout shows, which a ho
   assert.equal(page(1, 'PageUp', undefined), 8, 'from the cursor, which no seal is before: round to the last');
   assert.equal(page(8, 'PageDown', 3), 5);
   assert.equal(page(3, 'PageUp', 8), 5);
-  assert.equal(cursorKeyAt(series, null, 'PageDown', false, 5), 8, 'a hover shows a call before any cursor is placed');
   assert.equal(page(8, 'ArrowRight', 3), 8, 'the arrows keep to the cursor');
 });
 
-test('a jump to the next or previous compaction goes by the call each lands on, wraps round and starts at the ends with no cursor', () => {
+test('a jump to the next or previous compaction goes by the call each lands on and wraps at the ends', () => {
   const series = seriesOf(ROWS, CALLS);
   const step = (current, direction) => sealStepAt(series, current, direction);
-  assert.deepEqual([null, 1, 2, 3, 5, 8].map(current => step(current, 1)), [2, 2, 5, 5, 8, 2]);
-  assert.deepEqual([null, 1, 2, 5, 6, 8].map(current => step(current, -1)), [8, 8, 8, 2, 5, 5]);
+  assert.deepEqual([1, 2, 3, 5, 8].map(current => step(current, 1)), [2, 5, 5, 8, 2]);
+  assert.deepEqual([1, 2, 5, 6, 8].map(current => step(current, -1)), [8, 8, 2, 5, 5]);
   assert.equal(step(8, -1), 5, 'a cursor on a landing is past that seal, not on it');
   assert.equal(step(8, 1), 2);
 });
@@ -296,14 +293,15 @@ test('the cursor marks both curves where visible, including beyond the crossing,
   assert.equal(cursorOf(edge, 3).uncompressedY, null, 'a point above the axis limit stays off-scale even if its pixel rounds to the edge');
 });
 
-test('the readout identifies the call and gives both stocks, including past the crossing, and the deepening line if present', () => {
+test('the readout identifies the call, gives both stocks and totals through that call, and keeps the totals unknown after missing stock', () => {
   const series = seriesOf(ROWS, CALLS);
-  assert.equal(readoutOf(series, 1450, null, t), null);
-  assert.deepEqual(readoutOf(series, 1450, 5, t), ['第 5/8 次调用 · seq 14 · 压缩 #2 后首次', '实际 1,300 · 未压缩 1,450 · 渐深线 1,450']);
-  assert.deepEqual(readoutOf(series, 1450, 8, t), ['第 8/8 次调用 · seq 17', '实际 1,500 · 未压缩 1,650 · 渐深线 1,450']);
-  assert.deepEqual(readoutOf(series, null, 8, t), ['第 8/8 次调用 · seq 17', '实际 1,500 · 未压缩 1,650']);
-  assert.deepEqual(readoutOf(series, 1450, 6, t), ['第 6/8 次调用 · seq 15', '实际 1,400 · 未压缩 1,550 · 渐深线 1,450']);
-  assert.deepEqual(readoutOf(series, 1450, 2, localized(en)), ['Call 2/8 · seq 11 · first after compaction #1', 'Actual 1,100 · Uncompressed 1,200 · Deepening line 1,450']);
+  const unknown = '累计输入 token：实际 — · 未压缩 —';
+  assert.deepEqual(readoutOf(series, 1450, 5, t), ['第 5/8 次调用 · seq 14 · 压缩 #2 后首次', '实际 1,300 · 未压缩 1,450 · 渐深线 1,450', unknown]);
+  assert.deepEqual(readoutOf(series, 1450, 8, t), ['第 8/8 次调用 · seq 17', '实际 1,500 · 未压缩 1,650 · 渐深线 1,450', unknown]);
+  assert.deepEqual(readoutOf(series, null, 8, t), ['第 8/8 次调用 · seq 17', '实际 1,500 · 未压缩 1,650', unknown]);
+  assert.deepEqual(readoutOf(series, 1450, 6, t), ['第 6/8 次调用 · seq 15', '实际 1,400 · 未压缩 1,550 · 渐深线 1,450', unknown]);
+  assert.deepEqual(readoutOf(series, 1450, 2, localized(en)), ['Call 2/8 · seq 11 · first after compaction #1', 'Actual 1,100 · Uncompressed 1,200 · Deepening line 1,450', 'Cumulative input tokens: Actual 2,100 · Uncompressed 2,200']);
+  assert.equal(readoutOf(seriesOf([], [call(1, 0)]), null, 1, t)[2], '累计输入 token：实际 0 · 未压缩 0');
 });
 
 // ── The cache section ────────────────────────────────────────────────────────
@@ -565,9 +563,10 @@ const attr = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 const withClass = (html, className) => [...html.matchAll(new RegExp(`<([a-z0-9]+)\\s[^>]*class="${className}"[^>]*>(.*?)</\\1>`, 'gs'))].map(match => match[2]);
 const textOf = html => html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, '\'').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
-test('a ready page is the readout waiting for a cursor, the count line, the chart with its heading, seal buttons, facts and legend, the cache section, the note and the unit once', () => {
+test('a ready page shows the last drawn call above the count, chart, cache section, note and unit', () => {
   const html = view(ready(VIEW_CALLS));
-  assert.equal(textOf(withClass(html, 'sw-cx-read')[0]), '悬停输入存量图，或聚焦后按 ← →（按住 Shift 加大步长；PageUp/PageDown 跳到压缩处）。');
+  assert.match(textOf(withClass(html, 'sw-cx-read')[0]), /^第 7\/7 次调用 · seq 7实际 1,400 · 未压缩 1,560 · 渐深线 1,300/);
+  assert.equal(textOf(withClass(html, 'sw-cx-hint')[0]), '悬停输入存量图，或聚焦后按 ← →（按住 Shift 加大步长；PageUp/PageDown 跳到压缩处）。');
   assert.match(html, /<div class="sw-cx-read" aria-live="polite">/);
   assert.equal(textOf(withClass(html, 'sw-cx-ctx')[0]), '压缩 3 次 · 主调用 7 次');
   assert.equal(textOf(withClass(html, 'sw-cx-h')[0]), '输入存量‹ 压缩 ›');
@@ -746,13 +745,25 @@ test('the list holds a row for each compaction by its rebuild, a button that nam
 test('a cursor puts the readout and a line with its points on the chart, and a hover takes the readout over from it', () => {
   const placed = reduceContext(createContextState(), { type: 'cursor', at: 4 });
   const html = view(ready(VIEW_CALLS), { state: placed });
-  assert.deepEqual([...withClass(html, 'sw-cx-read')[0].matchAll(/<span class="sw-cx-r[^"]*">(.*?)<\/span>/g)].map(match => textOf(match[1])), ['第 4/7 次调用 · seq 4 · 压缩 #2 后首次', '实际 1,250 · 未压缩 1,400 · 渐深线 1,300']);
+  assert.deepEqual([...withClass(html, 'sw-cx-read')[0].matchAll(/<span class="sw-cx-r[^"]*">(.*?)<\/span>/g)].map(match => textOf(match[1])), ['第 4/7 次调用 · seq 4 · 压缩 #2 后首次', '实际 1,250 · 未压缩 1,400 · 渐深线 1,300', '累计输入 token：实际 4,550 · 未压缩 4,900']);
   assert.equal(tagsOf(html, 'sw-cx-cur').length, 1);
   assert.deepEqual([tagsOf(html, 'sw-cx-curdot').length, tagsOf(html, 'sw-cx-curdot sw-cx-curp').length], [1, 1], 'a point on the actual line and one on the uncompressed line');
   const hovered = view(ready(VIEW_CALLS), { state: reduceContext(placed, { type: 'hover', at: 7 }) });
-  assert.deepEqual([...withClass(hovered, 'sw-cx-read')[0].matchAll(/<span class="sw-cx-r[^"]*">(.*?)<\/span>/g)].map(match => textOf(match[1])), ['第 7/7 次调用 · seq 7', '实际 1,400 · 未压缩 1,560 · 渐深线 1,300'], 'past the crossing');
+  assert.deepEqual([...withClass(hovered, 'sw-cx-read')[0].matchAll(/<span class="sw-cx-r[^"]*">(.*?)<\/span>/g)].map(match => textOf(match[1])), ['第 7/7 次调用 · seq 7', '实际 1,400 · 未压缩 1,560 · 渐深线 1,300', '累计输入 token：实际 8,600 · 未压缩 9,420'], 'past the crossing');
   assert.deepEqual([tagsOf(hovered, 'sw-cx-curdot').length, tagsOf(hovered, 'sw-cx-curdot sw-cx-curp').length], [1, 0], 'the off-scale point is read but not drawn');
-  assert.equal(tagsOf(view(ready(VIEW_CALLS)), 'sw-cx-cur').length, 0, 'no cursor, no line');
+  const left = reduceContext(reduceContext(placed, { type: 'hover', at: 7 }), { type: 'leave' });
+  assert.equal(view(ready(VIEW_CALLS), { state: left }), html, 'leaving restores the manually placed cursor');
+});
+
+test('the default readout and marker use the last drawn call, not a trailing call without stock', () => {
+  const calls = [...VIEW_CALLS, call(8, null)];
+  const result = ready(calls);
+  const html = view(result);
+  assert.match(textOf(withClass(html, 'sw-cx-read')[0]), /^第 7\/8 次调用 · seq 7/);
+  const markerX = stockGeometryOf(seriesOf(VIEW_ROWS, calls), 1300, 392, t).points.at(-1).x;
+  assert.deepEqual(tagsOf(html, 'sw-cx-cur').map(tag => attr(tag, 'x1')), [String(markerX)]);
+  const hover = reduceContext(createContextState(), { type: 'hover', at: 2 });
+  assert.equal(view(result, { state: reduceContext(hover, { type: 'leave' }) }), html, 'leaving without a manual cursor restores the default');
 });
 
 // The view is a function over its props with no hook, so its element tree is read by calling the function components in it.
@@ -809,7 +820,7 @@ test('a seal\'s hit area places the cursor on the call its jump lands on, and th
   assert.deepEqual([previous.props['aria-label'], next.props['aria-label']], ['上一次压缩', '下一次压缩']);
 });
 
-test('the chart takes the keys that move its cursor and the focus that places it, and stops the keys it takes and no others', () => {
+test('the chart handles only its navigation keys and steps back from the default last call', () => {
   const press = (state, key, shiftKey = false) => {
     const { all, dispatched } = treeOf({ state });
     const prevented = [];
@@ -823,19 +834,13 @@ test('the chart takes the keys that move its cursor and the focus that places it
   assert.deepEqual(press(at(3), 'Home').actions, [{ type: 'cursor', at: 1 }]);
   assert.deepEqual(press(at(3), 'PageDown').actions, [{ type: 'cursor', at: 4 }]);
   assert.deepEqual(press(at(3), 'PageUp').actions, [{ type: 'cursor', at: 2 }]);
-  assert.deepEqual(press(createContextState(), 'ArrowRight').actions, [{ type: 'cursor', at: 1 }]);
+  assert.deepEqual(press(createContextState(), 'ArrowLeft'), { actions: [{ type: 'cursor', at: 6 }], prevented: ['ArrowLeft'] });
+  assert.deepEqual(press(createContextState(), 'ArrowRight').actions, [{ type: 'cursor', at: 7 }]);
   assert.deepEqual(press(reduceContext(at(3), { type: 'hover', at: 5 }), 'PageUp').actions, [{ type: 'cursor', at: 4 }], 'the compactions are stepped from the call the readout shows');
   assert.deepEqual(press(reduceContext(at(3), { type: 'hover', at: 5 }), 'PageDown').actions, [{ type: 'cursor', at: 6 }]);
   assert.deepEqual(press(reduceContext(at(3), { type: 'hover', at: 5 }), 'ArrowRight').actions, [{ type: 'cursor', at: 4 }], 'the arrows from the cursor');
   assert.deepEqual(press(at(3), 'a'), { actions: [], prevented: [] });
   assert.deepEqual(press(at(3), 'Tab'), { actions: [], prevented: [] });
-  const focused = (state) => {
-    const { all, dispatched } = treeOf({ state });
-    all('sw-cx-svg')[0].props.onFocus();
-    return dispatched;
-  };
-  assert.deepEqual(focused(createContextState()), [{ type: 'cursor', at: 1 }], 'a first focus places the cursor on the first call');
-  assert.deepEqual(focused(at(3)), [], 'a later one leaves it');
 });
 
 test('a press on a row of the list jumps to its call, the slider sets the share and a fold records how it was opened', () => {

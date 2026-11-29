@@ -5,13 +5,14 @@
 // real Store on a temp database, wired only through the host's own composition root. The frames are taken from
 // `driver.advance()` and inspected directly, because the transition and its capture mode are the subject here —
 // a test that only looked at the aftermath could not tell a `replace` from a rebuild that happened to agree.
-import test, { beforeEach, afterEach } from 'node:test';
+import test, { afterEach, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, unlinkSync, statSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { openStore, closeStore } from '../lib/store.js';
+import { openStore, closeStore, closeStoreGlobal, initStore } from '../lib/store.js';
+import { advanceRateLampToCurrent, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { createWatcherComposition } from '../server.js';
 import { createClaudeCodeSourceDriver } from '../lib/harness/claude-code/source-driver.js';
 import {
@@ -46,13 +47,13 @@ const readStep = ({ tag, parent, absPath, cacheRead }) => [
 
 // One persisted explicit epoch carrying step and path telemetry, followed by a POPULATED OPEN segment. The
 // compact summary is a null-parent root with a call behind it, which is the only evidence that opens an epoch.
-function baseRows(absPath) {
+function baseRows(absPath, session = '') {
   return [
-    ...readStep({ tag: 'a1', parent: null, absPath, cacheRead: 100000 }),
-    ...readStep({ tag: 'a2', parent: 'r-a1', absPath, cacheRead: 102000 }),
+    ...readStep({ tag: `${session}a1`, parent: null, absPath, cacheRead: 100000 }),
+    ...readStep({ tag: `${session}a2`, parent: `r-${session}a1`, absPath, cacheRead: 102000 }),
     compactSummary({ uuid: 'c1', timestamp: ts(3), text: 'summary one' }),
-    ...readStep({ tag: 'b1', parent: 'c1', absPath, cacheRead: 3000 }),
-    ...readStep({ tag: 'b2', parent: 'r-b1', absPath, cacheRead: 5000 }),
+    ...readStep({ tag: `${session}b1`, parent: 'c1', absPath, cacheRead: 3000 }),
+    ...readStep({ tag: `${session}b2`, parent: `r-${session}b1`, absPath, cacheRead: 5000 }),
   ];
 }
 
@@ -63,7 +64,7 @@ function compose({ sessionId = 'sid-repl', sourceLocator }) {
   stores.push(store);
   const watcher = createWatcherComposition({
     sessionId, sourceLocator, projectId: PROJECT, projectRoot: PROJECT,
-    stateDir: join(dir, 'state'), store, isIgnored: null,
+    stateDir: join(dir, 'state'), store,
     workingTree: treeOf({ [`${PROJECT}/alpha.js`]: linesText(LINES) }, CC_HOME),
   });
   return { store, watcher };
@@ -249,4 +250,98 @@ test('[delta] post-rotation replace clears retained live measurement history wit
     'the retained pre-rotation history was cleared, leaving only the replacement Source\'s calls');
   assert.deepEqual(archivalKeys(store), archivedAfterRotation,
     'and no archived profile or telemetry row changed');
+});
+
+// ── A user's scores across a rotate and a real replace ───────────────────────
+// Session A is read to its end and rotated to session B, whose Source holds the same compact boundary UUID as A's and
+// the same file; B's driver has read it by then, and its inode changes under it, which is the driver's own `replace`
+// frame, rebuilt and renumbered by the Source it now reads. The first read the Rate Lamp manager takes of the rebuilt
+// watcher is taken straight after that frame, and the formal `B_default` it finds is held against the one a fresh
+// watcher over the same Source reads, scored and unscored.
+describe('scores across a session rotation and a Claude Code replace', () => {
+  const ALPHA = join(PROJECT, 'alpha.js');
+
+  beforeEach(() => {
+    initStore(join(dir, 'global.sqlite'));
+    _resetRateLampManagerForTest();
+  });
+  afterEach(() => {
+    _resetRateLampManagerForTest();
+    closeStoreGlobal();
+  });
+
+  function rotatedOntoB({ scoredInA }) {
+    const first = join(dir, 'a.jsonl');
+    writeFileSync(first, serialize(baseRows(ALPHA, 'A-')));
+    const { watcher } = compose({ sessionId: 'sid-score-a', sourceLocator: first });
+    const driverA = createClaudeCodeSourceDriver({ sourceLocator: first, firstReadableTransition: 'replace' });
+    for (let frame = driverA.advance({ captureMode: 'replay' }); frame; frame = driverA.advance({ captureMode: 'replay' })) {
+      watcher.applyHarnessFrame(frame);
+    }
+    assert.equal(watcher.getStatus().segment, 1, 'precondition: A\'s open segment follows its compact boundary');
+    if (scoredInA) assert.deepEqual(watcher.applyScores({ [ALPHA]: 'N' }).rejected, []);
+
+    const second = join(dir, 'b.jsonl');
+    writeFileSync(second, serialize(baseRows(ALPHA, 'B-')));
+    const driver = createClaudeCodeSourceDriver({ sourceLocator: second, firstReadableTransition: 'append' });
+    const initial = driver.advance({ captureMode: 'live' });
+    watcher.applyHarnessFrame({
+      transition: 'rotate', sessionId: 'sid-score-b', sourceLocator: second,
+      batches: initial.batches, sourceObserved: true, captureMode: 'live',
+    });
+    return { watcher, driver, second };
+  }
+
+  // The inode of B's Source changes under the driver that has read it.
+  function replaceB({ watcher, driver, second }) {
+    const swap = `${second}.swap`;
+    writeFileSync(swap, serialize(baseRows(ALPHA, 'B-')));
+    renameSync(swap, second);
+    const frame = driver.advance({ captureMode: 'live' });
+    assert.equal(frame.transition, 'replace');
+    watcher.applyHarnessFrame(frame);
+  }
+
+  // What a fresh watcher over `locator` reads of the first frame, scored on alpha.js or not.
+  function firstReadOf(locator, { scored, sessionId }) {
+    const { watcher } = compose({ sessionId, sourceLocator: locator });
+    const driver = createClaudeCodeSourceDriver({ sourceLocator: locator, firstReadableTransition: 'replace' });
+    watcher.applyHarnessFrame(driver.advance({ captureMode: 'replay' }));
+    if (scored) assert.deepEqual(watcher.applyScores({ [ALPHA]: 'N' }).rejected, []);
+    return advanceRateLampToCurrent(watcher, sessionId).status.B_default;
+  }
+
+  const tierOf = watcher => watcher.getBucketData().paths.find(row => row.path === ALPHA).tier;
+
+  test('a replace of B does not give it the scores A held, though its rebuilt segment has the number A\'s scores were written in', () => {
+    const rotated = rotatedOntoB({ scoredInA: true });
+    assert.equal(tierOf(rotated.watcher), 'A', 'the rotate left A\'s scores with A\'s segment');
+    assert.equal(rotated.watcher.getStatus().segment, 3, 'precondition: B\'s live segment number is past the rebuilt Source\'s');
+
+    replaceB(rotated);
+
+    assert.equal(rotated.watcher.getStatus().segment, 1, 'precondition: the rebuilt number is the one A\'s scores were written under');
+    assert.equal(tierOf(rotated.watcher), 'A');
+    const bDefault = advanceRateLampToCurrent(rotated.watcher, 'sid-score-b').status.B_default;
+    const unscored = firstReadOf(rotated.second, { scored: false, sessionId: 'sid-score-control-default' });
+    const scored = firstReadOf(rotated.second, { scored: true, sessionId: 'sid-score-control-scored' });
+    assert.notEqual(scored, unscored, 'precondition: scoring alpha.js moves the formal B');
+    assert.equal(bDefault, unscored, 'the first read after the replace is at the default tiers');
+  });
+
+  test('scores written in B survive its replace, which renumbers the segment they were written in', () => {
+    const rotated = rotatedOntoB({ scoredInA: false });
+    assert.deepEqual(rotated.watcher.applyScores({ [ALPHA]: 'N' }).rejected, []);
+    assert.equal(rotated.watcher.getStatus().segment, 3, 'precondition: B\'s live segment number is not the rebuilt Source\'s');
+
+    replaceB(rotated);
+
+    assert.equal(rotated.watcher.getStatus().segment, 1);
+    assert.equal(tierOf(rotated.watcher), 'N');
+    const bDefault = advanceRateLampToCurrent(rotated.watcher, 'sid-score-b').status.B_default;
+    const unscored = firstReadOf(rotated.second, { scored: false, sessionId: 'sid-score-control-default' });
+    const scored = firstReadOf(rotated.second, { scored: true, sessionId: 'sid-score-control-scored' });
+    assert.notEqual(scored, unscored, 'precondition: scoring alpha.js moves the formal B');
+    assert.equal(bDefault, scored, 'the first read after the replace is at the scored tiers');
+  });
 });

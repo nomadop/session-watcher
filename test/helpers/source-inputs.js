@@ -1,5 +1,5 @@
 // test/helpers/source-inputs.js — fold inputs for the measurement source fold, written by hand in the canonical Observation shapes.
-// What a harness adapter hands the fold per event is `{ seq, observations, diagnostics, sealed?, mainCall }`; here each builder gives one event's input without its seq, and `sourceLog` lays a list of them out in log order, the seq the index. A `sealed` entry given as a builder's result is resolved to the seq that result landed at.
+// What a harness adapter hands the fold per event is `{ seq, observations, diagnostics, sealed?, settles?, mainCall }`; here each builder gives one event's input without its seq, and `sourceLog` lays a list of them out in log order, the seq the index. A `sealed` entry given as a builder's result is resolved to the seq that result landed at.
 
 /** A usage as the Observations carry it. */
 export const usage = (cacheRead, { input = 2, output = 40, cacheWrite = 100 } = {}) => ({ input, output, cacheRead, cacheWrite });
@@ -39,6 +39,9 @@ export const reads = toolUseId => draft({
     { type: 'tool-result', toolUseId, content: 'R', isError: false, resultMeta: { meta: null, error: null }, provenance: 'harness' },
   ],
 });
+
+/** An event that closes the step of the main calls before it and yields no Observation: a step's end, or the start of the next. */
+export const settle = () => draft({ settles: true });
 
 /** A true epoch boundary. */
 export const boundary = () => draft({ observations: [{ type: 'epoch-boundary', provenance: 'harness' }] });

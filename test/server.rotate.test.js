@@ -16,7 +16,10 @@ import {
 import { createServer, createWatcherComposition, _setServerTestClock, SNAPSHOT_THROTTLE_MS } from '../server.js';
 import { strictWatcherFacade } from './helpers/server-boot.js';
 import { createClaudeCodeSourceDriver } from '../lib/harness/claude-code/source-driver.js';
-import { assistantToolUse, chain, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
+import {
+  assistantObservation, assistantToolUse, chain, compactSummary, toolResult, ts, usage, userMessage,
+} from './helpers/transcript-fixtures.js';
+import { CC_HOME, ccReadResultText, linesText, watchedTree } from './helpers/attribution-fixtures.js';
 
 // One measured step plus its result, as its own chain root.
 const measuredRows = (tag, cacheRead) => chain([
@@ -34,10 +37,10 @@ const writeRows = (dir, name, rows) => {
   return path;
 };
 
-function bootOwner({ sessionId, sourceLocator, projectsRoot, stateDir, dir, createSourceDriver }) {
+function bootOwner({ sessionId, sourceLocator, projectsRoot, stateDir, dir, createSourceDriver, workingTree, persistResourceScores }) {
   const store = openStore(join(dir, `store-${sessionId}.sqlite`));
   const watcher = createWatcherComposition({
-    sessionId, sourceLocator, projectId: null, projectRoot: dir, stateDir, store, isIgnored: null,
+    sessionId, sourceLocator, projectId: null, projectRoot: dir, stateDir, store, workingTree, persistResourceScores,
   });
   const handle = createServer({
     watcher: strictWatcherFacade(watcher), pollIntervalMs: 0, sessionId, onIdleShutdown: null,
@@ -60,16 +63,16 @@ function pump(handle) {
   handle.runPollTick();
 }
 
-async function withOwner(fn, { seedDiscovery = true, createSourceDriver } = {}) {
+async function withOwner(fn, { seedDiscovery = true, createSourceDriver, rowsOld = null, workingTree, persistResourceScores } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sw-rotate-'));
   const stateDir = join(dir, 'state');
   mkdirSync(stateDir, { recursive: true });
   const projectsRoot = join(dir, 'projects');
   const projRoot = join(projectsRoot, 'encoded-cwd');
   mkdirSync(projRoot, { recursive: true });
-  const pathOld = writeRows(projRoot, 'sess-old.jsonl', measuredRows('old', 1000));
+  const pathOld = writeRows(projRoot, 'sess-old.jsonl', rowsOld ?? measuredRows('old', 1000));
 
-  const owner = bootOwner({ sessionId: 'sess-old', sourceLocator: pathOld, projectsRoot, stateDir, dir, createSourceDriver });
+  const owner = bootOwner({ sessionId: 'sess-old', sourceLocator: pathOld, projectsRoot, stateDir, dir, createSourceDriver, workingTree, persistResourceScores });
   const { server, stopTimers } = owner.handle;
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
@@ -338,4 +341,56 @@ test('the rotation Rate Lamp advance makes the next advance for that session a c
     flushPendingPersistsSync();
     assert.ok(getLiveLedger('sess-coalesce'), 'the coalesced write still landed');
   });
+});
+
+// ── Resource scores across rotation ──────────────────────────────────────────
+// A session's scores are kept in the Store under its own id, so a rotate away leaves them and a rotate back takes them
+// again, from the epoch the Source ends in and not from a boundary its history passes on the way.
+
+const SCORED_FILE = '/repo/vendor/a.js';
+const SCORED_LINES = ['alpha', 'beta', 'gamma', 'delta'].map((name, index) => `const ${name} = ${index + 1};`);
+
+// A session that reads the file, is compacted, and reads it again: two epochs, the second the one it ends in.
+function epochRows(tag) {
+  const read = (step) => [
+    assistantToolUse({
+      uuid: `a${step}-${tag}`, messageId: `m${step}-${tag}`, toolUseId: `t${step}-${tag}`, name: 'Read', input: { file_path: SCORED_FILE },
+      timestamp: ts(step), usage: usage({ cacheRead: 20_000 + step * 1_000, output: 5 }),
+    }),
+    toolResult({ uuid: `r${step}-${tag}`, parentUuid: `a${step}-${tag}`, toolUseId: `t${step}-${tag}`, content: ccReadResultText(SCORED_LINES), timestamp: ts(step) }),
+  ];
+  const done = (step) => assistantObservation({
+    uuid: `a${step}-${tag}`, messageId: `m${step}-${tag}`, blocks: [{ type: 'text', text: 'Done.' }], timestamp: ts(step),
+    usage: usage({ cacheRead: 20_000 + step * 1_000, output: 5 }),
+  });
+  return chain([
+    userMessage({ uuid: `u0-${tag}`, text: 'Work on the module.', timestamp: ts(0) }),
+    ...read(1), done(2),
+    compactSummary({ uuid: `c-${tag}`, timestamp: ts(3) }),
+    ...read(4), done(5),
+  ]);
+}
+
+const scoredTree = () => watchedTree({ [SCORED_FILE]: linesText(SCORED_LINES) }, CC_HOME);
+const tierInOwner = (watcher) => watcher.scoreCandidates().find(({ key }) => key === SCORED_FILE)?.tier;
+const score = (port, tier) => fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scores: { [SCORED_FILE]: tier } }),
+}).then(r => r.json());
+
+test('POST /api/rotate: a session\'s scores leave with it and come back with it, though its history passes an epoch boundary', async () => {
+  await withOwner(async (ctx) => {
+    const pathB = writeRows(ctx.projRoot, 'sess-b.jsonl', epochRows('b'));
+    assert.equal(ctx.watcher.getStatus().segment, 1, 'precondition: the Source ends in its second epoch');
+    assert.equal((await score(ctx.port, 'N')).changed, true);
+
+    assert.equal((await rotate(ctx.port, { session_id: 'sess-b', transcript_path: pathB })).ok, true);
+    assert.equal(tierInOwner(ctx.watcher), 'A', 'the session rotated into inherits none');
+    assert.equal((await score(ctx.port, 'R')).changed, true);
+
+    assert.equal((await rotate(ctx.port, { session_id: 'sess-old', transcript_path: ctx.pathOld })).ok, true);
+    assert.equal(tierInOwner(ctx.watcher), 'N', 'the scores of the session rotated back to are restored in the first frame');
+
+    assert.equal((await rotate(ctx.port, { session_id: 'sess-b', transcript_path: pathB })).ok, true);
+    assert.equal(tierInOwner(ctx.watcher), 'R', 'and those of the session left in between were not deleted');
+  }, { rowsOld: epochRows('old'), workingTree: scoredTree().workingTree, persistResourceScores: true });
 });

@@ -42,8 +42,8 @@ export function attemptRow(id, overrides = {}) {
   };
 }
 
-/** The `inner-monitor` answer's value for `attempts` and `handoffs`. */
-export const rowsValue = (attempts, handoffs = []) => ({ attempts, handoffs });
+/** The `inner-monitor` answer's value for `attempts`, `handoffs` and `scores`. */
+export const rowsValue = (attempts, handoffs = [], scores = []) => ({ attempts, handoffs, scores });
 
 /** The moment a handoff row is delivered at; its default `createdAt` lies three hours before it. */
 export const HANDOFF_TIME = 100_000_000;
@@ -70,6 +70,32 @@ export const handoffRow = (id, overrides = {}) => ({
   nextTask: 'ship the handoff rows',
   ...overrides,
 });
+
+/**
+ * One calibration row as `scoreRowOf` shapes it, one applied after twenty main calls of the segment `epoch` unless `overrides` say otherwise; a `call` override is merged into the default call.
+ * @param {number} id
+ * @param {object} [overrides]
+ */
+export function scoreRow(id, overrides = {}) {
+  const { call, ...rest } = overrides;
+  return {
+    id,
+    revision: id + 2,
+    status: 'applied',
+    startedAt: 2_000 + id,
+    endedAt: 2_900 + id,
+    calls: 20,
+    epoch: 0,
+    reason: null,
+    call: {
+      state: 'received', endedAt: 2_500 + id, finish: 'stop', thrown: null, input: 'which tier does each resource still need', output: '{"scores":{},"others":"N"}',
+      usage: { input: 1_000, output: 40, cacheRead: 0, cacheWrite: 0 },
+      ...call,
+    },
+    change: { tiers: [{ key: '/work/a.js', from: 'A', to: 'N' }, { key: 'skill:tdd', from: 'N', to: 'A' }], resources: { before: 1_080, after: 2_087 }, u: null },
+    ...rest,
+  };
+}
 
 /** A failed attempt row, which has no slots and ends with the reason. */
 export const failedRow = id => attemptRow(id, { status: 'failed', reason: 'the response has no finish chunk', slots: null, endedAt: 1_800 + id });
@@ -107,7 +133,7 @@ export const handoffPayload = (row, overrides = {}) => ({
   files: [{ path: '/work/a.js', total: 12, runs: [{ offset: 3, lines: [{ number: 3, text: 'const a = 1;' }] }] }],
   lineage: [{ label: 'S1', headline: 'first session' }, { label: 'S2-S3', omitted: true }],
   turnPage: 'S1:1 U: first\nS1:1 A: note',
-  turns: [{ address: 'S1:1', user: 'first\nline', note: 'a note' }, { address: null, user: 'second', note: null }],
+  turns: [{ address: 'S1:1', user: 'first\nline', note: 'a note', rows: [] }, { address: null, user: 'second', note: null, rows: [] }],
   followUp: 'Handoff "tok-abc" is loaded.',
   ...overrides,
 });
@@ -159,3 +185,26 @@ export const slotValue = (key, overrides = {}) => ({
   events: [{ seq: key, type: 'user/message', visible: true, blocks: [{ type: 'text', text: 'the source' }], raw: { seq: key, type: 'user/message' } }],
   ...overrides,
 });
+
+/**
+ * The `inner-monitor/score` answer's value for `row`: the row as it stands, the seqs of its records, the request display, the response, the usage and the timing.
+ * @param {object} row
+ * @param {object} [overrides]
+ */
+export function scorePayload(row, overrides = {}) {
+  return {
+    row,
+    ids: { start: row.id, call: row.call.state === 'absent' ? null : row.id + 1, end: row.endedAt === null ? null : row.id + 2 },
+    request: {
+      options: { provider: 'p', model: 'm', purpose: 'bucket-score', sessionId: 's1' },
+      messages: { count: 6, tail: TAIL },
+      throughSeq: 9,
+      headerSeq: 1,
+      tools: { count: 1, definitions: [{ name: 'read', description: 'reads a file', parameters: {} }] },
+    },
+    response: { live: false, blocks: row.call.output === null ? [] : [{ type: 'text', text: row.call.output }], error: null, stream: [], finish: null, firstAt: null },
+    usage: { folded: row.call.usage, raw: null },
+    timing: { attempt: { startedAt: row.startedAt, endedAt: row.endedAt }, call: { startedAt: row.startedAt, endedAt: row.call.endedAt } },
+    ...overrides,
+  };
+}

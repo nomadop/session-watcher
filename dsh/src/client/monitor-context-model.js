@@ -28,17 +28,20 @@ export function amberLineOf(result, epoch) {
 
 /**
  * The calls of a cleared segment as the chart's series, `{ count, calls, drawn, peak, seals }`, or null where the marks do not match the count of rows or no call has a stock to draw. The n-th `post` mark belongs to the n-th row by order, not by ordinal.
- * Each of `calls` is `{ at, seq, stock, post, ordinal, uncompressed }`: `at` its place in the supplied calls counted from one, including calls without stock; `ordinal` that of its mark, null for any other call; `uncompressed` its stock plus each nonnegative known cut starting at its mark, whether or not the compaction has financial figures, null where `stock` is. `drawn` are the calls with a stock, `peak` one of them with the highest stock, and `seals` the marks as `{ ordinal, at, land }`: where the mark stands and the call a jump lands on, the first drawn call from there on, the last where none follows.
+ * Each of `calls` is `{ at, seq, stock, post, ordinal, uncompressed, cumulative }`: `at` its place in the supplied calls counted from one, including calls without stock; `ordinal` that of its mark, null for any other call; `uncompressed` its stock plus each nonnegative known cut starting at its mark, whether or not the compaction has financial figures, null where `stock` is. `cumulative` sums both series through that call as `{ actual, uncompressed }`, null if any stock is missing in that prefix. `drawn` are the calls with a stock, `peak` one of them with the highest stock, and `seals` the marks as `{ ordinal, at, land }`: where the mark stands and the call a jump lands on, the first drawn call from there on, the last where none follows.
  * `rows` are the rows of a settlement of `settlementsOf`, `calls` the `calls` of the host's `inner-monitor/settlement` answer; its count is the count of calls and not of the settlement's steps.
  */
 export function seriesOf(rows, calls) {
   if (calls.filter(({ post }) => post).length !== rows.length) return null;
   let mark = 0;
   let uncut = 0;
+  let cumulative = { actual: 0, uncompressed: 0 };
   const list = calls.map(({ seq, stock, post }, index) => {
     const compaction = post ? rows[mark++] : null;
     if (compaction !== null && compaction.cut !== null) uncut += Math.max(0, compaction.cut);
-    return { at: index + 1, seq, stock, post, ordinal: compaction?.ordinal ?? null, uncompressed: stock === null ? null : stock + uncut };
+    const uncompressed = stock === null ? null : stock + uncut;
+    cumulative = stock === null || cumulative === null ? null : { actual: cumulative.actual + stock, uncompressed: cumulative.uncompressed + uncompressed };
+    return { at: index + 1, seq, stock, post, ordinal: compaction?.ordinal ?? null, uncompressed, cumulative };
   });
   const drawn = list.filter(({ stock }) => stock !== null);
   if (drawn.length === 0) return null;
@@ -196,18 +199,17 @@ export function cursorOf(geometry, at) {
   return { x, y, uncompressedY: uncompressedY >= geometry.plotTop && uncompressedY <= geometry.foot ? round1(uncompressedY) : null };
 }
 
-/** The call the next compaction's seal (`direction` 1) or the previous one's (−1) lands on from `current`, null for no place yet, wrapping round at the ends. */
+/** The call the next compaction's seal (`direction` 1) or the previous one's (−1) lands on from `current`, wrapping round at the ends. */
 export function sealStepAt(series, current, direction) {
   const lands = series.seals.map(({ land }) => land);
-  const from = current ?? (direction > 0 ? 0 : series.count + 1);
-  const next = direction > 0 ? lands.find(land => land > from) : lands.findLast(land => land < from);
+  const next = direction > 0 ? lands.find(land => land > current) : lands.findLast(land => land < current);
   return next ?? (direction > 0 ? lands[0] : lands.at(-1));
 }
 
 const KEY_STRIDE = 10;
 
 /**
- * The call a key moves the cursor at `cursor` to, null for a key that is not the cursor's: the arrows go one drawn call, `KEY_STRIDE` with shift, and stop at the ends, Home and End go to either end and Page Down and Up to the next and the previous compaction from the call `shown`, the one the readout shows. With no cursor yet an arrow places it on the first drawn call.
+ * The call a key moves the cursor to, or null for another key: arrows step from the drawn call `cursor` by one call, or `KEY_STRIDE` with Shift, stopping at the ends. Home and End go to either end; Page Down and Up step by compaction from the call `shown` in the readout.
  */
 export function cursorKeyAt(series, cursor, key, shift, shown = cursor) {
   const { drawn } = series;
@@ -216,16 +218,14 @@ export function cursorKeyAt(series, cursor, key, shift, shown = cursor) {
   if (key === 'PageDown') return sealStepAt(series, shown, 1);
   if (key === 'PageUp') return sealStepAt(series, shown, -1);
   if (key !== 'ArrowLeft' && key !== 'ArrowRight') return null;
-  if (cursor === null) return drawn[0].at;
   const stride = (shift ? KEY_STRIDE : 1) * (key === 'ArrowLeft' ? -1 : 1);
   return drawn[Math.max(0, Math.min(drawn.length - 1, drawn.findIndex(({ at }) => at === cursor) + stride))].at;
 }
 
 /**
- * The readout for a drawn call `at`, or null for no call: its position, seq and any compaction mark, then both stocks and the deepening threshold if present.
+ * The readout for a drawn call `at`: its position, seq and any compaction mark, the stocks and any deepening threshold, and the cumulative input tokens through that call.
  */
 export function readoutOf(series, line, at, t) {
-  if (at === null) return null;
   const call = series.calls[at - 1];
   const where = [t('monitor.context.read.call', { at, total: series.count }), t('monitor.overview.seq', { seq: call.seq }), ...(call.post ? [t('monitor.context.read.seal', { ordinal: call.ordinal })] : [])];
   const stock = [
@@ -233,7 +233,11 @@ export function readoutOf(series, line, at, t) {
     t('monitor.context.read.uncompressed', { value: formatTokenCount(call.uncompressed) }),
     ...(line === null ? [] : [t('monitor.context.line', { value: formatTokenCount(line) })]),
   ];
-  return [where.join(PART_SEPARATOR), stock.join(PART_SEPARATOR)];
+  const cumulative = t('monitor.context.read.cumulative', {
+    actual: formatTokenCount(call.cumulative?.actual),
+    uncompressed: formatTokenCount(call.cumulative?.uncompressed),
+  });
+  return [where.join(PART_SEPARATOR), stock.join(PART_SEPARATOR), cumulative];
 }
 
 // ── The cache section ────────────────────────────────────────────────────────

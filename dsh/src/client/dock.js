@@ -3,6 +3,7 @@ import React from 'react';
 import { formatBr, formatU, formatDelta, formatPhase, phasePercent, formatTokens } from '../../../public/lib/format.js';
 import { computeLandmarkPositions, projectedX } from '../../../public/lib/xScale.js';
 import { resultSignalState, stateText } from './locales.js';
+import { contextStockOf } from './dock-readings.js';
 
 const h = React.createElement;
 
@@ -65,8 +66,7 @@ function track(rateLamp, t) {
 
 /** The context stock as one bar of two segments weighted by the rebuild baseline and the effective context, L less B capped at zero, and the rows that name them beside the smoothed growth. */
 function contextStock(status, rateLamp, t) {
-  const baseline = status.bDefault ?? status.B;
-  const effective = Math.max(0, status.L - baseline);
+  const { baseline, effective } = contextStockOf(status);
   return h('div', { className: 'sw-sec' },
     h('div', { className: 'sw-ctx-h' }, h('span', null, t('dock.stock')), h('span', null, formatTokens(status.L))),
     h('div', { className: 'sw-stock', 'aria-hidden': 'true' }, h('i', { 'data-k': 'base', style: { flex: baseline } }), h('i', { 'data-k': 'eff', style: { flex: effective } })),

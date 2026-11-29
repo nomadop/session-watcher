@@ -124,6 +124,19 @@ test('the input of the source fold is the reducer\'s answer with the event\'s se
   assert.equal('sealed' in batchless, false, 'only a carrier answers a sealed list');
 });
 
+test('the start and the end of a step settle the main calls before them, and no other event does', () => {
+  for (const event of [stepStart({ step: 1 }), stepEnd({ step: 1 })]) {
+    assert.deepEqual(foldInputOf(event), { observations: [], diagnostics: [], seq: event.seq, mainCall: false, settles: true });
+  }
+  const read = [{ id: 'call_read', name: 'read', arguments: '{"file_path":"src/a.js"}' }];
+  const others = [
+    turnStart(), turnEnd(), userMessage({ text: 'Where?' }), assistantMessage({ step: 1, toolCalls: read, usage: USAGE }),
+    toolCall({ step: 1, callId: 'call_read', name: 'read' }), toolResult({ step: 1, callId: 'call_read', text: 'a' }),
+    innerSealCarrier({ sourceEventSeqs: [1, 2] }), compactCheckpoint({ startSeq: 0, endSeq: 1 }),
+  ];
+  for (const event of others) assert.equal('settles' in foldInputOf(event), false, event.type);
+});
+
 test('a carrier\'s input lists the seqs it seals and is no main call; a malformed carrier gives its diagnostic and no list', () => {
   const carrier = innerSealCarrier({ sourceEventSeqs: [9, 3, 4, 5] });
   assert.deepEqual(foldInputOf(carrier), { observations: [], diagnostics: [], sealed: [9, 3, 4, 5], seq: carrier.seq, mainCall: false });

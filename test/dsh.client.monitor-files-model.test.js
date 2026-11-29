@@ -305,7 +305,7 @@ test('the files page lists the files in one group by their paths relative to the
   const [a, b] = model.groups[0].items;
   assert.deepEqual(a, {
     id: 'read:0', kind: 'file', skill: false, path: 'src/a.js', name: { dir: 'src/', base: 'a.js', cut: false }, total: 100,
-    runs: FILES[0].runs, withdrawn: [], text: null,
+    runs: FILES[0].runs, withdrawn: [], text: null, tier: 'A', selectedLines: 'all',
     count: [{ text: 'monitor.files.lines(count=3)', tone: null }],
     stat: { segments: 'monitor.files.segments(count=2)', chars: 'monitor.files.chars(count=12)', empty: null },
     bar: { title: 'monitor.files.bar.read(spans=1–2, 50)', marks: [{ left: 0, width: 2, withdrawn: false }, { left: 49, width: 1, withdrawn: false }] },

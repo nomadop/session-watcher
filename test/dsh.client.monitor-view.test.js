@@ -10,10 +10,11 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { InnerCompactionView, MonitorSplit, MonitorList, MonitorDrawer, MonitorToolbar } from '../dsh/src/client/monitor-view.js';
 import { SettlementDetail, PagedDetail, SETTLEMENT_PAGES, CallDetail, OverviewPage, RequestPage, ResponsePage, SummariesPage, CarriedPage, QuotePage, UsagePage, TimingPage, SlotDetail, SlotOverviewPage, SlotSummaryPage, SlotSourcePage, SlotToolsPage, SlotUsagePage,
-  HandoffDetail, HandoffOverviewPage, HandoffSummaryPage, HandoffFilesPage, HandoffTurnsPage, HandoffLineagePage } from '../dsh/src/client/monitor-drawer.js';
+  HandoffDetail, HandoffOverviewPage, HandoffSummaryPage, HandoffFilesPage, HandoffTurnsPage, HandoffLineagePage, ScoreOverviewPage, ScoreChangesPage, AuxiliaryUsagePage } from '../dsh/src/client/monitor-drawer.js';
 import { en, zh } from '../dsh/src/client/locales.js';
 import { SKIP_REASONS } from '../lib/llm-adapter/carrier-results.js';
 import { createViewState, reduceView, flattenRows, isOpen, LEAVES_LOADING, LEAVES_FAILED, DRAWER_DEFAULT_WIDTH, DRAWER_MIN_WIDTH, DRAWER_MAX_WIDTH } from '../dsh/src/client/monitor-state.js';
+import { createMonitorStores } from '../dsh/src/client/monitor-store.js';
 import { settlementsOf } from '../public/lib/compactionEconomics.js';
 import { innerMonitorProjection, createMonitorAccess, PREVIEW_SOURCE_CHARS } from '../dsh/src/inner-monitor-read.js';
 import { innerQuote } from '../lib/inner-seal/quote.js';
@@ -21,7 +22,7 @@ import { sourceEventView } from '../lib/harness/dsh/inner-monitor-source.js';
 import { FilesView, CarriedFiles } from '../dsh/src/client/monitor-files.js';
 import { carriedFilesOf, readFilesOf, createFilesState, reduceFiles } from '../dsh/src/client/monitor-files-model.js';
 import { assistantMessage, compactionPrune, innerAttempt, innerCall, innerEnd, innerSealCarrier, loadMessage, loadPayload, loadReads, prunedResult, requestHeader, sessionLog, toolResult, userMessage } from './helpers/dsh-events.js';
-import { attemptRow, warmed, callPayload, slotRow, slotValue, handoffRow, handoffPayload, HANDOFF_TIME } from './helpers/dsh-monitor-wire.js';
+import { attemptRow, warmed, callPayload, slotRow, slotValue, handoffRow, handoffPayload, scoreRow, scorePayload, HANDOFF_TIME } from './helpers/dsh-monitor-wire.js';
 
 /** The translate: the key itself, followed by its parameters where there are any; `listener`, while set, hears each key asked with the names of its parameters. */
 let listener = null;
@@ -40,7 +41,7 @@ const sessionAt = (result, touched = []) => ({
 });
 
 /** The identity a monitor's resource handle is looked up by, as the store keys it. */
-const resourceKey = ({ endpoint, attempt, handoff, slot }) => JSON.stringify([endpoint, attempt ?? handoff, slot ?? null]);
+const resourceKey = ({ endpoint, attempt, handoff, score, slot }) => JSON.stringify([endpoint, attempt ?? handoff ?? score, slot ?? null]);
 
 /** A monitor whose rows handle answers `rows` and whose `resources` (results by `resourceKey`) answer the details; each read of either is recorded into `touched`. */
 function monitorAt(rows, resources = {}, touched = []) {
@@ -68,6 +69,7 @@ test('a monitor store that has answered nothing, cannot be reached, is unavailab
     assert.equal(html.includes('<table'), false, marker);
     assert.match(html, /role="toolbar"/);
     assert.match(html, /<button[^>]+>monitor\.toolbar\.currentSettlement<\/button>/);
+    assert.match(html, /<button[^>]+>monitor\.toolbar\.currentFiles<\/button>/);
     assert.equal(html.includes('monitor.filter.category'), false, `${marker}: no filters over rows that are none`);
   }
 });
@@ -1243,6 +1245,13 @@ test('a card shows the warnings it holds beside a collapsed card in their own ki
   ]);
 });
 
+test('a read overlap warning is worded as the fact of the result it is, on a card and in the header, and shown beside a read that returned', () => {
+  const [card] = parseCards(pageHtml(SlotToolsPage, toolsSlot([toolCard({ warnings: [{ kind: 'read-overlap' }] })])));
+  assert.deepEqual(card.warnings, [['read-overlap', 'monitor.warning.read-overlap']]);
+  const header = sectionOf(pageHtml(SlotToolsPage, toolsSlot([toolCard({ warnings: [] })], { warnings: ['read-overlap'] })), 'warnings');
+  assert.deepEqual([...header.matchAll(/data-sw-warning="([\w-]+)"[^>]*>(.*?)<\/li>/g)].map(([, kind, text]) => [kind, textOf(text)]), [['read-overlap', 'monitor.warning.read-overlap']]);
+});
+
 test('a card\'s warning is not repeated in the header', () => {
   const onCard = pageHtml(SlotToolsPage, toolsSlot([toolCard({ warnings: [{ kind: 'read-block' }] })]));
   assert.equal(sectionOf(onCard, 'warnings') === undefined || !sectionOf(onCard, 'warnings').includes('data-sw-warning'), true);
@@ -1615,14 +1624,15 @@ test('the summaries page of a committed attempt lists each slot under its number
   assert.deepEqual(touched, [slotsKey(start.seq)], 'the one handle the list reads');
 });
 
-test('the summaries page of an attempt that has not committed says they come with the commit and reads no handle: failed, in progress or unknown, whatever else it holds', { skip }, async () => {
+test('the summaries page of an attempt that has not committed says they come with the commit and reads no handle: failed, summarized, in progress or unknown, whatever else it holds', { skip }, async () => {
   const conv = conversation();
   const failedAttempt = attemptOver(conv, { end: { outcome: 'failed', reason: 'refused' }, committed: false });
   const detail = await callOf(failedAttempt.log, failedAttempt.start.seq);
   const generating = callPayload(attemptRow(5, { status: 'generating', slots: null }));
   const unknown = callPayload(attemptRow(6, { status: 'unknown', slots: null }));
+  const summarized = callPayload(attemptRow(7, { status: 'summarized', slots: null }));
 
-  for (const [why, payload] of [['failed', detail], ['generating', generating], ['unknown', unknown]]) {
+  for (const [why, payload] of [['failed', detail], ['summarized', summarized], ['generating', generating], ['unknown', unknown]]) {
     const { html, touched } = renderSummaries(payload, payload.row.id, { [slotsKey(payload.row.id)]: readySlots([slotRow(10)]) });
     assert.match(html, /data-sw-monitor-notice="summaries-pending"/, why);
     assert.ok(html.includes('monitor.summaries.pending'), why);
@@ -1888,7 +1898,9 @@ const readyHandoff = (row, overrides) => ({ kind: 'ready', value: handoffPayload
 /** A view state with the groups of the handoffs `ids` opened. */
 const openingHandoffs = (...ids) => ids.reduce((state, handoffId) => reduceView(state, { type: 'toggle', handoffId, open: false }), createViewState());
 const rowIds = html => parseRows(html).map(row => row.attributes['data-identity']);
-const TURNS = [{ address: 'S1:1', user: 'first\nline', note: 'a note' }, { address: null, user: 'second', note: null }, { address: 'S1:3', user: 'third', note: '' }];
+const TURNS = [{ address: 'S1:1', user: 'first\nline', note: 'a note', rows: [] }, { address: null, user: 'second', note: null, rows: [] }, { address: 'S1:3', user: 'third', note: '', rows: [] }];
+// A turn of carrier rows: no note, an A row and a user's own message.
+const ROW_TURN = { address: 'S1:9', user: 'ship it', note: null, rows: [{ text: 'seq 10, 11: ran the tests', user: false }, { text: 'write the handoff\nnow', user: true }] };
 
 function renderHandoffList(attempts, handoffs, { state = createViewState(), turns = {}, dispatch = () => {} } = {}) {
   return renderToString(React.createElement(MonitorList, { rows: flattenRows(attempts, {}, state, handoffs, turns), selected: state.selected?.identity ?? null, now: NOW, dispatch, t }));
@@ -2442,16 +2454,22 @@ const filterBy = (...actions) => actions.reduce(reduceView, createViewState());
 const WARNED = { type: 'warned', warned: true };
 const buttonsOf = element => (element?.type === 'button' ? [element] : [element?.props?.children].flat(Infinity).filter(Boolean).flatMap(buttonsOf));
 
-test('the toolbar groups the category filters and exposes the current settlement separately', () => {
-  const toolbar = MonitorToolbar({ filter: createViewState().filter, dispatch: () => {}, t });
+test('the toolbar groups the category filters and exposes the current settlement and file tiers separately', () => {
+  let filesOpened = 0;
+  const toolbar = MonitorToolbar({ filter: createViewState().filter, dispatch: () => {}, openCurrentFiles: () => { filesOpened += 1; }, currentFilesOpen: true, t });
+  assert.equal(filesOpened, 0, 'rendering the toolbar reads nothing');
+  const filesButton = buttonsOf(toolbar).find(button => button.props.children === 'monitor.toolbar.currentFiles');
+  assert.equal(filesButton?.props['aria-expanded'], true);
+  filesButton.props.onClick();
+  assert.equal(filesOpened, 1);
   assert.equal(toolbar.props.role, 'toolbar');
   assert.equal(toolbar.props['aria-label'], 'monitor.toolbar.label');
   assert.match(renderToString(toolbar), /<div(?=[^>]*role="group")(?=[^>]*aria-label="monitor\.filter\.category")/);
   const texts = state => buttonsOf(MonitorToolbar({ filter: state.filter, dispatch: () => {}, t })).map(button => [button.props.children, button.props['aria-pressed']]);
   assert.deepEqual(texts(createViewState()), [
-    ['monitor.filter.all', true], ['monitor.filter.handoff', false], ['monitor.filter.compaction', false], ['monitor.filter.collapseAll', undefined], ['monitor.filter.warned', false], ['monitor.toolbar.currentSettlement', undefined],
+    ['monitor.filter.all', true], ['monitor.filter.handoff', false], ['monitor.filter.compaction', false], ['monitor.filter.score', false], ['monitor.filter.collapseAll', undefined], ['monitor.filter.warned', false], ['monitor.toolbar.currentSettlement', undefined], ['monitor.toolbar.currentFiles', undefined],
   ]);
-  assert.deepEqual(texts(filterBy({ type: 'category', category: 'handoff' }, WARNED)).map(([, pressed]) => pressed), [false, true, false, undefined, true, undefined]);
+  assert.deepEqual(texts(filterBy({ type: 'category', category: 'handoff' }, WARNED)).map(([, pressed]) => pressed), [false, true, false, false, undefined, true, undefined, undefined]);
   for (const button of buttonsOf(toolbar)) assert.equal(button.props.type, 'button');
 });
 
@@ -2460,12 +2478,12 @@ test('a click on a category, the collapse button or the warning toggle dispatche
   const press = (state) => {
     const toolbar = MonitorToolbar({ filter: state.filter, dispatch: action => dispatched.push(action), t });
     for (const button of buttonsOf(toolbar)) {
-      if (button.props.children !== 'monitor.toolbar.currentSettlement') button.props.onClick();
+      if (button.props['aria-expanded'] === undefined) button.props.onClick();
     }
   };
   press(createViewState());
   assert.deepEqual(dispatched, [
-    { type: 'category', category: 'all' }, { type: 'category', category: 'handoff' }, { type: 'category', category: 'compaction' }, { type: 'collapse' }, { type: 'warned', warned: true },
+    { type: 'category', category: 'all' }, { type: 'category', category: 'handoff' }, { type: 'category', category: 'compaction' }, { type: 'category', category: 'score' }, { type: 'collapse' }, { type: 'warned', warned: true },
   ]);
   dispatched.length = 0;
   press(filterBy(WARNED));
@@ -2640,4 +2658,210 @@ test('every locale key the view and its drawer ask for, over the states of the m
     assert.deepEqual(placeholdersOf(en[key]), names, `en ${key} takes the placeholders the view passes`);
     assert.deepEqual(placeholdersOf(zh[key]), names, `zh ${key} takes the placeholders the view passes`);
   }
+});
+
+// ── The calibration rows and drawer ───────────────────────────────────────────
+
+const scoreKey = score => resourceKey({ endpoint: 'inner-monitor/score', score });
+const readyScore = (row, overrides) => ({ kind: 'ready', value: scorePayload(row, overrides) });
+const selectScore = scoreId => reduceView(createViewState(), { type: 'select', kind: 'score', scoreId });
+const renderScoreList = (scores, { state = createViewState(), now = NOW, translate = t } = {}) => renderToString(React.createElement(MonitorList, {
+  rows: flattenRows([], {}, state, [], {}, scores), selected: state.selected?.identity ?? null, now, dispatch: () => {}, t: translate,
+}));
+
+test('the calibration row and its change details label the recorded resource and position readings in both locales', () => {
+  const row = scoreRow(7, { change: { tiers: [], resources: { before: 12_000.25, after: 8_399.75 }, u: { before: 0, after: 0.25 } } });
+  const detail = scorePayload(row);
+  for (const [dictionary, resources, position, description] of [
+    [zh, '可携带资源量', '归一化位置', '按档位计入重建基线的文件和技能 token 数，不含固定开销'],
+    [en, 'Resources for carryover', 'Normalized position', 'Tokens from files and skills counted toward the rebuild baseline at their assigned tiers, excluding fixed overhead'],
+  ]) {
+    const translate = localized(dictionary);
+    const [listed] = parseRows(renderScoreList([row], { translate }));
+    assert.equal(listed.parts.resources, `${resources} 12000 → 8400`);
+    assert.equal(/title="([^"]*)"/.exec(listed.titles.resources)?.[1], description);
+    assert.equal(listed.parts.u, `${position} 0.00 → 0.25`);
+    const changes = renderToString(React.createElement(ScoreChangesPage, { detail, t: translate }));
+    assert.equal(factOf(changes, resources), '12000 → 8400');
+    assert.equal(factOf(changes, position), '0.00 → 0.25');
+  }
+});
+
+test('a calibration is one first-level row, numbered from one within its segment, with status, elapsed time before the step, and recorded readings even when equal', () => {
+  const applied = scoreRow(7, { calls: 40, change: { tiers: [{ key: '/work/a.js', from: 'A', to: 'N' }], resources: { before: 0, after: 1_200.4 }, u: { before: 0, after: 0 } } });
+  const held = scoreRow(9, { status: 'unchanged', change: null });
+  const running = scoreRow(11, { epoch: 1, status: 'generating', endedAt: null, change: null, call: { state: 'generating', endedAt: null, finish: null, output: null, usage: null } });
+  const legacy = scoreRow(13, { epoch: 1, change: { tiers: applied.change.tiers, resources: null, u: applied.change.u } });
+  const rows = parseRows(renderScoreList([applied, held, running, legacy]));
+  assert.deepEqual(rows.map(row => row.attributes['data-identity']), ['score:7', 'score:9', 'score:11', 'score:13']);
+  assert.deepEqual(rows.map(row => [row.attributes['data-sw-row'], row.attributes['aria-level'], row.attributes['aria-expanded']]), Array(4).fill(['score', '1', undefined]));
+  const parts = row => [...row.markup.matchAll(/<span class="sw-mon-meta-item"[^>]*data-part="(\w+)"/g)].map(([, part]) => part);
+  assert.deepEqual(parts(rows[0]), ['time', 'calls', 'resources', 'u', 'seq']);
+  assert.deepEqual(parts(rows[1]), ['time', 'calls', 'seq']);
+  assert.deepEqual(parts(rows[3]), ['time', 'calls', 'u', 'seq'], 'a legacy calibration still shows its position readings');
+  assert.deepEqual(rows.map(row => row.parts.title), ['monitor.object.score(epoch=1,ordinal=1)', 'monitor.object.score(epoch=1,ordinal=2)', 'monitor.object.score(epoch=2,ordinal=1)', 'monitor.object.score(epoch=2,ordinal=2)']);
+  assert.deepEqual(rows.map(row => row.parts.status), ['monitor.status.applied', 'monitor.status.unchanged', 'monitor.status.generating', 'monitor.status.applied']);
+  assert.match(rows[0].titles.status, /data-status="applied"/);
+  assert.deepEqual([rows[0].parts.calls, rows[0].parts.resources, rows[0].parts.u], ['monitor.meta.score.calls(count=40)', 'monitor.meta.score.resources 0 → 1200', 'dock.u 0.00 → 0.00']);
+  assert.equal(rows[0].parts.time, '900 ms');
+  assert.equal(rows[2].parts.time, '1.5 s', 'one in flight is as old as the clock says');
+  assert.equal(rows[0].markup.includes('sw-mon-toggle'), false, 'it has no group to open');
+});
+
+test('a calibration row is selectable and marked when it ended in a warning: a click and Enter select it, and a deadline, an invalid reply, a refusal and a failure carry the attention mark an applied, a held and a cancelled one do not', () => {
+  const statuses = ['applied', 'unchanged', 'unscored', 'cancelled', 'timeout', 'invalid', 'rejected', 'failed'];
+  const scores = statuses.map((status, at) => scoreRow(at + 1, { status }));
+  const rows = parseRows(renderScoreList(scores, { state: selectScore(2) }));
+  assert.deepEqual(rows.filter(row => row.attributes['data-sw-attention'] !== undefined).map(row => row.attributes['data-identity']), ['score:5', 'score:6', 'score:7', 'score:8']);
+  assert.deepEqual(rows.filter(row => row.attributes['aria-selected'] === 'true').map(row => row.attributes['data-identity']), ['score:2']);
+  const warned = parseRows(renderScoreList(scores, { state: filterBy(WARNED) }));
+  assert.deepEqual(warned.map(row => row.parts.title), [5, 6, 7, 8].map(ordinal => `monitor.object.score(epoch=1,ordinal=${ordinal})`), 'hidden calibrations still take their numbers');
+  const dispatched = [];
+  const list = MonitorList({ rows: flattenRows([], {}, createViewState(), [], {}, scores), selected: null, now: NOW, dispatch: action => dispatched.push(action), t });
+  const [item] = list.props.children;
+  const row = item.type(item.props);
+  row.props.onClick();
+  row.props.onKeyDown({ key: 'Enter', preventDefault() {} });
+  assert.deepEqual(dispatched, Array(2).fill({ type: 'select', kind: 'score', scoreId: 1 }));
+});
+
+test('a session with calibrations alone is listed and not empty, and the score category lists nothing else', () => {
+  const rows = { kind: 'ready', attempts: [], handoffs: [], scores: [scoreRow(7)] };
+  assert.deepEqual(rowIds(renderView(monitorAt(rows))), ['score:7']);
+  const mixedRows = { kind: 'ready', attempts: [attemptRow(1)], handoffs: [handoffRow(5)], scores: [scoreRow(7)] };
+  assert.deepEqual(rowIds(renderView(monitorAt(mixedRows))), ['attempt:1', 'handoff:5', 'score:7'], 'in the order of their ids');
+  const only = renderToString(React.createElement(MonitorSplit, { attempts: mixedRows.attempts, handoffs: mixedRows.handoffs, scores: mixedRows.scores, monitor: monitorAt(mixedRows), session: sessionAt(null), state: filterBy({ type: 'category', category: 'score' }), dispatch: () => {}, t }));
+  assert.deepEqual(rowIds(only), ['score:7']);
+});
+
+test('in each locale the list and the drawer name a calibration by the same segment and ordinal, with its id beside the drawer title and its overview open first', () => {
+  const row = scoreRow(7, { epoch: 1 });
+  const scores = [scoreRow(3), scoreRow(5, { epoch: 1 }), row];
+  const render = dictionary => renderToString(React.createElement(MonitorSplit, {
+    attempts: [], handoffs: [], scores, state: selectScore(7), monitor: monitorAt(null, { [scoreKey(7)]: readyScore(row) }), dispatch: () => {}, t: localized(dictionary),
+  }));
+  for (const [dictionary, expected] of [[zh, '分段 #2 校准 #2'], [en, 'Segment #2 Calibration #2']]) {
+    const html = render(dictionary);
+    const selected = parseRows(html).find(row => row.attributes['aria-selected'] === 'true');
+    assert.equal(selected.parts.title, expected);
+    assert.equal(/<h2 class="sw-mon-drawer-title">([^<]*)<\/h2>/.exec(html)?.[1], expected);
+  }
+  const zhDrawer = render(zh);
+  assert.equal(subtitleOf(zhDrawer), '校准ID：7');
+  assert.match(zhDrawer, /data-kind="score"/);
+  assert.deepEqual(tabsOfHtml(zhDrawer).map(([page]) => page), ['overview', 'changes', 'request', 'response', 'usage', 'timing']);
+  assert.match(zhDrawer, /role="tabpanel"[^>]*data-page="overview"/, 'the drawer opens at its first page');
+  const unlisted = renderToString(React.createElement(MonitorDrawer, { state: selectScore(7), monitor: monitorAt(null, {}), ordinals: {}, scores: [], now: NOW, dispatch: () => {}, t: localized(zh) }));
+  assert.match(unlisted, /<h2\b[^>]*>分段 #— 校准 #—<\/h2>/, 'an unlisted calibration has no numbered position to name');
+});
+
+test('the calibration drawer reads its detail by the identity alone, loading before it arrives, and keeps showing while the list is filtered without it', () => {
+  const row = scoreRow(7);
+  const drawer = resources => renderToString(React.createElement(MonitorDrawer, { state: selectScore(7), monitor: monitorAt(null, resources), ordinals: {}, scores: [row], now: NOW, dispatch: () => {}, t }));
+  assert.ok(drawer({}).includes('data-sw-monitor-notice="detail-loading"'));
+  assert.ok(drawer({ [scoreKey(7)]: { kind: 'unreachable', message: 'boom' } }).includes('monitor.detail.unreachable(message=boom)'));
+  assert.equal(drawer({ [scoreKey(7)]: readyScore(row) }).includes('data-page="overview"'), true);
+  assert.equal(drawer({ [scoreKey(8)]: readyScore(scoreRow(8)) }).includes('data-page="overview"'), false, 'another calibration\'s detail is not this one\'s');
+});
+
+test('the calibration overview shows its outcome and start, changes show moved tiers and recorded readings even when equal, and usage has no compaction context', () => {
+  const tiers = [{ key: '/work/a.js', from: 'A', to: 'N' }, { key: 'skill:tdd', from: 'N', to: 'A' }];
+  const row = scoreRow(7, { calls: 40, reason: 'the stream threw: socket closed', status: 'failed', change: { tiers, resources: { before: 1_080, after: 1_080 }, u: { before: 0, after: 0.25 } } });
+  const asked = { provider: 'acme-llm', model: 'calibrator-7', reasoningEffort: 'high', purpose: 'bucket-score', sessionId: 's1' };
+  const detail = scorePayload(row, { request: { ...scorePayload(row).request, options: asked } });
+  const overview = renderToString(React.createElement(ScoreOverviewPage, { detail, t }));
+  for (const text of ['monitor.status.failed', 'monitor.meta.score.calls(count=40)', 'monitor.callState.received', 'the stream threw: socket closed', 'acme-llm', 'calibrator-7', 'high']) assert.ok(overview.includes(text), text);
+  assert.equal(overview.includes('monitor.overview.range'), false, 'a calibration summarizes no range');
+  const changes = renderToString(React.createElement(ScoreChangesPage, { detail, t }));
+  assert.ok(changes.includes('/work/a.js') && changes.includes('skill:tdd'));
+  assert.ok(changes.includes('monitor.score.tier(from=A,to=N)') && changes.includes('monitor.score.tier(from=N,to=A)'));
+  assert.equal(factOf(changes, 'monitor.meta.score.resources'), '1080 → 1080', 'equal resource readings are shown');
+  assert.equal(factOf(changes, 'dock.u'), '0.00 → 0.25', 'a zero reading stays');
+  const none = renderToString(React.createElement(ScoreChangesPage, { detail: scorePayload(scoreRow(8, { status: 'unchanged', change: null })), t }));
+  assert.ok(none.includes('monitor.score.changes.none'));
+  assert.equal(none.includes('monitor.score.tier'), false);
+  const legacy = renderToString(React.createElement(ScoreChangesPage, { detail: scorePayload(scoreRow(9, { change: { tiers, resources: null, u: row.change.u } })), t }));
+  assert.ok(legacy.includes('monitor.score.tier(from=A,to=N)'));
+  assert.equal(factOf(legacy, 'dock.u'), '0.00 → 0.25');
+  assert.equal(factOf(legacy, 'monitor.meta.score.resources'), undefined, 'a legacy calibration has no recorded resource reading');
+  const usage = renderToString(React.createElement(AuxiliaryUsagePage, { detail, t }));
+  assert.ok(usage.includes('monitor.usage.folded') && usage.includes('monitor.usage.raw'));
+  assert.equal(usage.includes('monitor.usage.context'), false);
+});
+
+test('handoff checks appear in event order and retain their segment numbers under the warning filter; the selected check shares its title with the drawer', async () => {
+  const call = { state: 'received', endedAt: 3_200, input: 'Reply CONTINUE or HANDOFF.', output: 'CONTINUE', finish: 'stop', thrown: null, usage: null };
+  const first = { id: 5, revision: 6, epoch: 0, status: 'continue', startedAt: 2_000, endedAt: null, reason: null, verdict: { alertSeq: 4, decision: 'CONTINUE' }, call };
+  const failed = { ...first, id: 8, revision: 9, status: 'failed', endedAt: 3_500, reason: 'the reply was invalid', verdict: null, call: { ...call, output: 'maybe' } };
+  const cancelled = { ...failed, id: 10, revision: 11, status: 'cancelled', reason: 'user cancelled' };
+  const handoff = { ...first, id: 12, revision: 13, epoch: 1, status: 'handoff', verdict: { alertSeq: 9, decision: 'HANDOFF' }, call: { ...call, output: 'HANDOFF' } };
+  const gates = [first, failed, cancelled, handoff];
+  const walletAlerts = [{ id: 4, epoch: 0, lap: 2, lamp: 'amber', L: 9000, bDefault: 3000, br: 0.3, u: 1.8 }];
+  const value = { attempts: [], handoffs: [], gates, walletAlerts };
+  const requests = [];
+  const monitor = createMonitorStores({ async call(endpoint, body) {
+    requests.push([endpoint, body]);
+    if (endpoint === 'inner-monitor') return { ok: true, value };
+    const gate = gates.find(({ id }) => id === body.gate);
+    assert.equal(endpoint, 'inner-monitor/gate');
+    const payload = scorePayload({ ...gate, reason: gate.reason === null ? null : 'the reply was invalid: complete diagnostic from the log' });
+    payload.request.options = { provider: 'mock', model: 'gate-model', purpose: 'handoff-gate', sessionId: 's1' };
+    return { ok: true, value: payload };
+  } }).for('s1');
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const unsubscribeRows = monitor.rows.subscribe(() => {});
+  await flush();
+  assert.deepEqual(rowIds(renderView(monitor)), ['wallet-alert:4', 'gate:5', 'gate:8', 'gate:10', 'gate:12']);
+  assert.deepEqual(requests, [['inner-monitor', { sessionId: 's1' }]], 'listing the rows does not read any call details');
+
+  const readGate = async gate => {
+    const unsubscribe = monitor.resource({ endpoint: 'inner-monitor/gate', gate }).subscribe(() => {});
+    await flush();
+    unsubscribe();
+    assert.deepEqual(requests.at(-1), ['inner-monitor/gate', { sessionId: 's1', gate }]);
+  };
+  const render = (state, dictionary = zh) => renderToString(React.createElement(MonitorSplit, {
+    ...value, state, monitor, dispatch: () => {}, t: localized(dictionary),
+  }));
+  const inHandoffs = filterBy({ type: 'category', category: 'handoff' });
+  const selected = reduceView(inHandoffs, { type: 'select', kind: 'gate', gateId: 5 });
+  assert.match(render(selected), /data-sw-monitor-notice="detail-loading"/);
+  await readGate(5);
+  const html = render(selected);
+  assert.deepEqual(parseRows(html).map(({ parts }) => [parts.title, parts.status, parts.time]), [
+    ['分段 #1 交接判定 #1', '继续会话', '1.2 s'], ['分段 #1 交接判定 #2', '失败', '1.5 s'],
+    ['分段 #1 交接判定 #3', '已取消', '1.5 s'], ['分段 #2 交接判定 #1', '进行交接', '1.2 s'],
+  ]);
+  assert.match(html, /<h2[^>]*>分段 #1 交接判定 #1<\/h2>/);
+  assert.match(render(selected, en), /<h2[^>]*>Segment #1 Handoff check #1<\/h2>/);
+  assert.deepEqual(tabsOfHtml(html).map(([page]) => page), ['overview', 'request', 'response', 'usage', 'timing']);
+  assert.match(html, /关联提醒/);
+  assert.match(html, /第 2 圈/);
+  const enHtml = render(selected, en);
+  assert.equal(factOf(enHtml, 'Model'), 'gate-model');
+  assert.equal(factOf(enHtml, 'Call record'), 'seq 6');
+  const warned = reduceView(inHandoffs, WARNED);
+  assert.deepEqual(rowIds(render(warned)), ['gate:8']);
+  await readGate(8);
+  const failedHtml = render(reduceView(warned, { type: 'select', kind: 'gate', gateId: 8 }));
+  assert.match(failedHtml, /<h2[^>]*>分段 #1 交接判定 #2<\/h2>/);
+  assert.match(failedHtml, /the reply was invalid: complete diagnostic from the log/);
+  assert.doesNotMatch(failedHtml, /关联提醒/);
+  unsubscribeRows();
+});
+
+test('a turn of carrier rows reads its rows where it has no note: the list previews them and the drawer lists each whole, a user\'s own message under the user heading, and a turn of no rows has no such section', () => {
+  const list = parseRows(renderHandoffList([], [handoffRow(5)], { state: openingHandoffs(5), turns: { 5: [ROW_TURN, ...TURNS] } }));
+  assert.deepEqual(previewsOf(list[2]), { input: 'ship it', output: 'seq 10, 11: ran the tests write the handoff now' });
+  assert.equal(list[2].preview.includes('data-sw-empty'), false);
+  const resources = { [handoffKey(5)]: readyHandoff(handoffRow(5), { turns: [ROW_TURN, ...TURNS] }) };
+
+  const html = renderHandoffDrawer(selectHandoff('turn', 5, 0), resources, { dictionary: en });
+
+  const rows = sectionOf(html, 'rows');
+  assert.equal(textOf(/<h3\b[^>]*>(.*?)<\/h3>/.exec(rows)[1]), 'Carrier rows');
+  assert.deepEqual([...rows.matchAll(/<div class="sw-mon-block"[^>]*>(.*?)<\/div>/gs)].map(([, block]) => [
+    /<span class="sw-mon-label">(.*?)<\/span>/.exec(block)?.[1] ?? null, textOf(/<pre\b[^>]*>(.*?)<\/pre>/s.exec(block)[1]),
+  ]), [[null, 'seq 10, 11: ran the tests'], ['User', 'write the handoff\nnow']]);
+  assert.equal(sectionOf(renderHandoffDrawer(selectHandoff('turn', 5, 1), resources), 'rows'), undefined);
 });

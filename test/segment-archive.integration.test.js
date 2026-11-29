@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { SessionWatcher } from '../lib/session-watcher.js';
-import { createResourcePolicy } from '../lib/resource-policy.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
 import { createClaudeCodeMeasurementProjection } from '../lib/harness/claude-code/measurement-projection.js';
 import { readClaudeCodeRows, reduceClaudeCodeSnapshot } from '../lib/harness/claude-code/transcript-observation.js';
@@ -43,11 +42,6 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const NO_ENRICHMENT = {
-  warm: () => {}, activeSymbols: () => null, symbolRanges: () => null,
-  resolveSymbols: async () => ({ parsed: false, readable: false, resolved: [], stale: [] }),
-};
-
 let dbSeq = 0;
 // A fresh Projection, Engine and SessionWatcher per call, over a fresh Store unless `store` hands one in: nothing here is shared across tests.
 function compose({ sessionId = 'sid-archive', now = () => 9_000_000, store = null } = {}) {
@@ -61,8 +55,6 @@ function compose({ sessionId = 'sid-archive', now = () => 9_000_000, store = nul
     projectId: PROJECT,
     projectRoot: PROJECT,
     turnNotesRoot: join(dir, 'turn-notes'),
-    resourcePolicy: createResourcePolicy({ projectRoot: PROJECT, isIgnored: null }),
-    resourceEnrichment: NO_ENRICHMENT,
     handoffComposition: {},
     loaderVersion: '1.0.0',
     store,
@@ -337,8 +329,6 @@ describe('profile field coverage', () => {
       projectId: '/sentinel-project',
       projectRoot: PROJECT,
       turnNotesRoot: join(dir, 'turn-notes'),
-      resourcePolicy: createResourcePolicy({ projectRoot: PROJECT, isIgnored: null }),
-      resourceEnrichment: NO_ENRICHMENT,
       handoffComposition: {},
       loaderVersion: '1.0.0',
       store,
@@ -352,7 +342,6 @@ describe('profile field coverage', () => {
         getBucketData: () => ({ dead: 0, paths: [], residual: [], totalB: 0, totalL: 0, bDefault: 0, totalResidualRaw: 0, totalResidual: 0, currentTurnSeq: 0, segment: 4 }),
         getHandoffMeasurement: () => ({ segment: 4, turnSeq: 0, epochModel: null, measurement: {}, paths: [] }),
         readRateLampFrame: () => ({ status: {}, progress: {}, samples: [], turnSeq: 0, foldedCallSeq: 0 }),
-        replaceResourceOverrides: () => ({ changed: false, warnings: [], diagnostics: [] }),
         refreshReadPolicies: () => ({ changed: false, diagnostics: [] }),
       }),
       createMeasurementProjection: () => ({

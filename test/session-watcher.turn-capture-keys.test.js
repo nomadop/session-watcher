@@ -15,7 +15,6 @@ import {
   assistantObservation, assistantToolUse, chain, observationsOf, toolResult, ts, userMessage,
 } from './helpers/transcript-fixtures.js';
 
-const NOOP_POLICY = { resolve: () => ({ selectedByDefault: true, defaultDiscardReason: null }), infer: () => ({}) };
 const NO_RECORD_KEY = '/work/lib/store.js';
 const RECORDED_KEY = '/recorded/index.js';
 
@@ -71,8 +70,6 @@ function build({ sessionId = 'sid-a', store = makeStore(), ...over } = {}) {
     projectId: '/work',
     projectRoot: '/work',
     turnNotesRoot: root,
-    resourcePolicy: NOOP_POLICY,
-    resourceEnrichment: { warm: () => {} },
     handoffComposition: {},
     loaderVersion: '1.0.0',
     store,

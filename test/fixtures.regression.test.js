@@ -28,7 +28,7 @@ function measureFixture() {
   try {
     const watcher = createWatcherComposition({
       sessionId: 'fixture-deepseek', sourceLocator: DS, projectId: '/repo', projectRoot: '/repo',
-      stateDir: join(dir, 'state'), store, isIgnored: null,
+      stateDir: join(dir, 'state'), store,
       workingTree: readWorkingTreeFixture(TREE),
     });
     const driver = createClaudeCodeSourceDriver({ sourceLocator: DS });

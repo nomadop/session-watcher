@@ -9,15 +9,15 @@ let proc, base, tmp;
 const A = '/repo/src/a.js';
 const B = '/repo/src/b.js';
 const C = '/repo/lib/c.js';
-const pathRow = (path, over = {}) => ({
-  path, tokens: 20000, lastTurn: 3, lastCallSeq: 4, totalSpent: 25000, churn: 1.25, efficiency: 80, readCount: 2, editCount: 0,
-  touchSeqs: [1, 2], pureRereads: 0, defaultSelected: true, defaultDiscardReason: null, userOverride: null, ...over,
+const pathRow = (path, { tokens = 20000, ...over } = {}) => ({
+  path, tokens, lastTurn: 3, lastCallSeq: 4, totalSpent: 25000, churn: 1.25, efficiency: 80, readCount: 2, editCount: 0,
+  touchSeqs: [1, 2], pureRereads: 0, tier: 'A', bContribution: tokens, ...over,
 });
 // Two files in one directory and one in another, so the panel folds `src` into a directory row and leaves `lib/c.js` a file row of its own.
 // A skill and a bash residual stand beside them: the rows that are no file.
 const BUCKETS = {
   dead: 40000,
-  skills: [{ name: 'tdd', tokens: 3000, lastTurn: 2, lastCallSeq: 3, userOverride: null }],
+  skills: [{ name: 'tdd', tokens: 3000, tier: 'A', bContribution: 3000, lastTurn: 2, lastCallSeq: 3 }],
   residual: { bash: [{ name: 'npm test', detail: '', tokens: 1200, count: 2, lastTurn: 3, lastCallSeq: 4, touchSeqs: [3] }], mcp: [], agent: [], tool: [] },
   paths: [pathRow(A), pathRow(B, { tokens: 15000 }), pathRow(C, { tokens: 9000 })],
   totalB: 44000, totalL: 90000, bDefault: 44000, totalResidualRaw: 6000, totalResidual: 6000, currentTurnSeq: 5, segment: 0,
@@ -83,39 +83,44 @@ test('点文件行的名字打开抽屉：POST 路径、标题是路径、头里
   await expect(drawer(page).locator('.sw-filedrawer-foot')).toHaveText('Line text is read from the disk now, so it can differ from what the session saw.');
 });
 
-test('复选框、目录行不打开抽屉：复选框只切换勾选，目录行只折叠', async ({ page }) => {
+test('档位控件、目录行不打开抽屉：控件只切档位，目录行只折叠', async ({ page }) => {
   await setupPage(page);
   const row = rowOf(page, A);
-  const before = await row.getAttribute('aria-checked');
-  await row.locator('.bucket-cb').click();
-  await expect(row).not.toHaveAttribute('aria-checked', before);
+  await expect(row.locator('.bucket-tier')).toHaveAttribute('data-tier', 'A');
+  await row.locator('.bucket-tier').click();
+  await expect(row.locator('.bucket-tier')).toHaveAttribute('data-tier', 'N');
   await expect(openDrawer(page)).toHaveCount(0);
   await dirRow(page).locator('.bucket-name').click();
   await expect(rowOf(page, A)).toBeHidden();
   await expect(openDrawer(page)).toHaveCount(0);
 });
 
-test('键盘：Enter 在文件行打开抽屉，Space 仍然切换勾选且不打开；目录行的 Enter 仍切换勾选', async ({ page }) => {
+test('键盘：Enter 在文件行打开抽屉，Space 切换档位且不打开；目录行的 Enter 折叠、Space 切档', async ({ page }) => {
   await setupPage(page);
   const row = rowOf(page, A);
-  const checked = await row.getAttribute('aria-checked');
   await row.focus();
   await page.keyboard.press('Space');
-  await expect(row).not.toHaveAttribute('aria-checked', checked);
+  await expect(row.locator('.bucket-tier')).toHaveAttribute('data-tier', 'N');
   await expect(openDrawer(page)).toHaveCount(0);
-  // A toggle redraws the tree, which drops the focus the key press had on the row.
-  await row.focus();
+  // The focus stays on the row across the redraw the tier change causes.
+  await expect(row).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(openDrawer(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(openDrawer(page)).toHaveCount(0);
 
   const dir = dirRow(page);
-  const dirChecked = await dir.getAttribute('aria-checked');
   await dir.focus();
   await page.keyboard.press('Enter');
-  await expect(dir).not.toHaveAttribute('aria-checked', dirChecked);
+  await expect(rowOf(page, A)).toBeHidden();
   await expect(openDrawer(page)).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(rowOf(page, A)).toBeVisible();
+  // The directory stands mixed with a.js at N, so Space takes every file under it to A.
+  await expect(dir.locator('.bucket-tier')).toHaveAttribute('data-state', 'mixed');
+  await page.keyboard.press('Space');
+  await expect(dir.locator('.bucket-tier')).toHaveAttribute('data-state', 'A');
+  await expect(rowOf(page, A).locator('.bucket-tier')).toHaveAttribute('data-tier', 'A');
 });
 
 test('文件行是可点的样子，抽屉是模态：打开时 .sw-wrap inert、焦点进抽屉，Escape、scrim、关闭钮都能关，关闭后焦点回到那一行', async ({ page }) => {

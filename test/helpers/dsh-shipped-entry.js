@@ -13,13 +13,13 @@ const APP_BOOT = 'packages/boot/app-boot/lib/index.js';
 export const shippedEntrySkip = checkout => (!checkout ? 'SW_DSH_CHECKOUT is unset'
   : existsSync(join(checkout, APP_BOOT)) ? false : `SW_DSH_CHECKOUT names no ${APP_BOOT}`);
 
-// A fixture directory holding the home, the Harness home and the temp directory a child process starts with, and a temporary profile whose `node_modules` links the DSH package of this repository and whose `load.js` imports it by name from inside the profile.
-function shippedFixture(t) {
+// A fixture directory holding the home, the Harness home and the temp directory a child process starts with, and a temporary profile whose `node_modules` links the DSH package at `packageDir`, this repository's unless a case hands a copy, and whose `load.js` imports it by name from inside the profile.
+function shippedFixture(t, packageDir) {
   const root = mkdtempSync(join(tmpdir(), 'sw-dsh-shipped-'));
   t.after(() => { rmSync(root, { recursive: true, force: true }); });
   const profile = join(root, 'profile');
   for (const path of ['home', 'dsh-home', 'tmp', join('profile', 'node_modules', '@nomadop')]) mkdirSync(join(root, path), { recursive: true });
-  symlinkSync(join(REPO, 'dsh'), join(profile, 'node_modules', '@nomadop', 'session-watcher-dsh'), 'dir');
+  symlinkSync(packageDir, join(profile, 'node_modules', '@nomadop', 'session-watcher-dsh'), 'dir');
   writeFileSync(join(profile, 'package.json'), JSON.stringify({
     name: 'sw-shipped-fixture-profile', private: true, type: 'module',
     dependencies: { '@nomadop/session-watcher-dsh': '*' },
@@ -34,9 +34,9 @@ function shippedFixture(t) {
 }
 
 // The scenario of a child script, `dsh-shipped-entry-child.js` unless `child` names another under this directory, in a fresh Node process whose `HOME`, `DSH_HOME` and `TMPDIR` are inside the fixture before anything is imported, beside the fixture-only variables `env` adds; a scenario that fails an assertion fails the case with the child's stderr, and what the child writes to stdout is the case's diagnostic.
-export function runShippedScenario(t, scenario, checkout, { child = 'dsh-shipped-entry-child.js', timeout = 60_000, env = {} } = {}) {
-  assert.ok(existsSync(join(REPO, 'dsh', 'dist', 'index.js')), 'dsh/dist/index.js is not built; run node scripts/build.js');
-  const { root, profile } = shippedFixture(t);
+export function runShippedScenario(t, scenario, checkout, { child = 'dsh-shipped-entry-child.js', timeout = 60_000, env = {}, packageDir = join(REPO, 'dsh') } = {}) {
+  assert.ok(existsSync(join(packageDir, 'dist', 'index.js')), `${join(packageDir, 'dist', 'index.js')} is not built; run node scripts/build.js`);
+  const { root, profile } = shippedFixture(t, packageDir);
   const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${child}`, import.meta.url)), scenario], {
     encoding: 'utf8',
     timeout,

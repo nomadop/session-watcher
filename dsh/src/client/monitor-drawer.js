@@ -1,9 +1,9 @@
-// dsh/src/client/monitor-drawer.js — the inner compaction monitor's drawer contents: the eight pages of a call's detail, the pages of a slot's detail, a handoff's pages and one of its turns, settlement reports, and notices for a detail not yet answered.
-// The call, slot and handoff pages show the payloads of the host's `inner-monitor/call`, `inner-monitor/slots`, `inner-monitor/slot` and `inner-monitor/handoff` endpoints as they are, whole: text and JSON are set in `<pre>` through React, which escapes them, so nothing is parsed as Markdown, redacted or run, and a tool call is data to show.
+// dsh/src/client/monitor-drawer.js — event detail pages, settlement reports and notices for a detail not yet answered.
+// The detail pages show the host's payloads as data, with text and JSON escaped by React rather than parsed or run.
 import React from 'react';
 import { elapsedOf, formatElapsed, slotTitleOf, contextChangeText, tokensOf, NOT_AVAILABLE, TOKEN_UNIT } from './monitor-state.js';
 import { shownStatusOf } from '../../../public/lib/compactionEconomics.js';
-import { blockListParts, quoteFactsOf, slotFactsOf, jsonText, stringOf } from './monitor-model.js';
+import { blockListParts, quoteFactsOf, slotFactsOf, jsonText, stringOf, scoreResourceText, scorePositionText } from './monitor-model.js';
 import { CarriedFiles, ReadFiles } from './monitor-files.js';
 import { PaybackPage, PaybackReport } from './monitor-settlement.js';
 import { paybackPageOf } from './monitor-settlement-model.js';
@@ -70,6 +70,29 @@ const seqText = (seq, t) => (seq === null || seq === undefined ? h(Missing, { t 
 // The selection the attempt asked for, from the options the caller gave and never a default the adapter would add.
 const selectionOf = request => request.options ?? {};
 
+const statusFactOf = (status, t) => [t('monitor.overview.status'), h('span', { className: 'sw-mon-status', 'data-status': status }, t(`monitor.status.${status}`))];
+const callStateFactOf = (call, t) => [t('monitor.overview.callState'), t(`monitor.callState.${call.state}`)];
+const recordFactsOf = (ids, startLabel, t) => [
+  [t(startLabel), seqText(ids.start, t)],
+  [t('monitor.overview.recordCall'), seqText(ids.call, t)],
+  [t('monitor.overview.recordEnd'), seqText(ids.end, t)],
+];
+
+function selectionFactsOf(request, t) {
+  const { provider, model, reasoningEffort } = selectionOf(request);
+  return [
+    [t('monitor.overview.provider'), provider ?? h(Missing, { t })],
+    [t('monitor.overview.model'), model ?? h(Missing, { t })],
+    ...(reasoningEffort == null ? [] : [[t('monitor.overview.effort'), reasoningEffort]]),
+  ];
+}
+
+const outcomeFactsOf = (row, t) => [
+  ...(row.reason === null ? [] : [[t('monitor.overview.endReason'), h(Pre, null, row.reason)]]),
+  ...(row.call.thrown === null ? [] : [[t('monitor.overview.thrown'), h(Pre, null, row.call.thrown)]]),
+];
+const finishFactOf = (call, t) => [t('monitor.overview.finish'), call.finish ?? h(Missing, { t })];
+
 /**
  * The overview of a call: the attempt's status and, for a committed one, its payback progress, what the carrier cache did for its request (`CarrierCache`), which of its records exist, the count of slots its carrier committed (zero included, none without a carrier), the selection it asked for, the events it summarizes, how its stream finished and the reason its end record recorded.
  * `detail` is the `inner-monitor/call` payload, `payback` the `paybackOf` of all the attempts and handoffs: the attempt's progress is shown in percent, the neutral marker where it is not known, and it reads `paid` in place of its status once it reaches `PAID_BACK_PERCENT`.
@@ -78,25 +101,18 @@ export function OverviewPage({ detail, payback = new Map(), t }) {
   const { row, ids, request } = detail;
   const status = shownStatusOf(row, payback);
   const progress = payback.get(row.id);
-  const { provider, model, reasoningEffort } = selectionOf(request);
-  const present = value => (value === undefined || value === null ? h(Missing, { t }) : value);
   const entries = [
-    [t('monitor.overview.status'), h('span', { className: 'sw-mon-status', 'data-status': status }, t(`monitor.status.${status}`))],
+    statusFactOf(status, t),
     ...(row.status === 'committed' ? [[t('monitor.overview.payback'), Number.isFinite(progress) ? `${progress}%` : NOT_AVAILABLE]] : []),
-    [t('monitor.overview.callState'), t(`monitor.callState.${row.call.state}`)],
+    callStateFactOf(row.call, t),
     [t('monitor.overview.carrierCache'), h(CarrierCache, { evidence: row.call.carrierCache, t })],
-    [t('monitor.overview.recordStart'), seqText(ids.start, t)],
-    [t('monitor.overview.recordCall'), seqText(ids.call, t)],
-    [t('monitor.overview.recordEnd'), seqText(ids.end, t)],
+    ...recordFactsOf(ids, 'monitor.overview.recordStart', t),
     [t('monitor.overview.recordCarrier'), seqText(ids.carrier, t)],
     ...(row.slots === null ? [] : [[t('monitor.overview.slots'), row.slots]]),
-    [t('monitor.overview.provider'), present(provider)],
-    [t('monitor.overview.model'), present(model)],
-    ...(reasoningEffort === undefined || reasoningEffort === null ? [] : [[t('monitor.overview.effort'), reasoningEffort]]),
+    ...selectionFactsOf(request, t),
     [t('monitor.overview.range'), t('monitor.overview.rangeValue', { first: row.range.first, last: row.range.last, count: row.range.count })],
-    [t('monitor.overview.finish'), present(row.call.finish)],
-    ...(row.reason === null ? [] : [[t('monitor.overview.endReason'), h(Pre, null, row.reason)]]),
-    ...(row.call.thrown === null ? [] : [[t('monitor.overview.thrown'), h(Pre, null, row.call.thrown)]]),
+    finishFactOf(row.call, t),
+    ...outcomeFactsOf(row, t),
   ];
   return h(Facts, { entries });
 }
@@ -133,10 +149,7 @@ export function RequestPage({ detail, t }) {
  */
 export function ResponsePage({ detail, t }) {
   const { row, response } = detail;
-  const outcome = [
-    ...(row.reason === null ? [] : [[t('monitor.overview.endReason'), h(Pre, null, row.reason)]]),
-    ...(row.call.thrown === null ? [] : [[t('monitor.overview.thrown'), h(Pre, null, row.call.thrown)]]),
-  ];
+  const outcome = outcomeFactsOf(row, t);
   const outcomeSection = outcome.length === 0 ? null : h(Section, { name: 'outcome', title: t('monitor.response.outcome') }, h(Facts, { entries: outcome }));
   const body = response === null ? h('p', { className: 'sw-mon-note' }, t('monitor.response.none')) : h(React.Fragment, null,
     h(Section, { name: 'assembled', title: t('monitor.response.assembled') },
@@ -150,23 +163,27 @@ export function ResponsePage({ detail, t }) {
     outcomeSection,
     body);
 }
+function FoldedUsage({ usage, t }) {
+  return h(Section, { name: 'folded', title: t('monitor.usage.folded') }, usage == null ? h(Missing, { t }) : h(Facts, { entries: [
+    [t('monitor.usage.input'), tokensOf(usage.input)], [t('monitor.usage.output'), tokensOf(usage.output)], [t('monitor.usage.cacheRead'), tokensOf(usage.cacheRead)], [t('monitor.usage.cacheWrite'), tokensOf(usage.cacheWrite)],
+  ] }));
+}
+
 /**
  * The usage of the call: the four numbers the reducer folds for display and, apart, the usage chunk as streamed.
  * Either reads not recorded where the call has none; the chunk is data, and no native usage field is read here.
- * Between them stands the context the seal moved, the row's `contextChange` before and after the compaction and the change in words, each a dash where it is missing or the host sent none.
+ * For compaction, the context section shows the row's `contextChange`; auxiliary calls do not move context and omit that section.
  */
-export function UsagePage({ detail, t }) {
+export function UsagePage({ detail, context = true, t }) {
   const usage = detail.usage;
   const { folded, raw } = usage ?? {};
   const change = detail.row?.contextChange;
   return h(React.Fragment, null,
-    h(Section, { name: 'folded', title: t('monitor.usage.folded') }, folded === undefined || folded === null ? h(Missing, { t }) : h(Facts, { entries: [
-      [t('monitor.usage.input'), tokensOf(folded.input)], [t('monitor.usage.output'), tokensOf(folded.output)], [t('monitor.usage.cacheRead'), tokensOf(folded.cacheRead)], [t('monitor.usage.cacheWrite'), tokensOf(folded.cacheWrite)],
-    ] })),
-    h(Section, { name: 'context', title: t('monitor.usage.context') }, h(Facts, { entries: [
+    h(FoldedUsage, { usage: folded, t }),
+    context ? h(Section, { name: 'context', title: t('monitor.usage.context') }, h(Facts, { entries: [
       [t('monitor.context.before'), tokensOf(change?.before)], [t('monitor.context.after'), tokensOf(change?.after)], [t('monitor.context.change'), contextChangeText(change, t, TOKEN_UNIT)],
       [t('monitor.context.miss'), tokensOf(change?.miss)],
-    ] })),
+    ] })) : null,
     h(Section, { name: 'raw', title: t('monitor.usage.raw') }, raw === undefined || raw === null ? h(Missing, { t }) : h(Json, { value: raw })));
 }
 
@@ -402,6 +419,12 @@ export function HandoffFilesPage({ detail, t }) {
     : h(ReadFiles, { files: detail.files, t });
 }
 
+export function CurrentFilesDetail({ result, t }) {
+  return h(DetailBody, { result, t, render: ({ files, tiersByPath }) => files.length === 0
+    ? h(Notice, { state: 'current-files-empty' }, t('monitor.files.current.empty'))
+    : h(ReadFiles, { files, tiersByPath, t }) });
+}
+
 /** The turn page the load gave the model, whole; a handoff that carries none reads as not recorded. `detail` is the `inner-monitor/handoff` payload. */
 export function HandoffTurnsPage({ detail, t }) {
   return h(Section, { name: 'turns' }, detail.turnPage === null ? h(Missing, { t }) : h(Pre, null, detail.turnPage));
@@ -414,18 +437,70 @@ export function HandoffLineagePage({ detail, t }) {
 }
 
 /**
- * One turn of a handoff, whole and on one page: what the user said and the note. A turn with no note says so, and an empty note reads as any empty text.
+ * One turn of a handoff, whole and on one page: what the user said, the note and the carrier rows the turn holds. A turn with no note says so, and an empty note reads as any empty text; the rows are a section of their own where there are any, each whole, a user's own message under the user heading.
  * `turn` is an element of the `turns` of the `inner-monitor/handoff` payload.
  */
 export function TurnDetail({ turn, t }) {
-  const { user, note } = turn;
+  const { user, note, rows } = turn;
   return h(React.Fragment, null,
     h(Section, { name: 'user', title: t('monitor.handoff.turn.user') }, h(WholeText, { text: user, t })),
     h(Section, { name: 'note', title: t('monitor.handoff.turn.note') },
-      note === null ? h('p', { className: 'sw-mon-empty', 'data-sw-empty': '' }, t('monitor.handoff.turn.noNote')) : h(WholeText, { text: note, t })));
+      note === null ? h('p', { className: 'sw-mon-empty', 'data-sw-empty': '' }, t('monitor.handoff.turn.noNote')) : h(WholeText, { text: note, t })),
+    rows.length === 0 ? null : h(Section, { name: 'rows', title: t('monitor.handoff.turn.rows') }, rows.map(({ text, user: own }, at) => h('div', { key: at, className: 'sw-mon-block' },
+      own ? h('span', { className: 'sw-mon-label' }, t('monitor.handoff.turn.user')) : null, h(WholeText, { text, t })))));
 }
 
+function AuxiliaryOverview({ detail, startLabel, extra, t }) {
+  const { row, ids, request } = detail;
+  return h(Facts, { entries: [
+    statusFactOf(row.status, t),
+    ...extra,
+    callStateFactOf(row.call, t),
+    ...recordFactsOf(ids, startLabel, t),
+    ...selectionFactsOf(request, t),
+    finishFactOf(row.call, t),
+    ...outcomeFactsOf(row, t),
+  ] });
+}
+
+export function ScoreOverviewPage({ detail, t }) {
+  return h(AuxiliaryOverview, { detail, startLabel: 'monitor.score.overview.recordStart', t, extra: [
+    [t('monitor.score.overview.calls'), t('monitor.meta.score.calls', { count: detail.row.calls })],
+  ] });
+}
+
+function GateOverviewPage({ detail, walletAlerts, t }) {
+  const extra = [];
+  const alertSeq = detail.row.verdict?.alertSeq;
+  if (alertSeq !== undefined) {
+    const alert = walletAlerts.find(({ id }) => id === alertSeq);
+    extra.push([t('monitor.gate.alert'), alert === undefined ? seqText(alertSeq, t) : t('monitor.gate.alertLap', { lap: alert.lap, seq: alertSeq })]);
+  }
+  return h(AuxiliaryOverview, { detail, startLabel: 'monitor.gate.recordStart', extra, t });
+}
+
+/** The changed tiers and the recorded before and after readings. */
+export function ScoreChangesPage({ detail, t }) {
+  const { change } = detail.row;
+  if (change === null) return h('p', { className: 'sw-mon-note' }, t('monitor.score.changes.none'));
+  const readings = [
+    ...(change.resources == null ? [] : [[t('monitor.meta.score.resources'), scoreResourceText(change.resources)]]),
+    ...(change.u === null ? [] : [[t('dock.u'), scorePositionText(change.u)]]),
+  ];
+  return h(React.Fragment, null,
+    h(Section, { name: 'tiers', title: t('monitor.score.changes.tiers', { count: change.tiers.length }) },
+      h('ul', { className: 'sw-mon-score-tiers', role: 'list' }, change.tiers.map(({ key, from, to }) => h('li', { key },
+        h('span', { className: 'sw-mon-score-tier' }, t('monitor.score.tier', { from, to })),
+        h('code', { className: 'sw-mon-pre' }, key))))),
+    readings.length === 0 ? null : h(Section, { name: 'readings', title: t('monitor.score.changes.readings') }, h(Facts, { entries: readings })));
+}
+
+export const AuxiliaryUsagePage = props => h(UsagePage, { ...props, context: false });
+
 const CALL_PAGES = { overview: OverviewPage, request: RequestPage, response: ResponsePage, summaries: SummariesPage, carried: CarriedPage, quote: QuotePage, usage: UsagePage, timing: TimingPage };
+const AUXILIARY_PAGES = { request: RequestPage, response: ResponsePage, usage: AuxiliaryUsagePage, timing: TimingPage };
+const SCORE_PAGES = { overview: ScoreOverviewPage, changes: ScoreChangesPage, ...AUXILIARY_PAGES };
+const GATE_PAGES = { overview: GateOverviewPage, ...AUXILIARY_PAGES };
 const SLOT_PAGES = { overview: SlotOverviewPage, summary: SlotSummaryPage, source: SlotSourcePage };
 const HANDOFF_PAGES = { overview: HandoffOverviewPage, summary: HandoffSummaryPage, files: HandoffFilesPage, turns: HandoffTurnsPage, lineage: HandoffLineagePage };
 export const SETTLEMENT_PAGES = { payback: PaybackPage, context: ContextPage };
@@ -467,6 +542,14 @@ export function SlotDetail({ detail, t }) {
   return h(PagedDetail, { pages, first: 'summary', page, onPage: select, labels: 'monitor.slotPage', detail, opened, open, t });
 }
 
+export function ScoreDetail({ detail, now, t }) {
+  return h(PagedDetail, { pages: SCORE_PAGES, first: 'overview', labels: 'monitor.page', detail, now, t });
+}
+
+export function GateDetail({ detail, walletAlerts, now, t }) {
+  return h(PagedDetail, { pages: GATE_PAGES, first: 'overview', labels: 'monitor.page', detail, walletAlerts, now, t });
+}
+
 /** The pages of a handoff's detail behind a tab strip, the overview first; the lineage page is a load's alone. `detail` is the `inner-monitor/handoff` payload. */
 export function HandoffDetail({ detail, t }) {
   const pages = detail.row.type === 'load' ? HANDOFF_PAGES : Object.fromEntries(Object.entries(HANDOFF_PAGES).filter(([name]) => name !== 'lineage'));
@@ -474,7 +557,7 @@ export function HandoffDetail({ detail, t }) {
 }
 
 /**
- * The settlement of a segment a `/sw-continue` cleared behind a tab strip, the payback page first and the context page after it. A settlement the list no longer holds shows nothing.
+ * The settlement of a segment cleared for a handoff behind a tab strip, the payback page first and the context page after it. A settlement the list no longer holds shows nothing.
  * `settlement` is an entry of `settlementsOf`, undefined where there is none, and `handoffId` the handoff that cleared the segment. Both pages read the same settlement resource; only the context page reads the amber line from the session store.
  */
 export function SettlementDetail({ settlement, handoffId, monitor, session, t }) {

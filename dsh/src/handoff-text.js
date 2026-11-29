@@ -1,16 +1,18 @@
-// dsh/src/handoff-text.js — the two sentences the handoff commands write into the session log and the inner monitor reads back: the checkpoint `/sw-continue` leaves and the lead of the follow-up a load queues.
-// The producers (`continue.js`, `load.js`) and the reader (`inner-monitor-read.js`) build and parse them here, so the two cannot drift.
+// dsh/src/handoff-text.js — the handoff checkpoint and the lead of the follow-up a load supplies.
+// The producers (`continue.js`, `load.js`) and the monitor (`inner-monitor-read.js`) share their wording.
 
-const CHECKPOINT_LEAD = '[Session Watcher] Context cleared by /sw-continue. Handoff token: ';
+const COMMAND_CHECKPOINT_LEAD = '[Session Watcher] Context cleared by /sw-continue. Handoff token: ';
+const AUTO_CHECKPOINT_LEAD = '[Session Watcher] Context cleared for automatic handoff. Handoff token: ';
 
-/** The text of the compact checkpoint `/sw-continue` replaces the cleared surface with. */
-export const checkpointText = token => `${CHECKPOINT_LEAD}${token}`;
+/** The text replacing the cleared surface, attributed to the command or to automatic handoff. */
+export const checkpointText = (token, { automatic = false } = {}) => `${automatic ? AUTO_CHECKPOINT_LEAD : COMMAND_CHECKPOINT_LEAD}${token}`;
 
-/** The token a `/sw-continue` checkpoint text names, or null for any other text. */
+/** The token named by either form of handoff checkpoint, or null when absent. */
 export function checkpointTokenOf(text) {
-  if (typeof text !== 'string' || !text.startsWith(CHECKPOINT_LEAD)) return null;
-  const token = text.slice(CHECKPOINT_LEAD.length);
-  return token === '' ? null : token;
+  if (typeof text !== 'string') return null;
+  const lead = [COMMAND_CHECKPOINT_LEAD, AUTO_CHECKPOINT_LEAD].find(each => text.startsWith(each));
+  if (lead === undefined) return null;
+  return text.slice(lead.length) || null;
 }
 
 /** A value as a JSON string, so it reads back whole, with each slash that follows whitespace escaped (`\/` is `/` in JSON): inside such a string only that slash can begin a whitespace-bounded `/name` token. */

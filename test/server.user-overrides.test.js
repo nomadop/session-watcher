@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initStore, closeStoreGlobal } from '../lib/store.js';
 
-const TMP = mkdtempSync(join(tmpdir(), 'sw-overrides-'));
+const TMP = mkdtempSync(join(tmpdir(), 'sw-scores-'));
 initStore(join(TMP, 'test.sqlite'));
 process.on('exit', () => {
   try { closeStoreGlobal(); } catch {}
@@ -14,124 +14,190 @@ process.on('exit', () => {
 
 import { MEASURED_CONTENT, composeForTranscript, writeMeasuredTranscript } from './helpers/server-boot.js';
 import { CC_HOME, treeOf } from './helpers/attribution-fixtures.js';
+import { assistantObservation, assistantToolUse, skillPayloadRow, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
 import { lampZone } from '../lib/bill-regret.js';
+import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
 
 // Both paths become resident the way production makes them resident: real Read tool pairs in the Source,
-// under the project root, so the override route's validation sees the Engine's own resource keys.
-const RESIDENT = ['/workspace/src/app.js', '/workspace/dist/bundle.js'];
+// under the project root, so the route's validation sees the Engine's own resource keys. A Skill call is the
+// resource of a third kind, and is in the Source after them.
+const APP = '/workspace/src/app.js';
+const BUNDLE = '/workspace/dist/bundle.js';
+const RESIDENT = [APP, BUNDLE];
+const SKILL = 'skill:tdd';
 
-// The effective override set, read through the Interface rather than a private map: the Engine owns the
-// current epoch's set and reports each resource's own `userOverride` on the bucket row.
-const overridesOf = (w) => new Map(w.getBucketData().paths
-  .filter(row => row.userOverride)
-  .map(row => [row.path, row.userOverride]));
+// The skill's resident total enters a frame at the step after it, so the Source ends in one that reads nothing.
+const skillRows = () => [
+  assistantToolUse({
+    uuid: 'k0', messageId: 'km0', toolUseId: 'kt0', name: 'Skill', input: { skill: 'tdd' }, timestamp: ts(3), model: 'deepseek-v4-pro',
+    usage: usage({ input: 560, output: 380, cacheRead: 50_000 }),
+  }),
+  toolResult({ uuid: 'kr0', toolUseId: 'kt0', content: 'Launching skill: tdd' }),
+  skillPayloadRow({ uuid: 'kp0', sourceToolUseID: 'kt0', text: 'Base directory for this skill: /skills/tdd\n\n# Test-Driven Development\nRed, then green.', timestamp: ts(3) }),
+  assistantObservation({
+    uuid: 'k1', messageId: 'km1', blocks: [{ type: 'text', text: 'Done.' }], timestamp: ts(4), model: 'deepseek-v4-pro',
+    usage: usage({ input: 560, output: 380, cacheRead: 51_000 }),
+  }),
+];
 
-async function withServer(fn) {
+// The tiers of the resources the Engine holds, read through the Interface: each bucket row reports its own.
+const tiersOf = w => Object.fromEntries([
+  ...w.getBucketData().paths.map(row => [row.path, row.tier]),
+  ...w.getBucketData().skills.map(row => [`skill:${row.name}`, row.tier]),
+]);
+
+async function withServer(fn, { persistResourceScores } = {}) {
   const composed = composeForTranscript({
-    transcriptPath: writeMeasuredTranscript({ steps: 1, paths: RESIDENT }),
-    sessionId: 'test-overrides', projectRoot: '/workspace',
+    persistResourceScores,
+    transcriptPath: writeMeasuredTranscript({ steps: 3, paths: RESIDENT, extraEntries: skillRows() }),
+    sessionId: 'test-scores', projectRoot: '/workspace',
     workingTree: treeOf(Object.fromEntries(RESIDENT.map(path => [path, MEASURED_CONTENT])), CC_HOME),
   });
   const { server, stopTimers, sseClients } = composed.handle;
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
-  try { await fn(port, composed.watcher, sseClients); } finally { stopTimers(); await composed.teardown(); }
+  try { await fn(port, composed.watcher, sseClients, composed.store); } finally { stopTimers(); await composed.teardown(); }
 }
 
-test('POST /api/user-overrides sets overrides and returns status', async () => {
+const post = (port, body, path = '/api/user-overrides') => fetch(`http://127.0.0.1:${port}${path}`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body),
+});
+const readings = w => ({
+  status: w.getStatus(), history: w.getHistory(), bucket: w.getBucketData(), scenario: w.readScenario({}),
+});
+
+test('POST /api/user-overrides scores a path and answers the status it leaves and whether a tier changed', async () => {
   await withServer(async (port, w) => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { '/workspace/src/app.js': 'exclude' } }),
-    });
+    const before = w.getStatus();
+    const res = await post(port, { scores: { [APP]: 'N' } });
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(typeof data.B, 'number');
-    assert.equal(overridesOf(w).get('/workspace/src/app.js'), 'exclude');
+    assert.equal(data.changed, true);
+    assert.equal('warnings' in data, false);
+    assert.equal(tiersOf(w)[APP], 'N');
+    assert.ok(w.getStatus().bDefault < before.bDefault, 'the path no longer counts in the baseline');
+    assert.equal(data.bDefault, w.getStatus().bDefault);
+    assert.equal((await (await post(port, { scores: { [APP]: 'N' } })).json()).changed, false, 'the same tier again changes nothing');
   });
 });
 
-test('POST /api/user-overrides returns the wire spelling with no ledger merge', async () => {
+test('POST /api/user-overrides returns the wire spelling with no ledger merge and the lamp of the status it answers', async () => {
   await withServer(async (port, w) => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { '/workspace/src/app.js': 'exclude' } }),
-    });
-    assert.equal(res.status, 200);
-    const data = await res.json();
-    assert.deepEqual(data.rateLamp, w.getStatus().rateLamp, 'the route returns the wire spelling and no merge');
-  });
-});
-
-test('POST /api/user-overrides replies with the lamp of the status it answers', async () => {
-  await withServer(async (port, w) => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { '/workspace/src/app.js': 'exclude' } }),
-    });
-    const data = await res.json();
+    const data = await (await post(port, { scores: { [APP]: 'N' } })).json();
     const { rateLamp } = w.getStatus();
     assert.equal(rateLamp.reliable, true, 'the fixture measures');
-    assert.ok('lamp' in data);
+    assert.deepEqual(data.rateLamp, rateLamp, 'the route returns the wire spelling and no merge');
     assert.equal(data.lamp, lampZone(rateLamp.br, { u: rateLamp.u, mf: rateLamp.mf }));
   });
 });
 
-test('POST /api/user-overrides replaces entire map', async () => {
+test('POST /api/user-overrides updates only the paths it names, and an explicit A is the default again', async () => {
   await withServer(async (port, w) => {
-    // First POST
-    await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { '/workspace/src/app.js': 'exclude', '/workspace/dist/bundle.js': 'include' } }),
-    });
-    assert.equal(overridesOf(w).size, 2);
+    await post(port, { scores: { [APP]: 'N', [BUNDLE]: 'R' } });
+    assert.deepEqual(tiersOf(w), { [APP]: 'N', [BUNDLE]: 'R', [SKILL]: 'N' });
 
-    // Second POST with only one entry — first entry should be gone (replace semantics)
-    await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { '/workspace/dist/bundle.js': 'include' } }),
-    });
-    assert.equal(overridesOf(w).size, 1);
-    assert.equal(overridesOf(w).has('/workspace/src/app.js'), false);
+    await post(port, { scores: { [BUNDLE]: 'S' } });
+    assert.deepEqual(tiersOf(w), { [APP]: 'N', [BUNDLE]: 'S', [SKILL]: 'N' }, 'a path left out keeps its tier');
+
+    await post(port, { scores: { [APP]: 'A', [BUNDLE]: 'A' } });
+    assert.deepEqual(tiersOf(w), { [APP]: 'A', [BUNDLE]: 'A', [SKILL]: 'N' }, 'a skill is at N until scored');
+
+    const empty = await post(port, { scores: {} });
+    assert.equal(empty.status, 200);
+    assert.equal((await empty.json()).changed, false);
   });
 });
 
-test('POST /api/user-overrides with empty object resets all', async () => {
+test('POST /api/user-overrides refuses the include/exclude body as invalid_body and writes nothing', async () => {
   await withServer(async (port, w) => {
-    // Seeded through the named operation, which is the only way a set is established now.
-    w.replaceUserOverrides({ '/workspace/src/app.js': 'exclude' });
-    assert.equal(overridesOf(w).size, 1, 'the seed landed before the reset');
-    const res = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: {} }),
-    });
-    assert.equal(res.status, 200);
-    assert.equal(overridesOf(w).size, 0);
+    const before = readings(w);
+    for (const body of [{ overrides: { [APP]: 'exclude' } }, { scores: [] }, { scores: null }, {}, { scores: 'N' }]) {
+      const res = await post(port, body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.equal((await res.json()).error, 'invalid_body');
+    }
+    assert.deepEqual(readings(w), before);
   });
 });
 
-test('POST /api/user-overrides ignores invalid keys/values (200 with warning)', async () => {
+test('POST /api/user-overrides refuses a mixed batch whole, naming each entry that fails, and the readings stay', async () => {
   await withServer(async (port, w) => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { '/nonexistent.js': 'include', '/workspace/src/app.js': 'badvalue', '/workspace/dist/bundle.js': 'include' } }),
-    });
-    assert.equal(res.status, 200);
-    // Only valid entry applied
-    const effective = overridesOf(w);
-    assert.equal(effective.get('/workspace/dist/bundle.js'), 'include');
-    assert.equal(effective.has('/nonexistent.js'), false);
-    assert.equal(effective.has('/workspace/src/app.js'), false);
-    const data = await res.json();
-    assert.ok(Array.isArray(data.warnings));
-    assert.ok(data.warnings.length >= 2);
+    const before = readings(w);
+    // BUNDLE at N is valid on its own: it must not take effect beside the entries that are not.
+    const batch = {
+      [BUNDLE]: 'N', '/workspace/nope.js': 'A', [`${APP}#render`]: 'S', [`${APP}:2-4`]: 'R', [APP]: 'include', [SKILL]: 'R',
+    };
+    const res = await post(port, { scores: batch });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.equal(body.error, 'invalid_scores');
+    assert.deepEqual(body.rejected, [
+      { code: 'unknown_resource', key: '/workspace/nope.js', value: 'A' },
+      { code: 'unknown_resource', key: `${APP}#render`, value: 'S' },
+      { code: 'unknown_resource', key: `${APP}:2-4`, value: 'R' },
+      { code: 'invalid_tier', key: APP, value: 'include' },
+      { code: 'invalid_tier', key: SKILL, value: 'R' },
+    ]);
+    for (const { key } of body.rejected) assert.ok(body.message.includes(JSON.stringify(key)), `the message names ${key}`);
+    assert.deepEqual(readings(w), before);
+
+    // A JSON key `__proto__` is a key of its own, which no resource has.
+    const proto = await post(port, '{"scores":{"__proto__":"N"}}');
+    assert.equal(proto.status, 400);
+    assert.deepEqual((await proto.json()).rejected, [{ code: 'unknown_resource', key: '__proto__', value: 'N' }]);
+    assert.deepEqual(readings(w), before);
+
+    // The same batch without its bad entries is accepted afterwards: the refusal left no state to get in its way.
+    assert.equal((await post(port, { scores: { [BUNDLE]: 'N' } })).status, 200);
+    assert.equal(tiersOf(w)[BUNDLE], 'N');
+  });
+});
+
+test('POST /api/user-overrides whose scores the Store cannot keep answers 500 internal and leaves every reading', async () => {
+  await withServer(async (port, w, _sseClients, store) => {
+    const before = readings(w);
+    const save = store.save.bind(store);
+    store.save = (id, key, ...rest) => {
+      if (key === RESOURCE_SCORES_KEY) throw new Error('disk I/O error');
+      return save(id, key, ...rest);
+    };
+
+    const res = await post(port, { scores: { [APP]: 'N' } });
+
+    assert.equal(res.status, 500);
+    assert.deepEqual(await res.json(), { error: 'internal' });
+    assert.deepEqual(readings(w), before);
+    delete store.save;
+    assert.equal((await (await post(port, { scores: { [APP]: 'N' } })).json()).changed, true, 'the same batch applies once the Store can keep it');
+  }, { persistResourceScores: true });
+});
+
+test('a skill is at N until scored, is scored at A and back at N, and R and S are refused for it', async () => {
+  await withServer(async (port, w) => {
+    const base = w.getStatus().bDefault;
+    assert.equal(tiersOf(w)[SKILL], 'N');
+    assert.equal((await post(port, { scores: { [SKILL]: 'A' } })).status, 200);
+    assert.equal(tiersOf(w)[SKILL], 'A');
+    assert.ok(w.getStatus().bDefault > base, 'the skill enters the baseline at A');
+    for (const tier of ['R', 'S']) {
+      const res = await post(port, { scores: { [SKILL]: tier } });
+      assert.equal(res.status, 400, tier);
+      assert.deepEqual((await res.json()).rejected, [{ code: 'invalid_tier', key: SKILL, value: tier }]);
+    }
+    assert.equal((await post(port, { scores: { [SKILL]: 'N' } })).status, 200);
+    assert.equal(w.getStatus().bDefault, base, 'N is the baseline without the skill, as it was');
+  });
+});
+
+test('GET /api/buckets reports the tier of every file and skill row', async () => {
+  await withServer(async (port) => {
+    await post(port, { scores: { [APP]: 'N', [SKILL]: 'A' } });
+    const buckets = await (await fetch(`http://127.0.0.1:${port}/api/buckets`)).json();
+    assert.deepEqual(Object.fromEntries(buckets.paths.map(row => [row.path, row.tier])), { [APP]: 'N', [BUNDLE]: 'A' });
+    assert.deepEqual(buckets.skills.map(({ name, tier }) => [name, tier]), [['tdd', 'A']]);
+    assert.ok(buckets.paths.every(row => !('userOverride' in row)), 'a row carries no override');
+
   });
 });
 
@@ -139,22 +205,37 @@ test('POST /api/user-overrides broadcasts SSE scan event', async () => {
   await withServer(async (port, w, sseClients) => {
     // Connect an SSE client
     const controller = new AbortController();
-    const sseRes = await fetch(`http://127.0.0.1:${port}/api/stream`, { signal: controller.signal }).catch(() => null);
+    await fetch(`http://127.0.0.1:${port}/api/stream`, { signal: controller.signal }).catch(() => null);
     // Wait for SSE client to register
     const t0 = Date.now();
     while (sseClients.size === 0 && Date.now() - t0 < 1000) await new Promise(r => setTimeout(r, 10));
     assert.equal(sseClients.size, 1);
 
-    // POST override
-    await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ overrides: { '/workspace/src/app.js': 'exclude' } }),
-    });
+    await post(port, { scores: { [APP]: 'N' } });
 
     // The SSE scan event was broadcast — we can verify by checking sseClients is still alive
     // (A more thorough test would read the SSE stream, but this verifies no crash)
     assert.equal(sseClients.size, 1);
     controller.abort();
+  });
+});
+
+// What a consumer chooses among when it scores: the keys the epoch holds with their tier, and nothing about their text.
+const candidatesOf = async port => (await fetch(`http://127.0.0.1:${port}/api/score-candidates`)).json();
+const byKey = rows => [...rows].sort((a, b) => a.key.localeCompare(b.key));
+
+test('GET /api/score-candidates answers every held key with its kind and tier and nothing more, a key scored out included', async () => {
+  await withServer(async (port, w) => {
+    const first = await candidatesOf(port);
+    assert.deepEqual(Object.keys(first), ['candidates']);
+    assert.deepEqual(byKey(first.candidates), byKey([
+      { key: APP, kind: 'file', tier: 'A' }, { key: BUNDLE, kind: 'file', tier: 'A' }, { key: SKILL, kind: 'skill', tier: 'N' },
+    ]));
+    assert.deepEqual(first.candidates, w.scoreCandidates(), 'the watcher\'s own answer, passed through whole');
+
+    await post(port, { scores: { [APP]: 'N', [BUNDLE]: 'R', [SKILL]: 'A' } });
+    assert.deepEqual(byKey((await candidatesOf(port)).candidates), byKey([
+      { key: APP, kind: 'file', tier: 'N' }, { key: BUNDLE, kind: 'file', tier: 'R' }, { key: SKILL, kind: 'skill', tier: 'A' },
+    ]), 'the scored-out keys stay candidates, each at the tier it is scored at');
   });
 });

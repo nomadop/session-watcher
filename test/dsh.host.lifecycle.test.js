@@ -3,7 +3,7 @@ import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { applyHost } from '../dsh/src/host.js';
@@ -38,11 +38,11 @@ const storePath = () => join(dir, 'store.sqlite');
 // The host over a fake context; `readSession` answers an empty snapshot unless given.
 function mountHost({
   sessions = [], readSession = async () => ({ session: {}, inheritedEventCount: 0, events: [] }),
-  connection, webServer, llm, settings, loadIsIgnored = () => null,
+  connection, webServer, llm, settings,
 } = {}) {
   const ctx = createFakeContext({ sessions, readSession, connection, webServer, llm, settings });
   const { table } = applyHost(ctx, {
-    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored, skillsDir: SKILLS_DIR,
+    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'), skillsDir: SKILLS_DIR,
   });
   return { ctx, table };
 }
@@ -176,17 +176,16 @@ test('a throwing handler body writes a handler_failed line and the host keeps se
   assert.throws(() => getStore(), /not initialized/);
 });
 
+// What the composition throws for a session header whose `cwd` is no string: the project key resolves a path from it.
+const NOT_A_PATH_MESSAGE = (() => { try { resolvePath(42); } catch (error) { return error.message; } return null; })();
+
 test('a session/created whose watcher composition throws writes a handler_failed line and leaves the session unobserved', async (t) => {
   const lines = captureStderr(t);
-  const { ctx, table } = mountHost({
-    loadIsIgnored: (cwd) => {
-      if (cwd === '/unreadable') throw new Error('ignore rules unreadable');
-      return null;
-    },
-  });
-  assert.doesNotThrow(() => ctx.emit('session/created', fakeSession({ id: 's-uncomposed', cwd: '/unreadable' })));
+  const { ctx, table } = mountHost();
+  assert.ok(NOT_A_PATH_MESSAGE, 'the header is one the composition rejects');
+  assert.doesNotThrow(() => ctx.emit('session/created', fakeSession({ id: 's-uncomposed', cwd: 42 })));
   await settled();
-  assert.deepEqual(hostLines(lines), ['s-uncomposed [dsh-host] handler_failed: ignore rules unreadable']);
+  assert.deepEqual(hostLines(lines), [`s-uncomposed [dsh-host] handler_failed: ${NOT_A_PATH_MESSAGE}`]);
   assert.deepEqual(table.get('s-uncomposed'), { state: 'unobserved' });
   ctx.dispose();
 });
@@ -223,19 +222,13 @@ test('a session/created for a session whose table entry already exists still pub
 test('a session/created whose watcher composition throws still publishes its id, beside the handler_failed line it writes', async (t) => {
   const lines = captureStderr(t);
   const { routes, connection } = fakeConnection();
-  const { ctx, table } = mountHost({
-    connection, webServer,
-    loadIsIgnored: (cwd) => {
-      if (cwd === '/unreadable') throw new Error('ignore rules unreadable');
-      return null;
-    },
-  });
+  const { ctx, table } = mountHost({ connection, webServer });
   const stream = await collectingStream(routes[0]);
   assert.deepEqual(await stream.drain(), [': open\n\n']);
 
-  assert.doesNotThrow(() => ctx.emit('session/created', fakeSession({ id: 's-uncomposed', cwd: '/unreadable' })));
+  assert.doesNotThrow(() => ctx.emit('session/created', fakeSession({ id: 's-uncomposed', cwd: 42 })));
   assert.deepEqual(await stream.drain(), [signalOf('s-uncomposed')]);
-  assert.deepEqual(hostLines(lines), ['s-uncomposed [dsh-host] handler_failed: ignore rules unreadable']);
+  assert.deepEqual(hostLines(lines), [`s-uncomposed [dsh-host] handler_failed: ${NOT_A_PATH_MESSAGE}`]);
   assert.deepEqual(table.get('s-uncomposed'), { state: 'unobserved' });
   ctx.dispose();
 });
@@ -306,7 +299,7 @@ test('a disposal after a failed apply still closes the store', () => {
   const ctx = createFakeContext({ readSession: async () => ({ session: {}, inheritedEventCount: 0, events: [] }) });
   ctx.sessions.list = () => { throw new Error('session store unavailable'); };
   assert.throws(() => applyHost(ctx, {
-    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR,
   }), /session store unavailable/);
 
@@ -335,7 +328,7 @@ test('without a connection the host loads, runs no inject callback, and measures
   const inject = ctx.inject;
   ctx.inject = (deps, callback) => inject(deps, (child) => { injected.push(deps); callback(child); });
   const { table } = applyHost(ctx, {
-    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR,
   });
   await settled();
@@ -390,27 +383,22 @@ test('the lifetime reader answers the default after the settings child unloads',
   ctx.dispose();
 });
 
-test('an ignored path is unselected by default through the host\'s ignore loader', async () => {
+test('a path the host-composed watcher holds is scored at A and states no default selection', async () => {
   // The host composes a watcher that attributes by the lines a call shows, so the session's directory holds the
   // files the log reads.
   const cwd = join(dir, 'repo');
   writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
-  const session = fakeSession({ id: 's-ignored', cwd });
-  const { ctx, table } = mountHost({
-    sessions: [session], loadIsIgnored: root => (root === cwd ? rel => rel === 'src/b.js' : null),
-  });
+  const session = fakeSession({ id: 's-held', cwd });
+  const { ctx, table } = mountHost({ sessions: [session] });
   await settled();
   emitLog(ctx, session, reusedCallIdAcrossSteps());
-  const { paths } = table.get('s-ignored').watcher.getBucketData();
+  const { paths } = table.get('s-held').watcher.getBucketData();
 
-  const kept = paths.find(row => row.path === `${cwd}/src/a.js`);
-  assert.ok(kept, 'the kept path is present');
-  assert.equal(kept.defaultSelected, true);
-  assert.equal(kept.defaultDiscardReason, null);
-  const ignored = paths.find(row => row.path === `${cwd}/src/b.js`);
-  assert.ok(ignored, 'the ignored path is present');
-  assert.equal(ignored.defaultSelected, false);
-  assert.equal(ignored.defaultDiscardReason, 'gitignore');
+  assert.deepEqual(paths.map(row => row.path).sort(), [`${cwd}/src/a.js`, `${cwd}/src/b.js`]);
+  for (const row of paths) {
+    assert.equal(row.tier, 'A', row.path);
+    for (const member of ['defaultSelected', 'defaultDiscardReason']) assert.equal(member in row, false, `${row.path} carries no ${member}`);
+  }
   ctx.dispose();
 });
 

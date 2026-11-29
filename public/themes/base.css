@@ -367,46 +367,73 @@ body {
   outline-offset: -1px;
 }
 
-/* ── Checkbox ─── */
-#sw-buckets .bucket-cb {
-  width: 12px;
-  height: 12px;
+/* ── Tier control ─── */
+#sw-buckets .bucket-tier {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
   border: 1.5px solid var(--mute);
   border-radius: 3px;
   flex-shrink: 0;
   cursor: pointer;
-  position: relative;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--txt-dim);
   transition: all 0.15s;
 }
 
-#sw-buckets .bucket-cb.checked {
+/* A row that is no scoring object keeps the place of the control, and nothing of it. */
+#sw-buckets .bucket-tier.is-none {
+  border-color: transparent;
+  cursor: default;
+}
+
+/* A file or a skill shows its tier: A solid, N dashed, R amber, S sky. */
+#sw-buckets .bucket-tier[data-tier="A"] {
+  background: var(--mint);
+  border-color: var(--mint);
+  color: var(--sw-on-mint, #052018);
+}
+
+#sw-buckets .bucket-tier[data-tier="N"] {
+  border-style: dashed;
+  color: var(--mute);
+}
+
+#sw-buckets .bucket-tier[data-tier="R"] {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+#sw-buckets .bucket-tier[data-tier="S"] {
+  border-color: var(--sky);
+  color: var(--sky);
+}
+
+/* A directory shows its files together: solid at all A, hollow at all N, a triangle between. */
+#sw-buckets .bucket-tier[data-state="A"] {
   background: var(--mint);
   border-color: var(--mint);
 }
 
-#sw-buckets .bucket-cb.checked::after {
-  content: "";
-  position: absolute;
-  top: 0.5px;
-  left: 3px;
-  width: 4px;
-  height: 6.5px;
-  border: solid var(--sw-on-mint, #052018);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
-}
-
-#sw-buckets .bucket-cb.locked {
-  background: var(--mute);
+#sw-buckets .bucket-tier[data-state="N"] {
+  background: transparent;
   border-color: var(--mute);
-  cursor: default;
-  opacity: 0.35;
 }
 
-/* Half-select (indeterminate) state for directories */
-#sw-buckets .bucket-cb.half {
+#sw-buckets .bucket-tier[data-state="mixed"] {
   background: linear-gradient(135deg, var(--mint) 50%, transparent 50%);
   border-color: var(--mint);
+}
+
+/* A row holding a tier not yet delivered; the formal tier colours and dims no row. */
+#sw-buckets .bucket-row.is-pending,
+#sw-buckets .bucket-row.is-pending:hover {
+  background-color: var(--sw-pending, rgba(79, 224, 176, 0.1));
 }
 
 /* ── Expand toggle ─── */
@@ -538,16 +565,40 @@ body {
 #sw-buckets .bucket-bar.color-mute  { background: var(--mute); }
 #sw-buckets .bucket-bar.color-sky   { background: var(--sky); }
 
+/* A file or a skill: the light layer is what the row attributes, the solid fill what the baseline counts of it. */
+#sw-buckets .bucket-bar.is-layered {
+  position: relative;
+  background: none;
+  color: var(--mint);
+}
+#sw-buckets .bucket-bar.is-layered.color-amber { color: var(--amber); }
+#sw-buckets .bucket-bar.is-layered.color-coral { color: var(--coral); }
+#sw-buckets .bucket-bar.is-layered.color-mute  { color: var(--mute); }
+#sw-buckets .bucket-bar.is-layered.color-sky   { color: var(--sky); }
+
+#sw-buckets .bucket-bar.is-layered::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.28;
+}
+
+#sw-buckets .bucket-bar .bucket-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+  background: currentColor;
+}
+
 /* ── Churn tier: path name coloring ── */
 #sw-buckets .bucket-name.churn-med  { color: var(--amber); }
 #sw-buckets .bucket-name.churn-high { color: var(--coral); }
 #sw-buckets .bucket-name.is-dir-name.churn-med  { color: var(--amber); opacity: 0.85; }
 #sw-buckets .bucket-name.is-dir-name.churn-high { color: var(--coral); opacity: 0.85; }
-
-/* ── Excluded rows ── */
-#sw-buckets .bucket-row.is-excluded { opacity: 0.5; }
-#sw-buckets .bucket-row.is-excluded .bucket-cb { border-style: dashed; }
-#sw-buckets .bucket-row.is-excluded .bucket-name { font-style: italic; color: var(--mute); }
 
 /* ── Section separator ─── */
 #sw-buckets .bucket-sep {
@@ -559,20 +610,6 @@ body {
 /* ── Dir children container ─── */
 #sw-buckets .bucket-dir-children {
   /* display:none toggled by JS when collapsed */
-}
-
-/* Override indicator — wavy underline on filename */
-#sw-buckets .bucket-name[data-override] {
-  text-decoration: underline wavy;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
-  overflow: visible;
-}
-#sw-buckets .bucket-name[data-override="include"] {
-  text-decoration-color: var(--sw-ok, rgba(79, 224, 176, 0.4));
-}
-#sw-buckets .bucket-name[data-override="exclude"] {
-  text-decoration-color: var(--sw-bad, rgba(255, 117, 102, 0.4));
 }
 
 /* ── Footer ─── */
@@ -587,34 +624,11 @@ body {
   position: relative;
 }
 
-#sw-buckets .bucket-copy-btn {
+#sw-buckets .bucket-discard-btn {
   font-family: "JetBrains Mono", monospace;
   font-size: 10px;
-  background: var(--mint);
-  border: 1px solid var(--mint);
-  border-radius: 8px;
-  padding: 6px 12px;
-  color: var(--sw-on-mint, #052018);
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-#sw-buckets .bucket-copy-btn:hover {
-  opacity: var(--sw-hover-opacity, 0.85);
-}
-
-#sw-buckets .bucket-copy-btn.copied {
-  background: var(--mint-dim);
-  border-color: var(--mint);
-  color: var(--sw-on-fill, var(--mint));
-}
-
-#sw-buckets .bucket-reset-btn {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  color: var(--mute);
-  border: 1px solid var(--edge);
+  color: var(--txt-dim);
+  border: 1px solid var(--txt-dim);
   border-radius: 8px;
   padding: 6px 12px;
   background: none;
@@ -622,9 +636,8 @@ body {
   transition: all 0.2s;
 }
 
-#sw-buckets .bucket-reset-btn.active {
-  color: var(--txt-dim);
-  border-color: var(--txt-dim);
+#sw-buckets .bucket-discard-btn[hidden] {
+  display: none;
 }
 
 #sw-buckets .bucket-apply-btn {
@@ -656,52 +669,6 @@ body {
   font-size: 9px;
   color: var(--amber);
   white-space: nowrap;
-}
-
-/* ── Copy overlay ─── */
-#sw-buckets .bucket-copy-overlay {
-  position: absolute;
-  inset: 0;
-  border-radius: 18px;
-  background: var(--sw-overlay, rgba(23, 30, 35, 0.96));
-  border: 1px solid var(--edge);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 18px 20px;
-  z-index: 10;
-}
-
-#sw-buckets .bucket-copy-overlay textarea {
-  flex: 1;
-  background: var(--card2);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  color: var(--txt-dim);
-  font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  line-height: 1.6;
-  padding: 10px 12px;
-  resize: none;
-  outline: none;
-}
-
-#sw-buckets .bucket-copy-overlay-dismiss {
-  font-family: "JetBrains Mono", monospace;
-  font-size: 10px;
-  color: var(--txt-dim);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  padding: 6px 12px;
-  background: none;
-  cursor: pointer;
-  align-self: flex-end;
-  transition: all 0.2s;
-}
-
-#sw-buckets .bucket-copy-overlay-dismiss:hover {
-  border-color: var(--mint-dim);
-  color: var(--txt);
 }
 
 /* ── Loading States ─── */
@@ -1571,6 +1538,7 @@ body {
   --sw-fl-warn: var(--amber);
   --sw-fl-mono: "JetBrains Mono", monospace;
   --sw-fl-sep-font: 11px/16px "Inter", system-ui, sans-serif;
+  --sw-fl-count: var(--mint);
   width: min(720px, 100vw);
 }
 
@@ -1613,6 +1581,17 @@ body {
 .sw-filedrawer-wrap[aria-pressed="true"] {
   border-color: var(--mint-dim);
   color: var(--txt);
+}
+
+.sw-filedrawer-counted {
+  margin-top: 4px;
+  color: var(--txt-dim);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.sw-filedrawer-counted:empty {
+  display: none;
 }
 
 .sw-filedrawer-rows {

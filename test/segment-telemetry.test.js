@@ -248,7 +248,7 @@ const Z_LINES = Array.from({ length: 15 }, (unused, i) => `export const z = ${i}
 // Reconstruction composes through it, so its archival path is the live owner's rather than a second table.
 const sweepWatcher = ({ store, sessionId, sourceLocator }) => createWatcherComposition({
   sessionId, sourceLocator, projectId: '/p', projectRoot: '/p',
-  stateDir: mkdtempSync(join(tmpdir(), 'sw-segtel-state-')), store, isIgnored: null,
+  stateDir: mkdtempSync(join(tmpdir(), 'sw-segtel-state-')), store,
   workingTree: treeOf({ '/p/a.js': linesText(Z_LINES) }, CC_HOME),
 });
 
@@ -395,7 +395,7 @@ describe('GC snapshot fallback', () => {
       const bigLines = Array.from({ length: 400 }, (unused, i) => `const big${i} = ${i};`);
       const watcher = createWatcherComposition({
         sessionId, sourceLocator: '/gone/session.jsonl', projectId: projectRoot, projectRoot,
-        stateDir: mkdtempSync(join(tmpdir(), 'sw-gc-state-')), store, isIgnored: null,
+        stateDir: mkdtempSync(join(tmpdir(), 'sw-gc-state-')), store,
         workingTree: treeOf({ [`${projectRoot}/big.js`]: linesText(bigLines) }, CC_HOME),
       });
 

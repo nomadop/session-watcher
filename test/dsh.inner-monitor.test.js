@@ -123,6 +123,46 @@ test('each chunk publishes, the response makes the entry validating with the cal
   assert.deepEqual(records.map(record => record.type), [INNER_ATTEMPT_RECORD_TYPE], 'no end record for a commit');
 });
 
+test('a chunk a provider delivers after the attempt ended publishes nothing: a live chunk publishes, the terminal change publishes once whether it is a commit, a failure or a failure whose end record the log refused, and the later chunks wake no page', async (t) => {
+  for (const [why, refuse, end] of [
+    ['a commit', {}, attempt => attempt.committed()],
+    ['a failure', {}, attempt => attempt.failed(new Error('the summary failed'), { cancelled: false, cancelReason: undefined })],
+    ['a cancel', {}, attempt => attempt.failed(new Error('abandoned'), { cancelled: true, cancelReason: { kind: 'user' } })],
+    ['a failure whose end record the log refuses', { [INNER_END_RECORD_TYPE]: new Error('the log refused the end') }, attempt => attempt.failed(new Error('the summary failed'), { cancelled: false, cancelReason: undefined })],
+  ]) {
+    const { monitor, published } = rig({ refuse });
+    const attempt = monitor.begin(session('session-a'), { range: RANGE });
+    attempt.dispatch(requestOf());
+    attempt.chunk();
+    const beforeEnd = published.length;
+
+    await stderrOf(t, async () => {
+      end(attempt);
+      const afterEnd = published.length;
+      attempt.chunk();
+      attempt.chunk();
+
+      assert.equal(beforeEnd, 2, `${why}: the dispatch and the live chunk publish`);
+      assert.equal(afterEnd, beforeEnd + 1, `${why}: the terminal change publishes once`);
+      assert.equal(published.length, afterEnd, `${why}: a late chunk publishes nothing`);
+    });
+  }
+});
+
+test('an attempt that only summarized ends with the slots and verbatim seqs it is given in its end record, takes the entry and then publishes, and keeps no quote it was begun without', () => {
+  const { monitor, records, published } = rig();
+  const attempt = monitor.begin(session('session-a'), { range: RANGE });
+  attempt.dispatch(requestOf());
+  const slots = [{ seqs: [5], text: 'user: fix it' }, { seqs: [6, 7], text: 'read the parser', sourceTokens: 12 }];
+
+  attempt.end({ outcome: 'summarized', reason: '', slots, verbatimSeqs: [5] });
+
+  assert.deepEqual(records.at(-1), { session: 'session-a', type: INNER_END_RECORD_TYPE, data: { v: 1, attempt: 10, outcome: 'summarized', reason: '', slots, verbatimSeqs: [5] } });
+  assert.equal('quote' in records[0].data, false, 'the attempt record states a range and no quote');
+  assert.deepEqual(monitor.live('session-a'), []);
+  assert.deepEqual(published.map(each => each.live).at(-1), [], 'the end publishes with the entry already gone');
+});
+
 test('failed appends the end record, takes the entry and then publishes, and states the outcome and reason: an error\'s message, any other thrown value as text, a cancel cause by its kind and a hook\'s reason', () => {
   const user = { kind: 'user' };
   const hook = { kind: 'hook', reason: 'a hook ended the turn' };
@@ -235,6 +275,30 @@ test('an end record that cannot be appended costs one line, once, and the entry 
   assert.deepEqual(records.map(record => record.type), [INNER_ATTEMPT_RECORD_TYPE]);
   assert.deepEqual(monitor.live('session-a'), []);
   assert.deepEqual(published.at(-1), { sessionId: 'session-a', live: [] });
+});
+
+test('end answers the seq of the end record it appended and nothing where none was appended, whether the attempt never dispatched or the log refused the record, and a seq of zero is a seq like any other', async (t) => {
+  const summarize = attempt => attempt.end({ outcome: 'summarized', reason: '', slots: [{ seqs: [5], text: 'user: fix it' }], verbatimSeqs: [5] });
+  const { monitor } = rig({ first: 40 });
+  const dispatched = monitor.begin(session('session-a'), { range: RANGE });
+  dispatched.dispatch(requestOf());
+  assert.equal(summarize(dispatched), 41, 'the end record\'s own seq, the attempt record being 40');
+
+  const zeroes = createInnerMonitor({ appendPluginRecord: () => 0, publish: () => {} });
+  const zero = zeroes.begin(session('session-a'), { range: RANGE });
+  zero.dispatch(requestOf());
+  assert.equal(summarize(zero), 0, 'what the appender answered, whatever it is');
+
+  const never = rig().monitor.begin(session('session-a'), { range: RANGE });
+  assert.equal(summarize(never), undefined, 'an attempt that never dispatched has no record to end');
+
+  const refused = rig({ refuse: { [INNER_END_RECORD_TYPE]: new Error('the log refused the end') } });
+  const refusedAttempt = refused.monitor.begin(session('session-a'), { range: RANGE });
+  refusedAttempt.dispatch(requestOf());
+  let answer = 'unset';
+  await stderrOf(t, async () => { answer = summarize(refusedAttempt); });
+  assert.equal(answer, undefined, 'a record the log refused is no seq');
+  assert.deepEqual(refused.monitor.live('session-a'), [], 'the entry is taken all the same');
 });
 
 test('a publish that throws costs one line for each publish and changes nothing else: the record is appended, the entry follows the attempt and is gone after a commit and after a failure', async (t) => {

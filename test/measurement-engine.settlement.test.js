@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
 import { G_FLOOR } from '../lib/constants.js';
+import { fileValuesAt } from './helpers/file-values.js';
 
 // Deferred settlement, anchoring, and g estimation at the Engine Interface. Every input is a plain
 // record literal; the observable channels are the named reads and the frozen closed segment.
@@ -9,7 +10,6 @@ import { G_FLOOR } from '../lib/constants.js';
 function makeEngine() {
   return createMeasurementEngine({
     resolveModelPolicy: () => ({ cRatio: 10, contextCapacity: 1_000_000 }),
-    resolveResourcePolicy: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
   });
 }
 
@@ -264,29 +264,29 @@ test('g receives max(0, ΔtotalStock − Δ uncapped resident total)', () => {
 });
 
 // g measures the growth no resource accounts for, so it has to subtract the UNFILTERED resident total.
-// Selection is a display and position-basis concern: a resource the user excluded is still resident in
-// the model's context, so charging g for it would report growth that was in fact rebuildable.
-test('g subtracts the unfiltered resident total, so an override cannot move it', () => {
+// A score is a position-basis concern: a resource scored N is still resident in the model's context, so
+// charging g for it would report growth that was in fact rebuildable.
+test('g subtracts the unfiltered resident total, so a score cannot move it', () => {
   const build = () => {
     const engine = makeEngine();
     engine.ingest([stock('m1', 10_000)]);
-    engine.ingest([effect([wholeContent('/r1', 5000)], { spentTokens: 5000 })]);
+    engine.ingest([effect([wholeContent('/r1', 5000)], { spentTokens: 5000 }), fileValuesAt({ '/r1': 5000 })]);
     return engine;
   };
   const plain = build();
   plain.ingest([stock('m2', 10_000, { cacheWrite: 5000 })]);
 
-  const overridden = build();
-  overridden.replaceResourceOverrides({ '/r1': 'exclude' });
-  overridden.ingest([stock('m2', 10_000, { cacheWrite: 5000 })]);
+  const scored = build();
+  scored.applyScores({ '/r1': 'N' });
+  scored.ingest([stock('m2', 10_000, { cacheWrite: 5000 })]);
 
-  assert.equal(overridden.getBucketData().bDefault, overridden.getBucketData().dead,
-    'precondition: the excluded resource left the selected basis');
-  assert.ok(overridden.getBucketData().totalB > overridden.getBucketData().bDefault,
+  assert.equal(scored.getBucketData().bDefault, scored.getBucketData().dead,
+    'precondition: the resource at N left the scored basis');
+  assert.ok(scored.getBucketData().totalB > scored.getBucketData().bDefault,
     'precondition: it is still resident in the unfiltered total');
-  assert.equal(overridden.getStatus().g, plain.getStatus().g,
-    'g is fed by the unfiltered resident total, not the selected basis');
-  assert.equal(overridden.getStatus().g, G_FLOOR, 'and that growth was fully absorbed as rebuildable');
+  assert.equal(scored.getStatus().g, plain.getStatus().g,
+    'g is fed by the unfiltered resident total, not the scored basis');
+  assert.equal(scored.getStatus().g, G_FLOOR, 'and that growth was fully absorbed as rebuildable');
 });
 
 test('every named measurement read applies G_FLOOR', () => {

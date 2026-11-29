@@ -8,8 +8,6 @@ import assert from 'node:assert/strict';
 
 import { SessionWatcher } from '../lib/session-watcher.js';
 
-const NOOP_POLICY = { resolve: () => ({ selectedByDefault: true, defaultDiscardReason: null }), infer: () => ({}) };
-const ENRICHMENT = { warm: () => {}, activeSymbols: () => null, symbolRanges: () => null, resolveSymbols: async () => ({ resolved: [], stale: [] }) };
 
 function closedSegment(over = {}) {
   return {
@@ -43,7 +41,6 @@ function makeEngine(script = {}) {
     getBucketData: () => ({ dead: 0, paths: [], residual: [], totalB: 0, totalL: 0, bDefault: 0, totalResidualRaw: 0, totalResidual: 0, currentTurnSeq: 0, segment: 0 }),
     getHandoffMeasurement: () => ({ segment: 0, turnSeq: 0, epochModel: null, measurement: {}, paths: [] }),
     readRateLampFrame: () => ({ status: {}, progress: {}, samples: [], turnSeq: 0, foldedCallSeq: 0 }),
-    replaceResourceOverrides: () => ({ changed: false, warnings: [], diagnostics: [] }),
     refreshReadPolicies: () => ({ changed: false, diagnostics: [] }),
   };
   return engine;
@@ -112,8 +109,6 @@ function build(over = {}) {
     projectId: '/proj',
     projectRoot: '/proj',
     turnNotesRoot: '/state/turn-notes',
-    resourcePolicy: NOOP_POLICY,
-    resourceEnrichment: ENRICHMENT,
     handoffComposition: {},
     loaderVersion: '1.0.0',
     store,

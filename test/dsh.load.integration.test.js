@@ -180,7 +180,7 @@ function watch({ store, cwd, sessionId, files = FIXTURE, workingTree = createMem
 }) }) {
   const { watcher } = composeWatcher({
     sessionId, cwd, store, turnNotesRoot: join(cwd, '.turn-notes'),
-    readSession: async () => ({ events: [] }), isIgnored: null, cacheTtl: () => null, workingTree,
+    readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree,
   });
   const diagnostics = [];
   const driver = createDshSourceDriver({ sessionId, onDiagnostics: reported => diagnostics.push(...reported) });
@@ -217,7 +217,7 @@ async function twoLoads(t) {
   const loop = await mountLoop(t, cwd, ['First answer.', 'Second answer.']);
   const { agent, adapter } = loop;
   const first = payloadOf([
-    { path: 'kept.txt', lines: [[5, 12]] }, { path: 'head.txt' }, { path: 'long.txt', lines: [[50, 5900]] },
+    { path: 'kept.txt', lines: [[5, 12]] }, { path: 'head.txt', lines: [[1, 40]] }, { path: 'long.txt', lines: [[50, 5900]] },
   ]);
   const second = payloadOf([{ path: 'kept.txt', lines: [[15, 20]] }]);
 
@@ -351,7 +351,7 @@ async function watchedLoad(t, { single }) {
   const loop = await mountLoop(t, cwd, ['Answer.']);
   const { dsh, agent } = loop;
   agent.model.select(ROUTE_B);
-  const { loaded } = await loadInto(loop, payloadOf([{ path: 'kept.txt', lines: [[5, 12], [20, 22]] }, { path: 'head.txt' }]));
+  const { loaded } = await loadInto(loop, payloadOf([{ path: 'kept.txt', lines: [[5, 12], [20, 22]] }, { path: 'head.txt', lines: [[1, 40]] }]));
   const [payloadMessage, readMessage] = loaded.messages;
   const merged = dsh.llm.createUserMessage({
     content: [...payloadMessage.content, ...readMessage.content],
@@ -424,7 +424,7 @@ test('a relative kept path reads under the session\'s current directory after a 
 // --- The commands over the real loop ---
 
 // The kept list of the command cases: two ranges of one file, then the head of another.
-const KEPT = [{ path: 'kept.txt', lines: [[3, 6], [20, 22]] }, { path: 'head.txt' }];
+const KEPT = [{ path: 'kept.txt', lines: [[3, 6], [20, 22]] }, { path: 'head.txt', lines: [[1, 40]] }];
 
 // A command built over the host's `readFile`, invoked once on the real agent, whose hand-over wakes it and which then runs to idle; answers what the command answered and the last request the adapter received.
 async function runCommand(loop, makeCommand, input = {}) {
@@ -550,9 +550,9 @@ test('each row of a block, its path and its total lines are what the real read t
   const loop = await mountLoop(t, cwd);
   const { loaded } = await loadInto(loop, payloadOf([
     { path: 'plain.txt', lines: [[1, 5], [10, 12], [28, 30], [28, 40]] },
-    { path: 'plain.txt' },
-    { path: 'crlf.txt' }, { path: 'no-final-newline.txt' }, { path: 'blank-lines.txt' }, { path: 'unicode.txt' }, { path: 'empty.txt' },
-    { path: 'near-limit.txt' },
+    { path: 'plain.txt', lines: [[1, 40]] },
+    { path: 'crlf.txt', lines: [[1, 40]] }, { path: 'no-final-newline.txt', lines: [[1, 40]] }, { path: 'blank-lines.txt', lines: [[1, 40]] }, { path: 'unicode.txt', lines: [[1, 40]] }, { path: 'empty.txt', lines: [[1, 40]] },
+    { path: 'near-limit.txt', lines: [[1, 40]] },
     { path: 'link.txt', lines: [[3, 6]] },
   ]));
 

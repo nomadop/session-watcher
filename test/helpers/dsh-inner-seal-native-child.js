@@ -15,7 +15,7 @@ import { CARRIER_TABLE } from '../../lib/harness/dsh/carrier-table.js';
 import { EVENT_READ_TOOL } from '../../lib/harness/dsh/event-read.js';
 import { closeStore, openStore } from '../../lib/store.js';
 import { readTreeWindows, renderFileEvidence } from '../../lib/working-tree-text.js';
-import { CARRIER_KIND, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_STEPS, SEAL_WAIT_TURNS } from './dsh-shipped-loop.js';
+import { CARRIER_KIND, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_STEPS, SEAL_WAIT_TURNS, untilLive } from './dsh-shipped-loop.js';
 
 const [scenario] = process.argv.slice(2);
 const ROOT = realpathSync(process.env.TMPDIR);
@@ -169,7 +169,7 @@ async function fixtureEndpoints({ padding } = {}) {
       const count = SLOT_COUNT.exec(tail)?.[1];
       const asked = count === undefined ? askedOf(body.input) : null;
       const events = count !== undefined
-        ? textEvents(n, JSON.stringify(Object.fromEntries(Array.from({ length: Number(count) }, (_, index) => [String(index + 1), `summary of slot ${index + 1}`]))))
+        ? textEvents(n, JSON.stringify({ scores: {}, notes: Object.fromEntries(Array.from({ length: Number(count) }, (_, index) => [String(index + 1), `summary of slot ${index + 1}`])) }))
         : asked !== null ? toolEvents(n, asked, padding) : tail.startsWith('cut') ? cutEvents(n) : textEvents(n, `reply ${n}`, padding);
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       for (const event of events) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
@@ -279,14 +279,16 @@ const SCENARIOS = {
 
     // A session of mode off reads a file and prepares a handoff keeping it.
     const author = await rig.harness.create(`fresh-author-${Date.now().toString(16)}`, RESPONSES, { cwd: dir });
+    await untilLive(rig.call, author.session.id);
     await turnOf(author, directive('read', { file_path: join(dir, 'kept.txt') }));
-    await turnOf(author, directive('prepare_handoff', { summary: 'The work so far.', paths_to_keep: [{ path: 'kept.txt' }] }));
+    await turnOf(author, directive('prepare_handoff', { summary: 'The work so far.' }));
     const prepared = author.session.snapshotEvents().findLast(event => event.type === 'tool/result' && textsIn(event.data.message).includes('Handoff prepared'));
     assert.ok(prepared !== undefined, 'fixture: the model prepared a handoff');
     const token = /Token: (\S+)\. /.exec(textsIn(prepared.data.message))[1];
 
     // The blank session B opts in, then starts with `/sw-load`.
     const agent = await rig.harness.create(`fresh-load-${Date.now().toString(16)}`, RESPONSES, { cwd: dir });
+    await untilLive(rig.call, agent.session.id);
     const { session } = agent;
     const sessionId = session.id;
     assert.deepEqual(await rig.call('inner-mode/select', { sessionId, enabled: true }), { ok: true, value: {} });
@@ -329,7 +331,7 @@ const SCENARIOS = {
     const store = openStore(join(process.env.HOME, '.session-watcher', 'store.sqlite'));
     const composed = composeWatcher({
       sessionId, cwd: dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      isIgnored: null, cacheTtl: () => null, workingTree: nodeWorkingTree(),
+      cacheTtl: () => null, workingTree: nodeWorkingTree(),
     });
     const untilSeal = async (label) => {
       for (let index = 0; index < SEAL_WAIT_TURNS; index += 1) {
@@ -413,11 +415,12 @@ const SCENARIOS = {
 
     // A mode-on session reads a file, prepares a handoff keeping it, and is cleared and resumed from it.
     const agent = await rig.harness.create(`continue-prefix-${Date.now().toString(16)}`, RESPONSES, { cwd: dir });
+    await untilLive(rig.call, agent.session.id);
     const { session } = agent;
     const sessionId = session.id;
     assert.deepEqual(await rig.call('inner-mode/select', { sessionId, enabled: true }), { ok: true, value: {} });
     await turnOf(agent, directive('read', { file_path: join(dir, 'kept.txt') }));
-    await turnOf(agent, directive('prepare_handoff', { summary: 'The work so far.', paths_to_keep: [{ path: 'kept.txt' }] }));
+    await turnOf(agent, directive('prepare_handoff', { summary: 'The work so far.' }));
     const bodiesAt = endpoints.bodies.length;
     const continued = await ctx.commands.execute(agent, '/sw-continue', [], new AbortController().signal);
     await agent.whenIdle();
@@ -449,7 +452,7 @@ const SCENARIOS = {
     const store = openStore(join(process.env.HOME, '.session-watcher', 'store.sqlite'));
     const composed = composeWatcher({
       sessionId, cwd: dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      isIgnored: null, cacheTtl: () => null, workingTree: nodeWorkingTree(),
+      cacheTtl: () => null, workingTree: nodeWorkingTree(),
     });
     const untilSeal = async (label) => {
       for (let index = 0; index < SEAL_WAIT_TURNS; index += 1) {
@@ -505,6 +508,7 @@ const SCENARIOS = {
     const dir = join(ROOT, 'empty-wire');
     mkdirSync(dir, { recursive: true });
     const agent = await rig.harness.create(`empty-wire-${Date.now().toString(16)}`, RESPONSES, { cwd: dir });
+    await untilLive(rig.call, agent.session.id);
     const turn = async (text) => {
       agent.followup(llm.createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }));
       await agent.whenIdle();
@@ -567,6 +571,7 @@ const SCENARIOS = {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, 'a.txt'), textOf(FILE));
       const agent = await rig.harness.create(`relocation-${name}-${Date.now().toString(16)}`, RESPONSES, { cwd: dir });
+      await untilLive(rig.call, agent.session.id);
       assert.deepEqual(await rig.call('inner-mode/select', { sessionId: agent.session.id, enabled }), { ok: true, value: {} });
       runs[name] = { dir, agent, session: agent.session, path: join(dir, 'a.txt') };
     }
@@ -605,7 +610,7 @@ const SCENARIOS = {
     const store = openStore(join(process.env.HOME, '.session-watcher', 'store.sqlite'));
     const composed = composeWatcher({
       sessionId: sealed.session.id, cwd: sealed.dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      isIgnored: null, cacheTtl: () => null, workingTree: nodeWorkingTree(),
+      cacheTtl: () => null, workingTree: nodeWorkingTree(),
     });
     const events = sealed.session.snapshotEvents();
     const held = composed.heldView(events.slice(0, second.record.seq));
@@ -649,7 +654,7 @@ const SCENARIOS = {
     const linesOf = (view, path) => [...view.paths.get(path)].sort((a, b) => a - b);
     const heldControl = composeWatcher({
       sessionId: runs.control.session.id, cwd: runs.control.dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      isIgnored: null, cacheTtl: () => null, workingTree: nodeWorkingTree(),
+      cacheTtl: () => null, workingTree: nodeWorkingTree(),
     }).heldView(runs.control.session.snapshotEvents());
     const heldSealed = composed.heldView(sealed.session.snapshotEvents());
     assert.deepEqual(linesOf(heldSealed, sealed.path), MOVED.map((_, index) => index + 1), 'the seal leaves the held lines as they stood');
@@ -669,6 +674,7 @@ const SCENARIOS = {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'AGENTS.md'), 'Workspace rule: answer in one short line.\n');
     const agent = await rig.harness.create(`prefix-${Date.now().toString(16)}`, RESPONSES, { cwd: dir });
+    await untilLive(rig.call, agent.session.id);
     const sessionId = agent.session.id;
     assert.deepEqual(await rig.call('inner-mode/select', { sessionId, enabled: true }), { ok: true, value: {} });
     const turn = async (text) => {
@@ -732,7 +738,7 @@ const SCENARIOS = {
   async 'loop-native'() {
     const endpoints = await fixtureEndpoints({ padding: REPLY_PADDING });
     // compaction-basic under a threshold the session never reaches, so only the region the case asks for compacts.
-    const stock = { compaction: { thresholdRatio: 0.5, retainRatio: 0.2, headroomTokens: 0, maxTokens: 1_000 } };
+    const stock = { compaction: { thresholdRatio: 0.8, retainRatio: 0.2, headroomTokens: 0, maxTokens: 1_000 } };
     const mount = () => mountShippedLoop({ tools: true, commands: true, persistence: true, stock, piAi: piAiOf(endpoints.port) });
     const evidence = {};
     let rig = await mount();
@@ -745,6 +751,7 @@ const SCENARIOS = {
     writeFileSync(at('gone.txt'), textOf(lines('gone', 5)));
     writeFileSync(at('c.txt'), textOf(lines('charlie', 8)));
     let agent = await rig.harness.create(`native-${Date.now().toString(16)}`, RESPONSES, { cwd: dir });
+    await untilLive(rig.call, agent.session.id);
     const sessionId = agent.session.id;
     assert.deepEqual(await rig.call('inner-mode/select', { sessionId, enabled: true }), { ok: true, value: {} });
     // The production composition bound to the tested session: its id and directory, the host's own Store (a second connection to its file) and the process's shared Node Working Tree; its held view recalls the session's records and writes none.
@@ -752,7 +759,7 @@ const SCENARIOS = {
     const tree = nodeWorkingTree();
     const composed = composeWatcher({
       sessionId, cwd: dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      isIgnored: null, cacheTtl: () => null, workingTree: tree,
+      cacheTtl: () => null, workingTree: tree,
     });
 
     // Each adapter request of the session as the llm service dispatches it: its purpose, route and the carriers resident on the surface then, each priced by the meter.
@@ -835,10 +842,10 @@ const SCENARIOS = {
     const anchorSlot = first.carrier.data.source.slots.find(slot => slot.seqs.includes(attachmentMessage.seq));
     const savedImage = anchorSlot.attachments.find(each => each.image !== undefined).file;
 
-    // The second range: a held line changes, a held file goes, a handoff is loaded mid-epoch keeping a.txt, and another file is read.
+    // The second range: a held line changes, a held file goes, a handoff is loaded mid-epoch keeping the held files that are still readable, and another file is read.
     writeFileSync(at('a.txt'), textOf(lines('alpha', 20).map((row, index) => (index === 2 ? 'alpha line 3, changed on disk' : row))));
     rmSync(at('gone.txt'));
-    await turn(directive('prepare_handoff', { summary: 'The work so far.', paths_to_keep: [{ path: 'a.txt' }] }));
+    await turn(directive('prepare_handoff', { summary: 'The work so far.' }));
     const prepared = agent.session.snapshotEvents().findLast(event => event.type === 'tool/result' && textsIn(event.data.message).includes('Handoff prepared'));
     assert.ok(prepared !== undefined, 'the model prepared a handoff');
     const token = /Token: (\S+)\. /.exec(textsIn(prepared.data.message))[1];
@@ -913,7 +920,8 @@ const SCENARIOS = {
       return next();
     });
     const loadKeeping = async (path) => {
-      await turn(directive('prepare_handoff', { summary: 'The work since.', paths_to_keep: [{ path }] }));
+      // The handoff keeps the lines the epoch it is prepared in holds of each file not at N, and the epoch holds none until the file is read there; the same step keeps the calls under the seal's step count.
+      await turn(inOneStep(['read', { file_path: at(path) }], ['prepare_handoff', { summary: 'The work since.' }]));
       const result = agent.session.snapshotEvents().findLast(event => event.type === 'tool/result' && textsIn(event.data.message).includes('Handoff prepared'));
       const loading = await ctx.commands.execute(agent, `/sw-load ${/Token: (\S+)\. /.exec(textsIn(result.data.message))[1]}`, [], new AbortController().signal);
       await agent.whenIdle();
@@ -948,7 +956,8 @@ const SCENARIOS = {
     const bedrockMain = await turn('the bedrock turn');
     assert.equal(bedrockMain.findLast(event => event.type === 'turn/end').data.reason.kind, 'error', 'the refused main request ends its turn');
     agent.model.select(RESPONSES);
-    while (countedSinceCarrier() < SEAL_STEPS) await turn('towards the bedrock seal');
+    // The final answer behind the carrier stays out of a seal's range, so the steps behind it reach the minimum one step later.
+    while (countedSinceCarrier() < SEAL_STEPS + 1) await turn('towards the bedrock seal');
     agent.model.select(BEDROCK);
     const bedrockSeal = await turn('the bedrock sealing turn');
     agent.model.select(RESPONSES);
@@ -1002,7 +1011,7 @@ const SCENARIOS = {
         const rows = texts[found].split('\n');
         for (const slot of carrier.source.slots) {
           // A slot's note may run over several lines, a user's own message kept word for word: it begins a line and ends one.
-          assert.ok(`\n${texts[found]}\n`.includes(`\n${CARRIER_WORDING.slotLine(slot.seqs)}${slot.text}\n`), `body ${index}: carrier ${carrier.seq}'s slot ${slot.seqs.join(', ')} is a line of its own: ${JSON.stringify(texts[found].slice(0, 600))}`);
+          assert.ok(`\n${texts[found]}\n`.includes(`\n${CARRIER_WORDING.slotLine(slot.seqs, slot.labels)}${slot.text}\n`), `body ${index}: carrier ${carrier.seq}'s slot ${slot.seqs.join(', ')} is a line of its own: ${JSON.stringify(texts[found].slice(0, 600))}`);
           for (const { file, image } of slot.attachments ?? []) {
             assert.ok(rows.includes(carrier.handles.get(file.attachmentId + file.name)), `body ${index}: the handle of ${file.name} is a line of its own`);
             if (image !== undefined) assert.ok(rows.includes(CARRIER_WORDING.imageSaved(image.name ?? image.attachmentId, CARRIER_TABLE.imageReadTool)), `body ${index}: the sentence of ${file.name} is a line of its own`);

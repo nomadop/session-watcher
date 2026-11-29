@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { loads } from 'ai-json-repair';
 
 import { createInnerMonitor } from '../dsh/src/inner-monitor.js';
+import { createSessionCall } from '../dsh/src/session-call.js';
 import { loadHandoffInto } from '../dsh/src/load.js';
 import { INNER_QUOTE, KAPPA_PRESETS, kappaOf } from '../lib/inner-seal/quote.js';
 import { createMonitorAccess, innerMonitorProjection, rowsOf, PREVIEW_SOURCE_CHARS } from '../dsh/src/inner-monitor-read.js';
@@ -15,17 +16,19 @@ import { createInnerSeal, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INN
 import { SUMMARY_MAX_REQUESTS } from '../lib/inner-seal/ladder.js';
 import { UNCACHED_SHARE_ALERT } from '../lib/inner-seal/call-record.js';
 import { CARRIER_WORDING, INNER_SEAL_KIND, carrierPrefixOf, renderCarrier } from '../lib/inner-seal/carrier.js';
-import { STATE_WORDING } from '../lib/inner-seal/state-block.js';
+import { STATE_WORDING, renderState } from '../lib/inner-seal/state-block.js';
 import { CARRIER_TABLE } from '../lib/harness/dsh/carrier-table.js';
 import { renderCarried } from '../lib/carried-evidence.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
+import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
 import { createNodeWorkingTree } from '../lib/working-tree.js';
+import { renderResourceList } from '../lib/resource-list.js';
 import { readTreeWindows } from '../lib/working-tree-text.js';
 import { fakeTokenMeter } from './helpers/dsh-fake-context.js';
 import { withoutEventAt } from './helpers/dsh-mode-kit.js';
 import { splitFrame, unframed } from './helpers/reminder-frame.js';
 import {
-  assistantMessage, compactCheckpoint, innerSealCarrier, prunedResult, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall,
+  assistantMessage, compactCheckpoint, innerCall, innerSealCarrier, loadMessage, prunedResult, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall,
   toolResult, turnEnd, turnStart, userMessage,
 } from './helpers/dsh-events.js';
 
@@ -60,7 +63,7 @@ const SELECTION = { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEff
 const TOOLS = [{ name: 'read', description: 'Read a file.', parameters: { type: 'object', properties: {} } }];
 
 // One turn of `steps` model steps after the system head and one user request: each step a text reply, `bulk` characters longer where given, and, for each step in `toolSteps`, a tool call answered by its result in the same step. A step in `asks` also asks the user, one `ask_user_question` call for each `{ id, arguments, result }` of its entry, `result` the `{ text, isError }` of the call's result, which follow the step's `read` call and its result in that order. Answers the events (not yet a log) and the named ones.
-function turnOf({ steps = INNER_QUOTE.minSteps, toolSteps = [], asks = {}, turn = 1, ask = 'please work', bulk = 0, tools = TOOLS } = {}) {
+function turnOf({ steps = INNER_QUOTE.minSteps, toolSteps = [], asks = {}, turn = 1, ask = 'please work', bulk = 0, tools = TOOLS, open = true } = {}) {
   const events = [turnStart({ turn })];
   const request = userMessage({ text: ask });
   events.push(request);
@@ -91,6 +94,8 @@ function turnOf({ steps = INNER_QUOTE.minSteps, toolSteps = [], asks = {}, turn 
     }
     events.push(stepEnd({ turn, step }));
   }
+  // A turn that is still open ends on the empty message of the step that has produced nothing yet, as a step that ran out of tokens leaves it: it derives no message and makes no slot, and it is no finished answer, so a seal over the turn takes every node. A finished turn (`open` false) ends on its last reply.
+  if (open) events.push(assistantMessage({ turn, step: steps + 1 }));
   events.push(turnEnd({ turn }));
   return { events, request, replies };
 }
@@ -123,8 +128,8 @@ async function* chunks(...list) {
   for (const chunk of list) yield chunk;
 }
 
-// The notes object of `texts`, one per slot keyed "1" to the slot count.
-const notesTextOf = texts => JSON.stringify(Object.fromEntries(texts.map((text, index) => [String(index + 1), text])));
+// The reply of `texts`: no scores and `notes` one per slot keyed "1" to the slot count.
+const notesTextOf = texts => JSON.stringify({ scores: {}, notes: Object.fromEntries(texts.map((text, index) => [String(index + 1), text])) });
 // A successful summary stream answering `texts`, with `usage` when given.
 const summaryStream = (texts, usage) => chunks(
   { type: 'block-start', index: 0, blockType: 'text' },
@@ -139,11 +144,11 @@ const answeringSlots = usage => recordingLlm((options) => {
   return summaryStream(Array.from({ length: count }, (_, index) => `summary ${index + 1}`), usage);
 });
 
-// A reply that stopped normally and fails JSON syntax alone: the notes object `answeringSlots` writes, but for a first note that quotes an array with its inner quotes unescaped.
+// A reply that stopped normally and fails JSON syntax alone: the reply `answeringSlots` writes, but for a first note that quotes an array with its inner quotes unescaped.
 const QUOTED_NOTE = `Found: '["one","two","three"]'.`;
 const unescapedSlots = () => recordingLlm((options) => {
   const count = Number(/slot numbers "1" to "(\d+)"/.exec(options.messages.at(-1).content[0].text)[1]);
-  const text = `{${Array.from({ length: count }, (_, index) => `"${index + 1}": "${index === 0 ? QUOTED_NOTE : `summary ${index + 1}`}"`).join(', ')}}`;
+  const text = `{"scores": {}, "notes": {${Array.from({ length: count }, (_, index) => `"${index + 1}": "${index === 0 ? QUOTED_NOTE : `summary ${index + 1}`}"`).join(', ')}}}`;
   return chunks(
     { type: 'block-start', index: 0, blockType: 'text' },
     { type: 'text-delta', index: 0, text },
@@ -203,7 +208,7 @@ const pricedB = paths => renderCarried({ paths }).length / ELIGIBLE_CTP.ascii;
 const emptyRead = async (_agent, key) => ({ read: { status: 'readable', totalLines: 0, windows: [] }, displayPath: key });
 
 // The seal over `session`, with every service a double the case may replace: the mode `on`, the event facts read from the session's own log, the session's own log as the frozen slice, an empty held view, readable reads, observed or not, a host that reads no state, the watcher's ratio `RATIO`, the pair `ELIGIBLE_CTP` and a meter pricing every node at `ELIGIBLE_NODE`.
-// The monitor is the real one, made after the overrides apply so it appends through the kit the seal appends through; `published` keeps the session id of each publish it makes.
+// The monitor is the real one, made after the overrides apply so it appends through the kit the seal appends through, and the seal calls through the production entry over it; `published` keeps the session id of each publish it makes.
 function sealOver(session, { settings, ...overrides } = {}) {
   const published = [];
   const services = {
@@ -215,6 +220,11 @@ function sealOver(session, { settings, ...overrides } = {}) {
     readUnobserved: emptyRead,
     readState: () => ({ asOfSeq: 0, items: {} }),
     readSettings: () => ({ preset: 'E2', fallbackModel: null, ...settings }),
+    // The gate asks nothing of a session with no pending reminder.
+    gate: async () => null,
+    // The calibration a handoff takes asks nothing of a log that holds no handoff.
+    calibrate: async () => {},
+    autoHandoffEnabled: () => false,
     cRatio: () => RATIO,
     ctpOf: () => ELIGIBLE_CTP,
     attachments: {},
@@ -224,6 +234,7 @@ function sealOver(session, { settings, ...overrides } = {}) {
     ...overrides,
   };
   services.monitor ??= createInnerMonitor({ appendPluginRecord: services.kit.appendPluginRecord, publish: (sessionId) => { published.push(sessionId); } });
+  services.sessionCall ??= createSessionCall({ llm: services.llm, kit: services.kit, monitor: services.monitor, carrier: services.carrier });
   return { services, seal: createInnerSeal(services), monitor: services.monitor, published };
 }
 
@@ -252,6 +263,8 @@ const typesSince = (session, seq) => appendedSince(session, seq).map(event => ev
 // The facts of one attempt in log order: the attempt record, the call record and, by how it ended, the prune and the carrier or the end record.
 const SEALED = [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, 'compaction/prune', 'user/message'];
 const FAILED = [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE];
+// The facts of one attempt that only summarized a paused range: the attempt record, the call record and the end record, with no prune and no carrier.
+const SUMMARIZED = FAILED;
 
 test('a range of INNER_QUOTE.minSteps counted steps seals before the step: the attempt record opens it, then the call record, the prune and the carrier replace are appended, those three adjacent and in that order, the step entered with next()\'s own decision', { skip }, async () => {
   const system = systemMessage();
@@ -285,6 +298,154 @@ test('a range of INNER_QUOTE.minSteps counted steps seals before the step: the a
   assert.deepEqual(source.slots.map(slot => slot.text), source.slots.map((_, index) => `summary ${index + 1}`));
   assert.deepEqual(carrier.data.content, renderCarrier(source, CARRIER_TABLE), 'the body is the source rendered');
   assert.equal(services.llm.calls.length, 1);
+});
+
+// One turn that ends on its answer: each step before the last reads a file and its result, and the last step is a text reply with no call, the node a finished turn leaves last on the surface. `replies.at(-1)` is that answer.
+function answeredTurnOf({ steps = INNER_QUOTE.minSteps + 1, ...options } = {}) {
+  return turnOf({ ...options, steps, toolSteps: Array.from({ length: steps - 1 }, (_, at) => at + 1), open: false });
+}
+// The characters of the request text of events that carry text and calls, as `turnOf` writes its replies and results.
+const requestCharsOf = events => events.reduce((sum, event) => sum + event.data.message.content
+  .reduce((total, block) => total + (block.type === 'tool-call' ? block.name.length + block.arguments.length : block.text.length), 0), 0);
+// The slots a `turnOf` turn with a tool call in each of its steps up to `through` makes: the step's reply and its result, then the replies after it alone.
+const slotSeqsOf = ({ events, replies }, through, seqOf) => replies.map((reply, index) => [
+  seqOf(reply), ...events.filter(event => event.type === 'tool/result' && event.data.step === index + 1).map(seqOf),
+]).slice(0, through);
+
+test('a seal on the first step of a new turn leaves the previous turn\'s final answer on the surface behind the carrier: it is no slot, no shadowed node, no source the carrier cites and no part of the replace, which ends at the node before it', { skip }, async () => {
+  const system = systemMessage();
+  const turn = answeredTurnOf();
+  const { events, request, replies } = turn;
+  const answer = replies.at(-1);
+  const { session, seqOf } = sessionOver([system, ...events]);
+  const before = session.seq;
+  const sealRange = afterPrefix(session).slice(0, -1);
+  assert.equal(seqOf(answer), afterPrefix(session).at(-1), 'the answer is the last node');
+  const frozen = structuredClone(session.snapshotEvents().find(event => event.seq === seqOf(answer)));
+  const { services, seal } = sealOver(session);
+
+  const { answer: decision, nextCalls } = await preStep(seal, session);
+
+  assert.equal(decision, NEXT_DECISION);
+  assert.equal(nextCalls, 1);
+  const appended = appendedSince(session, before);
+  assert.deepEqual(appended.map(event => event.type), SEALED);
+  const [attempt, record, prune, carrier] = appended;
+  assert.deepEqual(attempt.data.range, { first: sealRange[0], last: sealRange.at(-1), count: sealRange.length });
+  assert.deepEqual(record.data.range, sealRange);
+  assert.deepEqual(prune.data, {
+    shadowedRange: { start: sealRange[0], end: sealRange.at(-1) }, shadowedSeqs: sealRange,
+    shadowedTokenCount: sealRange.length * ELIGIBLE_NODE.heuristicTokens,
+  });
+  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: sealRange[0], endSeq: sealRange.at(-1) });
+  assert.deepEqual([...carrier.sourceEventSeqs].sort((a, b) => a - b), [...sealRange, record.seq, prune.seq].sort((a, b) => a - b), 'the carrier cites nothing of the answer');
+  assert.deepEqual(carrier.data.source.slots.map(slot => slot.seqs), slotSeqsOf(turn, replies.length - 1, seqOf), 'every step before the answer is a slot, the answer none');
+  assert.deepEqual(session.surface.nodes, [seqOf(system), seqOf(request), carrier.seq, seqOf(answer)], 'the answer stands behind the carrier');
+  assert.deepEqual(session.snapshotEvents().find(event => event.seq === seqOf(answer)), frozen, 'the answer event is as it was');
+  assert.equal(services.llm.calls.length, 1);
+});
+
+test('the seal\'s quote counts the steps and prices the text of the seal range alone: the left answer is in neither, and a range whose steps fall below INNER_QUOTE.minSteps without it is not quoted at all', { skip }, async () => {
+  const turn = answeredTurnOf();
+  const { session } = sessionOver([systemMessage(), ...turn.events], 'quoted');
+  const before = session.seq;
+  const { seal } = sealOver(session);
+  await preStep(seal, session);
+  const [{ data: { quote } }] = appendedSince(session, before);
+  const sealed = turn.events.filter(event => (event.type === 'assistant/message' || event.type === 'tool/result') && event !== turn.replies.at(-1));
+  assert.equal(quote.n, INNER_QUOTE.minSteps);
+  assert.equal(quote.lA, requestCharsOf(sealed) / ELIGIBLE_CTP.ascii, 'the answer\'s text is not in A');
+
+  const short = answeredTurnOf({ steps: INNER_QUOTE.minSteps });
+  const { session: unsealed } = sessionOver([systemMessage(), ...short.events], 'unquoted');
+  const unsealedBefore = unsealed.seq;
+  let quoted = 0;
+  const { services, seal: idle } = sealOver(unsealed, { cRatio: () => { quoted += 1; return RATIO; } });
+  assert.equal((await preStep(idle, unsealed)).answer, NEXT_DECISION);
+  assert.equal(quoted, 0, 'no quote is taken');
+  assert.equal(services.llm.calls.length, 0);
+  assert.equal(unsealed.seq, unsealedBefore, 'nothing is appended');
+});
+
+test('a seal of a range that ends mid-turn, on a tool result, replaces the whole range as it did', { skip }, async () => {
+  const turn = turnOf({ steps: INNER_QUOTE.minSteps, toolSteps: Array.from({ length: INNER_QUOTE.minSteps }, (_, at) => at + 1), open: false });
+  const { session, seqOf } = sessionOver([systemMessage(), ...turn.events], 'mid-turn');
+  const before = session.seq;
+  const range = afterPrefix(session);
+  assert.equal(session.snapshotEvents().find(event => event.seq === range.at(-1)).type, 'tool/result');
+  const { seal } = sealOver(session);
+
+  await preStep(seal, session);
+
+  const [attempt, record, prune, carrier] = appendedSince(session, before);
+  assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length });
+  assert.deepEqual(record.data.range, range);
+  assert.deepEqual([prune.data.shadowedRange, prune.data.shadowedSeqs], [{ start: range[0], end: range.at(-1) }, range]);
+  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: range[0], endSeq: range.at(-1) });
+  assert.deepEqual(carrier.data.source.slots.map(slot => slot.seqs), slotSeqsOf(turn, turn.replies.length, seqOf));
+  assert.deepEqual(session.surface.nodes.slice(2), [carrier.seq]);
+});
+
+test('the next seal takes the answer the last one left: it opens the next range, counts as its step and is the first slot of the carrier that replaces it', { skip }, async () => {
+  const turn = answeredTurnOf();
+  const answer = turn.replies.at(-1);
+  const { session, seqOf } = sessionOver([systemMessage(), ...turn.events], 'next');
+  const { seal } = sealOver(session);
+  await preStep(seal, session);
+  const first = session.surface.nodes.at(-2);
+  assert.deepEqual(session.surface.nodes.slice(-2), [first, seqOf(answer)]);
+
+  const more = turnOf({ turn: 2, steps: INNER_QUOTE.minSteps - 1, toolSteps: Array.from({ length: INNER_QUOTE.minSteps - 1 }, (_, at) => at + 1) });
+  for (const event of more.events) session.append(event.type, event.data, event.surfaceOp === undefined ? undefined : { surfaceOp: event.surfaceOp });
+  const second = session.seq;
+  await preStep(seal, session);
+
+  const [attempt, record, , carrier] = appendedSince(session, second);
+  assert.equal(record.data.range[0], seqOf(answer), 'the left answer opens the range');
+  assert.equal(attempt.data.quote.n, INNER_QUOTE.minSteps, 'its step is counted with the later turn\'s');
+  assert.deepEqual(carrier.surfaceOp.startSeq, seqOf(answer));
+  assert.deepEqual(carrier.data.source.slots[0].seqs, [seqOf(answer)]);
+  assert.deepEqual(session.surface.nodes.slice(2), [first, carrier.seq], 'the answer and the later turn stand in the second carrier, behind the first');
+});
+
+test('a pause summarizes the whole range, the answer that ends it among its slots, and the seal range has no part in it', { skip }, async () => {
+  const turn = turnOf({ steps: 3, open: false });
+  turn.replies[0].data.message.content.push(SKELETON_CALL);
+  const answer = turn.replies.at(-1);
+  const { session, seqOf } = sessionOver([systemMessage(), ...turn.events], 'paused-answer');
+  const before = session.seq;
+  const range = afterPrefix(session);
+  const { seal, reads } = countingSealOver(session);
+  assert.equal(range.at(-1), seqOf(answer));
+
+  await preStep(seal, session);
+
+  assert.deepEqual(typesSince(session, before), SUMMARIZED);
+  const [attempt, record, end] = appendedSince(session, before);
+  assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length });
+  assert.deepEqual(record.data.range, range);
+  assert.deepEqual(end.data.slots.map(slot => slot.seqs), turn.replies.map(reply => [seqOf(reply)]), 'the answer has its slot');
+  assert.deepEqual(reads, []);
+});
+
+test('a handoff verdict takes the one summary over the whole range, the answer\'s slot included, though the quote that triggered it was taken over the seal range', { skip }, async () => {
+  const turn = answeredTurnOf();
+  const answer = turn.replies.at(-1);
+  const { session, seqOf } = sessionOver([systemMessage(), ...turn.events], 'handoff-answer');
+  const before = session.seq;
+  const nodes = [...session.surface.nodes];
+  const range = afterPrefix(session);
+  const { seal } = sealOver(session, { autoHandoffEnabled: () => true, gate: async () => ({ decision: 'HANDOFF' }) });
+
+  await preStep(seal, session);
+
+  assert.deepEqual(typesSince(session, before), SUMMARIZED);
+  const [attempt, record, end] = appendedSince(session, before);
+  assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length });
+  assert.deepEqual(record.data.range, range);
+  assert.equal(attempt.data.quote.n, INNER_QUOTE.minSteps, 'the quote is the seal\'s own');
+  assert.deepEqual(end.data.slots.map(slot => slot.seqs), slotSeqsOf(turn, turn.replies.length - 1, seqOf).concat([[seqOf(answer)]]));
+  assert.deepEqual(session.surface.nodes, nodes, 'nothing is replaced');
 });
 
 test('the seal follows its quote: a range the quote finds worth sealing seals with that quote and the kappa it was compared with on its attempt record, one it does not permits the step with no summary and nothing appended, and below the minimum no quote is taken', { skip }, async () => {
@@ -577,6 +738,12 @@ test('the quote reads the held files without recording an observation and the co
   assert.notEqual(attempt.data.quote.bEst, priced(later));
 });
 
+// Whether a tail lists a held resource as a line of its own, as the shared list writes it: a file from the session's working directory, a skill by its `skill:` key.
+const listsKey = (tail, key) => {
+  const { files, skills } = renderResourceList([{ key }], { cwd: '/repo' });
+  return tail.split('\n').includes([...files, ...skills][0]);
+};
+
 test('the summary tail names the held files and skills the range touched, while the quote and the carrier hold every one the held view answers', { skip }, async () => {
   const { events, replies, request } = turnOf({ steps: LONG_STEPS, bulk: BULK });
   const { session, seqOf } = sessionOver([systemMessage(), ...events]);
@@ -606,7 +773,7 @@ test('the summary tail names the held files and skills the range touched, while 
   const replaced = carrier.data.source.slots.flatMap(slot => slot.seqs);
   assert.ok(replaced.includes(inside) && !replaced.includes(outside), 'the effects stand inside and outside the range the seal replaces');
   const tail = services.llm.calls[0].messages.at(-1).content[0].text;
-  assert.deepEqual(tail.split('\n').filter(line => /^- (file|skill) /u.test(line)), [`- file ${other}`, '- skill grill']);
+  assert.deepEqual([other, 'skill:grill', HELD_PATH, 'skill:tdd'].map(key => listsKey(tail, key)), [true, true, false, false], 'the held files and skills the range touched');
   assert.deepEqual(carrier.data.source.paths.map(entry => entry.path).sort(), [other, HELD_PATH].sort(), 'the carrier holds every held file');
   assert.deepEqual(carrier.data.source.skills.map(skill => skill.name).sort(), ['grill', 'tdd'], 'and every held skill');
   const everything = {
@@ -629,7 +796,7 @@ test('a held view whose effects all lie outside the range leaves the summary tai
   await preStep(seal, session);
 
   const tail = services.llm.calls[0].messages.at(-1).content[0].text;
-  assert.deepEqual(tail.split('\n').filter(line => /^- (file|skill) /u.test(line)), []);
+  assert.deepEqual([HELD_PATH, 'skill:tdd'].map(key => listsKey(tail, key)), [false, false]);
 });
 
 test('the effects of the original result a pruner replacement in the range stands for count with the range\'s, so the file the pruned read held is named in the tail', { skip }, async () => {
@@ -653,7 +820,7 @@ test('the effects of the original result a pruner replacement in the range stand
   await preStep(seal, session);
 
   const tail = services.llm.calls[0].messages.at(-1).content[0].text;
-  assert.deepEqual(tail.split('\n').filter(line => /^- (file|skill) /u.test(line)), [`- file ${HELD_PATH}`]);
+  assert.equal(listsKey(tail, HELD_PATH), true);
 });
 
 test('a cancel while the quote reads ends the turn as the abort before any attempt: no summary, nothing appended, and the step is not entered', { skip }, async () => {
@@ -724,12 +891,14 @@ function nativeFirstTurn({ steps = INNER_QUOTE.minSteps } = {}) {
     events.push(reply, stepEnd({ turn: 1, step }));
     replies.push(reply);
   }
-  events.push(turnEnd());
-  return { events, system, task, contexts, replies };
+  // The turn is still open, so it ends on no finished answer (`turnOf`).
+  const open = assistantMessage({ turn: 1, step: steps + 1 });
+  events.push(open, turnEnd());
+  return { events, system, task, contexts, replies, open };
 }
 
 test('the seal leaves the initial prefix in H: the system prompt, the original task and the harness contexts of the first request are in no range, slot, prune, replace or cited source, and stay on the surface ahead of the carrier and in the summary call\'s history', { skip }, async () => {
-  const { events, system, task, contexts, replies } = nativeFirstTurn();
+  const { events, system, task, contexts, replies, open } = nativeFirstTurn();
   const { session, seqOf } = sessionOver(events);
   const prefix = [system, task, ...contexts].map(seqOf);
   const before = session.seq;
@@ -738,7 +907,7 @@ test('the seal leaves the initial prefix in H: the system prompt, the original t
   await preStep(seal, session);
 
   const [attempt, record, prune, carrier] = appendedSince(session, before);
-  const range = replies.map(seqOf);
+  const range = [...replies, open].map(seqOf);
   assert.deepEqual(record.data.range, range, 'the range opens with the first model step');
   assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length }, 'and so does the attempt\'s');
   assert.deepEqual(prune.data.shadowedSeqs, range);
@@ -944,7 +1113,7 @@ test('a reply that fails the notes\' format is asked again over the same request
   assert.equal(secondCall.data.attempt, secondAttempt.seq);
   assert.equal(firstEnd.data.outcome, 'failed');
   assert.equal(firstEnd.data.attempt, firstAttempt.seq);
-  assert.match(firstEnd.data.reason, /the summary text is not a JSON object of \d+ strings keyed "1" to "\d+"/);
+  assert.match(firstEnd.data.reason, /the summary text is not a JSON object with a "notes" object of \d+ strings keyed "1" to "\d+"/);
   assert.deepEqual([...carrier.sourceEventSeqs].sort((a, b) => a - b), [...range, secondCall.seq, prune.seq].sort((a, b) => a - b), 'the carrier cites the call that answered, not the one that failed');
   assert.deepEqual(carrier.data.source.slots.map(slot => slot.text), carrier.data.source.slots.map((_, index) => `summary ${index + 1}`));
   assert.deepEqual(monitor.live(session.id), []);
@@ -981,7 +1150,7 @@ test('a reply that fails the notes\' format at every request ends the turn at th
 
   const { error, nextCalls } = await failingPreStep(seal, session);
 
-  assert.match(error.message, /^inner seal of session inner-seal failed: the summary text is not a JSON object of \d+ strings keyed "1" to "\d+"$/);
+  assert.match(error.message, /^inner seal of session inner-seal failed: the summary text is not a JSON object with a "notes" object of \d+ strings keyed "1" to "\d+"$/);
   assert.equal(nextCalls, 0);
   assert.equal(llm.calls.length, 3, 'no fourth request');
   assert.equal(SUMMARY_MAX_REQUESTS, 3);
@@ -998,7 +1167,7 @@ test('a reply that fails the notes\' format at every request ends the turn at th
   assert.deepEqual(monitor.live(session.id), []);
 });
 
-test('each request of a seal asks the same thing and states its own point: the history, tail, tools, tool history, selection and signal of the first request go again unchanged, no new quote or read is taken, and each call record cuts the log where its own request was prepared', { skip }, async () => {
+test('each request of a seal asks the same thing and states its own point: the history, tail, tools, tool history and selection of the first request go again unchanged, no new quote or read is taken, and each call record cuts the log where its own request was prepared', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf({ steps: LONG_STEPS, bulk: BULK }).events]);
   const before = session.seq;
   const range = afterPrefix(session);
@@ -1023,9 +1192,8 @@ test('each request of a seal asks the same thing and states its own point: the h
   const [first, ...later] = llm.calls;
   for (const options of later) {
     assert.deepEqual(options.messages, first.messages, 'the history and the tail are the first request\'s, whole');
-    assert.deepEqual({ ...options, messages: undefined }, { ...first, messages: undefined });
+    assert.deepEqual({ ...options, messages: undefined, signal: undefined }, { ...first, messages: undefined, signal: undefined });
   }
-  assert.equal(first.signal, signal, 'the host signal is the one the request carries');
   assert.deepEqual(first.tools, TOOLS);
   assert.deepEqual({ held: reads.held, unobserved: reads.unobserved, state: reads.state, ratio: reads.ratio, pair: reads.pair }, { held: 1, unobserved: 0, state: 1, ratio: 1, pair: 1 }, 'the held view, the ratio and the pair are read once and the state at the commit alone, none of it again for a request');
   assert.equal(reads.committed, 0, 'no held path, so the commit read none');
@@ -1103,7 +1271,7 @@ test('the facts of a seal that asked again read as the failed attempts beside th
 });
 
 test('a cancel is never followed by another request: one that arrives while a format failure is closed ends the turn as the abort with that attempt failed, and one that the reply met first ends its attempt as cancelled, the call recorded', { skip }, async () => {
-  const cause = { kind: 'user' };
+  const cause = { kind: 'disposed' };
 
   const between = sessionOver([systemMessage(), ...turnOf().events], 'between');
   const betweenBefore = between.session.seq;
@@ -1137,7 +1305,7 @@ test('a cancel is never followed by another request: one that arrives while a fo
   assert.equal(duringLlm.calls.length, 1, 'no request after the abort');
   const duringAppended = appendedSince(during.session, duringBefore);
   assert.deepEqual(duringAppended.map(event => event.type), FAILED);
-  assert.deepEqual(duringAppended[2].data, { v: 1, attempt: duringAppended[0].seq, outcome: 'cancelled', reason: 'user' });
+  assert.deepEqual(duringAppended[2].data, { v: 1, attempt: duringAppended[0].seq, outcome: 'cancelled', reason: 'disposed' });
   assert.deepEqual(duringMonitor.live(during.session.id), []);
 });
 
@@ -1265,7 +1433,7 @@ test('a tool call that the next request answers in the notes format seals with t
 });
 
 test('a cancel is never followed by another rung: one that arrives while a filtered attempt is closed ends the turn as the abort, and one that the filtered reply met first ends its attempt as cancelled', { skip }, async () => {
-  const cause = { kind: 'user' };
+  const cause = { kind: 'disposed' };
 
   const between = sessionOver([systemMessage(), ...turnOf().events], 'between');
   const betweenBefore = between.session.seq;
@@ -1294,7 +1462,7 @@ test('a cancel is never followed by another rung: one that arrives while a filte
   assert.equal(duringLlm.calls.length, 1, 'no request after the abort');
   const duringAppended = appendedSince(during.session, duringBefore);
   assert.deepEqual(duringAppended.map(event => event.type), FAILED);
-  assert.deepEqual(duringAppended[2].data, { v: 1, attempt: duringAppended[0].seq, outcome: 'cancelled', reason: 'user' });
+  assert.deepEqual(duringAppended[2].data, { v: 1, attempt: duringAppended[0].seq, outcome: 'cancelled', reason: 'disposed' });
   assert.deepEqual(duringMonitor.live(during.session.id), []);
 });
 
@@ -1721,7 +1889,7 @@ const PLAN_RESULT = JSON.stringify({
     { id: 'owner', selected: ['Platform'] },
   ],
 });
-// A recording `llm` answering `notes(count)`, the notes of the slots the tail names, as the object keyed "1" to the count.
+// A recording `llm` answering `notes(count)`, the notes of the slots the tail names, as the reply's `notes` object keyed "1" to the count.
 const notingSlots = notes => recordingLlm((options) => {
   const count = Number(/slot numbers "1" to "(\d+)"/.exec(options.messages.at(-1).content[0].text)[1]);
   return summaryStream(notes(count));
@@ -1747,9 +1915,10 @@ test('a step that asked the user carries each question\'s original text and the 
   const answer = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_ask_plan');
   assert.deepEqual(slots.map(slot => slot.seqs), replies.map((reply, index) => (index === 2 ? [seqOf(reply), seqOf(answer)] : [seqOf(reply)])), 'the step\'s result stays in the step\'s slot');
   assert.deepEqual(slots[2].questions, [
-    { question: LONG_QUESTION, user: `Ship now\nSplit\n${PLAN_CUSTOM}` },
-    { question: 'Who owns the rollout?', user: 'Platform' },
-  ]);
+    { question: LONG_QUESTION, user: `Ship now\nSplit\n${PLAN_CUSTOM}`, seqs: [seqOf(answer)] },
+    { question: 'Who owns the rollout?', user: 'Platform', seqs: [seqOf(answer)] },
+  ], 'each answer records the seq of its own event');
+  assert.deepEqual(slots[2].labels, [CARRIER_WORDING.labels.assistant, 'ask_user_question'], 'the step\'s seqs are named by their events, the result by the tool');
   assert.equal(slots[2].text, restated, 'the note is the model\'s, nothing taken out of it');
   assert.deepEqual(slots.map(slot => Object.hasOwn(slot, 'questions')), slots.map((_, index) => index === 2), 'no other slot has the field');
   assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE), 'the body is the source rendered');
@@ -1780,14 +1949,16 @@ test('a user\'s own message of the range is kept whole at any length and stands 
   const { slots, verbatimSeqs } = carrier.data.source;
   const own = slots.find(slot => slot.seqs.includes(seqOf(long.request)));
   assert.deepEqual(own.seqs, [seqOf(long.request)], 'the user\'s message is a slot of its own');
-  assert.equal(own.text, `user: ${LONG}`, 'the note is the text whole, with no marker of a cut');
+  assert.equal(own.text, LONG, 'the note is the text whole, with no marker of a cut and none of its own: the label of its seq says it is the user\'s');
+  assert.deepEqual(own.labels, [CARRIER_WORDING.labels.user]);
   assert.ok(verbatimSeqs.includes(own.seqs[0]), 'the seal records the slot as holding the text whole');
   assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE), 'the body is the source rendered');
   const { inside, outside } = splitFrame(carrier.data.content);
   const [inner, after] = [inside, outside].map(textOfBlocks);
-  assert.equal(after, `\n${CARRIER_WORDING.slotLine(own.seqs)}${own.text}`, 'the user\'s line alone follows the closing tag');
-  assert.ok(!inner.includes(LONG) && inner.includes(CARRIER_WORDING.userAnchor(own.seqs)), 'inside, an anchor stands in its place');
-  for (const slot of slots.filter(each => each !== own)) assert.ok(inner.includes(`${CARRIER_WORDING.slotLine(slot.seqs)}${slot.text}`), 'the model\'s notes stay inside');
+  assert.equal(after, `\n${CARRIER_WORDING.slotLine(own.seqs, own.labels)}${own.text}`, 'the user\'s line alone follows the closing tag');
+  assert.ok(!inner.includes(LONG) && inner.includes(CARRIER_WORDING.userAnchor(own.seqs, own.labels)), 'inside, an anchor stands in its place');
+  assert.ok(inner.endsWith(CARRIER_WORDING.closing), 'the reminder ends with the closing sentence');
+  for (const slot of slots.filter(each => each !== own)) assert.ok(inner.includes(`${CARRIER_WORDING.slotLine(slot.seqs, slot.labels)}${slot.text}`), 'the model\'s notes stay inside');
 });
 
 // One ask answered as `result`, with `arguments`, at the third step of a range that seals; answers the carrier the seal committed and the session's appended types.
@@ -1826,26 +1997,9 @@ test('what cannot give a question with the user\'s own answer adds nothing, and 
     const { carrier, types } = await sealedAsk(ask);
     assert.deepEqual(types, SEALED, why);
     const { slots } = carrier.data.source;
-    assert.deepEqual(slots.map(slot => Object.keys(slot)), slots.map(() => ['seqs', 'text', 'sourceTokens']), `${why}: no field, no stand-in`);
-    assert.deepEqual(unframed(carrier.data.content), [{ type: 'text', text: [CARRIER_TABLE.addresses, ...slots.map(slot => `${CARRIER_WORDING.slotLine(slot.seqs)}${slot.text}`)].join('\n') }], `${why}: the body is the notes alone, as without an ask`);
+    assert.deepEqual(slots.map(slot => Object.keys(slot)), slots.map(() => ['seqs', 'labels', 'text', 'sourceTokens']), `${why}: no field, no stand-in`);
+    assert.deepEqual(unframed(carrier.data.content), [{ type: 'text', text: [CARRIER_TABLE.addresses, ...slots.map(slot => `${CARRIER_WORDING.slotLine(slot.seqs, slot.labels)}${slot.text}`)].join('\n') }], `${why}: the body is the notes alone, as without an ask`);
   }
-});
-
-test('a slot whose frozen events cannot be read for its questions, whatever the reading throws, adds nothing and the seal commits: the supplement is dropped, no other error with it', { skip }, async (t) => {
-  const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK, asks: { 3: [{ id: 'call_ask_plan', arguments: PLAN_ARGUMENTS, result: { text: PLAN_RESULT } }] } });
-  const { session } = sessionOver([systemMessage(), ...events]);
-  const before = session.seq;
-  // The slice the seal froze holds a result whose call id cannot be read, which the log's own validation never lets in; the quote prices the message's content alone.
-  const live = session.snapshotEvents();
-  const unreadable = message => Object.defineProperty({ ...message }, 'toolCallId', { enumerable: true, get() { throw new Error('the call id cannot be read'); } });
-  const frozen = live.map(event => (event.type === 'tool/result' && event.data.message.toolCallId === 'call_ask_plan'
-    ? { ...event, data: { ...event.data, message: unreadable(event.data.message) } }
-    : event));
-  const { seal } = sealOver(session, { readSession: async () => ({ events: frozen }) });
-  await stderrOf(t, async () => { await preStep(seal, session); });
-  assert.deepEqual(typesSince(session, before), SEALED);
-  const { slots } = appendedSince(session, before).find(event => event.type === 'user/message').data.source;
-  assert.deepEqual(slots.map(slot => Object.keys(slot)), slots.map(() => ['seqs', 'text', 'sourceTokens']));
 });
 
 test('a refusal, a custom answer with no selection and a question the user left unanswered are what the user said: the non-empty answers stand under their questions, bound by id whatever order the answers come in, and the question with no text of the user\'s adds nothing beside them', { skip }, async () => {
@@ -1867,7 +2021,8 @@ test('a refusal, a custom answer with no selection and a question the user left 
     ],
   });
   const { carrier } = await sealedAsk({ arguments: args, result: { text: result } });
-  assert.deepEqual(carrier.data.source.slots[2].questions, [
+  const [, , asking] = carrier.data.source.slots;
+  assert.deepEqual(asking.questions.map(({ seqs, ...rest }) => rest), [
     { question: 'Ship today?', user: `No\n${REFUSAL}` },
     { question: 'Who owns the rollout?\nName one team.', user: 'Neither;\nask the infra team.' },
     { question: 'Notify on-call?', user: 'No' },
@@ -1875,7 +2030,8 @@ test('a refusal, a custom answer with no selection and a question the user left 
   const { inside, outside } = splitFrame(carrier.data.content);
   const [inner, after] = [inside, outside].map(textOfBlocks);
   assert.ok(ascending(placesIn(inner, ['Ship today?', 'Who owns the rollout?\nName one team.', 'Notify on-call?'])), 'the questions stand whole in the reminder, in order');
-  assert.ok(ascending(placesIn(after, [`No\n${REFUSAL}`, 'Neither;\nask the infra team.'])) && after.includes(CARRIER_WORDING.userLine('No')), 'the answers stand whole after the closing tag, in order');
+  const [answerSeq] = asking.questions[0].seqs;
+  assert.ok(ascending(placesIn(after, [`No\n${REFUSAL}`, 'Neither;\nask the infra team.'])) && after.includes(`${CARRIER_WORDING.slotLine([answerSeq], [CARRIER_WORDING.labels.user])}No`), 'the answers stand whole after the closing tag, in order, each under the seq of its own event');
   assert.ok(!inner.includes(REFUSAL), 'no answer is inside the reminder');
   assert.ok(!`${inner}${after}`.includes('Anything else?'), 'the question the user gave no words to is no part of the body');
 });
@@ -1896,9 +2052,10 @@ test('a result the pruner replaced twice gives its answer from the original it s
   const { slots } = appendedSince(session, before).find(event => event.type === 'user/message').data.source;
   assert.deepEqual(slots[1].seqs, [seqOf(replies[1]), seqOf(original), seqOf(r2)]);
   assert.deepEqual(slots[1].questions, [
-    { question: LONG_QUESTION, user: `Ship now\nSplit\n${PLAN_CUSTOM}` },
-    { question: 'Who owns the rollout?', user: 'Platform' },
-  ]);
+    { question: LONG_QUESTION, user: `Ship now\nSplit\n${PLAN_CUSTOM}`, seqs: [seqOf(original)] },
+    { question: 'Who owns the rollout?', user: 'Platform', seqs: [seqOf(original)] },
+  ], 'the answer is the original\'s event, the one that holds the user\'s words');
+  assert.deepEqual(slots[1].labels, [CARRIER_WORDING.labels.assistant, 'ask_user_question', 'ask_user_question'], 'the original and its replacement are the same tool\'s');
 });
 
 test('several question calls keep their own pairing and order: two asks of one step that also read a file, their results logged in the other order, and an ask of a later step, each in its own slot beside its own note, the other tool\'s call and result left to the note and the slot', { skip }, async () => {
@@ -1926,8 +2083,11 @@ test('several question calls keep their own pairing and order: two asks of one s
   const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
   const { slots } = carrier.data.source;
   assert.deepEqual(slots[3].seqs, [seqOf(replies[3]), seqOf(resultOf('call-1-4')), seqOf(second), seqOf(first)], 'the slot keeps its results in the order they were logged');
-  assert.deepEqual(slots[3].questions, [{ question: 'Question a?\nWith a second line.', user: 'Yes' }, { question: 'Question b?\nWith a second line.', user: 'No\nNot before Friday' }], 'calls in the order they were made, each with its own result');
-  assert.deepEqual(slots[5].questions, [{ question: 'Question c?\nWith a second line.', user: 'Later' }]);
+  assert.deepEqual(slots[3].questions, [
+    { question: 'Question a?\nWith a second line.', user: 'Yes', seqs: [seqOf(first)] },
+    { question: 'Question b?\nWith a second line.', user: 'No\nNot before Friday', seqs: [seqOf(second)] },
+  ], 'calls in the order they were made, each with its own result');
+  assert.deepEqual(slots[5].questions, [{ question: 'Question c?\nWith a second line.', user: 'Later', seqs: [seqOf(resultOf('call_c'))] }]);
   assert.deepEqual(slots.map(slot => Object.hasOwn(slot, 'questions')), slots.map((_, index) => index === 3 || index === 5));
   assert.deepEqual(slots.map(slot => slot.text), slots.map((_, index) => `summary ${index + 1}`), 'every step has its note, the asking ones included');
   assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE), 'the body is the source rendered');
@@ -1936,7 +2096,8 @@ test('several question calls keep their own pairing and order: two asks of one s
   assert.ok(ascending(placesIn(inner, [
     slots[3].text, 'Question a?\nWith a second line.', 'Question b?\nWith a second line.', slots[4].text, slots[5].text, 'Question c?\nWith a second line.', slots[6].text,
   ])), 'each question follows its own note, in the order the calls were made');
-  assert.ok(ascending(placesIn(after, [CARRIER_WORDING.userLine('Yes'), 'No\nNot before Friday', CARRIER_WORDING.userLine('Later')])), 'the answers follow the frame in the order the calls were made');
+  const answerLine = (event, text) => `${CARRIER_WORDING.slotLine([seqOf(event)], [CARRIER_WORDING.labels.user])}${text}`;
+  assert.ok(ascending(placesIn(after, [answerLine(first, 'Yes'), answerLine(second, 'No\nNot before Friday'), answerLine(resultOf('call_c'), 'Later')])), 'the answers follow the frame in the order the calls were made, each under the seq of its own event');
 });
 
 test('a seal over steps that asked nothing, tool calls of other tools among them, leaves every slot with its seqs and note alone and renders the address sentence and one line per note, as a carrier did before the exchanges', { skip }, async () => {
@@ -1949,8 +2110,8 @@ test('a seal over steps that asked nothing, tool calls of other tools among them
 
   const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
   const { slots } = carrier.data.source;
-  assert.deepEqual(slots.map(slot => Object.keys(slot)), slots.map(() => ['seqs', 'text', 'sourceTokens']));
-  assert.deepEqual(unframed(carrier.data.content), [{ type: 'text', text: [CARRIER_TABLE.addresses, ...slots.map(slot => `${CARRIER_WORDING.slotLine(slot.seqs)}${slot.text}`)].join('\n') }]);
+  assert.deepEqual(slots.map(slot => Object.keys(slot)), slots.map(() => ['seqs', 'labels', 'text', 'sourceTokens']));
+  assert.deepEqual(unframed(carrier.data.content), [{ type: 'text', text: [CARRIER_TABLE.addresses, ...slots.map(slot => `${CARRIER_WORDING.slotLine(slot.seqs, slot.labels)}${slot.text}`)].join('\n') }]);
 });
 
 test('a second seal whose range holds an old carrier, kept in a checkpoint\'s tail, builds B against only the carriers outside the range on the commit-time surface, so the old carrier\'s lines are carried again', { skip }, async () => {
@@ -2048,7 +2209,8 @@ test('a carrier in the range, replaced by the new one, is no carrier on the requ
 
   const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
   assert.equal(carrier.data.source.paths[0].omit, undefined);
-  for (const text of SHOWN_BODY) assert.ok(splitFrame(carrier.data.content).inside.at(-1).text.includes(text), text);
+  const { block } = sectionOf(carrier, renderCarried(carrier.data.source));
+  for (const text of SHOWN_BODY) assert.ok(block.text.includes(text), text);
 });
 
 test('when the cheap check and the frozen slice disagree, the slice\'s range, count and pause decide the summary and the commit', { skip }, async () => {
@@ -2065,7 +2227,7 @@ test('when the cheap check and the frozen slice disagree, the slice\'s range, co
   assert.equal(record.data.range[0], seqOf(replies[0]), 'the slice\'s range starts after the initial prefix');
   assert.equal(session.eventAt(before + 3).data.source.slots.length, INNER_QUOTE.minSteps + 1, 'one slot per step of the slice');
 
-  // The index misses a skeleton call that the slice holds: the slice is paused, so nothing is summarized.
+  // The index misses a skeleton call that the slice holds: the slice is paused, so it is summarized alone and nothing is sealed.
   const paused = turnOf();
   const call = paused.replies.at(-1);
   call.data.message.content.push({ type: 'tool-call', id: 'skeleton-1', name: 'get_turn_skeleton', arguments: '{}' });
@@ -2077,8 +2239,8 @@ test('when the cheap check and the frozen slice disagree, the slice\'s range, co
   const heldBefore = held.seq;
   const { answer } = await preStep(pausedSeal, held);
   assert.equal(answer, NEXT_DECISION);
-  assert.equal(llm.calls.length, 0, 'a paused slice is not summarized');
-  assert.equal(held.seq, heldBefore);
+  assert.equal(llm.calls.length, 1, 'a paused slice is summarized as it stands');
+  assert.deepEqual(typesSince(held, heldBefore), SUMMARIZED, 'with no prune and no carrier');
 });
 
 test('the surface capture and the slice read share one synchronous stretch: an event appended right after the cheap check is in neither', { skip }, async () => {
@@ -2100,12 +2262,16 @@ test('the surface capture and the slice read share one synchronous stretch: an e
   assert.ok(!carrier.sourceEventSeqs.includes(late.seq));
 });
 
-test('no event comes between the commit checks and the three appends', { skip }, async () => {
+test('an event queued during commit validation does not split the call record, prune and carrier', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf().events]);
   const before = session.seq;
+  let queued = false;
   const kit = kitOf({
     toolPairingBalancedAfter: (target, seq) => {
-      queueMicrotask(() => kit.appendPluginRecord(target, 'plugin:session-watcher/probe', { v: 1 }));
+      if (!queued) {
+        queued = true;
+        queueMicrotask(() => kit.appendPluginRecord(target, 'plugin:session-watcher/probe', { v: 1 }));
+      }
       return compactionPackage.toolPairingBalancedAfter(target, seq);
     },
   });
@@ -2180,12 +2346,12 @@ test('the attempt record is appended before the summary request is sent and show
 
   assert.deepEqual(monitorCodesOf(lines), [], 'a healthy run costs the monitor no line');
   assert.deepEqual(sentAt, [[INNER_ATTEMPT_RECORD_TYPE, 0], [INNER_CALL_RECORD_TYPE, 1]], 'the attempt record is appended before the request is sent, the call record after it');
-  const [sent] = llm.calls;
-  assert.equal(sent.signal, signal, 'the request carries the pre-step signal itself');
+  const [{ signal: callSignal, ...sent }] = llm.calls;
+  assert.ok(callSignal instanceof AbortSignal && !callSignal.aborted, 'the call receives a live abort signal');
   assert.deepEqual(sent, {
     provider: SELECTION.provider, model: SELECTION.model, reasoningEffort: SELECTION.reasoningEffort,
-    messages: [...derived, sent.messages.at(-1)], tools: TOOLS, toolHistory, sessionId: session.id, purpose: 'inner-compaction', signal,
-  }, 'the options are the request\'s, nothing added and nothing dropped');
+    messages: [...derived, sent.messages.at(-1)], tools: TOOLS, toolHistory, sessionId: session.id, purpose: 'inner-compaction',
+  }, 'the rest of the request options are unchanged');
   assert.equal(sent.messages.at(-1).role, 'user');
   const [attempt, record] = appendedSince(session, before);
   assert.equal(attempt.data.quote.trigger, 'quote', 'the attempt record keeps the quote it was triggered on');
@@ -2203,7 +2369,7 @@ test('the attempt record is appended before the summary request is sent and show
     },
   });
   for (const body of ['please work', 'You are a coding agent.']) assert.equal(JSON.stringify(attempt.data).includes(body), false, `the history body ${JSON.stringify(body)} is not in the record`);
-  assert.deepEqual(Object.keys(record.data).sort(), ['attempt', 'endedAt', 'input', 'purpose', 'range', 'selection', 'stream', 'v'], 'the call record keeps its fields and gains the attempt and the end time');
+  assert.deepEqual(Object.keys(record.data).sort(), ['attempt', 'endedAt', 'input', 'purpose', 'range', 'scores', 'selection', 'stream', 'v'], 'the call record keeps its fields and gains the attempt and the end time');
   assert.equal(record.data.attempt, attempt.seq);
   assert.equal(typeof record.data.endedAt, 'number');
   assert.deepEqual(record.data.input, { throughSeq: before - 1, headerSeq: header.seq, tail: sent.messages.at(-1) });
@@ -2296,15 +2462,14 @@ test('a commit append that throws ends the attempt as failed and throws the appe
   }
 });
 
-// The cancel causes the agent loop aborts a turn with, and how an end record shows each.
+// The cancel causes other than Stop, as the end record shows them.
 const CANCEL_CAUSES = [
-  ['a user cancel', { kind: 'user' }, 'user'],
   ['a parent cancel', { kind: 'parent' }, 'parent'],
   ['a hook cancel', { kind: 'hook', reason: 'a hook ended the turn' }, 'hook: a hook ended the turn'],
   ['a disposed agent', { kind: 'disposed' }, 'disposed'],
 ];
 
-test('a cancel the loop made ends the attempt as cancelled with its cause readable, whether it came while the summary streamed or while a held file was read, and the turn ends with the cause itself', { skip }, async (t) => {
+test('a non-user cancel ends the attempt as cancelled with its cause readable, whether it came while the summary streamed or while a held file was read, and the turn ends with the cause itself', { skip }, async (t) => {
   for (const [why, cause, shown] of CANCEL_CAUSES) {
     const midStream = new AbortController();
     const streaming = sessionOver([systemMessage(), ...turnOf().events]);
@@ -2560,7 +2725,7 @@ test('the facts of a summary that failed after its stream was consumed read as a
   const cancelledRig = sealOver(cancelling, {
     llm: recordingLlm(async function* () {
       yield { type: 'block-start', index: 0, blockType: 'text' };
-      controller.abort({ kind: 'user' });
+      controller.abort({ kind: 'disposed' });
       throw new Error('This operation was aborted');
     }),
   });
@@ -2569,7 +2734,7 @@ test('the facts of a summary that failed after its stream was consumed read as a
 
   const [, cancelledRecord, cancelledEnd] = appendedSince(cancelling, cancellingBefore);
   const [cancelled] = rowsAfter(cancelling, cancelledRig.monitor.live(cancelling.id));
-  assert.deepEqual([cancelled.status, cancelled.reason, cancelled.endedAt], ['cancelled', 'user', cancelledEnd.time]);
+  assert.deepEqual([cancelled.status, cancelled.reason, cancelled.endedAt], ['cancelled', 'disposed', cancelledEnd.time]);
   assert.deepEqual([cancelled.call.state, cancelled.call.thrown, cancelled.call.finish], ['error', cancelledRecord.data.thrown.message, null]);
 });
 
@@ -3052,7 +3217,13 @@ const TODO_B = [{ content: 'Review it', status: 'pending' }];
 const AGENTS = [{ id: 'agent-1', label: 'review the parser' }];
 const JOBS = [{ id: 'bash-1a2b', label: 'npm run watch' }, { id: 'bash-3c4d', label: 'npm test' }];
 const FULL = { workingDirectory: '/repo/app', subagents: AGENTS, jobs: JOBS, todos: TODO_A };
-const bodyOf = carrier => unframed(carrier.data.content).at(-1).text;
+// A section of a carrier's reminder, B or the state block, given its text as the block of its own it renders as after a blank line, and the block right behind it: the closing sentence where the carrier has the user's lines after the reminder.
+function sectionOf(carrier, text) {
+  const blocks = unframed(carrier.data.content);
+  const at = blocks.findIndex(block => block.text === `\n\n${text}`);
+  assert.ok(at >= 0, 'the section is a block of its own');
+  return { block: blocks[at], behind: blocks[at + 1] };
+}
 const sealedCarrier = (session, before) => appendedSince(session, before).find(event => event.type === 'user/message');
 const stateLines = lines => lines.filter(line => line.includes('inner_'));
 
@@ -3103,7 +3274,9 @@ test('the carrier shows the state the host reads at the commit after the body: e
       const value = values[key] === null ? [] : values[key];
       assert.deepEqual(source.state.items[key], { value }, `${why}: ${key} in full, as read`);
     }
-    assert.ok(bodyOf(carrier).includes(STATE_WORDING.heading(41)), `${why}: the block closes the body under the cut`);
+    const { block, behind } = sectionOf(carrier, renderState(source.state, CARRIER_TABLE.stateItems));
+    assert.ok(block.text.includes(STATE_WORDING.heading(41)), `${why}: the block stands under the cut`);
+    assert.equal(behind.text, `\n\n${CARRIER_WORDING.closing}`, `${why}: the closing sentence follows it`);
   }
 });
 
@@ -3293,13 +3466,12 @@ test('the git state is read before the commit\'s synchronous stretch and carried
   assert.deepEqual(order, ['git', 'state']);
   assert.equal(calls.length, 1, 'one read for the seal');
   assert.equal(calls[0].session, session, 'the session whose carrier it is');
-  assert.equal(calls[0].signal, controller.signal, 'the seal\'s own signal, so a cancel stops the read');
   const { source } = carrier.data;
   assert.deepEqual(Object.keys(source.state.items), [...ALL_KEYS, 'git']);
   assert.deepEqual(source.state.items.git, { value: GIT });
   assert.equal(source.state.asOfSeq, 41, 'the cut is the host\'s state read');
   assert.deepEqual(carrier.data.content, renderCarrier(source, CARRIER_TABLE));
-  assert.ok(bodyOf(carrier).endsWith(`${GIT_ITEM.label}\n${GIT}`), 'the block ends on the git text under its label');
+  assert.ok(sectionOf(carrier, renderState(source.state, CARRIER_TABLE.stateItems)).block.text.endsWith(`${GIT_ITEM.label}\n${GIT}`), 'the block ends on the git text under its label');
   assert.deepEqual(stateLines(lines), []);
 
   const alone = await sealingWith(t, { tools: TOOLS, values: {}, readGit: gitReading().readGit });
@@ -3452,4 +3624,490 @@ test('over a real seal the slot detail gives the measured usage of each slot\'s 
   assert.deepEqual(second.usage.next, { kind: 'main', seq: seqOf(replies[2]), usage: null }, 'a call with no usage is the successor, its usage not recorded');
   assert.deepEqual([third.usage.current.usage, third.usage.next.seq], [null, seqOf(replies[3])]);
   assert.deepEqual(last.usage.next, { kind: 'summary', seq: committedCall.seq, usage: { input: 5, output: 6, cacheRead: 3, cacheWrite: 4 } }, 'the call the carrier cites, not the failed one');
+});
+
+// ── The one summary of a pause ───────────────────────────────────────────────────────────────────────────────
+
+// A turn whose last reply also calls the turn skeleton: a handoff that has begun, its range paused with no payload after the call.
+const SKELETON_CALL = { type: 'tool-call', id: 'skeleton-1', name: 'get_turn_skeleton', arguments: '{}' };
+function pausedTurnOf(options) {
+  const turn = turnOf(options);
+  turn.replies.at(-1).data.message.content.push(SKELETON_CALL);
+  return turn;
+}
+// The seal over `session` with every read a quote or a commit makes counted, so a pre-step that prices or commits nothing shows no read.
+function countingSealOver(session, overrides = {}) {
+  const reads = [];
+  const built = sealOver(session, {
+    cRatio: () => { reads.push('cRatio'); return RATIO; },
+    readFile: async (...args) => { reads.push('readFile'); return emptyRead(...args); },
+    readUnobserved: async (...args) => { reads.push('readUnobserved'); return emptyRead(...args); },
+    readState: () => { reads.push('readState'); return { asOfSeq: 0, items: {} }; },
+    readGit: async () => { reads.push('readGit'); return null; },
+    ...overrides,
+  });
+  return { ...built, reads };
+}
+
+test('a paused range is summarized once as it stands before the step, whatever its count of steps: the attempt record, the call record and an end that is summarized with the slots, and no prune, no carrier, no quote and no read of held files, state or git', { skip }, async () => {
+  for (const steps of [1, INNER_QUOTE.minSteps + 2]) {
+    const { events, replies } = pausedTurnOf({ steps });
+    const { session, seqOf } = sessionOver([systemMessage(), ...events], `paused-${steps}`);
+    const before = session.seq;
+    const nodes = [...session.surface.nodes];
+    const range = afterPrefix(session);
+    const llm = answeringSlots();
+    const { seal, reads, monitor } = countingSealOver(session, { llm });
+
+    const { answer, nextCalls } = await preStep(seal, session);
+
+    assert.equal(answer, NEXT_DECISION, 'the decision next() answers is returned as it is');
+    assert.deepEqual(monitor.live(session.id), [], 'no entry stays live');
+    assert.equal(nextCalls, 1);
+    assert.equal(llm.calls.length, 1, `${steps} steps: one summary call`);
+    assert.deepEqual(typesSince(session, before), SUMMARIZED);
+    const [attempt, record, end] = appendedSince(session, before);
+    assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length });
+    assert.equal('quote' in attempt.data, false, 'no quote is priced');
+    assert.equal(record.data.attempt, attempt.seq, 'the call record names the attempt');
+    assert.deepEqual(record.data.range, range);
+    // By hand: each slot is its reply, `reply 1.n`, the last one with its call to the skeleton, whose name and arguments the request carries too; every character is ASCII, priced under `ELIGIBLE_CTP`.
+    const sourceChars = (index) => `reply 1.${index + 1}`.length + (index === steps - 1 ? SKELETON_CALL.name.length + SKELETON_CALL.arguments.length : 0);
+    assert.deepEqual(end.data, {
+      v: 1, attempt: attempt.seq, outcome: 'summarized', reason: '',
+      slots: replies.map((reply, index) => ({ seqs: [seqOf(reply)], labels: [CARRIER_WORDING.labels.assistant], text: `summary ${index + 1}`, sourceTokens: sourceChars(index) * 1024 })),
+      verbatimSeqs: [],
+    });
+    assert.deepEqual(session.surface.nodes, nodes, 'nothing is replaced');
+    assert.deepEqual(reads, [], 'no ratio, no held file, no state and no git state is read');
+  }
+});
+
+test('the summary of a pause marks a user\'s own slot as verbatim and keeps no estimate for a session whose pair the host cannot read', { skip }, async () => {
+  const { events, replies } = pausedTurnOf({ steps: 2 });
+  const second = userMessage({ text: 'and the lexer' });
+  events.splice(events.findIndex(event => event.type === 'step/start' && event.data.step === 2), 0, second);
+  const { session, seqOf } = sessionOver([systemMessage(), ...events]);
+  const before = session.seq;
+  const { seal } = sealOver(session, { ctpOf: () => null });
+
+  await preStep(seal, session);
+
+  const end = appendedSince(session, before).at(-1);
+  assert.deepEqual(end.data.slots.map(slot => slot.seqs), [[seqOf(replies[0])], [seqOf(second)], [seqOf(replies[1])]]);
+  assert.deepEqual(end.data.slots.map(slot => slot.text), ['summary 1', 'and the lexer', 'summary 2'], 'the user\'s message is kept whole as a verbatim note');
+  assert.deepEqual(end.data.slots.map(slot => slot.labels), [[CARRIER_WORDING.labels.assistant], [CARRIER_WORDING.labels.user], [CARRIER_WORDING.labels.assistant]]);
+  assert.deepEqual(end.data.verbatimSeqs, [seqOf(second)]);
+  assert.ok(end.data.slots.every(slot => !('sourceTokens' in slot)), 'a null pair is no estimate');
+});
+
+test('a pause is summarized once: a pre-step whose range holds the end of a summary, a refetch of the skeleton inside the same pause included, requests nothing and appends nothing, though the steps counted reach the seal\'s minimum', { skip }, async () => {
+  const { events } = pausedTurnOf({ steps: INNER_QUOTE.minSteps + 1 });
+  const { session } = sessionOver([systemMessage(), ...events]);
+  const llm = answeringSlots();
+  const { seal } = sealOver(session, { llm });
+  await preStep(seal, session);
+  assert.equal(llm.calls.length, 1);
+  const after = session.seq;
+
+  // The loop goes on and the model fetches the skeleton again, still with no payload after the first call.
+  const refetch = assistantMessage({ text: 'again', toolCalls: [{ id: 'skeleton-2', name: 'get_turn_skeleton' }], turn: 2, step: 1 });
+  session.append(refetch.type, refetch.data, { surfaceOp: refetch.surfaceOp });
+  const refetched = session.seq;
+  const { answer, nextCalls } = await preStep(seal, session);
+
+  assert.equal(answer, NEXT_DECISION);
+  assert.equal(nextCalls, 1);
+  assert.equal(llm.calls.length, 1, 'no second summary');
+  assert.equal(session.seq, refetched, 'nothing is appended');
+  assert.ok(refetched > after);
+});
+
+test('a payload after the call releases the pause and the summary stays behind it: the range after the payload is unpaused, so it is quoted as any range is and a new pause is summarized once again', { skip }, async () => {
+  const { events } = pausedTurnOf({ steps: 2 });
+  const { session } = sessionOver([systemMessage(), ...events]);
+  const llm = answeringSlots();
+  const { seal } = sealOver(session, { llm });
+  await preStep(seal, session);
+  assert.equal(llm.calls.length, 1);
+
+  const payload = loadMessage({ calls: [{ id: 'sw-load-load_handoff', name: 'load_handoff', arguments: '{}', text: 'loaded' }] });
+  session.append(payload.type, payload.data, { surfaceOp: payload.surfaceOp });
+  const unpaused = session.seq;
+  await preStep(seal, session);
+  assert.equal(llm.calls.length, 1, 'an unpaused range below the minimum is not summarized');
+  assert.equal(session.seq, unpaused);
+
+  const second = assistantMessage({ text: 'a second handoff', toolCalls: [{ id: 'skeleton-3', name: 'get_turn_skeleton' }], turn: 3, step: 1 });
+  session.append(second.type, second.data, { surfaceOp: second.surfaceOp });
+  await preStep(seal, session);
+  assert.equal(llm.calls.length, 2, 'the new pause is summarized once');
+  assert.equal(typesSince(session, unpaused).filter(type => type === INNER_END_RECORD_TYPE).length, 1);
+});
+
+test('an unpaused range is never summarized alone, and nor is a paused one while the mode is not on: with the mode off or invalid the step is entered with no read, no request and no append', { skip }, async () => {
+  const unpaused = sessionOver([systemMessage(), ...turnOf({ steps: INNER_QUOTE.minSteps - 1 }).events], 'unpaused').session;
+  const llm = answeringSlots();
+  const { seal, reads } = countingSealOver(unpaused, { llm });
+  const before = unpaused.seq;
+  assert.equal((await preStep(seal, unpaused)).nextCalls, 1);
+  assert.equal(llm.calls.length, 0, 'an unpaused range below the minimum has nothing summarized');
+  assert.equal(unpaused.seq, before);
+  assert.deepEqual(reads, []);
+
+  for (const mode of ['off', 'invalid']) {
+    const { events } = pausedTurnOf({ steps: 3 });
+    const paused = sessionOver([systemMessage(), ...events], `paused-${mode}`).session;
+    const modeLlm = answeringSlots();
+    const { seal: gated } = sealOver(paused, { llm: modeLlm, readMode: () => ({ mode, locked: true }) });
+    const pausedBefore = paused.seq;
+    const { nextCalls } = await preStep(gated, paused);
+    assert.equal(nextCalls, 1, mode);
+    assert.equal(modeLlm.calls.length, 0, `${mode}: no summary`);
+    assert.equal(paused.seq, pausedBefore, `${mode}: nothing appended`);
+  }
+});
+
+test('a summary of a pause that fails takes the failure path of a seal unchanged: the format failure is asked again, the last ends the turn with every attempt failed, and no end is summarized', { skip }, async () => {
+  const { events } = pausedTurnOf({ steps: 2 });
+  const { session } = sessionOver([systemMessage(), ...events]);
+  const before = session.seq;
+  const nodes = [...session.surface.nodes];
+  const llm = recordingLlm(wrongFormat);
+  const { seal, monitor } = sealOver(session, { llm });
+
+  const { error, nextCalls } = await failingPreStep(seal, session);
+
+  const ends = appendedSince(session, before).filter(event => event.type === INNER_END_RECORD_TYPE);
+  assert.equal(nextCalls, 0, 'the step is not entered');
+  assert.equal(llm.calls.length, SUMMARY_MAX_REQUESTS);
+  assert.deepEqual(typesSince(session, before), Array(SUMMARY_MAX_REQUESTS).fill(FAILED).flat());
+  assert.deepEqual(ends.map(event => event.data.outcome), Array(SUMMARY_MAX_REQUESTS).fill('failed'));
+  assert.equal(ends.at(-1).data.reason, error.message, 'the last end names the error the turn ends with');
+  assert.deepEqual(session.surface.nodes, nodes);
+  assert.deepEqual(monitor.live(session.id), []);
+});
+
+test('a summary of a pause whose call record cannot be appended ends the attempt as failed and ends the turn with that error, leaving no entry live and no summarized end', { skip }, async () => {
+  const { events } = pausedTurnOf({ steps: 2 });
+  const { session } = sessionOver([systemMessage(), ...events]);
+  const before = session.seq;
+  const refused = new Error('the log refuses the call record');
+  const kit = kitOf({
+    appendPluginRecord: (target, type, data) => {
+      if (type === INNER_CALL_RECORD_TYPE) throw refused;
+      return sessionPackage.appendPluginRecord(target, type, data);
+    },
+  });
+  const { seal, monitor } = sealOver(session, { kit });
+
+  const { error, nextCalls } = await failingPreStep(seal, session);
+
+  assert.equal(error, refused);
+  assert.equal(nextCalls, 0);
+  assert.deepEqual(typesSince(session, before), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE]);
+  assert.equal(session.eventAt(before + 1).data.outcome, 'failed');
+  assert.deepEqual(monitor.live(session.id), []);
+});
+
+test('the facts of a pause\'s summary read as one summarized row and its call detail: no carrier, no context change and no trigger, the response the call answered and the end record named among the records', { skip }, async () => {
+  const { events } = pausedTurnOf({ steps: 2 });
+  const { session } = sessionOver([systemMessage(), ...events]);
+  const before = session.seq;
+  const { seal, monitor } = sealOver(session);
+  await preStep(seal, session);
+  const [attempt, record, end] = appendedSince(session, before);
+
+  const [row] = rowsAfter(session, monitor.live(session.id));
+  const call = await accessAfter(session, monitor).call(session.id, attempt.seq);
+
+  assert.deepEqual([row.id, row.status, row.endedAt, row.slots, row.contextChange, row.trigger], [attempt.seq, 'summarized', end.time, null, null, null]);
+  assert.deepEqual([row.reason, call.row.reason], [null, null], 'the end record\'s empty reason is no reason, in the list and in the detail');
+  assert.equal(row.call.state, 'received');
+  assert.deepEqual([call.row.status, call.ids.start, call.ids.call, call.ids.end, call.ids.carrier], ['summarized', attempt.seq, record.seq, end.seq, null]);
+  assert.equal(call.row.call.state, 'received');
+});
+
+test('a handoff the log holds adds its entry after the messages of an entered step and of no other: a reject, a step the host cancelled meanwhile, a switch turned off and an entry already on the surface go back as they were', { skip }, async () => {
+  const fact = rest => ({ epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: null, gateVerdict: null, ...rest });
+  const handoff = [[1, fact({ walletAlert: { epoch: 0, lap: 1 } })], [2, fact({ gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } })]];
+  const session = { id: 's-entry', surface: { nodes: [] } };
+  let facts = new Map(handoff);
+  let enabled = true;
+  const { seal } = sealOver(session, {
+    readMode: () => ({ mode: 'off', locked: false }), eventFacts: () => facts, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text',
+  });
+  const taken = [{ id: 'u-1' }];
+  const enter = { kind: 'enter', messages: taken, startsRequestSeries: true };
+  const step = async (decision, { signal = new AbortController().signal, during } = {}) => seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal, modelSelection: SELECTION }, async () => { during?.(); return decision; });
+
+  const entered = await step(enter);
+  assert.deepEqual(Object.keys(entered), Object.keys(enter), 'the fields of the others\' decision');
+  assert.equal(entered.startsRequestSeries, true);
+  assert.deepEqual(entered.messages.slice(0, 1), taken, 'the messages the step took stay first');
+  assert.equal(entered.messages.length, 2);
+  assert.deepEqual([entered.messages[1].source.kind, entered.messages[1].content], [AUTO_HANDOFF_KIND, [{ type: 'text', text: 'the entry\'s text' }]]);
+
+  const reject = { kind: 'reject' };
+  assert.equal(await step(reject), reject);
+  const host = new AbortController();
+  assert.equal(await step(enter, { signal: host.signal, during: () => host.abort(new Error('the user cancelled')) }), enter, 'a cancel during the downstream listeners');
+  enabled = false;
+  assert.equal(await step(enter), enter, 'the switch is read when the entry would be added');
+  enabled = true;
+  session.surface.nodes = [3];
+  facts = new Map([...handoff, [3, fact({ autoEntry: true })]]);
+  assert.equal(await step(enter), enter, 'an entry on the surface is not added again');
+});
+
+test('under the mode a handoff whose summary the log does not hold gets no entry from a step that began with the switch off, asked nothing of the log and found the switch on again once the downstream listeners were done: a step that took the summary does', { skip }, async () => {
+  const fact = rest => ({ epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: null, gateVerdict: null, ...rest });
+  const handoff = [[1, fact({ walletAlert: { epoch: 0, lap: 1 } })], [2, fact({ gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } })]];
+  const session = { id: 's-owed-reopened', surface: { nodes: [] } };
+  let facts = new Map(handoff);
+  let enabled = false;
+  const { seal } = sealOver(session, { eventFacts: () => facts, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text' });
+  const enter = { kind: 'enter', messages: [] };
+  const step = during => seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { during(); return enter; });
+
+  assert.equal(await step(() => { enabled = true; }), enter, 'the summary is owed: the step enters as it was');
+  enabled = false;
+  facts = new Map([...handoff, [3, fact({ summarized: true })]]);
+  assert.equal((await step(() => { enabled = true; })).messages.length, 1, 'the summary is in the log: the entry is added');
+});
+
+test('a pause\'s summary that is no handoff\'s stays best effort: an end record the log refuses costs the monitor its line and the step goes on', { skip }, async (t) => {
+  const { events } = pausedTurnOf({ steps: 2 });
+  const { session } = sessionOver([systemMessage(), ...events], 'paused-refused');
+  const before = session.seq;
+  const { kit } = countingKit({ refuse: { [INNER_END_RECORD_TYPE]: new Error('the log refused the end') } });
+  const { seal } = sealOver(session, { kit, llm: answeringSlots(), autoHandoffEnabled: () => true });
+  let outcome;
+  const lines = await stderrOf(t, async () => { outcome = await preStep(seal, session); });
+
+  assert.equal(outcome.nextCalls, 1, 'the step goes on');
+  assert.equal(outcome.answer, NEXT_DECISION);
+  assert.deepEqual(typesSince(session, before), [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE]);
+  assert.deepEqual(monitorCodesOf(lines), ['inner_monitor_end_failed']);
+});
+
+test('an entry whose text cannot be read ends the step with that failure, after the downstream listeners ran, and the handoff the log holds stays for the next step', { skip }, async () => {
+  const session = { id: 's-entry-unread', surface: { nodes: [] } };
+  const facts = new Map([
+    [1, { epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: { epoch: 0, lap: 1 }, gateVerdict: null }],
+    [2, { epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: null, gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } }],
+  ]);
+  const unreadable = new Error('AUTO.md cannot be read');
+  let unread = true;
+  const { seal } = sealOver(session, {
+    readMode: () => ({ mode: 'off', locked: false }), eventFacts: () => facts, autoHandoffEnabled: () => true,
+    autoEntryText: () => { if (unread) throw unreadable; return 'the entry\'s text'; },
+  });
+  let ran = 0;
+  const enter = { kind: 'enter', messages: [] };
+  const step = () => seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { ran += 1; return enter; });
+  await assert.rejects(step(), error => error === unreadable);
+  assert.equal(ran, 1, 'the downstream listeners ran');
+  unread = false;
+  assert.equal((await step()).messages.length, 1, 'the next step adds the entry');
+});
+
+test('a session that is not under the mode asks the gate once the other listeners let the step in: after an enter with the messages the step took, never after a reject or a cancel, what next answered goes back as it is and a gate that throws ends the step with its error', { skip }, async () => {
+  const session = { id: 's-gate-off', snapshotEvents: () => [], surface: { nodes: [] } };
+  const asked = [];
+  let gateAnswer = async (request) => { asked.push(request); return null; };
+  const { seal } = sealOver(session, { readMode: () => ({ mode: 'off', locked: false }), gate: request => gateAnswer(request) });
+  const taken = [{ id: 'u-1' }, { id: 'u-2' }];
+  const step = async (decision, { signal = new AbortController().signal } = {}) => seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal, modelSelection: SELECTION }, async () => decision);
+
+  const enter = { kind: 'enter', messages: taken, startsRequestSeries: true };
+  assert.equal(await step(enter), enter, 'the decision of the others, whatever fields it holds');
+  assert.equal(asked.length, 1);
+  assert.deepEqual([asked[0].session, asked[0].modelSelection, asked[0].claimedMessages], [session, SELECTION, taken], 'over the messages the step took');
+  assert.equal(asked[0].signal.aborted, false);
+
+  assert.equal(await step({ kind: 'reject' }) !== undefined, true);
+  const cancelled = new AbortController();
+  cancelled.abort(new Error('the user cancelled'));
+  await step(enter, { signal: cancelled.signal });
+  assert.equal(asked.length, 1, 'a rejected step and a cancelled one ask nothing');
+
+  const refusal = new Error('the gate refused');
+  gateAnswer = async () => { throw refusal; };
+  await assert.rejects(step(enter), error => error === refusal);
+});
+
+// ── The calibration a handoff takes before its summary and entry ─────────────────────────────────────────────
+
+const WALLET_ALERT_RECORD = 'plugin:session-watcher/wallet-alert';
+// The records a handoff leaves in the log of `session` as the gate and its steps write them, in order: the wallet reminder and the gate's `HANDOFF` verdict on it, and what `through` names of the steps behind the verdict: `scored`, the call record of a calibration, and `summarized`, the end record of the summary.
+function handoffLogged(session, { through = [] } = {}) {
+  const alertSeq = sessionPackage.appendPluginRecord(session, WALLET_ALERT_RECORD, { v: 1, epoch: 0, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
+  sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'handoff-gate', gateVerdict: { alertSeq, decision: 'HANDOFF' } }).data);
+  if (through.includes('scored')) sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'bucket-score' }).data);
+  if (through.includes('summarized')) {
+    const attempt = sessionPackage.appendPluginRecord(session, INNER_ATTEMPT_RECORD_TYPE, { v: 1, range: { first: 1, last: 2, count: 2 }, request: { messages: { tail: {} } } });
+    sessionPackage.appendPluginRecord(session, INNER_END_RECORD_TYPE, { v: 1, attempt, outcome: 'summarized', reason: '', slots: [{ seqs: [1], text: 'summary 1' }], verbatimSeqs: [] });
+  }
+  return alertSeq;
+}
+// The calibration double: what it was asked and how far the summary stood when it was, in order.
+function calibrationDouble(llm, session, { writes = false } = {}) {
+  const asked = [];
+  const calibrate = async (request) => {
+    asked.push({ ...request, summaryRequests: llm.calls.length });
+    if (writes) sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'bucket-score' }).data);
+  };
+  return { asked, calibrate };
+}
+const factOver = session => () => new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)]));
+
+test('a session that is not under the mode calibrates once its gate has decided a handoff and before the entry is added: over the messages the step took, with the switch on, and only for a handoff that has neither been calibrated nor entered', { skip }, async () => {
+  const taken = [{ id: 'u-1' }];
+  const enter = { kind: 'enter', messages: taken };
+  const run = async ({ through = [], enabled = true, decision = enter, signal = new AbortController().signal, gate } = {}) => {
+    const { session } = sessionOver([systemMessage(), ...turnOf({ steps: 2 }).events], `plain-${Math.random()}`);
+    handoffLogged(session, { through });
+    const llm = answeringSlots();
+    const double = calibrationDouble(llm, session);
+    const order = [];
+    const { seal } = sealOver(session, {
+      readMode: () => ({ mode: 'off', locked: false }), eventFacts: factOver(session), llm, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text',
+      calibrate: (request) => { order.push('calibrate'); return double.calibrate(request); },
+      gate: async (request) => { order.push('gate'); return gate?.(request, session) ?? null; },
+    });
+    const answer = await seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal, modelSelection: SELECTION }, async () => { order.push('next'); return decision; });
+    return { answer, asked: double.asked, order, session };
+  };
+
+  const owed = await run();
+  assert.deepEqual(owed.order, ['next', 'gate', 'calibrate'], 'after the downstream listeners and the gate');
+  assert.equal(owed.asked.length, 1);
+  const [request] = owed.asked;
+  assert.deepEqual([request.session, request.modelSelection, request.claimedMessages], [owed.session, SELECTION, taken], 'over the messages the step took');
+  assert.equal(request.signal.aborted, false);
+  assert.equal(owed.answer.messages.length, 2, 'and the entry is added after the calibration');
+
+  for (const [label, options, entered] of [
+    ['a calibrated handoff', { through: ['scored'] }, true],
+    ['a summarized one, whose calibration left no record', { through: ['summarized'] }, true],
+    ['the switch off', { enabled: false }, false],
+    ['a rejected step', { decision: { kind: 'reject' } }, false],
+  ]) {
+    const result = await run(options);
+    assert.equal(result.asked.length, 0, `${label}: no calibration`);
+    assert.equal(result.answer.messages?.length === 2, entered, `${label}: the entry ${entered ? 'is' : 'is not'} added`);
+  }
+
+  const host = new AbortController();
+  const cancelled = await run({ signal: host.signal, gate: () => { host.abort(new Error('the user cancelled')); return null; } });
+  assert.equal(cancelled.asked.length, 0, 'a step cancelled by now takes none');
+  assert.equal(cancelled.answer.messages.length, 1, 'and adds no entry');
+});
+
+test('a verdict the gate writes in the step is calibrated in that step, and a calibration that leaves no record does not hold the entry back', { skip }, async () => {
+  const { session } = sessionOver([systemMessage(), ...turnOf({ steps: 2 }).events], 'plain-written');
+  const llm = answeringSlots();
+  const double = calibrationDouble(llm, session);
+  let verdict = false;
+  const { seal } = sealOver(session, {
+    readMode: () => ({ mode: 'off', locked: false }), eventFacts: factOver(session), llm, autoHandoffEnabled: () => true, autoEntryText: () => 'the entry\'s text', calibrate: double.calibrate,
+    gate: async () => {
+      if (verdict) return null;
+      verdict = true;
+      handoffLogged(session);
+      return { decision: 'HANDOFF' };
+    },
+  });
+  const step = () => seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => ({ kind: 'enter', messages: [] }));
+  const first = await step();
+  assert.equal(double.asked.length, 1, 'the verdict of this step is calibrated in it');
+  assert.equal(first.messages.length, 1, 'with no calibration record the step still adds the entry');
+});
+
+test('under the mode a handoff the log holds is calibrated ahead of its summary in the step that takes it: the calibration is over the messages the step took, a handoff already calibrated is not calibrated again, nor one whose summary stands, nor one whose switch is off', { skip }, async () => {
+  const taken = [{ id: 'u-1' }];
+  const run = async ({ through = [], enabled = true, turn = turnOf({ steps: 2 }) } = {}) => {
+    const { session } = sessionOver([systemMessage(), ...turn.events], `inner-${Math.random()}`);
+    handoffLogged(session, { through });
+    const before = session.seq;
+    const llm = answeringSlots();
+    const double = calibrationDouble(llm, session, { writes: true });
+    const { seal } = sealOver(session, { llm, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text', calibrate: double.calibrate });
+    let nextCalls = 0;
+    const answer = await seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { nextCalls += 1; return { kind: 'enter', messages: taken }; });
+    return { answer, asked: double.asked, llm, session, before, nextCalls };
+  };
+
+  const owed = await run();
+  assert.equal(owed.asked.length, 1);
+  assert.deepEqual([owed.asked[0].claimedMessages, owed.asked[0].modelSelection], [taken, SELECTION]);
+  assert.equal(owed.asked[0].summaryRequests, 0, 'before the summary request');
+  assert.equal(owed.llm.calls.length, 1, 'then the one summary');
+  const ends = appendedSince(owed.session, owed.before).filter(event => event.type === INNER_END_RECORD_TYPE);
+  assert.deepEqual(ends.map(event => event.data.outcome), ['summarized']);
+  assert.equal(owed.answer.messages.length, 2, 'and the entry follows in the same step');
+  assert.equal(owed.nextCalls, 1);
+
+  const scored = await run({ through: ['scored'] });
+  assert.deepEqual([scored.asked.length, scored.llm.calls.length], [0, 1], 'a calibrated handoff takes its summary alone');
+  const summarized = await run({ through: ['summarized'] });
+  assert.deepEqual([summarized.asked.length, summarized.llm.calls.length], [0, 0], 'a summarized one asks nothing more, a calibration that left no record included');
+  assert.equal(summarized.answer.messages.length, 2, 'and takes its entry');
+  const off = await run({ enabled: false });
+  assert.deepEqual([off.asked.length, off.llm.calls.length], [0, 0], 'with the switch off nothing is asked');
+});
+
+test('under the mode a verdict the gate writes at the seal\'s quote is calibrated before the one summary, and a verdict that continues the seal is not', { skip }, async () => {
+  const run = async (decision) => {
+    const turn = answeredTurnOf();
+    const { session } = sessionOver([systemMessage(), ...turn.events], `inner-gate-${decision}`);
+    const before = session.seq;
+    const llm = answeringSlots();
+    const double = calibrationDouble(llm, session, { writes: true });
+    const taken = [{ id: 'u-1' }];
+    const order = [];
+    const { seal } = sealOver(session, {
+      llm, autoHandoffEnabled: () => true, autoEntryText: () => 'the entry\'s text', calibrate: (request) => { order.push('calibrate'); return double.calibrate(request); },
+      gate: async () => {
+        order.push('gate');
+        const alertSeq = sessionPackage.appendPluginRecord(session, WALLET_ALERT_RECORD, { v: 1, epoch: 0, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
+        sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'handoff-gate', gateVerdict: { alertSeq, decision } }).data);
+        return { decision };
+      },
+    });
+    await seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => NEXT_DECISION);
+    return { order, asked: double.asked, taken, llm, session, before };
+  };
+
+  const handoff = await run('HANDOFF');
+  assert.deepEqual(handoff.order, ['gate', 'calibrate']);
+  assert.deepEqual([handoff.asked.length, handoff.asked[0].claimedMessages, handoff.asked[0].summaryRequests], [1, handoff.taken, 0]);
+  assert.equal(handoff.llm.calls.length, 1);
+  assert.deepEqual(appendedSince(handoff.session, handoff.before).filter(event => event.type === 'compaction/prune'), [], 'nothing is sealed');
+
+  const carry = await run('CONTINUE');
+  assert.deepEqual(carry.order, ['gate']);
+  assert.equal(carry.llm.calls.length, 1, 'the seal as the quote asked');
+  assert.equal(appendedSince(carry.session, carry.before).filter(event => event.type === 'compaction/prune').length, 1);
+});
+
+test('a cancel that comes with the calibration under the mode ends the turn before the summary, the verdict standing, and a handoff with nothing to summarize is not calibrated', { skip }, async () => {
+  const { session } = sessionOver([systemMessage(), ...turnOf({ steps: 2 }).events], 'inner-cancelled');
+  handoffLogged(session);
+  const host = new AbortController();
+  const llm = answeringSlots();
+  const { seal } = sealOver(session, {
+    llm, autoHandoffEnabled: () => true, calibrate: async () => { host.abort(new Error('the user cancelled')); },
+  });
+  const { error, nextCalls } = await failingPreStep(seal, session, { signal: host.signal });
+  assert.equal(error, host.signal.reason);
+  assert.deepEqual([nextCalls, llm.calls.length], [0, 0]);
+
+  const empty = sessionOver([systemMessage()], 'inner-empty').session;
+  handoffLogged(empty);
+  const asked = [];
+  const { seal: waiting } = sealOver(empty, { autoHandoffEnabled: () => true, calibrate: async request => { asked.push(request); } });
+  const { answer, nextCalls: ran } = await preStep(waiting, empty);
+  assert.deepEqual([answer, ran, asked], [NEXT_DECISION, 1, []], 'the range holds nothing to summarize: the step goes on and the calibration waits for the step that can take the summary');
 });

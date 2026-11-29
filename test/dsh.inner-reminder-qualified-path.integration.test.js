@@ -11,7 +11,7 @@ import { composeWatcher } from '../dsh/src/composition.js';
 import { closeStoreGlobal, getStore, initStore } from '../lib/store.js';
 import { flushPendingPersistsSync, getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { freshLedger, loadRateLampState, saveRateLampState, stateKeyForStatus } from '../lib/rate-lamp-store.js';
-import { assistantMessage } from './helpers/dsh-events.js';
+import { assistantMessage, stepStart } from './helpers/dsh-events.js';
 import {
   authoredLog, BUDGET_AT_POST, HEAD_STOCK, KEPT_STEP, MODEL, SEAL_EVERY,
 } from './helpers/dsh-inner-reminder-log.js';
@@ -47,14 +47,18 @@ const assertBudget = (ledger, { bill: expectedBill, wallet: expectedWallet }, me
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
-// A table over the production composition, the mode answered by `innerModeOn`, with the snapshot its session reads at bootstrap.
-async function openTable({ innerModeOn, snapshot = [] }) {
+// The events an entry list feeds: an entry holds its own events, or its one event.
+const eventsOf = entries => entries.flatMap(entry => entry.events ?? [entry.event]);
+
+// A table over the production composition, the mode answered by `innerModeOn`, with the snapshot its session reads at bootstrap, and the reminders it raises collected in `reminders`.
+async function openTable({ innerModeOn, snapshot = [], reminders = [] }) {
   const readSession = async () => ({ session: {}, inheritedEventCount: 0, events: snapshot });
   const table = createWatcherTable({
     readSession,
     innerModeOn,
+    onWalletReminders: (sessionId, fired) => reminders.push(...fired),
     compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
-      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession, isIgnored: null,
+      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession,
     }),
   });
   table.ensure({ id: SESSION, header: { cwd: '/repo' } });
@@ -68,15 +72,16 @@ const lampOf = (table) => {
   return { u, pp, br, mf, bDefault };
 };
 
-/** The log fed live after an empty snapshot: each entry with the ledger and the lamp after it. */
+/** The log fed live after an empty snapshot: each entry with the ledger and the lamp after it, and how many reminders had been raised by then. */
 async function runLive({ entries, innerModeOn }) {
-  const table = await openTable({ innerModeOn });
+  const reminders = [];
+  const table = await openTable({ innerModeOn, reminders });
   const rows = [];
   for (const entry of entries) {
-    table.feed(SESSION, entry.event);
-    rows.push({ ...entry, ledger: structuredClone(getLiveLedger(SESSION)), lamp: lampOf(table) });
+    for (const event of entry.events ?? [entry.event]) table.feed(SESSION, event);
+    rows.push({ ...entry, ledger: structuredClone(getLiveLedger(SESSION)), lamp: lampOf(table), reminded: reminders.length });
   }
-  return { table, rows };
+  return { table, rows, reminders };
 }
 
 const on = () => true;
@@ -129,7 +134,7 @@ describe('a session whose mode is not on', () => {
 
   test('keeps the integral a persisted ledger holds across a restart: only the cursor moves', async () => {
     const entries = authoredLog();
-    const snapshot = entries.slice(0, 40).map(entry => entry.event);
+    const snapshot = eventsOf(entries.slice(0, 40));
     saveRateLampState(SESSION, { ...freshLedger(KEY), billProgress: 0.25, billCycleCount: 99, walletPhase: 0.5, walletLapCount: 40 });
     await openTable({ innerModeOn: off, snapshot });
     const ledger = getLiveLedger(SESSION);
@@ -187,6 +192,43 @@ describe('a session whose inner mode is on', () => {
   });
 });
 
+// A turn ends on an answer the next seal takes along: the carrier ahead of post `n` leaves the last call it would list out, and the carrier after it lists that call first. The post behind the first of them stands behind the call left out, and stands in the budget once the second lists it.
+function leaveOutBefore(entries, post) {
+  const carriers = entries.filter(entry => entry.kind === 'carrier').map(entry => entry.event.sourceEventSeqs);
+  carriers[post].unshift(carriers[post - 1].pop());
+}
+
+describe('a session whose inner mode is on, whose carrier leaves the last call of its range for the next one', () => {
+  const POST = 5;
+
+  test('counts the post behind it when the next carrier lists the call left out, and announces the lap that post reaches once, the reminders the carriers listing every call raise the rest of the log through', async () => {
+    const whole = await runLive({ entries: authoredLog(), innerModeOn: on });
+    _resetRateLampManagerForTest();
+    closeStoreGlobal();
+    initStore(join(dir, 'store-left-out.sqlite'));
+    const entries = authoredLog();
+    leaveOutBefore(entries, POST);
+    const { rows, reminders } = await runLive({ entries, innerModeOn: on });
+    const carriers = rows.flatMap((row, index) => (row.kind === 'carrier' ? [index] : []));
+    const post = rows.findIndex(row => row.post === POST);
+    const lister = carriers[POST];
+    for (const row of rows.slice(post, lister)) {
+      assertBudget(row.ledger, BUDGET_AT_POST[POST - 1], `${row.kind} at ${rows.indexOf(row)} behind the call left out`);
+      assert.equal(row.reminded, 0);
+    }
+    const listed = rows[lister];
+    assertBudget(listed.ledger, BUDGET_AT_POST[POST], 'the carrier that lists it');
+    assert.equal(listed.ledger.walletLapCount, 1);
+    assert.equal(listed.ledger.lastStopEvent.billCount, 1);
+    assert.equal(listed.reminded, 1, 'the lap the post reaches is announced at the carrier that counts it');
+    assert.deepEqual(reminders.map(({ event }) => event.billCount), whole.reminders.map(({ event }) => event.billCount));
+    assert.deepEqual(budgetOf(rows.at(-1).ledger), budgetOf(whole.rows.at(-1).ledger), 'the budget the whole log ends on');
+    const cold = await coldAfter(entries, lister + 1, 'left-out', on);
+    assertBudget(cold.ledger, BUDGET_AT_POST[POST], 'the cold read of the carrier that lists it');
+    assert.deepEqual(cold.ledger.recentStopEvents, []);
+  });
+});
+
 // ── A Source read again ──────────────────────────────────────────────────────
 
 describe('a session whose inner mode is on, rebuilt from its Source after a restart', () => {
@@ -199,13 +241,13 @@ describe('a session whose inner mode is on, rebuilt from its Source after a rest
     flushPendingPersistsSync();
     _resetRateLampManagerForTest();
     assertBudget(loadRateLampState(SESSION), { bill: bill(liveLedger), wallet: wallet(liveLedger) }, 'the ledger the manager stored');
-    const table = await openTable({ innerModeOn: on, snapshot: entries.slice(0, cut).map(entry => entry.event) });
+    const table = await openTable({ innerModeOn: on, snapshot: eventsOf(entries.slice(0, cut)) });
     const rebuilt = getLiveLedger(SESSION);
     assertBudget(rebuilt, { bill: bill(liveLedger), wallet: wallet(liveLedger) }, 'the rebuilt ledger');
     assert.equal(rebuilt.lastStopEvent, null);
     const raisedAt = [];
     for (const entry of entries.slice(cut)) {
-      table.feed(SESSION, entry.event);
+      for (const event of entry.events ?? [entry.event]) table.feed(SESSION, event);
       if (getLiveLedger(SESSION).lastStopEvent !== null) raisedAt.push(entry.post);
     }
     assert.equal(raisedAt[0], 5, 'the post whose path reaches the lap reminds after the rebuild');
@@ -228,62 +270,69 @@ const economyOf = table => {
 };
 
 async function runRecall({ entries, innerModeOn }) {
-  const table = await openTable({ innerModeOn });
+  const reminders = [];
+  const table = await openTable({ innerModeOn, reminders });
   const rows = [];
   for (const entry of entries) {
     table.feed(SESSION, entry.event);
-    rows.push({ ...entry, ledger: structuredClone(getLiveLedger(SESSION)), economy: economyOf(table) });
+    rows.push({ ...entry, ledger: structuredClone(getLiveLedger(SESSION)), economy: economyOf(table), reminded: reminders.length });
   }
-  return { table, rows };
+  return { table, rows, reminders };
 }
 
 const rowOf = (rows, tag) => rows.find(row => row.tag === tag);
 
-// The same log read cold at the cut after the row `tag`: a fresh store and manager, and the snapshot a restart reads.
-async function coldAt(entries, tag, innerModeOn) {
+// The same log read cold after its first `cut` entries: a fresh store and manager, and the snapshot a restart reads.
+async function coldAfter(entries, cut, name, innerModeOn) {
   _resetRateLampManagerForTest();
   closeStoreGlobal();
-  initStore(join(dir, `store-cold-${tag}.sqlite`));
-  const cut = entries.findIndex(entry => entry.tag === tag) + 1;
-  const table = await openTable({ innerModeOn, snapshot: entries.slice(0, cut).map(entry => entry.event) });
+  initStore(join(dir, `store-cold-${name}.sqlite`));
+  const table = await openTable({ innerModeOn, snapshot: eventsOf(entries.slice(0, cut)) });
   return { ledger: structuredClone(getLiveLedger(SESSION)), economy: economyOf(table) };
 }
 
+// The same log read cold at the cut after the row `tag`.
+const coldAt = (entries, tag, innerModeOn) => coldAfter(entries, entries.findIndex(entry => entry.tag === tag) + 1, tag, innerModeOn);
+
+const budgetOf = ledger => ({ bill: bill(ledger), wallet: wallet(ledger) });
+
 describe('a session whose inner mode is on, with requests that only read events back', () => {
-  test('prices the post as an ordinary call until the dispatch proves it, then in place on the interval it closes, with no sample added and no reminder', async () => {
+  test('keeps the post out of the budget while its step is open, and prices it as the recall it is once the step ends: the dispatch lands first, so no sample is priced twice and no reminder follows it', async () => {
     const { rows } = await runRecall({ entries: recallLog(), innerModeOn: on });
     const unproven = rowOf(rows, 'P');
     const proven = rowOf(rows, 'P-proof');
-    // Eight calls span the interval, the head and the 7 a carrier withdrew included: 8 ordinary slots at rents 0 and 6500 over K = 12.5·3000 cost 8·3250/37500; proven, 7 slots and the request's net 10000.
-    assertBudget(unproven.ledger, { bill: 0.6933333333333334, wallet: 0 }, 'the post as an ordinary call');
-    assertBudget(proven.ledger, { bill: 0.8733333333333333, wallet: 0 }, 'the post as the recall it is');
-    assert.equal(unproven.economy.samples.length, 2);
-    assert.deepEqual(proven.economy.samples.map(([deltaW]) => deltaW).map(value => value && Math.round(value * 1e9)), [null, 873333333]);
-    assert.equal(proven.economy.samples.length, unproven.economy.samples.length, 'the proof completes the original interval and appends nothing');
-    assert.equal(proven.ledger.lastStopEvent, null);
-    assert.deepEqual(proven.ledger.recentStopEvents, []);
+    const closed = rowOf(rows, 'P-end');
+    // Only the head stands in the budget while the post's step is open, whatever the dispatch has shown of the post.
+    for (const row of [unproven, proven]) {
+      assertBudget(row.ledger, { bill: 0, wallet: 0 }, `the budget of ${row.tag}`);
+      assert.equal(row.economy.samples.length, 1);
+    }
+    // Eight calls span the interval, the head and the 7 a carrier withdrew included: 7 ordinary slots at rents 0 and 6500 over K = 12.5·3000 and the request's net 10000.
+    assertBudget(closed.ledger, { bill: 0.8733333333333333, wallet: 0 }, 'the post as the recall it is');
+    assert.deepEqual(closed.economy.samples.map(([deltaW]) => deltaW).map(value => value && Math.round(value * 1e9)), [null, 873333333]);
+    assert.equal(closed.ledger.lastStopEvent, null);
+    assert.deepEqual(closed.ledger.recentStopEvents, []);
   });
 
-  test('keeps a withdrawn call\'s recall out of the budget until its post stands: the pending proof moves no clock, the confirmed post settles it with the span it kept', async () => {
-    const { rows } = await runRecall({ entries: recallLog(), innerModeOn: on });
+  test('keeps a withdrawn call\'s recall out of the budget until its post stands: the pending proof moves no clock, the second post settles it with the span it kept when its step ends, and the lap it reaches is announced once', async () => {
+    const { rows, reminders } = await runRecall({ entries: recallLog(), innerModeOn: on });
     const before = rowOf(rows, 'd3');
     const proof = rowOf(rows, 'd3-proof');
     assertBudget(before.ledger, { bill: 0.8733333333333333, wallet: 0 }, 'the pending request');
     assert.deepEqual(proof.ledger, before.ledger, 'the proof of a pending request replaces nothing in the budget');
-    // The interval after the first post spans 8 main calls, the 7 the second carrier withdrew among them, and holds one priced request: 7 slots and the net 10300 of the withdrawn call. It is priced at the rate the first post left, 7000 of resident growth over 8 calls: no call before that post is classified, so no expected recall stock stands yet.
-    const post = rowOf(rows, 'P2');
-    assertBudget(post.ledger, { bill: 3.014666666666667, wallet: 1.0691206577542585 }, 'the second post, still unproven');
-    assert.deepEqual(post.ledger.recentStopEvents.map(event => event.billCount), [1], 'the lap it reaches is announced once');
+    for (const tag of ['carrier-2', 'P2', 'P2-proof']) assertBudget(rowOf(rows, tag).ledger, budgetOf(before.ledger), `the budget at ${tag}, the second post still open`);
+    // The interval after the first post spans 8 main calls, the 7 the second carrier withdrew and the post, and holds two priced requests: 6 ordinary slots at rents 6500 and 13500, the net 10300 of the withdrawn call and the post's own net 17000.
+    const closed = rowOf(rows, 'P2-end');
+    assertBudget(closed.ledger, { bill: (7 * 3250 + 10_000 + 6 * 10_000 + 10_300 + 17_000) / 37_500, wallet: 1.2325982914065057 }, 'the second post once its step ends');
+    assert.deepEqual(closed.ledger.recentStopEvents.map(event => event.billCount), [1], 'the lap it reaches is announced once');
+    assert.deepEqual(reminders.map(({ event }) => event.billCount), [1]);
+    assert.equal(closed.reminded, 1);
   });
 
-  test('replaces the budget in silence when a late proof reaches a confirmed call: no second reminder, none made up, and the clocks the cold read of the same cut holds', async () => {
+  test('reads the position, the clocks and the readings of every cut cold as the live path left them, the dispatch reaching its call before the step ends', async () => {
     const entries = recallLog();
     const { rows, table } = await runRecall({ entries, innerModeOn: on });
-    const unproven = rowOf(rows, 'P2');
     const proven = rowOf(rows, 'P2-proof');
-    assertBudget(proven.ledger, { bill: 3.2013333333333334, wallet: 1.2325982914065057 }, 'the second post as the recall it is');
-    assert.deepEqual(proven.ledger.recentStopEvents, unproven.ledger.recentStopEvents);
-    assert.equal(proven.ledger.lastStopEvent, null);
     // The interval the post closes spans 8 calls at the rate the first post left, 875: 8·√(875 / (2·12.5·3000)).
     assertClose(proven.economy.u, 0.8640987597877147, 'the position reads the proven interval too');
     // The Position Scenario of the default selection is the fold the lamp reads: 7000 of resident growth over each 8 calls. The second post is the first measured call with an estimate, so its expected recall stock is a base and adds nothing.
@@ -291,12 +340,61 @@ describe('a session whose inner mode is on, with requests that only read events 
     assertClose(scenario.u, proven.economy.u, 'the scenario\'s position');
     assert.equal(scenario.gPhys, 875);
     assert.equal(scenario.gBar, 875, 'the scenario\'s rate, the resident one');
-    for (const tag of ['P', 'P-proof', 'd3-proof', 'P2', 'P2-proof']) {
+    for (const tag of ['P', 'P-proof', 'P-end', 'd3-proof', 'P2', 'P2-proof', 'P2-end']) {
       const cold = await coldAt(entries, tag, on);
       const live = rowOf(rows, tag);
-      assertBudget(cold.ledger, { bill: bill(live.ledger), wallet: wallet(live.ledger) }, `the cold read after ${tag}`);
+      assertBudget(cold.ledger, budgetOf(live.ledger), `the cold read after ${tag}`);
       assert.deepEqual(cold.economy, live.economy, `the economy after ${tag}`);
+      assert.deepEqual(cold.ledger.recentStopEvents, [], `a read of the log raises no reminder after ${tag}`);
     }
+  });
+
+  // The second post reads 14 500, so its interval reaches the lap at the price its dispatch gives and falls short of it at the price of an ordinary slot.
+  const CLOSING = { bill: (7 * 3250 + 10_000 + 6 * 9000 + 10_300 + 15_000) / 37_500, wallet: 1.1196454124689106 };
+  const OPEN_PHASE = 0.975922094811795;
+
+  test('announces the lap a post reaches at its proven price once, when its step ends, not at the price of an ordinary slot before the dispatch', async () => {
+    const entries = recallLog({ secondPostRead: 14_500 });
+    const { rows, reminders } = await runRecall({ entries, innerModeOn: on });
+    for (const tag of ['carrier-2', 'P2', 'P2-proof']) {
+      assert.equal(rowOf(rows, tag).reminded, 0, `no reminder at ${tag}`);
+      assert.equal(rowOf(rows, tag).ledger.walletLapCount, 0, `no lap at ${tag}`);
+    }
+    const closed = rowOf(rows, 'P2-end');
+    assertBudget(closed.ledger, CLOSING, 'the post at its proven price');
+    assert.equal(closed.ledger.walletLapCount, 1);
+    assert.deepEqual(closed.ledger.recentStopEvents.map(event => event.billCount), [1]);
+    assert.equal(closed.ledger.lastStopEvent.billCount, 1);
+    assert.deepEqual(reminders.map(({ event }) => event.billCount), [1], 'one reminder the whole log through');
+    const cold = await coldAt(entries, 'P2-end', on);
+    assertBudget(cold.ledger, CLOSING, 'the cold read of the same cut');
+    assert.deepEqual(cold.ledger.recentStopEvents, [], 'which raises none');
+  });
+
+  test('settles a call whose step end the log lost at the start of the next step, so the prefix goes on and the lap is announced once there', async () => {
+    const entries = recallLog({ secondPostRead: 14_500 }).filter(entry => entry.tag !== 'P2-end');
+    entries.push({ event: stepStart({ turn: 5, step: 1 }), tag: 'next-step' });
+    const { rows, reminders } = await runRecall({ entries, innerModeOn: on });
+    for (const tag of ['P2', 'P2-proof']) assert.equal(rowOf(rows, tag).reminded, 0, `no reminder at ${tag}`);
+    const next = rowOf(rows, 'next-step');
+    assertBudget(next.ledger, CLOSING, 'the post once the next step starts');
+    assert.deepEqual(reminders.map(({ event }) => event.billCount), [1]);
+    assert.equal(next.reminded, 1);
+  });
+
+  test('replaces the budget in silence when a dispatch reaches a call whose step already ended: the lap its new price reaches is no reminder, and the clocks are the cold read\'s', async () => {
+    const entries = recallLog({ secondPostRead: 14_500, secondProofAfterEnd: true });
+    const { rows, reminders } = await runRecall({ entries, innerModeOn: on });
+    const closed = rowOf(rows, 'P2-end');
+    assert.equal(closed.ledger.walletLapCount, 0);
+    assertClose(closed.ledger.walletPhase, OPEN_PHASE, 'the post at the price of an ordinary slot');
+    const proven = rowOf(rows, 'P2-proof');
+    assertBudget(proven.ledger, CLOSING, 'the post at its proven price, in place');
+    assert.equal(proven.ledger.walletLapCount, 1);
+    assert.deepEqual(proven.ledger.recentStopEvents, []);
+    assert.equal(proven.ledger.lastStopEvent, null);
+    assert.deepEqual(reminders, [], 'the call was consumed at the old price, and a price that changes the past is replaced, never announced');
+    assertBudget((await coldAt(entries, 'P2-proof', on)).ledger, CLOSING, 'the cold read of the same cut');
   });
 });
 

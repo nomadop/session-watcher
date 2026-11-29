@@ -2,15 +2,19 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
+import { prepareSymbolGrammars, symbolPort } from '../lib/symbol-outline.js';
 import { bootTestServer } from './helpers/server-boot.js';
+import { gatedPort } from './helpers/gated-port.js';
 
 const CONTENT = 'alpha\nbeta\ngamma\n';
 
 let ctx;
 let held;
 before(async () => {
-  ctx = await bootTestServer({ sessionId: 'sess-bucket-file' });
+  await prepareSymbolGrammars();
+  ctx = await bootTestServer({ sessionId: 'sess-bucket-file', symbols: symbolPort });
   [held] = ctx.touchBucketPaths(['src/held.js'], { content: CONTENT });
 });
 after(async () => { await ctx.teardown(); });
@@ -57,4 +61,126 @@ test('a held file over the size limit answers too-large', async () => {
   writeFileSync(big, 'x'.repeat(ATTRIBUTION_LIMITS.fileBytes + 1));
   const response = await post({ path: big });
   assert.deepEqual(await response.json(), { path: big, reason: 'too-large' });
+});
+
+test('the lines a path holds are shown whatever its score, so a path at N is read as it was', async () => {
+  const [scored] = ctx.touchBucketPaths(['src/scored.js'], { content: CONTENT });
+  const shown = async () => {
+    const { selectedLines, ...rest } = await (await post({ path: scored })).json();
+    return rest;
+  };
+  const before = await shown();
+  for (const tier of ['N', 'R', 'A']) {
+    const scores = await ctx.requestRaw('/api/user-overrides', { method: 'POST', body: { scores: { [scored]: tier } } });
+    assert.equal(scores.status, 200, tier);
+    assert.deepEqual(await shown(), before, tier);
+  }
+  assert.equal(before.total, 3);
+});
+
+// A file whose attributed lines do not fit the R budget whole.
+const LONG = Array.from({ length: 150 }, (_, at) => `export const value${at + 1} = ${at + 1};`).join('\n') + '\n';
+const stateOf = () => JSON.stringify({ status: ctx.watcher.getStatus(), history: ctx.watcher.getHistory(), bucket: ctx.watcher.getBucketData() });
+
+test('selectedLines is the held lines the tier selects now: every one at A, none at N, the ends and the lines taken in from them at R', async () => {
+  const [long] = ctx.touchBucketPaths(['src/long.js'], { content: LONG });
+  const held = Array.from({ length: 150 }, (_, at) => at + 1);
+  const selectedAt = async tier => {
+    const set = await ctx.requestRaw('/api/user-overrides', { method: 'POST', body: { scores: { [long]: tier } } });
+    assert.equal(set.status, 200, tier);
+    const payload = await (await post({ path: long })).json();
+    assert.equal(payload.total, 150, 'what the drawer shows of the file does not follow the tier');
+    return payload.selectedLines;
+  };
+  assert.deepEqual(await selectedAt('A'), held);
+  assert.deepEqual(await selectedAt('N'), []);
+  const selected = await selectedAt('R');
+  assert.equal(selected[0], 1);
+  assert.equal(selected.at(-1), 150);
+  assert.ok(selected.length > 2 && selected.length < held.length, `${selected.length} lines`);
+  assert.deepEqual(selected, [...new Set(selected)].sort((a, b) => a - b), 'ascending, once each');
+  assert.ok(selected.every(number => held.includes(number)), 'held lines only');
+  assert.deepEqual(await selectedAt('A'), held, 'back at A, the lines are those the file holds');
+});
+
+// A function whose declaration head spans four lines, of which a call read only the body: the head is no held line.
+const RENDER = ['export function render(', '  alpha,', '  beta,', ') {', '  const one = 1;', '  const two = 2;', '  return one + two;', '}', ''].join('\n');
+
+test('at S the selectedLines hold the declaration head lines the held lines lack, which the runs do not hold, and at R and A none of them', async () => {
+  const [render] = ctx.touchBucketPaths(['src/render.js'], { content: RENDER, shown: [5, 6, 7] });
+  const at = async tier => {
+    assert.equal((await ctx.requestRaw('/api/user-overrides', { method: 'POST', body: { scores: { [render]: tier } } })).status, 200, tier);
+    return (await (await post({ path: render })).json());
+  };
+  const asS = await at('S');
+  assert.deepEqual(asS.runs.flatMap(run => run.lines.map(({ number }) => number)), [5, 6, 7], 'the lines the call showed are the lines held');
+  assert.deepEqual(asS.selectedLines, [1, 2, 3, 4, 5, 6, 7], 'S supplies the head the held lines lack');
+  assert.deepEqual((await at('R')).selectedLines, [5, 6, 7]);
+  assert.deepEqual((await at('A')).selectedLines, [5, 6, 7]);
+  assert.deepEqual((await at('N')).selectedLines, []);
+});
+
+test('opening the drawer moves no formal reading, and a change of tier changes the selection and the contribution, not the attribution', async () => {
+  const [long] = ctx.touchBucketPaths(['src/long-readings.js'], { content: LONG });
+  ctx.touchBucketPaths(['src/next.js'], { content: CONTENT });
+  const rowOf = () => ctx.watcher.getBucketData().paths.find(row => row.path === long);
+  const asA = rowOf();
+  assert.ok(asA.bContribution > 0, 'a later point has taken the file in');
+
+  const before = stateOf();
+  const selectedA = (await (await post({ path: long })).json()).selectedLines;
+  assert.equal(stateOf(), before, 'the read of the disk and the projection write nothing');
+
+  await ctx.requestRaw('/api/user-overrides', { method: 'POST', body: { scores: { [long]: 'R' } } });
+  const asR = rowOf();
+  const selectedR = (await (await post({ path: long })).json()).selectedLines;
+  assert.deepEqual([asR.tokens, asR.lineNumbers, asR.tier], [asA.tokens, asA.lineNumbers, 'R'], 'the attribution stays');
+  assert.ok(asR.bContribution < asA.bContribution, 'the formal contribution is the tier\'s');
+  assert.ok(selectedR.length < selectedA.length, 'and so is the selection');
+  const afterR = stateOf();
+  await post({ path: long });
+  assert.equal(stateOf(), afterR);
+});
+
+test('the rows of GET /api/buckets state the contribution the formal baseline counts of each, and with the dead they add up to bDefault', async () => {
+  const [long] = ctx.touchBucketPaths(['src/long-rows.js'], { content: LONG });
+  ctx.touchBucketPaths(['src/next-rows.js'], { content: CONTENT });
+  const read = async () => (await ctx.requestRaw('/api/buckets')).json();
+  const reconciled = payload => {
+    const rows = [...payload.paths, ...payload.skills];
+    assert.ok(rows.every(row => Number.isFinite(row.bContribution)), 'every row has a contribution once a formal point stands');
+    const counted = payload.dead + rows.reduce((sum, row) => sum + row.bContribution, 0);
+    assert.ok(Math.abs(counted - payload.bDefault) < 1e-6, `${counted} against ${payload.bDefault}`);
+  };
+  const first = await read();
+  reconciled(first);
+  await ctx.requestRaw('/api/user-overrides', { method: 'POST', body: { scores: { [long]: 'N' } } });
+  const taken = await read();
+  reconciled(taken);
+  assert.equal(taken.paths.find(row => row.path === long).bContribution, 0);
+  assert.equal(taken.paths.find(row => row.path === long).tokens, first.paths.find(row => row.path === long).tokens);
+  assert.ok(taken.bDefault < first.bDefault);
+  await ctx.requestRaw('/api/user-overrides', { method: 'POST', body: { scores: { [long]: 'A' } } });
+});
+
+test('a path scored S whose symbol grammar is not loaded answers its runs without selectedLines, as it answers at R and A with them, and shows them once the grammar is in', async () => {
+  const port = gatedPort();
+  const gated = await bootTestServer({ sessionId: 'sess-bucket-gated', symbols: port });
+  try {
+    const opening = join(gated.cwd, 'opening.js');
+    const read = async (tier) => {
+      assert.equal((await gated.requestRaw('/api/user-overrides', { method: 'POST', body: { scores: { [opening]: tier } } })).status, 200, tier);
+      const response = await gated.requestRaw('/api/bucket/file', { method: 'POST', body: { path: opening } });
+      assert.equal(response.status, 200, tier);
+      return response.json();
+    };
+    for (const tier of ['R', 'A']) assert.deepEqual((await read(tier)).selectedLines, [1], tier);
+    const unloaded = await read('S');
+    assert.equal(unloaded.total, 1);
+    assert.deepEqual(unloaded.runs, [{ offset: 1, lines: [{ number: 1, text: 'export const opening = 1;' }] }]);
+    assert.equal('selectedLines' in unloaded, false, 'the selection is left out, not answered as empty or as R');
+
+    port.release();
+    assert.deepEqual((await read('S')).selectedLines, [1]);
+  } finally { await gated.teardown(); }
 });

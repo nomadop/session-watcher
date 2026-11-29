@@ -12,12 +12,12 @@ export function linesOf(text) {
 }
 
 /**
- * The rows an open file shows, in the order of the file: a `line` row `{ type, number, text }` for each line of its runs, a `gap` row `{ type, first, last }` for the lines of the file that no run shows, and a `withdrawn` row for the lines it withdrew, the rows of the spans placed by their first line.
- * A gap stops at the file's end where its line count is known, and there is a gap to the end too; where it is not, a gap opens the file but none closes it. A skill shows its text line by line, with no number.
- * `item` is `{ skill, text, total, runs, withdrawn }`: a skill's `text`, else the file's line count `total` (null where unknown), its `runs` `{ offset, lines: [{ number, text }] }` and the `withdrawn` spans `{ first, last }`.
+ * The rows an open file shows, in the order of the file: its lines, gaps and withdrawn spans. A gap stops at the file's end where its line count is known; a skill shows its text with no numbers.
+ * `selectedLines` marks only lines already present in `runs`: `'all'` marks every displayed line, an array marks the lines it names, and an absent selection marks none. It never changes which rows are shown.
  */
-export function bodyRowsOf({ skill, text, total, runs, withdrawn }) {
+export function bodyRowsOf({ skill, text, total, runs, withdrawn, selectedLines }) {
   if (skill) return linesOf(text).map(line => ({ type: 'line', number: null, text: line }));
+  const selected = Array.isArray(selectedLines) ? new Set(selectedLines) : null;
   const spans = [
     ...runs.map(run => ({ type: 'run', run, first: run.offset, last: run.offset + run.lines.length - 1 })),
     ...withdrawn.map(({ first, last }) => ({ type: 'withdrawn', first, last })),
@@ -31,8 +31,13 @@ export function bodyRowsOf({ skill, text, total, runs, withdrawn }) {
   };
   for (const span of spans) {
     gap(next, span.first - 1);
-    if (span.type === 'run') rows.push(...span.run.lines.map(line => ({ type: 'line', number: line.number, text: line.text })));
-    else rows.push({ type: 'withdrawn', first: span.first, last: span.last });
+    if (span.type === 'run') {
+      for (const { number, text } of span.run.lines) {
+        const row = { type: 'line', number, text };
+        if (selectedLines === 'all' || selected?.has(number)) row.counted = true;
+        rows.push(row);
+      }
+    } else rows.push({ type: 'withdrawn', first: span.first, last: span.last });
     next = Math.max(next, span.last + 1);
   }
   if (known) gap(next, total);
@@ -43,7 +48,7 @@ function rowOf(h, row, key, words) {
   switch (row.type) {
     case 'gap': return h('div', { className: 'sw-fl-sep', key }, h('span', null, words.gap(spanText([row.first, row.last]))));
     case 'withdrawn': return h('div', { className: 'sw-fl-wd', key }, h('span', null, h('b', { 'aria-hidden': 'true' }, '−'), words.withdrawn(spanText([row.first, row.last]), row.last - row.first + 1)));
-    default: return h('div', { className: 'sw-fl-row', key }, h('div', { className: 'sw-fl-n' }, row.number), h('div', { className: 'sw-fl-t' }, row.text));
+    default: return h('div', { className: 'sw-fl-row', key, ...(row.counted ? { 'data-counted': 'true' } : {}) }, h('div', { className: 'sw-fl-n' }, row.number), h('div', { className: 'sw-fl-t' }, row.text));
   }
 }
 

@@ -2,10 +2,11 @@
 // The kit supplies the DSH record and stream readers; the session reader supplies the log.
 import { callUsageOf, foldInputOf, isMainCall } from '../../lib/harness/dsh/transcript-observation.js';
 import { callSeqOf } from '../../lib/inner-seal/carrier.js';
-import { attemptQuoteOf, isAttemptRecord } from '../../lib/inner-seal/attempt-record.js';
-import { isCallRecord, isCarrierCache } from '../../lib/inner-seal/call-record.js';
-import { isEndRecord } from '../../lib/inner-seal/end-record.js';
+import { attemptQuoteOf, isAttemptRecord, isScoreAttemptRecord } from '../../lib/inner-seal/attempt-record.js';
+import { GATE_PURPOSE, gateVerdictOf, isCallRecord, isCarrierCache, isGateVerdict } from '../../lib/inner-seal/call-record.js';
+import { SCORE_OUTCOMES, SEAL_OUTCOMES, SUMMARIZED_OUTCOME, isEndRecord } from '../../lib/inner-seal/end-record.js';
 import { READ_BLOCK_RECORD_NAME, isReadBlockRecord } from '../../lib/inner-seal/read-block-record.js';
+import { READ_OVERLAP_RECORD_NAME, isReadOverlapRecord } from '../../lib/inner-seal/read-overlap-record.js';
 import { isQuote } from '../../lib/inner-seal/quote.js';
 import { carriesEvidence, stateOperationOf } from '../../lib/harness/dsh/carrier-table.js';
 import { carriedEvidence, carriedNote, renderCarried } from '../../lib/carried-evidence.js';
@@ -18,21 +19,24 @@ import {
   foldSourceFacts, initialSourceFacts, isSourceFacts, startsEpoch,
 } from '../../lib/measurement/source-facts.js';
 import { stockOf, uncachedOf } from '../../lib/measurement/usage.js';
-import { newestMemberOf, parseTurnPage } from '../../lib/turn-page.js';
 import { checkpointTokenOf, loadedTokenOf } from './handoff-text.js';
 import { settlementRecallOf } from './monitor-settlement-recall.js';
 import { slotToolsOf, STATE_WARNING } from './inner-monitor-tools.js';
 import { INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, messageOf } from './inner-seal.js';
+import { WALLET_ALERT_RECORD_TYPE, isWalletAlertRow, walletAlertRowOf } from '../../lib/harness/dsh/wallet-alert-record.js';
 
 /** The projection key the registry keeps the attempts' summaries under. */
 export const MONITOR_PROJECTION_KEY = 'session-watcher/inner-monitor';
 /** The longest text a summary or a slot row keeps of a prompt, a response, a reason, a thrown message or a source; the record at the seq the summary names holds the whole. */
 export const PREVIEW_SOURCE_CHARS = 500;
 
-const RECORD_TYPES = [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE];
+const RECORD_TYPES = [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, WALLET_ALERT_RECORD_TYPE];
 const READ_BLOCK_TYPE = pluginRecordType(READ_BLOCK_RECORD_NAME);
 /** The kind of slot warning a read the guard blocked raises. */
 const READ_BLOCK_WARNING = 'read-block';
+const READ_OVERLAP_TYPE = pluginRecordType(READ_OVERLAP_RECORD_NAME);
+/** The kind of slot warning a read the guard let through that returned mostly held lines raises. */
+const READ_OVERLAP_WARNING = 'read-overlap';
 const USAGE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite'];
 
 const isUserMessage = event => event.type === 'user/message';
@@ -41,11 +45,11 @@ const isCarrier = event => eventFactOf(event).marker === 'carrier';
 // The text of the first text block of a message's content, undefined where it has none.
 const firstTextOf = message => (Array.isArray(message?.content) ? message.content.find(block => block?.type === 'text')?.text : undefined);
 
-// The three messages of a handoff load, as `/sw-load` and `/sw-continue` leave them: the payload, which holds the delivery as the `load_handoff` call; the read message, a well-formed load message of other calls; and the follow-up, which opens by naming the loaded token.
+// The messages of a handoff load: the payload holds the delivery as a `load_handoff` call, the optional read message holds the kept text, and the follow-up opens by naming the loaded token.
 const isHandoffPayload = event => isUserMessage(event) && isLoadPayload(event.data?.source);
 const isHandoffReads = event => isUserMessage(event) && event.data?.source?.kind === LOAD_MESSAGE_KIND && !isLoadPayload(event.data.source) && loadCallsOf(event.data) !== null;
 const isHandoffFollowUp = event => isUserMessage(event) && loadedTokenOf(firstTextOf(event.data)) !== null;
-// A compact checkpoint, which `/sw-continue` leaves in front of the load that follows the clear.
+// A compact checkpoint: a handoff clear leaves one in front of the load.
 const isCheckpoint = event => eventFactOf(event).marker === 'checkpoint';
 
 /** Whether an event signals the monitor without inspecting its projected state. */
@@ -74,7 +78,7 @@ function responseTextOf(stream, kit) {
   }
 }
 
-// What a list shows of a response: the strings of a complete JSON object of strings, one to a line in its key order, the text itself for anything else, partial or not JSON included. One layer only; the values are not read again.
+// What a list shows of a response: the strings of a complete JSON object of strings, one to a line in its key order, or, for a reply object that has a `notes` key, those of that object alone, the scores and any other key left out; the text itself for anything else, partial or not JSON included. The flat shape is the one the logs of an earlier reply format hold. One layer only; the values are not read again.
 function displayOf(text) {
   let parsed;
   try {
@@ -82,8 +86,10 @@ function displayOf(text) {
   } catch {
     return text;
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return text;
-  const values = Object.values(parsed);
+  if (!isObject(parsed)) return text;
+  const shown = Object.hasOwn(parsed, 'notes') ? parsed.notes : parsed;
+  if (!isObject(shown)) return text;
+  const values = Object.values(shown);
   return values.every(isText) ? values.join('\n') : text;
 }
 
@@ -98,8 +104,8 @@ function streamSummaryOf(stream, kit) {
   };
 }
 
-// The state with `change` made to the attempt at `at`, the others as they were; with no attempt at `at`, the state itself.
-const amended = (state, at, change) => (at < 0 ? state : { ...state, attempts: state.attempts.map((each, index) => (index === at ? { ...each, ...change } : each)) });
+// The state with `change` made to the attempt (or, under `list` `scores`, the calibration) at `at`, the others as they were; with none at `at`, the state itself.
+const amended = (state, at, change, list = 'attempts') => (at < 0 ? state : { ...state, [list]: state[list].map((each, index) => (index === at ? { ...each, ...change } : each)) });
 
 const contextOfUsage = usage => (usage === null ? null : stockOf(usage) + usage.output);
 const beforeOf = ({ lastMainUsage }) => contextOfUsage(lastMainUsage);
@@ -134,8 +140,29 @@ function afterOf({ carriers }, attempt) {
 
 const withAfter = (state, attempt) => ({ ...attempt, after: afterOf(state.source, attempt) });
 
+// A calibration's attempt: the main calls it was started after and the C tail of its request, with the epoch it began in.
+function foldScoreStart(state, { seq, time, data }) {
+  const { tail } = data.request.messages;
+  if (!isMessage(tail)) return state;
+  const score = { id: seq, startedAt: time, calls: data.score.calls, input: messageTextOf(tail), call: null, end: null, epoch: state.source.epoch };
+  return { ...state, scores: [...state.scores, score] };
+}
+
+// A gate's attempt is told by the purpose its request shows and states nothing else of itself; its verdict and its end are the records that follow.
+const isGateAttemptRecord = data => isObject(data) && data.v === 1 && isObject(data.request) && isObject(data.request.options) && data.request.options.purpose === GATE_PURPOSE;
+
+function foldGateStart(state, { seq, time, data }) {
+  const tail = data.request.messages?.tail;
+  if (!isMessage(tail)) return state;
+  const gate = { id: seq, startedAt: time, input: messageTextOf(tail), call: null, end: null, verdict: null, epoch: state.source.epoch };
+  return { ...state, gates: [...state.gates, gate] };
+}
+
 // The record's C tail is a DSH message, which only this adapter reads: a record whose tail is none is none of the fold's.
-function foldStart(state, { seq, time, data }) {
+function foldStart(state, event) {
+  const { seq, time, data } = event;
+  if (isGateAttemptRecord(data)) return foldGateStart(state, event);
+  if (isScoreAttemptRecord(data)) return foldScoreStart(state, event);
   if (!isAttemptRecord(data)) return state;
   const { tail } = data.request.messages;
   if (!isMessage(tail)) return state;
@@ -157,13 +184,39 @@ function foldCall(state, { seq, data }, kit) {
     // The field is the call's own only in the structure the call record checks (`isCarrierCache`); a record that never held it, or holds anything else, reads as not observed.
     ...(isCarrierCache(data.carrierCache) ? { carrierCache: evidenceCopy(data.carrierCache) } : {}),
   };
-  return amended(state, state.attempts.findIndex(each => each.id === data.attempt), { call });
+  const at = state.attempts.findIndex(each => each.id === data.attempt);
+  if (at >= 0) return amended(state, at, { call });
+  const scoreAt = state.scores.findIndex(each => each.id === data.attempt);
+  if (scoreAt >= 0) return amended(state, scoreAt, { call }, 'scores');
+  return amended(state, state.gates.findIndex(each => each.id === data.attempt), { call, verdict: gateVerdictOf(data) }, 'gates');
 }
 
+const isTierChange = value => isObject(value) && isText(value.key) && isText(value.from) && isText(value.to);
+const isReading = value => isObject(value) && orNull(Number.isFinite)(value.before) && orNull(Number.isFinite)(value.after);
+// `resources` is optional: an older change recorded the whole baseline instead, a key this check neither reads nor keeps.
+const isChange = value => isObject(value) && Array.isArray(value.tiers) && value.tiers.every(isTierChange)
+  && (value.resources === undefined || isReading(value.resources)) && isReading(value.u);
+const changeOf = ({ tiers, resources, u }) => ({
+  tiers: tiers.map(({ key, from, to }) => ({ key, from, to })),
+  ...(resources === undefined ? {} : { resources: { ...resources } }),
+  u: { ...u },
+});
+
+// How an end record can end the attempt of a seal: a failure, a cancel, or the one summary of a pause. The summary's slots are in the record, which the row's readers do not open.
+const ATTEMPT_END_OUTCOMES = [...SEAL_OUTCOMES, SUMMARIZED_OUTCOME];
+
+// How an end record can end the attempt of a gate: the failure of its stream or reply or of the write of its verdict, or the host's cancel. A gate that decided has no end record.
+const GATE_END_OUTCOMES = ['failed', 'cancelled'];
+
+// An end names the attempt of a seal, which only a failure, a cancel or a pause's summary ends this way, a calibration, which every outcome ends, or a gate, which only its failures end.
 function foldEnd(state, { seq, time, data }) {
   if (!isEndRecord(data)) return state;
   const end = { seq, time, outcome: data.outcome, reason: bounded(data.reason) };
-  return amended(state, state.attempts.findIndex(each => each.id === data.attempt), { end });
+  const at = state.attempts.findIndex(each => each.id === data.attempt);
+  if (at >= 0) return ATTEMPT_END_OUTCOMES.includes(data.outcome) ? amended(state, at, { end }) : state;
+  const scoreAt = state.scores.findIndex(each => each.id === data.attempt);
+  if (scoreAt >= 0) return amended(state, scoreAt, { end: { ...end, change: isChange(data.change) ? changeOf(data.change) : null } }, 'scores');
+  return GATE_END_OUTCOMES.includes(data.outcome) ? amended(state, state.gates.findIndex(each => each.id === data.attempt), { end }, 'gates') : state;
 }
 
 // A carrier of any shape ends the calls being counted; only one of the shape the monitor reads is any attempt's.
@@ -232,7 +285,7 @@ function withDispatch(postSeal, request, dispatch) {
   return { ...postSeal, pending: { ...postSeal.pending, [request.seq]: [...postSeal.pending[request.seq] ?? [], dispatch] } };
 }
 
-// A dispatch of the latest request is remembered by its call id, which a block record of the guard names later; a classified one also waits for its slot.
+// A dispatch of the latest request is remembered by its call id, which a record of the guard names later; a classified one also waits for its slot.
 function foldToolCall(state, event) {
   const { postSeal } = state;
   const request = postSeal?.request;
@@ -242,13 +295,13 @@ function foldToolCall(state, event) {
   return { ...state, postSeal: warning === undefined ? seen : withDispatch(seen, request, { kind: warning, seq: event.seq }) };
 }
 
-// The guard's record of a blocked read waits as a dispatch of the call it names, found among the latest request's dispatches by turn, step and call id.
-function foldReadBlock(state, record) {
+// The guard's record of a read waits as a dispatch of `kind` of the call it names, found among the latest request's dispatches by turn, step and call id; `holds` is the record's own check.
+function foldReadRecord(state, record, holds, kind) {
   const { postSeal } = state;
   const request = postSeal?.request;
-  if (!isReadBlockRecord(record?.data) || !request || request.turn !== record.data.turn || request.step !== record.data.step) return state;
+  if (!holds(record?.data) || !request || request.turn !== record.data.turn || request.step !== record.data.step) return state;
   const dispatched = request.calls.find(({ callId }) => callId === record.data.callId);
-  return dispatched === undefined ? state : { ...state, postSeal: withDispatch(postSeal, request, { kind: READ_BLOCK_WARNING, seq: dispatched.seq }) };
+  return dispatched === undefined ? state : { ...state, postSeal: withDispatch(postSeal, request, { kind, seq: dispatched.seq }) };
 }
 
 // What a payload message holds: the JSON of its `load_handoff` call, which has to name a token; null for a message that holds no such delivery.
@@ -309,7 +362,7 @@ function foldFollowUp(state, { seq, data }) {
   return amendedLast(state, { followSeq: seq });
 }
 
-// The token of the nearest checkpoint `/sw-continue` left, null for a checkpoint of any other text: the payload that follows is a continue when it names the same token. A checkpoint ends the calls being counted whatever its text, and keeps them for that payload.
+// The nearest checkpoint's handoff token, if any, identifies the matching payload as a continue. A checkpoint ends the calls being counted whatever its text.
 function foldCheckpoint(state, { data }) {
   return { ...state, lastCheckpointToken: checkpointTokenOf(firstTextOf(data)), lastCheckpointCalls: state.openCalls, openCalls: 0 };
 }
@@ -321,7 +374,7 @@ const isCallState = value => isObject(value) && isSeq(value.seq) && orNull(Numbe
   && orNull(isText)(value.output) && orNull(isText)(value.outputDisplay) && orNull(isText)(value.finish) && orNull(isUsageState)(value.usage)
   && (value.carrierCache === undefined || isCarrierCache(value.carrierCache));
 const isEndState = value => isObject(value) && isSeq(value.seq) && Number.isFinite(value.time)
-  && (value.outcome === 'failed' || value.outcome === 'cancelled') && isText(value.reason);
+  && ATTEMPT_END_OUTCOMES.includes(value.outcome) && isText(value.reason);
 const isCarrierState = value => isObject(value) && isSeq(value.seq) && Number.isFinite(value.time) && isSeq(value.slots);
 const isAfterState = value => isObject(value) && isSeq(value.seq) && orNull(Number.isFinite)(value.stock) && orNull(Number.isFinite)(value.miss);
 const isHandoffState = value => isObject(value) && isSeq(value.id) && Number.isFinite(value.time) && (value.type === 'load' || value.type === 'continue')
@@ -338,6 +391,12 @@ const isAttemptState = value => isObject(value) && isSeq(value.id) && Number.isF
   && orNull(isQuote)(value.quote) && isSeq(value.epoch)
   && (value.slotWarnings === undefined || isWarningsBySeq(value.slotWarnings))
   && (value.slotDispatches === undefined || isDispatchesBySeq(value.slotDispatches));
+const isScoreEndState = value => isObject(value) && isSeq(value.seq) && Number.isFinite(value.time) && SCORE_OUTCOMES.includes(value.outcome) && isText(value.reason) && orNull(isChange)(value.change);
+const isScoreState = value => isObject(value) && isSeq(value.id) && Number.isFinite(value.startedAt) && isSeq(value.calls) && isText(value.input)
+  && orNull(isCallState)(value.call) && orNull(isScoreEndState)(value.end) && isSeq(value.epoch);
+const isGateEndState = value => isObject(value) && isSeq(value.seq) && Number.isFinite(value.time) && GATE_END_OUTCOMES.includes(value.outcome) && isText(value.reason);
+const isGateState = value => isObject(value) && isSeq(value.id) && Number.isFinite(value.startedAt) && isText(value.input)
+  && orNull(isCallState)(value.call) && orNull(isGateEndState)(value.end) && orNull(isGateVerdict)(value.verdict) && isSeq(value.epoch);
 const isDispatchedCall = value => isObject(value) && isText(value.callId) && isSeq(value.seq);
 const isPostSealRequest = orNull(value => isObject(value) && isSeq(value.seq) && isSeq(value.turn) && isSeq(value.step) && isSeq(value.count) && typeof value.first === 'boolean'
   && Array.isArray(value.calls) && value.calls.every(isDispatchedCall));
@@ -345,7 +404,10 @@ const isPostSeal = orNull(value => isObject(value) && typeof value.first === 'bo
 
 const stateSchema = {
   parse(value) {
-    if (!isObject(value) || !Array.isArray(value.attempts) || !value.attempts.every(isAttemptState) || !orNull(isUsageState)(value.lastMainUsage) || !isSourceFacts(value.source)
+    if (!isObject(value) || !Array.isArray(value.attempts) || !value.attempts.every(isAttemptState) || !Array.isArray(value.scores) || !value.scores.every(isScoreState)
+      || !Array.isArray(value.walletAlerts) || !value.walletAlerts.every(isWalletAlertRow)
+      || !Array.isArray(value.gates) || !value.gates.every(isGateState)
+      || !orNull(isUsageState)(value.lastMainUsage) || !isSourceFacts(value.source)
       || !Array.isArray(value.handoffs) || !value.handoffs.every(isHandoffState) || !orNull(isText)(value.lastCheckpointToken)
       || !isSeq(value.lastCheckpointCalls) || !isSeq(value.openCalls) || !orNull(Number.isFinite)(value.settlementBefore)
       || !isPostSeal(value.postSeal) || !orNull(isText)(value.sessionId)
@@ -357,9 +419,11 @@ const stateSchema = {
 };
 
 /**
- * The host-only projection of the attempts of the inner seal and of the handoffs a session loaded.
- * The state keeps one summary per attempt in log order, keyed by the seq of its first record. `lastMainUsage` is the last main call's usage as `callUsageOf` reads it; `source` is the measurement source fold over the same events. `handoffs` holds one summary per load and `lastCheckpointToken` is the token of the nearest checkpoint where `checkpointTokenOf` finds one. `openCalls` counts non-empty main calls after the latest carrier or checkpoint and `lastCheckpointCalls` is the count the nearest checkpoint ended. Neither count is the `stepN` of `innerSource`; a checkpoint's retained tail already precedes it in the log.
- * `verbatimSeqs` holds the original text sources recorded by carriers committed in the open epoch. After a carrier commits, `postSeal` tracks the main requests, with a failed settlement counting as the first request too, and the latest request keeps the call id and seq of each of its `tool/call` dispatches as `calls`. Each classified `tool/call` dispatch waits as `{ kind, seq }`, its kind and its own event seq, by the dispatching assistant message's seq until a carrier commits a slot that contains that message; so does an `inner-read-block` record of the guard that names a call of the latest request by turn, step and call id, as a `read-block` dispatch of that call's `tool/call` event. The slot then keeps its kinds as `slotWarnings` and those dispatches as `slotDispatches`, which the slot detail alone reads to place each warning on the call it names, with no classification run again. `sessionId` distinguishes local recall targets from other sessions.
+ * The host-only projection of the attempts of the inner seal, the resource score calibrations, the gate calls, the handoffs a session loaded and the wallet reminders it raised.
+ * `walletAlerts` keeps one row per valid reminder record. Its id and time are the native log envelope's, and its segment and readings are those captured when the wallet fired, not those of a later measurement.
+ * `gates` keeps one summary per gate call, `{ id, startedAt, input, call, end, verdict, epoch }` as `scores` keeps a calibration's, told by the purpose its attempt record's request shows; `verdict` is the `{ alertSeq, decision }` its call record carries (`gateVerdictOf`). The monitor is a display: which reminder is pending is the gate's, read from the log's event facts (`pendingAlertOf` of `handoff-gate.js`), and a gate whose start record was not written has no row here and still consumed its reminder.
+ * The state keeps one summary per attempt in log order, keyed by the seq of its first record, and one per calibration in `scores`, `{ id, startedAt, calls, input, call, end, epoch }` (`calls` the main calls of the open Context Epoch it was started after, `end` the end record's `{ seq, time, outcome, reason, change }` with `change` the tiers the formal apply changed and its recorded readings, none for an outcome that applied nothing), built from the same attempt, call and end records and read as the attempts are. `lastMainUsage` is the last main call's usage as `callUsageOf` reads it; `source` is the measurement source fold over the same events. `handoffs` holds one summary per load and `lastCheckpointToken` is the token of the nearest checkpoint where `checkpointTokenOf` finds one. `openCalls` counts non-empty main calls after the latest carrier or checkpoint and `lastCheckpointCalls` is the count the nearest checkpoint ended. Neither count is the `stepN` of `innerSource`; a checkpoint's retained tail already precedes it in the log.
+ * `verbatimSeqs` holds the original text sources recorded by carriers committed in the open epoch. After a carrier commits, `postSeal` tracks the main requests, with a failed settlement counting as the first request too, and the latest request keeps the call id and seq of each of its `tool/call` dispatches as `calls`. Each classified `tool/call` dispatch waits as `{ kind, seq }`, its kind and its own event seq, by the dispatching assistant message's seq until a carrier commits a slot that contains that message; so does an `inner-read-block` record of the guard that names a call of the latest request by turn, step and call id, as a `read-block` dispatch of that call's `tool/call` event, and an `inner-read-overlap` record the same way as a `read-overlap` one. The slot then keeps its kinds as `slotWarnings` and those dispatches as `slotDispatches`, which the slot detail alone reads to place each warning on the call it names, with no classification run again. `sessionId` distinguishes local recall targets from other sessions.
  * `before` is the context of the last main call before the attempt began (its input, cache and output buckets, summed), a display apart from the measurement. A committed attempt's `after` is read from `source` and is none of this fold's choosing: null until a main call follows the carrier in its epoch, then `{ seq, stock, miss }` of the first one (its `seq` moves the row's `revision`, which `before`, a count of a call that precedes the attempt, has no need of), `stock` the sum of its input and cache buckets and `miss` its uncached input plus cache writes, each null where the measurement reads no usage of that call; neither looks past the call it names.
  * `settlementBefore` is the same context reading for the last main call after the most recent carrier or epoch boundary, skipping only interrupted calls that reported no usage. A retained call without valid usage clears it. Where `before` is missing, the attempt keeps this reading as `estimatedBefore` if available.
  * `epoch` is the count of Context Epoch boundaries the Source facts had folded when the attempt's first record arrived, so an attempt belongs to the epoch it began in, whichever epoch its later records land in.
@@ -388,19 +452,24 @@ export function innerMonitorProjection(kit) {
       case INNER_ATTEMPT_RECORD_TYPE: return foldStart(state, record);
       case INNER_CALL_RECORD_TYPE: return foldCall(state, record, kit);
       case INNER_END_RECORD_TYPE: return foldEnd(state, record);
+      case WALLET_ALERT_RECORD_TYPE: {
+        const alert = walletAlertRowOf(record);
+        return alert === null ? state : { ...state, walletAlerts: [...state.walletAlerts, alert] };
+      }
       default: return state;
     }
   };
   return {
     key: MONITOR_PROJECTION_KEY,
-    stateVersion: 19,
+    stateVersion: 22,
     stateSchema,
-    init: header => ({ attempts: [], lastMainUsage: null, settlementBefore: null, source: initialSourceFacts(), handoffs: [], lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], sessionId: header?.id ?? null }),
+    init: header => ({ attempts: [], scores: [], gates: [], walletAlerts: [], lastMainUsage: null, settlementBefore: null, source: initialSourceFacts(), handoffs: [], lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], sessionId: header?.id ?? null }),
     apply(state, event) {
       if (!isSeq(event.seq) || !Number.isFinite(event.time)) return state;
       try {
         if (event.type === 'tool/call') return foldToolCall(state, event);
-        if (event.type === READ_BLOCK_TYPE) return foldReadBlock(state, kit.pluginRecordOf(event));
+        if (event.type === READ_BLOCK_TYPE) return foldReadRecord(state, kit.pluginRecordOf(event), isReadBlockRecord, READ_BLOCK_WARNING);
+        if (event.type === READ_OVERLAP_TYPE) return foldReadRecord(state, kit.pluginRecordOf(event), isReadOverlapRecord, READ_OVERLAP_WARNING);
         const source = foldSourceFacts(state.source, foldInputOf(event));
         const folded = isMonitorInput(event) || isMainCall(event) || event.type === 'assistant/attempt' || isCheckpoint(event) ? fold(state, event) : state;
         if (source === state.source) return folded;
@@ -450,7 +519,7 @@ function rowOf(attempt, entry, kit) {
     startedAt: attempt.startedAt,
     endedAt: (attempt.carrier ?? attempt.end)?.time ?? null,
     range: { ...attempt.range },
-    reason: attempt.carrier === null ? attempt.end?.reason ?? null : null,
+    reason: attempt.carrier !== null || !attempt.end?.reason ? null : attempt.end.reason,
     slots: attempt.carrier?.slots ?? null,
     call: callRowOf(attempt, entry, kit),
     contextChange: attempt.carrier === null ? null : contextChangeOf(attempt),
@@ -464,12 +533,12 @@ function rowOf(attempt, entry, kit) {
 /**
  * The rows of the attempts `state` folds, ascending by id: `{ id, revision, status, startedAt, endedAt, range, reason, slots, call, contextChange, trigger, stepN, cRatio, epoch }`.
  * `live` is the registry's entries of the session, `kit` the stream readers of `innerMonitorProjection`.
- * `status` is the first that holds of: a carrier, `committed`; an end record, its outcome, `failed` or `cancelled`; a live entry, its phase, `generating` or `validating`; else `unknown`. `revision` is the greatest seq of the facts folded for the attempt, the main call that fixed its `after` included, so a live entry's stream does not move it.
- * `endedAt` is the event time of the carrier or end record the status rests on, `reason` the text of that end record, `slots` the count of the carrier's, each null where the status has none.
+ * `status` is the first that holds of: a carrier, `committed`; an end record, its outcome, `failed`, `cancelled` or `summarized`; a live entry, its phase, `generating` or `validating`; else `unknown`. `revision` is the greatest seq of the facts folded for the attempt, the main call that fixed its `after` included, so a live entry's stream does not move it.
+ * `endedAt` is the event time of the carrier or end record the status rests on, `reason` the text of that end record, `slots` the count of the carrier's, each null where the status has none, an empty reason being none.
  * `trigger` is null for an attempt recorded without a quote, else `{ q, kappa }`: the quote's deviation and the tolerance it was compared with. It is read from the snapshot alone and decides no status. `stepN` is the quote's `n`, the counted steps of the range the attempt summarizes, null for an attempt recorded without a quote. `cRatio` is the quote's own, the cache write-to-read price ratio it was priced under, null where it could not be read and for an attempt recorded without a quote. `epoch` is the attempt's own, the zero-based count of epoch boundaries before its first record.
  * `contextChange` is null unless the attempt committed, else `{ before, after, delta, miss }`: the context before the seal, the stock of the first main call after it, `after - before` and the tokens of that call the cache did not serve, each null where its main call is missing or reported no valid usage.
  * The list supplies `estimatedBefore` separately where a committed attempt recorded it. `slotWarnings` maps the affected committed slots' keys to their warning kinds: the post-seal ones waiting for the slot that holds the dispatching message. The list can mark a collapsed group without reading the slots.
- * `call` is `{ state, endedAt, finish, thrown, input, output, outputDisplay, usage }`: `thrown` is the message of an error thrown while the call's stream was consumed or assembled, `input` the prompt and `output` the response text, `outputDisplay` that text as a list shows it (a complete JSON object of strings as its strings, one to a line; any other text as it is; null where `output` is), and a field with nothing to read is null, `input` apart. `state` reads the transport alone: `received` where a finish chunk was observed and `error` where none was, whatever `thrown` says. With no call recorded, a live entry's stream is read as it stands: `generating` until the stream ends, then as a recorded call is; with neither, the call is `absent`.
+ * `call` is `{ state, endedAt, finish, thrown, input, output, outputDisplay, usage }`: `thrown` is the message of an error thrown while the call's stream was consumed or assembled, `input` the prompt and `output` the response text, `outputDisplay` that text as a list shows it (a reply object as the strings of its `notes`, a flat complete JSON object of strings as its strings, one to a line; any other text as it is; null where `output` is), and a field with nothing to read is null, `input` apart. `state` reads the transport alone: `received` where a finish chunk was observed and `error` where none was, whatever `thrown` says. With no call recorded, a live entry's stream is read as it stands: `generating` until the stream ends, then as a recorded call is; with neither, the call is `absent`.
  * A live entry of an attempt the state does not hold makes no row.
  */
 export function rowsOf(state, live, kit) {
@@ -479,6 +548,58 @@ export function rowsOf(state, live, kit) {
     if (attempt.slotWarnings !== undefined) row.slotWarnings = Object.fromEntries(Object.entries(attempt.slotWarnings).map(([key, warnings]) => [key, [...warnings]]));
     return row;
   });
+}
+
+const readingPairOf = ({ before, after } = {}) => (Number.isFinite(before) && Number.isFinite(after) ? { before, after } : null);
+
+function scoreRowOf(score, entry, kit) {
+  const { end } = score;
+  return {
+    id: score.id,
+    revision: Math.max(score.id, score.call?.seq ?? 0, end?.seq ?? 0),
+    status: end?.outcome ?? entry?.phase ?? 'unknown',
+    startedAt: score.startedAt,
+    endedAt: end?.time ?? null,
+    calls: score.calls,
+    epoch: score.epoch,
+    reason: end === null || end.reason === '' ? null : end.reason,
+    call: callRowOf(score, entry, kit),
+    change: end?.change == null ? null : { tiers: end.change.tiers.map(tier => ({ ...tier })), resources: readingPairOf(end.change.resources), u: readingPairOf(end.change.u) },
+  };
+}
+
+/**
+ * The rows of the calibrations `state` folds, ascending by id: `{ id, revision, status, startedAt, endedAt, calls, epoch, reason, call, change }`.
+ * `status` is the first that holds of: an end record, its outcome (`SCORE_OUTCOMES`: `applied`, `unchanged`, `unscored`, `invalid`, `rejected`, `timeout`, `failed`, `cancelled`); a live entry, its phase, `generating` or `validating`; else `unknown`. `revision` is the greatest seq of the facts folded for it, so a live entry's stream does not move it. `endedAt` is the event time of the end record, `reason` its text, null where it has none.
+ * `calls` is the main calls of the open Context Epoch the calibration was started after and `epoch` the zero-based count of epoch boundaries before its first record. `call` is the attempt's call as `rowsOf` shows it. `change` is null where no apply change was recorded, else `{ tiers, resources, u }`: `tiers` the keys the apply moved, `{ key, from, to }` each, the ones the reply left to `others` among them. `resources` and `u` are each `{ before, after }` when both readings were recorded, otherwise null. A change that recorded no `resources` has none, whatever else it holds.
+ * A live entry of a calibration the state does not hold makes no row.
+ */
+export function scoreRowsOf(state, live, kit) {
+  return state.scores.map(score => scoreRowOf(score, live.find(entry => entry.attempt === score.id), kit));
+}
+
+function gateRowOf(gate, entry, kit) {
+  const { end, verdict } = gate;
+  return {
+    id: gate.id,
+    revision: Math.max(gate.id, gate.call?.seq ?? 0, end?.seq ?? 0),
+    status: verdict === null ? end?.outcome ?? entry?.phase ?? 'unknown' : verdict.decision.toLowerCase(),
+    startedAt: gate.startedAt,
+    endedAt: end?.time ?? null,
+    epoch: gate.epoch,
+    reason: end === null || end.reason === '' ? null : end.reason,
+    verdict: verdict === null ? null : { ...verdict },
+    call: callRowOf(gate, entry, kit),
+  };
+}
+
+/**
+ * The rows of the gate calls `state` folds, ascending by id: `{ id, revision, status, startedAt, endedAt, epoch, reason, verdict, call }`. A gate call is the attempt whose request shows the gate's purpose (`GATE_PURPOSE`).
+ * `verdict` is `{ alertSeq, decision }` where its call record carries one that reads as such (`gateVerdictOf`), else null. `status` is the first that holds of: a verdict, its decision, `continue` or `handoff`; an end record, its outcome (`failed` or `cancelled`); a live entry, its phase, `generating` or `validating`; else `unknown`. `endedAt` is the event time of the end record and `reason` its text, each null where there is none; a gate that decided has no end record.
+ * `epoch` is the zero-based count of epoch boundaries before the attempt's first record and `call` is the attempt's call as `rowsOf` shows it. A live entry of a gate the state does not hold makes no row.
+ */
+export function gateRowsOf(state, live, kit) {
+  return state.gates.map(gate => gateRowOf(gate, live.find(entry => entry.attempt === gate.id), kit));
 }
 
 // The row of a handoff: its bounded facts, the context change of a continue, and the next task its store row holds, read now and cut to the preview limit; none where the payload names no handoff id or the store has no such row.
@@ -505,7 +626,7 @@ function handoffRowOf(handoff, nextTaskOf) {
 /**
  * The rows of the handoffs `state` folds, ascending by id: `{ id, revision, type, token, time, createdAt, epoch, kept, read, skills, lineage, contextChange, tailCalls, nextTask }`.
  * `id` is the seq of the payload message, the `load_handoff` call of the load. `revision` is the greatest seq among the payload, its read message, its follow-up and, for a continue, the main call that fixed its `after`.
- * `type` is `continue` when the nearest `/sw-continue` checkpoint before the payload names the payload's token, else `load`. `token` is the payload's `load_token`, `time` the event time of the payload and `createdAt` the payload's `created_at`, epoch milliseconds, null where it has none.
+ * `type` is `continue` when the nearest checkpoint before the payload names the payload's token, else `load`. `token` is the payload's `load_token`, `time` the event time of the payload and `createdAt` the payload's `created_at`, epoch milliseconds, null where it has none.
  * `epoch` is the count of Context Epoch boundaries before the payload. `kept` is the count of the payload's `paths_to_keep`, null where it has none, `read` the count of the read message's `read` calls, null where the load has no read message, and `skills` the count of its `skills_to_keep`, zero where it has none.
  * `lineage` is the number of the session the handoff is loaded into: one past the greatest position the payload's lineage labels name, an omitted run `S{a}-S{b}` by `b`; null where it names none.
  * `contextChange` is null for a load, which records no context before or after, and `{ before, after, delta, miss }` for a continue, as `rowsOf` states it for a committed seal: the context of the last main call before the payload, the stock of the first main call after it, their difference and the tokens of that call the cache did not serve, each null where its call is missing or reported no valid usage.
@@ -592,21 +713,31 @@ const timingOf = row => ({ attempt: { startedAt: row.startedAt, endedAt: row.end
 // The quote the attempt record kept, the row's own copy; null for an attempt recorded without one.
 const quoteOf = ({ quote }) => (quote === null ? null : { ...quote });
 
-// The call of an attempt in flight, wholly from its entry: one snapshot of the stream serves the row and the response, and nothing reads the log.
-function liveCall(attempt, entry, kit) {
+// What a call's detail and a calibration's share, in flight: the stream is snapshotted once, the row is the caller's own over the entry holding that snapshot, and nothing reads the log.
+function liveReadout(entry, rowOver, ids, kit) {
   const stream = entry.stream();
-  const row = rowOf(attempt, { ...entry, stream: () => stream }, kit);
+  const row = rowOver({ ...entry, stream: () => stream });
   return {
-    row: detailRowOf(row),
-    ids: idsOf(attempt),
-    request: requestOf(entry.request, () => ({ definitions: entry.tools })),
-    response: responseOf(stream, kit, true),
-    usage: usageOfStream(stream, kit),
-    timing: timingOf(row),
-    carried: null,
-    quote: quoteOf(attempt),
+    row: detailRowOf(row), ids, request: requestOf(entry.request, () => ({ definitions: entry.tools })),
+    response: responseOf(stream, kit, true), usage: usageOfStream(stream, kit), timing: timingOf(row),
   };
 }
+
+// What they share, from the records the one read of the log holds: the row the caller made whole with its end and call records, the attempt's start record and its call record, null where none was recorded.
+function recordedReadout({ row, ids, start, call, log, kit }) {
+  return {
+    row, ids, request: requestOf(start.request, () => definitionsOf(log, start.request.headerSeq)),
+    response: call === null ? null : responseOf(call.stream, kit, false), usage: call === null ? null : usageOfStream(call.stream, kit), timing: timingOf(row),
+  };
+}
+
+// The call of an attempt in flight, wholly from its entry.
+const liveCall = (attempt, entry, kit) => ({
+  ...liveReadout(entry, held => rowOf(attempt, held, kit), idsOf(attempt), kit),
+  scores: null,
+  carried: null,
+  quote: quoteOf(attempt),
+});
 
 // The call of an attempt with no entry, from the records the one read of the log holds at the seqs the folded facts name.
 function recordedCall(attempt, log, kit) {
@@ -616,12 +747,8 @@ function recordedCall(attempt, log, kit) {
   const end = row.reason === null ? null : recordOf(log, attempt.end.seq, INNER_END_RECORD_TYPE, kit);
   const ids = idsOf(attempt);
   return {
-    row: wholeRow(row, end, call),
-    ids,
-    request: requestOf(start.request, () => definitionsOf(log, start.request.headerSeq)),
-    response: call === null ? null : responseOf(call.stream, kit, false),
-    usage: call === null ? null : usageOfStream(call.stream, kit),
-    timing: timingOf(row),
+    ...recordedReadout({ row: wholeRow(row, end, call), ids, start, call, log, kit }),
+    scores: isObject(call?.scores) ? call.scores : null,
     carried: ids.carrier === null ? null : carriedDetailOf(carrierAt(log, ids.carrier).data.source),
     quote: quoteOf(attempt),
   };
@@ -680,6 +807,20 @@ function nextCallOf(later, log, summary, kit) {
   return { kind: 'summary', seq: summary.seq, usage: usageOfStream(summary.stream, kit).folded };
 }
 
+// Calibrations and handoff checks have the same readout, with their own row facts and no carrier.
+async function auxiliaryDetail(facts, attempt, rowOf, kit) {
+  const { start, call, end } = idsOf(attempt);
+  const ids = { start, call, end };
+  const entry = facts.entries.find(each => each.attempt === start);
+  if (entry !== undefined) return liveReadout(entry, held => rowOf(attempt, held, kit), ids, kit);
+  const log = await facts.log();
+  const startRecord = recordOf(log, start, INNER_ATTEMPT_RECORD_TYPE, kit);
+  const callRecord = call === null ? null : recordOf(log, call, INNER_CALL_RECORD_TYPE, kit);
+  const endRecord = end === null ? null : recordOf(log, end, INNER_END_RECORD_TYPE, kit);
+  const row = wholeRow(rowOf(attempt, undefined, kit), endRecord?.reason === '' ? null : endRecord, callRecord);
+  return recordedReadout({ row, ids, start: startRecord, call: callRecord, log, kit });
+}
+
 const NOT_COMMITTED = Object.freeze({ kind: 'not_committed' });
 const NOT_TARGET = Object.freeze({ kind: 'not_target' });
 
@@ -693,7 +834,7 @@ function handoffOf(state, id) {
 // The continue of `state` that `id` names: only a clear cuts a segment off, so a load is the caller's to convert, as an address the monitor holds nothing at is.
 function clearingOf(state, id) {
   const handoff = handoffOf(state, id);
-  if (handoff.type !== 'continue') throw new Error(`the handoff ${id} is no /sw-continue clear`);
+  if (handoff.type !== 'continue') throw new Error(`the handoff ${id} did not clear the context`);
   return handoff;
 }
 
@@ -779,8 +920,8 @@ function followUpAt(log, seq) {
   return text;
 }
 
-// A handoff's detail from the log at the seqs its folded facts name: the payload, the read message and the follow-up, whole.
-function handoffDetailOf(handoff, row, log) {
+// A handoff's detail from the log at the seqs its folded facts name: the payload, the read message and the follow-up, whole, and the turns the host's lookup answers for the handoff the payload names, none where the payload holds no turn page.
+async function handoffDetailOf(handoff, row, log, turnsOf) {
   const payload = payloadOf(loggedEvent(log, handoff.id).data);
   if (payload === null) throw new Error(`the session log holds no load payload at seq ${handoff.id}`);
   let files = [];
@@ -796,24 +937,25 @@ function handoffDetailOf(handoff, row, log) {
     files,
     lineage: Array.isArray(payload.lineage) ? payload.lineage : null,
     turnPage,
-    turns: parseTurnPage(newestMemberOf(turnPage)),
+    turns: turnPage === null ? [] : await turnsOf(handoff.handoffId),
     followUp: handoff.followSeq === null ? null : followUpAt(log, handoff.followSeq),
   };
 }
 
 /**
  * The attempts and handoffs as the RPC channel reads them by session id.
- * `rows(sessionId)` answers `{ attempts, handoffs }`, the `rowsOf` rows over the projection's state of the session and the registry's live entries of it, and the `handoffRowsOf` rows over the same state, each ascending by id, the two lists apart.
- * `handoff(sessionId, id)` answers the detail of the handoff whose payload message is at seq `id`, `{ row, summary, files, lineage, turnPage, turns, followUp }`, read from the log at the seqs the folded facts name: `row` is the row of `handoffRowsOf`; `summary` the payload's whole summary; `files` one `{ path, total, runs }` per file the read message's `paths` change, in the order of `carriedEvidence`, the path its display path, the file's line count, zero for an empty file and else the count its entry records with the lines it writes, and those lines as `runs`, each `{ offset, lines: [{ number, text }] }` a stretch of consecutive lines; a read message with no `paths` lists one file per `read` call, in call order, the path its logical arguments name, with a null line count and no runs; an empty list where the load has no read message; `lineage` the payload's lineage as sent, null where it has none; `turnPage` the payload's `turn_page` text whole, null where it has none; `turns` the records of the newest lineage member of that text (`newestMemberOf`) read by `parseTurnPage`, `[{ address, user, note }]` in page order, the older members' records left out and none added in their place; `followUp` the whole text of the follow-up, null where the load has none.
+ * `rows(sessionId)` answers `{ attempts, handoffs, scores, gates, walletAlerts }`: the `rowsOf`, `scoreRowsOf` and `gateRowsOf` rows over the projection and live entries, the `handoffRowsOf` rows and the recorded wallet reminders, each list ascending by id.
+ * `score(sessionId, id)` and `gate(sessionId, id)` answer `{ row, ids, request, response, usage, timing }` of the calibration or handoff check whose attempt record is at seq `id`. They use the same readout as `call`, from the live entry or the log, with their own row and without carrier facts. `response` and `usage` are null when neither a live stream nor a call record exists.
+ * `handoff(sessionId, id)` answers the detail of the handoff whose payload message is at seq `id`, `{ row, summary, files, lineage, turnPage, turns, followUp }`, read from the log at the seqs the folded facts name: `row` is the row of `handoffRowsOf`; `summary` the payload's whole summary; `files` one `{ path, total, runs }` per file the read message's `paths` change, in the order of `carriedEvidence`, the path its display path, the file's line count, zero for an empty file and else the count its entry records with the lines it writes, and those lines as `runs`, each `{ offset, lines: [{ number, text }] }` a stretch of consecutive lines; a read message with no `paths` lists one file per `read` call, in call order, the path its logical arguments name, with a null line count and no runs; an empty list where the load has no read message; `lineage` the payload's lineage as sent, null where it has none; `turnPage` the payload's `turn_page` text whole, null where it has none; `turns` what `turnsOf` answers for the handoff id the payload names, the turns of the newest lineage member of the page a load of that handoff would inject now, `[{ address, user, note, rows }]` in page order (`newestMemberTurns`), empty where the payload holds no turn page; `followUp` the whole text of the follow-up, null where the load has none.
  * `settlement(sessionId, id)` and `currentSettlement(sessionId)` answer one segment at one cut as `{ epoch, attempts, tailCalls, calls, cut, recall?, activity? }`: the continue whose payload message is at seq `id` cleared the segment `handoff.epoch − 1`, read up to its last event; the current one is the latest epoch of one stored snapshot (`readStored`, held or not), up to the snapshot's last event. `epoch` is the segment's display number, `attempts` the pricing inputs of its attempts that had begun by the cut (`id, status, epoch, contextChange, estimatedBefore, call.usage, stepN, cRatio`), a record that landed after it not yet there, so that a seal that commits later is an attempt in flight, `tailCalls` the main calls after its last carrier (a continue's own count for a clear, counted from the log for the current one), and `calls` the segment's main calls in log order, `{ seq, stock, post }`, excluding interrupted calls that reported no usage. `stock` is the input and cache stock of the call's usage as read by `callUsageOf`, or null where it reads none. `post` marks the Source's first call behind the carrier of a committed attempt of that segment (`afterOf`). If that call was excluded, the mark moves to the next retained call, if any, before the next carrier or epoch boundary; neither the movement nor the absence of a mark changes the attempt's readings. A chart can align these marks with the rows in order only when each carrier has a mark of its own. `cut` is `{ segment, through }`, the segment's index and the seq of the last event the answer read, which `settlementTarget` takes back.
  * `recall` is the report-only evidence of `settlementRecallOf` from that segment's log. `activity` is its recall activity, absent where the segment holds no committed seal: the judged and pure settlement steps after the first seal, whether those counts are proved to cover the axis, and the original events the pure steps read back, each with its landing on the axis and its reads; no text. A client that finds none is reading an answer of a host that does not send it.
  * `settlementTarget(sessionId, { segment, through, seq })` answers `{ seq, type, text }` of the original event at `seq` where the segment `segment` read up to `through` confirms it as a recall target, `text` the text blocks of the event end to end and null where it holds none, and the closed `{ kind: 'not_target' }` where it confirms none. It reads one stored snapshot and folds the same evidence at that cut, so the log running on adds nothing; it keeps nothing.
- * `call(sessionId, attempt)` answers `{ row, ids, request, response, usage, timing, carried, quote }` of the attempt whose id is `attempt`, `slots(sessionId, attempt)` answers `{ slots: [{ key, turn, step, source, input, inputDisplay, output }] }` and `slot(sessionId, attempt, key)` answers `{ key, number, seqs, turn, step, source, c, events: [{ seq, type, visible, blocks, raw }], tools, usage }` of the slot that starts at the seq `key`.
+ * `call(sessionId, attempt)` answers `{ row, ids, request, response, usage, scores, timing, carried, quote }` of the attempt whose id is `attempt`, `slots(sessionId, attempt)` answers `{ slots: [{ key, turn, step, source, input, inputDisplay, output }] }` and `slot(sessionId, attempt, key)` answers `{ key, number, seqs, turn, step, source, c, events: [{ seq, type, visible, blocks, raw }], tools, usage }` of the slot that starts at the seq `key`.
  * The other reads use the held instance's projection, live entries and log when available. Otherwise they use `readStored` without live entries, so an attempt with no terminal record reads `unknown`. All reads answer `undefined` for a session that is neither held nor stored, independently of the measurement. A failed read is the caller's to convert: an attempt the monitor holds none of, a record, carrier or event the log lacks at a seq a fact names, a carrier of another shape, a slot no carrier slot starts at, a handoff the monitor holds none of and a load asked for its settlement, a payload, read message or follow-up the log lacks or holds in another shape at a seq a fact names, a read call of a read message with no `paths` whose arguments do not parse or name no file, and a rejected `readSession` all reject. A request header the log lacks is no failure, as `call` says.
  * `call` of an attempt with a live entry reads that entry alone: its request display with the tools it sent, its stream as it stands and the times of the folded facts, with no read of the log and no clock. Otherwise it reads the log once, for the attempt record, the call record, where its row shows a reason the end record and where the attempt committed its carrier, each at the seq the folded facts name; `response` and `usage` are null while no call is recorded.
  * `ids` are the seqs of the start, call, end and carrier facts, each but the start null where there is none. `row` omits the list's `estimatedBefore`, `slotWarnings` and the call's `outputDisplay`; its `reason` and its call's `thrown` are the whole text of the end and call records where the list cuts them.
  * `request` is the attempt record's request display with the whole C tail and, beside the count of tools it sent, `definitions`: the tools of the request header the display names, else null with a `reason`.
- * `response` is `{ live, blocks, error, stream, finish, firstAt }`: the compact stream as recorded or streamed, the blocks the assembler reads from it (null with `error` where it refuses), its finish chunk and the time of its first record. `usage` is `{ folded, raw }`: `callUsageOf` of the stream's usage chunk and the chunk. `timing` is `{ attempt, call }`, each the `{ startedAt, endedAt }` of the folded facts, the call starting when the attempt does. `carried` is B of the carrier of a committed attempt: `{ text, note, files, removed, skills }`, `text` the `renderCarried` of its source, null where B renders none, `note` the fixed paragraph that text opens with and `files`, `removed` and `skills` the evidence as `carriedEvidence` states it: what the carrier changes beyond the carriers before it, the withdrawals, removals and readable states B does not print included. It is null where the carrier changes none, for an attempt with no carrier and for one with a live entry, which reads no log. `quote` is the quote of the folded attempt, in flight or not, the estimate the seal triggered on before its summary and never the B its carrier committed; null where the attempt record kept none.
+ * `response` is `{ live, blocks, error, stream, finish, firstAt }`: the compact stream as recorded or streamed, the blocks the assembler reads from it (null with `error` where it refuses), its finish chunk and the time of its first record. `usage` is `{ folded, raw }`: `callUsageOf` of the stream's usage chunk and the chunk. `scores` is the object the call record keeps of the reply's `scores`, a key the model wrote as the tail listed it being the held key it names, any other key and every value as the model gave it, none checked; null where the record keeps none, while the call is live and while none is recorded. `timing` is `{ attempt, call }`, each the `{ startedAt, endedAt }` of the folded facts, the call starting when the attempt does. `carried` is B of the carrier of a committed attempt: `{ text, note, files, removed, skills }`, `text` the `renderCarried` of its source, null where B renders none, `note` the fixed paragraph that text opens with and `files`, `removed` and `skills` the evidence as `carriedEvidence` states it: what the carrier changes beyond the carriers before it, the withdrawals, removals and readable states B does not print included. It is null where the carrier changes none, for an attempt with no carrier and for one with a live entry, which reads no log. `quote` is the quote of the folded attempt, in flight or not, the estimate the seal triggered on before its summary and never the B its carrier committed; null where the attempt record kept none.
  * `slots` and `slot` answer the closed `{ kind: 'not_committed' }` for an attempt with no carrier, whatever its call holds: only a carrier is evidence that a seal committed. A slot is the carrier's: `key` its first seq, `turn` and `step` the counted step among its events (`eventFactOf`), else null, `source` the `{ type, kind, category }` of its first event (`slotSourceOf`, `kind` null where the message records none, `category` the class the client names it by), which says nothing of the slot's other events, `number` its place among the carrier's slots, counted from one (it is no reference to the numbering of the summary request), `c` its C string and `output` that same whole text, so an empty `output` is an empty C string, which is no failure. `input` is the cut text of its events the call saw, in the slot's order, `inputDisplay` the same with each structured tool call named by `eventDisplayText`. The list names no seqs: the detail `slot` carries the slot's seqs.
  * An event is `visible` when its seq is in the range its call record keeps, the surface the call saw; the current surface and the carrier's cited sources decide nothing. The original a pruner replaced is not, and no node between replacements is added.
  * `tools` is `slotToolsOf`'s answer over the slot's own events and the one read of the log, `{ warnings, calls }` (`dsh/src/inner-monitor-tools.js`): one card per structured tool call of the slot's assistant messages, paired with the original result by the turn- and step-qualified identity the reducer names, and the warnings the fold's facts place on the cards. It is empty for a slot with no call, no result and no warning. No attachment is read and no result text is copied beside the events that hold it.
@@ -821,10 +963,10 @@ function handoffDetailOf(handoff, row, log) {
  *
  * @param {{ sessionOf: (id: string) => (object|undefined), readMonitor: (session: object) => { attempts: object[], handoffs: object[] },
  *   live: (sessionId: string) => object[], kit: object, readSession: (sessionId: string) => Promise<{ events: object[] }>,
- *   nextTaskOf: (handoffId: number) => (string|null),
- *   readStored: (sessionId: string) => Promise<{ state: { attempts: object[], handoffs: object[] }, events: object[] }|undefined> }} options `nextTaskOf` is the next task the store holds under a handoff id, null where it holds none, read at each `rows`; `readMonitor` is the projection's state of a held session, `live` the registry's entries of a session id, `kit` the record and stream readers of `innerMonitorProjection`, `readSession` the session service's read of a whole log, called on the service, and `readStored` one snapshot of the session log with its state folded under the projection, `undefined` where the session is neither held nor stored
+ *   nextTaskOf: (handoffId: number) => (string|null), turnsOf: (handoffId: number) => Promise<object[]>,
+ *   readStored: (sessionId: string) => Promise<{ state: { attempts: object[], handoffs: object[] }, events: object[] }|undefined> }} options `nextTaskOf` is the next task the store holds under a handoff id, null where it holds none, read at each `rows`; `turnsOf` the turns of the newest lineage member of the page a load of that handoff would inject now, from the store and the logs, read at each `handoff` and empty where the store holds none; `readMonitor` is the projection's state of a held session, `live` the registry's entries of a session id, `kit` the record and stream readers of `innerMonitorProjection`, `readSession` the session service's read of a whole log, called on the service, and `readStored` one snapshot of the session log with its state folded under the projection, `undefined` where the session is neither held nor stored
  */
-export function createMonitorAccess({ sessionOf, readMonitor, live, kit, readSession, readStored, nextTaskOf }) {
+export function createMonitorAccess({ sessionOf, readMonitor, live, kit, readSession, readStored, nextTaskOf, turnsOf }) {
   // What one request reads of the session, all of one source. A session the host holds an instance of gives that instance's state, the registry's entries and, when the request needs it, a read of its log. One it holds none of gives the one snapshot of its stored log, which the state is folded from and the log is read from, with nothing in flight. `undefined` for a session that is neither.
   async function factsOf(sessionId) {
     const session = sessionOf(sessionId);
@@ -835,16 +977,29 @@ export function createMonitorAccess({ sessionOf, readMonitor, live, kit, readSes
     return { state: stored.state, entries: [], log: async () => log };
   }
 
+  async function auxiliary(sessionId, id, list, label, rowOf) {
+    const facts = await factsOf(sessionId);
+    if (facts === undefined) return undefined;
+    const attempt = facts.state[list].find(each => each.id === id);
+    if (attempt === undefined) throw new Error(`the inner monitor holds no ${label} ${id}`);
+    return auxiliaryDetail(facts, attempt, rowOf, kit);
+  }
+
   return {
     async rows(sessionId) {
       const facts = await factsOf(sessionId);
-      return facts === undefined ? undefined : { attempts: rowsOf(facts.state, facts.entries, kit), handoffs: handoffRowsOf(facts.state, nextTaskOf) };
+      return facts === undefined ? undefined : {
+        attempts: rowsOf(facts.state, facts.entries, kit), handoffs: handoffRowsOf(facts.state, nextTaskOf), scores: scoreRowsOf(facts.state, facts.entries, kit),
+        gates: gateRowsOf(facts.state, facts.entries, kit), walletAlerts: facts.state.walletAlerts.map(alert => ({ ...alert })),
+      };
     },
+    score: (sessionId, id) => auxiliary(sessionId, id, 'scores', 'calibration', scoreRowOf),
+    gate: (sessionId, id) => auxiliary(sessionId, id, 'gates', 'handoff check', gateRowOf),
     async handoff(sessionId, id) {
       const facts = await factsOf(sessionId);
       if (facts === undefined) return undefined;
       const handoff = handoffOf(facts.state, id);
-      return handoffDetailOf(handoff, handoffRowOf(handoff, nextTaskOf), await facts.log());
+      return handoffDetailOf(handoff, handoffRowOf(handoff, nextTaskOf), await facts.log(), turnsOf);
     },
     async settlement(sessionId, id) {
       const facts = await factsOf(sessionId);

@@ -2,197 +2,103 @@
 
 # Session Watcher
 
-**LLM context economics, in your terminal.**
+**Context is inventory.**
 
-Session Watcher treats your prompt cache as *inventory* — it uses EOQ theory to measure whether the current context is still *worth carrying*, tracking restart pressure so you can decide when to hand off.
-
-<img src="assets/dashboard.gif" alt="Session Watcher dashboard" width="820">
+Hold what pays for itself. Take the rest out. Never rewrite it.
 
 </div>
 
 <p align="center">
   <a href="https://doi.org/10.5281/zenodo.21236704"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.21236704.svg" alt="DOI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/platform-node.js%20%E2%89%A522.16-green.svg" alt="Platform: Node.js ≥22.16"></a>
 </p>
 
 <p align="center">
-  <a href="https://nomadop.github.io/session-watcher/docs/"><strong>Documentation</strong></a> ·
-  <a href="https://www.npmjs.com/package/@nomadop/session-watcher">npm</a> ·
+  <a href="https://nomadop.github.io/session-watcher/demo"><strong>Online demo</strong></a> ·
+  <a href="https://nomadop.github.io/session-watcher/docs/">Documentation</a> ·
   <a href="https://doi.org/10.5281/zenodo.21236704">Paper</a> ·
   <a href="llms.txt">llms.txt</a>
 </p>
 
-<p align="center">
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#install">Install</a> ·
-  <a href="#dsh-plugin">DSH</a> ·
-  <a href="#how-it-works">How It Works</a> ·
-  <a href="#context-buckets">Context Buckets</a> ·
-  <a href="#handoff">Handoff</a> ·
-  <a href="#mcp-tools">MCP Tools</a> ·
-  <a href="#agent-support">Agents</a> ·
-  <a href="#citation">Cite</a>
-</p>
-
 ---
 
-## What it does
+A model's next step depends on what is in front of it: the state it is in and the evidence it holds. Two sessions with the same state and the same evidence go the same way.
 
-Session Watcher reads your Claude Code transcript in real time and answers one question: **is this session still worth carrying?**
+Session Watcher is built on that. Whatever it takes out of a long-running session, the session should end up in a state it could have reached without taking anything out, as if it had simply read less. What stays behind is not a retelling: the summary of sealed work is a running log of what happened, and a handoff note is an index of where things are. Neither stands in for the evidence. That keeps its address, and the model decides what to read back: files from disk as they are now, earlier conversation from the session log.
 
-Most context tools optimize *how* you consume tokens — Headroom compresses, `/compact` shrinks, RTK filters. Session Watcher tracks *when* the cost curve is drifting, giving you the data to decide. They compose: run any pruning strategy you like, SW measures the cost curve so you can decide when to hand off.
+It does not chase compression ratio and does not promise savings. It promises a guardrail: a cost model that measures what carrying the context costs against what a restart would.
 
-SW reads from the transcript, never writes to it. The dashboard and statusline are pure observers; MCP tools return data for you to act on.
+## So a session can keep going
 
-## How it works
+With automatic handoff on, a session hands itself off: after the cost model's reminder it decides whether to restart, prepares the handoff, clears its context and carries on with the same task in the same session. The clear deletes nothing from the session log: the agent can page, search and read earlier turns back along the handoff chain.
 
-```
-Your coding agent (Claude Code)
-        │  writes session transcript
-        ▼
-┌───────────────────────────────────────────────────────┐
-│  Session Watcher (in-process MCP server)              │
-│  ───────────────────────────────────────────────────  │
-│  harness/claude-code  — read rows, emit observations  │
-│  measurement/engine   — B (context belief), epochs    │
-│  session-watcher      — apply frames, run operations  │
-│  rate-lamp            — rent ledger + wallet clock    │
-│  server.js            — Express + SSE dashboard       │
-│  statusline           — one-line shell client         │
-└───────────────────────────────────────────────────────┘
-        │  dashboard  ·  statusline  ·  MCP
-        ▼
-   Your browser / terminal status bar
-```
+<img src="dsh/assets/monitor-handoff.en.webp" alt="The SW Events tab of a DSH session: alerts, handoff checks and a handoff on the left, the files the segment holds on the right" width="820">
 
-The harness layer is the only part that knows Claude Code: it reads transcript rows, decides the active branch, and emits normalized observations. Everything below it — measurement, dialogue history, handoff — consumes those observations and carries no transcript format, no row shape, and no tool name of any particular agent.
+The event log of a session with automatic handoff on. In segment #1 the alert is followed by a handoff check that proceeds, and the session goes on as segment #2 with the files its tiers keep. In segment #2 the check after the next alert says to continue. On the right are the files the segment holds, each with its tier and the lines attributed to it.
 
-**Core model:** `L = cache_read_input_tokens` — the context stock you are renting. `B` is the rebuild baseline: the session's overhead floor plus the tokens of every file, skill and tool it has pulled in, which is what a restart would have to re-read. `g` is the growth no path accounts for, a smoothed `ΔtotalStock − ΔB`. `x = L / B` is the raw position ratio; the authoritative position is `u`, which every call advances by its own fraction of the restart interval that held while it ran, so the position records the path travelled rather than a ratio of today's numbers, and each landmark on the x axis is read off the reference skeleton fitted across that path. `br = mf × pp` is the bill premium — how much you are overpaying relative to ideal restart timing. The restart reminder is separate: it reads the rent the ledger has accumulated, so no revision of the position can withdraw one.
+Handoff chains hold over distance. The longest so far ran 46 hops across 16 days (the author's own sessions, November 2026).
 
-Lamp thresholds are the named constants `BR_AMBER` and `BR_RED` in `lib/bill-regret.js`: below the amber one the lamp is green, between them amber, at or above the red one red. See the [paper](#paper) for the full derivation — EOQ inventory theory mapped to LLM prompt caching.
+## How it knows when
 
-## Quick Start
+Every call pays rent on the context it carries. A restart pays a rebuild fee once. Session Watcher models the prompt cache as inventory and tracks where the session sits between the two, so the question is never "is the window full" but "is this context still worth carrying".
 
-Requires Node.js ≥ 22.16.
+<img src="dsh/assets/model.png" alt="The model: the bill, the position curve and the readings" width="820">
 
-```bash
-# Try without installing — self-contained demo
-npx -y @nomadop/session-watcher demo
+The model is the economic order quantity of inventory theory, mapped onto prompt caching:
 
-# Replay your own transcript
-npx -y @nomadop/session-watcher replay ~/.claude/projects/<project>/<session>.jsonl
-```
+| Reading | What it is |
+|---------|------------|
+| `L` | The context stock the session carries, which every call rents at the cache-read price. |
+| `B` | The rebuild baseline: what a restart would have to read again, paid once at the cache-write price. |
+| `g` | The smoothed growth per call that attributed resources do not explain. |
+| `u` | The position on the restart interval. `u = 1` is the sweet spot, where the long-run cost per call is lowest: left of it the rebuild fee weighs more, right of it the rent does. |
+| `pp = (u − 1)² / (2u)` | The timing premium at that position. |
+| `mf` | The share of the bill that timing can move at all. |
+| `br = mf × pp` | The bill premium: how far the bill sits above ideal restart timing. The lamp reads it. |
 
-Opens a browser dashboard. The demo uses a pre-built anonymized session; replay uses your real transcript. Both are read-only — nothing is modified or uploaded.
+Three things follow in the paper's model, and they are why Session Watcher is a guardrail and not an optimizer:
 
-## Install
+- **There is a sweet spot.** Restart early and the rebuild fee is spread over too few calls; restart late and the rent piles up. The position says which side the session is on.
+- **The valley is flat.** The premium is quadratic near the sweet spot, so hitting the exact moment is worth little. What costs money is drifting far to the right. The lamp reads the bill premium there, and the reminder counts the rent as it accumulates.
+- **Timing moves only part of the bill.** At the optimal restart interval the share of cost that timing can move is 41.4%, which is why nothing here is sold as a multiple saved.
 
-### Plugin (recommended)
+The reminder is ski-rental in style: it runs on the rent the session has actually accumulated and needs no forecast of how long the task will run.
 
-```bash
-# 1. Add the marketplace (one-time)
-claude plugin marketplace add nomadop/session-watcher
+The full derivation is in [*Context Is Inventory: A Rent-or-Buy Model for Prompt-Cached LLM Sessions*](https://doi.org/10.5281/zenodo.21236704), with measurements on 1,016 real session transcripts; the [Concepts page](https://nomadop.github.io/session-watcher/docs/concepts/) defines each reading. The [online demo](https://nomadop.github.io/session-watcher/demo) replays an anonymized session through the measurement, with nothing to install.
 
-# 2. Install the plugin
-claude plugin install session-watcher@session-watcher
-```
+## Use as much of it as you want
 
-Or from within a Claude Code session:
-```
-/plugin marketplace add nomadop/session-watcher
-/plugin install session-watcher@session-watcher
-/reload-plugins
-```
+1. **Watch.** A lamp, a bill premium and a reminder clock. Changes nothing.
+2. **Hand off by command.** You decide when; it carries what the next task needs.
+3. **Automatic handoff.** It decides when. Experimental, off until you switch it on.
+4. **Inner compaction.** Optional: seals finished work inside a session so each stretch goes further. Experimental, off until you switch it on.
 
-This registers:
-- **MCP tools** — available in every session
-- **SessionStart hook** — points the running watcher at a new session and announces pending handoffs
+Each host's README has its install command, screenshots and limits.
 
-If you installed or updated in an already-running session, run `/reload-plugins` to activate.
+| Host | Watch | Handoff | Automatic handoff | Inner compaction |
+|------|-------|---------|-------------------|------------------|
+| [DeepSeek Harness](dsh/README.en.md) | ✅ | ✅ | experimental | experimental |
+| [Claude Code](claude-code/README.md) | ✅ | ✅ | — | — |
+| pi | next | | | |
 
-## DSH plugin
+A host is added by writing a harness for it under `lib/harness/<agent>/`; [`lib/harness/claude-code/`](lib/harness/claude-code/) and [`lib/harness/dsh/`](lib/harness/dsh/) are the two that exist, and [CONTRIBUTING](CONTRIBUTING.md) has the rules a harness keeps. PRs welcome.
 
-`@nomadop/session-watcher-dsh` runs Session Watcher inside DeepSeek Harness (DSH), with a tab, a composer dock, the [MCP tools](#mcp-tools), skills and handoff commands. Its [README](https://github.com/nomadop/session-watcher/blob/main/dsh/README.en.md) has the install command, screenshots and limits; the [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/) cover the rest, including replay of a DSH session log.
+## Where it is going
 
-## Statusline
+- Summaries that are nothing but the log, and handoff notes that are nothing but the index.
+- Each layer usable on its own, inner compaction included once it leaves the experimental switch.
+- pi as the next host.
 
-The plugin system does not yet support declaring a statusline. Add to your `~/.claude/settings.json`:
+## Privacy
 
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "<plugin-install-path>/dist/statusline.js"
-  }
-}
-```
-
-Find your plugin path with:
-```bash
-find ~/.claude/plugins/cache -path '*/session-watcher/*/dist/statusline.js' -print
-```
-
-Or check via `claude plugin details session-watcher@session-watcher`.
-
-**Note:** the plugin cache path changes on version update. After updating, re-run the command above and update your statusline path.
-
-One compact line:
-
-<img src="assets/statusline.png" alt="Statusline example" width="820">
-
-## Context Buckets
-
-The bucket panel shows exactly which files, skills, and tools are consuming your context budget. Each path carries a token count — check or uncheck to preview how the restart cost changes. The U-curve ghost line updates in real time as you toggle. A file row also opens a drawer of the lines the session holds of it, read from the working tree when it opens.
-
-<img src="assets/preview_u.gif" alt="Context bucket selection preview" width="820">
-
-## Handoff
-
-When it's time to restart, handoff preserves the state you want to keep. Run `/sw-handoff` to prepare a package — selected paths, working summary, next task. Then `/clear`, and in the fresh session run `/sw-load` to restore. Only what you chose is rebuilt — less ramp-up, less waste.
-
-<img src="assets/handoff.gif" alt="Handoff workflow" width="820">
-
-## MCP Tools
-
-Both plugins register the same tools, except for `rotate_session` and `load_handoff`, which only Claude Code registers. The [Guarantees page](https://nomadop.github.io/session-watcher/docs/guarantees/#mcp-tools) tables them once, with where the two hosts differ.
-
-## Agent support
-
-Session Watcher is agent-agnostic. Everything below the harness layer consumes normalized observations, so it never learns which agent produced the session.
-
-| Agent | Driver | Status |
-|-------|--------|--------|
-| Claude Code | JSONL tail (native) | ✅ |
-| DSH (DeepSeek Harness) | session event log (native) | harness ✅ · plugin ✅ |
-| OpenCode | adapter-ready | pending |
-| OpenClaw | adapter-ready | pending |
-| Hermes | adapter-ready | pending |
-| Aider | adapter-ready | pending |
-
-Adding a new agent means writing a harness for it under `lib/harness/<agent>/`: a source driver that turns that agent's own session evidence into normalized observations, a thin measurement projection adapter over the shared [`lib/measurement-projection.js`](lib/measurement-projection.js), a tool-evidence profile that names the agent's residual calls, its handoff-loading tool and any resource that is not a file (the interpreter that matches tool output against the files on disk is shared), the dialogue source and history turn rules that read its conversation, and the recovery sentences that tell a reader how to open a turn it cites. The engine, dialogue history, handoff, and every product surface are shared and need no change. See [`lib/harness/claude-code/`](lib/harness/claude-code/) for the reference harness and [`lib/harness/dsh/`](lib/harness/dsh/) for a second one. PRs welcome.
-
-## Paper
-
-> **Context Is Inventory: A Rent-or-Buy Model for Prompt-Cached LLM Sessions**
-> Longju Cheng (2026) · DOI: [`10.5281/zenodo.21236704`](https://doi.org/10.5281/zenodo.21236704)
-
-The paper derives the full theoretical specification: EOQ→LLM mapping, the 41.4% movable-cost bound, the ski-rental restart strategy, and measurements on 1,016 real session transcripts. Read it at the [DOI](https://doi.org/10.5281/zenodo.21236704) above.
-
-## Uninstall
-
-```bash
-claude plugin uninstall session-watcher@session-watcher
-# Remove state directory (optional):
-rm -rf ~/.session-watcher
-```
-
-## Test
-
-```bash
-npm test              # unit + integration (node:test)
-npx playwright test   # E2E (requires running server)
-```
+- No remote telemetry.
+- What the agent sends to its model provider is the host's usual traffic; on DSH that includes handoff text and the summary and scoring requests of the features you switch on.
+- Transcripts are read locally and never uploaded.
+- Files a transcript names are read locally to attribute tool output to their lines; their content stays in memory and is never uploaded.
+- Local aggregate usage and handoff records are stored under `~/.session-watcher`.
+- No transcript prose or file contents are stored in telemetry.
+- Each tool call's file attribution is stored with its session as paths, line numbers, character counts and a hash of each line, plus the name of the tool or command that made the call (for a shell command, also its main argument) — no file contents.
+- Removing `~/.session-watcher` deletes all local state, except the Turn Notes a DSH session prepared and has not yet submitted successfully, which sit under the system temp directory.
 
 ## Citation
 
@@ -206,16 +112,6 @@ npx playwright test   # E2E (requires running server)
   note   = {Preprint}
 }
 ```
-
-## Privacy
-
-- No remote telemetry.
-- Transcripts are read locally and never uploaded.
-- Files a transcript names are read locally to attribute tool output to their lines; their content stays in memory and is never uploaded.
-- Local aggregate usage and handoff records are stored under `~/.session-watcher`.
-- No transcript prose or file contents are stored in telemetry.
-- Each tool call's file attribution is stored with its session as paths, line numbers, character counts and a hash of each line, plus the name of the tool or command that made the call (for a shell command, also its main argument) — no file contents.
-- Removing `~/.session-watcher` deletes all local state, except the Turn Notes a DSH session prepared and has not yet submitted successfully, which sit under the system temp directory.
 
 ## License
 

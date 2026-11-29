@@ -222,7 +222,7 @@ test('a loaded handoff is handed over once the maintenance settles: the payload 
   const [followup] = agent.woken;
   assert.deepEqual(followup.source, { kind: 'user' });
   assert.deepEqual(followup.content, [{
-    type: 'text', text: loadedText({ token: 'sw-kept', skipped: [], unread: [], toPlace: [], skills: [], empty: false, reads: 1 }),
+    type: 'text', text: loadedText({ token: 'sw-kept', skipped: [], unread: [], skills: [], empty: false, reads: 1 }),
   }]);
   assert.deepEqual(session.appended, []);
   assert.deepEqual(ctx.sessions.flushed, []);

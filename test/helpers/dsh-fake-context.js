@@ -34,10 +34,11 @@ export function fakeSessionTitle() {
  * A session that records what is appended to it, over `events`, the log it already holds: events in the v4 log shape (`test/helpers/dsh-events.js`) whose `seq` is their index, as `sessionLog` numbers them.
  * `surface.nodes` folds the events' `surfaceOp`s as the real surface does, an append adding its seq and a replace standing in for the range it names; `eventAt` answers the event at a seq.
  * `append(type, data, { surfaceOp, sourceEventSeqs })` stamps the next seq and logs `{ type, seq, time, data, surfaceOp?, sourceEventSeqs? }` with a copy of `data`, answers that event, and pushes it to `appended`.
+ * `inheritedEventCount` is the length of the fork-inherited prefix, and `isOwnSeq(seq)` answers as the real session does for an event the log holds: whether it is outside that prefix.
  * `failAppend(type, data)` runs first on every append and throws to refuse it, so a refused append leaves no event behind.
  */
 export function recordingSession({
-  id = 'session-recording', cwd = '/repo', events = [], failAppend = () => {},
+  id = 'session-recording', cwd = '/repo', events = [], inheritedEventCount = 0, failAppend = () => {},
 } = {}) {
   const log = [...events];
   const nodes = [];
@@ -57,6 +58,8 @@ export function recordingSession({
     surface: { get nodes() { return [...nodes]; } },
     appended,
     eventAt: seq => log[seq],
+    inheritedEventCount,
+    isOwnSeq: seq => seq >= inheritedEventCount && seq < log.length,
     append(type, data, { surfaceOp, sourceEventSeqs } = {}) {
       failAppend(type, data);
       const event = {

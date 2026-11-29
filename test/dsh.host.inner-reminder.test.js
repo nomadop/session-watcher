@@ -60,7 +60,7 @@ function mountHost({ sessions, gate, withInnerChild = true, unreadable = false }
     tokenMeter: fakeTokenMeter(), fs: fakeFs(), agents: fakeAgents(), attachments: {}, sessionProjections: projections(gate, { unreadable }),
   });
   const { table } = applyHost(ctx, {
-    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR, ...(withInnerChild ? { innerKit: modeKit, readSettings: () => INHERITING_SETTINGS } : {}),
   });
   return { ctx, table, handler: handled[0] };
@@ -74,8 +74,8 @@ const selected = { ok: true, value: {} };
 const entries = authoredLog();
 const FIRST_CARRIER = entries.findIndex(entry => entry.kind === 'carrier');
 const THIRD_POST = entries.findIndex(entry => entry.post === 3);
-const events = entries.map(entry => entry.event);
-const feed = (ctx, session, run) => { for (const event of run) ctx.emit('session/event', session, event); };
+// `run` is a slice of the entries: each feeds its own events, a call between the start and the end of its step.
+const feed = (ctx, session, run) => { for (const entry of run) for (const event of entry.events) ctx.emit('session/event', session, event); };
 const isThreePosts = ledger => Math.abs(bill(ledger) - BUDGET_AT_POST[3].bill) < 1e-9 && Math.abs(wallet(ledger) - BUDGET_AT_POST[3].wallet) < 1e-9;
 
 test('a new session that selects the mode before its first turn counts the qualified prefix of its Source from its first call, and one that selects none or off counts every call', async () => {
@@ -91,13 +91,13 @@ test('a new session that selects the mode before its first turn counts the quali
   for (const session of [on, off, none]) session.append('turn/start', { turn: 1 });
   assert.deepEqual(await call(handler, 'inner-mode', { sessionId: on.id }), { ok: true, value: { mode: 'on', locked: true } });
 
-  feed(ctx, on, events.slice(0, FIRST_CARRIER));
-  for (const session of [off, none]) feed(ctx, session, events.slice(0, FIRST_CARRIER));
+  feed(ctx, on, entries.slice(0, FIRST_CARRIER));
+  for (const session of [off, none]) feed(ctx, session, entries.slice(0, FIRST_CARRIER));
   assert.equal(bill(getLiveLedger(on.id)), 0, 'the calls before the first carrier are pending');
   for (const session of [off, none]) assert.ok(bill(getLiveLedger(session.id)) > 0, `${session.id} counts them`);
 
-  feed(ctx, on, events.slice(FIRST_CARRIER, THIRD_POST + 7));
-  for (const session of [off, none]) feed(ctx, session, events.slice(FIRST_CARRIER, THIRD_POST + 7));
+  feed(ctx, on, entries.slice(FIRST_CARRIER, THIRD_POST + 7));
+  for (const session of [off, none]) feed(ctx, session, entries.slice(FIRST_CARRIER, THIRD_POST + 7));
   assert.ok(isThreePosts(getLiveLedger(on.id)), `the three posts cost ${bill(getLiveLedger(on.id))}`);
   for (const session of [off, none]) {
     assert.ok(!isThreePosts(getLiveLedger(session.id)), `${session.id} counts the calls pending behind the third post`);
@@ -119,9 +119,9 @@ test('a plain subagent given its parent\'s mode before its first turn counts the
   assert.deepEqual(await call(handler, 'inner-mode', { sessionId: child.id }), { ok: true, value: { mode: 'on', locked: false } });
   child.append('turn/start', { turn: 1 });
 
-  feed(ctx, child, events.slice(0, FIRST_CARRIER));
+  feed(ctx, child, entries.slice(0, FIRST_CARRIER));
   assert.equal(bill(getLiveLedger(child.id)), 0, 'the calls before the first carrier are pending');
-  feed(ctx, child, events.slice(FIRST_CARRIER, THIRD_POST + 7));
+  feed(ctx, child, entries.slice(FIRST_CARRIER, THIRD_POST + 7));
   assert.ok(isThreePosts(getLiveLedger(child.id)), `the three posts cost ${bill(getLiveLedger(child.id))}`);
   ctx.dispose();
 });
@@ -131,7 +131,7 @@ test('a host that mounts no inner child leaves every session\'s budget the whole
   modeKit.appendPluginRecord(session, 'plugin:session-watcher/inner-mode', { v: 1, enabled: true });
   const { ctx } = mountHost({ sessions: [session], withInnerChild: false });
   await settled();
-  feed(ctx, session, events.slice(0, THIRD_POST + 7));
+  feed(ctx, session, entries.slice(0, THIRD_POST + 7));
   assert.ok(bill(getLiveLedger(session.id)) > 0 && !isThreePosts(getLiveLedger(session.id)));
   ctx.dispose();
 });
@@ -149,7 +149,7 @@ test('a mode read that throws fails the watcher through the frame seam instead o
   assert.equal(table.get(session.id).state, 'live', 'no child is ready yet: nothing is read');
   release();
   await settled();
-  feed(ctx, session, events.slice(0, 1));
+  feed(ctx, session, entries.slice(0, 1));
   assert.equal(table.get(session.id).state, 'failed');
   assert.deepEqual(table.get(session.id).diagnostic, { scope: 'dsh-host', code: 'frame_application_failed', message: 'the projection cannot be read' });
   assert.ok(lines.some(line => line.includes('s-unreadable [dsh-host] frame_application_failed: the projection cannot be read')), lines.join('\n'));

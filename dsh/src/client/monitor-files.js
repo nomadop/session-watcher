@@ -1,4 +1,4 @@
-// dsh/src/client/monitor-files.js — the file list of the evidence page and the handoff files page: groups of files, each folded to its path, count, position bar and statistics and, open, its lines. The model is `monitor-files-model.js`; the view state is its reducer's.
+// dsh/src/client/monitor-files.js — the file list shared by the monitor's carried evidence, handoff reads and current file tiers.
 import React from 'react';
 import { PART_SEPARATOR } from './monitor-state.js';
 import {
@@ -39,11 +39,12 @@ function Controls({ state, ids, dispatch, t }) {
 }
 
 // A path as the row shows it: its directory in the secondary tone, its name in the primary one, the whole path as the tooltip.
-function Path({ item }) {
+function Path({ item, t }) {
   const { dir, base } = item.name;
   return h('span', { className: 'sw-fl-path', title: item.path },
     dir === '' ? null : h('span', { className: 'sw-fl-dir' }, dir),
-    h('span', { className: 'sw-fl-base' }, base));
+    h('span', { className: 'sw-fl-base' }, base),
+    item.tier === undefined ? null : h('span', { className: 'sw-fl-tier', 'data-tier': item.tier, title: t('monitor.files.tier', { tier: item.tier }) }, item.tier));
 }
 
 // The line of a folded file under its path: the bar of where its lines lie in the file, and its statistics, which are the reason it has no lines where it has none.
@@ -74,17 +75,17 @@ function FileItem({ item, open, bodyId, wrap, dispatch, t }) {
     h('h4', { className: 'sw-fl-fh' },
       h('button', { type: 'button', className: 'sw-fl-fbtn', 'aria-expanded': open, 'aria-controls': open ? bodyId : undefined, onClick: () => dispatch({ type: 'toggle', id: item.id }) },
         h(Chevron),
-        h(Path, { item }),
+        h(Path, { item, t }),
         h('span', { className: 'sw-fl-cnt' }, item.count.map(({ text, tone }) => h('span', { key: text, 'data-tone': toneOf(tone) }, text))),
         h(Preview, { item }))),
     open ? h(FileBody, { item, id: bodyId, wrap, t }) : null);
 }
 
 // A file with no lines to show: one line, its reason at its end, and nothing to fold.
-function PlainItem({ item }) {
+function PlainItem({ item, t }) {
   return h('div', { className: 'sw-fl-item', 'data-kind': 'plain', 'data-removed': item.removed ? '' : undefined },
     h('div', { className: 'sw-fl-plain' },
-      h(Path, { item }),
+      h(Path, { item, t }),
       h('span', { className: 'sw-fl-why', 'data-tone': toneOf(item.tone), 'data-long': item.long ? '' : undefined }, item.why)));
 }
 
@@ -99,7 +100,7 @@ function Group({ group, state, baseId, dispatch, t }) {
         h('span', { className: 'sw-fl-gcnt' }, group.items.length))),
     open ? h('div', { id: bodyId }, group.items.map(item => (item.kind === 'file'
       ? h(FileItem, { key: item.id, item, open: isFileOpen(state, item.id), bodyId: `${baseId}-file-${item.id}`, wrap: state.wrap, dispatch, t })
-      : h(PlainItem, { key: item.id, item })))) : null);
+      : h(PlainItem, { key: item.id, item, t })))) : null);
 }
 
 // The folds at the foot: each is its label, and its text once it is open.
@@ -135,9 +136,9 @@ export function CarriedFiles({ carried, t }) {
   return h(FilesView, { model, state, dispatch, baseId: React.useId(), t });
 }
 
-/** The files page's list over the `files` of the `inner-monitor/handoff` detail. */
-export function ReadFiles({ files, t }) {
-  const model = React.useMemo(() => readFilesOf(files, t), [files, t]);
+/** Render file contents with optional current tiers, separate from the contents. */
+export function ReadFiles({ files, tiersByPath, t }) {
+  const model = React.useMemo(() => readFilesOf(files, t, { tiersByPath }), [files, tiersByPath, t]);
   const [state, dispatch] = React.useReducer(reduceFiles, undefined, createFilesState);
   return h(FilesView, { model, state, dispatch, baseId: React.useId(), t });
 }

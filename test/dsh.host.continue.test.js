@@ -186,7 +186,7 @@ test('a clear loads the session\'s newest handoff, flushes once, and after the m
     `${kept} (total lines: 10)\n2: kept line 2\n3: kept line 3\n4: kept line 4\n`);
   assert.equal(agent.woken.length, 1);
   assert.deepEqual(agent.woken[0].content, [{
-    type: 'text', text: loadedText({ token: TOKEN, skipped: [], unread: [], toPlace: [], skills: [], empty: false, reads: 1 }, { resume: true }),
+    type: 'text', text: loadedText({ token: TOKEN, skipped: [], unread: [], skills: [], empty: false, reads: 1 }, { resume: true }),
   }]);
   assert.deepEqual(agent.woken[0].source, { kind: 'user' });
 });

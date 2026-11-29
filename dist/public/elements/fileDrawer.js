@@ -4,6 +4,9 @@
 // that path, read from the working tree at that moment; the drawer is that snapshot and does not follow the polls.
 // The lines are drawn by `public/lib/fileRows.js`, the module the DSH tab's file pages draw theirs with. Its words are
 // English and its own: the DSH tab's dictionary does not reach the dashboard.
+// An answer that carries `selectedLines` has the lines that tier of the file selects marked: they are counted under the
+// current attribution and the tier in force when the file was asked for, which is not the baseline already read, and no
+// draft of the panel reaches them.
 import { domH } from '../lib/domH.js';
 import { createDrawerShell } from '../lib/drawerShell.js';
 import { bodyRowsOf, fileRows } from '../lib/fileRows.js';
@@ -22,7 +25,7 @@ const NO_LINES = notice('No lines of this file are held in the current context.'
 
 /**
  * What the drawer shows for the parsed `body` of the answer of the file endpoint (null where there was none):
- * `{ kind: 'rows', held, total, rows }` for a file with held lines, `rows` being `bodyRowsOf` of them with a gap row for each stretch not held,
+ * `{ kind: 'rows', held, total, counted, rows }` for a file with held lines, `rows` being `bodyRowsOf` of them with a gap row for each stretch not held and `counted` the lines of them the answer's `selectedLines` names, marked on their rows (null where the answer has none),
  * else `{ kind: 'notice', text }`: the file cannot be read (its reason in words, a reason with no word as it is), the host says it no longer holds the path (`not_held`),
  * the file holds no line, or the answer is none of these. The status does not decide: a 404 of another origin, such as a server without the endpoint, is none of these.
  */
@@ -34,10 +37,13 @@ export function fileViewOf(body) {
   if (!Number.isFinite(total) || !Array.isArray(runs)) return UNAVAILABLE;
   const held = runs.reduce((sum, run) => sum + run.lines.length, 0);
   if (held === 0) return NO_LINES;
-  return { kind: 'rows', held, total, rows: bodyRowsOf({ skill: false, total, runs, withdrawn: [] }) };
+  const selectedLines = Array.isArray(body.selectedLines) ? body.selectedLines : undefined;
+  const rows = bodyRowsOf({ skill: false, total, runs, withdrawn: [], selectedLines });
+  return { kind: 'rows', held, total, counted: selectedLines === undefined ? null : rows.filter(row => row.counted).length, rows };
 }
 
 const WORDS = { gap: range => `⋯ Lines ${range} not loaded` };
+const countedWords = (counted, held) => `Counted under the current attribution and the tier in force: ${counted} of ${held} held lines`;
 
 /**
  * The file drawer over the page's `ctx`: `request` asks for a file's lines and `overlayRoot` holds the drawer.
@@ -54,16 +60,20 @@ export function createFileDrawer(ctx) {
   const heldEl = domH('span', { className: 'sw-filedrawer-held' });
   const wrapBtn = domH('button', { className: 'sw-filedrawer-wrap', type: 'button', 'aria-pressed': 'true' }, 'Wrap lines');
   shell.head.appendChild(domH('div', { className: 'sw-filedrawer-meta' }, heldEl, wrapBtn));
+  const countedEl = domH('div', { className: 'sw-filedrawer-counted' });
+  shell.head.appendChild(countedEl);
 
   function paint() {
     shell.body.textContent = '';
     wrapBtn.setAttribute('aria-pressed', String(wrap));
     if (view.kind === 'notice') {
       heldEl.textContent = '';
+      countedEl.textContent = '';
       shell.body.appendChild(domH('div', { className: 'sw-filedrawer-notice' }, view.text));
       return;
     }
     heldEl.textContent = `Holds ${view.held} of ${view.total} lines`;
+    countedEl.textContent = view.counted === null ? '' : countedWords(view.counted, view.held);
     shell.body.appendChild(domH('div', { className: 'sw-filedrawer-rows' }, fileRows(domH, view.rows, WORDS, wrap)));
     shell.body.appendChild(domH('div', { className: 'sw-filedrawer-foot' }, 'Line text is read from the disk now, so it can differ from what the session saw.'));
   }

@@ -11,6 +11,7 @@ import {
   assistantMessage, innerSealCarrier, loadMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolRegistryMessage, toolResult, turnEnd, turnStart,
   userMessage,
 } from './helpers/dsh-events.js';
+import { sessionCallOver } from './helpers/dsh-summary-call.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const SESSION_LIB = 'packages/core/session/lib/index.js';
@@ -31,6 +32,9 @@ const kitOf = () => ({
   errorChain: llmPackage.errorChain,
   appendPluginRecord: sessionPackage.appendPluginRecord,
 });
+
+// The summary call's port: the production entry over `llm`.
+const callOver = llm => sessionCallOver(llm, kitOf());
 
 // The index the host's feed keeps for `session`: the `seq → eventFactOf` Map of its events, each later event added as it commits.
 const indexOf = session => new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)]));
@@ -90,10 +94,11 @@ test('the call streams the pre-step selection over the derived history and one t
   const signal = new AbortController().signal;
   const slots = [{ seqs: [seqOf(carrier)] }, { seqs: [seqOf(secondAsk)] }, { seqs: [seqOf(secondReply)], step: { turn: 2, step: 1 } }];
 
-  await summarizeSlots({ llm, session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal, held: NO_HELD, kit: kitOf() });
+  await summarizeSlots({ sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal, held: NO_HELD, kit: kitOf() });
 
   assert.equal(llm.calls.length, 1);
-  const [options] = llm.calls;
+  const [{ signal: callSignal, ...options }] = llm.calls;
+  assert.ok(callSignal instanceof AbortSignal && !callSignal.aborted, 'the call receives a live abort signal');
   const derived = session.deriveMessages();
   assert.ok(derived.some(message => message.source?.kind === 'session-watcher-inner-seal'), 'the earlier carrier stands in the derived history');
   assert.deepEqual(options.messages.slice(0, -1), derived, 'the history is the derived one, the old carrier among it');
@@ -114,7 +119,7 @@ test('the call streams the pre-step selection over the derived history and one t
     { ...options, messages: undefined },
     {
       provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high', messages: undefined, tools: TOOLS,
-      toolHistory: session.toolHistory(), sessionId: 'inner-summary', purpose: 'inner-compaction', signal,
+      toolHistory: session.toolHistory(), sessionId: 'inner-summary', purpose: 'inner-compaction',
     },
   );
   assert.equal('maxTokens' in options, false);
@@ -164,7 +169,7 @@ test('the tail names each slot by cues the request carries: who wrote a user or 
   const { session, slots } = locatingSession();
   const llm = recordingLlm(() => chunks());
 
-  await summarizeSlots({ llm, session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
+  await summarizeSlots({ sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
 
   const tail = llm.calls[0].messages.at(-1);
   assert.deepEqual(rowLinesOf(tail), [
@@ -195,7 +200,7 @@ async function rowsOfLog(events, slotsOf, { range } = {}) {
   const slots = slotsOf(at);
   const llm = recordingLlm(() => chunks());
   await summarizeSlots({
-    llm, session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: range?.(at) ?? slots.flatMap(slot => slot.seqs),
+    sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: range?.(at) ?? slots.flatMap(slot => slot.seqs),
     signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
   return rowLinesOf(llm.calls[0].messages.at(-1));
@@ -293,24 +298,24 @@ const slotsOf = ({ carrier, secondAsk, secondReply }, seqOf) => [
   { seqs: [seqOf(carrier)] }, { seqs: [seqOf(secondAsk)] }, { seqs: [seqOf(secondReply)], step: { turn: 2, step: 1 } },
 ];
 
-// The notes object of a reply over those slots: the user's own slot takes its verbatim note and no number, so the model's two notes are keyed "1" and "2".
-const NOTES = '{"1": "a", "2": "b"}';
-const SUMMARIES = ['a', 'user: second request', 'b'];
+// The reply over those slots: the user's own slot takes its verbatim note and no number, so the model's two notes are keyed "1" and "2".
+const NOTES = '{"scores": {}, "notes": {"1": "a", "2": "b"}}';
+const SUMMARIES = ['a', 'second request', 'b'];
 
-test('a successful stop with a notes object of one string per slot the model is asked for answers the summaries, the user\'s own slot keeping its verbatim note and an empty note taking its step\'s text cue, and the call record data, which carries the stream as the accumulator recorded it', { skip }, async () => {
+test('a successful stop with a reply whose notes hold one string per slot the model is asked for answers the summaries, the user\'s own slot keeping its verbatim note and an empty note taking its step\'s text cue, and the call record data, which carries the stream as the accumulator recorded it', { skip }, async () => {
   const fixture = sealedSession();
   const { session, seqOf, headerWithTools } = fixture;
   const usage = { type: 'usage', usage: { inputTokens: 900, outputTokens: 30, cacheReadTokens: 600 } };
-  const llm = recordingLlm(() => chunks(...reply('{"1": "asked once", "2": ""}', usage, FINISH_STOP)));
+  const llm = recordingLlm(() => chunks(...reply('{"notes": {"1": "asked once", "2": ""}}', usage, FINISH_STOP)));
   const slots = slotsOf(fixture, seqOf);
   const range = [...slots.flatMap(slot => slot.seqs), 99];
   const logLength = session.seq;
 
-  const outcome = await summarizeSlots({ llm, session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range, signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
+  const outcome = await summarizeSlots({ sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range, signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
 
   assert.equal(outcome.ok, true);
   assert.equal(session.seq, logLength, 'the call appends nothing to the log');
-  assert.deepEqual(outcome.summaries, ['asked once', 'user: second request', '"second reply"'], 'the empty note of the last slot is its step\'s text cue');
+  assert.deepEqual(outcome.summaries, ['asked once', 'second request', '"second reply"'], 'the empty note of the last slot is its step\'s text cue');
   const { call } = outcome;
   assert.deepEqual(Object.keys(call).sort(), ['endedAt', 'input', 'purpose', 'range', 'selection', 'stream', 'v']);
   assert.equal(typeof call.endedAt, 'number');
@@ -321,19 +326,57 @@ test('a successful stop with a notes object of one string per slot the model is 
   assert.deepEqual(call.input, {
     throughSeq: session.snapshotEvents().at(-1).seq, headerSeq: seqOf(headerWithTools), tail: llm.calls[0].messages.at(-1),
   });
-  assert.equal(llmPackage.joinAssistantStreamText(call.stream), '{"1": "asked once", "2": ""}');
+  assert.equal(llmPackage.joinAssistantStreamText(call.stream), '{"notes": {"1": "asked once", "2": ""}}');
   assert.deepEqual(llmPackage.lastAssistantStreamChunk(call.stream, 'finish'), FINISH_STOP);
   assert.deepEqual(llmPackage.assistantStreamChunks(call.stream, 'usage'), [usage]);
-  assert.deepEqual(llmPackage.assembleAssistantStream(call.stream).blocks(), [{ type: 'text', text: '{"1": "asked once", "2": ""}' }]);
+  assert.deepEqual(llmPackage.assembleAssistantStream(call.stream).blocks(), [{ type: 'text', text: '{"notes": {"1": "asked once", "2": ""}}' }]);
+});
+
+test('the scores a reply gives are recorded in the call as the model wrote them, whatever they hold, and the real log takes the record; they decide nothing of the outcome', { skip }, async () => {
+  const given = { '/repo/a.js': 'S', 'skill:tdd': 'Q', 'unlisted.js': 'A', 'num': 3 };
+  const { outcome } = await outcomeOf(reply(JSON.stringify({ scores: given, notes: { 1: 'a', 2: 'b' } }), FINISH_STOP));
+
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(outcome.summaries, SUMMARIES);
+  assert.deepEqual(outcome.call.scores, given);
+  assert.deepEqual(appended(outcome.call).scores, given);
+});
+
+test('the scores a reply keys by a path from the session\'s working directory are recorded under the held key the tail wrote that path from, and any other key as the model wrote it', { skip }, async () => {
+  const held = { paths: new Map([['/repo/lib/a.js', [1]], ['/elsewhere/b.js', [2]]]), skills: new Map([['tdd', 'body']]) };
+  const given = { 'lib/a.js': 'S', '/elsewhere/b.js': 'N', 'skill:tdd': 'A', 'lib/missing.js': 'A' };
+  const { outcome, llm } = await outcomeOf(reply(JSON.stringify({ scores: given, notes: { 1: 'a', 2: 'b' } }), FINISH_STOP), { held });
+
+  assert.equal(outcome.ok, true);
+  const tail = llm.calls[0].messages.at(-1).content[0].text;
+  assert.ok(tail.includes('lib/a.js') && !tail.includes('/repo/lib/a.js'), 'the tail wrote the held file from the working directory');
+  assert.deepEqual(outcome.call.scores, { '/repo/lib/a.js': 'S', '/elsewhere/b.js': 'N', 'skill:tdd': 'A', 'lib/missing.js': 'A' });
+  assert.deepEqual(appended(outcome.call).scores, outcome.call.scores);
+});
+
+test('a reply whose scores are none, null or no object records none and still seals; one whose notes are no notes fails whatever its scores, and the failed call records none', { skip }, async () => {
+  for (const scores of [undefined, null, 'S', 4, ['S']]) {
+    const text = JSON.stringify({ ...(scores === undefined ? {} : { scores }), notes: { 1: 'a', 2: 'b' } });
+    const { outcome } = await outcomeOf(reply(text, FINISH_STOP));
+    assert.equal(outcome.ok, true, text);
+    assert.deepEqual(outcome.summaries, SUMMARIES, text);
+    assert.equal('scores' in outcome.call, false, text);
+  }
+  for (const text of ['{"scores": {"/repo/a.js": "S"}, "notes": {"1": "a"}}', '{"scores": {"/repo/a.js": "S"}}', '{"1": "a", "2": "b"}']) {
+    const { outcome } = await outcomeOf(reply(text, FINISH_STOP));
+    assert.equal(outcome.ok, false, text);
+    assert.equal(outcome.failure, 'format', text);
+    assert.equal('scores' in outcome.call, false, text);
+  }
 });
 
 // The outcome of a call whose stream is `list`, over the fixture session and its three slots.
-async function outcomeOf(list, { slots, selection = SELECTION } = {}) {
+async function outcomeOf(list, { slots, selection = SELECTION, held = NO_HELD } = {}) {
   const fixture = sealedSession();
   const llm = recordingLlm(() => chunks(...list));
   const used = slots ?? slotsOf(fixture, fixture.seqOf);
   const outcome = await summarizeSlots({
-    llm, session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection, slots: used, range: used.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection, slots: used, range: used.flatMap(slot => slot.seqs), signal: new AbortController().signal, held, kit: kitOf(),
   });
   return { outcome, fixture, llm };
 }
@@ -423,7 +466,7 @@ test('a throw outside the stream on the first next() answers an empty stream and
   const logLength = fixture.session.seq;
 
   const outcome = await summarizeSlots({
-    llm, session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.equal(outcome.ok, false);
@@ -440,7 +483,7 @@ test('the record of a call that threw on its first next() is accepted by the rea
   const slots = slotsOf(fixture, fixture.seqOf);
 
   const { call } = await summarizeSlots({
-    llm, session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.deepEqual(appended(call), JSON.parse(JSON.stringify(call)));
@@ -453,7 +496,7 @@ test('a throw after some chunks keeps those chunks beside the thrown message, an
   const llm = recordingLlm(() => throwingStream(aborted, { type: 'block-start', index: 0, blockType: 'text' }, { type: 'text-delta', index: 0, text: '{"1": "a' }));
 
   const outcome = await summarizeSlots({
-    llm, session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.equal(outcome.ok, false);
@@ -466,7 +509,7 @@ test('a failure before the stream is consumed rejects with no call record data: 
   const fixture = sealedSession();
   const slots = slotsOf(fixture, fixture.seqOf);
   const call = (llm, session = fixture.session) => summarizeSlots({
-    llm, session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   const deriving = Object.create(fixture.session, { deriveMessages: { value() { throw new Error('derive boom'); } } });
@@ -514,7 +557,7 @@ test('a selection that names no reasoning effort sends none and records none, wh
     const slots = slotsOf(fixture, fixture.seqOf);
 
     const outcome = await summarizeSlots({
-      llm, session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+      sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
     });
 
     assert.equal('reasoningEffort' in llm.calls[0], false);
@@ -534,8 +577,8 @@ test('a history with no request header, or a header that holds no tools, sends n
   const toolless = detached('toolless', [systemMessage(), turnStart({ turn: 1 }), userMessage({ text: 'ask' }), requestHeader()]);
   const results = [];
   for (const session of [headerless, toolless]) {
-    const llm = recordingLlm(() => chunks(...reply('{}', FINISH_STOP)));
-    const outcome = await summarizeSlots({ llm, session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: [2], signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
+    const llm = recordingLlm(() => chunks(...reply('{"scores": {}, "notes": {}}', FINISH_STOP)));
+    const outcome = await summarizeSlots({ sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: [2], signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
     assert.equal('tools' in llm.calls[0], false);
     results.push(outcome.call.input.headerSeq);
   }
@@ -557,7 +600,7 @@ test('the history, the cut and the header seq are those at the call: an event ap
   })());
 
   const outcome = await summarizeSlots({
-    llm, session, index, events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session, index, events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.equal(session.snapshotEvents().at(-1).seq, before.cut + 2, 'the events were appended during consumption');
@@ -577,7 +620,7 @@ test('the header seq is the live index\'s latest, not the frozen slice\'s: a hea
   assert.ok(header.seq > seqOf(headerWithTools) && !frozen.some(event => event.seq === header.seq), 'fixture: the slice holds the earlier header alone');
 
   const outcome = await summarizeSlots({
-    llm: recordingLlm(() => chunks(...reply(NOTES, FINISH_STOP))), session, index, events: frozen, selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(recordingLlm(() => chunks(...reply(NOTES, FINISH_STOP)))), session, index, events: frozen, selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.equal(outcome.call.input.headerSeq, header.seq);
@@ -607,11 +650,11 @@ test('a text or tool-call delta that arrives after its block closed is ignored, 
 });
 
 test('a closed block that is not a summary fails the call whatever its deltas said, which stay in the record', { skip }, async () => {
-  const { outcome } = await outcomeOf([openText(0), textDelta(0, '{"1": "x", "2": "y"}'), closeText(0, 'not a summary'), FINISH_STOP]);
+  const { outcome } = await outcomeOf([openText(0), textDelta(0, '{"notes": {"1": "x", "2": "y"}}'), closeText(0, 'not a summary'), FINISH_STOP]);
 
   assert.equal(outcome.ok, false, 'valid deltas do not rescue an invalid closed block');
-  assert.match(outcome.reason, /JSON object of 2 strings/u);
-  assert.equal(llmPackage.joinAssistantStreamText(outcome.call.stream), '{"1": "x", "2": "y"}');
+  assert.match(outcome.reason, /"notes" object of 2 strings/u);
+  assert.equal(llmPackage.joinAssistantStreamText(outcome.call.stream), '{"notes": {"1": "x", "2": "y"}}');
   assert.deepEqual(llmPackage.assembleAssistantStream(outcome.call.stream).blocks(), [{ type: 'text', text: 'not a summary' }]);
 });
 
@@ -626,8 +669,8 @@ test('a closed block that is a summary carries the call whatever its deltas said
 test('text blocks join in the order their indexes first appear, whatever order their deltas interleave in', { skip }, async () => {
   const { outcome } = await outcomeOf([
     openText(0), openText(1),
-    textDelta(0, '{"1": "a"'), textDelta(1, ' "b"}'), textDelta(0, ', "2":'),
-    closeText(0, '{"1": "a", "2":'), closeText(1, ' "b"}'),
+    textDelta(0, '{"notes": {"1": "a"'), textDelta(1, ' "b"}}'), textDelta(0, ', "2":'),
+    closeText(0, '{"notes": {"1": "a", "2":'), closeText(1, ' "b"}}'),
     FINISH_STOP,
   ]);
 
@@ -636,7 +679,7 @@ test('text blocks join in the order their indexes first appear, whatever order t
 });
 
 test('a stream with deltas and no block markers at all is read from its deltas', { skip }, async () => {
-  const { outcome } = await outcomeOf([textDelta(0, '{"1": "a", '), textDelta(0, '"2": "b"}'), FINISH_STOP]);
+  const { outcome } = await outcomeOf([textDelta(0, '{"notes": {"1": "a", '), textDelta(0, '"2": "b"}}'), FINISH_STOP]);
 
   assert.equal(outcome.ok, true);
   assert.deepEqual(outcome.summaries, SUMMARIES);
@@ -655,56 +698,6 @@ test('chunks DSH cannot assemble fail the call but keep it consumed: the record 
   assert.deepEqual(appended(outcome.call), JSON.parse(JSON.stringify(outcome.call)));
 });
 
-// ── The observer: the attempt a monitor records around the call ───────────────────────────────────────────
-
-test('the observer is dispatched with the very options the stream receives and the call\'s own input, before the request is sent, and is told of each chunk once it is accumulated', { skip }, async () => {
-  const fixture = sealedSession();
-  const text = NOTES;
-  const llm = recordingLlm(() => chunks(...reply(text, FINISH_STOP)));
-  const slots = slotsOf(fixture, fixture.seqOf);
-  const seen = [];
-  const streamed = [];
-  let request;
-  const observer = {
-    dispatch(handed) { request = handed; seen.push(['dispatch', llm.calls.length]); },
-    chunk() { seen.push(['chunk', llm.calls.length]); streamed.push(llmPackage.joinAssistantStreamText(request.stream())); },
-  };
-
-  const outcome = await summarizeSlots({
-    llm, session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs),
-    signal: new AbortController().signal, held: NO_HELD, kit: kitOf(), observer,
-  });
-
-  assert.equal(outcome.ok, true);
-  assert.deepEqual(seen, [['dispatch', 0], ...Array.from({ length: 5 }, () => ['chunk', 1])], 'dispatched before the request is sent, then one note for each of the five chunks');
-  assert.equal(request.options, llm.calls[0], 'the options are the very object the stream received');
-  assert.equal(request.input, outcome.call.input, 'the input is the call\'s own');
-  const cut = Math.floor(text.length / 2);
-  assert.deepEqual(streamed, ['', text.slice(0, cut), text, text, text], 'stream() answers the accumulator as it stands at each note');
-  assert.deepEqual(request.stream(), outcome.call.stream, 'and as it ended');
-  assert.deepEqual(Object.keys(request).sort(), ['input', 'options', 'stream']);
-});
-
-test('a request that cannot be sent is dispatched and then rejects with the error itself, while a request that cannot be built is never dispatched', { skip }, async () => {
-  const fixture = sealedSession();
-  const slots = slotsOf(fixture, fixture.seqOf);
-  const refused = new Error('stream boom');
-  const dispatches = [];
-  const observer = { dispatch: request => dispatches.push(request), chunk() { throw new Error('no chunk was accumulated'); } };
-  const call = (llm, session = fixture.session) => summarizeSlots({
-    llm, session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(), observer,
-  });
-
-  const sending = recordingLlm(() => { throw refused; });
-  await assert.rejects(call(sending), error => error === refused);
-  assert.equal(dispatches.length, 1, 'the request was dispatched');
-  assert.equal(dispatches[0].options, sending.calls[0]);
-
-  const deriving = Object.create(fixture.session, { deriveMessages: { value() { throw new Error('derive boom'); } } });
-  await assert.rejects(call(recordingLlm(() => chunks()), deriving), /derive boom/u);
-  assert.equal(dispatches.length, 1, 'nothing was dispatched for a request that could not be built');
-});
-
 // Whether the time the stream iteration ended precedes the first reading of the assembler: `blocks` is wrapped to note the clock, and the clock is a counter that ticks at each reading.
 async function endedBeforeAssembly(t, list) {
   let clock = 0;
@@ -719,7 +712,7 @@ async function endedBeforeAssembly(t, list) {
   const fixture = sealedSession();
   const slots = slotsOf(fixture, fixture.seqOf);
   const outcome = await summarizeSlots({
-    llm: recordingLlm(() => list), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs),
+    sessionCall: sessionCallOver(recordingLlm(() => list), kit), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs),
     held: NO_HELD, signal: new AbortController().signal, kit,
   });
   t.mock.restoreAll();
@@ -741,7 +734,7 @@ test('the call ends when the stream iteration does: endedAt is read after the la
   const fixture = sealedSession();
   const slots = slotsOf(fixture, fixture.seqOf);
   const threw = await summarizeSlots({
-    llm: recordingLlm(() => throwingStream(new Error('socket hang up'), { type: 'block-start', index: 0, blockType: 'text' })),
+    sessionCall: callOver(recordingLlm(() => throwingStream(new Error('socket hang up'), { type: 'block-start', index: 0, blockType: 'text' }))),
     session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs),
     signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });

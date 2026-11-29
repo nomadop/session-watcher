@@ -42,7 +42,7 @@ function mountHost() {
   const register = ctx.tools.register;
   ctx.tools.register = (definition) => { registeredTools.push(definition); register(definition); };
   const { table } = applyHost(ctx, {
-    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
+    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR,
   });
   return { ctx, table, registeredTools };

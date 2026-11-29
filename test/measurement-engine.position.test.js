@@ -5,6 +5,7 @@ import { integratePath } from '../lib/measurement/position.js';
 import { computeFullCarryBurnRate } from '../lib/rate-lamp.js';
 import { BR_AMBER, computeMovableFrac } from '../lib/bill-regret.js';
 import { nucleus } from '../lib/landmarks.js';
+import { fileValuesAt } from './helpers/file-values.js';
 
 // The causal position the Engine stamps on every step, read back through the named reads. Every expectation
 // is produced by the pure fold or by a second Engine fed the same records, so nothing here restates the
@@ -12,10 +13,9 @@ import { nucleus } from '../lib/landmarks.js';
 
 const R = 10;
 const POLICIES = { 'model-a': { cRatio: R, contextCapacity: 1_000_000 } };
-function makeEngine({ resolveResourcePolicy } = {}) {
+function makeEngine() {
   return createMeasurementEngine({
     resolveModelPolicy: modelId => POLICIES[modelId] ?? { cRatio: 3, contextCapacity: 500_000 },
-    resolveResourcePolicy: resolveResourcePolicy ?? (() => ({ selectedByDefault: true, defaultDiscardReason: null })),
   });
 }
 const usage = (cacheRead) => ({ input: 0, output: 1, cacheRead, cacheWrite: 0 });
@@ -25,6 +25,8 @@ const whole = (resourceKey, tokens) => ({
   impacts: [{ resourceKey, mutation: { kind: 'replace-fragments', fragments: [{ key: 'snapshot', tokens }] } }],
 });
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
+// A file made resident whose estimate is its resident total, in every tier: the records an effect and the estimate the next point states of it.
+const held = (resourceKey, tokens) => [whole(resourceKey, tokens), fileValuesAt({ [resourceKey]: tokens })];
 
 const steps = (...reads) => reads.map((cacheRead, i) => step(`s${i + 1}`, cacheRead));
 // A step naming the main call it belongs to, as the Projection stamps it where the Source states its main calls.
@@ -106,11 +108,11 @@ test('a zero-stock step, a revision and a closed segment take no part in the spa
 test('under sparse spans a scenario\'s rate is its ratio of sums, Preview reads what Apply then makes the default, and a resource it carries is netted out per interval', () => {
   const engine = makeEngine();
   // Intervals of 1, 2 and 2 main calls whose stock grows 500, 1100 and 500, 600 of the middle one landing on /r.js.
-  engine.ingest([stepAt('s1', 1000, 1), stepAt('s2', 1500, 2), whole('/r.js', 600), stepAt('s3', 2600, 4), stepAt('s4', 3100, 6)]);
+  engine.ingest([stepAt('s1', 1000, 1), stepAt('s2', 1500, 2), ...held('/r.js', 600), stepAt('s3', 2600, 4), stepAt('s4', 3100, 6)]);
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, (500 + 500 + 500) / 5);
-  const scenario = engine.readScenario({ '/r.js': 'exclude' });
+  const scenario = engine.readScenario({ '/r.js': 'N' });
   assert.equal(scenario.gBar, (500 + 1100 + 500) / 5);
-  engine.replaceResourceOverrides({ '/r.js': 'exclude' });
+  engine.applyScores({ '/r.js': 'N' });
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, scenario.gBar);
   for (const key of ['u', 'pp', 'mf', 'br', 'bDefault']) assert.equal(engine.getStatus()[key], scenario[key], key);
 });
@@ -150,7 +152,7 @@ test('ΔL = ΔB at a step leaves that step\'s u, pp and deltaW unchanged', () =>
   plain.ingest(steps(1000, 1500, 2000));
   const shifted = makeEngine();
   shifted.ingest(steps(1000, 1500));
-  shifted.ingest([whole('/r.js', 500), step('s3', 2500)]);
+  shifted.ingest([...held('/r.js', 500), step('s3', 2500)]);
   const a = plain.getHistory().at(-1), b = shifted.getHistory().at(-1);
   assert.equal(b.u, a.u); assert.equal(b.pp, a.pp);
   assert.equal(b.bDefault, a.bDefault + 500);
@@ -162,7 +164,7 @@ test('the reference reads every point\'s excess at the current baseline: a paire
   plain.ingest(steps(1000, 1500, 2000, 2500, 3000));
   const shifted = makeEngine();
   shifted.ingest(steps(1000, 1500, 2000, 2500));
-  shifted.ingest([whole('/r.js', 500), step('s5', 3500)]);
+  shifted.ingest([...held('/r.js', 500), step('s5', 3500)]);
   const a = plain.getStatus().rateLamp, b = shifted.getStatus().rateLamp;
   assert.equal(b.u, a.u);
   assert.equal(b.bDefault, a.bDefault + 500);
@@ -177,17 +179,17 @@ test('the reference reads every point\'s excess at the current baseline: a paire
 
 test('feeding the same records in more batches leaves every stamp equal', () => {
   const once = makeEngine();
-  once.ingest([...steps(1000, 1500), whole('/r.js', 300), step('s3', 2000), step('s4', 2400)]);
+  once.ingest([...steps(1000, 1500), ...held('/r.js', 300), step('s3', 2000), step('s4', 2400)]);
   const batched = makeEngine();
   batched.ingest(steps(1000));
   batched.ingest([step('s2', 1500)]);
-  batched.ingest([whole('/r.js', 300)]);
+  batched.ingest(held('/r.js', 300));
   batched.ingest([step('s3', 2000), step('s4', 2400)]);
   assert.deepEqual(batched.getHistory().map(p => [p.u, p.pp, p.x, p.bDefault]), once.getHistory().map(p => [p.u, p.pp, p.x, p.bDefault]));
 });
 
 test('a second Engine fed the same records stamps the same values', () => {
-  const records = [...steps(1000, 1400), whole('/a.js', 200), step('s3', 1900), whole('/b.js', 700), step('s4', 2800)];
+  const records = [...steps(1000, 1400), ...held('/a.js', 200), step('s3', 1900), ...held('/b.js', 700), step('s4', 2800)];
   const one = makeEngine(); one.ingest(records);
   const two = makeEngine(); two.ingest(records);
   assert.deepEqual(one.getHistory(), two.getHistory());
@@ -214,7 +216,7 @@ test('dhat and uInst read the fold\'s rate against the fold\'s baseline, not the
   assert.equal(early.rateLamp.reliable, true);
   assert.equal(early.dhat, 0);
   assert.equal(early.rateLamp.uInst, null);
-  engine.ingest([step('s2', 1500), whole('/r.js', 600), step('s3', 2600), step('s4', 3100)]);
+  engine.ingest([step('s2', 1500), ...held('/r.js', 600), step('s3', 2600), step('s4', 3100)]);
   const status = engine.getStatus(), rl = status.rateLamp;
   const { gBar } = engine.getHandoffMeasurement().measurement;
   assert.equal(rl.dhat, nucleus(R, gBar, status.bDefault));
@@ -222,7 +224,7 @@ test('dhat and uInst read the fold\'s rate against the fold\'s baseline, not the
   assert.notEqual(rl.dhat, nucleus(R, rl.gEma, status.bDefault));
   assert.equal(rl.uInst, (rl.x_display - 1) / rl.dhat);
   // Apply moves the rate with the baseline, and dhat follows both.
-  engine.replaceResourceOverrides({ '/r.js': 'exclude' });
+  engine.applyScores({ '/r.js': 'N' });
   const after = engine.getStatus();
   assert.equal(after.rateLamp.dhat, nucleus(R, engine.getHandoffMeasurement().measurement.gBar, after.bDefault));
 });
@@ -260,46 +262,45 @@ test('the handoff measurement carries the stamped u and pp', () => {
   assert.notEqual(m.g, m.gBar);
 });
 
-test('growth on a resource outside the scenario is excess: excluding it raises the rate and the position, in preview and after Apply', () => {
+test('growth on a resource outside the scenario is excess: scoring it N raises the rate and the position, in preview and after Apply', () => {
   const engine = makeEngine();
   // Intervals: 500 of plain growth; 1100 of stock growth of which 600 landed on /r.js; 500 plain.
-  engine.ingest([...steps(1000, 1500), whole('/r.js', 600), step('s3', 2600), step('s4', 3100)]);
+  engine.ingest([...steps(1000, 1500), ...held('/r.js', 600), step('s3', 2600), step('s4', 3100)]);
   const before = engine.getStatus();
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, 500);
-  const scenario = engine.readScenario({ '/r.js': 'exclude' });
+  const scenario = engine.readScenario({ '/r.js': 'N' });
   assert.equal(scenario.gBar, 700);
-  assert.ok(scenario.u > before.u, 'a smaller baseline and a faster rate both advance the excluded scenario');
-  engine.replaceResourceOverrides({ '/r.js': 'exclude' });
+  assert.ok(scenario.u > before.u, 'a smaller baseline and a faster rate both advance the scenario at N');
+  engine.applyScores({ '/r.js': 'N' });
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, 700);
   assert.equal(engine.getStatus().u, scenario.u);
-  // The mirror image: a scenario that INCLUDES a resource the default excludes takes its growth out of the rate.
-  const excludedByPolicy = makeEngine({ resolveResourcePolicy: (key) => ({ selectedByDefault: key !== '/r.js', defaultDiscardReason: null }) });
-  excludedByPolicy.ingest([...steps(1000, 1500), whole('/r.js', 600), step('s3', 2600), step('s4', 3100)]);
-  assert.equal(excludedByPolicy.getHandoffMeasurement().measurement.gBar, 700);
-  assert.equal(excludedByPolicy.readScenario({ '/r.js': 'include' }).gBar, 500);
+  // The mirror image: a scenario that scores at A a resource the segment holds at N takes its growth out of the rate.
+  assert.equal(engine.readScenario({ '/r.js': 'A' }).gBar, 500);
 });
 
-test('status stops reading live resident totals: an effect after the last step moves bucket data, not the position', () => {
+test('status stops reading live resident totals: an effect after the last step moves the resident total, not the baseline', () => {
   const engine = makeEngine();
   engine.ingest(steps(1000, 1500, 2000));
   const before = engine.getStatus();
-  engine.ingest([whole('/late.js', 900)]);
+  const totalB = engine.getBucketData().totalB;
+  engine.ingest([whole('/late.js', 900), fileValuesAt({ '/late.js': 900 })]);
   const after = engine.getStatus();
   assert.equal(after.bDefault, before.bDefault);
   assert.equal(after.x, before.x);
-  assert.equal(engine.getBucketData().bDefault, before.bDefault + 900);
+  assert.equal(engine.getBucketData().bDefault, before.bDefault, 'the bucket data reads the stamp as the status does');
+  assert.equal(engine.getBucketData().totalB, totalB + 900, 'the resident total is what moved');
 });
 
 test('a resource read down to zero leaves the baseline at the next frame', () => {
   const engine = makeEngine();
   engine.ingest(steps(1000, 1500));
   const dead = engine.getBucketData().dead;
-  engine.ingest([whole('/r.js', 500), step('s3', 2200)]);
+  engine.ingest([...held('/r.js', 500), step('s3', 2200)]);
   assert.equal(engine.getHistory().at(-1).bDefault, dead + 500);
-  engine.ingest([whole('/r.js', 0), step('s4', 2600)]);
+  engine.ingest([...held('/r.js', 0), step('s4', 2600)]);
   assert.equal(engine.getHistory().at(-1).bDefault, dead);
-  assert.equal(engine.getBucketData().bDefault, dead, 'the stamped basis agrees with the live one');
-  // The release is credited to the rate: the interval's stock grew by 400 while the selected resource gave
+  assert.equal(engine.getBucketData().bDefault, dead, 'the bucket data reads the stamped basis');
+  // The release is credited to the rate: the interval's stock grew by 400 while the resource gave
   // back 500, so 900 of excess, beside 500 plain and 200 (700 less the 500 that landed on /r.js).
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, (500 + 200 + 900) / 3);
 });
@@ -325,13 +326,13 @@ test('a zero-stock step past the anchor takes the live read unavailable and leav
   }
 });
 
-test('readScenario(O) before replaceResourceOverrides(O) equals the position fields read after it', () => {
+test('readScenario(S) before applyScores(S) equals the position fields read after it', () => {
   const engine = makeEngine();
-  engine.ingest([...steps(1000, 1400), whole('/r.js', 600), step('s3', 2200), step('s4', 2900)]);
-  const scenario = engine.readScenario({ '/r.js': 'exclude' });
+  engine.ingest([...steps(1000, 1400), ...held('/r.js', 600), step('s3', 2200), step('s4', 2900)]);
+  const scenario = engine.readScenario({ '/r.js': 'N' });
   assert.equal(scenario.reliable, true);
-  assert.deepEqual(scenario.warnings, []);
-  engine.replaceResourceOverrides({ '/r.js': 'exclude' });
+  assert.equal('warnings' in scenario, false);
+  engine.applyScores({ '/r.js': 'N' });
   const status = engine.getStatus(), rl = status.rateLamp, history = engine.getHistory();
   for (const key of ['u', 'pp', 'mf', 'br', 'bDefault']) assert.equal(scenario[key], status[key], key);
   for (const key of ['xSweet', 'xBrAmberL', 'xBrAmberR', 'xBrRedR']) assert.equal(scenario[key], rl[key], key);
@@ -342,16 +343,17 @@ test('readScenario(O) before replaceResourceOverrides(O) equals the position fie
 
 test('readScenario mutates nothing and validates as Apply does', () => {
   const engine = makeEngine();
-  const records = [...steps(1000, 1400), whole('/r.js', 600), step('s3', 2200)];
+  const records = [...steps(1000, 1400), ...held('/r.js', 600), step('s3', 2200)];
   engine.ingest(records);
   const before = engine.getHistory();
-  const scenario = engine.readScenario({ '/r.js': 'maybe', '/nope.js': 'exclude' });
+  const scenario = engine.readScenario({ '/r.js': 'maybe', '/nope.js': 'N' });
+  assert.equal(engine.applyScores({ '/r.js': 'maybe', '/nope.js': 'N' }).rejected.length, 2, 'Apply refuses the batch Preview refuses');
   assert.deepEqual(engine.getHistory(), before);
-  assert.deepEqual(scenario.warnings.map(w => w.code).sort(), ['invalid_override_value', 'unknown_resource'].sort());
-  assert.equal(scenario.bDefault, before.at(-1).bDefault, 'both entries were ignored');
+  assert.deepEqual(scenario.rejected.map(entry => entry.code).sort(), ['invalid_tier', 'unknown_resource']);
   // A scenario that pushed the live fold leaves the stamps already taken alone, so re-reading the history
   // cannot see it: the damage surfaces on the next step the live fold prices. The comparison is against an
   // Engine driven by the same records that never previewed.
+  engine.readScenario({ '/r.js': 'N' });
   engine.ingest([step('s4', 2800)]);
   const neverPreviewed = makeEngine();
   neverPreviewed.ingest([...records, step('s4', 2800)]);
@@ -360,45 +362,48 @@ test('readScenario mutates nothing and validates as Apply does', () => {
 
 test('the next drained sample after Apply carries the re-stamped deltaW and mf', () => {
   const engine = makeEngine();
-  engine.ingest([whole('/r.js', 600), ...steps(1000, 1400, 1900)]);
+  engine.ingest([...held('/r.js', 600), ...steps(1000, 1400, 1900)]);
   const before = engine.readRateLampFrame(2).samples[0];
-  engine.replaceResourceOverrides({ '/r.js': 'exclude' });
+  engine.applyScores({ '/r.js': 'N' });
   const after = engine.readRateLampFrame(2).samples[0];
   assert.equal(after.seq, before.seq);
   assert.notEqual(after.deltaW, before.deltaW);
   assert.notEqual(after.mf, before.mf);
 });
 
-test('stamping continues after a re-stamp: steps appended after Apply and after a refresh equal an Engine that never re-stamped', () => {
-  let selected = true;
-  const records = [whole('/r.js', 600), ...steps(1000, 1400, 1900)];
-  const more = [step('s4', 2300), whole('/q.js', 200), step('s5', 2900)];
+test('stamping continues after a re-stamp: steps appended after Apply equal an Engine that held the tiers from the start', () => {
+  const records = [...held('/r.js', 600), ...steps(1000, 1400, 1900)];
   const position = (engine) => engine.getHistory().map(p => [p.u, p.pp, p.x, p.bDefault]);
   const increments = (engine) => engine.readRateLampFrame(0).samples.map(s => [s.deltaW, s.mf]);
 
-  const restamped = makeEngine({ resolveResourcePolicy: () => ({ selectedByDefault: selected, defaultDiscardReason: null }) });
+  const restamped = makeEngine();
   restamped.ingest(records);
-  restamped.replaceResourceOverrides({ '/r.js': 'exclude' });
-  restamped.ingest(more);
-  const excludedFromStart = makeEngine({ resolveResourcePolicy: (key) => ({ selectedByDefault: key !== '/r.js', defaultDiscardReason: null }) });
-  excludedFromStart.ingest([...records, ...more]);
-  assert.deepEqual(position(restamped), position(excludedFromStart));
-  assert.deepEqual(increments(restamped), increments(excludedFromStart));
+  restamped.applyScores({ '/r.js': 'N' });
+  restamped.ingest([step('s4', 2300), ...held('/q.js', 200), step('s5', 2900)]);
+  const fromStart = makeEngine();
+  fromStart.ingest(held('/r.js', 600));
+  fromStart.applyScores({ '/r.js': 'N' });
+  fromStart.ingest([...steps(1000, 1400, 1900), step('s4', 2300), ...held('/q.js', 200), step('s5', 2900)]);
+  assert.deepEqual(position(restamped), position(fromStart));
+  assert.deepEqual(increments(restamped), increments(fromStart));
 
-  selected = false;
-  assert.equal(restamped.refreshReadPolicies().changed, true);
+  // A second change of tier folds the whole segment again, and what follows it reads as if both had stood from the start.
+  restamped.applyScores({ '/q.js': 'N' });
   restamped.ingest([step('s6', 3400)]);
-  const nothingSelected = makeEngine({ resolveResourcePolicy: () => ({ selectedByDefault: false, defaultDiscardReason: null }) });
-  nothingSelected.ingest([...records, ...more, step('s6', 3400)]);
-  assert.deepEqual(position(restamped), position(nothingSelected));
-  assert.deepEqual(increments(restamped), increments(nothingSelected));
+  const bothFromStart = makeEngine();
+  bothFromStart.ingest(held('/r.js', 600));
+  bothFromStart.applyScores({ '/r.js': 'N' });
+  bothFromStart.ingest([...steps(1000, 1400, 1900), step('s4', 2300), whole('/q.js', 200), fileValuesAt({ '/q.js': 200 })]);
+  bothFromStart.applyScores({ '/q.js': 'N' });
+  bothFromStart.ingest([step('s5', 2900), step('s6', 3400)]);
+  assert.deepEqual(position(restamped), position(bothFromStart));
+  assert.deepEqual(increments(restamped), increments(bothFromStart));
 });
 
 test('a segment whose epoch policy resolves no ratio keeps its frames and carries no stamp until a refresh resolves one', () => {
   let policy = null;
   const engine = createMeasurementEngine({
     resolveModelPolicy: () => policy,
-    resolveResourcePolicy: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
   });
   engine.ingest(steps(1000, 1500, 2000));
   assert.equal(engine.getStatus().rateLamp.reliable, false);
@@ -410,22 +415,21 @@ test('a segment whose epoch policy resolves no ratio keeps its frames and carrie
 });
 
 // The direction test/measurement-engine.position.test.js `carries no stamp until a refresh resolves one`
-// leaves open, on every entry that re-stamps: a segment the epoch policy never priced still accepts an
-// override set, and a segment that had a ratio gives every stamp back when the policy stops resolving one.
+// leaves open, on every entry that re-stamps: a segment the epoch policy never priced still accepts a
+// score batch, and a segment that had a ratio gives every stamp back when the policy stops resolving one.
 // Either way the recorded frames stay and the read goes unreliable rather than keeping stamps the current
 // policy cannot produce.
-test('an override set under an unresolved ratio stamps nothing; a refresh that loses it clears the stamps; the frames survive both', () => {
+test('a score batch under an unresolved ratio stamps nothing; a refresh that loses it clears the stamps; the frames survive both', () => {
   let policy = null;
   const engineOffPolicy = () => createMeasurementEngine({
     resolveModelPolicy: () => policy,
-    resolveResourcePolicy: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
   });
   const stepRecords = steps(1000, 1500, 2000);
-  const records = [whole('/r.js', 600), ...stepRecords];
+  const records = [...held('/r.js', 600), ...stepRecords];
 
   const unresolved = engineOffPolicy();
   unresolved.ingest(records);
-  assert.equal(unresolved.replaceResourceOverrides({ '/r.js': 'exclude' }).changed, true);
+  assert.equal(unresolved.applyScores({ '/r.js': 'N' }).changed, true);
   assert.equal(unresolved.getHistory().length, stepRecords.length);
   assert.ok(unresolved.getHistory().every(p => p.u === null));
 
@@ -445,25 +449,15 @@ test('readScenario while unreliable is { reliable: false }', () => {
   assert.deepEqual(engine.readScenario({}), { reliable: false });
 });
 
-test('replaceResourceOverrides re-stamps every step of the segment; the first frame stays u = 0', () => {
+test('applyScores re-stamps every step of the segment; the first frame stays u = 0', () => {
   const engine = makeEngine();
-  engine.ingest([whole('/r.js', 600), ...steps(1000, 1400, 1900)]);
+  engine.ingest([...held('/r.js', 600), ...steps(1000, 1400, 1900)]);
   const before = engine.getHistory();
-  engine.replaceResourceOverrides({ '/r.js': 'exclude' });
+  engine.applyScores({ '/r.js': 'N' });
   const after = engine.getHistory();
   assert.equal(after[0].u, 0);
   assert.ok(after[2].u > before[2].u, 'a smaller baseline speeds every interval');
   assert.equal(after[1].bDefault, before[1].bDefault - 600);
-});
-
-test('refreshReadPolicies re-stamps under the new resource policy', () => {
-  let selected = true;
-  const engine = makeEngine({ resolveResourcePolicy: () => ({ selectedByDefault: selected, defaultDiscardReason: null }) });
-  engine.ingest([whole('/r.js', 600), ...steps(1000, 1400, 1900)]);
-  const before = engine.getHistory();
-  selected = false;
-  assert.equal(engine.refreshReadPolicies().changed, true);
-  assert.equal(engine.getHistory()[1].bDefault, before[1].bDefault - 600);
 });
 
 test('provisional is u_T < 1 on both sides of the sweet spot', () => {
@@ -562,11 +556,11 @@ test('a step that states no share leaves the rate the resident growth\'s, and a 
 
 test('each scenario prices the expected stock under its own baseline', () => {
   const engine = makeEngine();
-  // /r.js carries 600 into B = 1600 when selected, and out of B = 1000 when not. The stock of s2 is 2000: E is 0.5·1600 = 800 selected, 0.5·1000 = 500 excluded, over the resident growth 1000 − 600 and 1000.
-  engine.ingest([shared('s1', 1000, 1, 0), whole('/r.js', 600), shared('s2', 2000, 2, 0.5)]);
+  // /r.js carries 600 into B = 1600 when scored A, and out of B = 1000 at N. The stock of s2 is 2000: E is 0.5·1600 = 800 at A, 0.5·1000 = 500 at N, over the resident growth 1000 − 600 and 1000.
+  engine.ingest([shared('s1', 1000, 1, 0), ...held('/r.js', 600), shared('s2', 2000, 2, 0.5)]);
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, 400 + 800);
-  assert.equal(engine.readScenario({ '/r.js': 'exclude' }).gBar, 1000 + 500);
-  engine.replaceResourceOverrides({ '/r.js': 'exclude' });
+  assert.equal(engine.readScenario({ '/r.js': 'N' }).gBar, 1000 + 500);
+  engine.applyScores({ '/r.js': 'N' });
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, 1000 + 500, 'Apply makes the default what Preview read');
 });
 

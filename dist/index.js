@@ -54,7 +54,7 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.11.5",
+      version: "0.12.0",
       description: "Local Claude Code context-cost monitor, transcript replay, buckets, and handoff",
       type: "module",
       license: "MIT",
@@ -103,7 +103,6 @@ var init_package = __esm({
       dependencies: {
         "@modelcontextprotocol/sdk": "^1.0.0",
         express: "^4.19.2",
-        ignore: "^7.0.6",
         "web-tree-sitter": "^0.26.11",
         zod: "^3.23.8"
       },
@@ -192,12 +191,13 @@ function truncateToTokens(text, tokenLimit, ctp) {
   }
   return text;
 }
-var HISTORY_EXCERPT_CHARS, HISTORY_TOKEN_BUDGET, CJK_ONE;
+var HISTORY_EXCERPT_CHARS, HISTORY_TOKEN_BUDGET, CARRIER_TOKEN_BUDGET, CJK_ONE;
 var init_turn_history_budget = __esm({
   "lib/turn-history-budget.js"() {
     init_token_estimate();
     HISTORY_EXCERPT_CHARS = 200;
     HISTORY_TOKEN_BUDGET = 5e3;
+    CARRIER_TOKEN_BUDGET = 2e3;
     CJK_ONE = new RegExp(CJK_RE.source);
   }
 });
@@ -371,74 +371,8 @@ var init_dialogue_fold = __esm({
   }
 });
 
-// lib/landmarks.js
-function nucleus(cRatio, g, bDefault) {
-  if (cRatio <= 0 || g <= 0 || bDefault <= 0) return 0;
-  return Math.sqrt(2 * cRatio * g / bDefault);
-}
-var init_landmarks = __esm({
-  "lib/landmarks.js"() {
-  }
-});
-
-// lib/bill-regret.js
-function computeMovableFrac(cRatio, lBase, kStable) {
-  if (!(cRatio > 0) || !(lBase > 0) || !(kStable > 0)) return NaN;
-  const arm = Math.sqrt(2 * cRatio * lBase * kStable);
-  return arm / (arm + lBase + cRatio * kStable);
-}
-function computeBr(x, dhat, mf) {
-  const d = x - 1;
-  if (!(d > 0) || !(dhat > 0) || !(mf >= 0)) return NaN;
-  const u = d / dhat;
-  const ppFrac = (u - 1) * (u - 1) / (2 * u);
-  return mf * ppFrac;
-}
-function computePp(x, dhat) {
-  if (!Number.isFinite(x) || !Number.isFinite(dhat) || dhat <= 0) return null;
-  const u = (x - 1) / dhat;
-  if (!Number.isFinite(u) || u <= 0) return null;
-  return (u - 1) * (u - 1) / (2 * u);
-}
-function uAtBr(mf, brTarget) {
-  if (!Number.isFinite(mf) || mf <= 0) return Infinity;
-  if (!Number.isFinite(brTarget)) return Infinity;
-  if (brTarget <= 0) return 1;
-  const a = mf;
-  const b = -(2 * mf + 2 * brTarget);
-  const c = mf;
-  const disc = b * b - 4 * a * c;
-  if (disc < 0) return Infinity;
-  return (-b + Math.sqrt(disc)) / (2 * a);
-}
-function walletIntervalFor(mf, brTarget) {
-  const u = uAtBr(mf, brTarget);
-  if (!Number.isFinite(u)) return Infinity;
-  return u * u / 2;
-}
-function uLeftAtBr(mf, brTarget) {
-  return 1 / uAtBr(mf, brTarget);
-}
-function lampZone(br, { u, mf }) {
-  if (!Number.isFinite(br)) return "white";
-  if (u < 1) return u >= uLeftAtBr(mf, BR_AMBER) ? "green" : "white";
-  if (br >= BR_RED) return "red";
-  if (br >= BR_AMBER) return "amber";
-  return "green";
-}
-function wallPositionFor(cRatio) {
-  return 1 + cRatio;
-}
-var BR_AMBER, BR_RED;
-var init_bill_regret = __esm({
-  "lib/bill-regret.js"() {
-    BR_AMBER = 0.1;
-    BR_RED = 0.25;
-  }
-});
-
 // lib/constants.js
-var RECENT_STOP_EVENTS_LIMIT, RECENT_PROCESSED_HOOK_IDS_LIMIT, DEFAULT_CACHE_TTL, LONG_CACHE_TTL, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_PATHS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS;
+var RECENT_STOP_EVENTS_LIMIT, RECENT_PROCESSED_HOOK_IDS_LIMIT, DEFAULT_CACHE_TTL, LONG_CACHE_TTL, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_SCORE_BUDGETS;
 var init_constants = __esm({
   "lib/constants.js"() {
     RECENT_STOP_EVENTS_LIMIT = 32;
@@ -460,7 +394,7 @@ var init_constants = __esm({
       { match: /deepseek.*pro/i, ratio: 30 },
       { match: /deepseek/i, ratio: 50 }
     ];
-    DEFAULT_C_RATIO = 10;
+    DEFAULT_C_RATIO = 30;
     MODEL_PRICING_PRESETS = [
       {
         id: "opus-4.8",
@@ -508,10 +442,12 @@ var init_constants = __esm({
     COALESCED_PERSIST_MS = 2e3;
     IDLE_HEARTBEAT_MS = 5e3;
     CTP_TABLE = [
-      { match: /claude/i, ascii: 2.45, cjk: 0.59 },
+      { match: /claude/i, family: "Claude", ascii: 2.45, cjk: 0.59 },
       // Anthropic tokenizer (n=5881)
-      { match: /deepseek/i, ascii: 3.24, cjk: 0.94 }
+      { match: /deepseek/i, family: "DeepSeek", ascii: 3.24, cjk: 0.94 },
       // DeepSeek tokenizer (n=5265)
+      { match: /gpt/i, family: "GPT", ascii: 4.08, cjk: 1 }
+      // GPT family, pooled, CJK fixed (docs/research/2026-11-25-gpt-deepseek-ctp-calibration.md)
     ];
     DEFAULT_CTP = { ascii: 3, cjk: 1 };
     SKILL_FRAMING_TOKENS = 40;
@@ -525,7 +461,6 @@ var init_constants = __esm({
     GC_BATCH_LIMIT = 3;
     GC_REPLAY_MAX_FILE_BYTES = 5e7;
     GC_HANDOFF_MAX_AGE_DAYS = 90;
-    HANDOFF_MAX_PATHS = 50;
     HANDOFF_MAX_SUMMARY_CHARS = 1e4;
     HANDOFF_MAX_NEXT_TASK_CHARS = 2e3;
     LINEAGE_HEADLINE_TOKEN_BUDGET = 3e3;
@@ -546,12 +481,12 @@ var init_constants = __esm({
       alignCells: 4e6,
       evidenceFloor: 3
     };
+    FILE_SCORE_BUDGETS = { R: 400, S: 150 };
   }
 });
 
 // lib/handoff.js
-import { posix, isAbsolute, join as join2, normalize, resolve as resolvePath } from "node:path";
-import { homedir as homedir2 } from "node:os";
+import { normalize, resolve as resolvePath } from "node:path";
 import { readFileSync as readFileSync2, statSync } from "node:fs";
 import { createHash, randomInt as cryptoRandomInt } from "node:crypto";
 function redactSecrets(text) {
@@ -569,21 +504,6 @@ function generateLoadToken(summary, nextTask, randomInt) {
   while (words.length < 2) words.push(SUFFIX_WORDS[randomInt(SUFFIX_WORDS.length)]);
   const suffix = SUFFIX_WORDS[randomInt(SUFFIX_WORDS.length)];
   return [...words, suffix].join("-").toLowerCase();
-}
-function normalizeKeepPath(p, projectDir) {
-  const raw = String(p || "").replace(/\\/g, "/");
-  const norm = posix.normalize(raw);
-  if (norm.startsWith("..") || norm.split("/").includes(".."))
-    return { path: norm, invalid: true };
-  if (projectDir && norm.startsWith("/")) {
-    const pd = projectDir.replace(/\/+$/, "");
-    if (norm === pd || norm.startsWith(pd + "/"))
-      return { path: norm.slice(pd.length + 1) || ".", invalid: false };
-    return { path: norm, invalid: false, external: true };
-  }
-  if (norm.startsWith("/"))
-    return { path: norm, invalid: false, external: true };
-  return { path: norm.replace(/^\/+/, ""), invalid: false };
 }
 function cjkBigrams(text) {
   const out2 = [];
@@ -636,17 +556,18 @@ function hashFileContent(absPath) {
     return null;
   }
 }
+function unknownPrepareParameters(args2) {
+  const unknown2 = Object.keys(args2 ?? {}).filter((name2) => !PREPARE_PARAMETERS.includes(name2));
+  return unknown2.length > 0 ? unknown2 : null;
+}
 function projectEntry(entry) {
   if (!entry || typeof entry !== "object") return entry;
   const out2 = {};
   for (const key of AGENT_ENTRY_KEYS) if (entry[key] !== void 0) out2[key] = entry[key];
   return out2;
 }
-function canonicalResourcePath(rawPath, base) {
-  let p = rawPath;
-  if (p === "~" || p.startsWith("~/")) p = join2(homedir2(), p.slice(1));
-  const abs = isAbsolute(p) ? p : resolvePath(base || "/", p);
-  return normalize(abs).split("\\").join("/");
+function canonicalResourcePath(rawPath) {
+  return normalize(rawPath).split("\\").join("/");
 }
 function collapseLineRanges(lineNumbers) {
   const sorted = [...lineNumbers].sort((a, b) => a - b);
@@ -686,25 +607,11 @@ function createHandoffComposition({
       return null;
     }
   }
-  function normalizeSkills(skillsToKeep) {
-    return Array.isArray(skillsToKeep) ? [...new Set(skillsToKeep.filter((name2) => typeof name2 === "string" && name2.length > 0))] : [];
-  }
   function payloadOf(entries, skills) {
     return skills.length ? { paths: entries, skills } : entries;
   }
-  function readPayload(json) {
-    const payload = JSON.parse(json);
-    return Array.isArray(payload) ? { entries: payload, skills: [] } : { entries: payload.paths, skills: payload.skills ?? [] };
-  }
   const redactNextTask = (nextTask) => nextTask != null && String(nextTask) !== "" ? redactSecrets(String(nextTask)) : null;
-  function checkInput({ pathsToKeep, summary, nextTask }, { creating }) {
-    if (pathsToKeep == null) {
-      if (creating) return { status: "error", error: "paths_to_keep_required", instruction: newHandoffInstruction };
-    } else if (!Array.isArray(pathsToKeep)) {
-      return { status: "error", error: "invalid_paths_to_keep" };
-    } else if (pathsToKeep.length > HANDOFF_MAX_PATHS) {
-      return { status: "error", error: "too_many_paths", max_paths: HANDOFF_MAX_PATHS, actual_paths: pathsToKeep.length };
-    }
+  function checkInput({ summary, nextTask }, { creating }) {
     if (summary != null || creating) {
       if (typeof summary !== "string" || summary.length === 0) {
         return { status: "error", error: "summary_required", instruction: newHandoffInstruction };
@@ -735,7 +642,7 @@ function createHandoffComposition({
       searchTerms: [cjkBigrams(summary), nextTask ? cjkBigrams(nextTask) : ""].filter(Boolean).join(" ")
     };
   }
-  function composePaths({ pathsToKeep, skills, measurement, filePaths, ctp, projectRoot, symbolRangesFor, rateForKept }) {
+  function composePaths({ kept, measurement, filePaths, ctp, projectRoot }) {
     const snapshotPaths = filePaths.map((row, index) => ({
       id: "b" + index,
       raw_path: row.path,
@@ -745,107 +652,23 @@ function createHandoffComposition({
       whole_bytes: null,
       lastTurn: row.lastTurn ?? null
     }));
-    const invalidPaths = [];
-    const unknownPaths = [];
-    const keptEntries = [];
-    const seenPaths = /* @__PURE__ */ new Set();
-    for (const raw of pathsToKeep) {
-      if (!raw || typeof raw !== "object" || typeof raw.path !== "string") {
-        invalidPaths.push(raw);
-        continue;
-      }
-      const { path: path3, invalid } = normalizeKeepPath(raw.path, projectRoot);
-      if (invalid) {
-        invalidPaths.push(raw);
-        continue;
-      }
-      if (seenPaths.has(path3)) continue;
-      seenPaths.add(path3);
-      const symbols = Array.isArray(raw.symbols) ? raw.symbols.filter((name2) => typeof name2 === "string") : void 0;
-      keptEntries.push({ path: path3, symbols: symbols && symbols.length ? symbols : void 0 });
-    }
-    const canonicalBase = projectRoot || process.cwd();
-    const keptCanon = (relative) => canonicalResourcePath(relative, canonicalBase);
-    for (const entry of keptEntries) {
-      const absolute = keptCanon(entry.path);
-      const exact = snapshotPaths.filter((candidate) => candidate.canonical_path === absolute || candidate.raw_path === absolute || candidate.raw_path === entry.path);
-      const suffix = snapshotPaths.filter((candidate) => candidate.canonical_path && candidate.canonical_path.endsWith("/" + entry.path) || candidate.raw_path.endsWith("/" + entry.path));
-      const matches = exact.length ? exact : suffix;
-      let hashTarget = null;
-      if (matches.length === 1) {
-        entry.bucket_id = matches[0].id;
-        entry.match_status = "exact";
-        if (matches[0].canonical_path == null) matches[0].canonical_path = keptCanon(matches[0].raw_path);
-        if (matches[0].whole_bytes == null) {
-          try {
-            const stat = statFile(matches[0].canonical_path);
-            if (stat.isFile()) matches[0].whole_bytes = stat.size;
-          } catch {
-          }
-        }
-        hashTarget = matches[0].canonical_path;
-      } else if (matches.length > 1) {
-        entry.bucket_id = null;
-        entry.match_status = "ambiguous";
-        entry.candidate_bucket_ids = matches.map((candidate) => candidate.id);
-      } else {
-        entry.bucket_id = null;
-        entry.match_status = "unmatched";
-      }
-      entry.hp = hashTarget ? hashFile(hashTarget) : null;
-      entry.total_line_count = hashTarget ? countFileLinesBounded(hashTarget) : null;
-    }
-    const known = new Map(filePaths.map((row) => [row.path, { tokens: row.tokens, lastTurn: row.lastTurn }]));
-    const resolvedPaths = [];
-    const keptKeys = [];
-    let keptTokens = 0;
-    for (const entry of keptEntries) {
-      const matches = [];
-      for (const [key, info2] of known) {
-        if (key === entry.path || key.endsWith("/" + entry.path)) matches.push({ key, ...info2 });
-      }
-      if (matches.length > 1) {
-        matches.sort((a, b) => b.lastTurn - a.lastTurn);
-        keptTokens += matches[0].tokens;
-        keptKeys.push(matches[0].key);
-        resolvedPaths.push({ from: entry.path, to: matches[0].key });
-      } else if (matches.length === 1) {
-        keptTokens += matches[0].tokens;
-        keptKeys.push(matches[0].key);
-      } else {
-        unknownPaths.push(entry.path);
-      }
-    }
-    for (const entry of keptEntries) {
-      const row = filePaths.find((candidate) => candidate.path === entry.path) ?? filePaths.find((candidate) => candidate.path.endsWith("/" + entry.path));
-      if (!row) continue;
-      const lineNumbers = Array.isArray(row.lineNumbers) ? row.lineNumbers : [];
-      if (!row.fullSnapshot && lineNumbers.length > 0) entry.lines = collapseLineRanges(lineNumbers);
-      if (entry.symbols && entry.symbols.length > 0) {
-        const ranges = symbolRangesFor({ path: row.path, symbols: entry.symbols, lineNumbers });
-        if (ranges && Object.keys(ranges).length > 0) {
-          entry.symbolRanges = ranges;
-          delete entry.symbols;
+    const entries = kept.files.map(({ path, lines: numbers }) => {
+      const lines = collapseLineRanges(numbers);
+      const candidate = snapshotPaths.find((row) => row.raw_path === path);
+      const entry = { path, lines, bucket_id: candidate?.id ?? null, match_status: candidate ? "exact" : "unmatched" };
+      if (candidate) {
+        candidate.canonical_path = canonicalResourcePath(path);
+        try {
+          const stat = statFile(candidate.canonical_path);
+          if (stat.isFile()) candidate.whole_bytes = stat.size;
+        } catch {
         }
       }
-    }
-    for (const entry of keptEntries) {
-      if (Array.isArray(entry.lines) && entry.lines.length > 0) {
-        entry.selected_line_count = entry.lines.reduce((n, [a, b]) => n + (b - a + 1), 0);
-      } else if (entry.symbolRanges && typeof entry.symbolRanges === "object") {
-        const allRanges = Object.values(entry.symbolRanges).flat().sort((a, b) => a[0] - b[0]);
-        let count = 0;
-        let prevEnd = -1;
-        for (const [a, b] of allRanges) {
-          const start2 = Math.max(a, prevEnd + 1);
-          if (start2 <= b) count += b - start2 + 1;
-          prevEnd = Math.max(prevEnd, b);
-        }
-        entry.selected_line_count = count;
-      } else {
-        entry.selected_line_count = entry.total_line_count ?? null;
-      }
-    }
+      entry.hp = hashFile(path);
+      entry.total_line_count = countFileLinesBounded(path);
+      entry.selected_line_count = lines.reduce((n, [a, b]) => n + (b - a + 1), 0);
+      return entry;
+    });
     const bucketSnapshot = JSON.stringify({
       v: 1,
       ctp_version: ctp.version,
@@ -853,9 +676,6 @@ function createHandoffComposition({
       total_candidates: snapshotPaths.length,
       paths: snapshotPaths
     });
-    let allPathTokens = 0;
-    for (const row of filePaths) allPathTokens += row.tokens || 0;
-    const discardedTokens = Math.max(0, allPathTokens - keptTokens);
     const m = measurement.measurement;
     const bDefault = m.B > 0 && m.cRatio > 0 ? m.bDefault : m.B;
     const dead = m.dead;
@@ -873,46 +693,24 @@ function createHandoffComposition({
       session_floor: sessionFloor,
       residual: Math.max(0, m.L - m.B)
     };
-    const bKept = keptTokens > 0 ? keptTokens + sessionFloor : null;
-    const preparedStats = bKept && m.cRatio > 0 ? (() => {
-      const gKept = rateForKept(keptKeys);
-      const dhatKept = nucleus(m.cRatio, gKept, bKept);
-      const mfKept = computeMovableFrac(m.cRatio, bKept, gKept);
-      const xKept = m.L / bKept;
-      const brKept = dhatKept > 0 && Number.isFinite(mfKept) ? computeBr(xKept, dhatKept, mfKept) : null;
-      return { b_kept: bKept, dead, session_floor: sessionFloor, g: gKept, mf: mfKept, br: brKept, pp: computePp(xKept, dhatKept), dhat: dhatKept, x: xKept };
-    })() : null;
     return {
-      payload: JSON.stringify(payloadOf(keptEntries, skills)),
-      keptPaths: keptEntries.length,
-      keptTokens,
-      discardedTokens,
+      payload: JSON.stringify(payloadOf(entries, kept.skills)),
+      keptPaths: entries.length,
+      keptTokens: kept.keptTokens,
       preparedAtTurn: measurement.turnSeq,
       previousStats: JSON.stringify(previousStats),
-      preparedStats: preparedStats ? JSON.stringify(preparedStats) : null,
-      bucketSnapshot,
-      unknownPaths,
-      invalidPaths,
-      resolvedPaths
+      bucketSnapshot
     };
   }
-  function composePrepared({ input, measurement, filePaths, ctp, projectRoot, symbolRangesFor, rateForKept }) {
-    const { pathsToKeep, skillsToKeep, summary, nextTask } = input ?? {};
-    const invalid = checkInput({ pathsToKeep, summary, nextTask }, { creating: true });
+  const RETIRED_COLUMNS = { discardedTokens: null, preparedStats: null };
+  function composePrepared({ input, measurement, filePaths, kept, ctp, projectRoot }) {
+    const { summary, nextTask } = input ?? {};
+    const invalid = checkInput({ summary, nextTask }, { creating: true });
     if (invalid) return invalid;
     const redSummary = redactSecrets(summary);
     const redNext = redactNextTask(nextTask);
     const text = composeText({ summary: redSummary, nextTask: redNext, ctp });
-    const paths = composePaths({
-      pathsToKeep,
-      skills: normalizeSkills(skillsToKeep),
-      measurement,
-      filePaths,
-      ctp,
-      projectRoot,
-      symbolRangesFor,
-      rateForKept
-    });
+    const paths = composePaths({ kept, measurement, filePaths, ctp, projectRoot });
     return {
       row: {
         pathsToKeep: paths.payload,
@@ -920,54 +718,26 @@ function createHandoffComposition({
         nextTask: redNext,
         summaryTokens: text.summaryTokens,
         keptTokens: paths.keptTokens,
-        discardedTokens: paths.discardedTokens,
+        ...RETIRED_COLUMNS,
         preparedAtTurn: paths.preparedAtTurn,
         previousStats: paths.previousStats,
-        preparedStats: paths.preparedStats,
         searchTerms: text.searchTerms,
         bucketSnapshot: paths.bucketSnapshot
       },
-      response: {
-        kept_paths: paths.keptPaths,
-        kept_tokens: paths.keptTokens,
-        discarded_tokens: paths.discardedTokens,
-        summary_tokens: text.summaryTokens,
-        unknown_paths: paths.unknownPaths,
-        invalid_paths: paths.invalidPaths
-      },
-      resolvedPaths: paths.resolvedPaths,
+      response: { kept_paths: paths.keptPaths, kept_tokens: paths.keptTokens, summary_tokens: text.summaryTokens },
       tokenSeed: { summary: redSummary, nextTask: redNext }
     };
   }
-  function composePatched({
-    stored,
-    input,
-    measurement,
-    filePaths,
-    ctp,
-    projectRoot,
-    symbolRangesFor,
-    rateForKept,
-    transcriptPath
-  }) {
-    const { pathsToKeep, skillsToKeep, summary, nextTask } = input ?? {};
-    const patched = [["summary", summary], ["next_task", nextTask], ["paths_to_keep", pathsToKeep], ["skills_to_keep", skillsToKeep]].filter(([, value]) => value != null).map(([name2]) => name2);
-    if (patched.length === 0) return { status: "error", error: "nothing_to_patch", instruction: nothingToPatchInstruction };
-    const invalid = checkInput({ pathsToKeep, summary, nextTask }, { creating: false });
+  function composePatched({ stored, input, measurement, filePaths, kept, ctp, projectRoot, transcriptPath }) {
+    const { summary, nextTask } = input ?? {};
+    const invalid = checkInput({ summary, nextTask }, { creating: false });
     if (invalid) return invalid;
+    const patched = [["summary", summary], ["next_task", nextTask]].filter(([, value]) => value != null).map(([name2]) => name2).concat(["paths_to_keep", "skills_to_keep"]);
     const row = {
-      pathsToKeep: stored.pathsToKeep,
       summary: stored.summary,
       nextTask: stored.nextTask,
       summaryTokens: stored.summaryTokens,
-      keptTokens: stored.keptTokens,
-      discardedTokens: stored.discardedTokens,
-      preparedAtTurn: stored.preparedAtTurn,
-      previousStats: stored.previousStats,
-      preparedStats: stored.preparedStats,
-      searchTerms: stored.searchTerms,
-      bucketSnapshot: stored.bucketSnapshot,
-      transcriptPath: stored.transcriptPath
+      searchTerms: stored.searchTerms
     };
     if (summary != null || nextTask != null) {
       const effective = {
@@ -976,54 +746,25 @@ function createHandoffComposition({
       };
       Object.assign(row, effective, composeText({ ...effective, ctp }));
     }
-    let paths = null;
-    let keptPaths;
-    if (pathsToKeep != null) {
-      paths = composePaths({
-        pathsToKeep,
-        skills: skillsToKeep != null ? normalizeSkills(skillsToKeep) : readPayload(stored.pathsToKeep).skills,
-        measurement,
-        filePaths,
-        ctp,
-        projectRoot,
-        symbolRangesFor,
-        rateForKept
-      });
-      Object.assign(row, {
-        pathsToKeep: paths.payload,
-        keptTokens: paths.keptTokens,
-        discardedTokens: paths.discardedTokens,
-        preparedAtTurn: paths.preparedAtTurn,
-        previousStats: paths.previousStats,
-        preparedStats: paths.preparedStats,
-        bucketSnapshot: paths.bucketSnapshot,
-        transcriptPath
-      });
-      keptPaths = paths.keptPaths;
-    } else {
-      const { entries } = readPayload(stored.pathsToKeep);
-      if (skillsToKeep != null) row.pathsToKeep = JSON.stringify(payloadOf(entries, normalizeSkills(skillsToKeep)));
-      keptPaths = entries.length;
-    }
-    const response = {
-      kept_paths: keptPaths,
-      kept_tokens: row.keptTokens,
-      discarded_tokens: row.discardedTokens,
-      summary_tokens: row.summaryTokens
-    };
-    if (paths) {
-      response.unknown_paths = paths.unknownPaths;
-      response.invalid_paths = paths.invalidPaths;
-    }
-    return { row, response, resolvedPaths: paths ? paths.resolvedPaths : [], patched };
+    const paths = composePaths({ kept, measurement, filePaths, ctp, projectRoot });
+    Object.assign(row, {
+      pathsToKeep: paths.payload,
+      keptTokens: paths.keptTokens,
+      ...RETIRED_COLUMNS,
+      preparedAtTurn: paths.preparedAtTurn,
+      previousStats: paths.previousStats,
+      bucketSnapshot: paths.bucketSnapshot,
+      transcriptPath
+    });
+    const response = { kept_paths: paths.keptPaths, kept_tokens: paths.keptTokens, summary_tokens: row.summaryTokens };
+    return { row, response, patched };
   }
   function* candidateTokens(tokenSeed) {
     for (let attempt = 0; attempt < HANDOFF_TOKEN_MAX_RETRIES; attempt++) {
       yield generateLoadToken(tokenSeed.summary, tokenSeed.nextTask, randomInt);
     }
   }
-  const newHandoffInstruction = "A new handoff needs both summary and paths_to_keep; to revise an undelivered handoff, pass its load_token with only the parameters to change.";
-  const nothingToPatchInstruction = "Pass at least one of summary, next_task, paths_to_keep, skills_to_keep.";
+  const newHandoffInstruction = "A new handoff needs a summary; to revise an undelivered handoff, pass its load_token with only the parameters to change.";
   const instructionFor = (loadToken) => `Handoff prepared. Token: ${loadToken}. Please use the context reset the host offers when ready.`;
   const searchExpression = (query, queryMode) => buildFtsMatch(String(query ?? ""), queryMode === "advanced" ? "advanced" : "plain");
   function searchResponse(results) {
@@ -1051,28 +792,7 @@ function createHandoffComposition({
       }))
     };
   }
-  function renderResolution(storedRanges, facts) {
-    const stored = Object.entries(storedRanges);
-    if (!facts.parsed) {
-      return stored.map(([name2, ranges]) => `${name2} \u2014 parser not ready; originally at lines ${flatRanges(ranges)}`);
-    }
-    if (!facts.readable) {
-      return stored.map(([name2, ranges]) => `${name2} \u2014 file removed; originally at lines ${flatRanges(ranges)}`);
-    }
-    if (facts.resolved.length === 0 && facts.stale.length > 0) {
-      const allNames = facts.stale.map((entry) => entry.name).join(", ");
-      return [`\u26A0\uFE0F all symbols stale (${allNames}) \u2014 file may have been refactored`].concat(
-        facts.stale.map(({ name: name2, storedRanges: ranges }) => `${name2} \u2014 symbol not found; originally at lines ${flatRanges(ranges)}`)
-      );
-    }
-    const output = [];
-    for (const { name: name2, startLine, endLine } of facts.resolved) output.push(`${name2} (lines ${startLine}-${endLine})`);
-    for (const { name: name2, storedRanges: ranges } of facts.stale) {
-      output.push(`${name2} \u2014 symbol not found in current file; originally at lines ${flatRanges(ranges)}`);
-    }
-    return output;
-  }
-  async function projectDelivered(row, { resolveSymbols }) {
+  function projectDelivered(row) {
     let parsed;
     try {
       parsed = JSON.parse(row.pathsToKeep || "{}");
@@ -1080,16 +800,7 @@ function createHandoffComposition({
       return { found: false, status: "error", error: "corrupt_handoff" };
     }
     const rawPaths = Array.isArray(parsed) ? parsed : parsed.paths || [];
-    const paths = [];
-    for (const entry of Array.isArray(rawPaths) ? rawPaths : []) {
-      const projected = projectEntry(entry);
-      if (entry.symbolRanges && typeof entry.symbolRanges === "object") {
-        const facts = entry.path ? await resolveSymbols({ path: entry.path, symbolRanges: entry.symbolRanges, projectDir: row.projectId }) : null;
-        projected.resolvedSymbols = facts ? renderResolution(entry.symbolRanges, facts) : [];
-        delete projected.symbolRanges;
-      }
-      paths.push(projected);
-    }
+    const paths = (Array.isArray(rawPaths) ? rawPaths : []).map(projectEntry);
     const skills = Array.isArray(parsed) ? void 0 : parsed.skills?.length ? parsed.skills : void 0;
     const out2 = {
       found: true,
@@ -1134,11 +845,9 @@ function createHandoffComposition({
     countFileLinesBounded
   };
 }
-var STOP_WORDS, SUFFIX_WORDS, SECRET_PATTERNS, isCjk, HASH_MAX_BYTES, AGENT_ENTRY_KEYS, flatRanges;
+var STOP_WORDS, SUFFIX_WORDS, SECRET_PATTERNS, isCjk, HASH_MAX_BYTES, PREPARE_PARAMETERS, unknownPrepareReply, AGENT_ENTRY_KEYS;
 var init_handoff = __esm({
   "lib/handoff.js"() {
-    init_landmarks();
-    init_bill_regret();
     init_token_estimate();
     init_constants();
     STOP_WORDS = /* @__PURE__ */ new Set([
@@ -1544,8 +1253,14 @@ var init_handoff = __esm({
       return c >= 13312 && c <= 40959 || c >= 12352 && c <= 12543 || c >= 44032 && c <= 55203 || c >= 63744 && c <= 64255;
     };
     HASH_MAX_BYTES = 8 * 1024 * 1024;
-    AGENT_ENTRY_KEYS = ["path", "symbols", "lines", "symbolRanges", "resolvedSymbols"];
-    flatRanges = (ranges) => ranges.map(([a, b]) => `${a}-${b}`).join(", ");
+    PREPARE_PARAMETERS = ["summary", "next_task", "load_token"];
+    unknownPrepareReply = (unknown2) => ({
+      status: "error",
+      error: "unknown_parameters",
+      parameters: unknown2,
+      instruction: `prepare_handoff takes ${PREPARE_PARAMETERS.join(", ")}; what a handoff keeps is set with apply_scores.`
+    });
+    AGENT_ENTRY_KEYS = ["path", "lines"];
   }
 });
 
@@ -1595,16 +1310,16 @@ function admitsTurn({ window: window2 }, timestamp) {
   if (timestamp == null) return true;
   return timestamp <= window2.through && (window2.after === null || timestamp > window2.after);
 }
-async function readHistorySource({ dialogueSource, dialogueProjection }, sourceLocator) {
-  const read = await dialogueSource.read(sourceLocator);
-  if (read.status !== "ok") return { readable: false, folds: [], turns: [] };
+async function readHistorySource({ dialogueSource, dialogueProjection }, sourceLocator, options) {
+  const read = await dialogueSource.read(sourceLocator, options);
+  if (read.status !== "ok") return { readable: false, folds: [], turns: [], carrierRows: [] };
   const { folds } = dialogueProjection.project(read.observations);
-  return { readable: true, folds, turns: dialogueProjection.groupTurns(enumerateDialogueLines(folds)) };
+  return { readable: true, folds, turns: dialogueProjection.groupTurns(enumerateDialogueLines(folds)), carrierRows: read.carrierRows ?? [] };
 }
-function createHistoryReader(history) {
+function createHistoryReader(history, options) {
   const reads = /* @__PURE__ */ new Map();
   return (sourceLocator) => {
-    if (!reads.has(sourceLocator)) reads.set(sourceLocator, readHistorySource(history, sourceLocator));
+    if (!reads.has(sourceLocator)) reads.set(sourceLocator, readHistorySource(history, sourceLocator, options));
     return reads.get(sourceLocator);
   };
 }
@@ -1852,9 +1567,12 @@ function withPageRecovery(result) {
   }
   return result;
 }
-function withSearchRecovery(result, { hitRecovery } = {}) {
+function withSearchRecovery(result, { hitRecovery, scoped = false } = {}) {
   if (result?.error === "search_unavailable") {
     return { ...result, recovery: PAGE_IS_THE_FALLBACK };
+  }
+  if (result?.found === false && scoped) {
+    return { ...result, recovery: "That turn does not hold the literal; the rest of the history may. Search again without scope." };
   }
   if (result?.found === false) {
     return { ...result, recovery: "No readable transcript holds that literal; a near-miss misses like an absent one. Search a shorter fragment or a token seen verbatim \u2014 an id, a path, a commit hash \u2014 or call turn_locate with a remembered term for candidate turns and the wording actually used." };
@@ -1923,8 +1641,8 @@ __export(store_exports, {
 });
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync as mkdirSync2, statSync as statSync2 } from "node:fs";
-import { join as join3, dirname } from "node:path";
-import { homedir as homedir3 } from "node:os";
+import { join as join2, dirname } from "node:path";
+import { homedir as homedir2 } from "node:os";
 import { performance as performance2 } from "node:perf_hooks";
 function migrateProfileToSegment(db) {
   db.exec("ALTER TABLE profile RENAME TO profile_v1");
@@ -2201,7 +1919,7 @@ function closeStore(store) {
   store._db.close();
 }
 function defaultDbPath() {
-  return join3(homedir3(), ".session-watcher", "store.sqlite");
+  return join2(homedir2(), ".session-watcher", "store.sqlite");
 }
 function initStore(dbPath) {
   if (_instance) closeStore(_instance);
@@ -2914,14 +2632,14 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
         this.deleteSession(sessionId);
       }
       // --- Line-level operations (paths + lines tables) ---
-      setLines(sessionId, path3, entries) {
+      setLines(sessionId, path, entries) {
         const now = Date.now();
         this._db.exec("BEGIN IMMEDIATE");
         try {
-          this._stmts.setDelta.run(sessionId, path3, 0, now);
-          this._stmts.clearLines.run(sessionId, path3);
+          this._stmts.setDelta.run(sessionId, path, 0, now);
+          this._stmts.clearLines.run(sessionId, path);
           for (const [lineNum, chars] of entries) {
-            this._stmts.insertLine.run(sessionId, path3, lineNum, chars);
+            this._stmts.insertLine.run(sessionId, path, lineNum, chars);
           }
           this._stmts.touchSession.run(sessionId, now, now, null, null);
           this._db.exec("COMMIT");
@@ -2930,13 +2648,13 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           throw e;
         }
       }
-      updateLines(sessionId, path3, entries) {
+      updateLines(sessionId, path, entries) {
         const now = Date.now();
         this._db.exec("BEGIN IMMEDIATE");
         try {
-          this._stmts.upsertPath.run(sessionId, path3, now);
+          this._stmts.upsertPath.run(sessionId, path, now);
           for (const [lineNum, chars] of entries) {
-            this._stmts.insertLine.run(sessionId, path3, lineNum, chars);
+            this._stmts.insertLine.run(sessionId, path, lineNum, chars);
           }
           this._stmts.touchSession.run(sessionId, now, now, null, null);
           this._db.exec("COMMIT");
@@ -2945,11 +2663,11 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           throw e;
         }
       }
-      addEditDelta(sessionId, path3, delta) {
+      addEditDelta(sessionId, path, delta) {
         const now = Date.now();
         this._db.exec("BEGIN IMMEDIATE");
         try {
-          this._stmts.addDelta.run(sessionId, path3, delta, now);
+          this._stmts.addDelta.run(sessionId, path, delta, now);
           this._stmts.touchSession.run(sessionId, now, now, null, null);
           this._db.exec("COMMIT");
         } catch (e) {
@@ -2957,8 +2675,8 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           throw e;
         }
       }
-      getPathTotal(sessionId, path3) {
-        const row = this._stmts.pathTotal.get(sessionId, path3);
+      getPathTotal(sessionId, path) {
+        const row = this._stmts.pathTotal.get(sessionId, path);
         return row ? row.total : 0;
       }
       getAllPathTotals(sessionId) {
@@ -2967,11 +2685,11 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
         for (const row of rows) map.set(row.path, row.total);
         return map;
       }
-      clearPath(sessionId, path3) {
+      clearPath(sessionId, path) {
         this._db.exec("BEGIN IMMEDIATE");
         try {
-          this._stmts.clearLines.run(sessionId, path3);
-          this._stmts.clearPathMeta.run(sessionId, path3);
+          this._stmts.clearLines.run(sessionId, path);
+          this._stmts.clearPathMeta.run(sessionId, path);
           this._db.exec("COMMIT");
         } catch (e) {
           this._db.exec("ROLLBACK");
@@ -3346,6 +3064,44 @@ var init_ledger_schema = __esm({
   }
 });
 
+// lib/bill-regret.js
+function uAtBr(mf, brTarget) {
+  if (!Number.isFinite(mf) || mf <= 0) return Infinity;
+  if (!Number.isFinite(brTarget)) return Infinity;
+  if (brTarget <= 0) return 1;
+  const a = mf;
+  const b = -(2 * mf + 2 * brTarget);
+  const c = mf;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return Infinity;
+  return (-b + Math.sqrt(disc)) / (2 * a);
+}
+function walletIntervalFor(mf, brTarget) {
+  const u = uAtBr(mf, brTarget);
+  if (!Number.isFinite(u)) return Infinity;
+  return u * u / 2;
+}
+function uLeftAtBr(mf, brTarget) {
+  return 1 / uAtBr(mf, brTarget);
+}
+function lampZone(br, { u, mf }) {
+  if (!Number.isFinite(br)) return "white";
+  if (u < 1) return u >= uLeftAtBr(mf, BR_AMBER) ? "green" : "white";
+  if (br >= BR_RED) return "red";
+  if (br >= BR_AMBER) return "amber";
+  return "green";
+}
+function wallPositionFor(cRatio) {
+  return 1 + cRatio;
+}
+var BR_AMBER, BR_RED;
+var init_bill_regret = __esm({
+  "lib/bill-regret.js"() {
+    BR_AMBER = 0.1;
+    BR_RED = 0.25;
+  }
+});
+
 // lib/rate-lamp-store.js
 function stateKeyOf({ segmentId, model, cRatio, baselineFingerprint, contextCap, schemaVersion }) {
   return JSON.stringify([segmentId, model, cRatio, baselineFingerprint, contextCap, schemaVersion]);
@@ -3429,6 +3185,7 @@ function applyFoldedCallSample(prev, sample) {
   return s;
 }
 function drainFrame(ledger, frame) {
+  const fired = [];
   const preExisting = ledger.lastStopEvent;
   for (const sample of frame.samples) {
     if (!(sample.seq > ledger.lastAppliedFoldedCallSeq)) continue;
@@ -3447,9 +3204,11 @@ function drainFrame(ledger, frame) {
       };
       ledger.lastStopEvent = event;
       pushStopEventRing(ledger, event);
+      fired.push({ event, sample });
     }
   }
   ledger.currentTurnSeq = frame.turnSeq;
+  return fired;
 }
 function loadRateLampState(sessionId) {
   try {
@@ -3644,7 +3403,7 @@ function advanceRateLampToCurrent(watcher, sessionId, { forcePoll = false } = {}
   let frame = watcher.readRateLampFrame(ledger ? ledger.lastAppliedFoldedCallSeq : 0);
   const reliable = frame.status?.reliable === true;
   if (!reliable) {
-    if (!ledger) return { ledger: null, status: frame.status, bill: null };
+    if (!ledger) return { ledger: null, status: frame.status, bill: null, fired: [] };
     ledger = mutateLedger(ledger, "unreliable-frame", (l) => {
       l.pausedReason = frame.status?.unavailableReason || "insufficient_data";
       l.lastAppliedFoldedCallSeq = frame.foldedCallSeq;
@@ -3652,7 +3411,7 @@ function advanceRateLampToCurrent(watcher, sessionId, { forcePoll = false } = {}
     });
     _ledgers.set(sessionId, ledger);
     schedulePersist(sessionId);
-    return { ledger, status: frame.status, bill: null };
+    return { ledger, status: frame.status, bill: null, fired: [] };
   }
   const currentKey = stateKeyForStatus({ segment: frame.progress.segment });
   const seenRevision = _lastSeenRevision.get(sessionId);
@@ -3675,10 +3434,13 @@ function advanceRateLampToCurrent(watcher, sessionId, { forcePoll = false } = {}
     drained = { ...frame, samples: [] };
     _lastSeenRevision.set(sessionId, frame.streamRevision);
   }
-  ledger = mutateLedger(ledger, "advance-events", (l) => drainFrame(l, drained));
+  let fired;
+  ledger = mutateLedger(ledger, "advance-events", (l) => {
+    fired = drainFrame(l, drained);
+  });
   _ledgers.set(sessionId, ledger);
   schedulePersist(sessionId);
-  return { ledger, status: frame.status, bill: null };
+  return { ledger, status: frame.status, bill: null, fired: fired.map((reminder) => ({ ...reminder, segment: frame.progress.segment })) };
 }
 function getLiveLedger(sessionId) {
   return _ledgers.get(sessionId) ?? null;
@@ -3871,11 +3633,11 @@ function stripLinePrefix(line) {
   return { text: line, declaredLine: null, path: null };
 }
 function trimEnds(a, b, minTrim) {
-  const shared = Math.min(a.length, b.length);
+  const shared2 = Math.min(a.length, b.length);
   let head = 0;
-  while (head < shared && a[head] === b[head]) head++;
+  while (head < shared2 && a[head] === b[head]) head++;
   if (!(head >= minTrim)) head = 0;
-  const room = shared - head;
+  const room = shared2 - head;
   let tail = 0;
   while (tail < room && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
   if (!(tail >= minTrim)) tail = 0;
@@ -3939,25 +3701,78 @@ function readableText(tree, key, { size }, { fileBytes }) {
   if (text.includes("\0")) return unreadable("binary");
   return { status: "readable", text };
 }
-function readTreeWindows(tree, key, ranges, { fileBytes }) {
+function readTreeText(tree, key, { fileBytes }) {
   const stat = tree.stat(key);
   if (stat === null) return unreadable("missing");
   if (!stat.isFile) return unreadable("not-file");
-  const judged = readableText(tree, key, stat, { fileBytes });
-  if (judged.status !== "readable") return judged;
-  const all = splitLines(judged.text);
+  return readableText(tree, key, stat, { fileBytes });
+}
+function readableTextOf(tree, key, limits) {
+  const read = readTreeText(tree, key, limits);
+  return read.status === "readable" ? read.text : null;
+}
+function windowsOf(text, ranges) {
+  const all = splitLines(text);
   const windows = [];
   for (const { offset, limit } of ranges) {
-    const lines = all.slice(offset - 1, offset - 1 + limit).map((text, index) => ({ number: offset + index, text }));
+    const lines = all.slice(offset - 1, offset - 1 + limit).map((line, index) => ({ number: offset + index, text: line }));
     if (lines.length > 0 || all.length === 0 && offset === 1) windows.push({ offset, lines });
   }
-  return { status: "readable", totalLines: all.length, windows };
+  return { totalLines: all.length, windows };
 }
-var unreadable;
+function fittingLines(lines, room, apart) {
+  let rows = apart ? 1 + SEPARATOR.length : 0;
+  let best = { count: 0, length: 0 };
+  lines.forEach((line, index) => {
+    rows += 1 + rowOf(line).length;
+    const left = index + 1 < lines.length;
+    const length = rows + (left ? 1 + noticeOf(line.number).length : 0);
+    if (length <= room) best = { count: index + 1, length };
+  });
+  return best;
+}
+function renderFileEvidence(displayPath, { totalLines, runs }, { maxChars = Infinity } = {}) {
+  const header = headerOf(displayPath, totalLines);
+  const whole = [header];
+  let previous = null;
+  for (const { lines } of runs) {
+    if (lines.length === 0) continue;
+    if (apartFrom(previous, lines[0].number)) whole.push(SEPARATOR);
+    whole.push(...lines.map(rowOf));
+    previous = { last: lines.at(-1).number, capped: false };
+  }
+  const text = whole.join("\n");
+  const available = runs.map(({ lines }) => lines.length);
+  if (text.length <= maxChars) return { text, shown: available };
+  let room = maxChars - header.length;
+  if (room < 0) return null;
+  const parts2 = [header];
+  const shown = runs.map(() => 0);
+  previous = null;
+  runs.forEach(({ lines }, at) => {
+    if (lines.length === 0) return;
+    const apart = apartFrom(previous, lines[0].number);
+    const { count, length } = fittingLines(lines, room, apart);
+    if (count === 0) return;
+    const taken = lines.slice(0, count);
+    const capped = count < lines.length;
+    parts2.push(...apart ? [SEPARATOR] : [], ...taken.map(rowOf), ...capped ? [noticeOf(taken.at(-1).number)] : []);
+    shown[at] = count;
+    previous = { last: taken.at(-1).number, capped };
+    room -= length;
+  });
+  return shown.every((count) => count === 0) && available.some((count) => count > 0) ? null : { text: parts2.join("\n"), shown };
+}
+var unreadable, headerOf, SEPARATOR, rowOf, noticeOf, apartFrom;
 var init_working_tree_text = __esm({
   "lib/working-tree-text.js"() {
     init_line_align();
     unreadable = (reason) => ({ status: "unreadable", reason });
+    headerOf = (displayPath, totalLines) => `${displayPath} (total lines: ${totalLines})`;
+    SEPARATOR = "--";
+    rowOf = ({ number: number3, text }) => `${number3}: ${text}`;
+    noticeOf = (endLine) => `(Output capped after line ${endLine}. Use offset=${endLine + 1} to continue.)`;
+    apartFrom = (previous, first) => previous !== null && (previous.capped || first !== previous.last + 1);
   }
 });
 
@@ -3974,6 +3789,101 @@ function runsOf(numbers) {
 var init_carried_evidence = __esm({
   "lib/carried-evidence.js"() {
     init_working_tree_text();
+  }
+});
+
+// lib/resource-key.js
+var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf;
+var init_resource_key = __esm({
+  "lib/resource-key.js"() {
+    SKILL_RESOURCE_PREFIX = "skill:";
+    isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX);
+    skillKeyOf = (name2) => `${SKILL_RESOURCE_PREFIX}${name2}`;
+    skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length);
+    defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
+  }
+});
+
+// lib/resource-list.js
+import { isAbsolute } from "node:path";
+function directoryKeyOf(directory) {
+  if (typeof directory !== "string") return null;
+  return directory.replaceAll("\\", "/").replace(/\/+$/u, "");
+}
+function placesOf({ cwd, home }) {
+  return { cwd: directoryKeyOf(cwd) || null, home: directoryKeyOf(home) || null };
+}
+function writtenOf(key, { cwd, home }) {
+  if (cwd !== null && key.startsWith(`${cwd}/`)) return key.slice(cwd.length + 1);
+  if (home !== null && key.startsWith(`${home}/`)) return `${HOME_MARK}${key.slice(home.length + 1)}`;
+  return key;
+}
+function renderResourceList(resources, places) {
+  const known = placesOf(places);
+  const lines = (group, written) => group.map(({ key, column }) => ({ line: written(key), column })).sort(byLine).map(({ line, column }) => withColumn(line, column));
+  return {
+    files: lines(resources.filter(({ key }) => !isSkillKey(key)), (key) => writtenOf(key, known)),
+    skills: lines(resources.filter(({ key }) => isSkillKey(key)), (key) => key)
+  };
+}
+function resolveScoreKeys(scores, candidateKeys, places, realOf) {
+  const { cwd, home } = placesOf(places);
+  const candidates = new Set(candidateKeys);
+  const joinedOf = (key) => {
+    if (home !== null && key.startsWith(HOME_MARK)) return `${home}/${key.slice(HOME_MARK.length)}`;
+    return cwd === null ? null : `${cwd}/${key.replace(LEADING_DOT_SLASH, "")}`;
+  };
+  const realOfSafely = (path) => {
+    if (!isAbsolute(path)) return null;
+    try {
+      return realOf(path);
+    } catch {
+      return null;
+    }
+  };
+  let soleAtRealPath = null;
+  const candidateAt = (real) => {
+    if (soleAtRealPath === null) {
+      soleAtRealPath = /* @__PURE__ */ new Map();
+      for (const candidate of candidates) {
+        const own = isSkillKey(candidate) ? null : realOfSafely(candidate);
+        if (own !== null) soleAtRealPath.set(own, soleAtRealPath.has(own) ? null : candidate);
+      }
+    }
+    return soleAtRealPath.get(real) ?? null;
+  };
+  const aliasOf = (key) => {
+    const path = isAbsolute(key) ? key : joinedOf(key);
+    const real = path === null ? null : realOfSafely(path);
+    return real === null ? null : candidateAt(real);
+  };
+  const submitted = Object.keys(scores);
+  const targets = submitted.map((key) => {
+    if (candidates.has(key)) return key;
+    if (isSkillKey(key)) return null;
+    const joined = joinedOf(key);
+    if (joined !== null && candidates.has(joined)) return joined;
+    return realOf ? aliasOf(key) : null;
+  });
+  const claims = /* @__PURE__ */ new Map();
+  for (const target of targets) if (target !== null) claims.set(target, (claims.get(target) ?? 0) + 1);
+  const submittedAs = /* @__PURE__ */ new Map();
+  const entries = submitted.map((key, at) => {
+    const resolved = targets[at] !== null && claims.get(targets[at]) === 1 ? targets[at] : key;
+    if (resolved !== key) submittedAs.set(resolved, key);
+    return [resolved, scores[key]];
+  });
+  return { scores: Object.fromEntries(entries), submittedKey: (key) => submittedAs.get(key) ?? key };
+}
+var COLUMN_GAP, HOME_MARK, LEADING_DOT_SLASH, withColumn, byLine;
+var init_resource_list = __esm({
+  "lib/resource-list.js"() {
+    init_resource_key();
+    COLUMN_GAP = "  ";
+    HOME_MARK = "~/";
+    LEADING_DOT_SLASH = /^\.\//u;
+    withColumn = (name2, column) => column === void 0 ? name2 : `${name2}${COLUMN_GAP}[${column}]`;
+    byLine = (a, b) => a.line < b.line ? -1 : a.line > b.line ? 1 : 0;
   }
 });
 
@@ -4017,29 +3927,46 @@ function bucketsPayload({ bucketData, status, sessionId, now }) {
     metrics: { br: status.br, mf: status.mf, pp: status.pp, g: status.g, b_total: status.B, c_ratio: status.cRatio }
   };
 }
-function bucketSummaryPayload(payload) {
-  const row = ({ tokens, readCount, editCount, defaultSelected, defaultDiscardReason, userOverride, activeSymbols }) => ({
-    tokens: Math.round(tokens),
-    readCount,
-    editCount,
-    defaultSelected,
-    ...defaultDiscardReason ? { defaultDiscardReason } : {},
-    userOverride,
-    ...activeSymbols ? { activeSymbols } : {}
-  });
+function bucketSummaryPayload(bucketData, sessionId) {
   return {
-    skills: payload.skills.map((s) => ({ name: s.name, ...row(s) })),
-    paths: payload.paths.map((p) => ({ path: p.path, ...row(p) })),
-    session_id: payload.session_id,
-    segment: payload.segment,
-    metrics: { br: payload.metrics.br }
+    session_id: sessionId,
+    segment: bucketData.segment,
+    paths: bucketData.paths.map((p) => ({ path: p.path, tokens: Math.round(p.tokens) })),
+    skills: bucketData.skills.map((s) => ({ name: s.name, tokens: Math.round(s.tokens) }))
   };
 }
-function overrideWarnings(warnings) {
-  return (warnings ?? []).map((w) => w.code === "unknown_resource" ? `ignored: path "${w.resourceKey}" not in current bRebuild` : `ignored: invalid value "${w.value}" for path "${w.resourceKey}"`);
+function bucketSummaryText(bucketData, sessionId, places) {
+  const { session_id, segment, paths, skills } = bucketSummaryPayload(bucketData, sessionId);
+  const { files, skills: skillLines } = renderResourceList([
+    ...paths.map(({ path, tokens }) => ({ key: path, column: tokens })),
+    ...skills.map(({ name: name2, tokens }) => ({ key: skillKeyOf(name2), column: tokens }))
+  ], places);
+  return [`session_id: ${session_id}`, `segment: ${segment}`, ...files, ...skillLines].join("\n");
 }
-function isOverrideMap(overrides) {
-  return Boolean(overrides) && typeof overrides === "object" && !Array.isArray(overrides);
+function scoreCandidatesText(candidates, places) {
+  const { files, skills } = renderResourceList(candidates.map(({ key, tier }) => ({ key, column: tier })), places);
+  return [...files, ...skills].join("\n") || "none";
+}
+function isScoreMap(scores) {
+  return Boolean(scores) && typeof scores === "object" && !Array.isArray(scores);
+}
+function expandOthers(scores, others, candidates) {
+  if (others === void 0 || !isScoreMap(scores)) return scores;
+  const batch = { ...scores };
+  for (const { key } of candidates) if (!Object.hasOwn(scores, key)) batch[key] = others;
+  return batch;
+}
+function scoreBatchOf(scores, others, candidates, places, realOf) {
+  if (!isScoreMap(scores)) return { batch: scores, refusal: scoreRejection };
+  const { scores: resolved, submittedKey } = resolveScoreKeys(scores, candidates.map(({ key }) => key), places, realOf);
+  return {
+    batch: expandOthers(resolved, others, candidates),
+    refusal: (rejected) => scoreRejection(rejected.map((entry) => ({ ...entry, key: submittedKey(entry.key) })))
+  };
+}
+function scoreRejection(rejected) {
+  const detail = rejected.map(({ code, key, value }) => `${code} ${JSON.stringify(key)} ${JSON.stringify(value)}`).join("; ");
+  return { error: "invalid_scores", message: `The batch was refused whole: ${detail}`, rejected };
 }
 function pricingResponse({ model, saved, policy, cliRatio }) {
   const modelRatio = policy.cRatio;
@@ -4070,11 +3997,13 @@ function pricingResponse({ model, saved, policy, cliRatio }) {
     presets
   };
 }
-function heldFilePayload(path3, lineNumbers, workingTree, { fileBytes }) {
+function heldFilePayload(path, lineNumbers, workingTree, { fileBytes }, select = null) {
+  const read = readTreeText(workingTree, path, { fileBytes });
+  if (read.status !== "readable") return { path, reason: read.reason };
   const ranges = runsOf(lineNumbers).map(([first, last]) => ({ offset: first, limit: last - first + 1 }));
-  const read = readTreeWindows(workingTree, path3, ranges, { fileBytes });
-  if (read.status !== "readable") return { path: path3, reason: read.reason };
-  return { path: path3, total: read.totalLines, runs: read.windows };
+  const { totalLines, windows } = windowsOf(read.text, ranges);
+  const selectedLines = select === null ? null : select(read.text);
+  return { path, total: totalLines, runs: windows, ...selectedLines === null ? {} : { selectedLines } };
 }
 function turnPageWire({ turnPage, nextBefore }) {
   return {
@@ -4088,14 +4017,14 @@ async function loadedHandoffPayload(core, { store, turnPageBuilder, dialogueSour
     return {
       ...core,
       lineage: boundLineageHeadlines(lineageHeadlines({ store, lineage: sessions })),
-      ...turnPageWire(await turnPageBuilder({ store, lineage: sessions, dialogueSource, dialogueProjection, notice }))
+      ...turnPageWire(await turnPageBuilder({ store, lineage: sessions, carrierRegion: true, dialogueSource, dialogueProjection, notice }))
     };
   } catch (err2) {
     if (process.env.SW_DEBUG) console.error("[turn_page_load]", err2);
     return { ...core, turn_page_error: "turn_page_unavailable" };
   }
 }
-var INVALID_OVERRIDES_MESSAGE, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE;
+var INVALID_SCORES_MESSAGE, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE;
 var init_wire = __esm({
   "lib/wire.js"() {
     init_rate_lamp_manager();
@@ -4106,7 +4035,9 @@ var init_wire = __esm({
     init_lineage_headlines();
     init_carried_evidence();
     init_working_tree_text();
-    INVALID_OVERRIDES_MESSAGE = 'Body must contain { overrides: { path: "include"|"exclude" } }';
+    init_resource_key();
+    init_resource_list();
+    INVALID_SCORES_MESSAGE = 'Body must contain { scores: { key: "N"|"R"|"S"|"A" } }';
     INVALID_BUCKET_FILE_MESSAGE = "Body must contain { path: string }";
     NOT_HELD_MESSAGE = "The path is not held in the current context.";
   }
@@ -4524,8 +4455,8 @@ var init_parseUtil = __esm({
     init_errors();
     init_en();
     makeIssue = (params) => {
-      const { data, path: path3, errorMaps, issueData } = params;
-      const fullPath = [...path3, ...issueData.path || []];
+      const { data, path, errorMaps, issueData } = params;
+      const fullPath = [...path, ...issueData.path || []];
       const fullIssue = {
         ...issueData,
         path: fullPath
@@ -4833,11 +4764,11 @@ var init_types = __esm({
     init_parseUtil();
     init_util();
     ParseInputLazyPath = class {
-      constructor(parent, value, path3, key) {
+      constructor(parent, value, path, key) {
         this._cachedPath = [];
         this.parent = parent;
         this.data = value;
-        this._path = path3;
+        this._path = path;
         this._key = key;
       }
       get path() {
@@ -8417,10 +8348,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path3) {
-  if (!path3)
+function getElementAtPath(obj, path) {
+  if (!path)
     return obj;
-  return path3.reduce((acc, key) => acc?.[key], obj);
+  return path.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -8669,11 +8600,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path3, issues) {
+function prefixIssues(path, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path3);
+    iss.path.unshift(path);
     return iss;
   });
 }
@@ -10204,7 +10135,7 @@ var init_schemas = __esm({
         return (payload, ctx) => fn(shape, payload, ctx);
       };
       let fastpass;
-      const isObject4 = isObject;
+      const isObject5 = isObject;
       const jit = !globalConfig.jitless;
       const allowsEval2 = allowsEval;
       const fastEnabled = jit && allowsEval2.value;
@@ -10213,7 +10144,7 @@ var init_schemas = __esm({
       inst._zod.parse = (payload, ctx) => {
         value ?? (value = _normalized.value);
         const input = payload.value;
-        if (!isObject4(input)) {
+        if (!isObject5(input)) {
           payload.issues.push({
             expected: "object",
             code: "invalid_type",
@@ -20501,8 +20432,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path3) {
-      let input = path3;
+    function removeDotSegments(path) {
+      let input = path;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -20754,8 +20685,8 @@ var require_schemes = __commonJS({
         wsComponent.secure = void 0;
       }
       if (wsComponent.resourceName) {
-        const [path3, query] = wsComponent.resourceName.split("?");
-        wsComponent.path = path3 && path3 !== "/" ? path3 : void 0;
+        const [path, query] = wsComponent.resourceName.split("?");
+        wsComponent.path = path && path !== "/" ? path : void 0;
         wsComponent.query = query;
         wsComponent.resourceName = void 0;
       }
@@ -24148,12 +24079,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name2}"`);
       return f;
     };
-    function addFormats(ajv, list, fs3, exportName) {
+    function addFormats(ajv, list, fs2, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs3[f]);
+        ajv.addFormat(f, fs2[f]);
     }
     module2.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -27534,8 +27465,8 @@ var require_node = __commonJS({
           }
           break;
         case "FILE":
-          var fs3 = __require("fs");
-          stream2 = new fs3.SyncWriteStream(fd2, { autoClose: false });
+          var fs2 = __require("fs");
+          stream2 = new fs2.SyncWriteStream(fd2, { autoClose: false });
           stream2._type = "fs";
           break;
         case "PIPE":
@@ -40322,11 +40253,11 @@ var require_mime_types = __commonJS({
       }
       return exts[0];
     }
-    function lookup(path3) {
-      if (!path3 || typeof path3 !== "string") {
+    function lookup(path) {
+      if (!path || typeof path !== "string") {
         return false;
       }
-      var extension2 = extname3("x." + path3).toLowerCase().substr(1);
+      var extension2 = extname3("x." + path).toLowerCase().substr(1);
       if (!extension2) {
         return false;
       }
@@ -43915,7 +43846,7 @@ var require_path_to_regexp = __commonJS({
   "node_modules/path-to-regexp/index.js"(exports, module2) {
     module2.exports = pathToRegexp;
     var MATCHING_GROUP_REGEXP = /\\.|\((?:\?<(.*?)>)?(?!\?)/g;
-    function pathToRegexp(path3, keys, options) {
+    function pathToRegexp(path, keys, options) {
       options = options || {};
       keys = keys || [];
       var strict = options.strict;
@@ -43929,8 +43860,8 @@ var require_path_to_regexp = __commonJS({
       var pos = 0;
       var backtrack = "";
       var m;
-      if (path3 instanceof RegExp) {
-        while (m = MATCHING_GROUP_REGEXP.exec(path3.source)) {
+      if (path instanceof RegExp) {
+        while (m = MATCHING_GROUP_REGEXP.exec(path.source)) {
           if (m[0][0] === "\\") continue;
           keys.push({
             name: m[1] || name2++,
@@ -43938,18 +43869,18 @@ var require_path_to_regexp = __commonJS({
             offset: m.index
           });
         }
-        return path3;
+        return path;
       }
-      if (Array.isArray(path3)) {
-        path3 = path3.map(function(value) {
+      if (Array.isArray(path)) {
+        path = path.map(function(value) {
           return pathToRegexp(value, keys, options).source;
         });
-        return new RegExp(path3.join("|"), flags2);
+        return new RegExp(path.join("|"), flags2);
       }
-      if (typeof path3 !== "string") {
+      if (typeof path !== "string") {
         throw new TypeError("path must be a string, array of strings, or regular expression");
       }
-      path3 = path3.replace(
+      path = path.replace(
         /\\.|(\/)?(\.)?:(\w+)(\(.*?\))?(\*)?(\?)?|[.*]|\/\(/g,
         function(match, slash, format, key, capture, star, optional2, offset) {
           if (match[0] === "\\") {
@@ -43966,7 +43897,7 @@ var require_path_to_regexp = __commonJS({
           if (slash || format) {
             backtrack = "";
           } else {
-            backtrack += path3.slice(pos, offset);
+            backtrack += path.slice(pos, offset);
           }
           pos = offset + match.length;
           if (match === "*") {
@@ -43996,7 +43927,7 @@ var require_path_to_regexp = __commonJS({
           return result;
         }
       );
-      while (m = MATCHING_GROUP_REGEXP.exec(path3)) {
+      while (m = MATCHING_GROUP_REGEXP.exec(path)) {
         if (m[0][0] === "\\") continue;
         if (keysOffset + i2 === keys.length || keys[keysOffset + i2].offset > m.index) {
           keys.splice(keysOffset + i2, 0, {
@@ -44008,13 +43939,13 @@ var require_path_to_regexp = __commonJS({
         }
         i2++;
       }
-      path3 += strict ? "" : path3[path3.length - 1] === "/" ? "?" : "/?";
+      path += strict ? "" : path[path.length - 1] === "/" ? "?" : "/?";
       if (end) {
-        path3 += "$";
-      } else if (path3[path3.length - 1] !== "/") {
-        path3 += lookahead ? "(?=/|$)" : "(?:/|$)";
+        path += "$";
+      } else if (path[path.length - 1] !== "/") {
+        path += lookahead ? "(?=/|$)" : "(?:/|$)";
       }
-      return new RegExp("^" + path3, flags2);
+      return new RegExp("^" + path, flags2);
     }
   }
 });
@@ -44027,19 +43958,19 @@ var require_layer = __commonJS({
     var debug = require_src()("express:router:layer");
     var hasOwnProperty = Object.prototype.hasOwnProperty;
     module2.exports = Layer;
-    function Layer(path3, options, fn) {
+    function Layer(path, options, fn) {
       if (!(this instanceof Layer)) {
-        return new Layer(path3, options, fn);
+        return new Layer(path, options, fn);
       }
-      debug("new %o", path3);
+      debug("new %o", path);
       var opts = options || {};
       this.handle = fn;
       this.name = fn.name || "<anonymous>";
       this.params = void 0;
       this.path = void 0;
-      this.regexp = pathRegexp(path3, this.keys = [], opts);
-      this.regexp.fast_star = path3 === "*";
-      this.regexp.fast_slash = path3 === "/" && opts.end === false;
+      this.regexp = pathRegexp(path, this.keys = [], opts);
+      this.regexp.fast_star = path === "*";
+      this.regexp.fast_slash = path === "/" && opts.end === false;
     }
     Layer.prototype.handle_error = function handle_error(error2, req, res, next) {
       var fn = this.handle;
@@ -44063,20 +43994,20 @@ var require_layer = __commonJS({
         next(err2);
       }
     };
-    Layer.prototype.match = function match(path3) {
+    Layer.prototype.match = function match(path) {
       var match2;
-      if (path3 != null) {
+      if (path != null) {
         if (this.regexp.fast_slash) {
           this.params = {};
           this.path = "";
           return true;
         }
         if (this.regexp.fast_star) {
-          this.params = { "0": decode_param(path3) };
-          this.path = path3;
+          this.params = { "0": decode_param(path) };
+          this.path = path;
           return true;
         }
-        match2 = this.regexp.exec(path3);
+        match2 = this.regexp.exec(path);
       }
       if (!match2) {
         this.params = void 0;
@@ -44169,10 +44100,10 @@ var require_route = __commonJS({
     var slice = Array.prototype.slice;
     var toString = Object.prototype.toString;
     module2.exports = Route;
-    function Route(path3) {
-      this.path = path3;
+    function Route(path) {
+      this.path = path;
       this.stack = [];
-      debug("new %o", path3);
+      debug("new %o", path);
       this.methods = {};
     }
     Route.prototype._handles_method = function _handles_method(method) {
@@ -44384,8 +44315,8 @@ var require_router = __commonJS({
         if (++sync > 100) {
           return setImmediate(next, err2);
         }
-        var path3 = getPathname(req);
-        if (path3 == null) {
+        var path = getPathname(req);
+        if (path == null) {
           return done(layerError);
         }
         var layer;
@@ -44393,7 +44324,7 @@ var require_router = __commonJS({
         var route;
         while (match !== true && idx < stack.length) {
           layer = stack[idx++];
-          match = matchLayer(layer, path3);
+          match = matchLayer(layer, path);
           route = layer.route;
           if (typeof match !== "boolean") {
             layerError = layerError || match;
@@ -44431,18 +44362,18 @@ var require_router = __commonJS({
           } else if (route) {
             layer.handle_request(req, res, next);
           } else {
-            trim_prefix(layer, layerError, layerPath, path3);
+            trim_prefix(layer, layerError, layerPath, path);
           }
           sync = 0;
         });
       }
-      function trim_prefix(layer, layerError, layerPath, path3) {
+      function trim_prefix(layer, layerError, layerPath, path) {
         if (layerPath.length !== 0) {
-          if (layerPath !== path3.slice(0, layerPath.length)) {
+          if (layerPath !== path.slice(0, layerPath.length)) {
             next(layerError);
             return;
           }
-          var c = path3[layerPath.length];
+          var c = path[layerPath.length];
           if (c && c !== "/" && c !== ".") return next(layerError);
           debug("trim prefix (%s) from url %s", layerPath, req.url);
           removed = layerPath;
@@ -44520,7 +44451,7 @@ var require_router = __commonJS({
     };
     proto.use = function use(fn) {
       var offset = 0;
-      var path3 = "/";
+      var path = "/";
       if (typeof fn !== "function") {
         var arg = fn;
         while (Array.isArray(arg) && arg.length !== 0) {
@@ -44528,7 +44459,7 @@ var require_router = __commonJS({
         }
         if (typeof arg !== "function") {
           offset = 1;
-          path3 = fn;
+          path = fn;
         }
       }
       var callbacks = flatten(slice.call(arguments, offset));
@@ -44540,8 +44471,8 @@ var require_router = __commonJS({
         if (typeof fn !== "function") {
           throw new TypeError("Router.use() requires a middleware function but got a " + gettype(fn));
         }
-        debug("use %o %s", path3, fn.name || "<anonymous>");
-        var layer = new Layer(path3, {
+        debug("use %o %s", path, fn.name || "<anonymous>");
+        var layer = new Layer(path, {
           sensitive: this.caseSensitive,
           strict: false,
           end: false
@@ -44551,9 +44482,9 @@ var require_router = __commonJS({
       }
       return this;
     };
-    proto.route = function route(path3) {
-      var route2 = new Route(path3);
-      var layer = new Layer(path3, {
+    proto.route = function route(path) {
+      var route2 = new Route(path);
+      var layer = new Layer(path, {
         sensitive: this.caseSensitive,
         strict: this.strict,
         end: true
@@ -44563,8 +44494,8 @@ var require_router = __commonJS({
       return route2;
     };
     methods.concat("all").forEach(function(method) {
-      proto[method] = function(path3) {
-        var route = this.route(path3);
+      proto[method] = function(path) {
+        var route = this.route(path);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
       };
@@ -44600,9 +44531,9 @@ var require_router = __commonJS({
       }
       return toString.call(obj).replace(objectRegExp, "$1");
     }
-    function matchLayer(layer, path3) {
+    function matchLayer(layer, path) {
       try {
-        return layer.match(path3);
+        return layer.match(path);
       } catch (err2) {
         return err2;
       }
@@ -44720,13 +44651,13 @@ var require_view = __commonJS({
   "node_modules/express/lib/view.js"(exports, module2) {
     "use strict";
     var debug = require_src()("express:view");
-    var path3 = __require("path");
-    var fs3 = __require("fs");
-    var dirname4 = path3.dirname;
-    var basename3 = path3.basename;
-    var extname3 = path3.extname;
-    var join13 = path3.join;
-    var resolve3 = path3.resolve;
+    var path = __require("path");
+    var fs2 = __require("fs");
+    var dirname4 = path.dirname;
+    var basename3 = path.basename;
+    var extname3 = path.extname;
+    var join11 = path.join;
+    var resolve3 = path.resolve;
     module2.exports = View;
     function View(name2, options) {
       var opts = options || {};
@@ -44755,17 +44686,17 @@ var require_view = __commonJS({
       this.path = this.lookup(fileName);
     }
     View.prototype.lookup = function lookup(name2) {
-      var path4;
+      var path2;
       var roots = [].concat(this.root);
       debug('lookup "%s"', name2);
-      for (var i2 = 0; i2 < roots.length && !path4; i2++) {
+      for (var i2 = 0; i2 < roots.length && !path2; i2++) {
         var root = roots[i2];
         var loc = resolve3(root, name2);
         var dir = dirname4(loc);
         var file = basename3(loc);
-        path4 = this.resolve(dir, file);
+        path2 = this.resolve(dir, file);
       }
-      return path4;
+      return path2;
     };
     View.prototype.render = function render(options, callback) {
       debug('render "%s"', this.path);
@@ -44773,21 +44704,21 @@ var require_view = __commonJS({
     };
     View.prototype.resolve = function resolve4(dir, file) {
       var ext = this.ext;
-      var path4 = join13(dir, file);
-      var stat = tryStat(path4);
+      var path2 = join11(dir, file);
+      var stat = tryStat(path2);
       if (stat && stat.isFile()) {
-        return path4;
+        return path2;
       }
-      path4 = join13(dir, basename3(file, ext), "index" + ext);
-      stat = tryStat(path4);
+      path2 = join11(dir, basename3(file, ext), "index" + ext);
+      stat = tryStat(path2);
       if (stat && stat.isFile()) {
-        return path4;
+        return path2;
       }
     };
-    function tryStat(path4) {
-      debug('stat "%s"', path4);
+    function tryStat(path2) {
+      debug('stat "%s"', path2);
       try {
-        return fs3.statSync(path4);
+        return fs2.statSync(path2);
       } catch (e) {
         return void 0;
       }
@@ -45141,8 +45072,8 @@ var require_types2 = __commonJS({
 // node_modules/mime/mime.js
 var require_mime = __commonJS({
   "node_modules/mime/mime.js"(exports, module2) {
-    var path3 = __require("path");
-    var fs3 = __require("fs");
+    var path = __require("path");
+    var fs2 = __require("fs");
     function Mime() {
       this.types = /* @__PURE__ */ Object.create(null);
       this.extensions = /* @__PURE__ */ Object.create(null);
@@ -45163,7 +45094,7 @@ var require_mime = __commonJS({
     };
     Mime.prototype.load = function(file) {
       this._loading = file;
-      var map = {}, content = fs3.readFileSync(file, "ascii"), lines = content.split(/[\r\n]+/);
+      var map = {}, content = fs2.readFileSync(file, "ascii"), lines = content.split(/[\r\n]+/);
       lines.forEach(function(line) {
         var fields = line.replace(/\s*#.*|^\s*|\s*$/g, "").split(/\s+/);
         map[fields.shift()] = fields;
@@ -45171,8 +45102,8 @@ var require_mime = __commonJS({
       this.define(map);
       this._loading = null;
     };
-    Mime.prototype.lookup = function(path4, fallback) {
-      var ext = path4.replace(/^.*[\.\/\\]/, "").toLowerCase();
+    Mime.prototype.lookup = function(path2, fallback) {
+      var ext = path2.replace(/^.*[\.\/\\]/, "").toLowerCase();
       return this.types[ext] || fallback || this.default_type;
     };
     Mime.prototype.extension = function(mimeType) {
@@ -45401,33 +45332,33 @@ var require_send = __commonJS({
     var escapeHtml = require_escape_html();
     var etag = require_etag();
     var fresh = require_fresh();
-    var fs3 = __require("fs");
+    var fs2 = __require("fs");
     var mime = require_mime();
     var ms = require_ms2();
     var onFinished = require_on_finished();
     var parseRange = require_range_parser();
-    var path3 = __require("path");
+    var path = __require("path");
     var statuses = require_statuses();
     var Stream = __require("stream");
     var util2 = __require("util");
-    var extname3 = path3.extname;
-    var join13 = path3.join;
-    var normalize3 = path3.normalize;
-    var resolve3 = path3.resolve;
-    var sep = path3.sep;
+    var extname3 = path.extname;
+    var join11 = path.join;
+    var normalize3 = path.normalize;
+    var resolve3 = path.resolve;
+    var sep = path.sep;
     var BYTES_RANGE_REGEXP = /^ *bytes=/;
     var MAX_MAXAGE = 60 * 60 * 24 * 365 * 1e3;
     var UP_PATH_REGEXP = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
     module2.exports = send;
     module2.exports.mime = mime;
-    function send(req, path4, options) {
-      return new SendStream(req, path4, options);
+    function send(req, path2, options) {
+      return new SendStream(req, path2, options);
     }
-    function SendStream(req, path4, options) {
+    function SendStream(req, path2, options) {
       Stream.call(this);
       var opts = options || {};
       this.options = opts;
-      this.path = path4;
+      this.path = path2;
       this.req = req;
       this._acceptRanges = opts.acceptRanges !== void 0 ? Boolean(opts.acceptRanges) : true;
       this._cacheControl = opts.cacheControl !== void 0 ? Boolean(opts.cacheControl) : true;
@@ -45473,8 +45404,8 @@ var require_send = __commonJS({
       this._index = index2;
       return this;
     }, "send.index: pass index as option");
-    SendStream.prototype.root = function root(path4) {
-      this._root = resolve3(String(path4));
+    SendStream.prototype.root = function root(path2) {
+      this._root = resolve3(String(path2));
       debug("root %s", this._root);
       return this;
     };
@@ -45587,10 +45518,10 @@ var require_send = __commonJS({
       var lastModified = this.res.getHeader("Last-Modified");
       return parseHttpDate(lastModified) <= parseHttpDate(ifRange);
     };
-    SendStream.prototype.redirect = function redirect(path4) {
+    SendStream.prototype.redirect = function redirect(path2) {
       var res = this.res;
       if (hasListeners(this, "directory")) {
-        this.emit("directory", res, path4);
+        this.emit("directory", res, path2);
         return;
       }
       if (this.hasTrailingSlash()) {
@@ -45610,42 +45541,42 @@ var require_send = __commonJS({
     SendStream.prototype.pipe = function pipe2(res) {
       var root = this._root;
       this.res = res;
-      var path4 = decode(this.path);
-      if (path4 === -1) {
+      var path2 = decode(this.path);
+      if (path2 === -1) {
         this.error(400);
         return res;
       }
-      if (~path4.indexOf("\0")) {
+      if (~path2.indexOf("\0")) {
         this.error(400);
         return res;
       }
       var parts2;
       if (root !== null) {
-        if (path4) {
-          path4 = normalize3("." + sep + path4);
+        if (path2) {
+          path2 = normalize3("." + sep + path2);
         }
-        if (UP_PATH_REGEXP.test(path4)) {
-          debug('malicious path "%s"', path4);
+        if (UP_PATH_REGEXP.test(path2)) {
+          debug('malicious path "%s"', path2);
           this.error(403);
           return res;
         }
-        parts2 = path4.split(sep);
-        path4 = normalize3(join13(root, path4));
+        parts2 = path2.split(sep);
+        path2 = normalize3(join11(root, path2));
       } else {
-        if (UP_PATH_REGEXP.test(path4)) {
-          debug('malicious path "%s"', path4);
+        if (UP_PATH_REGEXP.test(path2)) {
+          debug('malicious path "%s"', path2);
           this.error(403);
           return res;
         }
-        parts2 = normalize3(path4).split(sep);
-        path4 = resolve3(path4);
+        parts2 = normalize3(path2).split(sep);
+        path2 = resolve3(path2);
       }
       if (containsDotFile(parts2)) {
         var access = this._dotfiles;
         if (access === void 0) {
           access = parts2[parts2.length - 1][0] === "." ? this._hidden ? "allow" : "ignore" : "allow";
         }
-        debug('%s dotfile "%s"', access, path4);
+        debug('%s dotfile "%s"', access, path2);
         switch (access) {
           case "allow":
             break;
@@ -45659,13 +45590,13 @@ var require_send = __commonJS({
         }
       }
       if (this._index.length && this.hasTrailingSlash()) {
-        this.sendIndex(path4);
+        this.sendIndex(path2);
         return res;
       }
-      this.sendFile(path4);
+      this.sendFile(path2);
       return res;
     };
-    SendStream.prototype.send = function send2(path4, stat) {
+    SendStream.prototype.send = function send2(path2, stat) {
       var len = stat.size;
       var options = this.options;
       var opts = {};
@@ -45677,9 +45608,9 @@ var require_send = __commonJS({
         this.headersAlreadySent();
         return;
       }
-      debug('pipe "%s"', path4);
-      this.setHeader(path4, stat);
-      this.type(path4);
+      debug('pipe "%s"', path2);
+      this.setHeader(path2, stat);
+      this.type(path2);
       if (this.isConditionalGET()) {
         if (this.isPreconditionFailure()) {
           this.error(412);
@@ -45728,28 +45659,28 @@ var require_send = __commonJS({
         res.end();
         return;
       }
-      this.stream(path4, opts);
+      this.stream(path2, opts);
     };
-    SendStream.prototype.sendFile = function sendFile(path4) {
+    SendStream.prototype.sendFile = function sendFile(path2) {
       var i2 = 0;
       var self = this;
-      debug('stat "%s"', path4);
-      fs3.stat(path4, function onstat(err2, stat) {
-        if (err2 && err2.code === "ENOENT" && !extname3(path4) && path4[path4.length - 1] !== sep) {
+      debug('stat "%s"', path2);
+      fs2.stat(path2, function onstat(err2, stat) {
+        if (err2 && err2.code === "ENOENT" && !extname3(path2) && path2[path2.length - 1] !== sep) {
           return next(err2);
         }
         if (err2) return self.onStatError(err2);
-        if (stat.isDirectory()) return self.redirect(path4);
-        self.emit("file", path4, stat);
-        self.send(path4, stat);
+        if (stat.isDirectory()) return self.redirect(path2);
+        self.emit("file", path2, stat);
+        self.send(path2, stat);
       });
       function next(err2) {
         if (self._extensions.length <= i2) {
           return err2 ? self.onStatError(err2) : self.error(404);
         }
-        var p = path4 + "." + self._extensions[i2++];
+        var p = path2 + "." + self._extensions[i2++];
         debug('stat "%s"', p);
-        fs3.stat(p, function(err3, stat) {
+        fs2.stat(p, function(err3, stat) {
           if (err3) return next(err3);
           if (stat.isDirectory()) return next();
           self.emit("file", p, stat);
@@ -45757,7 +45688,7 @@ var require_send = __commonJS({
         });
       }
     };
-    SendStream.prototype.sendIndex = function sendIndex(path4) {
+    SendStream.prototype.sendIndex = function sendIndex(path2) {
       var i2 = -1;
       var self = this;
       function next(err2) {
@@ -45765,9 +45696,9 @@ var require_send = __commonJS({
           if (err2) return self.onStatError(err2);
           return self.error(404);
         }
-        var p = join13(path4, self._index[i2]);
+        var p = join11(path2, self._index[i2]);
         debug('stat "%s"', p);
-        fs3.stat(p, function(err3, stat) {
+        fs2.stat(p, function(err3, stat) {
           if (err3) return next(err3);
           if (stat.isDirectory()) return next();
           self.emit("file", p, stat);
@@ -45776,10 +45707,10 @@ var require_send = __commonJS({
       }
       next();
     };
-    SendStream.prototype.stream = function stream(path4, options) {
+    SendStream.prototype.stream = function stream(path2, options) {
       var self = this;
       var res = this.res;
-      var stream2 = fs3.createReadStream(path4, options);
+      var stream2 = fs2.createReadStream(path2, options);
       this.emit("stream", stream2);
       stream2.pipe(res);
       function cleanup() {
@@ -45794,10 +45725,10 @@ var require_send = __commonJS({
         self.emit("end");
       });
     };
-    SendStream.prototype.type = function type(path4) {
+    SendStream.prototype.type = function type(path2) {
       var res = this.res;
       if (res.getHeader("Content-Type")) return;
-      var type2 = mime.lookup(path4);
+      var type2 = mime.lookup(path2);
       if (!type2) {
         debug("no content-type");
         return;
@@ -45806,9 +45737,9 @@ var require_send = __commonJS({
       debug("content-type %s", type2);
       res.setHeader("Content-Type", type2 + (charset ? "; charset=" + charset : ""));
     };
-    SendStream.prototype.setHeader = function setHeader(path4, stat) {
+    SendStream.prototype.setHeader = function setHeader(path2, stat) {
       var res = this.res;
-      this.emit("headers", res, path4, stat);
+      this.emit("headers", res, path2, stat);
       if (this._acceptRanges && !res.getHeader("Accept-Ranges")) {
         debug("accept ranges");
         res.setHeader("Accept-Ranges", "bytes");
@@ -45867,9 +45798,9 @@ var require_send = __commonJS({
       }
       return err2 instanceof Error ? createError(status, err2, { expose: false }) : createError(status, err2);
     }
-    function decode(path4) {
+    function decode(path2) {
       try {
-        return decodeURIComponent(path4);
+        return decodeURIComponent(path2);
       } catch (err2) {
         return -1;
       }
@@ -46778,10 +46709,10 @@ var require_utils3 = __commonJS({
     var querystring = __require("querystring");
     exports.etag = createETagGenerator({ weak: false });
     exports.wetag = createETagGenerator({ weak: true });
-    exports.isAbsolute = function(path3) {
-      if ("/" === path3[0]) return true;
-      if (":" === path3[1] && ("\\" === path3[2] || "/" === path3[2])) return true;
-      if ("\\\\" === path3.substring(0, 2)) return true;
+    exports.isAbsolute = function(path) {
+      if ("/" === path[0]) return true;
+      if (":" === path[1] && ("\\" === path[2] || "/" === path[2])) return true;
+      if ("\\\\" === path.substring(0, 2)) return true;
     };
     exports.flatten = deprecate.function(
       flatten,
@@ -46993,7 +46924,7 @@ var require_application = __commonJS({
     };
     app.use = function use(fn) {
       var offset = 0;
-      var path3 = "/";
+      var path = "/";
       if (typeof fn !== "function") {
         var arg = fn;
         while (Array.isArray(arg) && arg.length !== 0) {
@@ -47001,7 +46932,7 @@ var require_application = __commonJS({
         }
         if (typeof arg !== "function") {
           offset = 1;
-          path3 = fn;
+          path = fn;
         }
       }
       var fns = flatten(slice.call(arguments, offset));
@@ -47012,12 +46943,12 @@ var require_application = __commonJS({
       var router = this._router;
       fns.forEach(function(fn2) {
         if (!fn2 || !fn2.handle || !fn2.set) {
-          return router.use(path3, fn2);
+          return router.use(path, fn2);
         }
-        debug(".use app under %s", path3);
-        fn2.mountpath = path3;
+        debug(".use app under %s", path);
+        fn2.mountpath = path;
         fn2.parent = this;
-        router.use(path3, function mounted_app(req, res, next) {
+        router.use(path, function mounted_app(req, res, next) {
           var orig = req.app;
           fn2.handle(req, res, function(err2) {
             setPrototypeOf(req, orig.request);
@@ -47029,9 +46960,9 @@ var require_application = __commonJS({
       }, this);
       return this;
     };
-    app.route = function route(path3) {
+    app.route = function route(path) {
       this.lazyrouter();
-      return this._router.route(path3);
+      return this._router.route(path);
     };
     app.engine = function engine(ext, fn) {
       if (typeof fn !== "function") {
@@ -47082,7 +47013,7 @@ var require_application = __commonJS({
       }
       return this;
     };
-    app.path = function path3() {
+    app.path = function path() {
       return this.parent ? this.parent.path() + this.mountpath : "";
     };
     app.enabled = function enabled(setting) {
@@ -47098,19 +47029,19 @@ var require_application = __commonJS({
       return this.set(setting, false);
     };
     methods.forEach(function(method) {
-      app[method] = function(path3) {
+      app[method] = function(path) {
         if (method === "get" && arguments.length === 1) {
-          return this.set(path3);
+          return this.set(path);
         }
         this.lazyrouter();
-        var route = this._router.route(path3);
+        var route = this._router.route(path);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
       };
     });
-    app.all = function all(path3) {
+    app.all = function all(path) {
       this.lazyrouter();
-      var route = this._router.route(path3);
+      var route = this._router.route(path);
       var args2 = slice.call(arguments, 1);
       for (var i2 = 0; i2 < methods.length; i2++) {
         route[methods[i2]].apply(route, args2);
@@ -47869,7 +47800,7 @@ var require_request = __commonJS({
       var subdomains2 = !isIP(hostname2) ? hostname2.split(".").reverse() : [hostname2];
       return subdomains2.slice(offset);
     });
-    defineGetter(req, "path", function path3() {
+    defineGetter(req, "path", function path() {
       return parse4(this).pathname;
     });
     defineGetter(req, "hostname", function hostname2() {
@@ -48189,9 +48120,9 @@ var require_response = __commonJS({
     var encodeUrl = require_encodeurl();
     var escapeHtml = require_escape_html();
     var http = __require("http");
-    var isAbsolute4 = require_utils3().isAbsolute;
+    var isAbsolute3 = require_utils3().isAbsolute;
     var onFinished = require_on_finished();
-    var path3 = __require("path");
+    var path = __require("path");
     var statuses = require_statuses();
     var merge2 = require_utils_merge();
     var sign = require_cookie_signature().sign;
@@ -48200,9 +48131,9 @@ var require_response = __commonJS({
     var setCharset = require_utils3().setCharset;
     var cookie = require_cookie();
     var send = require_send();
-    var extname3 = path3.extname;
+    var extname3 = path.extname;
     var mime = send.mime;
-    var resolve3 = path3.resolve;
+    var resolve3 = path.resolve;
     var vary = require_vary();
     var res = Object.create(http.ServerResponse.prototype);
     module2.exports = res;
@@ -48379,26 +48310,26 @@ var require_response = __commonJS({
       this.type("txt");
       return this.send(body2);
     };
-    res.sendFile = function sendFile(path4, options, callback) {
+    res.sendFile = function sendFile(path2, options, callback) {
       var done = callback;
       var req = this.req;
       var res2 = this;
       var next = req.next;
       var opts = options || {};
-      if (!path4) {
+      if (!path2) {
         throw new TypeError("path argument is required to res.sendFile");
       }
-      if (typeof path4 !== "string") {
+      if (typeof path2 !== "string") {
         throw new TypeError("path must be a string to res.sendFile");
       }
       if (typeof options === "function") {
         done = options;
         opts = {};
       }
-      if (!opts.root && !isAbsolute4(path4)) {
+      if (!opts.root && !isAbsolute3(path2)) {
         throw new TypeError("path must be absolute or specify root to res.sendFile");
       }
-      var pathname = encodeURI(path4);
+      var pathname = encodeURI(path2);
       var file = send(req, pathname, opts);
       sendfile(res2, file, opts, function(err2) {
         if (done) return done(err2);
@@ -48408,7 +48339,7 @@ var require_response = __commonJS({
         }
       });
     };
-    res.sendfile = function(path4, options, callback) {
+    res.sendfile = function(path2, options, callback) {
       var done = callback;
       var req = this.req;
       var res2 = this;
@@ -48418,7 +48349,7 @@ var require_response = __commonJS({
         done = options;
         opts = {};
       }
-      var file = send(req, path4, opts);
+      var file = send(req, path2, opts);
       sendfile(res2, file, opts, function(err2) {
         if (done) return done(err2);
         if (err2 && err2.code === "EISDIR") return next();
@@ -48431,7 +48362,7 @@ var require_response = __commonJS({
       res.sendfile,
       "res.sendfile: Use res.sendFile instead"
     );
-    res.download = function download(path4, filename, options, callback) {
+    res.download = function download(path2, filename, options, callback) {
       var done = callback;
       var name2 = filename;
       var opts = options || null;
@@ -48448,7 +48379,7 @@ var require_response = __commonJS({
         opts = filename;
       }
       var headers = {
-        "Content-Disposition": contentDisposition(name2 || path4)
+        "Content-Disposition": contentDisposition(name2 || path2)
       };
       if (opts && opts.headers) {
         var keys = Object.keys(opts.headers);
@@ -48461,7 +48392,7 @@ var require_response = __commonJS({
       }
       opts = Object.create(opts);
       opts.headers = headers;
-      var fullPath = !opts.root ? resolve3(path4) : path4;
+      var fullPath = !opts.root ? resolve3(path2) : path2;
       return this.sendFile(fullPath, opts, done);
     };
     res.contentType = res.type = function contentType(type) {
@@ -48762,11 +48693,11 @@ var require_serve_static = __commonJS({
         }
         var forwardError = !fallthrough;
         var originalUrl = parseUrl.original(req);
-        var path3 = parseUrl(req).pathname;
-        if (path3 === "/" && originalUrl.pathname.substr(-1) !== "/") {
-          path3 = "";
+        var path = parseUrl(req).pathname;
+        if (path === "/" && originalUrl.pathname.substr(-1) !== "/") {
+          path = "";
         }
-        var stream = send(req, path3, opts);
+        var stream = send(req, path, opts);
         stream.on("directory", onDirectory);
         if (setHeaders) {
           stream.on("headers", setHeaders);
@@ -48902,88 +48833,21 @@ var require_express2 = __commonJS({
   }
 });
 
-// lib/resource-policy.js
-import path from "node:path";
-function createResourcePolicy({ projectRoot = null, isIgnored = null } = {}) {
-  const root = projectRoot || null;
-  const ignoreMatcher = typeof isIgnored === "function" ? isIgnored : null;
-  function outsideProject(absolute) {
-    if (!root || !absolute) return false;
-    const relative = path.relative(root, absolute);
-    return relative.startsWith("..") || path.isAbsolute(relative);
-  }
-  function discardReasonFor(resourceKey) {
-    if (typeof resourceKey !== "string" || resourceKey.length === 0) return null;
-    if (resourceKey.startsWith(SKILL_RESOURCE_PREFIX)) return null;
-    const absolute = path.isAbsolute(resourceKey) ? resourceKey : root ? path.resolve(root, resourceKey) : resourceKey;
-    if (outsideProject(absolute)) return "outside-project";
-    const relative = root ? path.relative(root, absolute) : resourceKey;
-    if (relative && ignoreMatcher && ignoreMatcher(relative)) return "gitignore";
-    return null;
-  }
-  function resolve3(resourceKey) {
-    const defaultDiscardReason = discardReasonFor(resourceKey);
-    return { selectedByDefault: defaultDiscardReason === null, defaultDiscardReason };
-  }
-  const stateOf = (resourceKey, overrides) => overrides[resourceKey] || (discardReasonFor(resourceKey) === null ? "include" : "exclude");
-  function infer({ newResourceKeys = [], resourceKeys = [], overrides = {} } = {}) {
-    const effective = { ...overrides };
-    const inferred = {};
-    for (const newKey of newResourceKeys) {
-      if (typeof newKey !== "string" || newKey.length === 0) continue;
-      if (newKey.startsWith(SKILL_RESOURCE_PREFIX)) continue;
-      if (effective[newKey]) continue;
-      const lastSlash = newKey.lastIndexOf("/");
-      if (lastSlash < 0) continue;
-      const parentDir = newKey.slice(0, lastSlash + 1);
-      if (root && parentDir === root.replace(/\/$/, "") + "/") continue;
-      let unanimous = null;
-      let sawSibling = false;
-      for (const key of resourceKeys) {
-        if (key === newKey) continue;
-        const keySlash = key.lastIndexOf("/");
-        if (keySlash < 0 || key.slice(0, keySlash + 1) !== parentDir) continue;
-        const state = stateOf(key, effective);
-        if (!sawSibling) {
-          unanimous = state;
-          sawSibling = true;
-          continue;
-        }
-        if (state !== unanimous) {
-          unanimous = null;
-          break;
-        }
-      }
-      if (!sawSibling || unanimous === null) continue;
-      if (unanimous === stateOf(newKey, effective)) continue;
-      inferred[newKey] = unanimous;
-      effective[newKey] = unanimous;
-    }
-    return inferred;
-  }
-  return { resolve: resolve3, infer };
-}
-var SKILL_RESOURCE_PREFIX;
-var init_resource_policy = __esm({
-  "lib/resource-policy.js"() {
-    SKILL_RESOURCE_PREFIX = "skill:";
-  }
-});
-
 // lib/turn-note.js
-function captureCurrentEpochTurns({ observations, dialogueProjection, resourceKeysOf }) {
+function captureCurrentEpochTurns({ observations, dialogueProjection, resourceKeysOf, upTo }) {
+  const bounded = upTo === void 0 ? observations : observations.filter((observation) => observation.sourceOrdinal < upTo);
   let boundaryAt = -1;
-  for (let i2 = 0; i2 < observations.length; i2++) {
-    if (observations[i2].type === "epoch-boundary") boundaryAt = i2;
+  for (let i2 = 0; i2 < bounded.length; i2++) {
+    if (bounded[i2].type === "epoch-boundary") boundaryAt = i2;
   }
-  const { folds } = dialogueProjection.project(observations.slice(boundaryAt + 1));
+  const { folds } = dialogueProjection.project(bounded.slice(boundaryAt + 1));
   if (resourceKeysOf) {
     for (const fold of folds) {
       for (const pair of fold.toolPairs) pair.resourceKeys = resourceKeysOf(pair);
     }
   }
   const turns = dialogueProjection.groupTurns(enumerateDialogueLines(folds));
-  return { turns: turns.slice(0, -1) };
+  return { turns: upTo === void 0 ? turns.slice(0, -1) : turns };
 }
 function captureIsPersistable(turns) {
   const seen = /* @__PURE__ */ new Set();
@@ -49034,7 +48898,7 @@ var init_turn_note = __esm({
 });
 
 // lib/session-watcher.js
-import { join as join5 } from "node:path";
+import { join as join4 } from "node:path";
 import { mkdirSync as mkdirSync3, readFileSync as readFileSync4, writeFileSync as writeFileSync2, appendFileSync as appendFileSync2, rmSync } from "node:fs";
 function invariant(ok, message) {
   if (!ok) throw new Error(`session watcher invariant: ${message}`);
@@ -49069,14 +48933,17 @@ function lastValidStepTimestamp(closedSegment) {
   }
   return null;
 }
-var DIAGNOSTIC_SCOPE, RESIDUAL_FAMILIES, SessionWatcher;
+var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, BUDGET_FIELDS, sameBudgetSample, RESIDUAL_FAMILIES, SessionWatcher;
 var init_session_watcher = __esm({
   "lib/session-watcher.js"() {
-    init_resource_policy();
+    init_resource_key();
     init_turn_note();
     init_turn();
     init_constants();
     DIAGNOSTIC_SCOPE = "session-watcher";
+    RESOURCE_SCORES_KEY = "resource-scores";
+    BUDGET_FIELDS = ["seq", "reliable", "unavailableReason", "deltaW", "mf"];
+    sameBudgetSample = (a, b) => BUDGET_FIELDS.every((field) => a[field] === b[field]);
     RESIDUAL_FAMILIES = /* @__PURE__ */ new Set(["bash", "mcp", "agent", "tool"]);
     SessionWatcher = class {
       constructor({
@@ -49085,8 +48952,6 @@ var init_session_watcher = __esm({
         projectId = null,
         projectRoot = null,
         turnNotesRoot,
-        resourcePolicy,
-        resourceEnrichment,
         handoffComposition,
         loaderVersion,
         store,
@@ -49096,6 +48961,9 @@ var init_session_watcher = __esm({
         createMeasurementProjection: createMeasurementProjection2,
         modelPolicyFor: modelPolicyFor2,
         resourceKeysOf = null,
+        selectLines = null,
+        readText = null,
+        persistResourceScores = false,
         now = () => Date.now()
       } = {}) {
         invariant(store !== null && typeof store === "object", "store is required");
@@ -49104,11 +48972,6 @@ var init_session_watcher = __esm({
           dialogueSource !== null && typeof dialogueSource === "object" && typeof dialogueSource.read === "function",
           "dialogueSource is required and exposes read"
         );
-        invariant(
-          resourcePolicy !== null && typeof resourcePolicy === "object" && typeof resourcePolicy.resolve === "function" && typeof resourcePolicy.infer === "function",
-          "resourcePolicy is required and exposes resolve and infer"
-        );
-        invariant(resourceEnrichment !== null && typeof resourceEnrichment === "object", "resourceEnrichment is required");
         invariant(handoffComposition !== null && typeof handoffComposition === "object", "handoffComposition is required");
         invariant(typeof loaderVersion === "string" && loaderVersion.length > 0, "loaderVersion is required");
         invariant(typeof turnNotesRoot === "string" && turnNotesRoot.length > 0, "turnNotesRoot is required and has no fallback");
@@ -49116,6 +48979,8 @@ var init_session_watcher = __esm({
         invariant(typeof createMeasurementProjection2 === "function", "createMeasurementProjection must be a function");
         invariant(typeof modelPolicyFor2 === "function", "modelPolicyFor must be a function");
         invariant(resourceKeysOf === null || typeof resourceKeysOf === "function", "resourceKeysOf must be a function");
+        invariant(selectLines === null || typeof selectLines === "function", "selectLines must be a function");
+        invariant(readText === null || typeof readText === "function", "readText must be a function");
         invariant(typeof now === "function", "now must be a function");
         this._projectId = projectId;
         this._projectRoot = projectRoot;
@@ -49124,14 +48989,15 @@ var init_session_watcher = __esm({
         this._store = store;
         this._dialogueSource = dialogueSource;
         this._dialogueProjection = dialogueProjection;
-        this._policy = resourcePolicy;
-        this._enrichment = resourceEnrichment;
         this._handoff = handoffComposition;
         this._createEngine = createEngine;
         this._createProjection = createMeasurementProjection2;
         this._modelPolicyFor = modelPolicyFor2;
         this._resourceKeysOf = resourceKeysOf;
+        this._selectLines = selectLines;
+        this._readText = readText;
         this._now = now;
+        this._persistResourceScores = persistResourceScores === true;
         this._startMs = now();
         this._sessionId = sessionId;
         this._sourceLocator = sourceLocator;
@@ -49139,22 +49005,21 @@ var init_session_watcher = __esm({
         this._hasObservedSource = false;
         this._streamRevision = 0;
         this._qualifiedCalls = null;
-        this._pendingNewResourceKeys = /* @__PURE__ */ new Set();
         this._applying = false;
+        this._prepared = null;
         this._liveMark = false;
-        this._userOverrides = null;
+        this._epochStart = null;
+        this._scoreSnapshot = null;
+        this._scoresLoaded = false;
+        this._readings = /* @__PURE__ */ new Map();
         this._resolveModelPolicy = (modelId) => {
           let policy = readPolicy(this._modelPolicyFor, modelId);
           if (policy === null) policy = readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null);
           if (this._ratioOverride == null) return policy;
           return { ...policy, cRatio: this._ratioOverride };
         };
-        this._resolveResourcePolicy = (resourceKey) => this._policy.resolve(resourceKey);
-        this._engine = this._createEngine({
-          resolveModelPolicy: this._resolveModelPolicy,
-          resolveResourcePolicy: this._resolveResourcePolicy
-        });
-        this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy);
+        this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy });
+        this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings);
       }
       // ── Frame application ──────────────────────────────────────────────────────
       /**
@@ -49164,29 +49029,116 @@ var init_session_watcher = __esm({
        * budget may count at this frame's cut; the input is the authority on it, and a frame that omits it states
        * none, so every call counts (`readRateLampFrame`).
        *
-       * @param {{ transition: 'append'|'replace'|'rotate', batches: object[][], sourceObserved: boolean,
+       * `rewind` takes the open epoch's batches again over the state the epoch began from (`rewindEpoch` of the Engine and the
+       * Projection): the epochs behind its boundary are not projected again, closed again or archived again. It moves the stream
+       * revision unless the budget stays whole under it: the frame before it and the rewind both state a qualified count, and the
+       * samples the budget read stand as they were, so the qualified prefix only grew (`_continuesBudget`).
+       *
+       * @param {{ transition: 'append'|'replace'|'rewind'|'rotate', batches: object[][], sourceObserved: boolean,
        *           captureMode: 'live'|'replay', sourceLocator?: *, sessionId?: string, qualifiedCalls?: number }} frame
        * @returns {{ changed: boolean, diagnostics: object[] }}
        */
       applyHarnessFrame(frame) {
+        this._checkFrame(frame);
+        return this._apply(frame, null);
+      }
+      /**
+       * Apply one HarnessFrame in two steps, for an input whose points may wait for a symbol grammar that is not loaded yet.
+       *
+       * The frame is projected whole now, the Engine and everything a reader sees untouched: the scratch the frame works in is a copy of the epoch's,
+       * its Attribution Records, its Segment Telemetry and its other effects outside the Projection wait for the commit, and a Projection or interpreter fault throws from here with nothing applied and no grammar asked for.
+       * `wait` is null when no point of the frame waits for a grammar, and `commit()` may follow at once; else it settles once the grammars are loaded, and rejects with the load's cause, which the caller meets as it meets a frame it cannot apply: the frame is dropped then.
+       * `commit()` values the points that waited from what they took, before any record reaches the Engine, and applies the frame as `applyHarnessFrame` does, synchronously. One frame is prepared at a time, and closing the segment drops the one prepared.
+       *
+       * @param {object} frame as `applyHarnessFrame` takes it
+       * @returns {{ wait: ?Promise<void>, commit: () => { changed: boolean, diagnostics: object[] } }}
+       */
+      prepareHarnessFrame(frame) {
+        this._checkFrame(frame);
+        invariant(this._prepared === null, "a prepared frame is waiting to be committed");
+        const plan = this._prepare(frame);
+        this._prepared = plan;
+        return { wait: plan.wait, commit: () => this._commit(plan) };
+      }
+      _checkFrame(frame) {
         invariant(frame !== null && typeof frame === "object", "frame must be an object");
         invariant(
           frame.qualifiedCalls === void 0 || Number.isSafeInteger(frame.qualifiedCalls) && frame.qualifiedCalls >= 0,
           "qualifiedCalls must be a non-negative integer"
         );
         invariant(this._applying === false, "reentrant applyHarnessFrame is not supported");
+        invariant(this._prepared === null, "a prepared frame is waiting to be committed");
+      }
+      // The projection of `frame` ahead of its commit: the Projection that takes its batches (the new one of a `replace` or a `rotate`, the
+      // epoch's own rewound for a `rewind`), and for each observation what it projected, the diagnostics it owes and the actions that wait for the commit.
+      _prepare(frame) {
+        const plan = { frame, steps: [], lead: [], projection: this._projection, readings: this._readings, wait: null, settled: false, deferrals: [] };
+        let current = null;
+        const sessionId = frame.transition === "rotate" ? frame.sessionId ?? this._sessionId : this._sessionId;
+        const frameCtx = this._frameContext(frame, sessionId, {
+          sink: () => current.diagnostics,
+          // What the Projection stages before the first observation waits for the commit's transition, and what it stages for an observation runs ahead of that observation's records.
+          stage: {
+            frame: /* @__PURE__ */ Symbol("frame"),
+            after: (action) => (current === null ? plan.lead : current.actions).push(action),
+            defer: (deferral) => plan.deferrals.push(deferral)
+          }
+        });
+        if (frame.transition === "replace") {
+          plan.projection = this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, this._readings);
+        } else if (frame.transition === "rewind") {
+          this._projection.rewindEpoch(frameCtx);
+        } else if (frame.transition === "rotate") {
+          plan.readings = /* @__PURE__ */ new Map();
+          plan.projection = this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, plan.readings);
+        }
+        for (const batch of frame.batches ?? []) {
+          for (const observation of batch) {
+            current = { observation, diagnostics: [], actions: [], projected: null };
+            current.projected = plan.projection.project(observation, frameCtx);
+            plan.steps.push(current);
+          }
+        }
+        if (plan.deferrals.length > 0) {
+          plan.wait = Promise.all(plan.deferrals.map(({ wait }) => wait())).then(() => {
+            plan.settled = true;
+          }, (error2) => {
+            if (this._prepared === plan) this._prepared = null;
+            throw error2;
+          });
+        }
+        return plan;
+      }
+      _commit(plan) {
+        invariant(this._prepared === plan, "this is not the frame prepared");
+        invariant(plan.wait === null || plan.settled === true, "the wait of the prepared frame has not settled");
+        this._prepared = null;
+        for (const { settle } of plan.deferrals) settle();
+        return this._apply(plan.frame, plan);
+      }
+      // The one application of a frame behind both entries: `plan` is null for a frame applied at once, whose observations are projected as the
+      // Engine takes them, else the plan `_prepare` made of it.
+      _apply(frame, plan) {
+        invariant(this._applying === false, "reentrant applyHarnessFrame is not supported");
         this._applying = true;
         try {
           const diagnostics = [];
           const captureMode = frame.captureMode === "replay" ? "replay" : "live";
-          let runtimeReplaced = false;
+          let rebuilt = false;
+          const revisionBefore = this._streamRevision;
+          const budgetBefore = frame.transition === "rewind" && this._qualifiedCalls !== null ? this._engine.readRateLampFrame(0, this._qualifiedCalls).samples : null;
           if (frame.transition === "replace") {
-            this._installFreshRuntime(frame.sourceLocator);
-            runtimeReplaced = true;
+            this._installFreshRuntime(frame.sourceLocator, plan?.projection ?? null);
+            rebuilt = true;
+            this._hasObservedSource = this._hasObservedSource || frame.sourceObserved === true;
+            this._streamRevision += 1;
+          } else if (frame.transition === "rewind") {
+            this._rewindEpoch(plan !== null);
+            rebuilt = true;
             this._hasObservedSource = this._hasObservedSource || frame.sourceObserved === true;
             this._streamRevision += 1;
           } else if (frame.transition === "rotate") {
-            this._rotate(frame, captureMode, diagnostics);
+            this._rotate(frame, captureMode, diagnostics, plan);
             this._hasObservedSource = frame.sourceObserved === true;
             this._streamRevision += 1;
           } else {
@@ -49195,32 +49147,54 @@ var init_session_watcher = __esm({
             this._hasObservedSource = observedBefore || frame.sourceObserved === true;
             if (!observedBefore && this._hasObservedSource) this._streamRevision += 1;
           }
-          const frameCtx = this._frameContext(frame, diagnostics);
+          for (const action of plan?.lead ?? []) action(diagnostics);
+          const loaded = this._loadScores(diagnostics);
+          const settles = rebuilt || loaded;
+          const frameCtx = plan === null ? this._frameContext(frame, this._sessionId, { sink: () => diagnostics, stage: null }) : null;
           let newCalls = 0;
           let revisedCalls = 0;
-          for (const batch of frame.batches ?? []) {
-            for (const observation of batch) {
-              const projected = this._projection.project(observation, frameCtx);
-              for (const entry of projected.diagnostics) diagnostics.push(entry);
-              for (const record2 of projected.records) {
-                if (record2.type === "epoch") this._flushResourcePolicy(diagnostics);
-                const result = this._engine.ingest([record2]);
-                for (const entry of result.diagnostics) diagnostics.push(entry);
-                newCalls += result.newCalls;
-                revisedCalls += result.revisedCalls;
-                for (const key of result.newResourceKeys) this._pendingNewResourceKeys.add(key);
-                if (record2.type === "epoch") this._consumeClosedSegment(result, captureMode, diagnostics);
+          const ingest = (observation, projected) => {
+            for (const entry of projected.diagnostics) diagnostics.push(entry);
+            for (const record2 of projected.records) {
+              const result = this._engine.ingest([record2]);
+              for (const entry of result.diagnostics) diagnostics.push(entry);
+              newCalls += result.newCalls;
+              revisedCalls += result.revisedCalls;
+              if (record2.type === "epoch") {
+                this._epochStart = observation.sourceEntryId ?? null;
+                if (!settles && this._scoreSnapshot !== null) this._dropScores(diagnostics);
+                this._consumeClosedSegment(result, captureMode, diagnostics);
               }
             }
+          };
+          if (plan === null) {
+            for (const batch of frame.batches ?? []) {
+              for (const observation of batch) {
+                ingest(observation, this._projection.project(observation, frameCtx));
+              }
+            }
+          } else {
+            for (const { observation, diagnostics: owed, actions, projected } of plan.steps) {
+              for (const entry of owed) diagnostics.push(entry);
+              for (const action of actions) action(diagnostics);
+              ingest(observation, projected);
+            }
           }
-          if (runtimeReplaced) this._restoreUserOverrides();
-          this._flushResourcePolicy(diagnostics);
+          if (settles) this._restoreScores(diagnostics);
+          if (budgetBefore !== null && this._continuesBudget(budgetBefore, frame.qualifiedCalls ?? null)) this._streamRevision = revisionBefore;
           if (captureMode === "live") this._liveMark = true;
           this._qualifiedCalls = frame.qualifiedCalls ?? null;
-          return { changed: newCalls > 0 || revisedCalls > 0 || runtimeReplaced, diagnostics };
+          return { changed: newCalls > 0 || revisedCalls > 0 || rebuilt, diagnostics };
         } finally {
           this._applying = false;
         }
+      }
+      // Whether the Rate Lamp samples at `qualifiedCalls` begin with `budgetBefore`, the ones the budget read before a rewind: no
+      // sample it read is priced again and none went, so the qualified prefix only grew.
+      _continuesBudget(budgetBefore, qualifiedCalls2) {
+        if (qualifiedCalls2 === null) return false;
+        const { samples } = this._engine.readRateLampFrame(0, qualifiedCalls2);
+        return samples.length >= budgetBefore.length && budgetBefore.every((sample, index) => sameBudgetSample(sample, samples[index]));
       }
       /**
        * Close the current segment as a terminal application operation. It is not a Source transition and
@@ -49230,9 +49204,9 @@ var init_session_watcher = __esm({
        * @returns {{ diagnostics: object[] }}
        */
       closeCurrentSegment() {
+        this._prepared = null;
         const captureMode = this._liveMark ? "live" : "replay";
         const diagnostics = [];
-        this._flushResourcePolicy(diagnostics);
         const result = this._engine.closeCurrentSegment();
         for (const entry of result.diagnostics) diagnostics.push(entry);
         this._consumeClosedSegment(result, captureMode, diagnostics);
@@ -49240,31 +49214,37 @@ var init_session_watcher = __esm({
       }
       // The attribution store bound to the session this frame belongs to, for native interpretation to recall a
       // call's record and offer one to keep. A store failure never reaches interpretation as an exception: a
-      // recall that fails is a miss and a remember that fails keeps nothing, each as a diagnostic of the frame.
-      // `remember` exists only on a live append, with `captureMode` read from the frame itself: the local default
+      // recall that fails is a miss and a remember that fails keeps nothing, each as a diagnostic of the frame, which
+      // `sink()` answers the list of at the time. `remember` exists only on a live append, with `captureMode` read from the frame itself: the local default
       // `applyHarnessFrame` applies would make an absent one live.
-      _frameContext(frame, diagnostics) {
-        const sessionId = this._sessionId;
-        if (!sessionId) return {};
-        const frameCtx = {
-          recall: this._recallFor(sessionId, (toolUseId, error2) => {
-            diagnostics.push(diagnostic(
+      // A frame prepared apart from its commit has `stage`: its record is kept at the commit, and the context tells the Projection so (`afterCommit`, `defer`).
+      _frameContext(frame, sessionId, { sink, stage }) {
+        const frameCtx = {};
+        if (sessionId) {
+          frameCtx.recall = this._recallFor(sessionId, (toolUseId, error2) => {
+            sink().push(diagnostic(
               "attribution_recall_failed",
               `attribution record for tool use ${toolUseId} could not be recalled: ${error2.message}`
             ));
-          })
-        };
-        if (frame.transition === "append" && frame.captureMode === "live") {
-          frameCtx.remember = (toolUseId, record2) => {
-            try {
-              this._store.rememberAttribution(sessionId, toolUseId, record2);
-            } catch (error2) {
-              diagnostics.push(diagnostic(
-                "attribution_remember_failed",
-                `attribution record for tool use ${toolUseId} could not be kept: ${error2.message}`
-              ));
-            }
-          };
+          });
+          if (frame.transition === "append" && frame.captureMode === "live") {
+            const keep = (toolUseId, record2, into) => {
+              try {
+                this._store.rememberAttribution(sessionId, toolUseId, record2);
+              } catch (error2) {
+                into.push(diagnostic(
+                  "attribution_remember_failed",
+                  `attribution record for tool use ${toolUseId} could not be kept: ${error2.message}`
+                ));
+              }
+            };
+            frameCtx.remember = stage === null ? (toolUseId, record2) => keep(toolUseId, record2, sink()) : (toolUseId, record2) => stage.after((into) => keep(toolUseId, record2, into));
+          }
+        }
+        if (stage !== null) {
+          frameCtx.frame = stage.frame;
+          frameCtx.afterCommit = stage.after;
+          frameCtx.defer = stage.defer;
         }
         return frameCtx;
       }
@@ -49287,35 +49267,86 @@ var init_session_watcher = __esm({
           }
         };
       }
-      _installFreshRuntime(sourceLocator) {
-        this._pendingNewResourceKeys = /* @__PURE__ */ new Set();
+      _installFreshRuntime(sourceLocator, projection) {
         this._liveMark = false;
+        this._epochStart = null;
         this._sourceLocator = sourceLocator ?? null;
-        this._engine = this._createEngine({
-          resolveModelPolicy: this._resolveModelPolicy,
-          resolveResourcePolicy: this._resolveResourcePolicy
-        });
-        this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy);
+        this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy });
+        this._projection = projection ?? this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings);
       }
-      // The Engine drops an override set with its segment, so only a rebuild that lands in the segment the set
-      // was applied in carries it forward.
-      _restoreUserOverrides() {
-        const saved = this._userOverrides;
-        if (saved === null || saved.segment !== this._engine.getStatus().segment) return;
-        this._engine.replaceResourceOverrides(saved.entries);
+      // The open epoch alone is taken again: `_epochStart`, and with it the identity the scores are carried by, stays, since no
+      // boundary is among the frame's batches.
+      _rewindEpoch(projectionRewound) {
+        this._liveMark = false;
+        this._engine.rewindEpoch();
+        if (!projectionRewound) this._projection.rewindEpoch();
+      }
+      // The identity of the open epoch, the session and the Source entry it started at, separated by a character neither holds.
+      _epochIdentity() {
+        return `${this._sessionId}\0${this._epochStart ?? ""}`;
+      }
+      // Whether the Store keeps this watcher's scores: a formal watcher opted in, for a session whose Source it has observed, since
+      // what the Store holds of the session is read at that first observation and a write ahead of it would replace it unread.
+      _keepsScores() {
+        return this._persistResourceScores && Boolean(this._sessionId) && this._hasObservedSource;
+      }
+      // The snapshot the Store holds of the session whose Source has just been observed for the first time; true when this frame read it.
+      _loadScores(diagnostics) {
+        if (this._scoresLoaded || !this._keepsScores()) return false;
+        this._scoresLoaded = true;
+        try {
+          const row = this._store.load(this._sessionId, RESOURCE_SCORES_KEY);
+          this._scoreSnapshot = typeof row?.identity === "string" && row.scores !== null && typeof row.scores === "object" ? row : null;
+        } catch (error2) {
+          diagnostics.push(diagnostic(
+            "resource_scores_load_failed",
+            `resource scores of session ${this._sessionId} could not be read: ${error2.message}`
+          ));
+        }
+        return true;
+      }
+      // The snapshot is no longer any epoch's to restore: dropped here and, for a session the Store keeps scores of, from the Store.
+      _dropScores(diagnostics) {
+        this._scoreSnapshot = null;
+        if (!this._keepsScores()) return;
+        try {
+          this._store.delete(this._sessionId, RESOURCE_SCORES_KEY);
+        } catch (error2) {
+          diagnostics.push(diagnostic(
+            "resource_scores_delete_failed",
+            `resource scores of session ${this._sessionId} could not be deleted: ${error2.message}`
+          ));
+        }
+      }
+      // The Engine drops its tiers with their epoch, so only a rebuild that ends in the epoch they were written in carries
+      // them forward, and only for the keys the rebuilt epoch holds. A snapshot of another epoch is dropped, so a later rebuild
+      // back to that epoch takes nothing back. The batch goes through the Engine's own validation.
+      _restoreScores(diagnostics) {
+        const saved = this._scoreSnapshot;
+        if (saved === null) return;
+        if (saved.identity !== this._epochIdentity()) {
+          this._dropScores(diagnostics);
+          return;
+        }
+        const held = new Set(this._engine.scoreCandidates().map(({ key }) => key));
+        this._engine.applyScores(Object.fromEntries(Object.entries(saved.scores).filter(([key]) => held.has(key))));
       }
       // The candidate Projection is bound to the new locator BEFORE the old segment closes, so the closing
       // segment's telemetry is joined by the Projection that collected it while the replacement already exists.
       // A blocking finalization failure discards the candidate and leaves the old identity and runtime intact.
-      _rotate(frame, captureMode, diagnostics) {
-        const candidate = this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy);
-        this._flushResourcePolicy(diagnostics);
+      _rotate(frame, captureMode, diagnostics, plan) {
+        const readings = plan?.readings ?? /* @__PURE__ */ new Map();
+        const candidate = plan?.projection ?? this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, readings);
         const result = this._engine.closeCurrentSegment();
         for (const entry of result.diagnostics) diagnostics.push(entry);
         this._consumeClosedSegment(result, captureMode, diagnostics);
         this._projection = candidate;
+        this._readings = readings;
         this._sessionId = frame.sessionId ?? this._sessionId;
         this._sourceLocator = frame.sourceLocator ?? null;
+        this._epochStart = null;
+        this._scoreSnapshot = null;
+        this._scoresLoaded = false;
       }
       // The one closed-segment consumer behind a successful epoch, a rotate and an explicit close.
       _consumeClosedSegment(result, captureMode, diagnostics) {
@@ -49359,33 +49390,6 @@ var init_session_watcher = __esm({
             `segment ${closedSegment.segment} telemetry persistence failed: ${error2.message}`
           ));
         }
-      }
-      // ── Resource-policy flush ──────────────────────────────────────────────────
-      // One complete resource snapshot per flush, taken while the epoch that created the pending keys is still
-      // open. Baseline inference read the resident set once per newly created path, which made a batch of
-      // siblings order-dependent against itself; one snapshot per flush is what the approved delta names.
-      _flushResourcePolicy(diagnostics) {
-        if (this._pendingNewResourceKeys.size === 0) return;
-        const pendingKeys = [...this._pendingNewResourceKeys];
-        const bucket = this._engine.getBucketData();
-        const resourceKeys = [];
-        const overrides = {};
-        for (const row of bucket.paths) {
-          resourceKeys.push(row.path);
-          if (row.userOverride) overrides[row.path] = row.userOverride;
-        }
-        const inferred = this._policy.infer({ newResourceKeys: pendingKeys, resourceKeys, overrides });
-        const merged = { ...overrides, ...inferred };
-        const replaced = this._engine.replaceResourceOverrides(merged);
-        for (const entry of replaced.diagnostics ?? []) diagnostics.push(entry);
-        if (replaced.warnings?.length > 0) {
-          diagnostics.push(diagnostic(
-            "resource_override_merge_warned",
-            `${replaced.warnings.length} inferred resource override entries were not applied`
-          ));
-        }
-        this._enrichment.warm(pendingKeys);
-        this._pendingNewResourceKeys = /* @__PURE__ */ new Set();
       }
       // ── Named reads ────────────────────────────────────────────────────────────
       // The C ratio a read reports. The Engine holds no epoch policy until the epoch's first measured step, so
@@ -49446,24 +49450,17 @@ var init_session_watcher = __esm({
           ...point.amberStockL === void 0 ? {} : { amberStockL: point.amberStockL }
         }));
       }
-      // Reads the Engine first, then passes only default-selected file rows
-      // to Resource Enrichment — a row the position basis excludes buys no symbols, and a Skill has no file.
-      getBucketData({ includeSymbols = false } = {}) {
+      getBucketData() {
         const bucket = this._engine.getBucketData();
         const skills = [];
         const paths = [];
         for (const row of bucket.paths) {
-          const { path: path3, lineNumbers, fullSnapshot, ...common } = row;
-          if (path3.startsWith(SKILL_RESOURCE_PREFIX)) {
-            skills.push({ name: path3.slice(SKILL_RESOURCE_PREFIX.length), ...common });
+          const { path, lineNumbers, fullSnapshot, ...common } = row;
+          if (isSkillKey(path)) {
+            skills.push({ name: skillNameOf(path), ...common });
             continue;
           }
-          const entry = { path: path3, ...common };
-          if (includeSymbols && row.defaultSelected) {
-            const activeSymbols = this._enrichment.activeSymbols({ path: path3, lineNumbers, fullSnapshot });
-            if (activeSymbols) entry.activeSymbols = activeSymbols;
-          }
-          paths.push(entry);
+          paths.push({ path, ...common });
         }
         const residual = { bash: [], mcp: [], agent: [], tool: [] };
         for (const group of bucket.residual) {
@@ -49492,9 +49489,28 @@ var init_session_watcher = __esm({
       }
       // The Engine's held line numbers of one file, ascending; null when it has no resource at that path, and for a Skill
       // key, whose number key 1 is no line of any file.
-      getHeldLines(path3) {
-        if (path3.startsWith(SKILL_RESOURCE_PREFIX)) return null;
-        return this._engine.heldLines().get(path3) ?? null;
+      getHeldLines(path) {
+        if (isSkillKey(path)) return null;
+        return this._engine.heldLines().get(path) ?? null;
+      }
+      // The lines of the file at `path` that its tier selects now, ascending, as `text` is the file: the composition's `selectLines`
+      // projects the held lines at the tier the Engine scores the file, with the declaration head lines S supplies, under the
+      // Epoch Model's policy, never the latest measured step's. `text` is the caller's own read of the Working Tree, so nothing is read here and nothing is kept.
+      // Null for a path the Engine does not hold, a Skill key, a watcher composed with no selection, and a path at S whose grammar is not loaded.
+      selectHeldLines(path, text) {
+        if (this._selectLines === null || isSkillKey(path)) return null;
+        const lines = this._engine.heldLines().get(path);
+        if (lines === void 0) return null;
+        const { tier } = this._engine.scoreCandidates().find(({ key }) => key === path);
+        try {
+          return this._selectLinesAt(path, text, lines, tier);
+        } catch (error2) {
+          if (error2?.code === "symbol_grammar_not_loaded") return null;
+          throw error2;
+        }
+      }
+      _selectLinesAt(path, text, lines, tier) {
+        return this._selectLines({ resourceKey: path, text, lines, tier, ctp: this._resolveModelPolicy(this.getEpochModel()).ctp });
       }
       // The value host wiring persists unchanged as `profile_snapshot`. `b_total` is the UNCAPPED resident total:
       // the read-time cap belongs to the live dashboard, while persistence needs the belief its own path rows sum
@@ -49502,7 +49518,7 @@ var init_session_watcher = __esm({
       getTerminalSnapshot() {
         const status = this._engine.getStatus();
         const bucket = this._engine.getBucketData();
-        const paths = bucket.paths.map(({ path: path3, tokens }) => ({ path: path3, tokens }));
+        const paths = bucket.paths.map(({ path, tokens }) => ({ path, tokens }));
         let bTotal = bucket.dead;
         for (const { tokens } of paths) bTotal += tokens;
         return {
@@ -49537,15 +49553,24 @@ var init_session_watcher = __esm({
       readRateLampFrame(sinceFoldedSeq) {
         return { ...this._engine.readRateLampFrame(sinceFoldedSeq, this._qualifiedCalls), streamRevision: this._streamRevision };
       }
-      replaceUserOverrides(entries) {
-        const result = this._engine.replaceResourceOverrides(entries);
-        this._userOverrides = { segment: this._engine.getStatus().segment, entries };
-        return result;
+      // Whole-batch application of the user's tiers: the Engine takes a local update or refuses the batch, and only a valid
+      // write is kept for the rebuilds that follow, as the whole set of tiers the Engine then holds. The Engine hands that set
+      // over before any tier moves, so a Store that cannot take it leaves the live tiers as they were and the throw is the write's.
+      applyScores(scores) {
+        return this._engine.applyScores(scores, (tiers) => {
+          const snapshot = { identity: this._epochIdentity(), scores: tiers };
+          if (this._keepsScores()) this._store.save(this._sessionId, RESOURCE_SCORES_KEY, snapshot);
+          this._scoreSnapshot = snapshot;
+        });
       }
-      // The same fold under a CANDIDATE override set. It validates through the same parse Apply does and mutates
-      // nothing, so the position a consumer previews is the position the Apply it may follow with then reads.
-      readScenario(overrides) {
-        return this._engine.readScenario(overrides);
+      // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among.
+      scoreCandidates() {
+        return this._engine.scoreCandidates();
+      }
+      // The same fold under a CANDIDATE batch. It validates through the same parse Apply does and mutates nothing, so the
+      // position a consumer previews is the position the Apply it may follow with then reads.
+      readScenario(scores) {
+        return this._engine.readScenario(scores);
       }
       // The runtime ratio override. It moves the policy signature, so the Engine re-stamps every step of the
       // open segment under the new price. It recomputes no closed segment's extremum, leaves the Rate Lamp
@@ -49561,7 +49586,28 @@ var init_session_watcher = __esm({
         return this._engine.refreshReadPolicies();
       }
       // ── Handoff operations ─────────────────────────────────────────────────────
-      prepareHandoff({ pathsToKeep, skillsToKeep, summary, nextTask, observedSegment, loadToken } = {}) {
+      // What the tiers in force keep, as the next session will read it: each non-N file read once from the Working Tree now, with
+      // the lines its tier selects (`selectHeldLines`'s rule), a file that gives none left out; each skill at A; and
+      // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
+      // moved since that point, so the selection and the contribution can differ.
+      _keptByTiers() {
+        const held = this._engine.heldLines();
+        const files = [];
+        const skills = [];
+        for (const { key, kind, tier } of this._engine.scoreCandidates()) {
+          if (tier === "N") continue;
+          if (kind === "skill") {
+            skills.push(skillNameOf(key));
+            continue;
+          }
+          const text = this._selectLines === null || this._readText === null ? null : this._readText(key);
+          const selected = text === null ? null : this._selectLinesAt(key, text, held.get(key), tier);
+          if (selected?.length > 0) files.push({ path: key, lines: selected });
+        }
+        const keptTokens = this._engine.getBucketData().paths.reduce((sum, row) => row.tier === "N" ? sum : sum + (row.bContribution ?? 0), 0);
+        return { files, skills, keptTokens };
+      }
+      prepareHandoff({ summary, nextTask, loadToken } = {}) {
         const engineMeasurement = this._engine.getHandoffMeasurement();
         const measurement = {
           ...engineMeasurement,
@@ -49570,13 +49616,6 @@ var init_session_watcher = __esm({
             cRatio: this._readCRatio(engineMeasurement.measurement.cRatio, engineMeasurement.epochModel)
           }
         };
-        if (typeof observedSegment === "number" && observedSegment !== measurement.segment) {
-          return {
-            status: "error",
-            error: "stale_bucket_summary",
-            instruction: "Call get_bucket_summary again before preparing handoff."
-          };
-        }
         const hasToken = typeof loadToken === "string" && loadToken.length > 0;
         const stored = hasToken ? this._store.getHandoffByToken(loadToken) : null;
         if (hasToken && !stored) {
@@ -49586,23 +49625,14 @@ var init_session_watcher = __esm({
             instruction: "The provided load_token does not exist. Omit it to create a new handoff."
           };
         }
-        const filePaths = measurement.paths.filter((row2) => !row2.path.startsWith(SKILL_RESOURCE_PREFIX));
         const request = {
-          input: { pathsToKeep, skillsToKeep, summary, nextTask },
+          input: { summary, nextTask },
           measurement,
-          filePaths,
+          // Only file resources are bucket candidates; a Skill carries no path a consumer could re-read.
+          filePaths: measurement.paths.filter((row2) => !isSkillKey(row2.path)),
+          kept: this._keptByTiers(),
           ctp: this._resolveModelPolicy(measurement.epochModel).ctp,
-          projectRoot: this._projectRoot,
-          symbolRangesFor: (symbolRequest) => this._enrichment.symbolRanges(symbolRequest),
-          // The kept scenario: every file resource the handoff keeps is carried, every other one is left out
-          // as excess. Skills keep their default selection — the kept-token total counts files alone.
-          rateForKept: (keptKeys) => {
-            const kept = new Set(keptKeys);
-            const overrides = {};
-            for (const row2 of filePaths) overrides[row2.path] = kept.has(row2.path) ? "include" : "exclude";
-            const scenario = this._engine.readScenario(overrides);
-            return scenario.reliable ? scenario.gPhys : 0;
-          }
+          projectRoot: this._projectRoot
         };
         if (stored && stored.deliveredAt == null) {
           const patch = this._handoff.composePatched({ ...request, stored, transcriptPath: this._sourceLocator ?? null });
@@ -49626,7 +49656,6 @@ var init_session_watcher = __esm({
         const out2 = { status: "ready", load_token: loadToken, ...composed.response };
         if (composed.patched) out2.patched = composed.patched;
         out2.instruction = this._handoff.instructionFor(loadToken);
-        if (composed.resolvedPaths.length > 0) out2.resolved_paths = composed.resolvedPaths;
         return out2;
       }
       // Always an insert under a freshly minted token: a patch is `updateHandoff`'s, and a delivered row has
@@ -49682,9 +49711,7 @@ var init_session_watcher = __esm({
         if (!delivered) return { found: false };
         if (delivered.ok === false) return delivered;
         this._stampLoadHashes(delivered, sessionId);
-        return this._handoff.projectDelivered(delivered, {
-          resolveSymbols: (request) => this._enrichment.resolveSymbols(request)
-        });
+        return this._handoff.projectDelivered(delivered);
       }
       // Re-hash each kept path on THIS machine so a consumer can tell a carried file that moved from one that
       // did not. Only the bound primary stamps, so a duplicate consumer can never clobber the primary's record,
@@ -49706,7 +49733,7 @@ var init_session_watcher = __esm({
       // One capture behind both entry points, so the skeleton and the submission can never see different Turns.
       // The read status travels with it: an unavailable Source has an empty capture, which is otherwise
       // indistinguishable from a genuinely empty epoch whose submission would commit nothing.
-      async _captureTurns() {
+      async _captureTurns(upTo) {
         const read = await this._dialogueSource.read(this._sourceLocator);
         if (read.status !== "ok") return { status: read.status, turns: [] };
         const context = this._captureContext();
@@ -49715,7 +49742,8 @@ var init_session_watcher = __esm({
           ...captureCurrentEpochTurns({
             observations: read.observations,
             dialogueProjection: this._dialogueProjection,
-            resourceKeysOf: this._resourceKeysOf ? (pair) => this._resourceKeysOf(pair, context) : void 0
+            resourceKeysOf: this._resourceKeysOf ? (pair) => this._resourceKeysOf(pair, context) : void 0,
+            upTo
           })
         };
       }
@@ -49723,11 +49751,11 @@ var init_session_watcher = __esm({
       // plus the epoch's first anchor — so a re-fetch after the epoch grew still finds the notes already
       // written, where a content fingerprint would rename the file on every new Turn.
       _turnNotePaths(turns) {
-        const dir = join5(
+        const dir = join4(
           this._turnNotesRoot,
           `${safeSegment(this._sessionId)}-${safeSegment(turns[0]?.sourceEntryId ?? "empty")}`
         );
-        return { dir, skeletonPath: join5(dir, "skeleton.txt"), notesPath: join5(dir, "notes.md") };
+        return { dir, skeletonPath: join4(dir, "skeleton.txt"), notesPath: join4(dir, "notes.md") };
       }
       // This session's Turn Records by anchor. The Store is the durable copy of a committed epoch's notes: the
       // notes file is retired the moment those rows land, while the next handoff in the same session keeps the
@@ -49735,8 +49763,8 @@ var init_session_watcher = __esm({
       _storedNotes() {
         return new Map(this._store.listTurnNotes(this._sessionId).map((row) => [row.anchorUuid, row.note]));
       }
-      async getTurnSkeleton() {
-        const { status, turns } = await this._captureTurns();
+      async getTurnSkeleton({ upTo } = {}) {
+        const { status, turns } = await this._captureTurns(upTo);
         if (status !== "ok") throw new Error("transcript is not readable; no turn skeleton can be captured");
         if (!captureIsPersistable(turns)) {
           throw new Error("captured turn heads carry no persistable identity; no turn skeleton can be captured");
@@ -49767,8 +49795,8 @@ ${renderNoteSections(missing, prefill)}`);
           protocol: TURN_NOTE_PROTOCOL
         };
       }
-      async submitTurnNotes({ snapshot_id: snapshotId } = {}) {
-        const { status, turns } = await this._captureTurns();
+      async submitTurnNotes({ snapshot_id: snapshotId } = {}, { upTo } = {}) {
+        const { status, turns } = await this._captureTurns(upTo);
         if (status !== "ok") return { committed: false, error: "invalid_snapshot" };
         if (snapshotDigest(turns) !== snapshotId) return { committed: false, error: "stale_snapshot" };
         if (!captureIsPersistable(turns)) return { committed: false, error: "invalid_snapshot" };
@@ -49804,6 +49832,7023 @@ ${renderNoteSections(missing, prefill)}`);
         return { committed: true };
       }
     };
+  }
+});
+
+// lib/l-measure.js
+function classifyMiss({ cacheRead, prevL }) {
+  if (!(prevL > 0)) return false;
+  return cacheRead < prevL * MISS_CR_DROP;
+}
+var init_l_measure = __esm({
+  "lib/l-measure.js"() {
+    init_constants();
+  }
+});
+
+// lib/settle.js
+function settleDeferred(deltaL, deltaB, pathDeltas, ledger, { epsilon = 1e-6 } = {}) {
+  const dL = Math.max(0, deltaL);
+  const bSurplus = Math.max(0, deltaB - dL);
+  const lSurplus = Math.max(0, dL - deltaB);
+  let posTotal = 0;
+  if (pathDeltas) {
+    for (const d of pathDeltas.values()) if (d > 0) posTotal += d;
+  }
+  const banked = bSurplus;
+  if (banked > 0 && posTotal > 0) {
+    for (const [p, d] of pathDeltas) {
+      if (d <= 0) continue;
+      ledger.byPath.set(p, (ledger.byPath.get(p) || 0) + banked * (d / posTotal));
+    }
+  }
+  const retired = Math.min(ledger.total, lSurplus);
+  const residual = lSurplus - retired;
+  if (retired > 0 && ledger.total > 0) {
+    const frac = retired / ledger.total;
+    for (const [p, amt] of ledger.byPath) {
+      const next = amt - amt * frac;
+      if (next > epsilon) ledger.byPath.set(p, next);
+      else ledger.byPath.delete(p);
+    }
+  }
+  let sum = 0;
+  for (const v of ledger.byPath.values()) sum += v;
+  ledger.total = sum;
+  return { residual, banked, retired };
+}
+var init_settle = __esm({
+  "lib/settle.js"() {
+  }
+});
+
+// lib/landmarks.js
+function nucleus(cRatio, g, bDefault) {
+  if (cRatio <= 0 || g <= 0 || bDefault <= 0) return 0;
+  return Math.sqrt(2 * cRatio * g / bDefault);
+}
+var init_landmarks = __esm({
+  "lib/landmarks.js"() {
+  }
+});
+
+// lib/rate-lamp.js
+function computeFullCarryBurnRate({ L_read, B_post, B_rebuild, cRatio }) {
+  if (!(B_rebuild > 0) || !(cRatio > 0)) return NaN;
+  return Math.max(0, L_read - B_post) / (cRatio * B_rebuild);
+}
+var init_rate_lamp = __esm({
+  "lib/rate-lamp.js"() {
+  }
+});
+
+// lib/measurement/position.js
+function baselineOf(dead, carried, selector) {
+  let sum = dead;
+  for (const [resourceKey, tokens] of carried) if (selector(resourceKey)) sum += tokens;
+  return sum;
+}
+function mainCallsBetween(prevOrdinal, ordinal) {
+  return prevOrdinal > 0 && ordinal > 0 ? ordinal - prevOrdinal : 1;
+}
+function createPathFold({ dead, R, selector }) {
+  const carried = /* @__PURE__ */ new Map();
+  let u = 0, lambda = 0, F = 0;
+  let physical = 0, combined = 0, spanned = 0;
+  let expected = null;
+  let prev = null;
+  function absorb(frame, calls, E) {
+    const expectedGrowth = E !== null && expected !== null ? E - expected : 0;
+    if (E !== null) expected = E;
+    const { growth } = frame;
+    if (!growth) return;
+    let excess = growth.stock;
+    for (const [resourceKey, delta] of growth.resources) if (selector(resourceKey)) excess -= delta;
+    physical += excess;
+    combined += excess + expectedGrowth;
+    spanned += calls;
+  }
+  const rate = () => spanned > 0 ? Math.max(0, combined) / spanned : 0;
+  const physicalRate = () => spanned > 0 ? Math.max(0, physical) / spanned : 0;
+  return {
+    rate,
+    physicalRate,
+    // What the selector counts of each resource in the baseline of the latest frame pushed: the `bDefault` that frame's
+    // point reads is the dead and the sum of these.
+    contributions: () => new Map([...carried].filter(([resourceKey]) => selector(resourceKey))),
+    push(frame) {
+      const calls = mainCallsBetween(prev?.ordinal, frame.mainCallOrdinal);
+      for (const [resourceKey, tokens] of frame.resourceTokens) carried.set(resourceKey, tokens);
+      const B = baselineOf(dead, carried, selector);
+      const x = frame.L / B;
+      const E = frame.p === void 0 ? null : frame.p * Math.min(frame.S, B);
+      if (prev === null) {
+        absorb(frame, calls, E);
+        prev = { B, g: rate(), gPhys: physicalRate(), L: frame.L, ordinal: frame.mainCallOrdinal };
+        return { seq: frame.seq, bDefault: B, x, u: 0, pp: null, mf: null, mfLocal: null, br: null, deltaW: null };
+      }
+      const slots = calls - (frame.recall?.priced ?? 0);
+      u += calls * Math.sqrt(prev.g / (2 * R * prev.B));
+      const V = Math.sqrt(2 * R * prev.B * prev.g);
+      const lambdaHere = calls * V;
+      const fixedHere = slots * (prev.B + R * prev.gPhys);
+      lambda += lambdaHere;
+      F += fixedHere;
+      const mfLocal = lambdaHere > 0 ? lambdaHere / (fixedHere + lambdaHere) : 0;
+      const pp = u > 0 ? (u - 1) * (u - 1) / (2 * u) : null;
+      const mf = lambda > 0 ? lambda / (F + lambda) : 0;
+      const br = pp === null ? null : mf * pp;
+      let deltaW = null;
+      if (prev.B > 0) {
+        const rPrev = computeFullCarryBurnRate({ L_read: prev.L, B_post: prev.B, B_rebuild: prev.B, cRatio: R });
+        const rNow = computeFullCarryBurnRate({ L_read: frame.L, B_post: B, B_rebuild: prev.B, cRatio: R });
+        deltaW = slots * (0.5 * (rPrev + rNow)) + (frame.recall?.net ?? 0) / (R * prev.B);
+      }
+      absorb(frame, calls, E);
+      prev = { B, g: rate(), gPhys: physicalRate(), L: frame.L, ordinal: frame.mainCallOrdinal };
+      return { seq: frame.seq, bDefault: B, x, u, pp, mf, mfLocal, br, deltaW };
+    }
+  };
+}
+function fitAffine(points) {
+  const fitted = [];
+  let su = 0;
+  const distinct = /* @__PURE__ */ new Set();
+  for (const p of points) {
+    if (p.pp === null) continue;
+    fitted.push(p);
+    su += p.u;
+    distinct.add(p.u);
+  }
+  if (distinct.size < 2) return null;
+  const n = fitted.length, uMean = su / n, x0 = fitted[0].x;
+  let suu = 0, sux = 0, sx = 0;
+  for (const p of fitted) {
+    const du = p.u - uMean;
+    suu += du * du;
+    sux += du * (p.x - x0);
+    sx += p.x;
+  }
+  const d = sux / suu;
+  if (!(Number.isFinite(d) && d > 0)) return null;
+  return { a: sx / n - d * uMean, d };
+}
+function landmarksOf(reference, mf) {
+  if (!reference || !(Number.isFinite(mf) && mf > 0)) {
+    return { xSweet: null, xBrAmberL: null, xBrAmberR: null, xBrRedR: null };
+  }
+  const xAt = (u) => xOn(reference, u);
+  return {
+    xSweet: xAt(1),
+    xBrAmberL: xAt(uLeftAtBr(mf, BR_AMBER)),
+    xBrAmberR: xAt(uAtBr(mf, BR_AMBER)),
+    xBrRedR: xAt(uAtBr(mf, BR_RED))
+  };
+}
+function amberStockOf({ reference, u, xBrAmberR, bDefault }, anchorL) {
+  if (!reference || !Number.isFinite(u) || !Number.isFinite(xBrAmberR) || !(Number.isFinite(bDefault) && bDefault > 0)) return null;
+  return anchorL + bDefault * (xBrAmberR - xOn(reference, u));
+}
+var xOn;
+var init_position = __esm({
+  "lib/measurement/position.js"() {
+    init_rate_lamp();
+    init_bill_regret();
+    xOn = (reference, u) => reference.a + reference.d * u;
+  }
+});
+
+// lib/measurement/resident-ledger.js
+function invariant2(ok, message) {
+  if (!ok) throw new Error(`resident ledger invariant: ${message}`);
+}
+function isTokenCount(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+function isSignedTokenCount(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+function resourceTokensOf(resource, correction = 0) {
+  return Math.max(0, resource.fragmentTotal + resource.adjustment + resource.overhead - correction);
+}
+function createResidentLedger() {
+  const resources = /* @__PURE__ */ new Map();
+  const residuals = /* @__PURE__ */ new Map();
+  function newResource() {
+    return {
+      fragments: /* @__PURE__ */ new Map(),
+      fragmentTotal: 0,
+      adjustment: 0,
+      overhead: 0,
+      accumulatedSpend: 0,
+      readCount: 0,
+      editCount: 0,
+      pureRereads: 0,
+      // Two independent facts: whether a whole-content snapshot has ever landed (a consumer that wants
+      // line coverage should read the file instead), and whether the next whole-content read is a pure
+      // re-read (write access invalidates that claim).
+      fullSnapshot: false,
+      wholeContentEligible: false,
+      lastTurn: 0,
+      lastCallSeq: 0,
+      touches: []
+    };
+  }
+  function setFragment(resource, key, tokens) {
+    const previous = resource.fragments.get(key) || 0;
+    resource.fragments.set(key, tokens);
+    resource.fragmentTotal += tokens - previous;
+  }
+  function applyFragment(resource, fragment) {
+    if (fragment.vacate !== true) {
+      setFragment(resource, fragment.key, fragment.tokens);
+      return;
+    }
+    const previous = resource.fragments.get(fragment.key);
+    if (previous === void 0) return;
+    resource.fragmentTotal -= previous;
+    resource.fragments.delete(fragment.key);
+  }
+  function pushTouch(owner, seq, mode) {
+    owner.touches.push({ seq, mode });
+    if (owner.touches.length > TOUCH_HISTORY_MAX) {
+      owner.touches.splice(0, owner.touches.length - TOUCH_HISTORY_KEEP);
+    }
+  }
+  function applyEffect(effect, context) {
+    invariant2(effect !== null && typeof effect === "object", "effect must be an object");
+    const access = effect.access;
+    invariant2(access === "read" || access === "write", "effect access must be read or write");
+    invariant2(isTokenCount(effect.overheadTokens), "effect overheadTokens must be a non-negative finite number");
+    invariant2(isTokenCount(effect.spentTokens), "effect spentTokens must be a non-negative finite number");
+    const impacts = effect.impacts;
+    invariant2(Array.isArray(impacts) && impacts.length > 0, "effect must carry at least one impact");
+    invariant2(context !== null && typeof context === "object", "effect context must be an object");
+    const plans = impacts.map((impact) => {
+      invariant2(impact !== null && typeof impact === "object", "impact must be an object");
+      const { resourceKey, mutation } = impact;
+      invariant2(
+        typeof resourceKey === "string" && resourceKey.length > 0,
+        "impact resourceKey must be a non-empty string"
+      );
+      invariant2(mutation !== null && typeof mutation === "object", "impact mutation must be an object");
+      invariant2(MUTATION_KINDS.has(mutation.kind), `unsupported mutation kind: ${String(mutation.kind)}`);
+      if (mutation.kind === "adjust-total") {
+        invariant2(impacts.length === 1, "adjust-total is single-impact");
+        invariant2(isSignedTokenCount(mutation.deltaTokens), "adjust-total deltaTokens must be a finite number");
+        return { resourceKey, mutation, incomingTokens: 0 };
+      }
+      const fragments = mutation.fragments;
+      invariant2(Array.isArray(fragments), "a fragment mutation must carry a fragments array");
+      const seen = /* @__PURE__ */ new Set();
+      let incomingTokens = 0;
+      for (const fragment of fragments) {
+        invariant2(fragment !== null && typeof fragment === "object", "fragment must be an object");
+        invariant2(fragment.key !== void 0 && fragment.key !== null, "fragment key must be present");
+        invariant2(!seen.has(fragment.key), `duplicate fragment key in one impact: ${String(fragment.key)}`);
+        seen.add(fragment.key);
+        invariant2(isTokenCount(fragment.tokens), "fragment tokens must be a non-negative finite number");
+        incomingTokens += fragment.tokens;
+      }
+      return { resourceKey, mutation, incomingTokens };
+    });
+    const single = plans.length === 1;
+    const perImpactOverhead = single && plans[0].mutation.kind === "adjust-total" ? 0 : effect.overheadTokens / plans.length;
+    let injectedTotal = 0;
+    for (const plan of plans) injectedTotal += plan.incomingTokens + perImpactOverhead;
+    for (const plan of plans) {
+      plan.overhead = perImpactOverhead;
+      plan.spend = single ? effect.spentTokens : injectedTotal > 0 ? effect.spentTokens * ((plan.incomingTokens + perImpactOverhead) / injectedTotal) : effect.spentTokens / plans.length;
+    }
+    const before = /* @__PURE__ */ new Map();
+    for (const plan of plans) {
+      if (before.has(plan.resourceKey)) continue;
+      const existing = resources.get(plan.resourceKey);
+      before.set(plan.resourceKey, existing ? resourceTokensOf(existing) : 0);
+    }
+    const newResourceKeys = [];
+    for (const plan of plans) {
+      let resource = resources.get(plan.resourceKey);
+      if (!resource) {
+        resource = newResource();
+        resources.set(plan.resourceKey, resource);
+        newResourceKeys.push(plan.resourceKey);
+      }
+      const { mutation } = plan;
+      if (mutation.kind === "replace-fragments") {
+        resource.fragments = /* @__PURE__ */ new Map();
+        resource.fragmentTotal = 0;
+        resource.adjustment = 0;
+        for (const fragment of mutation.fragments) applyFragment(resource, fragment);
+        resource.overhead = plan.overhead;
+      } else if (mutation.kind === "merge-fragments") {
+        for (const fragment of mutation.fragments) applyFragment(resource, fragment);
+        resource.overhead = plan.overhead;
+      } else {
+        resource.adjustment += mutation.deltaTokens;
+      }
+      const wholeContent = mutation.kind === "replace-fragments";
+      if (wholeContent) resource.fullSnapshot = true;
+      if (access === "write") {
+        resource.wholeContentEligible = false;
+      } else if (wholeContent) {
+        if (resource.wholeContentEligible && plan.incomingTokens > 0) resource.pureRereads += 1;
+        resource.wholeContentEligible = true;
+      }
+      if (plan.spend > 0) resource.accumulatedSpend += plan.spend;
+      if (access === "write") resource.editCount += 1;
+      else resource.readCount += 1;
+      resource.lastTurn = context.turn;
+      resource.lastCallSeq = context.foldedSeq;
+      pushTouch(resource, context.foldedSeq, access === "write" ? "w" : "r");
+    }
+    const positiveResourceDeltas = [];
+    for (const [resourceKey, beforeTokens] of before) {
+      const growth = resourceTokensOf(resources.get(resourceKey)) - beforeTokens;
+      if (growth > 0) positiveResourceDeltas.push({ resourceKey, growth });
+    }
+    return { newResourceKeys, positiveResourceDeltas, diagnostics: [] };
+  }
+  function applyResidualAllocation(allocation) {
+    invariant2(allocation !== null && typeof allocation === "object", "allocation must be an object");
+    const { groupKey, tokens, turn, foldedSeq, hadError, meta } = allocation;
+    invariant2(
+      typeof groupKey === "string" && groupKey.length > 0,
+      "allocation groupKey must be a non-empty string"
+    );
+    invariant2(isTokenCount(tokens) && tokens > 0, "allocation tokens must be a positive finite number");
+    let residual = residuals.get(groupKey);
+    if (!residual) {
+      residual = { tokens: 0, count: 0, lastTurn: 0, lastCallSeq: 0, touches: [], meta: null };
+      residuals.set(groupKey, residual);
+    }
+    residual.tokens += tokens;
+    residual.count += 1;
+    residual.lastTurn = turn;
+    residual.lastCallSeq = foldedSeq;
+    pushTouch(residual, foldedSeq, hadError === true ? "e" : "w");
+    residual.meta = meta ?? null;
+  }
+  function residentTotals() {
+    const out2 = [];
+    for (const [resourceKey, resource] of resources) {
+      const tokens = resourceTokensOf(resource);
+      if (tokens > 0) out2.push({ resourceKey, tokens });
+    }
+    return out2;
+  }
+  function snapshot() {
+    return {
+      resources: [...resources.entries()].map(([resourceKey, value]) => ({
+        resourceKey,
+        ...structuredClone(value)
+      })),
+      residuals: [...residuals.entries()].map(([groupKey, value]) => ({
+        groupKey,
+        ...structuredClone(value)
+      }))
+    };
+  }
+  return { applyEffect, applyResidualAllocation, residentTotals, snapshot };
+}
+var TOUCH_HISTORY_MAX, TOUCH_HISTORY_KEEP, MUTATION_KINDS;
+var init_resident_ledger = __esm({
+  "lib/measurement/resident-ledger.js"() {
+    TOUCH_HISTORY_MAX = 128;
+    TOUCH_HISTORY_KEEP = 64;
+    MUTATION_KINDS = /* @__PURE__ */ new Set(["replace-fragments", "merge-fragments", "adjust-total"]);
+  }
+});
+
+// lib/measurement/usage.js
+var stockOf;
+var init_usage = __esm({
+  "lib/measurement/usage.js"() {
+    stockOf = ({ input, cacheRead, cacheWrite }) => input + cacheRead + cacheWrite;
+  }
+});
+
+// lib/measurement/frame-scorer.js
+function createFrameScorer({ tierOf }) {
+  const resident = /* @__PURE__ */ new Map();
+  const stated = /* @__PURE__ */ new Map();
+  const counted = /* @__PURE__ */ new Map();
+  return {
+    score(frame) {
+      const resourceTokens = /* @__PURE__ */ new Map();
+      const touched = /* @__PURE__ */ new Set();
+      for (const [resourceKey, tokens] of frame.resourceTokens) {
+        if (isSkillKey(resourceKey)) resourceTokens.set(resourceKey, tokens);
+        else {
+          resident.set(resourceKey, tokens);
+          touched.add(resourceKey);
+        }
+      }
+      for (const value of frame.fileValues ?? []) {
+        stated.set(value.resourceKey, value);
+        touched.add(value.resourceKey);
+      }
+      const deltas = /* @__PURE__ */ new Map();
+      for (const resourceKey of touched) {
+        const value = stated.get(resourceKey);
+        if (value === void 0) continue;
+        const tier = tierOf(resourceKey);
+        const estimate = tokensAt(value, tier);
+        const tokens = Math.min(estimate, resident.get(resourceKey) ?? 0);
+        resourceTokens.set(resourceKey, tokens);
+        deltas.set(resourceKey, tokens - (counted.get(resourceKey) ?? 0));
+        counted.set(resourceKey, tokens);
+      }
+      if (!frame.growth) return { ...frame, resourceTokens };
+      const resources = /* @__PURE__ */ new Map();
+      for (const [resourceKey, delta] of frame.growth.resources) if (isSkillKey(resourceKey)) resources.set(resourceKey, delta);
+      for (const [resourceKey, delta] of deltas) if (delta !== 0) resources.set(resourceKey, delta);
+      return { ...frame, resourceTokens, growth: { ...frame.growth, resources } };
+    }
+  };
+}
+var tokensAt;
+var init_frame_scorer = __esm({
+  "lib/measurement/frame-scorer.js"() {
+    init_resource_key();
+    tokensAt = (value, tier) => tier === "N" ? value.A : value[tier];
+  }
+});
+
+// lib/measurement/engine.js
+function invariant3(ok, message) {
+  if (!ok) throw new Error(`measurement engine invariant: ${message}`);
+}
+function isTokenCount2(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+function emaStep(prevG, gInput) {
+  const level = ALPHA_EMA * gInput + (1 - ALPHA_EMA) * prevG;
+  return Math.max(prevG - G_DELTA_CAP, Math.min(prevG + G_DELTA_CAP, level));
+}
+function effectiveG(gEma) {
+  return Math.max(Number.isFinite(gEma) ? gEma : G_FLOOR, G_FLOOR);
+}
+function deriveQuantities({ L, bDefault, cRatio, g }) {
+  const baselineValid = bDefault > 0 && cRatio > 0;
+  const x = baselineValid ? L / bDefault : 1;
+  const dhat = baselineValid ? nucleus(cRatio, g, bDefault) : null;
+  return { baselineValid, x, dhat };
+}
+function diagnostic2(code, message) {
+  return { scope: "measurement-engine", code, message };
+}
+function createMeasurementEngine({ resolveModelPolicy } = {}) {
+  invariant3(typeof resolveModelPolicy === "function", "resolveModelPolicy must be a function");
+  let segmentSeq = 0;
+  let turnSeq = 0;
+  let pendingTurn = false;
+  let foldedSeq = 0;
+  let calls = [];
+  let origin = originOf();
+  let epochModel = null;
+  let latestMeasuredModel = null;
+  let epochPolicy = null;
+  let stepsById = /* @__PURE__ */ new Map();
+  let segmentSteps = [];
+  let pendingResiduals = [];
+  let gEma = null;
+  let ledger = createResidentLedger();
+  let dead = 0;
+  let sessionFloor = 0;
+  let settlementCursor = null;
+  let deferred = { total: 0, byPath: /* @__PURE__ */ new Map() };
+  let resourceGrowth = /* @__PURE__ */ new Map();
+  let tiers = /* @__PURE__ */ new Map();
+  let frames = [];
+  let heldRecall = null;
+  let recordedTokens = /* @__PURE__ */ new Map();
+  let pendingFileValues = /* @__PURE__ */ new Map();
+  let recordedFileValues = /* @__PURE__ */ new Map();
+  let defaultFold = null;
+  let segmentStartTurn = 0;
+  let segmentOutputSum = 0;
+  let segmentUsageCount = 0;
+  let segmentInputSum = 0;
+  let segmentFirstTs = null;
+  let segmentLastTs = null;
+  let segmentLPeak = 0;
+  let segmentGMin = Infinity;
+  function originOf() {
+    return { calls: calls.length, turnSeq, pendingTurn, foldedSeq };
+  }
+  function openFreshSegment() {
+    segmentSeq += 1;
+    resetEpoch();
+    origin = originOf();
+  }
+  function resetEpoch() {
+    epochModel = null;
+    latestMeasuredModel = null;
+    epochPolicy = null;
+    stepsById = /* @__PURE__ */ new Map();
+    segmentSteps = [];
+    pendingResiduals = [];
+    gEma = G_FLOOR;
+    ledger = createResidentLedger();
+    dead = 0;
+    sessionFloor = 0;
+    settlementCursor = null;
+    deferred = { total: 0, byPath: /* @__PURE__ */ new Map() };
+    resourceGrowth = /* @__PURE__ */ new Map();
+    tiers = /* @__PURE__ */ new Map();
+    frames = [];
+    heldRecall = null;
+    recordedTokens = /* @__PURE__ */ new Map();
+    pendingFileValues = /* @__PURE__ */ new Map();
+    recordedFileValues = /* @__PURE__ */ new Map();
+    defaultFold = null;
+    segmentStartTurn = turnSeq;
+    segmentOutputSum = 0;
+    segmentUsageCount = 0;
+    segmentInputSum = 0;
+    segmentFirstTs = null;
+    segmentLastTs = null;
+    segmentLPeak = 0;
+    segmentGMin = Infinity;
+  }
+  function readModelPolicy(raw) {
+    if (raw === null || typeof raw !== "object") return null;
+    const { cRatio, contextCapacity } = raw;
+    if (!(typeof cRatio === "number" && Number.isFinite(cRatio) && cRatio > 0)) return null;
+    if (!(typeof contextCapacity === "number" && Number.isFinite(contextCapacity) && contextCapacity > 0)) return null;
+    return { cRatio, contextCapacity };
+  }
+  function resolveEpochPolicy(modelId, diagnostics) {
+    let raw = null;
+    try {
+      raw = resolveModelPolicy(modelId);
+    } catch (error2) {
+      diagnostics.push(diagnostic2("model_policy_failed", `model policy resolver threw: ${error2.message}`));
+    }
+    const policy = readModelPolicy(raw);
+    if (policy) return policy;
+    diagnostics.push(diagnostic2(
+      "model_policy_invalid",
+      `model policy for ${String(modelId)} is unusable; falling back to the resolver default`
+    ));
+    let fallback = null;
+    try {
+      fallback = readModelPolicy(resolveModelPolicy(null));
+    } catch (error2) {
+      diagnostics.push(diagnostic2("model_policy_failed", `default model policy resolver threw: ${error2.message}`));
+    }
+    return fallback;
+  }
+  function policySignature() {
+    const parts2 = [epochPolicy ? epochPolicy.cRatio : null, epochPolicy ? epochPolicy.contextCapacity : null];
+    for (const [resourceKey, tier] of tiers) parts2.push(resourceKey, tier);
+    return JSON.stringify(parts2);
+  }
+  const tierIn = (scores, resourceKey) => scores.get(resourceKey) ?? defaultTierOf(resourceKey);
+  function recordFrame(step, growth, mainCallOrdinal, recall, p) {
+    const resourceTokens = /* @__PURE__ */ new Map();
+    const totals = ledger.residentTotals();
+    const present = /* @__PURE__ */ new Set();
+    for (const { resourceKey, tokens } of totals) {
+      present.add(resourceKey);
+      if (recordedTokens.get(resourceKey) === tokens) continue;
+      resourceTokens.set(resourceKey, tokens);
+      recordedTokens.set(resourceKey, tokens);
+    }
+    for (const [resourceKey, tokens] of recordedTokens) {
+      if (!(tokens > 0) || present.has(resourceKey)) continue;
+      resourceTokens.set(resourceKey, 0);
+      recordedTokens.set(resourceKey, 0);
+    }
+    const fileValues = [];
+    for (const [resourceKey, value] of pendingFileValues) {
+      const recorded = recordedFileValues.get(resourceKey);
+      if (recorded !== void 0 && recorded.R === value.R && recorded.S === value.S && recorded.A === value.A) continue;
+      recordedFileValues.set(resourceKey, value);
+      fileValues.push({ resourceKey, ...value });
+    }
+    pendingFileValues = /* @__PURE__ */ new Map();
+    const frame = {
+      seq: step.foldedSeq,
+      L: step.L,
+      growth,
+      resourceTokens,
+      mainCallOrdinal,
+      S: stockOf(step.usage),
+      ...recall === null ? {} : { recall },
+      ...p === null ? {} : { p },
+      ...fileValues.length === 0 ? {} : { fileValues }
+    };
+    frames.push(frame);
+    return frame;
+  }
+  function foldFor(scores) {
+    if (!epochPolicy) return null;
+    const scorer = createFrameScorer({ tierOf: (resourceKey) => tierIn(scores, resourceKey) });
+    const fold = createPathFold({
+      dead,
+      R: epochPolicy.cRatio,
+      selector: (resourceKey) => tierIn(scores, resourceKey) !== "N"
+    });
+    return { push: (frame) => fold.push(scorer.score(frame)), rate: fold.rate, physicalRate: fold.physicalRate, contributions: fold.contributions };
+  }
+  function stampOf(point) {
+    return {
+      bDefault: point.bDefault,
+      x: point.x,
+      u: point.u,
+      pp: point.pp,
+      mf: point.mf,
+      mfLocal: point.mfLocal,
+      br: point.br,
+      deltaW: point.deltaW
+    };
+  }
+  function scenarioPoints(scores) {
+    const fold = foldFor(scores);
+    return fold ? { points: frames.map((frame) => fold.push(frame)), gBar: fold.rate(), gPhys: fold.physicalRate() } : { points: [], gBar: 0, gPhys: 0 };
+  }
+  function stampNewFrame(step, frame) {
+    if (frames.length === 1) defaultFold = foldFor(tiers);
+    step.stamp = defaultFold ? stampOf(defaultFold.push(frame)) : null;
+  }
+  function restampSegment() {
+    defaultFold = foldFor(tiers);
+    const bySeq = new Map(segmentSteps.map((step) => [step.foldedSeq, step]));
+    for (const step of segmentSteps) step.stamp = null;
+    if (!defaultFold) return;
+    for (const frame of frames) bySeq.get(frame.seq).stamp = stampOf(defaultFold.push(frame));
+  }
+  function stampedPoints() {
+    const points = [];
+    for (const step of segmentSteps) if (step.stamp) points.push(step.stamp);
+    return points;
+  }
+  function describeScenario(points) {
+    const last = points[points.length - 1];
+    const relabelled = points.map((p) => ({ u: p.u, pp: p.pp, x: 1 + (p.x - 1) * p.bDefault / last.bDefault }));
+    const fit = fitAffine(relabelled);
+    return {
+      u: last.u,
+      pp: last.pp,
+      mf: last.mf,
+      mfLocal: last.mfLocal,
+      br: last.br,
+      bDefault: last.bDefault,
+      reference: fit ? { a: fit.a, d: fit.d, provisional: last.u < 1 } : null,
+      ...landmarksOf(fit, last.mf)
+    };
+  }
+  function residentTotalOf(totals) {
+    let sum = dead;
+    for (const { tokens } of totals) sum += tokens;
+    return sum;
+  }
+  function readUsage(raw) {
+    invariant3(raw !== null && typeof raw === "object", "step usage must be an object");
+    for (const key of USAGE_KEYS) {
+      invariant3(isTokenCount2(raw[key]), `step usage ${key} must be a non-negative finite number`);
+    }
+    return { input: raw.input, output: raw.output, cacheRead: raw.cacheRead, cacheWrite: raw.cacheWrite };
+  }
+  function readRecall(raw) {
+    if (raw === void 0) return null;
+    invariant3(raw !== null && typeof raw === "object", "step recall must be an object");
+    invariant3(Number.isSafeInteger(raw.priced) && raw.priced >= 0, "step recall count must be a non-negative integer");
+    invariant3(isTokenCount2(raw.net), "step recall net must be a non-negative finite number");
+    return { priced: raw.priced, net: raw.net };
+  }
+  function mergedRecall(held, recall) {
+    if (held === null || recall === null) return held ?? recall;
+    return { priced: held.priced + recall.priced, net: held.net + recall.net };
+  }
+  function readShare(raw) {
+    if (raw === void 0) return null;
+    invariant3(typeof raw === "number" && raw >= 0 && raw <= 1, "step share must be a number between 0 and 1");
+    return raw;
+  }
+  function readTimestamp(raw) {
+    if (raw === void 0 || raw === null) return null;
+    invariant3(typeof raw === "number" && Number.isFinite(raw), "step timestamp must be a finite number or null");
+    return raw;
+  }
+  function ingestFileValues(record2) {
+    invariant3(Array.isArray(record2.values), "file-values requires a list of values");
+    for (const value of record2.values) {
+      invariant3(value !== null && typeof value === "object", "a file value must be an object");
+      invariant3(typeof value.resourceKey === "string" && value.resourceKey.length > 0, "a file value resourceKey must be a non-empty string");
+      for (const tier of ["R", "S", "A"]) {
+        invariant3(isTokenCount2(value[tier]), `a file value ${tier} must be a non-negative finite number`);
+      }
+    }
+    for (const { resourceKey, R, S, A } of record2.values) pendingFileValues.set(resourceKey, { R, S, A });
+  }
+  function ingestResidual(record2) {
+    invariant3(
+      typeof record2.groupKey === "string" && record2.groupKey.length > 0,
+      "residual groupKey must be a non-empty string"
+    );
+    invariant3(isTokenCount2(record2.weight), "residual weight must be a non-negative finite number");
+    pendingResiduals.push({
+      groupKey: record2.groupKey,
+      weight: record2.weight,
+      hadError: record2.hadError === true,
+      meta: record2.meta ?? null,
+      turn: turnSeq,
+      foldedSeq
+    });
+  }
+  function ingestEffect(record2, result) {
+    const applied = ledger.applyEffect(record2, { turn: turnSeq, foldedSeq });
+    for (const { resourceKey, growth } of applied.positiveResourceDeltas) {
+      resourceGrowth.set(resourceKey, (resourceGrowth.get(resourceKey) || 0) + growth);
+    }
+    for (const resourceKey of applied.newResourceKeys) result.newResourceKeys.push(resourceKey);
+    for (const entry of applied.diagnostics) result.diagnostics.push(entry);
+  }
+  function reviseStep(existing, record2, usage, usageTotal, timestamp, result) {
+    if (record2.model !== void 0 && record2.model !== existing.model) {
+      result.diagnostics.push(diagnostic2(
+        "step_model_conflict",
+        `step ${existing.id} keeps its accepted model ${String(existing.model)}`
+      ));
+    }
+    if (usageTotal < existing.usageTotal) {
+      result.diagnostics.push(diagnostic2(
+        "usage_revision_ignored",
+        `step ${existing.id} keeps its higher-total usage`
+      ));
+      return;
+    }
+    segmentOutputSum += usage.output - existing.usage.output;
+    segmentInputSum += usage.input - existing.usage.input;
+    existing.usage = usage;
+    existing.usageTotal = usageTotal;
+    existing.timestamp = timestamp;
+    if (Number.isFinite(timestamp)) segmentLastTs = timestamp;
+    result.revisedCalls += 1;
+  }
+  function settle({ L, totalStock, residentTotal, totals }) {
+    const cursor = settlementCursor;
+    const deltaResident = residentTotal - cursor.residentTotal;
+    const resourceDeltas = /* @__PURE__ */ new Map();
+    const present = /* @__PURE__ */ new Set();
+    for (const { resourceKey, tokens } of totals) {
+      present.add(resourceKey);
+      const delta = tokens - (cursor.resourceTotals.get(resourceKey) ?? 0);
+      if (delta !== 0) resourceDeltas.set(resourceKey, delta);
+    }
+    for (const [resourceKey, tokens] of cursor.resourceTotals) {
+      if (!present.has(resourceKey)) resourceDeltas.set(resourceKey, -tokens);
+    }
+    let deltaL = L - cursor.L;
+    if (cursor.L < sessionFloor && deltaL > 0) deltaL = Math.max(0, L - sessionFloor);
+    const pathDeltas = resourceGrowth;
+    let attributable = 0;
+    for (const d of pathDeltas.values()) if (d > 0) attributable += d;
+    const trialDeferred = { total: deferred.total, byPath: new Map(deferred.byPath) };
+    const settled = settleDeferred(deltaL, deltaResident, pathDeltas, trialDeferred);
+    const escaped = settled.banked - attributable;
+    invariant3(
+      escaped <= SETTLEMENT_EPSILON,
+      `resident growth of ${escaped} escaped per-resource attribution and cannot be banked`
+    );
+    deferred = trialDeferred;
+    resourceGrowth = /* @__PURE__ */ new Map();
+    let deltaStock = totalStock - cursor.totalStock;
+    if (cursor.totalStock < sessionFloor && deltaStock > 0) deltaStock = Math.max(0, totalStock - sessionFloor);
+    const unplacedGrowth = Math.max(0, deltaStock - deltaResident);
+    gEma = emaStep(gEma, unplacedGrowth);
+    distributeResidual(unplacedGrowth);
+    return { stock: deltaStock, resources: resourceDeltas };
+  }
+  function distributeResidual(residual) {
+    if (pendingResiduals.length === 0) return;
+    const candidates = pendingResiduals;
+    pendingResiduals = [];
+    if (!(residual > 0)) return;
+    let totalWeight = 0;
+    for (const candidate of candidates) totalWeight += candidate.weight;
+    for (const candidate of candidates) {
+      const tokens = totalWeight > 0 ? residual * (candidate.weight / totalWeight) : residual / candidates.length;
+      if (!(tokens > 0)) continue;
+      ledger.applyResidualAllocation({
+        groupKey: candidate.groupKey,
+        tokens,
+        turn: candidate.turn,
+        foldedSeq: candidate.foldedSeq,
+        hadError: candidate.hadError,
+        meta: candidate.meta
+      });
+    }
+  }
+  function updateSegmentExtrema(L) {
+    segmentLPeak = Math.max(segmentLPeak, L);
+    segmentGMin = Math.min(segmentGMin, effectiveG(gEma));
+  }
+  function acceptNewStep(record2, usage, usageTotal, timestamp, result) {
+    const totalStock = stockOf(usage);
+    const model = record2.model ?? null;
+    const firstOfEpoch = segmentSteps.length === 0;
+    const share = readShare(record2.p);
+    if (totalStock > 0 && frames.length > 0) {
+      invariant3(
+        mainCallsBetween(frames.at(-1).mainCallOrdinal, record2.mainCallOrdinal) >= 1,
+        "a frame's main call must come after the previous frame's"
+      );
+    }
+    const totals = ledger.residentTotals();
+    if (settlementCursor === null && totalStock > 0) {
+      dead = totalStock - Math.min(totalStock, residentTotalOf(totals));
+      sessionFloor = totalStock;
+      pendingResiduals = [];
+    }
+    const residentTotal = residentTotalOf(totals);
+    const miss = settlementCursor !== null && classifyMiss({ cacheRead: usage.cacheRead, prevL: settlementCursor.L });
+    const L = miss ? totalStock : usage.cacheRead;
+    let growth = null;
+    if (settlementCursor !== null) {
+      growth = settle({ L, totalStock, residentTotal, totals });
+    } else {
+      if (gEma === null) gEma = G_FLOOR;
+      resourceGrowth = /* @__PURE__ */ new Map();
+    }
+    if (pendingTurn || turnSeq === 0) {
+      turnSeq += 1;
+      pendingTurn = false;
+    }
+    foldedSeq += 1;
+    if (firstOfEpoch) {
+      epochModel = model;
+      epochPolicy = resolveEpochPolicy(model, result.diagnostics);
+    }
+    latestMeasuredModel = model;
+    const step = {
+      id: record2.id,
+      model,
+      timestamp,
+      usage,
+      usageTotal,
+      segment: segmentSeq,
+      L,
+      miss,
+      // Read-time cap for the display point: the belief may lead total stock during the cache-warm lag,
+      // and the invariant-safe value is what a chart may show. The cursor below keeps the uncapped belief
+      // so the next step's Δresident stays correct.
+      bAtCall: Math.min(residentTotal, totalStock),
+      gAtCall: effectiveG(gEma),
+      turn: turnSeq,
+      foldedSeq,
+      stamp: null
+    };
+    stepsById.set(step.id, step);
+    segmentSteps.push(step);
+    calls.push(step);
+    segmentOutputSum += usage.output;
+    segmentUsageCount += 1;
+    segmentInputSum += usage.input;
+    if (Number.isFinite(timestamp)) {
+      if (segmentFirstTs === null) segmentFirstTs = timestamp;
+      segmentLastTs = timestamp;
+    }
+    updateSegmentExtrema(L);
+    const recall = mergedRecall(heldRecall, readRecall(record2.recall));
+    if (totalStock > 0) {
+      settlementCursor = { L, totalStock, residentTotal, resourceTotals: new Map(totals.map((t) => [t.resourceKey, t.tokens])) };
+      heldRecall = null;
+      stampNewFrame(step, recordFrame(step, growth, record2.mainCallOrdinal, recall, share));
+    } else {
+      heldRecall = recall;
+    }
+    result.newCalls += 1;
+  }
+  function ingestStep(record2, result) {
+    invariant3(typeof record2.id === "string" && record2.id.length > 0, "step id must be a non-empty string");
+    const usage = readUsage(record2.usage);
+    const timestamp = readTimestamp(record2.timestamp);
+    let usageTotal = 0;
+    for (const key of USAGE_KEYS) usageTotal += usage[key];
+    const existing = stepsById.get(record2.id);
+    if (existing) {
+      reviseStep(existing, record2, usage, usageTotal, timestamp, result);
+      return;
+    }
+    acceptNewStep(record2, usage, usageTotal, timestamp, result);
+  }
+  function ingest(records) {
+    invariant3(Array.isArray(records), "ingest requires an array of records");
+    const result = {
+      newCalls: 0,
+      revisedCalls: 0,
+      newResourceKeys: [],
+      closedSegments: [],
+      diagnostics: []
+    };
+    for (const record2 of records) {
+      invariant3(record2 !== null && typeof record2 === "object", "record must be an object");
+      switch (record2.type) {
+        case "turn-boundary":
+          pendingTurn = true;
+          break;
+        case "epoch": {
+          const closed = finalizeSegment();
+          if (closed) result.closedSegments.push(closed);
+          break;
+        }
+        case "residual":
+          ingestResidual(record2);
+          break;
+        case "effect":
+          ingestEffect(record2, result);
+          break;
+        case "file-values":
+          ingestFileValues(record2);
+          break;
+        case "step":
+          ingestStep(record2, result);
+          break;
+        default:
+          invariant3(false, `unsupported record type: ${String(record2.type)}`);
+      }
+    }
+    return result;
+  }
+  function finalizeSegment() {
+    if (segmentSteps.length === 0) {
+      openFreshSegment();
+      return null;
+    }
+    const closing = ledger.snapshot();
+    const corrections = new Map(deferred.byPath);
+    const steps = segmentSteps.map((step) => ({
+      id: step.id,
+      foldedSeq: step.foldedSeq,
+      timestamp: step.timestamp,
+      usage: { ...step.usage }
+    }));
+    const closingDead = dead;
+    const paths = [];
+    let bTotal = closingDead;
+    for (const resource of closing.resources) {
+      const tokens = resourceTokensOf(resource, corrections.get(resource.resourceKey) || 0);
+      if (!(tokens > 0)) continue;
+      paths.push({ path: resource.resourceKey, tokens });
+      bTotal += tokens;
+    }
+    paths.sort((a, b) => b.tokens - a.tokens);
+    const cRatio = epochPolicy ? epochPolicy.cRatio : null;
+    const g = effectiveG(gEma);
+    let brPeak = 0, ppPeak = 0, turnAtBrAmber = null, last = null;
+    for (const step of segmentSteps) {
+      if (!step.stamp) continue;
+      last = step.stamp;
+      brPeak = Math.max(brPeak, step.stamp.br);
+      if (turnAtBrAmber === null && step.stamp.u >= 1 && step.stamp.br >= BR_AMBER) {
+        turnAtBrAmber = step.turn - segmentStartTurn;
+      }
+      ppPeak = Math.max(ppPeak, step.stamp.pp);
+    }
+    const oAvg = segmentUsageCount > 0 ? segmentOutputSum / segmentUsageCount : null;
+    const durationMs = Number.isFinite(segmentFirstTs) && Number.isFinite(segmentLastTs) ? segmentLastTs - segmentFirstTs : null;
+    const closed = {
+      segment: segmentSeq,
+      epochModel,
+      steps,
+      metrics: {
+        lFloor: closingDead,
+        bTotal,
+        lPeak: segmentLPeak,
+        gFinal: g,
+        oAvg,
+        cRatio,
+        turns: turnSeq - segmentStartTurn,
+        durationMs,
+        totalTokensRead: Number.isFinite(segmentInputSum) ? segmentInputSum : null,
+        mf: last ? last.mf : null,
+        ppExit: last ? last.pp : null,
+        brExit: last ? last.br : null,
+        brPeak,
+        ppPeak,
+        p0: cRatio > 0 && g > 0 ? closingDead / (cRatio * g) : null,
+        bAxis: g > 0 && segmentUsageCount > 0 ? 2 * oAvg / g : null,
+        xAxis: closingDead > 0 ? segmentLPeak / closingDead : null,
+        gMin: Number.isFinite(segmentGMin) ? segmentGMin : null,
+        turnAtBrAmber
+      },
+      paths
+    };
+    const { rateLamp } = readView();
+    const lastStep = segmentSteps.at(-1);
+    lastStep.amberStockL = rateLamp.reference?.provisional ? null : amberStockOf(rateLamp, stockOf(lastStep.usage));
+    openFreshSegment();
+    return closed;
+  }
+  function closeCurrentSegment() {
+    const closed = finalizeSegment();
+    return { closedSegments: closed ? [closed] : [], diagnostics: [] };
+  }
+  function rewindEpoch() {
+    calls.length = origin.calls;
+    ({ turnSeq, pendingTurn, foldedSeq } = origin);
+    resetEpoch();
+  }
+  function readView() {
+    const lastStep = segmentSteps.length ? segmentSteps[segmentSteps.length - 1] : null;
+    const stamp = lastStep ? lastStep.stamp : null;
+    const L = lastStep ? lastStep.L : 0;
+    const B = lastStep ? lastStep.bAtCall : 0;
+    const bDefault = stamp ? stamp.bDefault : 0;
+    const g = effectiveG(gEma);
+    const cRatio = epochPolicy ? epochPolicy.cRatio : null;
+    const q = deriveQuantities({ L, bDefault, cRatio: cRatio ?? 0, g: defaultFold ? defaultFold.rate() : 0 });
+    const lCap = epochPolicy ? epochPolicy.contextCapacity - RESERVED_OUTPUT - CTX_SAFETY_MARGIN : null;
+    const scenario = q.baselineValid && stamp ? describeScenario(stampedPoints()) : null;
+    const rateLamp = scenario ? {
+      reliable: true,
+      basis: "fullCarry",
+      L_read: L,
+      L_cap: lCap,
+      B_post: B,
+      B_rebuild: B,
+      B_default: bDefault,
+      C_RATIO: cRatio,
+      x_display: q.x,
+      dhat: q.dhat,
+      uInst: q.dhat > 0 ? (q.x - 1) / q.dhat : null,
+      gEma: g,
+      ...scenario
+    } : { reliable: false, unavailableReason: "insufficient_data" };
+    return {
+      x: q.x,
+      dhat: q.dhat,
+      L,
+      B,
+      bDefault,
+      g,
+      cRatio,
+      rateLamp,
+      u: scenario ? scenario.u : null,
+      pp: scenario ? scenario.pp : null,
+      mf: scenario ? scenario.mf : null,
+      br: scenario ? scenario.br : null,
+      xSweet: scenario ? scenario.xSweet : null,
+      totalStock: settlementCursor ? settlementCursor.totalStock : 0,
+      usage: lastStep ? { ...lastStep.usage } : null
+    };
+  }
+  function getStatus() {
+    const view = readView();
+    return {
+      L: view.L,
+      B: view.B,
+      bDefault: view.bDefault,
+      g: view.g,
+      x: view.x,
+      dhat: view.dhat,
+      xSweet: view.xSweet,
+      u: view.u,
+      pp: view.pp,
+      mf: view.mf,
+      br: view.br,
+      model: epochModel,
+      latestMeasuredModel,
+      cRatio: view.cRatio,
+      segment: segmentSeq,
+      apiCalls: segmentSteps.length,
+      turnSeq,
+      usage: view.usage,
+      rateLamp: view.rateLamp
+    };
+  }
+  function getHistory() {
+    return calls.map((step) => {
+      const B = step.bAtCall;
+      const L = stockOf(step.usage);
+      return {
+        ts: step.timestamp,
+        segment: step.segment,
+        L,
+        B,
+        x: step.stamp ? step.stamp.x : 1,
+        bDefault: step.stamp ? step.stamp.bDefault : null,
+        u: step.stamp ? step.stamp.u : null,
+        pp: step.stamp ? step.stamp.pp : null,
+        g: step.gAtCall,
+        miss: step.miss === true,
+        cacheRead: step.usage.cacheRead,
+        cacheWrite: step.usage.cacheWrite,
+        turnSeq: step.turn,
+        foldedSeq: step.foldedSeq,
+        ...step.amberStockL === void 0 ? {} : { amberStockL: step.amberStockL }
+      };
+    });
+  }
+  function lineNumbersOf(resource) {
+    const out2 = [];
+    for (const key of resource.fragments.keys()) if (typeof key === "number" && Number.isFinite(key)) out2.push(key);
+    return out2.sort((a, b) => a - b);
+  }
+  function heldLines() {
+    return new Map(ledger.snapshot().resources.map((resource) => [resource.resourceKey, lineNumbersOf(resource)]));
+  }
+  function getBucketData() {
+    const totals = ledger.residentTotals();
+    const residentTotal = residentTotalOf(totals);
+    const totalStock = settlementCursor ? settlementCursor.totalStock : 0;
+    const B = settlementCursor ? Math.min(residentTotal, totalStock) : residentTotal;
+    const lastStep = segmentSteps.length ? segmentSteps[segmentSteps.length - 1] : null;
+    const counted = lastStep?.stamp ? defaultFold.contributions() : null;
+    const closing = ledger.snapshot();
+    const paths = [];
+    for (const resource of closing.resources) {
+      const tokens = resourceTokensOf(resource);
+      if (!(tokens > 0)) continue;
+      const totalSpent = Math.max(tokens, Math.round(resource.accumulatedSpend));
+      paths.push({
+        path: resource.resourceKey,
+        tokens,
+        lastTurn: resource.lastTurn,
+        lastCallSeq: resource.lastCallSeq,
+        totalSpent,
+        churn: totalSpent / tokens,
+        efficiency: Math.round(tokens / totalSpent * 100),
+        readCount: resource.readCount,
+        editCount: resource.editCount,
+        touchSeqs: resource.touches,
+        pureRereads: resource.pureRereads,
+        tier: tierIn(tiers, resource.resourceKey),
+        bContribution: counted === null ? null : counted.get(resource.resourceKey) ?? 0,
+        lineNumbers: lineNumbersOf(resource),
+        fullSnapshot: resource.fullSnapshot
+      });
+    }
+    paths.sort((a, b) => b.tokens - a.tokens);
+    const residual = closing.residuals.map((group) => ({
+      groupKey: group.groupKey,
+      tokens: group.tokens,
+      count: group.count,
+      lastTurn: group.lastTurn,
+      lastCallSeq: group.lastCallSeq,
+      touchSeqs: group.touches,
+      meta: group.meta
+    })).sort((a, b) => b.tokens - a.tokens);
+    return {
+      dead,
+      paths,
+      residual,
+      totalB: B,
+      totalL: lastStep ? lastStep.L : 0,
+      bDefault: lastStep?.stamp ? lastStep.stamp.bDefault : 0,
+      // Read off the same cursor stock the residual candidates are drawn from, not off L: the
+      // remainder a consumer derives by subtracting the allocated groups from this total then sits
+      // on the channel those groups came from, where a cacheRead-channel total would fall short by
+      // a tool result the stock already carries.
+      totalResidualRaw: totalStock - B,
+      totalResidual: Math.max(0, totalStock - B),
+      currentTurnSeq: turnSeq,
+      segment: segmentSeq
+    };
+  }
+  function getHandoffMeasurement() {
+    const view = readView();
+    const closing = ledger.snapshot();
+    const paths = [];
+    for (const resource of closing.resources) {
+      const tokens = resourceTokensOf(resource);
+      if (!(tokens > 0)) continue;
+      paths.push({
+        path: resource.resourceKey,
+        tokens,
+        lastTurn: resource.lastTurn,
+        fullSnapshot: resource.fullSnapshot,
+        lineNumbers: lineNumbersOf(resource)
+      });
+    }
+    paths.sort((a, b) => b.tokens - a.tokens);
+    return {
+      segment: segmentSeq,
+      turnSeq,
+      epochModel,
+      measurement: {
+        L: view.L,
+        B: view.B,
+        bDefault: view.bDefault,
+        g: view.g,
+        gBar: defaultFold ? defaultFold.rate() : 0,
+        mf: view.mf,
+        br: view.br,
+        u: view.u,
+        pp: view.pp,
+        x: view.x,
+        dhat: view.dhat,
+        cRatio: view.cRatio,
+        dead,
+        sessionFloor
+      },
+      paths
+    };
+  }
+  function readRateLampFrame(sinceFoldedSeq, qualifiedCalls2 = null) {
+    const view = readView();
+    const qualified = qualifiedCalls2 !== null;
+    const steps = qualified ? segmentSteps.slice(0, qualifiedCalls2) : segmentSteps;
+    const samples = [];
+    for (const step of steps) {
+      if (!(step.foldedSeq > sinceFoldedSeq)) continue;
+      const sample = { seq: step.foldedSeq, reliable: view.rateLamp.reliable, turnSeq: step.turn, L_read: step.L };
+      if (view.rateLamp.reliable) {
+        sample.deltaW = step.stamp ? step.stamp.deltaW : null;
+        sample.mf = step.stamp ? step.stamp.mfLocal : null;
+        if (step.stamp) {
+          const { bDefault, u, br, mf } = step.stamp;
+          sample.position = { bDefault, u, br, mf };
+        }
+      } else {
+        sample.unavailableReason = view.rateLamp.unavailableReason;
+      }
+      samples.push(sample);
+    }
+    const beforeSegment = (segmentSteps.length > 0 ? segmentSteps[0].foldedSeq : foldedSeq + 1) - 1;
+    return {
+      status: view.rateLamp,
+      progress: { segment: segmentSeq, measuredCalls: segmentSteps.length, sinceFoldedSeq },
+      samples,
+      turnSeq,
+      foldedCallSeq: qualified ? steps.length > 0 ? steps.at(-1).foldedSeq : beforeSegment : foldedSeq,
+      ...qualified ? { qualified: true } : {}
+    };
+  }
+  function parseScores(scores) {
+    invariant3(scores !== null && typeof scores === "object" && !Array.isArray(scores), "resource scores must be a plain object");
+    const held = heldLines();
+    const entries = [];
+    const rejected = [];
+    for (const [key, value] of Object.entries(scores)) {
+      if (!held.has(key)) {
+        rejected.push({ code: "unknown_resource", key, value });
+      } else if (!(isSkillKey(key) ? SKILL_TIERS : FILE_TIERS).has(value)) {
+        rejected.push({ code: "invalid_tier", key, value });
+      } else {
+        entries.push([key, value]);
+      }
+    }
+    return { entries, rejected, held };
+  }
+  function laidOver(entries) {
+    const next = new Map(tiers);
+    for (const [key, tier] of entries) {
+      if (tier === defaultTierOf(key)) next.delete(key);
+      else next.set(key, tier);
+    }
+    return next;
+  }
+  function applyScores(scores, persist) {
+    const { entries, rejected, held } = parseScores(scores);
+    if (rejected.length > 0) return { changed: false, rejected };
+    const next = laidOver(entries);
+    persist?.(Object.fromEntries([...next].filter(([key]) => held.has(key))));
+    const changed2 = next.size !== tiers.size || [...next].some(([key, tier]) => tiers.get(key) !== tier);
+    if (changed2) {
+      tiers = next;
+      restampSegment();
+    }
+    return { changed: changed2, rejected };
+  }
+  function scoreCandidates() {
+    return [...heldLines().keys()].map((key) => ({ key, kind: isSkillKey(key) ? "skill" : "file", tier: tierIn(tiers, key) }));
+  }
+  function refreshReadPolicies() {
+    const diagnostics = [];
+    const before = policySignature();
+    if (segmentSteps.length > 0) epochPolicy = resolveEpochPolicy(epochModel, diagnostics);
+    const changed2 = policySignature() !== before;
+    if (changed2) restampSegment();
+    return { changed: changed2, diagnostics };
+  }
+  function readScenario(scores) {
+    const { entries, rejected } = parseScores(scores);
+    if (rejected.length > 0) return { rejected };
+    const view = readView();
+    if (!view.rateLamp.reliable) return { reliable: false };
+    const { points, gBar, gPhys } = scenarioPoints(laidOver(entries));
+    return {
+      reliable: true,
+      gBar,
+      gPhys,
+      trajectory: points.filter((p) => p.pp !== null).map((p) => ({ seq: p.seq, x: p.x, u: p.u, pp: p.pp })),
+      ...describeScenario(points),
+      wallP: wallPositionFor(view.cRatio)
+    };
+  }
+  return {
+    ingest,
+    closeCurrentSegment,
+    rewindEpoch,
+    getStatus,
+    getHistory,
+    getBucketData,
+    heldLines,
+    scoreCandidates,
+    getHandoffMeasurement,
+    readRateLampFrame,
+    readScenario,
+    applyScores,
+    refreshReadPolicies
+  };
+}
+var USAGE_KEYS, FILE_TIERS, SKILL_TIERS, SETTLEMENT_EPSILON;
+var init_engine = __esm({
+  "lib/measurement/engine.js"() {
+    init_constants();
+    init_l_measure();
+    init_settle();
+    init_landmarks();
+    init_bill_regret();
+    init_position();
+    init_resident_ledger();
+    init_usage();
+    init_frame_scorer();
+    init_resource_key();
+    USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
+    FILE_TIERS = /* @__PURE__ */ new Set(["N", "R", "S", "A"]);
+    SKILL_TIERS = /* @__PURE__ */ new Set(["N", "A"]);
+    SETTLEMENT_EPSILON = 1e-6;
+  }
+});
+
+// lib/harness/claude-code/transcript-observation.js
+function normalizeTimestamp(value) {
+  if (value == null) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+function readClaudeCodeRows(buffer, {
+  baseOffset = 0,
+  sourceOrdinal = 1,
+  maxBytes = buffer.length,
+  atEof = false
+} = {}) {
+  const rows = [];
+  const limit = Math.min(buffer.length, maxBytes);
+  let byte = 0;
+  let ordinal = sourceOrdinal;
+  while (byte < limit) {
+    const lf = buffer.indexOf(LF, byte);
+    if (lf === -1 || lf >= limit) break;
+    let contentEnd = lf;
+    if (contentEnd > byte && buffer[contentEnd - 1] === CR) contentEnd--;
+    const row = decodeRow(buffer, byte, contentEnd, lf + 1, baseOffset, ordinal);
+    if (row) rows.push(row);
+    ordinal++;
+    byte = lf + 1;
+  }
+  if (atEof && byte < limit) {
+    const row = decodeRow(buffer, byte, limit, limit, baseOffset, ordinal);
+    if (row) rows.push(row);
+    ordinal++;
+    byte = limit;
+  }
+  return { rows, nextOffset: baseOffset + byte, nextSourceOrdinal: ordinal };
+}
+function decodeRow(buffer, contentStart, contentEnd, byteEnd, baseOffset, ordinal) {
+  let entry;
+  try {
+    entry = JSON.parse(buffer.toString("utf8", contentStart, contentEnd));
+  } catch {
+    return null;
+  }
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
+  return {
+    entry,
+    sourceOrdinal: ordinal,
+    sourceEntryId: typeof entry.uuid === "string" ? entry.uuid : null,
+    timestamp: normalizeTimestamp(entry.timestamp),
+    byteStart: baseOffset + contentStart,
+    byteEnd: baseOffset + byteEnd
+  };
+}
+function cacheCreationTotal(usage) {
+  const cc = usage.cache_creation;
+  if (cc && typeof cc === "object") {
+    return (cc.ephemeral_5m_input_tokens || 0) + (cc.ephemeral_1h_input_tokens || 0);
+  }
+  return usage.cache_creation_input_tokens || 0;
+}
+function normalizeClaudeCodeUsage(entry) {
+  if (!entry || entry.type !== "assistant") return null;
+  const message = entry.message;
+  if (!message || !message.usage || typeof message.usage !== "object") return null;
+  const usage = message.usage;
+  if (KNOWN_USAGE_FIELDS.some((field) => usage[field] === null)) return null;
+  const input = usage.input_tokens || 0;
+  const output = usage.output_tokens || 0;
+  const cacheRead = usage.cache_read_input_tokens || 0;
+  const cacheWrite = cacheCreationTotal(usage);
+  if (message.model === "<synthetic>" || input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) {
+    return null;
+  }
+  return { input, output, cacheRead, cacheWrite };
+}
+function extractSkillText(entry) {
+  const content = entry.message?.content;
+  if (!Array.isArray(content)) return null;
+  let text = "";
+  for (const block of content) {
+    if (block?.type === "text" && typeof block.text === "string") text += block.text;
+  }
+  return text || null;
+}
+function isTaskNotificationRow(entry) {
+  return entry.type === "user" && typeof entry.message?.content === "string" && entry.message.content.trimStart().startsWith(TASK_NOTIFICATION_TAG);
+}
+function isClaudeCodeUserTurnBoundary(entry) {
+  if (!entry || entry.type !== "user") return false;
+  if (entry.isSidechain === true) return false;
+  if (entry.isMeta === true) return false;
+  if (entry.isCompactSummary === true) return false;
+  const message = entry.message;
+  if (!message) return false;
+  const content = message.content;
+  if (typeof content === "string") return !isTaskNotificationRow(entry);
+  if (Array.isArray(content)) return !content.some((block) => block && block.type === "tool_result");
+  return false;
+}
+function createTopology() {
+  return {
+    parentById: /* @__PURE__ */ new Map(),
+    childrenById: /* @__PURE__ */ new Map(),
+    roots: [],
+    writeOrder: [],
+    activeLeafId: null
+  };
+}
+function indexTopologyRow(topology, row) {
+  const id = row.sourceEntryId;
+  if (id === null) return;
+  const parent = row.entry.parentUuid ?? null;
+  topology.parentById.set(id, parent);
+  if (parent) {
+    let children = topology.childrenById.get(parent);
+    if (!children) {
+      children = /* @__PURE__ */ new Set();
+      topology.childrenById.set(parent, children);
+    }
+    children.add(id);
+  } else if (!topology.roots.includes(id)) {
+    topology.roots.push(id);
+  }
+  topology.writeOrder.push(id);
+}
+function newestWriteInSubtree(topology, rootId) {
+  const subtree = /* @__PURE__ */ new Set();
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (subtree.has(id)) continue;
+    subtree.add(id);
+    const children = topology.childrenById.get(id);
+    if (children) for (const child of children) stack.push(child);
+  }
+  let leaf = rootId;
+  for (const id of topology.writeOrder) if (subtree.has(id)) leaf = id;
+  return leaf;
+}
+function canonicalPath(topology, leafId) {
+  const seen = /* @__PURE__ */ new Set();
+  const reversed = [];
+  let current = leafId;
+  while (current != null) {
+    if (seen.has(current)) break;
+    seen.add(current);
+    reversed.push(current);
+    current = topology.parentById.get(current) ?? null;
+  }
+  return reversed.reverse();
+}
+function resolveCanonical(topology) {
+  const leafByRoot = topology.roots.map((rootId) => newestWriteInSubtree(topology, rootId));
+  const newestId = topology.writeOrder[topology.writeOrder.length - 1];
+  let liveIndex = topology.roots.length - 1;
+  for (let index = 0; index < leafByRoot.length; index++) {
+    if (leafByRoot[index] === newestId) liveIndex = index;
+  }
+  const acceptedIds = /* @__PURE__ */ new Set();
+  let activeLeafId = null;
+  let activePath = [];
+  for (let index = 0; index <= liveIndex; index++) {
+    activeLeafId = leafByRoot[index];
+    activePath = canonicalPath(topology, activeLeafId);
+    for (const id of activePath) acceptedIds.add(id);
+  }
+  return { acceptedIds, activeLeafId, activePath };
+}
+function messageIdFor(row) {
+  const nativeId = row.entry.message?.id;
+  return typeof nativeId === "string" && nativeId.length > 0 ? NATIVE_MESSAGE_NAMESPACE + nativeId : ROW_MESSAGE_NAMESPACE + row.sourceOrdinal;
+}
+function isToolCallId(value) {
+  return typeof value === "string" && value !== "";
+}
+function nativeModelOf(entry) {
+  const model = entry.message?.model;
+  return typeof model === "string" ? model : null;
+}
+function contentObservations(row, base, messageId) {
+  const entry = row.entry;
+  if (entry.isCompactSummary === true) return [];
+  if (entry.isMeta === true) {
+    if (!isToolCallId(entry.sourceToolUseID)) return [];
+    return [{
+      type: "skill-payload",
+      toolUseId: entry.sourceToolUseID,
+      text: extractSkillText(entry) ?? "",
+      ...base,
+      provenance: "harness"
+    }];
+  }
+  const role = entry.type === "assistant" ? "assistant" : entry.type === "user" ? "human" : null;
+  if (role === null) return [];
+  const content = entry.message?.content;
+  if (typeof content === "string") {
+    if (isTaskNotificationRow(entry)) {
+      return [{ type: "task-notification", text: content, ...base, provenance: "harness" }];
+    }
+    return [{ type: "text", role, text: content, messageId, ...base, provenance: role }];
+  }
+  if (!Array.isArray(content)) return [];
+  const observations = [];
+  for (const block of content) {
+    if (!block) continue;
+    if (block.type === "text" && typeof block.text === "string") {
+      if (block.text === "") continue;
+      observations.push({ type: "text", role, text: block.text, messageId, ...base, provenance: role });
+    } else if (block.type === "tool_use" && isToolCallId(block.id)) {
+      observations.push({
+        type: "tool-use",
+        messageId,
+        model: nativeModelOf(entry),
+        cwd: typeof entry.cwd === "string" ? entry.cwd : null,
+        toolUseId: block.id,
+        name: block.name,
+        input: block.input,
+        ...base,
+        provenance: "assistant"
+      });
+    } else if (block.type === "tool_result" && isToolCallId(block.tool_use_id)) {
+      observations.push({
+        type: "tool-result",
+        toolUseId: block.tool_use_id,
+        content: block.content,
+        // An absent is_error stays distinct from a present false: the wire reports the native field.
+        isError: block.is_error === void 0 ? void 0 : block.is_error === true,
+        // The harness's own annotation of this result row, carried through uninterpreted — the tool-name
+        // set is a product of local plugin configuration, so this layer stays name-agnostic. Present with
+        // an absent `annotation` when the row carried none, which a consumer tells from no paired result
+        // at all; the row's time is the observation's own `timestamp`.
+        resultMeta: { annotation: entry.toolUseResult },
+        ...base,
+        provenance: "harness"
+      });
+    }
+  }
+  return observations;
+}
+function observationsForRow(row, { epoch }) {
+  const base = {
+    sourceOrdinal: row.sourceOrdinal,
+    sourceEntryId: row.sourceEntryId,
+    timestamp: row.timestamp
+  };
+  const observations = [];
+  if (epoch) observations.push({ type: "epoch-boundary", ...base, provenance: "harness" });
+  if (isClaudeCodeUserTurnBoundary(row.entry)) {
+    observations.push({ type: "turn-boundary", ...base, provenance: "human" });
+  }
+  const messageId = messageIdFor(row);
+  observations.push(...contentObservations(row, base, messageId));
+  const usage = normalizeClaudeCodeUsage(row.entry);
+  if (usage) {
+    observations.push({
+      type: "usage",
+      messageId,
+      model: nativeModelOf(row.entry),
+      usage,
+      ...base,
+      provenance: "assistant"
+    });
+  }
+  return observations;
+}
+function carriesToolResult(entry) {
+  const content = entry.message?.content;
+  return Array.isArray(content) && content.some((block) => block?.type === "tool_result");
+}
+function createClaudeCodeObservationReducer() {
+  let topology = createTopology();
+  let epochOpenedForRoot = /* @__PURE__ */ new Set();
+  let unobservedIds = /* @__PURE__ */ new Set();
+  let activePath = [];
+  let firstUsageOrdinal = null;
+  function append(rows) {
+    const previousLeafId = topology.activeLeafId;
+    const kept = [];
+    for (const row of rows) {
+      if (row.entry.isSidechain === true) continue;
+      indexTopologyRow(topology, row);
+      kept.push(row);
+    }
+    const resolved = resolveCanonical(topology);
+    topology.activeLeafId = resolved.activeLeafId;
+    activePath = resolved.activePath;
+    if (previousLeafId !== null && !resolved.acceptedIds.has(previousLeafId)) {
+      return { batches: [], staleBranch: true };
+    }
+    for (const id of unobservedIds) {
+      if (resolved.acceptedIds.has(id)) return { batches: [], staleBranch: true };
+    }
+    const batches = [];
+    for (const row of kept) {
+      const id = row.sourceEntryId;
+      if (firstUsageOrdinal === null && normalizeClaudeCodeUsage(row.entry) !== null) {
+        firstUsageOrdinal = row.sourceOrdinal;
+      }
+      if (id !== null && !resolved.acceptedIds.has(id) && !(carriesToolResult(row.entry) && resolved.acceptedIds.has(topology.parentById.get(id)))) {
+        unobservedIds.add(id);
+        continue;
+      }
+      const nonFirstRoot = id !== null && topology.roots.indexOf(id) > 0;
+      const atOrAfterFirstUsage = firstUsageOrdinal !== null && row.sourceOrdinal >= firstUsageOrdinal;
+      const epoch = nonFirstRoot && atOrAfterFirstUsage && !epochOpenedForRoot.has(id);
+      if (epoch) epochOpenedForRoot.add(id);
+      const observations = observationsForRow(row, { epoch });
+      if (observations.length > 0) batches.push(observations);
+    }
+    return { batches, staleBranch: false };
+  }
+  function snapshot() {
+    return {
+      activeLeafId: topology.activeLeafId,
+      activePath: activePath.slice(),
+      roots: topology.roots.slice()
+    };
+  }
+  return { append, snapshot };
+}
+function reduceClaudeCodeSnapshot(rows) {
+  const reducer = createClaudeCodeObservationReducer();
+  const { batches } = reducer.append(rows);
+  const { activeLeafId, activePath } = reducer.snapshot();
+  return { batches, observations: batches.flat(), activeLeafId, activePath };
+}
+var NATIVE_MESSAGE_NAMESPACE, ROW_MESSAGE_NAMESPACE, KNOWN_USAGE_FIELDS, TASK_NOTIFICATION_TAG, LF, CR;
+var init_transcript_observation = __esm({
+  "lib/harness/claude-code/transcript-observation.js"() {
+    NATIVE_MESSAGE_NAMESPACE = "cc:message:";
+    ROW_MESSAGE_NAMESPACE = "cc:row:";
+    KNOWN_USAGE_FIELDS = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
+    TASK_NOTIFICATION_TAG = "<task-notification>";
+    LF = 10;
+    CR = 13;
+  }
+});
+
+// lib/harness/claude-code/source-driver.js
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+function createClaudeCodeSourceDriver({
+  sourceLocator = null,
+  firstReadableTransition = "replace",
+  open = openSync,
+  read = readSync,
+  close = closeSync,
+  stat = fstatSync
+} = {}) {
+  let locator = sourceLocator;
+  let offset = 0;
+  let nextSourceOrdinal = 1;
+  let inode = null;
+  let initialized = false;
+  let reducer = createClaudeCodeObservationReducer();
+  let pendingReplace = null;
+  let closeFailure = null;
+  function rebuild(pendingCaptureMode = null) {
+    reducer = createClaudeCodeObservationReducer();
+    offset = 0;
+    nextSourceOrdinal = 1;
+    pendingReplace = { captureMode: pendingCaptureMode };
+  }
+  function readSpan(fd, from, until) {
+    const length = Math.max(0, until - from);
+    if (length === 0) return Buffer.alloc(0);
+    const buffer = Buffer.allocUnsafe(length);
+    const bytes = read(fd, buffer, 0, length, from);
+    return buffer.subarray(0, bytes);
+  }
+  function advance({ captureMode = "live", limit = Infinity } = {}) {
+    if (closeFailure) throw closeFailure;
+    let fd;
+    try {
+      fd = open(locator, "r");
+    } catch {
+      return null;
+    }
+    try {
+      let status;
+      try {
+        status = stat(fd);
+      } catch {
+        return null;
+      }
+      if (status.size < offset || inode != null && status.ino !== inode) rebuild();
+      const until = Math.min(status.size, limit);
+      let chunk;
+      try {
+        chunk = readSpan(fd, offset, until);
+      } catch {
+        return null;
+      }
+      const reading = readClaudeCodeRows(chunk, {
+        baseOffset: offset,
+        sourceOrdinal: nextSourceOrdinal,
+        maxBytes: chunk.length
+      });
+      let appended = reducer.append(reading.rows);
+      offset = reading.nextOffset;
+      nextSourceOrdinal = reading.nextSourceOrdinal;
+      inode = status.ino;
+      if (appended.staleBranch) {
+        rebuild("replay");
+        const whole = readSpan(fd, 0, until);
+        const rebuilt = readClaudeCodeRows(whole, { maxBytes: whole.length });
+        appended = reducer.append(rebuilt.rows);
+        offset = rebuilt.nextOffset;
+        nextSourceOrdinal = rebuilt.nextSourceOrdinal;
+      }
+      if (initialized && !pendingReplace && appended.batches.length === 0) return null;
+      const transition = initialized ? pendingReplace ? "replace" : "append" : firstReadableTransition;
+      const mode = pendingReplace?.captureMode ?? captureMode;
+      initialized = true;
+      pendingReplace = null;
+      return transition === "replace" ? { transition, sourceLocator: locator, batches: appended.batches, sourceObserved: true, captureMode: mode } : { transition, batches: appended.batches, sourceObserved: true, captureMode: mode };
+    } finally {
+      try {
+        close(fd);
+      } catch (error2) {
+        closeFailure = error2;
+        throw error2;
+      }
+    }
+  }
+  return { advance, get sourceLocator() {
+    return locator;
+  } };
+}
+var init_source_driver = __esm({
+  "lib/harness/claude-code/source-driver.js"() {
+    init_transcript_observation();
+  }
+});
+
+// lib/measurement-projection.js
+function emptyFacts() {
+  return { toolUseIds: /* @__PURE__ */ new Set(), loadToken: null, pathEvents: [] };
+}
+function stepRowFor(step, facts) {
+  return {
+    foldedSeq: step.foldedSeq,
+    ts: step.timestamp,
+    input: step.usage.input,
+    output: step.usage.output,
+    cacheRead: step.usage.cacheRead,
+    cacheCreation: step.usage.cacheWrite,
+    toolCalls: facts ? facts.toolUseIds.size : 0,
+    loadToken: facts ? facts.loadToken : null
+  };
+}
+function joinFacts(factsByStepId, closedSegment) {
+  const steps = [];
+  const events = [];
+  for (const step of closedSegment.steps) {
+    const facts = factsByStepId.get(step.id) ?? null;
+    steps.push(stepRowFor(step, facts));
+    if (!facts) continue;
+    let eventOrdinal = 0;
+    for (const event of facts.pathEvents) {
+      events.push({
+        foldedSeq: step.foldedSeq,
+        eventOrdinal: eventOrdinal++,
+        path: event.path,
+        rawPath: event.rawPath,
+        toolType: event.toolType,
+        isFullRead: event.isFullRead
+      });
+    }
+  }
+  return { steps, events };
+}
+function createMeasurementProjection({
+  scope,
+  context,
+  captureSources,
+  interpretToolUse,
+  completeToolResult,
+  interpretSkillPayload: interpretSkillPayload2,
+  valueFiles,
+  lazyValues = null,
+  readings = /* @__PURE__ */ new Map()
+}) {
+  const invariantPrefix = `${scope.replaceAll("-", " ")} invariant`;
+  function invariant7(ok, message) {
+    if (!ok) throw new Error(`${invariantPrefix}: ${message}`);
+  }
+  function diagnostic3(code, message) {
+    return { scope, code, message };
+  }
+  invariant7(valueFiles === void 0 || typeof valueFiles === "function", "valueFiles must be a function");
+  invariant7(
+    lazyValues === null || valueFiles !== void 0 && typeof lazyValues.warm === "function" && typeof lazyValues.prepare === "function",
+    "lazyValues must be { warm, prepare } beside valueFiles"
+  );
+  let callByToolUseId = /* @__PURE__ */ new Map();
+  let scratch = /* @__PURE__ */ new Map();
+  let sidecarByStepId = /* @__PURE__ */ new Map();
+  let projectedBoundaries = 0;
+  let mainCalls = 0;
+  let recallSince = { priced: 0, net: 0 };
+  let share = null;
+  let shareAtCall = null;
+  let touched = /* @__PURE__ */ new Map();
+  let usageIds = /* @__PURE__ */ new Set();
+  let epochCtp = null;
+  let stagedFor = null;
+  function endEpoch() {
+    callByToolUseId = /* @__PURE__ */ new Map();
+    scratch = /* @__PURE__ */ new Map();
+    touched = /* @__PURE__ */ new Map();
+    usageIds = /* @__PURE__ */ new Set();
+  }
+  function restartEpoch() {
+    endEpoch();
+    share = null;
+    shareAtCall = null;
+  }
+  function takeFacts() {
+    const facts = sidecarByStepId;
+    sidecarByStepId = /* @__PURE__ */ new Map();
+    return facts;
+  }
+  function factsFor(stepId) {
+    let facts = sidecarByStepId.get(stepId);
+    if (!facts) {
+      facts = emptyFacts();
+      sidecarByStepId.set(stepId, facts);
+    }
+    return facts;
+  }
+  function noteTelemetry(telemetry, frameCtx, diagnostics) {
+    if (isPrepared(frameCtx)) frameCtx.afterCommit((into) => mergeTelemetry(telemetry, into));
+    else mergeTelemetry(telemetry, diagnostics);
+  }
+  function mergeTelemetry(telemetry, diagnostics) {
+    if (!telemetry) return;
+    const stepId = telemetry.issuingStepId;
+    if (typeof stepId !== "string" || stepId.length === 0) return;
+    const facts = factsFor(stepId);
+    if (telemetry.toolUseId != null) facts.toolUseIds.add(telemetry.toolUseId);
+    if (typeof telemetry.loadToken === "string" && telemetry.loadToken.length > 0) {
+      if (facts.loadToken === null) facts.loadToken = telemetry.loadToken;
+      else if (facts.loadToken !== telemetry.loadToken) {
+        diagnostics.push(diagnostic3(
+          "multiple_load_tokens",
+          `step ${stepId} keeps its first load token`
+        ));
+      }
+    }
+    for (const event of telemetry.pathEvents ?? []) facts.pathEvents.push(event);
+  }
+  function pushRecords(interpreted, records, { toolUseId, effectsOnly = false }) {
+    for (const effect of interpreted.effects) {
+      records.push({ type: "effect", ...effect });
+      if (valueFiles) {
+        for (const { resourceKey } of effect.impacts) {
+          touched.set(resourceKey, toolUseId);
+          if (!isSkillKey(resourceKey)) lazyValues?.warm(resourceKey);
+        }
+      }
+    }
+    if (effectsOnly) return;
+    for (const residual of interpreted.residuals) records.push({ type: "residual", ...residual });
+  }
+  function projectToolUse(observation, frameCtx, records, diagnostics) {
+    const id = observation.toolUseId;
+    const entry = callByToolUseId.get(id);
+    if (entry && (entry.phase === "await-skill-payload" || entry.phase === "completed")) return;
+    const interpreted = interpretToolUse(observation, context, { scratch, frameCtx });
+    noteTelemetry(interpreted.telemetry, frameCtx, diagnostics);
+    callByToolUseId.set(id, interpreted.pending ? { phase: "await-result", pending: interpreted.pending } : { phase: "issued" });
+    pushRecords(interpreted, records, { toolUseId: id });
+    if (entry && entry.phase === "held") projectToolResult(entry.result, frameCtx, records, diagnostics);
+  }
+  function projectToolResult(observation, frameCtx, records, diagnostics) {
+    const id = observation.toolUseId;
+    const entry = callByToolUseId.get(id);
+    if (!entry) {
+      callByToolUseId.set(id, { phase: "held", result: observation });
+      return;
+    }
+    if (entry.phase === "issued") {
+      callByToolUseId.set(id, { phase: "completed" });
+      return;
+    }
+    if (entry.phase !== "await-result") return;
+    const completed = completeToolResult(entry.pending, observation, context, { scratch, frameCtx });
+    noteTelemetry(completed.telemetry, frameCtx, diagnostics);
+    callByToolUseId.set(id, completed.skillContinuation ? {
+      phase: "await-skill-payload",
+      resourceKey: completed.skillContinuation.resourceKey,
+      issuingPolicy: completed.skillContinuation.issuingPolicy
+    } : { phase: "completed" });
+    pushRecords(completed, records, { toolUseId: id, effectsOnly: observation.effectsOnly === true });
+  }
+  function projectSkillPayload(observation, frameCtx, records, diagnostics) {
+    const entry = callByToolUseId.get(observation.toolUseId);
+    if (!entry || entry.phase !== "await-skill-payload") return;
+    callByToolUseId.set(observation.toolUseId, { phase: "completed" });
+    const interpreted = interpretSkillPayload2(
+      { resourceKey: entry.resourceKey, issuingPolicy: entry.issuingPolicy },
+      observation
+    );
+    noteTelemetry(interpreted.telemetry, frameCtx, diagnostics);
+    pushRecords(interpreted, records, { toolUseId: observation.toolUseId });
+  }
+  function fileValuesOf(files, frameCtx) {
+    const keptOf = (resourceKey, toolUseId) => readings.get(toolUseId)?.get(resourceKey);
+    const missing = [];
+    for (const [resourceKey, toolUseId] of files) if (keptOf(resourceKey, toolUseId) === void 0) missing.push(resourceKey);
+    const keep = (read) => {
+      for (const value of read) {
+        const toolUseId = files.get(value.resourceKey);
+        if (!readings.has(toolUseId)) readings.set(toolUseId, /* @__PURE__ */ new Map());
+        readings.get(toolUseId).set(value.resourceKey, value);
+      }
+    };
+    const entries = () => [...files].map(([resourceKey, toolUseId]) => keptOf(resourceKey, toolUseId)).filter((value) => value !== void 0);
+    const request = { scratch, resourceKeys: missing, ctp: epochCtp };
+    if (missing.length > 0 && lazyValues && isPrepared(frameCtx)) {
+      const prepared = lazyValues.prepare(request);
+      if (prepared.wait !== null) {
+        const values2 = [];
+        frameCtx.defer({ wait: prepared.wait, settle: () => {
+          keep(prepared.settle());
+          values2.push(...entries());
+        } });
+        return { type: "file-values", values: values2 };
+      }
+      keep(prepared.settle());
+    } else if (missing.length > 0) {
+      keep(valueFiles(request));
+    }
+    const values = entries();
+    return values.length > 0 ? { type: "file-values", values } : null;
+  }
+  const isPrepared = (frameCtx) => typeof frameCtx?.afterCommit === "function" && typeof frameCtx.defer === "function";
+  function project(observation, frameCtx) {
+    invariant7(observation !== null && typeof observation === "object", "observation must be an object");
+    const records = [];
+    const diagnostics = [];
+    if (isPrepared(frameCtx) && stagedFor !== frameCtx.frame) {
+      scratch = new Map(scratch);
+      stagedFor = frameCtx.frame;
+    }
+    switch (observation.type) {
+      case "epoch-boundary":
+        if (isPrepared(frameCtx)) projectedBoundaries += 1;
+        restartEpoch();
+        records.push({ type: "epoch" });
+        break;
+      case "turn-boundary":
+        records.push({ type: "turn-boundary" });
+        break;
+      case "main-call":
+        mainCalls += 1;
+        shareAtCall = share;
+        if (Number.isFinite(observation.recall?.net) && observation.recall.net >= 0) {
+          recallSince = { priced: recallSince.priced + 1, net: recallSince.net + observation.recall.net };
+        }
+        if (observation.verdict === "pure" || observation.verdict === "other") {
+          share = (1 - RECALL_SHARE_ALPHA) * (share ?? 0) + (observation.verdict === "pure" ? RECALL_SHARE_ALPHA : 0);
+        }
+        break;
+      case "usage": {
+        if (valueFiles && !usageIds.has(observation.messageId)) {
+          usageIds.add(observation.messageId);
+          if (usageIds.size === 1) epochCtp = context.resolveModelPolicy(observation.model ?? null).ctp;
+          if (touched.size > 0) {
+            const stated = fileValuesOf(touched, frameCtx);
+            touched = /* @__PURE__ */ new Map();
+            if (stated !== null) records.push(stated);
+          }
+        }
+        const recall = recallSince;
+        recallSince = { priced: 0, net: 0 };
+        records.push({
+          type: "step",
+          id: observation.messageId,
+          model: observation.model ?? null,
+          timestamp: observation.timestamp ?? null,
+          usage: {
+            input: observation.usage.input,
+            output: observation.usage.output,
+            cacheRead: observation.usage.cacheRead,
+            cacheWrite: observation.usage.cacheWrite
+          },
+          mainCallOrdinal: mainCalls,
+          ...recall.priced > 0 ? { recall } : {},
+          ...shareAtCall === null ? {} : { p: shareAtCall }
+        });
+        break;
+      }
+      case "tool-use":
+        projectToolUse(observation, frameCtx, records, diagnostics);
+        break;
+      case "tool-result":
+        projectToolResult(observation, frameCtx, records, diagnostics);
+        break;
+      case "skill-payload":
+        projectSkillPayload(observation, frameCtx, records, diagnostics);
+        break;
+      case "text":
+        break;
+      default:
+        invariant7(false, `unsupported observation type: ${String(observation.type)}`);
+    }
+    return { records, diagnostics };
+  }
+  function finishSegment(closedSegment, { captureMode = "live" } = {}) {
+    const closing = takeFacts();
+    if (projectedBoundaries > 0) projectedBoundaries -= 1;
+    else endEpoch();
+    const diagnostics = [];
+    if (closedSegment == null) return { artifact: null, diagnostics };
+    let payload;
+    try {
+      payload = joinFacts(closing, closedSegment);
+    } catch (error2) {
+      diagnostics.push(diagnostic3("segment_telemetry_join_failed", `telemetry join failed: ${error2.message}`));
+      return { artifact: null, diagnostics };
+    }
+    return {
+      artifact: {
+        captureSource: captureMode === "replay" ? captureSources.replay : captureSources.live,
+        payload
+      },
+      diagnostics
+    };
+  }
+  function rewindEpoch(frameCtx) {
+    restartEpoch();
+    if (isPrepared(frameCtx)) frameCtx.afterCommit(() => {
+      sidecarByStepId = /* @__PURE__ */ new Map();
+    });
+    else sidecarByStepId = /* @__PURE__ */ new Map();
+  }
+  return { project, finishSegment, rewindEpoch };
+}
+var init_measurement_projection = __esm({
+  "lib/measurement-projection.js"() {
+    init_constants();
+    init_resource_key();
+  }
+});
+
+// lib/harness/claude-code/measurement-projection.js
+function invariant4(ok, message) {
+  if (!ok) throw new Error(`claude code measurement projection invariant: ${message}`);
+}
+function createClaudeCodeMeasurementProjection({
+  cwd = null,
+  projectRoot = null,
+  resolveModelPolicy,
+  interpretToolUse,
+  completeToolResult,
+  interpretSkillPayload: interpretSkillPayload2,
+  interpretTaskNotification: interpretTaskNotification2,
+  valueFiles,
+  lazyValues = null,
+  readings
+} = {}) {
+  invariant4(typeof resolveModelPolicy === "function", "resolveModelPolicy must be a function");
+  invariant4(typeof interpretToolUse === "function", "interpretToolUse must be a function");
+  invariant4(typeof completeToolResult === "function", "completeToolResult must be a function");
+  invariant4(typeof interpretSkillPayload2 === "function", "interpretSkillPayload must be a function");
+  invariant4(typeof interpretTaskNotification2 === "function", "interpretTaskNotification must be a function");
+  const sessionCwd = cwd || projectRoot || null;
+  const context = { sessionCwd, resolveModelPolicy };
+  const shared2 = createMeasurementProjection({
+    scope: "claude-code-measurement-projection",
+    context,
+    captureSources: { live: "cc-live", replay: "cc-replay" },
+    interpretToolUse,
+    completeToolResult,
+    interpretSkillPayload: interpretSkillPayload2,
+    valueFiles,
+    lazyValues,
+    readings
+  });
+  function project(observation, frameCtx) {
+    if (observation?.type === "task-notification") {
+      const interpreted = interpretTaskNotification2(observation);
+      return {
+        records: [
+          ...interpreted.effects.map((effect) => ({ type: "effect", ...effect })),
+          ...interpreted.residuals.map((residual) => ({ type: "residual", ...residual }))
+        ],
+        diagnostics: []
+      };
+    }
+    return shared2.project(observation, frameCtx);
+  }
+  return { project, finishSegment: shared2.finishSegment };
+}
+var init_measurement_projection2 = __esm({
+  "lib/harness/claude-code/measurement-projection.js"() {
+    init_measurement_projection();
+  }
+});
+
+// lib/bash-feature.js
+function stripShellPreamble(command) {
+  let rest = String(command || "").trim().replace(LEADING_COMMENT_RE, "").trim();
+  for (; ; ) {
+    let m = rest.match(CD_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    m = rest.match(ECHO_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    m = rest.match(FN_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    return rest;
+  }
+}
+function splitByPipe(s) {
+  const stages = [];
+  let current = "";
+  let i2 = 0;
+  while (i2 < s.length) {
+    if (s[i2] === '"') {
+      current += s[i2++];
+      while (i2 < s.length && s[i2] !== '"') {
+        if (s[i2] === "\\") {
+          current += s[i2++];
+          if (i2 < s.length) current += s[i2++];
+          continue;
+        }
+        current += s[i2++];
+      }
+      if (i2 < s.length) current += s[i2++];
+    } else if (s[i2] === "'") {
+      current += s[i2++];
+      while (i2 < s.length && s[i2] !== "'") current += s[i2++];
+      if (i2 < s.length) current += s[i2++];
+    } else if (s[i2] === "\\" && i2 + 1 < s.length && s[i2 + 1] === "|") {
+      let trailingBS = 0;
+      for (let k = current.length - 1; k >= 0 && current[k] === "\\"; k--) trailingBS++;
+      if (trailingBS % 2 === 1) {
+        i2++;
+        const trimmed2 = current.trim();
+        if (trimmed2) stages.push(trimmed2);
+        current = "";
+        i2++;
+      } else {
+        current += s[i2++];
+        current += s[i2++];
+      }
+    } else if (s[i2] === "|" && i2 + 1 < s.length && s[i2 + 1] === "|") {
+      return null;
+    } else if (s[i2] === "|") {
+      const trimmed2 = current.trim();
+      if (trimmed2) stages.push(trimmed2);
+      current = "";
+      i2++;
+    } else {
+      current += s[i2++];
+    }
+  }
+  const trimmed = current.trim();
+  if (trimmed) stages.push(trimmed);
+  return stages;
+}
+function classifyPipe(firstCmd, baseType) {
+  const allStages = splitByPipe(firstCmd);
+  if (allStages === null) return null;
+  if (allStages.length < 2) return baseType;
+  const pipeStages = allStages.slice(1);
+  const pipeTools = pipeStages.map((s) => s.trim().split(/\s+/)[0]);
+  const keepsLines = (stage) => {
+    const trimmed = stage.trim();
+    return trimmed.split(/\s+/)[0] === "head" || SED_LINE_DROP_RE.test(trimmed);
+  };
+  if (baseType === "cat") {
+    if (pipeTools[0] === "head" && pipeTools.slice(1).every((t) => t === "head")) return "head";
+    if ((pipeTools[0] === "grep" || pipeTools[0] === "rg") && /(?:^|\s)-[A-Za-z]*n/.test(pipeStages[0]) && !/(?:^|\s)-[A-Za-z]*[clL]/.test(pipeStages[0]) && pipeStages.slice(1).every(keepsLines)) return "grep-n";
+    return null;
+  }
+  if (baseType === "head") return pipeTools.every((t) => t === "head") ? "head" : null;
+  if (baseType === "grep-n") return pipeStages.every(keepsLines) ? "grep-n" : null;
+  return baseType;
+}
+function redactCmd(cmd) {
+  return String(cmd).replace(/\b[A-Za-z_]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIALS)\s*=\s*\S+/gi, (m) => m.split("=")[0] + "=***").replace(/(--?(?:token|api[-_]?key|password|pass|secret)[=\s]+)\S+/gi, "$1***").replace(/\b(Bearer)\s+\S+/gi, "$1 ***").replace(/(\bhttps?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@").replace(/\/(home|Users|root)\/[^/\s]+/g, "~").replace(/\b\w+@\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, "***@<ip>");
+}
+function pipeActorDisplay(cmd) {
+  const stripped = stripShellPreamble(cmd);
+  const firstLine = stripped.split("\n")[0].split(";")[0];
+  const catMatch = firstLine.match(/^cat\s+(?:-[A-Za-z]*\s*)*['"]?([^\s|;><'"]+)/);
+  const headMatch = !catMatch && firstLine.match(/^head\s+(?:-[A-Za-z]*\s*\d*\s+)*['"]?([^\s|;><'"]+)/);
+  const sourceMatch = catMatch || headMatch;
+  if (!sourceMatch) return null;
+  const allStages = splitByPipe(firstLine);
+  if (allStages === null || allStages.length < 2) return null;
+  if (classifyPipe(firstLine, catMatch ? "cat" : "head") !== null) return null;
+  const filePath = sourceMatch[1];
+  const actorTool = allStages[1].trim().split(/\s+/)[0];
+  return {
+    name: actorTool.length > DISPLAY_CHARS ? actorTool.slice(0, DISPLAY_CHARS) : actorTool,
+    detail: filePath.length > DISPLAY_CHARS ? filePath.slice(-DISPLAY_CHARS) : filePath
+  };
+}
+function bashFeature(command) {
+  if (!command || !String(command).trim()) return { name: "(bash)", detail: "" };
+  let cmd = String(command).trim();
+  cmd = cmd.replace(LEADING_COMMENT_RE, "").trim();
+  if (!cmd) return { name: "(bash)", detail: "" };
+  const pipeActorResult = pipeActorDisplay(cmd);
+  if (pipeActorResult) return pipeActorResult;
+  cmd = cmd.split("|")[0].trim();
+  cmd = cmd.replace(/^source\s+\S+\s*;\s*/i, "");
+  cmd = stripShellPreamble(cmd);
+  while (/^(sudo|env|time|nohup)\s+/.test(cmd)) cmd = cmd.replace(/^(sudo|env|time|nohup)\s+/, "");
+  for (; ; ) {
+    const before = cmd;
+    cmd = cmd.replace(/^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)(?:\s+|\s*(?:&&|;)\s*))+/, "");
+    cmd = stripShellPreamble(cmd.replace(/^(?:&&|;)\s*/, ""));
+    if (cmd === before) break;
+  }
+  const firstLine = cmd.split("\n")[0];
+  const tokens = firstLine.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+  if (tokens.length === 0) return { name: "(bash)", detail: "" };
+  const tool = tokens[0];
+  if (tool.includes("/") || tool.includes("=")) return { name: "(script)", detail: "" };
+  let name2;
+  let argsStart;
+  if (tool === "git") {
+    let i2 = 1;
+    while (i2 < tokens.length && tokens[i2].startsWith("-")) {
+      if (tokens[i2] === "-C" || tokens[i2] === "-c") i2 += 2;
+      else break;
+    }
+    const sub = i2 < tokens.length ? tokens[i2] : "";
+    name2 = sub ? `git ${sub}` : "git";
+    argsStart = i2 + 1;
+  } else if (tool === "bash" || tool === "sh") {
+    const script = tokens[1] || "";
+    const basename3 = script.includes("/") ? script.split("/").pop() : script;
+    name2 = basename3 ? `${tool} ${basename3}` : tool;
+    argsStart = 2;
+  } else if ((tool === "npm" || tool === "pnpm" || tool === "yarn") && tokens.length > 1) {
+    const sub = tokens[1] || "";
+    if (sub.startsWith("-")) {
+      name2 = tool;
+      argsStart = 1;
+    } else {
+      name2 = `${tool} ${sub}`;
+      argsStart = 2;
+    }
+  } else if (tool === "docker" && tokens.length > 1 && !tokens[1].startsWith("-")) {
+    name2 = `${tool} ${tokens[1]}`;
+    argsStart = 2;
+  } else {
+    name2 = tool;
+    argsStart = 1;
+  }
+  if (name2.length > DISPLAY_CHARS) name2 = name2.slice(0, DISPLAY_CHARS);
+  let detail = "";
+  for (const arg of tokens.slice(argsStart)) {
+    if (/^(?:&&|;|>>?|<<?|&)$/.test(arg)) break;
+    if (arg.startsWith("-")) continue;
+    const urlMatch = arg.match(/^https?:\/\/([^/\s:@]+)/);
+    if (urlMatch) {
+      detail = urlMatch[1];
+      break;
+    }
+    if (!arg.startsWith("$") && !arg.startsWith('"') && !arg.startsWith("'")) {
+      detail = arg;
+      break;
+    }
+  }
+  detail = redactCmd(detail);
+  if (detail.length > DISPLAY_CHARS) detail = detail.slice(0, DISPLAY_CHARS);
+  return { name: name2, detail };
+}
+var LEADING_COMMENT_RE, DISPLAY_CHARS, CD_PREAMBLE_RE, ECHO_PREAMBLE_RE, FN_PREAMBLE_RE, SED_LINE_DROP_RE;
+var init_bash_feature = __esm({
+  "lib/bash-feature.js"() {
+    LEADING_COMMENT_RE = /^(\s*#[^\n]*(\n|$))+/;
+    DISPLAY_CHARS = 40;
+    CD_PREAMBLE_RE = /^cd\s+\S+\s*(?:&&|;)\s*/;
+    ECHO_PREAMBLE_RE = /^echo\s+("[^"$`\\\n]*"|'[^'\n]*'|[^\s"'$`;&|<>]+)\s*(?:&&|;)\s*/;
+    FN_PREAMBLE_RE = /^fn\w+\s*&&\s*/;
+    SED_LINE_DROP_RE = /^sed\s+-n\s+(?:-e\s+)?(['"]?)[\d,$p;\s]+\1$/;
+  }
+});
+
+// lib/harness/claude-code/tool-evidence-profile.js
+function mcpDisplay(toolName) {
+  const segments = toolName.slice(MCP_PREFIX.length).replace(/^plugin_/, "").split("__");
+  const firstSeg = segments[0];
+  const halfLen = Math.floor(firstSeg.length / 2);
+  for (let len = halfLen + 1; len >= 2; len--) {
+    const candidate = firstSeg.slice(0, len);
+    if (firstSeg.slice(len) === "_" + candidate) {
+      segments[0] = candidate;
+      break;
+    }
+  }
+  return segments.join(" ");
+}
+function residualIdentity(name2, input) {
+  if (name2 === "Bash") {
+    const feature = bashFeature(input.command);
+    return { groupKey: feature.name, kind: "bash", detail: feature.detail };
+  }
+  if (name2.startsWith(MCP_PREFIX)) {
+    return { groupKey: mcpDisplay(name2), kind: "mcp", detail: "" };
+  }
+  return { groupKey: name2, kind: "tool", detail: "" };
+}
+function isLoadHandoffTool(name2) {
+  return name2.endsWith("load_handoff");
+}
+function nonFileResource({ name: name2, input }) {
+  return name2 === "Skill" && input.skill ? { resourceKey: skillKeyOf(input.skill) } : null;
+}
+function interpretSkillPayload(continuation, observation) {
+  const text = typeof observation.text === "string" ? observation.text : "";
+  if (!text) return { effects: [], residuals: [], telemetry: null };
+  const tokens = charsToTokens(text, continuation.issuingPolicy.ctp);
+  return {
+    effects: [{
+      access: "read",
+      overheadTokens: SKILL_FRAMING_TOKENS,
+      // The launch confirmation already carried this call's spend; the payload restates the same content
+      // at its real size and buys nothing further.
+      spentTokens: 0,
+      impacts: [{
+        resourceKey: continuation.resourceKey,
+        mutation: { kind: "replace-fragments", fragments: [{ key: 1, tokens }] }
+      }]
+    }],
+    residuals: [],
+    telemetry: null
+  };
+}
+function interpretTaskNotification(observation) {
+  const text = typeof observation.text === "string" ? observation.text : "";
+  const idMatch = text.match(TASK_ID_RE);
+  const idPrefix = idMatch ? idMatch[1].slice(0, TASK_ID_PREFIX_CHARS) : "";
+  const summaryMatch = text.match(TASK_SUMMARY_RE);
+  const detail = summaryMatch ? summaryMatch[1].replace(AGENT_FINISHED_RE, "$1") : idPrefix;
+  return {
+    effects: [],
+    residuals: [{
+      groupKey: "agent:" + idPrefix,
+      weight: text.length,
+      hadError: false,
+      meta: { kind: "agent", detail }
+    }],
+    telemetry: null
+  };
+}
+var MCP_PREFIX, TASK_ID_RE, TASK_SUMMARY_RE, AGENT_FINISHED_RE, TASK_ID_PREFIX_CHARS, claudeCodeToolEvidenceProfile;
+var init_tool_evidence_profile = __esm({
+  "lib/harness/claude-code/tool-evidence-profile.js"() {
+    init_constants();
+    init_bash_feature();
+    init_resource_key();
+    init_token_estimate();
+    MCP_PREFIX = "mcp__";
+    TASK_ID_RE = /<task-id>([^<]+)<\/task-id>/;
+    TASK_SUMMARY_RE = /<summary>([^<]*)<\/summary>/;
+    AGENT_FINISHED_RE = /^Agent "(.+)" finished$/;
+    TASK_ID_PREFIX_CHARS = 8;
+    claudeCodeToolEvidenceProfile = {
+      residualIdentity,
+      isLoadHandoffTool,
+      nonFileResource,
+      interpretSkillPayload,
+      interpretTaskNotification
+    };
+  }
+});
+
+// lib/working-tree.js
+import { statSync as statSync3, readFileSync as readFileSync5 } from "node:fs";
+function requireBound(name2, value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new TypeError(`Working Tree ${name2} must be a finite positive number`);
+  }
+}
+function slashed(text) {
+  return text.replaceAll("\\", "/");
+}
+function createResolver({ path, homeDir }) {
+  if (!path || typeof path.isAbsolute !== "function" || typeof path.resolve !== "function" || typeof path.normalize !== "function") {
+    throw new TypeError("Working Tree path must provide isAbsolute, resolve and normalize");
+  }
+  if (homeDir !== null && typeof homeDir !== "string") {
+    throw new TypeError("Working Tree homeDir must be a string or null");
+  }
+  return function resolve3(base, raw) {
+    if (typeof raw !== "string" || raw.length === 0) return null;
+    let value = raw;
+    if (homeDir !== null && raw === "~") value = homeDir;
+    else if (homeDir !== null && raw.startsWith("~/")) value = `${homeDir}/${raw.slice(2)}`;
+    value = slashed(value);
+    if (!path.isAbsolute(value)) {
+      if (typeof base !== "string" || base.length === 0) return null;
+      const root = slashed(base);
+      if (!path.isAbsolute(root)) return null;
+      value = path.resolve(root, value);
+    }
+    return slashed(path.normalize(value));
+  };
+}
+function createNodeWorkingTree({ path, homeDir, cacheEntries, cacheChars } = {}) {
+  const resolve3 = createResolver({ path, homeDir });
+  requireBound("cacheEntries", cacheEntries);
+  requireBound("cacheChars", cacheChars);
+  const cache = /* @__PURE__ */ new Map();
+  let cachedChars = 0;
+  const orNull = (attempt) => {
+    try {
+      return attempt();
+    } catch {
+      return null;
+    }
+  };
+  function remember(file, st, text) {
+    const old = cache.get(file);
+    if (old) {
+      cachedChars -= old.text.length;
+      cache.delete(file);
+    }
+    if (text.length > cacheChars) return;
+    cache.set(file, { size: st.size, mtimeMs: st.mtimeMs, text });
+    cachedChars += text.length;
+    for (const [key, entry] of cache) {
+      if (cache.size <= cacheEntries && cachedChars <= cacheChars) break;
+      cache.delete(key);
+      cachedChars -= entry.text.length;
+    }
+  }
+  return {
+    resolve: resolve3,
+    stat: (file) => orNull(() => {
+      const st = statSync3(file);
+      return { size: st.size, isFile: st.isFile() };
+    }),
+    readText: (file) => orNull(() => {
+      const st = statSync3(file);
+      if (!st.isFile()) return null;
+      const hit = cache.get(file);
+      if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.text;
+      const text = readFileSync5(file, "utf8");
+      remember(file, st, text);
+      return text;
+    })
+  };
+}
+var init_working_tree = __esm({
+  "lib/working-tree.js"() {
+  }
+});
+
+// lib/resource-attribution.js
+function partsOf(value) {
+  if (typeof value === "string") return [value];
+  if (value === void 0 || value === null) return [];
+  if (Array.isArray(value) && value.every(isBlock)) {
+    return value.filter((block) => block.type === "text" && typeof block.text === "string").map((block) => block.text);
+  }
+  try {
+    return [JSON.stringify(value) ?? ""];
+  } catch {
+    return [];
+  }
+}
+function sideTextOf(value) {
+  return partsOf(value).join("\n");
+}
+function newlinesIn(text) {
+  let count = 0;
+  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+  return count;
+}
+function scanLeaves(text, baseDepth) {
+  if (!/^\s*[{[]/.test(text)) return null;
+  try {
+    JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const leaves = [];
+  let depth = baseDepth;
+  let deepest = baseDepth;
+  let line = 0;
+  for (let i2 = 0; i2 < text.length; i2++) {
+    const code = text.charCodeAt(i2);
+    if (code === 34) {
+      let end = i2 + 1;
+      while (text.charCodeAt(end) !== 34) end += text.charCodeAt(end) === 92 ? 2 : 1;
+      let next = end + 1;
+      while (isJsonSpace(text.charCodeAt(next))) next++;
+      if (text.charCodeAt(next) !== 58) leaves.push({ value: JSON.parse(text.slice(i2, end + 1)), depth, line });
+      i2 = end;
+    } else if (code === 123 || code === 91) {
+      depth++;
+      if (depth > deepest) deepest = depth;
+    } else if (code === 125 || code === 93) {
+      depth--;
+    } else if (code === 10) {
+      line++;
+    }
+  }
+  return { leaves, deepest };
+}
+function collectLeaves(parts2, maxDepth, report) {
+  const leaves = [];
+  const descend = (text, lineBase2, baseDepth, parent) => {
+    const layer = scanLeaves(text, baseDepth);
+    if (layer === null) return;
+    report.deepest = Math.max(report.deepest, layer.deepest);
+    for (const leaf of layer.leaves) {
+      if (leaf.depth > maxDepth) continue;
+      const decoded = { value: leaf.value, line: lineBase2 + leaf.line, parent };
+      leaves.push(decoded);
+      descend(leaf.value, 0, leaf.depth, decoded);
+    }
+  };
+  let lineBase = 0;
+  for (const part of parts2) {
+    descend(part, lineBase, 0, null);
+    lineBase += newlinesIn(part) + 1;
+  }
+  return leaves;
+}
+function segmentOf(side, text, owner, counter) {
+  const id = counter.segments++;
+  const lines = splitLines(text).map((raw, index) => {
+    const cue = side === "output" ? stripLinePrefix(raw) : { text: raw, declaredLine: null, path: null };
+    return {
+      side,
+      raw,
+      norm: normalizeLine(cue.text),
+      declared: cue.declaredLine,
+      prefixPath: cue.path,
+      restrict: null,
+      list: false,
+      seq: counter.lines++,
+      key: `${id}:${index}`,
+      ancestors: owner ? [owner.key, ...owner.ancestors] : [],
+      pos: owner ? owner.pos : index
+    };
+  });
+  return { side, lines, inner: owner !== null };
+}
+function segmentsOf(side, maxDepth, report, counter) {
+  const whole = segmentOf(side.name, side.text, null, counter);
+  const segments = [whole];
+  for (const leaf of collectLeaves(side.parts, maxDepth, report)) {
+    const owner = (leaf.parent ? leaf.parent.segment : whole).lines[leaf.line];
+    leaf.segment = segmentOf(side.name, leaf.value, owner, counter);
+    segments.push(leaf.segment);
+  }
+  return segments;
+}
+function tokensOf(line, shell = false) {
+  const tokens = [];
+  let token = "";
+  let quote = null;
+  let open = false;
+  let previous = "";
+  for (const char of line) {
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      else token += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      open = true;
+    } else if (TOKEN_BREAK.test(char) || shell && (char === "(" || char === ")")) {
+      if (open) tokens.push(token);
+      token = "";
+      open = false;
+      if (shell) {
+        const mark = char === "|" ? previous === "|" ? STATEMENT_END : null : MARKS.get(char);
+        if (mark) tokens.push(mark);
+      }
+    } else {
+      token += char;
+      open = true;
+    }
+    previous = char;
+  }
+  if (open) tokens.push(token);
+  return tokens;
+}
+function literalOf(word, names) {
+  let length = word.length;
+  const value = word.replace(VARIABLE, (match, braced, bare) => {
+    const text = names.get(braced ?? bare);
+    if (text === void 0) return match;
+    length += text.length - match.length;
+    return length > PATH_CHARS ? "$" : text;
+  });
+  return EXPANSION.test(value) ? null : value;
+}
+function directoryOf(workingTree, directory, target) {
+  if (target === null || target.startsWith("-")) return null;
+  const resolved = workingTree.resolve(directory, target);
+  if (resolved === null) return null;
+  const key = resolved.length > 1 && resolved.endsWith("/") ? resolved.slice(0, -1) : resolved;
+  return workingTree.stat(key)?.isFile === false ? key : null;
+}
+function holdsCd(lines) {
+  for (const line of lines) {
+    let head = true;
+    for (const token of tokensOf(line.raw, true)) {
+      if (typeof token === "symbol") head = true;
+      else if (head && token === "cd") return true;
+      else head = false;
+    }
+  }
+  return false;
+}
+function followCommand(lines, base, workingTree, visit) {
+  const names = /* @__PURE__ */ new Map();
+  const outer = [];
+  let directory = base;
+  let began = base;
+  let words = [];
+  const settle = () => {
+    const statement = words;
+    words = [];
+    if (statement[0] === "cd") {
+      directory = directoryOf(workingTree, directory, statement.length > 1 ? literalOf(statement[1], names) : null);
+    } else {
+      for (const word of statement.slice(statement[0] === "export" ? 1 : 0)) {
+        const assignment = ASSIGNMENT.exec(word);
+        if (assignment === null) break;
+        names.set(assignment[1], assignment[2]);
+      }
+    }
+  };
+  for (const line of lines) {
+    for (const token of tokensOf(line.raw, true)) {
+      if (token === STATEMENT_END) {
+        settle();
+      } else if (token === SUBSHELL_OPEN) {
+        settle();
+        outer.push(directory);
+      } else if (token === SUBSHELL_CLOSE) {
+        settle();
+        if (outer.length > 0) directory = outer.pop();
+      } else {
+        began = directory;
+        words.push(token);
+        const word = literalOf(token, names);
+        if (word !== null && PATH_SHAPE.test(word)) visit(directory, word, line);
+      }
+    }
+    settle();
+  }
+  return began;
+}
+function gatherCandidates(segments, base, workingTree) {
+  const spelled = /* @__PURE__ */ new Map();
+  const candidates = /* @__PURE__ */ new Map();
+  const fileOf = (directory, spelling) => {
+    const id = `${directory}\0${spelling}`;
+    if (!spelled.has(id)) {
+      const key = workingTree.resolve(directory, spelling);
+      const stat = key === null ? null : workingTree.stat(key);
+      spelled.set(id, stat?.isFile === true ? { key, size: stat.size } : null);
+    }
+    return spelled.get(id);
+  };
+  const cite = (file, line) => {
+    let candidate = candidates.get(file.key);
+    if (!candidate) {
+      candidate = { key: file.key, size: file.size, order: candidates.size, cited: 1, outputAt: [] };
+      candidates.set(file.key, candidate);
+    }
+    if (line.side === "input") candidate.cited = 0;
+    else candidate.outputAt.push(line.pos);
+  };
+  const readCues = (lines, directory) => {
+    for (const line of lines) {
+      const tokens = tokensOf(line.raw);
+      const spellings = tokens.filter((token) => PATH_SHAPE.test(token));
+      if (line.prefixPath !== null) {
+        spellings.push(line.prefixPath);
+        line.restrict = fileOf(directory, line.prefixPath)?.key ?? "";
+      }
+      line.list = line.side === "output" && tokens.length === 1 && PATH_SHAPE.test(tokens[0]) && fileOf(directory, tokens[0]) !== null;
+      for (const spelling of spellings) {
+        const file = fileOf(directory, spelling);
+        if (file !== null) cite(file, line);
+      }
+    }
+  };
+  const input = segments.filter(({ side }) => side === "input");
+  const followed = new Set(input.filter(({ lines }) => holdsCd(lines)));
+  const dropsRawView = followed.size > 0 && input.some(({ inner }) => inner);
+  let outputDirectory = base;
+  for (const segment of input) {
+    if (dropsRawView && !segment.inner) continue;
+    if (followed.has(segment)) {
+      outputDirectory = followCommand(segment.lines, base, workingTree, (directory, spelling, line) => {
+        const file = fileOf(directory, spelling);
+        if (file !== null) cite(file, line);
+      });
+    } else {
+      readCues(segment.lines, base);
+    }
+  }
+  for (const { side, lines } of segments) {
+    if (side === "output") readCues(lines, outputDirectory);
+  }
+  return [...candidates.values()];
+}
+function readCandidates(candidates, bound, workingTree, stats) {
+  stats.candidates.observed.push(candidates.length);
+  if (candidates.length > bound.candidates) stats.candidates.rejected.push(candidates.length);
+  for (const { size } of candidates) {
+    stats.fileBytes.observed.push(size);
+    if (size > bound.fileBytes) stats.fileBytes.rejected.push(size);
+  }
+  const readable = [];
+  for (const candidate of candidates.slice(0, bound.candidates)) {
+    const judged = readableText(workingTree, candidate.key, candidate, bound);
+    if (judged.status !== "readable") continue;
+    candidate.norms = splitLines(judged.text).map(normalizeLine);
+    readable.push(candidate);
+  }
+  return readable;
+}
+function runOf2(candidate, pairs, declared) {
+  const [first] = pairs;
+  return {
+    candidate,
+    pairs,
+    declared,
+    cohesion: pairs.length,
+    distance: distanceOf(candidate, first.line),
+    start: first.file,
+    seq: first.line.seq
+  };
+}
+function createClaims() {
+  const taken = [];
+  const self = /* @__PURE__ */ new Set();
+  const under = /* @__PURE__ */ new Set();
+  return {
+    taken,
+    blocked: (line) => self.has(line.key) || under.has(line.key) || line.ancestors.some((key) => self.has(key)),
+    take(line, candidate, file, tier) {
+      self.add(line.key);
+      for (const key of line.ancestors) under.add(key);
+      taken.push({ line, candidate, file, tier });
+    }
+  };
+}
+function holdsEvidence(lines, floor) {
+  return lines.length >= floor && lines.reduce((chars, line) => chars + line.norm.trim().length, 0) >= EVIDENCE_CHARS;
+}
+function claimRuns(runs, claims, floor) {
+  runs.sort(byPriority);
+  for (const run2 of runs) {
+    let part = [];
+    const flush = () => {
+      if (run2.declared ? part.length > 0 : holdsEvidence(part.map(({ line }) => line), floor)) {
+        for (const { line, file, tier } of part) claims.take(line, run2.candidate, file, tier);
+      }
+      part = [];
+    };
+    for (const pair of run2.pairs) {
+      if (claims.blocked(pair.line)) flush();
+      else part.push(pair);
+    }
+    flush();
+  }
+}
+function declaredRuns(segments, candidates) {
+  const runs = [];
+  for (const candidate of candidates) {
+    for (const { lines } of segments) {
+      let pairs = [];
+      const close = () => {
+        if (pairs.length > 0) runs.push(runOf2(candidate, pairs, true));
+        pairs = [];
+      };
+      for (const line of lines) {
+        const verified = line.declared !== null && !line.list && (line.restrict === null || line.restrict === candidate.key) && candidate.norms[line.declared - 1]?.trimStart() === line.norm.trimStart();
+        if (verified) pairs.push({ line, file: line.declared - 1, tier: "declared" });
+        else close();
+      }
+      close();
+    }
+  }
+  return runs;
+}
+function positionsOf(candidate) {
+  if (!candidate.positions) {
+    candidate.positions = /* @__PURE__ */ new Map();
+    candidate.norms.forEach((norm, at) => {
+      if (candidate.positions.has(norm)) candidate.positions.get(norm).push(at);
+      else candidate.positions.set(norm, [at]);
+    });
+  }
+  return candidate.positions;
+}
+function repeatsElsewhere(candidate, start2, length, budget) {
+  const { norms } = candidate;
+  for (const at of positionsOf(candidate).get(norms[start2])) {
+    if (budget.cells <= 0) return false;
+    let same = 0;
+    if (at !== start2 && at + length <= norms.length) {
+      while (same < length && norms[at + same] === norms[start2 + same]) same++;
+      if (same === length) return true;
+    }
+    budget.cells = Math.max(0, budget.cells - 1 - same);
+  }
+  return false;
+}
+function longestRun(a, alo, ahi, b, blo, bhi) {
+  let best = { file: 0, at: 0, length: 0 };
+  let above = new Uint32Array(bhi - blo + 1);
+  let row = new Uint32Array(bhi - blo + 1);
+  for (let i2 = alo; i2 < ahi; i2++) {
+    for (let j = blo; j < bhi; j++) {
+      const length = a[i2] === b[j] ? above[j - blo] + 1 : 0;
+      row[j - blo + 1] = length;
+      if (length > best.length) best = { file: i2 - length + 1, at: j - length + 1, length };
+    }
+    [above, row] = [row, above];
+  }
+  return best;
+}
+function outrun(candidate, b, from, to, length, forward, budget) {
+  const a = candidate.norms;
+  const own = forward ? 0 : a.length - b.length;
+  const step = forward ? 1 : -1;
+  for (let p = from; p < to; p++) {
+    for (const q of positionsOf(candidate).get(b[p]) ?? []) {
+      if (q === p + own) continue;
+      if (budget.cells <= 0) return true;
+      let run2 = 1;
+      while (a[q + step * run2] !== void 0 && a[q + step * run2] === b[p + step * run2]) run2++;
+      budget.cells = Math.max(0, budget.cells - run2);
+      if (forward ? run2 > length : run2 >= length) return true;
+    }
+  }
+  return false;
+}
+function commonRuns(candidate, b, floor, budget, stats) {
+  const a = candidate.norms;
+  const shared2 = Math.min(a.length, b.length);
+  let head = 0;
+  while (head < shared2 && a[head] === b[head]) head++;
+  if (head < floor || head < shared2 && outrun(candidate, b, 0, head, head, true, budget)) head = 0;
+  let tail = 0;
+  while (tail < shared2 - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  if (tail < floor || head + tail < shared2 && outrun(candidate, b, b.length - tail, b.length, tail, false, budget)) {
+    tail = 0;
+  }
+  const runs = [];
+  if (head > 0) runs.push({ file: 0, at: 0, length: head });
+  if (tail > 0) runs.push({ file: a.length - tail, at: b.length - tail, length: tail });
+  const middle = [head, a.length - tail, head, b.length - tail];
+  if ((middle[1] - middle[0]) * (middle[3] - middle[2]) === 0) stats.alignCells.observed.push(0);
+  const ranges = [middle];
+  while (ranges.length > 0) {
+    const [alo, ahi, blo, bhi] = ranges.pop();
+    const cells = (ahi - alo) * (bhi - blo);
+    if (cells === 0) continue;
+    stats.alignCells.observed.push(cells);
+    if (cells > budget.cells) {
+      stats.alignCells.rejected.push(cells);
+      continue;
+    }
+    budget.cells -= cells;
+    const run2 = longestRun(a, alo, ahi, b, blo, bhi);
+    if (run2.length === 0) continue;
+    runs.push(run2);
+    if (run2.length >= floor) {
+      ranges.push([run2.file + run2.length, ahi, run2.at + run2.length, bhi], [alo, run2.file, blo, run2.at]);
+    }
+  }
+  return runs.sort((x, y) => x.at - y.at);
+}
+function keepRuns(runs, stretch, floor, stats) {
+  const kept = [];
+  for (const run2 of runs) {
+    stats.evidenceFloor.observed.push(run2.length);
+    if (!holdsEvidence(stretch.slice(run2.at, run2.at + run2.length), floor)) {
+      stats.evidenceFloor.rejected.push(run2.length);
+      continue;
+    }
+    const group = Array.from({ length: run2.length }, (_, k) => ({ file: run2.file + k, at: run2.at + k }));
+    const previous = kept.at(-1);
+    const end = previous?.at(-1);
+    const gap = end ? run2.at - end.at - 1 : 0;
+    if (gap > 0 && gap === run2.file - end.file - 1 && stretch.slice(end.at + 1, run2.at).every((line) => line.norm.trim().length <= GAP_FILL_CHARS)) {
+      for (let k = 1; k <= gap; k++) previous.push({ file: end.file + k, at: end.at + k });
+      previous.push(...group);
+    } else {
+      kept.push(group);
+    }
+  }
+  return kept;
+}
+function alignedRuns(segments, candidates, claims, bound, budget, stats) {
+  const runs = [];
+  const align = (candidate, stretch) => {
+    const found = commonRuns(candidate, stretch.map((line) => line.norm), bound.evidenceFloor, budget, stats);
+    for (const group of keepRuns(found, stretch, bound.evidenceFloor, stats)) {
+      const tied = repeatsElsewhere(candidate, group[0].file, group.length, budget);
+      runs.push(runOf2(candidate, group.map(({ file, at }) => ({
+        line: stretch[at],
+        file,
+        tier: tied ? "tied" : placedTier(stretch[at])
+      })), false));
+    }
+  };
+  for (const candidate of candidates) {
+    for (const { lines } of segments) {
+      let stretch = [];
+      const close = () => {
+        if (stretch.length >= bound.evidenceFloor) align(candidate, stretch);
+        stretch = [];
+      };
+      for (const line of lines) {
+        if (!claims.blocked(line) && !line.list && (line.restrict === null || line.restrict === candidate.key)) {
+          stretch.push(line);
+        } else {
+          close();
+        }
+      }
+      close();
+    }
+  }
+  return runs;
+}
+function anchoredLines(segments, candidates, claims) {
+  const free = segments.flatMap(({ lines }) => lines.filter((line) => !claims.blocked(line) && !line.list && line.norm.trim().length >= ANCHOR_CHARS));
+  if (free.length === 0) return;
+  const homes = new Map(free.map((line) => [line.norm, []]));
+  for (const candidate of candidates) {
+    candidate.norms.forEach((norm, file) => homes.get(norm)?.push({ candidate, file }));
+  }
+  for (const line of free) {
+    if (claims.blocked(line)) continue;
+    const held = homes.get(line.norm);
+    const mine = line.restrict === null ? held : held.filter(({ candidate }) => candidate.key === line.restrict);
+    if (mine.length === 1) claims.take(line, mine[0].candidate, mine[0].file, placedTier(line));
+  }
+}
+function requireLimit(limits, name2) {
+  const value = limits?.[name2];
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new TypeError(`Resource Attribution limit ${name2} must be a finite positive number`);
+  }
+  return value;
+}
+function answerOf(sides, taken, stats) {
+  taken.sort((a, b) => a.line.seq - b.line.seq);
+  const groups = /* @__PURE__ */ new Map();
+  const files = {};
+  const matched = { input: 0, output: 0 };
+  for (const { line, candidate, file, tier } of taken) {
+    const id = `${line.side}\0${candidate.key}`;
+    if (!groups.has(id)) groups.set(id, { resourceKey: candidate.key, side: line.side, lines: [] });
+    groups.get(id).lines.push({ line: file + 1, text: line.raw, tier });
+    matched[line.side] += line.raw.length;
+    files[candidate.key] ??= candidate.norms.map(fingerprintOf);
+  }
+  return {
+    matches: [...groups.values()],
+    files,
+    unmatched: Object.fromEntries(sides.map((side) => [side.name, side.text.length - matched[side.name]])),
+    stats
+  };
+}
+function createResourceAttribution({ workingTree, limits } = {}) {
+  const bound = Object.fromEntries(LIMIT_NAMES.map((name2) => [name2, requireLimit(limits, name2)]));
+  for (const method of ["resolve", "stat", "readText"]) {
+    if (typeof workingTree?.[method] !== "function") {
+      throw new TypeError(`Resource Attribution workingTree must provide ${method}`);
+    }
+  }
+  function attributeSides(sides, base) {
+    const stats = newStats();
+    const counter = { lines: 0, segments: 0 };
+    const segments = [];
+    for (const side of sides) {
+      stats.sideChars.observed.push(side.text.length);
+      if (side.text.length > bound.sideChars) {
+        stats.sideChars.rejected.push(side.text.length);
+        continue;
+      }
+      const report = { deepest: 0 };
+      segments.push(...segmentsOf(side, bound.decodeDepth, report, counter));
+      stats.decodeDepth.observed.push(report.deepest);
+      if (report.deepest > bound.decodeDepth) stats.decodeDepth.rejected.push(report.deepest);
+    }
+    const candidates = readCandidates(gatherCandidates(segments, base, workingTree), bound, workingTree, stats);
+    const claims = createClaims();
+    claimRuns(declaredRuns(segments, candidates), claims, bound.evidenceFloor);
+    const budget = { cells: bound.alignCells };
+    claimRuns(alignedRuns(segments, candidates, claims, bound, budget, stats), claims, bound.evidenceFloor);
+    anchoredLines(segments, candidates, claims);
+    return answerOf(sides, claims.taken, stats);
+  }
+  function attribute({ base, input, output } = {}) {
+    const values = { input, output };
+    const sides = SIDES.map((name2) => {
+      const parts2 = partsOf(values[name2]);
+      return { name: name2, parts: parts2, text: parts2.join("\n") };
+    });
+    try {
+      return attributeSides(sides, base);
+    } catch (error2) {
+      return {
+        matches: [],
+        files: {},
+        unmatched: Object.fromEntries(sides.map((side) => [side.name, side.text.length])),
+        stats: { ...newStats(), failed: true, failure: String(error2?.message ?? error2) }
+      };
+    }
+  }
+  return { attribute };
+}
+var LIMIT_NAMES, SIDES, GAP_FILL_CHARS, ANCHOR_CHARS, PATH_CHARS, EVIDENCE_CHARS, isBlock, isJsonSpace, TOKEN_BREAK, PATH_SHAPE, UNCITED, STATEMENT_END, SUBSHELL_OPEN, SUBSHELL_CLOSE, MARKS, VARIABLE, EXPANSION, ASSIGNMENT, distanceOf, byPriority, placedTier, newStats;
+var init_resource_attribution = __esm({
+  "lib/resource-attribution.js"() {
+    init_line_align();
+    init_working_tree_text();
+    LIMIT_NAMES = ["candidates", "fileBytes", "sideChars", "decodeDepth", "alignCells", "evidenceFloor"];
+    SIDES = ["input", "output"];
+    GAP_FILL_CHARS = 3;
+    ANCHOR_CHARS = 24;
+    PATH_CHARS = 4096;
+    EVIDENCE_CHARS = 12;
+    isBlock = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && typeof value.type === "string";
+    isJsonSpace = (code) => code === 32 || code === 9 || code === 10 || code === 13;
+    TOKEN_BREAK = /[\s|;&<>]/;
+    PATH_SHAPE = /[/\\.]/;
+    UNCITED = Number.MAX_SAFE_INTEGER;
+    STATEMENT_END = /* @__PURE__ */ Symbol("statement end");
+    SUBSHELL_OPEN = /* @__PURE__ */ Symbol("subshell open");
+    SUBSHELL_CLOSE = /* @__PURE__ */ Symbol("subshell close");
+    MARKS = /* @__PURE__ */ new Map([[";", STATEMENT_END], ["&", STATEMENT_END], ["(", SUBSHELL_OPEN], [")", SUBSHELL_CLOSE]]);
+    VARIABLE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
+    EXPANSION = /[$`]/;
+    ASSIGNMENT = /^([A-Za-z_]\w*)=(.*)$/;
+    distanceOf = (candidate, line) => line.side === "input" ? UNCITED : candidate.outputAt.reduce((nearest, at) => Math.min(nearest, Math.abs(at - line.pos)), UNCITED);
+    byPriority = (a, b) => b.cohesion - a.cohesion || a.candidate.cited - b.candidate.cited || a.distance - b.distance || a.candidate.order - b.candidate.order || a.start - b.start || a.seq - b.seq;
+    placedTier = (line) => line.declared !== null ? "drifted" : "aligned";
+    newStats = () => ({
+      failed: false,
+      ...Object.fromEntries(LIMIT_NAMES.map((name2) => [name2, { observed: [], rejected: [] }]))
+    });
+  }
+});
+
+// lib/tool-evidence.js
+function baseOf(row, sessionCwd) {
+  if (typeof row.cwd === "string" && row.cwd.length > 0) return row.cwd;
+  if (typeof sessionCwd === "string" && sessionCwd.length > 0) return sessionCwd;
+  return null;
+}
+function resolvedLoadToken(text) {
+  try {
+    const parsed = JSON.parse(text);
+    return typeof parsed?.load_token === "string" ? parsed.load_token : null;
+  } catch {
+    return null;
+  }
+}
+function readEntry(raw) {
+  if (!isObject2(raw) || !isCount(raw.key) || !isCount(raw.chars) || !isCount(raw.cjk) || raw.cjk > raw.chars) return null;
+  const entry = { key: raw.key, chars: raw.chars, cjk: raw.cjk };
+  if (isFingerprint(raw.fp)) entry.fp = raw.fp;
+  if (raw.moved === true) entry.moved = true;
+  return entry;
+}
+function readImpact(raw) {
+  if (!isObject2(raw) || !isText(raw.resourceKey) || raw.resourceKey.length === 0) return null;
+  if (raw.kind !== "replace-fragments" && raw.kind !== "merge-fragments") return null;
+  if (!Array.isArray(raw.entries) || raw.entries.length === 0) return null;
+  const entries = raw.entries.map(readEntry);
+  if (entries.includes(null) || new Set(entries.map((entry) => entry.key)).size !== entries.length) return null;
+  return { resourceKey: raw.resourceKey, kind: raw.kind, entries };
+}
+function readEffect(raw) {
+  if (!isObject2(raw) || raw.access !== "read" && raw.access !== "write") return null;
+  if (!Array.isArray(raw.impacts) || raw.impacts.length === 0) return null;
+  const impacts = raw.impacts.map(readImpact);
+  return impacts.includes(null) ? null : { access: raw.access, impacts };
+}
+function readResidual(raw) {
+  if (!isObject2(raw) || !isText(raw.groupKey) || raw.groupKey.length === 0) return void 0;
+  if (!isText(raw.kind) || !isText(raw.detail) || !isCount(raw.weight)) return void 0;
+  return { groupKey: raw.groupKey, kind: raw.kind, detail: raw.detail, weight: raw.weight };
+}
+function readRecord(raw) {
+  if (!isObject2(raw) || raw.v !== RECORD_VERSION || !Array.isArray(raw.effects)) return null;
+  const effects = raw.effects.map(readEffect);
+  if (effects.includes(null)) return null;
+  const residual = raw.residual === null ? null : readResidual(raw.residual);
+  return residual === void 0 ? null : { v: RECORD_VERSION, effects, residual };
+}
+function impactFor({ resourceKey, lines }, files) {
+  const fingerprints = files?.[resourceKey];
+  const entries = /* @__PURE__ */ new Map();
+  for (const { line, text } of lines) {
+    const entry = { key: line, chars: text.length, cjk: cjkOf(text) };
+    const fp = fingerprints?.[line - 1];
+    if (isFingerprint(fp)) entry.fp = fp;
+    entries.set(line, entry);
+  }
+  let whole = Array.isArray(fingerprints) && fingerprints.length > 0 && entries.size === fingerprints.length;
+  for (let line = 1; whole && line <= fingerprints.length; line++) whole = entries.has(line);
+  return { resourceKey, kind: whole ? "replace-fragments" : "merge-fragments", entries: [...entries.values()] };
+}
+function priced(effects, ctp) {
+  return effects.map(({ access, impacts }) => {
+    let spentTokens = 0;
+    const pricedImpacts = impacts.map(({ resourceKey, kind, entries }) => ({
+      resourceKey,
+      mutation: {
+        kind,
+        fragments: entries.map(({ key, chars, cjk, fp, moved }) => {
+          const tokens = countsToTokens({ chars, cjk }, ctp);
+          if (moved !== true) spentTokens += tokens;
+          const vacated = chars === 0 && cjk === 0 && fp === void 0 && moved !== true;
+          return vacated ? { key, tokens, vacate: true } : { key, tokens };
+        })
+      }
+    }));
+    return { access, overheadTokens: 0, spentTokens, impacts: pricedImpacts };
+  });
+}
+function pathEventsFor(effects, toolType) {
+  return effects.flatMap(({ access, impacts }) => impacts.map(({ resourceKey, mutation }) => ({
+    path: resourceKey,
+    rawPath: resourceKey,
+    toolType,
+    isFullRead: access === "write" ? null : mutation.kind === "replace-fragments" ? 1 : 0
+  })));
+}
+function foldInto(scratch, recorded, effects, copy) {
+  recorded.forEach(({ impacts }, effectAt) => impacts.forEach(({ resourceKey, kind, entries }, impactAt) => {
+    const { fragments } = effects[effectAt].impacts[impactAt].mutation;
+    const held = kind === "replace-fragments" ? /* @__PURE__ */ new Map() : copy ? new Map(scratch.get(resourceKey)) : scratch.get(resourceKey) ?? /* @__PURE__ */ new Map();
+    entries.forEach(({ key, chars, cjk, fp, moved }, entryAt) => {
+      if (fragments[entryAt].vacate === true) {
+        held.delete(key);
+        return;
+      }
+      const entry = { chars, cjk, tokens: fragments[entryAt].tokens };
+      if (fp !== void 0) entry.fp = fp;
+      if (moved === true) entry.moved = true;
+      held.set(key, entry);
+    });
+    scratch.set(resourceKey, held);
+  }));
+}
+function movedEntries(held, fingerprints, { maxCells, minTrim }) {
+  if (held === void 0) return { moved: [], judged: true };
+  if (!Array.isArray(fingerprints)) return { moved: [], judged: false };
+  const reach = fingerprints.length + maxCells;
+  const recorded = [];
+  let stranded = false;
+  for (const item of held) {
+    const [key, entry] = item;
+    if (entry.fp !== void 0 && Number.isInteger(key) && key >= 1 && key <= reach) recorded.push(item);
+    else if (entry.chars > 0) stranded = true;
+  }
+  const judged = !stranded;
+  if (recorded.every(([key, entry]) => fingerprints[key - 1] === entry.fp)) return { moved: [], judged };
+  recorded.sort(([a], [b]) => a - b);
+  const slots = new Array(recorded[recorded.length - 1][0]).fill(NaN);
+  for (const [key, entry] of recorded) slots[key - 1] = entry.fp;
+  const pairs = alignOrdered(slots, fingerprints, { maxCells, minTrim });
+  if (pairs === null) return { moved: [], judged: false };
+  const landing = new Map(pairs.map(([from, to]) => [from + 1, to + 1]));
+  const vacated = [];
+  const shifted = [];
+  for (const [key, entry] of recorded) {
+    const at = landing.get(key);
+    if (at === key) continue;
+    vacated.push({ key, chars: 0, cjk: 0 });
+    if (at !== void 0) shifted.push({ key: at, chars: entry.chars, cjk: entry.cjk, fp: entry.fp, moved: true });
+  }
+  return { moved: [...vacated, ...shifted], judged };
+}
+function relocated(impact, moved) {
+  if (moved.length === 0) return impact;
+  const entries = /* @__PURE__ */ new Map();
+  for (const entry of moved) entries.set(entry.key, entry);
+  for (const entry of impact.entries) entries.set(entry.key, entry);
+  return { ...impact, entries: [...entries.values()] };
+}
+function residentPart(matches, effects, scratch, unjudged, ctp) {
+  const matched = /* @__PURE__ */ new Map();
+  for (const { resourceKey, lines } of matches) {
+    let chars = matched.get(resourceKey) ?? 0;
+    for (const { text } of lines) chars += text.length;
+    matched.set(resourceKey, chars);
+  }
+  const folded = new Map([...matched.keys()].map((resourceKey) => [resourceKey, new Map(scratch.get(resourceKey))]));
+  foldInto(folded, effects, priced(effects, ctp), false);
+  let part = 0;
+  for (const [resourceKey, chars] of matched) {
+    if (unjudged.has(resourceKey)) continue;
+    part += Math.max(0, chars - (charsHeld(folded.get(resourceKey)) - charsHeld(scratch.get(resourceKey))));
+  }
+  return part;
+}
+function requireLimit2(limits, name2) {
+  const value = limits?.[name2];
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new TypeError(`Tool Evidence Interpreter limit ${name2} must be a finite positive number`);
+  }
+}
+function requireMethods(owner, label, methods) {
+  for (const method of methods) {
+    if (typeof owner?.[method] !== "function") {
+      throw new TypeError(`Tool Evidence Interpreter ${label} must provide ${method}`);
+    }
+  }
+}
+function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
+  requireMethods(attribution, "attribution", ["attribute"]);
+  requireMethods(profile, "profile", ["residualIdentity", "isLoadHandoffTool", "nonFileResource"]);
+  for (const name2 of LIMIT_NAMES2) requireLimit2(limits, name2);
+  const readsSkillPayload = typeof profile.interpretSkillPayload === "function";
+  const bound = { maxCells: limits.alignCells, minTrim: limits.evidenceFloor };
+  function partition(pending, observation, scratch) {
+    const { matches, files, unmatched } = attribution.attribute({
+      base: pending.base,
+      input: pending.input,
+      output: observation.content
+    });
+    const handled = /* @__PURE__ */ new Set();
+    const unjudged = /* @__PURE__ */ new Set();
+    const effects = [];
+    for (const access of ["write", "read"]) {
+      const impacts = matches.filter((match) => match.side === "input" === (access === "write")).map((match) => {
+        const impact = impactFor(match, files);
+        const later = handled.has(match.resourceKey);
+        handled.add(match.resourceKey);
+        if (later || impact.kind === "replace-fragments") return impact;
+        const { moved, judged } = movedEntries(scratch.get(match.resourceKey), files?.[match.resourceKey], bound);
+        if (!judged) unjudged.add(match.resourceKey);
+        return relocated(impact, moved);
+      });
+      if (impacts.length > 0) effects.push({ access, impacts });
+    }
+    const weight = unmatched.input + unmatched.output + residentPart(matches, effects, scratch, unjudged, pending.issuingPolicy.ctp);
+    const { groupKey, kind, detail } = pending.residual;
+    return {
+      v: RECORD_VERSION,
+      effects,
+      residual: weight > 0 ? { groupKey, kind, detail, weight } : null
+    };
+  }
+  function recordOf(pending, observation, frameCtx, scratch) {
+    const recalled = typeof frameCtx.recall === "function" ? readRecord(frameCtx.recall(pending.toolUseId)) : null;
+    if (recalled !== null) return recalled;
+    const record2 = partition(pending, observation, scratch);
+    if (typeof frameCtx.remember === "function") frameCtx.remember(pending.toolUseId, record2);
+    return record2;
+  }
+  function emit2(record2, pending, observation, telemetry, scratch, copy) {
+    const effects = priced(record2.effects, pending.issuingPolicy.ctp);
+    foldInto(scratch, record2.effects, effects, copy);
+    telemetry.pathEvents = pathEventsFor(effects, pending.name);
+    const residuals = record2.residual === null ? [] : [{
+      groupKey: record2.residual.groupKey,
+      weight: record2.residual.weight,
+      hadError: observation.isError === true,
+      meta: { kind: record2.residual.kind, detail: record2.residual.detail }
+    }];
+    return { effects, residuals, telemetry, skillContinuation: null };
+  }
+  function completeNonFileResource(pending, observation, telemetry) {
+    if (observation.isError === true) return { effects: [], residuals: [], telemetry, skillContinuation: null };
+    const { resourceKey } = pending.nonFile;
+    const tokens = charsToTokens(sideTextOf(observation.content), pending.issuingPolicy.ctp);
+    const effects = [{
+      access: "read",
+      overheadTokens: SKILL_FRAMING_TOKENS,
+      spentTokens: tokens + SKILL_FRAMING_TOKENS,
+      impacts: [{ resourceKey, mutation: { kind: "replace-fragments", fragments: [{ key: 1, tokens }] } }]
+    }];
+    telemetry.pathEvents = pathEventsFor(effects, pending.name);
+    const skillContinuation = readsSkillPayload ? { resourceKey, issuingPolicy: pending.issuingPolicy } : null;
+    return { effects, residuals: [], telemetry, skillContinuation };
+  }
+  function interpretToolUse(observation, context) {
+    const { toolUseId, name: name2 } = observation;
+    const input = observation.input ?? {};
+    const issuingStepId = observation.messageId ?? null;
+    const loadsHandoff = profile.isLoadHandoffTool(name2);
+    const explicitToken = loadsHandoff && typeof input.load_token === "string" ? input.load_token : null;
+    const nonFile = profile.nonFileResource({ name: name2, input }) ?? null;
+    return {
+      pending: {
+        toolUseId,
+        issuingStepId,
+        issuingPolicy: context.resolveModelPolicy(observation.model ?? null),
+        // An auto-matched load carries no token in its input; the resolved one comes back in its result.
+        awaitLoadToken: loadsHandoff && explicitToken === null,
+        name: name2,
+        input,
+        base: baseOf(observation, context.sessionCwd),
+        nonFile,
+        residual: nonFile === null ? profile.residualIdentity(name2, input) : null
+      },
+      effects: [],
+      residuals: [],
+      telemetry: { toolUseId, issuingStepId, loadToken: explicitToken, pathEvents: [] }
+    };
+  }
+  function completeToolResult(pending, observation, _context, { scratch = /* @__PURE__ */ new Map(), frameCtx } = {}) {
+    const telemetry = {
+      toolUseId: pending.toolUseId,
+      issuingStepId: pending.issuingStepId,
+      loadToken: pending.awaitLoadToken ? resolvedLoadToken(sideTextOf(observation.content)) : null,
+      pathEvents: []
+    };
+    if (pending.nonFile !== null) return completeNonFileResource(pending, observation, telemetry);
+    const ctx = frameCtx ?? {};
+    const record2 = recordOf(pending, observation, ctx, scratch);
+    return emit2(record2, pending, observation, telemetry, scratch, typeof ctx.afterCommit === "function");
+  }
+  function resourceKeysOf(pair, capture) {
+    try {
+      const { recall, sessionCwd } = capture ?? {};
+      const input = pair.input ?? {};
+      const resource = profile.nonFileResource({ name: pair.name, input });
+      if (resource) return [resource.resourceKey];
+      const recorded = typeof recall === "function" ? readRecord(recall(pair.toolUseId)) : null;
+      const impacts = recorded ? recorded.effects.flatMap((effect) => effect.impacts) : attribution.attribute({ base: baseOf(pair, sessionCwd), input, output: pair.result }).matches;
+      return [...new Set(impacts.map((impact) => impact.resourceKey))];
+    } catch {
+      return [];
+    }
+  }
+  function heldLinesOf(scratch, resourceKey) {
+    const held = scratch.get(resourceKey);
+    return held === void 0 ? null : [...held.keys()].sort((a, b) => a - b);
+  }
+  return { interpretToolUse, completeToolResult, resourceKeysOf, heldLinesOf };
+}
+var cjkOf, isFingerprint, RECORD_VERSION, isObject2, isCount, isText, charsHeld, LIMIT_NAMES2;
+var init_tool_evidence = __esm({
+  "lib/tool-evidence.js"() {
+    init_constants();
+    init_line_align();
+    init_resource_attribution();
+    init_token_estimate();
+    cjkOf = (text) => (text.match(CJK_RE) ?? []).length;
+    isFingerprint = (value) => Number.isInteger(value) && value >= 0 && value <= 4294967295;
+    RECORD_VERSION = 1;
+    isObject2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    isCount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+    isText = (value) => typeof value === "string";
+    charsHeld = (held) => {
+      let total = 0;
+      for (const { chars } of held?.values() ?? []) total += chars;
+      return total;
+    };
+    LIMIT_NAMES2 = ["alignCells", "evidenceFloor"];
+  }
+});
+
+// lib/line-clip.js
+function trimBlank(lines) {
+  let start2 = 0;
+  let end = lines.length;
+  while (start2 < end && isBlank(lines[start2])) start2++;
+  while (end > start2 && isBlank(lines[end - 1])) end--;
+  return lines.slice(start2, end);
+}
+function rowsOf(lines, { at = 0, count = 0 } = {}) {
+  const rows = [];
+  for (let i2 = 0; i2 <= lines.length; i2++) {
+    const marked = i2 === at && count > 0;
+    if (marked) rows.push(omittedRow(count));
+    if (i2 === lines.length) break;
+    if (i2 > 0 && !marked && positionOf2(lines[i2]) !== positionOf2(lines[i2 - 1]) + 1) rows.push(GAP_ROW);
+    rows.push(`${lines[i2].number}: ${lines[i2].text}`);
+  }
+  return rows;
+}
+function clipBody(lines, budget, tokensOf2) {
+  const costOf = (rows2) => tokensOf2(rows2.map((row) => `${row}
+`).join(""));
+  const all = rowsOf(lines);
+  if (lines.length < 3 || costOf(all) <= budget) return { rows: all, shown: lines };
+  const rowsWith = (head2, tail2) => rowsOf([...lines.slice(0, head2), ...lines.slice(lines.length - tail2)], {
+    at: head2,
+    count: lines.length - head2 - tail2
+  });
+  let head = 1;
+  let tail = 1;
+  let rows = rowsWith(head, tail);
+  for (let takeHead = true; costOf(rows) < budget && head + tail < lines.length; takeHead = !takeHead) {
+    if (takeHead) head++;
+    else tail++;
+    rows = rowsWith(head, tail);
+  }
+  return { rows, shown: [...lines.slice(0, head), ...lines.slice(lines.length - tail)] };
+}
+function clipLines(lines, { budget, tokensOf: tokensOf2, lead = [] }) {
+  const body2 = trimBlank(lines);
+  const { rows, shown } = clipBody(body2, budget, tokensOf2);
+  const shownNumbers = new Set(shown.map((line) => line.number));
+  const missing = lead.filter((line) => !shownNumbers.has(line.number));
+  const head = rowsOf(missing);
+  const apart = missing.length > 0 && rows.length > 0 && positionOf2(body2[0]) !== positionOf2(missing[missing.length - 1]) + 1;
+  return {
+    rows: [...head, ...apart ? [GAP_ROW] : [], ...rows],
+    shown: [...missing, ...shown].map((line) => line.number)
+  };
+}
+var GAP_ROW, omittedRow, isBlank, positionOf2;
+var init_line_clip = __esm({
+  "lib/line-clip.js"() {
+    GAP_ROW = "--";
+    omittedRow = (count) => `(\u2026 ${count} lines omitted)`;
+    isBlank = (line) => line.text.trim() === "";
+    positionOf2 = (line) => line.position ?? line.number;
+  }
+});
+
+// lib/file-valuation.js
+import { extname } from "node:path";
+function runsOf2(keys, total) {
+  const usable = [...new Set(keys)].filter((key) => key >= 1 && key <= total).sort((a, b) => a - b);
+  const runs = [];
+  for (const key of usable) {
+    if (runs.length > 0 && runs.at(-1).at(-1) === key - 1) runs.at(-1).push(key);
+    else runs.push([key]);
+  }
+  return runs;
+}
+function groupsOf(keys, instances) {
+  const owner = /* @__PURE__ */ new Map();
+  for (const key of keys) {
+    let tightest = null;
+    for (const instance2 of instances) {
+      if (instance2.startLine > key || key > instance2.endLine) continue;
+      if (tightest === null || spanOf(instance2) < spanOf(tightest) || spanOf(instance2) === spanOf(tightest) && instance2.depth > tightest.depth) tightest = instance2;
+    }
+    if (tightest !== null) owner.set(key, tightest);
+  }
+  const groups = [...new Set(owner.values())];
+  return { owner, groups };
+}
+function positioned(numbers, claimed, all) {
+  let passed = 0;
+  return numbers.map((number3) => {
+    while (passed < claimed.length && claimed[passed] < number3) passed++;
+    return { number: number3, position: number3 - passed, text: all[number3 - 1] };
+  });
+}
+function groupRows({ instance: instance2, keys, owner, all }, { budget, tokensOf: tokensOf2 }) {
+  const mine = keys.filter((key) => owner.get(key) === instance2);
+  const claimed = keys.filter((key) => key >= instance2.startLine && key <= instance2.endLine && owner.get(key) !== instance2);
+  const head = [];
+  for (let number3 = instance2.startLine; number3 <= instance2.headEnd; number3++) {
+    if (owner.get(number3) === void 0 || owner.get(number3) === instance2) head.push(number3);
+  }
+  return clipLines(positioned(mine, claimed, all), { budget, tokensOf: tokensOf2, lead: positioned(head, claimed, all) });
+}
+function evidenceOf({ resourceKey, text, lines, ctp }, { budgets }) {
+  const all = splitLines(text);
+  const runs = runsOf2(lines, all.length).map((run2) => ({ lines: run2.map((number3) => ({ number: number3, text: all[number3 - 1] })) }));
+  if (runs.length === 0) return null;
+  const keys = runs.flatMap((run2) => run2.lines.map((line) => line.number));
+  const tokensOf2 = (value) => charsToTokens(value, ctp);
+  const A = { tokens: tokensOf2(renderFileEvidence(resourceKey, { totalLines: all.length, runs }).text), shown: keys };
+  const header = headerOf(resourceKey, all.length);
+  const clipped = clipLines(runs.flatMap((run2) => run2.lines), { budget: budgets.R, tokensOf: tokensOf2 });
+  const R = { tokens: tokensOf2([header, ...clipped.rows].join("\n")), shown: clipped.shown };
+  return { resourceKey, text, all, keys, tokensOf: tokensOf2, header, A, R };
+}
+function symbolTierOf({ resourceKey, text, all, keys, tokensOf: tokensOf2, header, R }, { symbols, budgets }) {
+  const ext = extname(resourceKey);
+  if (!symbols?.supports(ext)) return R;
+  const { owner, groups } = groupsOf(keys, symbols.extract(text, ext));
+  if (groups.length === 0) return R;
+  const parts2 = [];
+  const shown = /* @__PURE__ */ new Set();
+  for (const instance2 of groups) {
+    const clip = groupRows({ instance: instance2, keys, owner, all }, { budget: budgets.S, tokensOf: tokensOf2 });
+    parts2.push(`${instance2.name} (lines ${instance2.startLine}\u2013${instance2.endLine})`, ...clip.rows);
+    for (const number3 of clip.shown) shown.add(number3);
+  }
+  return { tokens: tokensOf2([header, ...parts2].join("\n")), shown: [...shown].sort((a, b) => a - b) };
+}
+function createFileValuation({ tree, symbols, limits, budgets }) {
+  const deps = { symbols, budgets };
+  function capture({ resourceKey, lines, ctp }) {
+    const worthless = { needs: null, value: () => WORTHLESS };
+    const stat = tree.stat(resourceKey);
+    if (stat === null || !stat.isFile) return worthless;
+    const judged = readableText(tree, resourceKey, stat, limits);
+    if (judged.status !== "readable") return worthless;
+    const evidence = evidenceOf({ resourceKey, text: judged.text, lines: [...lines], ctp }, deps);
+    if (evidence === null) return worthless;
+    const ext = extname(resourceKey);
+    const outlined = symbols?.supports(ext) === true && symbols.eligible?.(judged.text) !== false;
+    return {
+      needs: outlined && symbols.loaded?.(ext) === false ? ext : null,
+      value: () => ({ R: evidence.R.tokens, S: (outlined ? symbolTierOf(evidence, deps) : evidence.R).tokens, A: evidence.A.tokens })
+    };
+  }
+  return {
+    /**
+     * `lines` are the line keys the scratch holds of `resourceKey`; those outside `1..total` of the file as the disk has
+     * it are dropped. A file that is missing, is not a file or cannot be read, or has no usable line, is worth zero.
+     * @returns {{ R: number, S: number, A: number }}
+     */
+    valueOf: (request) => capture(request).value(),
+    /**
+     * What `valueOf` answers, split where it first needs the grammar: the text, the lines and the policy are taken here, and `value()` prices S from them alone,
+     * the file and the caller's lines read no more. `needs` is the extension of the grammar the port supports and has not loaded when a line is usable and the text is one the port outlines (`eligible`), else null; a text it never outlines is priced at S as at R;
+     * `value()` with that grammar missing goes out with the port's own fault.
+     * @returns {{ needs: ?string, value: () => { R: number, S: number, A: number } }}
+     */
+    capture,
+    /**
+     * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read: none
+     * at N, and at A, R and S the lines the rows of that tier's estimate are made of, the head lines S supplies among them.
+     * A and R stand on no symbol, so they need no grammar. Nothing is read here, and none is stored.
+     * @returns {number[]}
+     */
+    selectedLinesOf({ resourceKey, text, lines, tier, ctp }) {
+      if (tier === "N") return [];
+      const evidence = evidenceOf({ resourceKey, text, lines, ctp }, deps);
+      if (evidence === null) return [];
+      const shown = tier === "S" ? symbolTierOf(evidence, deps).shown : evidence[tier].shown;
+      return [...shown].sort((a, b) => a - b);
+    }
+  };
+}
+function createFileValues({ interpreter, tree, symbols, limits }) {
+  const valuation = createFileValuation({ tree, symbols, limits, budgets: FILE_SCORE_BUDGETS });
+  function captureAll({ scratch, resourceKeys, ctp }) {
+    const captured = [];
+    for (const resourceKey of resourceKeys) {
+      const lines = interpreter.heldLinesOf(scratch, resourceKey);
+      if (lines !== null) captured.push({ resourceKey, ...valuation.capture({ resourceKey, lines, ctp }) });
+    }
+    return captured;
+  }
+  const lazy = typeof symbols?.load === "function" && typeof symbols.loaded === "function" ? {
+    /** Starts the load of the grammar a file at `resourceKey` would be valued through, with no read and no wait; a refusal is the valuation's to meet, not the warm-up's. */
+    warm(resourceKey) {
+      const ext = extname(resourceKey);
+      if (symbols.supports(ext) && !symbols.loaded(ext)) symbols.load(ext).catch(() => {
+      });
+    },
+    /**
+     * `valueFiles` taken in two steps: the files are read and captured now, `wait` is null when no grammar is needed, else a function that starts the loads of the grammars the files with a usable line need and answers the promise that settles once they are loaded,
+     * and `settle()` prices the entries from what was captured.
+     * @returns {{ wait: ?(() => Promise<void>), settle: () => { resourceKey: string, R: number, S: number, A: number }[] }}
+     */
+    prepare(request) {
+      const captured = captureAll(request);
+      const needed = [...new Set(captured.map(({ needs }) => needs).filter((ext) => ext !== null))];
+      return {
+        wait: needed.length === 0 ? null : () => Promise.all(needed.map((ext) => symbols.load(ext))).then(() => {
+        }),
+        settle: () => captured.map(({ resourceKey, value }) => ({ resourceKey, ...value() }))
+      };
+    }
+  } : null;
+  return {
+    /**
+     * An entry `{ resourceKey, R, S, A }` for each of `resourceKeys` the scratch has an entry of, in the order of the keys,
+     * the shape of a `file-values` record's `values`; a key with no entry is left out, and one whose held set has no line
+     * is worth zero. A fault of the symbol port goes out as it is.
+     * @returns {{ resourceKey: string, R: number, S: number, A: number }[]}
+     */
+    valueFiles: (request) => captureAll(request).map(({ resourceKey, value }) => ({ resourceKey, ...value() })),
+    /** `selectedLinesOf` of the valuation `valueFiles` prices by, the same budgets and port. */
+    selectedLinesOf: valuation.selectedLinesOf,
+    /** `{ warm, prepare }` over a port that loads its grammars on demand (`load` and `loaded` beside `supports` and `extract`), else null. */
+    lazy
+  };
+}
+var WORTHLESS, spanOf;
+var init_file_valuation = __esm({
+  "lib/file-valuation.js"() {
+    init_constants();
+    init_line_align();
+    init_line_clip();
+    init_token_estimate();
+    init_working_tree_text();
+    WORTHLESS = Object.freeze({ R: 0, S: 0, A: 0 });
+    spanOf = (instance2) => instance2.endLine - instance2.startLine;
+  }
+});
+
+// lib/harness/claude-code/cache-ttl.js
+var cache_ttl_exports = {};
+__export(cache_ttl_exports, {
+  resolveClaudeCodeCacheTtl: () => resolveClaudeCodeCacheTtl
+});
+function resolveClaudeCodeCacheTtl(env = process.env) {
+  return env.CLAUDE_CODE_PROMPT_CACHE_TTL?.trim() ?? null;
+}
+var init_cache_ttl = __esm({
+  "lib/harness/claude-code/cache-ttl.js"() {
+  }
+});
+
+// lib/project-key.js
+var project_key_exports = {};
+__export(project_key_exports, {
+  resolveProjectKey: () => resolveProjectKey
+});
+import { resolve } from "node:path";
+function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
+  const raw = claudeProjectDir || cwd;
+  if (!raw) return null;
+  return resolve(raw);
+}
+var init_project_key = __esm({
+  "lib/project-key.js"() {
+  }
+});
+
+// lib/legacy-cleanup.js
+import { readdirSync as readdirSync3, unlinkSync, rmdirSync, existsSync } from "node:fs";
+import { join as join5 } from "node:path";
+import { homedir as homedir4 } from "node:os";
+var init_legacy_cleanup = __esm({
+  "lib/legacy-cleanup.js"() {
+  }
+});
+
+// lib/model-policy.js
+function ctpFor(modelId) {
+  const id = String(modelId || "");
+  const ctp = CTP_TABLE.find((row) => row.match.test(id)) ?? DEFAULT_CTP;
+  return { ascii: ctp.ascii, cjk: ctp.cjk, version: CTP_VERSION };
+}
+function cRatioFor(modelId, ttl) {
+  const hit = C_RATIO_TABLE.find((r) => r.match.test(modelId));
+  if (!hit) return DEFAULT_C_RATIO;
+  if (typeof hit.ratio === "number") return hit.ratio;
+  return Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio[DEFAULT_CACHE_TTL];
+}
+function contextCapacityFor(modelId) {
+  const hit = CONTEXT_WINDOW_TABLE.find((r) => r.match.test(modelId));
+  return hit ? hit.window : DEFAULT_CONTEXT_WINDOW;
+}
+function pricingFor() {
+  return {
+    readPrice: null,
+    writePrice: null,
+    presets: MODEL_PRICING_PRESETS.map((preset) => ({ ...preset }))
+  };
+}
+function modelPolicyFor(modelId, ttl) {
+  const id = String(modelId ?? "");
+  return {
+    ctp: ctpFor(id),
+    cRatio: cRatioFor(id, ttl),
+    contextCapacity: contextCapacityFor(id),
+    get pricing() {
+      return pricingFor();
+    }
+  };
+}
+var CTP_VERSION;
+var init_model_policy = __esm({
+  "lib/model-policy.js"() {
+    init_constants();
+    CTP_VERSION = 2;
+  }
+});
+
+// lib/pricing-store.js
+function tryGetStore() {
+  try {
+    return getStore();
+  } catch {
+    return null;
+  }
+}
+function sanitizePresetId(presetId) {
+  return typeof presetId === "string" && presetId.length > 0 && presetId.length <= PRESET_ID_MAX_CHARS ? presetId : null;
+}
+function validatePricingInput({ readPrice, writePrice }) {
+  if (!Number.isFinite(readPrice) || !Number.isFinite(writePrice))
+    throw new Error("readPrice and writePrice must be finite numbers");
+  if (readPrice <= 0) throw new Error("readPrice must be > 0");
+  if (writePrice <= 0) throw new Error("writePrice must be > 0");
+  const ratio = writePrice / readPrice;
+  if (ratio < 1) throw new Error("ratio (write/read) must be >= 1");
+  return ratio;
+}
+function savePricingOverride(model, { readPrice, writePrice, presetId }) {
+  const ratio = validatePricingInput({ readPrice, writePrice });
+  const record2 = { readPrice, writePrice, ratio, savedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  if (presetId != null) record2.presetId = presetId;
+  getStore().saveConfig(`pricing:${model}`, record2);
+  return record2;
+}
+function loadPricingOverride(model) {
+  const store = tryGetStore();
+  if (!store) return null;
+  const data = store.loadConfig(`pricing:${model}`);
+  if (!data) return null;
+  if (!Number.isFinite(data.ratio) || data.ratio < 1) return null;
+  if (!Number.isFinite(data.readPrice) || data.readPrice <= 0) return null;
+  if (!Number.isFinite(data.writePrice) || data.writePrice <= 0) return null;
+  return data;
+}
+function deletePricingOverride(model) {
+  getStore().deleteConfig(`pricing:${model}`);
+}
+var PRESET_ID_MAX_CHARS, NO_MODEL_MESSAGE;
+var init_pricing_store = __esm({
+  "lib/pricing-store.js"() {
+    init_store();
+    PRESET_ID_MAX_CHARS = 80;
+    NO_MODEL_MESSAGE = "Model not yet detected; retry after first API call";
+  }
+});
+
+// lib/state-reaper.js
+import { readdirSync as readdirSync4, statSync as statSync4, unlinkSync as unlinkSync2, readFileSync as readFileSync6, rmSync as rmSync2 } from "node:fs";
+import { join as join6 } from "node:path";
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code !== "ESRCH";
+  }
+}
+function isLivePortFile(sessionId, portDir) {
+  if (!portDir) return false;
+  if (!sessionId || /[/\\\0]/.test(sessionId) || sessionId === ".." || sessionId === ".") return false;
+  try {
+    const p = join6(portDir, `${sessionId}.json`);
+    const record2 = JSON.parse(readFileSync6(p, "utf8"));
+    return record2.pid && isPidAlive(record2.pid);
+  } catch {
+    return false;
+  }
+}
+function sweepStaleState({
+  store,
+  maxAgeMs = MAX_AGE_MS,
+  now = Date.now(),
+  portDir = null,
+  limit = GC_BATCH_LIMIT
+}) {
+  return store.sweep(maxAgeMs, {
+    now,
+    isLiveSession: portDir ? (sid) => isLivePortFile(sid, portDir) : void 0,
+    // Neither a replay callback nor a transcript path is passed: an expired session is archived
+    // from its profile snapshot, and one whose archive fails is left in place for a later start to
+    // retry. Reconstruction stays the carry sweep's job, which composes a `SessionWatcher` through
+    // the host's factory — something this module never reaches for.
+    limit
+  });
+}
+function sweepStalePortFiles(portDir, { now = Date.now(), maxAgeMs = MAX_AGE_MS } = {}) {
+  let removed = 0;
+  let entries;
+  try {
+    entries = readdirSync4(portDir);
+  } catch {
+    return 0;
+  }
+  for (const f of entries) {
+    if (!f.endsWith(".json")) continue;
+    const p = join6(portDir, f);
+    try {
+      const st = statSync4(p);
+      if (now - st.mtimeMs > maxAgeMs) {
+        try {
+          const record2 = JSON.parse(readFileSync6(p, "utf8"));
+          if (record2.pid && isPidAlive(record2.pid)) continue;
+        } catch {
+        }
+        unlinkSync2(p);
+        removed++;
+      }
+    } catch {
+    }
+  }
+  return removed;
+}
+function sweepStaleTurnNotes(stateDir, { now = Date.now(), maxAgeMs = MAX_AGE_MS } = {}) {
+  const root = join6(stateDir, "turn-notes");
+  let entries;
+  try {
+    entries = readdirSync4(root, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const dir = join6(root, entry.name);
+    try {
+      let latest = statSync4(dir).mtimeMs;
+      for (const name2 of readdirSync4(dir)) {
+        try {
+          latest = Math.max(latest, statSync4(join6(dir, name2)).mtimeMs);
+        } catch {
+        }
+      }
+      if (now - latest > maxAgeMs) {
+        rmSync2(dir, { recursive: true, force: true });
+        removed++;
+      }
+    } catch {
+    }
+  }
+  return removed;
+}
+var MAX_AGE_MS;
+var init_state_reaper = __esm({
+  "lib/state-reaper.js"() {
+    init_constants();
+    MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
+  }
+});
+
+// lib/statusline-format.js
+function renderLamp(br, opts) {
+  return LAMP_EMOJI[lampZone(br, opts)];
+}
+function renderBr(br) {
+  if (!Number.isFinite(br) || br < 0) return "b---%";
+  const pct = Math.floor(br * 100);
+  if (pct > 99) return "b+99%";
+  return `b+${String(pct).padStart(2, "0")}%`;
+}
+function renderMeterV3(walletPhase) {
+  const phase = Math.min(0.999999, Math.max(0, walletPhase ?? 0));
+  const pct = Math.floor(phase * 100);
+  const filled = Math.floor(phase * BAR_WIDTH);
+  const bar = "\u2593".repeat(filled) + "\u2591".repeat(BAR_WIDTH - filled);
+  return `${bar}${(pct + "%").padEnd(3)}`;
+}
+function renderBackstopProgress(rl) {
+  const rm = rl?.rentMeter;
+  if (!rm?.depthActive) return `${"\u2591".repeat(BAR_WIDTH)}--%`;
+  return renderMeterV3(rm.depthProgress);
+}
+function renderU(rl) {
+  const u = rl?.u;
+  if (!Number.isFinite(u)) return "u---";
+  return `u${u.toFixed(1)}`;
+}
+function renderDelta(gEma) {
+  const d = Number.isFinite(gEma) && gEma >= 1 ? gEma : null;
+  if (d === null) return "\u0394----";
+  let val;
+  if (d >= 1e3) {
+    const k = d / 1e3;
+    val = k >= 100 ? `${Math.min(Math.round(k), 999)}k` : `${k.toFixed(1)}k`;
+  } else {
+    val = String(Math.round(d));
+  }
+  return `\u0394${val}`.padEnd(5);
+}
+function renderLB(L, B) {
+  return `L${kFmt(L)}/b${kFmt(B)}`.padEnd(11);
+}
+function renderAlertLine(rl) {
+  const stop2 = rl?.lastStopEvent;
+  if (!stop2) return null;
+  return stop2.message;
+}
+function formatLine(s) {
+  const rl = s.rateLamp;
+  if (!rl?.reliable) {
+    return `\u26AA measuring\u2026 \xB7 ${tagOf(s.model)}`;
+  }
+  const lamp = renderLamp(rl.br, { u: rl.u, mf: rl.mf });
+  const meter = renderBackstopProgress(rl);
+  const br = renderBr(rl.br);
+  const u = renderU(rl);
+  const delta = renderDelta(rl.gEma);
+  const lb = renderLB(s.L, s.bDefault ?? s.B);
+  const tag = tagOf(s.model);
+  let line = `${lamp} ${meter} \xB7 ${br} ${u} \xB7 ${delta} ${lb} \xB7 ${tag}`;
+  const alertMsg = renderAlertLine(rl);
+  if (alertMsg) line += `
+\u21BB ${alertMsg}`;
+  return line;
+}
+var BAR_WIDTH, tagOf, kFmt, LAMP_EMOJI;
+var init_statusline_format = __esm({
+  "lib/statusline-format.js"() {
+    init_bill_regret();
+    BAR_WIDTH = 10;
+    tagOf = (model) => {
+      const m = model || "";
+      return m ? m.match(/opus|sonnet|haiku|deepseek/i)?.[0] || m : "model";
+    };
+    kFmt = (n) => {
+      if (!Number.isFinite(n)) return "\u2014";
+      if (n >= 1e3) return (n / 1e3).toFixed(0) + "k";
+      return String(n);
+    };
+    LAMP_EMOJI = { white: "\u26AA", green: "\u{1F7E2}", amber: "\u{1F7E1}", red: "\u{1F534}" };
+  }
+});
+
+// lib/carry-sweep.js
+import { existsSync as existsSync2, statSync as statSync5 } from "node:fs";
+function replaySessionTelemetry(sessionId, transcriptPath, {
+  store,
+  createWatcher,
+  onDiagnostics = () => {
+  }
+} = {}) {
+  if (typeof createWatcher !== "function") {
+    throw new Error("replaySessionTelemetry requires the host's createWatcher composition callback");
+  }
+  if (!transcriptPath || !existsSync2(transcriptPath)) return null;
+  try {
+    const stat = statSync5(transcriptPath);
+    if (!stat.isFile()) return null;
+    if (stat.size === 0) return true;
+  } catch {
+    return null;
+  }
+  const watcher = createWatcher({ store, sessionId, sourceLocator: transcriptPath });
+  const driver = createClaudeCodeSourceDriver({
+    sourceLocator: transcriptPath,
+    firstReadableTransition: "replace"
+  });
+  let advances = 0;
+  let sawFrame = false;
+  while (advances++ < RECONSTRUCTION_GUARD_MAX) {
+    const frame = driver.advance({ captureMode: "replay" });
+    if (!frame) break;
+    sawFrame = true;
+    onDiagnostics(watcher.applyHarnessFrame(frame).diagnostics);
+  }
+  if (!sawFrame) return null;
+  onDiagnostics(watcher.closeCurrentSegment().diagnostics);
+  return true;
+}
+var RECONSTRUCTION_GUARD_MAX;
+var init_carry_sweep = __esm({
+  "lib/carry-sweep.js"() {
+    init_source_driver();
+    RECONSTRUCTION_GUARD_MAX = 1e5;
+  }
+});
+
+// lib/turn-page.js
+function invariant5(ok, message) {
+  if (!ok) throw new Error(`turn page invariant: ${message}`);
+}
+function renderRecord(label, record2) {
+  const address = record2.t === null ? null : turnAddress(label, record2.t);
+  const pad = padOf(label, record2.t);
+  const rows = physicalLines(record2.u).map((line, i2) => `${i2 === 0 && address ? `${address} ` : pad}| U: ${line}`);
+  if (record2.note != null) rows.push(...roleLines(pad, "A", record2.note));
+  for (const row of record2.rows ?? []) rows.push(...rowLines(pad, row));
+  return rows.join("\n");
+}
+function renderPage(entries, notice) {
+  const blocks = [notice];
+  let openIndex = null;
+  for (const entry of entries) {
+    if (entry.index !== openIndex) {
+      blocks.push(`${entry.label}  ${entry.sourceLabel}`);
+      openIndex = entry.index;
+    }
+    blocks.push(renderRecord(entry.label, entry.record));
+  }
+  return blocks.join("\n\n");
+}
+async function projectSession(store, entry, readSource) {
+  const { readable, turns, carrierRows } = await readSource(entry.sourceLocator);
+  const ordinals = readable ? activePathOrdinals(turns) : null;
+  const addressable = ordinals !== null && ordinals.size > 0;
+  const records = [];
+  for (const row of store.listTurnNotes(entry.sessionId)) {
+    if (!admitsTurn(entry, row.sourceTimestamp)) continue;
+    const record2 = projectTurnRecord(row, ordinals);
+    if (record2.t === null && addressable) continue;
+    records.push({
+      index: entry.index,
+      label: entry.label,
+      sessionId: entry.sessionId,
+      sourceLabel: entry.sourceLabel,
+      record: record2,
+      anchorUuid: row.anchorUuid
+    });
+  }
+  records.sort(addressable ? byOrdinal : byAnchor);
+  return { readable, records, carrierRows };
+}
+function carrierRegionOf(records, carrierRows, entry) {
+  if (records.length === 0 || records[0].record.t === null) return null;
+  const heads = new Set(records.map(({ record: record2 }) => record2.t));
+  const candidates = carrierRows.filter((row) => admitsTurn(entry, row.time) && !(row.user && heads.has(row.seq)));
+  const turnOf = (seq) => records.findLastIndex(({ record: record2 }) => record2.t <= seq);
+  const textOf2 = (placed) => placed.map(({ row, turn }) => rowLines(padOf(entry.label, records[turn].record.t), row).join("\n")).join("\n");
+  let admitted = [];
+  for (let i2 = candidates.length - 1; i2 >= 0; i2--) {
+    const turn = turnOf(candidates[i2].seq);
+    if (turn < 0) break;
+    const placed = [{ row: candidates[i2], turn }, ...admitted];
+    if (estimateWireTokens({ turn_page: textOf2(placed) }, DEFAULT_CTP) > CARRIER_TOKEN_BUDGET) break;
+    admitted = placed;
+  }
+  if (admitted.length === 0) return null;
+  const cut = admitted[0].turn;
+  return {
+    cut,
+    entries: () => records.slice(cut).map((each, at) => {
+      const rows = admitted.filter(({ turn }) => turn === cut + at).map(({ row }) => row);
+      if (at === 0) return { ...each, record: { ...each.record, rows } };
+      if (rows.length === 0) return each;
+      const { note: _note, ...bare } = each.record;
+      return { ...each, record: { ...bare, rows } };
+    })
+  };
+}
+async function selectTurnPage({ store, lineage, before = null, carrierRegion = false, dialogueSource, dialogueProjection, notice }) {
+  invariant5(typeof notice === "string" && notice.length > 0, "notice is required");
+  const sources = labelHistorySources(lineage);
+  const withRegion = carrierRegion && before == null;
+  const newestLocator = sources.at(-1)?.sourceLocator;
+  const readWithRows = createHistoryReader({ dialogueSource, dialogueProjection }, { carrierRows: true });
+  const readWithoutRows = createHistoryReader({ dialogueSource, dialogueProjection });
+  const readSource = (locator) => (withRegion && locator === newestLocator ? readWithRows : readWithoutRows)(locator);
+  const parsed = /* @__PURE__ */ new Map();
+  const sessionAt = (index) => {
+    if (!parsed.has(index)) parsed.set(index, projectSession(store, sources[index], readSource));
+    return parsed.get(index);
+  };
+  const boundary = before == null ? null : await resolveBefore(before, sources, sessionAt);
+  const newestIndex = boundary ? boundary.index : sources.length - 1;
+  let region = null;
+  if (withRegion && newestIndex >= 0) {
+    const { records, carrierRows } = await sessionAt(newestIndex);
+    region = carrierRegionOf(records, carrierRows, sources[newestIndex]);
+  }
+  const windowAt = async (index) => {
+    const { records } = await sessionAt(index);
+    if (region && index === newestIndex) return records.slice(0, region.cut + 1);
+    if (!boundary || index !== boundary.index || boundary.t === null) return records;
+    return records.filter((e) => e.record.t < boundary.t);
+  };
+  let entries = [];
+  let olderRemains = false;
+  fill:
+    for (let index = newestIndex; index >= 0; index--) {
+      const window2 = await windowAt(index);
+      for (let i2 = window2.length - 1; i2 >= 0; i2--) {
+        const candidate = [window2[i2], ...entries];
+        const rendered = renderPage(candidate, notice);
+        if (!isWithinHistoryBudget(estimateWireTokens({ turn_page: rendered }, DEFAULT_CTP))) {
+          olderRemains = true;
+          break fill;
+        }
+        entries = candidate;
+      }
+    }
+  if (entries.length === 0) return { entries, nextBefore: null };
+  if (region) entries = [...entries.slice(0, -1), ...region.entries()];
+  const head = entries[0].record;
+  const nextBefore = olderRemains && head.t !== null ? turnAddress(entries[0].label, head.t) : null;
+  return { entries, nextBefore };
+}
+async function buildTurnPage(args2) {
+  const { entries, nextBefore } = await selectTurnPage(args2);
+  return entries.length === 0 ? { turnPage: "", nextBefore: null } : { turnPage: renderPage(entries, args2.notice), nextBefore };
+}
+async function resolveBefore(before, sources, sessionAt) {
+  const parsed = parseTurnPageBoundary(before);
+  if (!parsed) throw notFound();
+  const index = sources.findIndex((entry) => entry.label === parsed.label);
+  if (index < 0) throw notFound();
+  if (parsed.sourceOrdinal === null) return { index, t: null };
+  const t = parsed.sourceOrdinal;
+  if (!(await sessionAt(index)).records.some((entry) => entry.record.t === t)) throw notFound();
+  return { index, t };
+}
+var notFound, physicalLines, roleLines, padOf, rowLines, byOrdinal, byAnchor;
+var init_turn_page = __esm({
+  "lib/turn-page.js"() {
+    init_constants();
+    init_turn_history_budget();
+    init_turn();
+    notFound = () => Object.assign(new Error("not_found"), { code: "not_found" });
+    physicalLines = (text) => String(text).replace(/\r\n?/g, "\n").split("\n");
+    roleLines = (pad, role, text) => physicalLines(text).map((line) => `${pad}| ${role}: ${line}`);
+    padOf = (label, t) => t === null ? "" : " ".repeat(turnAddress(label, t).length + 1);
+    rowLines = (pad, { text, user }) => roleLines(pad, user ? "U" : "A", text);
+    byOrdinal = (a, b) => a.record.t - b.record.t;
+    byAnchor = (a, b) => a.anchorUuid < b.anchorUuid ? -1 : a.anchorUuid > b.anchorUuid ? 1 : 0;
+  }
+});
+
+// lib/turn-query.js
+function foldAscii(s) {
+  let out2 = "";
+  for (let i2 = 0; i2 < s.length; i2++) {
+    const c = s.charCodeAt(i2);
+    out2 += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i2];
+  }
+  return out2;
+}
+function canonicalEntities(fold) {
+  const entities = [];
+  for (const line of dialogueFoldLines(fold)) {
+    if (line.kind === "visible") {
+      entities.push({ text: line.message.text, line: line.sourceOrdinal });
+      continue;
+    }
+    const useLine = line.sourceOrdinal;
+    if (typeof line.tool.name === "string") entities.push({ text: line.tool.name, line: useLine });
+    if (line.tool.input != null) entities.push({ text: stableStringify(line.tool.input), line: useLine });
+    const { resultStr } = serializeResult(line.tool.result);
+    if (resultStr !== null) {
+      entities.push({ text: resultStr, line: line.tool.resultSourceOrdinal ?? useLine });
+    }
+  }
+  return entities;
+}
+function excerptAround(entity, hitStart, hitLength) {
+  const hitEnd = hitStart + hitLength;
+  const remaining = Math.max(0, HISTORY_EXCERPT_CHARS - hitLength);
+  const before = Math.floor(remaining / 2);
+  let start2 = hitStart - before;
+  let end = hitEnd + (remaining - before);
+  if (start2 < 0) {
+    end -= start2;
+    start2 = 0;
+  }
+  if (end > entity.length) {
+    start2 -= end - entity.length;
+    end = entity.length;
+  }
+  if (start2 < 0) start2 = 0;
+  if (start2 < hitStart && isLowSurrogate(entity.charCodeAt(start2))) start2++;
+  if (end > hitEnd && isHighSurrogate(entity.charCodeAt(end - 1))) end--;
+  return (start2 > 0 ? "\u2026" : "") + entity.slice(start2, end) + (end < entity.length ? "\u2026" : "");
+}
+function firstHit(entities, needle) {
+  for (const entity of entities) {
+    const index = foldAscii(entity.text).indexOf(needle);
+    if (index >= 0) return { text: entity.text, index, line: entity.line };
+  }
+  return null;
+}
+async function* sessionsToScan(sources, scope, readSource) {
+  if (scope != null) {
+    yield await scopedSession(sources, scope, readSource);
+    return;
+  }
+  for (let index = sources.length - 1; index >= 0; index--) {
+    const entry = sources[index];
+    if (!entry.sourceLocator) continue;
+    const read = await readSource(entry.sourceLocator);
+    if (!read.readable) continue;
+    yield { entry, folds: read.folds, turns: read.turns };
+  }
+}
+async function scopedSession(sources, scope, readSource) {
+  const parsed = parseTurnAddress(scope);
+  if (!parsed) throw scopeNotFound();
+  const entry = sources.find((e) => e.label === parsed.label);
+  if (!entry || !entry.sourceLocator) throw scopeNotFound();
+  const read = await readSource(entry.sourceLocator);
+  if (!read.readable) throw scopeNotFound();
+  const turns = read.turns.filter((turn) => turn.sourceOrdinal === parsed.sourceOrdinal);
+  if (turns.length !== 1 || !admitsTurn(entry, turns[0].timestamp)) throw scopeNotFound();
+  const span = new Set(turns[0].lines.map((line) => line.foldOrdinal));
+  return {
+    entry,
+    folds: read.folds.filter((fold) => span.has(fold.ordinal)),
+    turns
+  };
+}
+function turnByFold(turns) {
+  const byFold = /* @__PURE__ */ new Map();
+  turns.forEach((turn, turnIndex) => {
+    for (const line of turn.lines) {
+      byFold.set(line.foldOrdinal, { turnIndex, sourceEntryId: turn.sourceEntryId });
+    }
+  });
+  return byFold;
+}
+async function recordByTurnHead(store, entry, turns) {
+  const { records } = await projectSession(store, entry, () => ({ readable: true, turns }));
+  return new Map(records.filter((r) => r.record.t !== null).map((r) => [r.anchorUuid, r.record]));
+}
+async function searchTranscripts({
+  store,
+  lineage,
+  q,
+  scope = null,
+  dialogueSource,
+  dialogueProjection
+}) {
+  const sources = labelHistorySources(lineage);
+  const readSource = createHistoryReader({ dialogueSource, dialogueProjection });
+  const needle = foldAscii(String(q));
+  const wire = (ranges, truncated2) => ({ found: true, ranges, truncated: truncated2 });
+  const groupsOf2 = (matches) => {
+    const out2 = [];
+    let index = null;
+    let byTurn = /* @__PURE__ */ new Map();
+    for (const m of matches) {
+      if (m.index !== index) {
+        index = m.index;
+        byTurn = /* @__PURE__ */ new Map();
+      }
+      const open = byTurn.get(m.turnKey);
+      if (open) {
+        open.matches.push(m.wire);
+        continue;
+      }
+      const fresh = { label: m.label, record: m.record, sourceLabel: m.sourceLabel, matches: [m.wire] };
+      byTurn.set(m.turnKey, fresh);
+      out2.push(fresh);
+    }
+    return out2.map(({ label, record: record2, sourceLabel, matches: inner }) => ({
+      // The Source whose rows the matches' `line` numbers name, carried once for the turn. The session id
+      // is not carried beside it: Claude Code names a Source for its session, so the identity travels
+      // inside the label.
+      transcript_path: sourceLabel,
+      // The containing turn's own address and record, so a hit can be paged from and narrowed around
+      // instead of being a navigational dead end — carried once for the turn rather than once per match.
+      // All three arrive or none does: a turn with no usable record — one that earned no note, one past
+      // the handoff's capture boundary, or one positioning nothing on the active path — leaves its
+      // matches exactly as bare as they were rather than half-addressed. `scope` addresses the TURN,
+      // while a match's own `line` addresses one row, so the two are not two spellings of one thing.
+      ...record2 && {
+        scope: turnAddress(label, record2.t),
+        u: record2.u,
+        ...record2.note != null && { note: record2.note }
+      },
+      matches: inner
+    }));
+  };
+  const wireOf = (matches) => wire(groupsOf2([...matches].reverse()), false);
+  const retained = [];
+  let truncated = false;
+  scan:
+    for await (const { entry, folds, turns } of sessionsToScan(sources, scope, readSource)) {
+      let membership = null;
+      let recordByHead = null;
+      let headFolds = null;
+      for (let i2 = folds.length - 1; i2 >= 0; i2--) {
+        const fold = folds[i2];
+        const hit = firstHit(canonicalEntities(fold), needle);
+        if (!hit) continue;
+        headFolds ??= headFoldsOf(turns);
+        if (fold.message && fold.message.role === "human" && !headFolds.has(fold.ordinal)) continue;
+        let turnKey = entry.sessionId;
+        let record2 = null;
+        if (scope == null) {
+          membership ??= turnByFold(turns);
+          const member = membership.get(fold.ordinal);
+          if (!admitsTurn(entry, member ? turns[member.turnIndex].timestamp : fold.timestamp)) continue;
+          recordByHead ??= await recordByTurnHead(store, entry, turns);
+          turnKey = member ? member.turnIndex : `fold:${fold.ordinal}`;
+          record2 = member && member.sourceEntryId ? recordByHead.get(member.sourceEntryId) ?? null : null;
+        }
+        const candidate = {
+          index: entry.index,
+          label: entry.label,
+          turnKey,
+          record: record2,
+          sourceLabel: entry.sourceLabel,
+          wire: { line: hit.line, span: foldSpan(fold), excerpt: excerptAround(hit.text, hit.index, needle.length) }
+        };
+        if (!isWithinHistoryBudget(estimateWireTokens(wireOf([...retained, candidate]), DEFAULT_CTP))) {
+          truncated = true;
+          break scan;
+        }
+        retained.push(candidate);
+      }
+    }
+  if (retained.length === 0 && !truncated) return { found: false };
+  return wire(groupsOf2([...retained].reverse()), truncated);
+}
+async function locateRanges({ store, lineage, q, dialogueSource, dialogueProjection }) {
+  if (!store.turnFtsAvailable()) throw locateUnavailable();
+  const readSource = createHistoryReader({ dialogueSource, dialogueProjection });
+  const members = Map.groupBy(labelHistorySources(lineage), (entry) => entry.sessionId);
+  let rows;
+  try {
+    rows = store.locateTurnNotes([...members.keys()], buildFtsMatch(q, "plain"));
+  } catch (error2) {
+    throw locateUnavailable(error2);
+  }
+  const projected = /* @__PURE__ */ new Map();
+  let accumulated = /* @__PURE__ */ new Map();
+  let hits = 0;
+  for (const row of rows) {
+    const entry = members.get(row.sourceSessionId)?.find((e) => admitsTurn(e, row.sourceTimestamp));
+    if (!entry) continue;
+    if (!projected.has(entry.index)) {
+      const { readable, records } = await projectSession(store, entry, readSource);
+      projected.set(entry.index, readable ? { records, indexByAnchor: new Map(records.map((r, i2) => [r.anchorUuid, i2])) } : null);
+    }
+    const session = projected.get(entry.index);
+    if (!session) continue;
+    const at = session.indexByAnchor.get(row.anchorUuid);
+    if (at === void 0 || session.records[at].record.t === null) continue;
+    const next = new Map(accumulated);
+    const first = Math.max(0, at - LOCATE_WINDOW);
+    const last = Math.min(session.records.length - 1, at + LOCATE_WINDOW);
+    for (let i2 = first; i2 <= last; i2++) {
+      const candidate = session.records[i2];
+      const scope = scopeOf(candidate);
+      if (i2 === at || !next.has(scope)) next.set(scope, locateEntry(candidate, i2 === at, entry.sourceLabel));
+    }
+    if (!isWithinHistoryBudget(estimateWireTokens(locateWire(next), DEFAULT_CTP))) break;
+    accumulated = next;
+    if (++hits === LOCATE_CANDIDATES) break;
+  }
+  if (hits === 0) return { found: false };
+  return locateWire(accumulated);
+}
+var LOCATE_CANDIDATES, LOCATE_WINDOW, scopeNotFound, isHighSurrogate, isLowSurrogate, headFoldsOf, foldSpan, locateUnavailable, notePreview, scopeOf, locateEntry, locateWire;
+var init_turn_query = __esm({
+  "lib/turn-query.js"() {
+    init_constants();
+    init_dialogue_fold();
+    init_dialogue_tool();
+    init_turn_history_budget();
+    init_handoff();
+    init_turn_page();
+    init_turn();
+    LOCATE_CANDIDATES = 5;
+    LOCATE_WINDOW = 2;
+    scopeNotFound = () => Object.assign(new Error("scope_not_found"), { code: "scope_not_found" });
+    isHighSurrogate = (c) => c >= 55296 && c <= 56319;
+    isLowSurrogate = (c) => c >= 56320 && c <= 57343;
+    headFoldsOf = (turns) => new Set(turns.map((turn) => turn.lines[0].foldOrdinal));
+    foldSpan = (fold) => {
+      const own = fold.sourceOrdinal;
+      let min = own;
+      let max = own;
+      for (const pair of fold.toolPairs || []) {
+        const at = pair.resultSourceOrdinal;
+        if (at == null) continue;
+        if (at < min) min = at;
+        if (at > max) max = at;
+      }
+      return [min, max];
+    };
+    locateUnavailable = (cause) => Object.assign(
+      new Error("locate_unavailable", cause === void 0 ? void 0 : { cause }),
+      { code: "locate_unavailable" }
+    );
+    notePreview = (note) => {
+      const cut = truncateToTokens(note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP);
+      return cut === note ? note : `${cut}${truncationMarker(note.length)}`;
+    };
+    scopeOf = ({ label, record: record2 }) => turnAddress(label, record2.t);
+    locateEntry = (projected, isHit, sourceLabel) => {
+      const { index, record: record2 } = projected;
+      const wire = { scope: scopeOf(projected), u: record2.u };
+      if (record2.note != null) wire.note = isHit ? record2.note : notePreview(record2.note);
+      if (isHit) {
+        wire.hit = true;
+        wire.transcript_path = sourceLabel;
+      }
+      return { index, t: record2.t, wire };
+    };
+    locateWire = (accumulated) => ({
+      found: true,
+      ranges: [...accumulated.values()].sort((a, b) => a.index - b.index || a.t - b.t).map((e) => e.wire)
+    });
+  }
+});
+
+// lib/turn-read-service.js
+function createTurnReadService({
+  store,
+  sessionId,
+  dialogueSource,
+  dialogueProjection,
+  recovery,
+  turnPageBuilder = buildTurnPage
+}) {
+  const history = { dialogueSource, dialogueProjection, notice: recovery.notice };
+  return {
+    async turnPage({ before = null } = {}) {
+      try {
+        const lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
+        if (lineage.length === 0) return NO_HANDOFF_LOADED;
+        const page = await turnPageBuilder({
+          store: store(),
+          lineage,
+          before: before || null,
+          ...history
+        });
+        return withPageRecovery(turnPageWire(page));
+      } catch (err2) {
+        if (err2 && err2.code === "not_found") throw new Error(STALE_CURSOR_MESSAGE);
+        if (process.env.SW_DEBUG) console.error("[turn_page_tool]", err2);
+        return withPageRecovery({ error: "turn_page_unavailable", retryable: true });
+      }
+    },
+    async turnSearch({ q, scope = null } = {}) {
+      try {
+        const lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
+        if (lineage.length === 0) return NO_HANDOFF_LOADED;
+        const found = await searchTranscripts({
+          store: store(),
+          lineage,
+          q,
+          scope: scope || null,
+          ...history
+        });
+        return withSearchRecovery(found, { hitRecovery: recovery.searchHit, scoped: Boolean(scope) });
+      } catch (err2) {
+        if (err2 && err2.code === "scope_not_found") throw new Error(SCOPE_ABSENT_MESSAGE);
+        if (process.env.SW_DEBUG) console.error("[turn_search_tool]", err2);
+        return withSearchRecovery({ error: "search_unavailable" });
+      }
+    },
+    async turnLocate({ q } = {}) {
+      try {
+        const lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
+        if (lineage.length === 0) return NO_HANDOFF_LOADED;
+        const located = await locateRanges({ store: store(), lineage, q, ...history });
+        return withLocateRecovery(located, { hitRecovery: recovery.locateHit });
+      } catch (err2) {
+        if (process.env.SW_DEBUG) console.error("[turn_locate_tool]", err2);
+        return withLocateRecovery({ error: "locate_unavailable" });
+      }
+    },
+    // The lineage resolves first, then `k`, then the headline reads: a caller that loaded nothing meets
+    // no_handoff_loaded whatever it passed, and a `k` that cannot parse costs no turn-note read. The throw
+    // stays outside the try so that it is not mistaken for a store failure.
+    async lineageHeadlines({ k } = {}) {
+      try {
+        const lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
+        if (lineage.length === 0) return NO_HANDOFF_LOADED;
+        const ranges = parseLineagePositions(k);
+        if (ranges !== null) {
+          const selected = selectLineagePositions(lineageHeadlines({ store: store(), lineage }), ranges);
+          if (selected !== null) return { lineage: selected };
+        }
+      } catch (err2) {
+        if (process.env.SW_DEBUG) console.error("[lineage_headlines_tool]", err2);
+        return withHeadlinesRecovery({ error: "lineage_headlines_unavailable", retryable: true });
+      }
+      throw new Error(UNUSABLE_POSITIONS_MESSAGE);
+    }
+  };
+}
+var init_turn_read_service = __esm({
+  "lib/turn-read-service.js"() {
+    init_lineage();
+    init_lineage_headlines();
+    init_turn_tool_recovery();
+    init_turn_browse();
+    init_turn_page();
+    init_turn_query();
+    init_wire();
+  }
+});
+
+// lib/harness/claude-code/dialogue-source.js
+import { readFileSync as readFileSync7 } from "node:fs";
+function createClaudeCodeDialogueSource({ readFile = readFileSync7 } = {}) {
+  return {
+    async read(sourceLocator) {
+      let buffer;
+      try {
+        buffer = readFile(sourceLocator);
+      } catch {
+        return { status: "unavailable", observations: [] };
+      }
+      const rows = readClaudeCodeRows(buffer, { atEof: true }).rows;
+      return { status: "ok", observations: reduceClaudeCodeSnapshot(rows).observations };
+    }
+  };
+}
+var init_dialogue_source = __esm({
+  "lib/harness/claude-code/dialogue-source.js"() {
+    init_transcript_observation();
+  }
+});
+
+// lib/harness/claude-code/history-turn-rules.js
+function cleanUserText(rawText) {
+  const s = String(rawText || "").replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<local-command-caveat>[\s\S]*?<\/local-command-caveat>/g, "");
+  const captured = [];
+  for (const m of s.matchAll(CAPTURE)) captured.push({ tag: m[1], text: m[2].trim() });
+  const residue = s.replace(TAG_BLOCKS, "").trim();
+  if (/^\[Request interrupted/.test(residue)) return null;
+  if (!residue && captured.length === 0) return null;
+  const segments = [];
+  for (let i2 = 0; i2 < captured.length; i2++) {
+    const c = captured[i2];
+    if (c.tag === "command-name") {
+      const next = captured[i2 + 1];
+      if (next && next.tag === "command-args" && next.text) {
+        segments.push(`${c.text} ${next.text}`);
+        i2++;
+      } else segments.push(c.text);
+    } else if (c.tag === "bash-input") segments.push(`!${c.text}`);
+  }
+  if (residue) segments.push(residue);
+  return segments.filter(Boolean).join(" \u2014 ") || null;
+}
+function createClaudeCodeHumanHeadRule() {
+  return (line) => {
+    if (line.kind !== "visible" || line.message.role !== "human") return PASS;
+    const raw = String(line.message.text ?? "");
+    const cleaned = cleanUserText(raw);
+    if (cleaned === null) return ABSORB;
+    if (cleaned === EXIT_COMMAND && raw.includes(EXIT_ECHO)) return { kind: "ACK", text: cleaned };
+    return { kind: "HEAD", text: cleaned };
+  };
+}
+function projectAskAnswers(raw) {
+  const answers = raw && typeof raw === "object" && !Array.isArray(raw) ? raw.answers : null;
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) return { readable: false, cleaned: "" };
+  const headers = /* @__PURE__ */ new Map();
+  for (const q of Array.isArray(raw.questions) ? raw.questions : []) {
+    if (q && typeof q === "object" && q.question != null) headers.set(String(q.question), q.header);
+  }
+  const segments = [];
+  for (const [question, answer] of Object.entries(answers)) {
+    const label = headers.get(question) ?? question;
+    const notes = raw.annotations?.[question]?.notes;
+    const body2 = notes ? `${answer} \xB7 ${notes}` : String(answer);
+    segments.push(`${label} \u2192 ${body2}`);
+  }
+  return { readable: true, cleaned: segments.join(" \u2014 ").trim() };
+}
+function askFallbackCut(result) {
+  const s = String(result ?? "").replace(/\r\n?/g, "\n").trim();
+  if (!s) return "";
+  if (s.length <= ASK_FALLBACK_HEAD + ASK_FALLBACK_TAIL) return s;
+  return safePrefix(s, ASK_FALLBACK_HEAD) + "\u2026" + safeSuffix(s, ASK_FALLBACK_TAIL);
+}
+function createClaudeCodeAskHeadRule() {
+  return (line) => {
+    if (line.kind !== "tool" || line.tool.name !== ASK_TOOL_NAME) return PASS;
+    if (line.tool.isError === true) return ABSORB;
+    const structured = projectAskAnswers(line.tool.resultMeta?.annotation);
+    const cleaned = structured.readable ? structured.cleaned : askFallbackCut(line.tool.result);
+    if (!cleaned) return ABSORB;
+    return { kind: "HEAD", text: cleaned };
+  };
+}
+function createClaudeCodeDialogueProjection() {
+  const rules = [
+    createClaudeCodeHumanHeadRule(),
+    createClaudeCodeAskHeadRule()
+  ];
+  return {
+    project(observations) {
+      return projectDialogue(observations);
+    },
+    groupTurns(lines) {
+      return groupTurns(lines, rules);
+    }
+  };
+}
+var TAG_BLOCKS, CAPTURE, EXIT_ECHO, EXIT_COMMAND, ASK_TOOL_NAME, ASK_FALLBACK_HEAD, ASK_FALLBACK_TAIL;
+var init_history_turn_rules = __esm({
+  "lib/harness/claude-code/history-turn-rules.js"() {
+    init_turn();
+    init_dialogue_fold();
+    init_turn_history_budget();
+    TAG_BLOCKS = /<(command-[a-z-]+|local-command-[a-z-]+|bash-[a-z-]+)>[\s\S]*?<\/\1>/g;
+    CAPTURE = /<(command-name|command-args|bash-input)>([\s\S]*?)<\/\1>/g;
+    EXIT_ECHO = "<command-name>/exit</command-name>";
+    EXIT_COMMAND = "/exit";
+    ASK_TOOL_NAME = "AskUserQuestion";
+    ASK_FALLBACK_HEAD = 200;
+    ASK_FALLBACK_TAIL = 200;
+  }
+});
+
+// lib/harness/claude-code/turn-recovery.js
+var TURN_NOTICE, SEARCH_HIT_RECOVERY, LOCATE_HIT_RECOVERY;
+var init_turn_recovery = __esm({
+  "lib/harness/claude-code/turn-recovery.js"() {
+    TURN_NOTICE = "Historical turns are evidence of what happened; read them to confirm or correct the handoff summary. Each session header names that session's transcript file, and a row's T is that file's row as grep -n numbers it.";
+    SEARCH_HIT_RECOVERY = "line is the transcript row an excerpt sits on and span the rows around it, from its fold's anchor to its results, both as grep -n numbers them; read transcript_path there for the full text. An entry's scope names its turn: pass it as scope to search that turn alone, or as turn_page's before to read the history leading up to it.";
+    LOCATE_HIT_RECOVERY = "A hit's transcript_path holds its turn at row T of its scope, as grep -n numbers rows; the other entries are the turns adjacent to a hit. Pass a scope as turn_search's scope to search that turn for a literal, or as turn_page's before to read the history leading up to it.";
+  }
+});
+
+// lib/replay.js
+var replay_exports = {};
+__export(replay_exports, {
+  ReplayController: () => ReplayController,
+  indexTranscript: () => indexTranscript
+});
+import { readFileSync as readFileSync8 } from "node:fs";
+function indexTranscript(filePath) {
+  const buf = readFileSync8(filePath);
+  const steps = [];
+  let pos = 0;
+  let lastTs = null;
+  const idToIndex = /* @__PURE__ */ new Map();
+  while (pos < buf.length) {
+    const nlIdx = buf.indexOf(10, pos);
+    if (nlIdx === -1) break;
+    const lineEnd = nlIdx + 1;
+    const head = buf.slice(pos, Math.min(pos + INDEX_HEAD_BYTES, lineEnd)).toString("utf8");
+    const tsMatch = head.match(/"timestamp"\s*:\s*"([^"]+)"/);
+    if (tsMatch) {
+      const p = Date.parse(tsMatch[1]);
+      if (!Number.isNaN(p)) lastTs = p;
+    }
+    if (head.includes('"usage"')) {
+      const idMatch = head.match(/"id"\s*:\s*"([^"]+)"/);
+      const msgId = idMatch ? idMatch[1] : null;
+      if (msgId && idToIndex.has(msgId)) {
+        const prevIdx = idToIndex.get(msgId);
+        steps[prevIdx] = { limit: lineEnd, ts: lastTs };
+      } else {
+        const idx = steps.length;
+        steps.push({ limit: lineEnd, ts: lastTs });
+        if (msgId) idToIndex.set(msgId, idx);
+      }
+    }
+    pos = lineEnd;
+  }
+  return steps;
+}
+var INDEX_HEAD_BYTES, ReplayController;
+var init_replay = __esm({
+  "lib/replay.js"() {
+    init_rate_lamp_store();
+    INDEX_HEAD_BYTES = 8192;
+    ReplayController = class {
+      constructor(watcher, index, { speed = 4, onAdvance = null, driver = null } = {}) {
+        this._watcher = watcher;
+        this._driver = driver;
+        this._index = index;
+        this._speed = Math.max(0.1, speed);
+        this._cursor = 0;
+        this._timer = null;
+        this._onAdvance = onAdvance;
+        this._paused = false;
+        this._done = false;
+        this._ledger = null;
+      }
+      /** The playback rent ledger, merged into the playback status by the host. */
+      get ledger() {
+        return this._ledger;
+      }
+      _drain() {
+        const frame = this._watcher.readRateLampFrame(this._ledger ? this._ledger.lastAppliedFoldedCallSeq : 0);
+        const key = stateKeyForStatus({ segment: frame.progress.segment });
+        if (!this._ledger || this._ledger.stateKey !== key) this._ledger = freshLedger(key);
+        drainFrame(this._ledger, frame);
+      }
+      get speed() {
+        return this._speed;
+      }
+      set speed(v) {
+        this._speed = Math.max(0.1, v);
+      }
+      get progress() {
+        return { current: this._cursor, total: this._index.length, done: this._done, paused: this._paused, speed: this._speed };
+      }
+      start() {
+        if (this._timer) return;
+        this._paused = false;
+        this._scheduleNext();
+      }
+      pause() {
+        this._paused = true;
+        if (this._timer) {
+          clearTimeout(this._timer);
+          this._timer = null;
+        }
+      }
+      stop() {
+        this.pause();
+        this._done = true;
+      }
+      _advance(limit) {
+        return this._driver.advance({ captureMode: "replay", limit });
+      }
+      _scheduleNext() {
+        if (this._paused || this._done) return;
+        if (this._cursor >= this._index.length) {
+          const frame2 = this._advance(Infinity);
+          if (frame2) {
+            this._watcher.applyHarnessFrame(frame2);
+            this._drain();
+          }
+          this._done = true;
+          if (this._onAdvance) this._onAdvance();
+          return;
+        }
+        const step = this._index[this._cursor];
+        this._cursor++;
+        const frame = this._advance(step.limit);
+        if (frame) {
+          this._watcher.applyHarnessFrame(frame);
+          this._drain();
+        }
+        if (this._onAdvance) this._onAdvance();
+        if (this._cursor < this._index.length) {
+          const next = this._index[this._cursor];
+          const rawGap = next.ts && step.ts ? Math.max(0, next.ts - step.ts) : 0;
+          const clampedGap = Math.min(1e4, rawGap);
+          const minDelay = this._speed >= 20 ? 50 : 500;
+          const delay = Math.max(minDelay, clampedGap / this._speed);
+          this._timer = setTimeout(() => {
+            this._timer = null;
+            this._scheduleNext();
+          }, delay).unref();
+        } else {
+          this._timer = setTimeout(() => {
+            this._timer = null;
+            this._scheduleNext();
+          }, 100).unref();
+        }
+      }
+    };
+  }
+});
+
+// lib/harness/dsh/log-frames.js
+import { gunzipSync, zstdDecompressSync } from "node:zlib";
+function walkZstdFrames(buffer) {
+  const frames = [];
+  for (let start2 = 0, end; start2 < buffer.length; start2 = end) {
+    end = completeFrameEnd(buffer, start2);
+    if (end === null) break;
+    frames.push(zstdDecompressSync(buffer.subarray(start2, end)));
+  }
+  return frames;
+}
+function completeFrameEnd(buffer, start2) {
+  let offset = start2;
+  if (buffer.length - offset < 4) return null;
+  if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) {
+    throw new Error(`corrupt Zstandard session log: invalid frame magic at byte ${offset}`);
+  }
+  offset += 4;
+  if (offset === buffer.length) return null;
+  const descriptor = buffer.readUInt8(offset);
+  offset += 1;
+  if ((descriptor & 24) !== 0) {
+    throw new Error(`corrupt Zstandard session log: reserved frame-header bit at byte ${offset - 1}`);
+  }
+  const contentSizeFlag = descriptor >>> 6;
+  const singleSegment = (descriptor & 32) !== 0;
+  const checksum = (descriptor & 4) !== 0;
+  const dictionaryFlag = descriptor & 3;
+  const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag;
+  const contentSizeBytes = contentSizeFlag === 0 ? singleSegment ? 1 : 0 : 1 << contentSizeFlag;
+  offset += (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes;
+  if (offset > buffer.length) return null;
+  for (; ; ) {
+    if (buffer.length - offset < 3) return null;
+    const blockHeader = buffer.readUIntLE(offset, 3);
+    offset += 3;
+    const blockType = blockHeader >>> 1 & 3;
+    if (blockType === 3) {
+      throw new Error(`corrupt Zstandard session log: reserved block type at byte ${offset - 3}`);
+    }
+    offset += blockType === 1 ? 1 : blockHeader >>> 3;
+    if (offset > buffer.length) return null;
+    if ((blockHeader & 1) !== 0) break;
+  }
+  if (checksum) offset += 4;
+  return offset > buffer.length ? null : offset;
+}
+function sessionHeaderOf(line) {
+  let record2;
+  try {
+    record2 = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  return record2 !== null && typeof record2 === "object" && record2.type === "session" ? record2 : null;
+}
+function decodeDshLog(buffer) {
+  const zstd = buffer.length >= 4 && buffer.readUInt32LE(0) === ZSTD_MAGIC;
+  const gzip = !zstd && buffer.length >= 2 && buffer.readUInt16LE(0) === GZIP_MAGIC;
+  const plaintext = zstd ? Buffer.concat(walkZstdFrames(buffer)) : gzip ? gunzipSync(buffer) : buffer;
+  const firstLineEnd = plaintext.indexOf(10);
+  const header = sessionHeaderOf(plaintext.subarray(0, firstLineEnd === -1 ? plaintext.length : firstLineEnd).toString("utf8"));
+  if (header === null) {
+    if (zstd || gzip) throw new Error("not a DSH session log: its first line is not a session header");
+    return null;
+  }
+  const [, ...events] = plaintext.toString("utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
+  return { header, events };
+}
+var ZSTD_MAGIC, GZIP_MAGIC;
+var init_log_frames = __esm({
+  "lib/harness/dsh/log-frames.js"() {
+    ZSTD_MAGIC = 4247762216;
+    GZIP_MAGIC = 35615;
+  }
+});
+
+// lib/measurement/source-facts.js
+function initialSourceFacts() {
+  return { epoch: 0, headDone: false, points: [], carriers: [] };
+}
+function withCarrier(facts, input) {
+  const listed = new Set(input.sealed);
+  return {
+    ...facts,
+    points: facts.points.filter((point) => point.role !== "current" || !listed.has(point.seq)),
+    carriers: [...facts.carriers, { seq: input.seq, epoch: facts.epoch, post: null }]
+  };
+}
+function withMainCall(facts, input) {
+  const usage = usageOf(input);
+  const waiting = facts.carriers.some((carrier) => carrier.epoch === facts.epoch && carrier.post === null);
+  const carriers = waiting ? facts.carriers.map((carrier) => carrier.epoch === facts.epoch && carrier.post === null ? { ...carrier, post: { seq: input.seq, usage } } : carrier) : facts.carriers;
+  if (usage === null) return waiting ? { ...facts, carriers } : facts;
+  const role = facts.headDone ? waiting ? "post" : "current" : "head";
+  return { ...facts, headDone: facts.headDone || stockOf(usage) > 0, points: [...facts.points, { seq: input.seq, role }], carriers };
+}
+function foldSettled(settled, input) {
+  return input.settles === true && isIndex(input.seq) && input.seq > settled ? input.seq : settled;
+}
+function qualifiedCalls(facts, settled) {
+  const open = facts.points.findIndex((point) => point.role === "current" || !(point.seq < settled));
+  return open === -1 ? facts.points.length : open;
+}
+function foldSourceFacts(facts, input) {
+  if (!isIndex(input.seq)) return facts;
+  if (startsEpoch(input)) return { ...facts, epoch: facts.epoch + 1, headDone: false, points: [] };
+  if (isCarrier(input)) return withCarrier(facts, input);
+  if (input.mainCall) return withMainCall(facts, input);
+  return facts;
+}
+var isCarrier, usageOf, startsEpoch, isIndex;
+var init_source_facts = __esm({
+  "lib/measurement/source-facts.js"() {
+    init_usage();
+    isCarrier = (input) => Array.isArray(input.sealed);
+    usageOf = (input) => input.observations.find((observation) => observation.type === "usage")?.usage ?? null;
+    startsEpoch = ({ observations }) => observations.some((observation) => observation.type === "epoch-boundary");
+    isIndex = (value) => Number.isSafeInteger(value) && value >= 0;
+  }
+});
+
+// lib/measurement/source-fold.js
+function sealedBatch(batch, selected) {
+  return batch.flatMap((observation) => {
+    if (observation.type === "tool-result") return [observation.effectsOnly ? observation : { ...observation, effectsOnly: true }];
+    if (observation.type === "usage") return selected ? [observation] : [];
+    return ["main-call", "tool-use"].includes(observation.type) ? [observation] : [];
+  });
+}
+function createSourceFold() {
+  const kept = [];
+  const keptBySeq = /* @__PURE__ */ new Map();
+  let calls = 0;
+  let epochStart = 0;
+  let facts = initialSourceFacts();
+  let settled = -1;
+  function push(input) {
+    const { observations, diagnostics, sealed = [] } = input;
+    const { epoch } = facts;
+    facts = foldSourceFacts(facts, input);
+    settled = foldSettled(settled, input);
+    if (facts.epoch !== epoch) calls = 0;
+    else if (input.mainCall) calls += 1;
+    let rewound = false;
+    if (sealed.length > 0) {
+      const listed = new Set(sealed);
+      const selected = new Set(facts.points.map((point) => point.seq));
+      for (let index = epochStart; index < kept.length; index += 1) {
+        if (!listed.has(kept[index].seq)) continue;
+        const next = sealedBatch(kept[index].batch, selected.has(kept[index].seq));
+        if (!changed(kept[index].batch, next)) continue;
+        kept[index].batch = next;
+        rewound = true;
+      }
+    }
+    for (const { seq, recall, verdict } of input.recall ?? []) {
+      const entry2 = keptBySeq.get(seq);
+      if (entry2 === void 0) continue;
+      const at = entry2.batch.findIndex((observation) => observation.type === "main-call");
+      if (at < 0 || sameRecall(entry2.batch[at].recall, recall ?? void 0) && entry2.batch[at].verdict === (verdict ?? void 0)) continue;
+      entry2.batch = entry2.batch.with(at, mainCallFact(seq, recall, verdict));
+      rewound = true;
+    }
+    const own = input.recall?.find((stated) => stated.seq === input.seq);
+    const batch = input.mainCall ? [mainCallFact(input.seq, own?.recall, own?.verdict), ...observations] : observations;
+    if (batch.length === 0) return { batch: null, rewound, diagnostics };
+    const entry = { seq: input.seq, batch };
+    kept.push(entry);
+    keptBySeq.set(input.seq, entry);
+    if (batch.some((observation) => observation.type === "epoch-boundary")) {
+      epochStart = kept.length;
+      keptBySeq.clear();
+    }
+    return { batch, rewound, diagnostics };
+  }
+  function batches() {
+    return kept.map((entry) => entry.batch).filter((batch) => batch.length > 0);
+  }
+  function epochBatches() {
+    return kept.slice(epochStart).map((entry) => entry.batch).filter((batch) => batch.length > 0);
+  }
+  return { push, batches, epochBatches, qualifiedCalls: () => qualifiedCalls(facts, settled), facts: () => facts, progress: () => ({ epoch: facts.epoch, calls }) };
+}
+var changed, sameRecall, mainCallFact;
+var init_source_fold = __esm({
+  "lib/measurement/source-fold.js"() {
+    init_source_facts();
+    changed = (before, after) => before.length !== after.length || before.some((observation, index) => observation !== after[index]);
+    sameRecall = (a, b) => a === void 0 || b === void 0 ? a === b : a.net === b.net;
+    mainCallFact = (seq, recall, verdict) => ({
+      type: "main-call",
+      sourceOrdinal: seq,
+      ...recall == null ? {} : { recall },
+      ...verdict == null ? {} : { verdict }
+    });
+  }
+});
+
+// lib/harness/dsh/load-message.js
+function loadRouteOf(message) {
+  return message?.source?.kind === LOAD_MESSAGE_KIND ? message.source.route : void 0;
+}
+function loadCallsOf(message) {
+  const calls = message?.source?.calls;
+  const content = message?.content;
+  if (!Array.isArray(calls) || !Array.isArray(content) || calls.length !== content.length) return null;
+  if (!calls.every(isCall) || !content.every(isTextBlock)) return null;
+  return calls.map(({ id, name: name2, arguments: args2 }, index) => ({ id, name: name2, arguments: args2, text: content[index].text }));
+}
+var LOAD_MESSAGE_KIND, isId, isCall, isTextBlock;
+var init_load_message = __esm({
+  "lib/harness/dsh/load-message.js"() {
+    LOAD_MESSAGE_KIND = "session-watcher-load";
+    isId = (value) => typeof value === "string" && value !== "";
+    isCall = (call) => call !== null && typeof call === "object" && isId(call.id) && typeof call.name === "string" && typeof call.arguments === "string";
+    isTextBlock = (block) => block?.type === "text" && typeof block.text === "string";
+  }
+});
+
+// lib/system-reminder.js
+var init_system_reminder = __esm({
+  "lib/system-reminder.js"() {
+  }
+});
+
+// lib/inner-seal/state-block.js
+var init_state_block = __esm({
+  "lib/inner-seal/state-block.js"() {
+  }
+});
+
+// lib/inner-seal/carrier.js
+var INNER_SEAL_KIND, slotLine, USER_MARK, LABELS, BELOW, CARRIER_WORDING, userTextOf;
+var init_carrier = __esm({
+  "lib/inner-seal/carrier.js"() {
+    init_carried_evidence();
+    init_system_reminder();
+    init_state_block();
+    INNER_SEAL_KIND = "session-watcher-inner-seal";
+    slotLine = (seqs, labels) => `seq ${labels === void 0 ? seqs.join(", ") : seqs.map((seq, at) => `${seq} ${labels[at]}`).join(", ")}: `;
+    USER_MARK = "user: ";
+    LABELS = Object.freeze({ user: "user", assistant: "assistant", harness: "harness" });
+    BELOW = "[below]";
+    CARRIER_WORDING = {
+      slotLine,
+      labels: LABELS,
+      imageSaved: (name2, tool) => `The image ${name2} is not in the current context; ${tool} can read the file below when it is needed.`,
+      questionMark: "A line marked question: holds the question as it was asked.",
+      legacyQuestionMark: "A line marked question: holds the question as it was asked; the user's whole answer is given below under the same seq.",
+      questionLine: (question) => `question: ${question}`,
+      userLine: (user) => `${USER_MARK}${user}`,
+      userAnchor: (seqs, labels) => labels === void 0 ? `${slotLine(seqs)}[user message, below]` : `${slotLine(seqs, labels)}${BELOW}`,
+      answerAnchor: "user: [answer, below]",
+      closing: `The user's messages below are written in full where their \`${LABELS.user}: ${BELOW}\` marks stand above: each line after a mark came after its message. Do not read back a seq marked ${LABELS.user}.`
+    };
+    userTextOf = (note) => note.startsWith(USER_MARK) ? note.slice(USER_MARK.length) : null;
+  }
+});
+
+// lib/harness/dsh/transcript-observation.js
+function violation(event, field) {
+  const at = isIndex2(event.seq) ? ` at seq ${event.seq}` : "";
+  return {
+    observations: [],
+    diagnostics: [{ scope: SCOPE, code: "shape-violation", message: `${event.type}${at}: malformed ${field}` }]
+  };
+}
+function faultOf(checks) {
+  return checks.find(([, holds]) => !holds)?.[0] ?? null;
+}
+function envelopeChecks(event) {
+  return [["seq", isIndex2(event.seq)], ["time", Number.isFinite(event.time)]];
+}
+function baseOf2(event) {
+  return { sourceOrdinal: event.seq, sourceEntryId: String(event.seq), timestamp: event.time };
+}
+function isContent(content, ...shapes) {
+  return Array.isArray(content) && content.every((block) => isObject3(block) && shapes.every((shaped) => shaped(block)));
+}
+function textOf(content) {
+  return content.filter((block) => block.type === "text").map((block) => block.text).join("");
+}
+function callIdOf(turn, step, id) {
+  return `${turn}:${step}:${id}`;
+}
+function parseArguments(raw) {
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return raw;
+  }
+}
+function isUsage(usage) {
+  return isObject3(usage) && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens) && (usage.cacheReadTokens === void 0 || Number.isFinite(usage.cacheReadTokens)) && (usage.cacheWriteTokens === void 0 || Number.isFinite(usage.cacheWriteTokens));
+}
+function usageOf2(usage) {
+  return {
+    input: usage.inputTokens,
+    output: usage.outputTokens,
+    cacheRead: usage.cacheReadTokens ?? 0,
+    cacheWrite: usage.cacheWriteTokens ?? 0
+  };
+}
+function reduceHumanMessage(event) {
+  const { data } = event;
+  const fault = faultOf([
+    ...envelopeChecks(event),
+    ["data.id", isId2(data.id)],
+    ["data.content", isContent(data.content, textShaped)]
+  ]);
+  if (fault !== null) return violation(event, fault);
+  const base = baseOf2(event);
+  const observations = [{ type: "turn-boundary", ...base, provenance: "human" }];
+  const text = textOf(data.content);
+  if (text !== "") {
+    observations.push({
+      type: "text",
+      role: "human",
+      text,
+      messageId: MESSAGE_NAMESPACE + data.id,
+      ...base,
+      provenance: "human"
+    });
+  }
+  return { observations, diagnostics: [] };
+}
+function reduceCheckpoint(event) {
+  if (!isSurfaceOp(event.surfaceOp)) return violation(event, "surfaceOp");
+  if (event.surfaceOp === "append") return nothing();
+  const fault = faultOf(envelopeChecks(event));
+  if (fault !== null) return violation(event, fault);
+  return { observations: [{ type: "epoch-boundary", ...baseOf2(event), provenance: "harness" }], diagnostics: [] };
+}
+function reduceLoadMessage(event) {
+  const { data } = event;
+  const calls = loadCallsOf(data);
+  const fault = faultOf([
+    ...envelopeChecks(event),
+    ["data.id", isId2(data.id)],
+    ["data.source.route", isRoute(loadRouteOf(data))],
+    ["data.source.calls", calls !== null]
+  ]);
+  if (fault !== null) return violation(event, fault);
+  const base = baseOf2(event);
+  const messageId = MESSAGE_NAMESPACE + data.id;
+  const { model } = loadRouteOf(data);
+  const observations = calls.flatMap(({ id, name: name2, arguments: args2, text }) => [
+    {
+      type: "tool-use",
+      messageId,
+      model,
+      cwd: null,
+      toolUseId: id,
+      name: name2,
+      input: parseArguments(args2),
+      ...base,
+      provenance: "harness"
+    },
+    {
+      type: "tool-result",
+      toolUseId: id,
+      content: text,
+      isError: false,
+      resultMeta: { meta: null, error: null },
+      ...base,
+      provenance: "harness"
+    }
+  ]);
+  return { observations, diagnostics: [] };
+}
+function reduceInnerSeal(event) {
+  const seqs = event.sourceEventSeqs;
+  if (!Array.isArray(seqs) || !seqs.every(isIndex2)) return violation(event, "sourceEventSeqs");
+  return { observations: [], diagnostics: [], sealed: seqs };
+}
+function reduceUserMessage(event) {
+  const kind = event.data?.source?.kind;
+  if (kind === "user") return reduceHumanMessage(event);
+  if (kind === "compact-checkpoint") return reduceCheckpoint(event);
+  if (kind === LOAD_MESSAGE_KIND) return reduceLoadMessage(event);
+  if (kind === INNER_SEAL_KIND) return reduceInnerSeal(event);
+  return typeof kind === "string" ? nothing() : violation(event, "data.source.kind");
+}
+function reduceAssistantMessage(event) {
+  const { data } = event;
+  const message = data?.message;
+  const fault = faultOf([
+    ...envelopeChecks(event),
+    ["data.turn", isIndex2(data?.turn)],
+    ["data.step", isIndex2(data?.step)],
+    ["data.message.id", isId2(message?.id)],
+    ["data.message.source.model", typeof message?.source?.model === "string"],
+    ["data.message.content", isContent(message?.content, textShaped, toolCallShaped)],
+    ["data.usage", data?.usage === void 0 || isUsage(data.usage)]
+  ]);
+  if (fault !== null) return violation(event, fault);
+  const base = baseOf2(event);
+  const messageId = MESSAGE_NAMESPACE + message.id;
+  const model = message.source.model;
+  const observations = [];
+  const text = textOf(message.content);
+  if (text !== "") {
+    observations.push({ type: "text", role: "assistant", text, messageId, ...base, provenance: "assistant" });
+  }
+  for (const block of message.content) {
+    if (block.type !== "tool-call") continue;
+    observations.push({
+      type: "tool-use",
+      messageId,
+      model,
+      cwd: null,
+      toolUseId: callIdOf(data.turn, data.step, block.id),
+      name: block.name,
+      input: parseArguments(block.arguments),
+      ...base,
+      provenance: "assistant"
+    });
+  }
+  if (data.usage !== void 0) {
+    observations.push({
+      type: "usage",
+      messageId,
+      model,
+      usage: usageOf2(data.usage),
+      ...base,
+      provenance: "assistant"
+    });
+  }
+  return { observations, diagnostics: [] };
+}
+function reduceToolResult(event) {
+  if (!isSurfaceOp(event.surfaceOp)) return violation(event, "surfaceOp");
+  if (event.surfaceOp !== "append") return nothing();
+  const { data } = event;
+  const message = data?.message;
+  const fault = faultOf([
+    ...envelopeChecks(event),
+    ["data.turn", isIndex2(data?.turn)],
+    ["data.step", isIndex2(data?.step)],
+    ["data.message.toolCallId", isId2(message?.toolCallId)],
+    ["data.message.isError", message?.isError === void 0 || typeof message.isError === "boolean"],
+    ["data.message.content", isContent(message?.content, textShaped)]
+  ]);
+  if (fault !== null) return violation(event, fault);
+  return {
+    observations: [{
+      type: "tool-result",
+      toolUseId: callIdOf(data.turn, data.step, message.toolCallId),
+      content: textOf(message.content),
+      isError: message.isError,
+      // The tool's private metadata and failure identity ride uninterpreted, as Claude Code's
+      // `toolUseResult` does.
+      resultMeta: { meta: data.meta ?? null, error: data.error ?? null },
+      ...baseOf2(event),
+      provenance: "harness"
+    }],
+    diagnostics: []
+  };
+}
+function reduceDshEvent(event) {
+  switch (event.type) {
+    case "user/message":
+      return reduceUserMessage(event);
+    case "assistant/message":
+      return reduceAssistantMessage(event);
+    case "tool/result":
+      return reduceToolResult(event);
+    default:
+      return nothing();
+  }
+}
+function foldInputOf(event) {
+  return { ...reduceDshEvent(event), seq: event.seq, mainCall: isMainCall(event), ...isSettling(event) ? { settles: true } : {} };
+}
+function reduceDshSnapshot(events) {
+  const batches = [];
+  const diagnostics = [];
+  for (const event of events) {
+    const reduced = reduceDshEvent(event);
+    if (reduced.observations.length > 0) batches.push(reduced.observations);
+    diagnostics.push(...reduced.diagnostics);
+  }
+  return { batches, observations: batches.flat(), diagnostics };
+}
+var SCOPE, MESSAGE_NAMESPACE, isObject3, isIndex2, isId2, isSurfaceOp, nothing, textShaped, toolCallShaped, isRoute, isMainCall, isSettling;
+var init_transcript_observation2 = __esm({
+  "lib/harness/dsh/transcript-observation.js"() {
+    init_load_message();
+    init_carrier();
+    SCOPE = "dsh-transcript-observation";
+    MESSAGE_NAMESPACE = "dsh:message:";
+    isObject3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    isIndex2 = (value) => Number.isSafeInteger(value) && value >= 0;
+    isId2 = (value) => typeof value === "string" && value !== "";
+    isSurfaceOp = (value) => value === "append" || isObject3(value) && value.op === "replace";
+    nothing = () => ({ observations: [], diagnostics: [] });
+    textShaped = (block) => block.type !== "text" || typeof block.text === "string";
+    toolCallShaped = (block) => block.type !== "tool-call" || isId2(block.id) && typeof block.name === "string" && typeof block.arguments === "string";
+    isRoute = (route) => isObject3(route) && typeof route.provider === "string" && typeof route.model === "string";
+    isMainCall = (event) => event.type === "assistant/message" && isIndex2(event.seq);
+    isSettling = (event) => event.type === "step/start" || event.type === "step/end";
+  }
+});
+
+// lib/harness/dsh/playback.js
+function indexDshLog(events) {
+  return events.filter((event) => event.type === "assistant/message" && event.data?.usage !== void 0).map((event) => ({ limit: event.seq, ts: event.time }));
+}
+function createDshPlaybackDriver({ sessionId, events }) {
+  const fold = createSourceFold();
+  let cursor = 0;
+  let replaced = false;
+  function advance({ captureMode = "replay", limit = Infinity } = {}) {
+    const batches = [];
+    let rewound = false;
+    for (; cursor < events.length && events[cursor].seq <= limit; cursor += 1) {
+      const pushed = fold.push(foldInputOf(events[cursor]));
+      rewound = rewound || pushed.rewound;
+      if (pushed.batch !== null) batches.push(pushed.batch);
+    }
+    if (rewound) {
+      replaced = true;
+      return {
+        transition: "replace",
+        sourceLocator: sessionId,
+        batches: fold.batches(),
+        sourceObserved: true,
+        captureMode: "replay"
+      };
+    }
+    if (batches.length === 0) return null;
+    if (replaced) return { transition: "append", batches, sourceObserved: true, captureMode };
+    replaced = true;
+    return { transition: "replace", sourceLocator: sessionId, batches, sourceObserved: true, captureMode };
+  }
+  return { advance };
+}
+var init_playback = __esm({
+  "lib/harness/dsh/playback.js"() {
+    init_source_fold();
+    init_transcript_observation2();
+  }
+});
+
+// lib/replay-source.js
+var replay_source_exports = {};
+__export(replay_source_exports, {
+  openReplaySource: () => openReplaySource
+});
+import { readFileSync as readFileSync9 } from "node:fs";
+function openReplaySource(path) {
+  const log = decodeDshLog(readFileSync9(path));
+  if (log !== null) {
+    const { header, events } = log;
+    return {
+      harness: "dsh",
+      index: indexDshLog(events),
+      createDriver: () => createDshPlaybackDriver({ sessionId: header.id, events }),
+      header,
+      dialogueSnapshot: { session: header, inheritedEventCount: 0, events }
+    };
+  }
+  return {
+    harness: "claude-code",
+    index: indexTranscript(path),
+    createDriver: () => createClaudeCodeSourceDriver({ sourceLocator: path, firstReadableTransition: "replace" }),
+    header: null,
+    dialogueSnapshot: null
+  };
+}
+var init_replay_source = __esm({
+  "lib/replay-source.js"() {
+    init_replay();
+    init_source_driver();
+    init_log_frames();
+    init_playback();
+  }
+});
+
+// lib/held-view.js
+function createHeldView({ createProjection, completeToolResult, resolveModelPolicy, frameCtx }) {
+  return (observations) => {
+    let completed = [];
+    const projection = createProjection({
+      completeToolResult: (pending, observation, context, options) => {
+        const answer = completeToolResult(pending, observation, context, options);
+        completed.push({ effects: answer.effects, text: observation.content, seq: observation.sourceOrdinal });
+        return answer;
+      }
+    });
+    const engine = createMeasurementEngine({ resolveModelPolicy });
+    let skills = /* @__PURE__ */ new Map();
+    const effects = [];
+    for (const observation of observations) {
+      completed = [];
+      const { records } = projection.project(observation, frameCtx);
+      engine.ingest(records.filter((record2) => record2.type === "effect" || record2.type === "epoch"));
+      if (records.some((record2) => record2.type === "epoch")) skills = /* @__PURE__ */ new Map();
+      for (const { effects: answered, text, seq } of completed) {
+        for (const { resourceKey } of answered.flatMap((effect) => effect.impacts)) {
+          const isSkill = isSkillKey(resourceKey);
+          const key = isSkill ? skillNameOf(resourceKey) : resourceKey;
+          if (isSkill) skills.set(key, text);
+          effects.push({ seq, kind: isSkill ? "skill" : "path", key });
+        }
+      }
+    }
+    const paths = new Map([...engine.heldLines()].filter(([key]) => !isSkillKey(key)));
+    return { paths, skills, effects };
+  };
+}
+var init_held_view = __esm({
+  "lib/held-view.js"() {
+    init_engine();
+    init_resource_key();
+  }
+});
+
+// lib/scratch-view.js
+function createScratchView() {
+  let scratch = null;
+  const note = (options) => {
+    const handed = options?.scratch;
+    if (handed === void 0) return;
+    if (typeof options.frameCtx?.afterCommit === "function") options.frameCtx.afterCommit(() => {
+      scratch = handed;
+    });
+    else scratch = handed;
+  };
+  return {
+    observing: ({ interpretToolUse, completeToolResult }) => ({
+      interpretToolUse: (observation, context, options) => {
+        note(options);
+        return interpretToolUse(observation, context, options);
+      },
+      completeToolResult: (pending, observation, context, options) => {
+        note(options);
+        return completeToolResult(pending, observation, context, options);
+      }
+    }),
+    read: () => scratch
+  };
+}
+var init_scratch_view = __esm({
+  "lib/scratch-view.js"() {
+  }
+});
+
+// lib/inner-seal/end-record.js
+var END_RECORD_NAME, SEAL_OUTCOMES, SUMMARIZED_OUTCOME, SCORE_OUTCOMES, END_OUTCOMES, isObject4, isSeq, isText2, isSlot, isEndRecord;
+var init_end_record = __esm({
+  "lib/inner-seal/end-record.js"() {
+    END_RECORD_NAME = "inner-end";
+    SEAL_OUTCOMES = Object.freeze(["failed", "cancelled"]);
+    SUMMARIZED_OUTCOME = "summarized";
+    SCORE_OUTCOMES = Object.freeze(["applied", "unchanged", "unscored", "invalid", "rejected", "timeout", ...SEAL_OUTCOMES]);
+    END_OUTCOMES = Object.freeze(["completed", ...SCORE_OUTCOMES, SUMMARIZED_OUTCOME]);
+    isObject4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    isSeq = (value) => Number.isSafeInteger(value) && value >= 0;
+    isText2 = (value) => typeof value === "string";
+    isSlot = (value) => isObject4(value) && Array.isArray(value.seqs) && value.seqs.length > 0 && value.seqs.every(isSeq) && isText2(value.text);
+    isEndRecord = (data) => isObject4(data) && data.v === 1 && isSeq(data.attempt) && END_OUTCOMES.includes(data.outcome) && isText2(data.reason) && (data.change === void 0 || isObject4(data.change)) && (data.outcome !== SUMMARIZED_OUTCOME || Array.isArray(data.slots) && data.slots.every(isSlot) && Array.isArray(data.verbatimSeqs) && data.verbatimSeqs.every(isSeq));
+  }
+});
+
+// lib/inner-seal/call-record.js
+var CALL_RECORD_NAME, UNCACHED_SHARE_ALERT, GATE_DECISIONS;
+var init_call_record = __esm({
+  "lib/inner-seal/call-record.js"() {
+    CALL_RECORD_NAME = "inner-call";
+    UNCACHED_SHARE_ALERT = 1 / 2;
+    GATE_DECISIONS = Object.freeze(["CONTINUE", "HANDOFF"]);
+  }
+});
+
+// lib/harness/dsh/plugin-record.js
+var pluginRecordType;
+var init_plugin_record = __esm({
+  "lib/harness/dsh/plugin-record.js"() {
+    pluginRecordType = (name2) => `plugin:session-watcher/${name2}`;
+  }
+});
+
+// lib/harness/dsh/wallet-alert-record.js
+var WALLET_ALERT_RECORD_TYPE;
+var init_wallet_alert_record = __esm({
+  "lib/harness/dsh/wallet-alert-record.js"() {
+    init_bill_regret();
+    init_plugin_record();
+    WALLET_ALERT_RECORD_TYPE = pluginRecordType("wallet-alert");
+  }
+});
+
+// lib/harness/dsh/auto-entry.js
+var init_auto_entry = __esm({
+  "lib/harness/dsh/auto-entry.js"() {
+  }
+});
+
+// lib/harness/dsh/event-facts.js
+var END_TYPE, CALL_TYPE, isSummarizedEnd;
+var init_event_facts = __esm({
+  "lib/harness/dsh/event-facts.js"() {
+    init_load_message();
+    init_carrier();
+    init_end_record();
+    init_call_record();
+    init_wallet_alert_record();
+    init_auto_entry();
+    init_plugin_record();
+    init_source_facts();
+    init_transcript_observation2();
+    END_TYPE = pluginRecordType(END_RECORD_NAME);
+    CALL_TYPE = pluginRecordType(CALL_RECORD_NAME);
+    isSummarizedEnd = (event) => event.type === END_TYPE && isEndRecord(event.data) && event.data.outcome === SUMMARIZED_OUTCOME;
+  }
+});
+
+// lib/harness/dsh/dialogue-source.js
+function slotRowsOf({ slots, verbatimSeqs }, time3) {
+  const verbatim = new Set(verbatimSeqs);
+  return slots.map(({ seqs, labels, text }) => {
+    const user = verbatim.has(seqs[0]) ? labels === void 0 ? userTextOf(text) : text : null;
+    return { time: time3, seq: seqs[0], text: user ?? `${CARRIER_WORDING.slotLine(seqs, labels)}${text}`, user: user !== null };
+  });
+}
+function carrierRowsOf(events) {
+  const rows = events.flatMap((event) => isCarrier2(event) && Array.isArray(event.data.source.slots) ? slotRowsOf(event.data.source, event.time) : []);
+  const summary = events.findLast(isSummarizedEnd);
+  const sealed = events.findLast(isCarrier2);
+  return summary !== void 0 && (sealed === void 0 || summary.seq > sealed.seq) ? [...rows, ...slotRowsOf(summary.data, summary.time)] : rows;
+}
+function createDshDialogueSource({ readSession }) {
+  return {
+    async read(sessionId, { carrierRows = false } = {}) {
+      let snapshot;
+      try {
+        snapshot = await readSession(sessionId);
+      } catch {
+        return { status: "unavailable", observations: [] };
+      }
+      const { observations } = reduceDshSnapshot(snapshot.events);
+      return { status: "ok", observations, ...carrierRows ? { carrierRows: carrierRowsOf(snapshot.events) } : {} };
+    }
+  };
+}
+var isCarrier2;
+var init_dialogue_source2 = __esm({
+  "lib/harness/dsh/dialogue-source.js"() {
+    init_transcript_observation2();
+    init_carrier();
+    init_event_facts();
+    isCarrier2 = (event) => event.type === "user/message" && event.data?.source?.kind === INNER_SEAL_KIND;
+  }
+});
+
+// lib/harness/dsh/ask-result.js
+function askAnswersOf(resultText) {
+  let value;
+  try {
+    value = JSON.parse(resultText);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value?.answers)) return [];
+  const answers = [];
+  for (const answer of value.answers) {
+    const { id, selected, custom: custom3 } = answer ?? {};
+    if (!Array.isArray(selected) || !selected.every((label) => typeof label === "string")) return [];
+    if (custom3 !== void 0 && typeof custom3 !== "string") return [];
+    answers.push(custom3 === void 0 ? { id, selected } : { id, selected, custom: custom3 });
+  }
+  return answers;
+}
+var init_ask_result = __esm({
+  "lib/harness/dsh/ask-result.js"() {
+  }
+});
+
+// lib/harness/dsh/history-turn-rules.js
+function createDshHumanHeadRule() {
+  return (line) => {
+    if (line.kind !== "visible" || line.message.role !== "human") return PASS;
+    const text = line.message.text.trim();
+    return text === "" ? ABSORB : { kind: "HEAD", text };
+  };
+}
+function createDshAskHeadRule() {
+  return (line) => {
+    if (line.kind !== "tool" || line.tool.name !== ASK_TOOL_NAME2) return PASS;
+    if (line.tool.isError === true) return ABSORB;
+    const text = askAnswersOf(line.tool.result).flatMap(({ selected, custom: custom3 }) => custom3 ? [...selected, custom3] : selected).join("\n").trim();
+    return text === "" ? ABSORB : { kind: "HEAD", text };
+  };
+}
+function createDshDialogueProjection() {
+  const rules = [
+    createDshHumanHeadRule(),
+    createDshAskHeadRule()
+  ];
+  return {
+    project(observations) {
+      return projectDialogue(observations);
+    },
+    groupTurns(lines) {
+      return groupTurns(lines, rules);
+    }
+  };
+}
+var ASK_TOOL_NAME2;
+var init_history_turn_rules2 = __esm({
+  "lib/harness/dsh/history-turn-rules.js"() {
+    init_turn();
+    init_dialogue_fold();
+    init_ask_result();
+    ASK_TOOL_NAME2 = "ask_user_question";
+  }
+});
+
+// lib/harness/dsh/measurement-projection.js
+function invariant6(ok, message) {
+  if (!ok) throw new Error(`dsh measurement projection invariant: ${message}`);
+}
+function noSkillPayload() {
+  invariant6(false, "no skill payload phase in DSH");
+}
+function createDshMeasurementProjection({
+  cwd = null,
+  projectRoot = null,
+  resolveModelPolicy,
+  interpretToolUse,
+  completeToolResult,
+  valueFiles,
+  lazyValues = null,
+  readings
+} = {}) {
+  invariant6(typeof interpretToolUse === "function", "interpretToolUse must be a function");
+  invariant6(typeof completeToolResult === "function", "completeToolResult must be a function");
+  const context = { sessionCwd: cwd || projectRoot || null, resolveModelPolicy };
+  return createMeasurementProjection({
+    scope: "dsh-measurement-projection",
+    context,
+    captureSources: { live: "dsh-live", replay: "dsh-replay" },
+    interpretToolUse,
+    completeToolResult,
+    interpretSkillPayload: noSkillPayload,
+    valueFiles,
+    lazyValues,
+    readings
+  });
+}
+var init_measurement_projection3 = __esm({
+  "lib/harness/dsh/measurement-projection.js"() {
+    init_measurement_projection();
+  }
+});
+
+// lib/harness/dsh/tool-evidence-profile.js
+function residualIdentity2(name2, input) {
+  if (name2 === "bash") {
+    const feature = bashFeature(input.command);
+    return { groupKey: feature.name, kind: "bash", detail: feature.detail };
+  }
+  if (name2.startsWith(MCP_PREFIX2)) {
+    return { groupKey: name2.slice(MCP_PREFIX2.length), kind: "mcp", detail: "" };
+  }
+  return { groupKey: name2, kind: AGENT_TOOLS.has(name2) ? "agent" : "tool", detail: "" };
+}
+function isLoadHandoffTool2(name2) {
+  return name2.endsWith("load_handoff");
+}
+function nonFileResource2({ name: name2, input }) {
+  return name2 === "skill" && input.name ? { resourceKey: skillKeyOf(input.name) } : null;
+}
+var MCP_PREFIX2, AGENT_TOOLS, dshToolEvidenceProfile;
+var init_tool_evidence_profile2 = __esm({
+  "lib/harness/dsh/tool-evidence-profile.js"() {
+    init_bash_feature();
+    init_resource_key();
+    MCP_PREFIX2 = "mcp__";
+    AGENT_TOOLS = /* @__PURE__ */ new Set(["subagent", "subagent_fork", "workflow", "send_message"]);
+    dshToolEvidenceProfile = { residualIdentity: residualIdentity2, isLoadHandoffTool: isLoadHandoffTool2, nonFileResource: nonFileResource2 };
+  }
+});
+
+// dsh/src/composition.js
+var composition_exports = {};
+__export(composition_exports, {
+  DSH_TURN_NOTES_ROOT: () => DSH_TURN_NOTES_ROOT,
+  composeWatcher: () => composeWatcher,
+  nodeWorkingTree: () => nodeWorkingTree
+});
+import { tmpdir } from "node:os";
+import nodePath, { join as join7 } from "node:path";
+function nodeWorkingTree() {
+  sharedWorkingTree ??= createNodeWorkingTree({
+    path: nodePath,
+    homeDir: null,
+    cacheEntries: WORKING_TREE_CACHE_ENTRIES,
+    cacheChars: WORKING_TREE_CACHE_CHARS
+  });
+  return sharedWorkingTree;
+}
+function interpretersFor({ workingTree, cwd, symbols }) {
+  const tree = workingTree ?? nodeWorkingTree();
+  const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
+  const interpreter = createToolEvidenceInterpreter({
+    attribution,
+    profile: dshToolEvidenceProfile,
+    limits: ATTRIBUTION_LIMITS
+  });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  return {
+    valueFiles,
+    lazyValues: lazy,
+    selectLines: selectedLinesOf,
+    readText: (path) => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
+    interpretToolUse: interpreter.interpretToolUse,
+    completeToolResult: interpreter.completeToolResult,
+    resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: cwd })
+  };
+}
+function composeWatcher({
+  sessionId,
+  cwd,
+  store,
+  turnNotesRoot,
+  readSession,
+  cacheTtl,
+  workingTree,
+  symbols = null,
+  persistResourceScores = false
+}) {
+  const dialogueSource = createDshDialogueSource({ readSession });
+  const dialogueProjection = createDshDialogueProjection();
+  const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols });
+  const scratchView = createScratchView();
+  const policyFor = (modelId) => {
+    const policy = modelPolicyFor(modelId, cacheTtl() ?? DEFAULT_CACHE_TTL);
+    const saved = loadPricingOverride(modelId);
+    if (saved) policy.cRatio = saved.ratio;
+    return policy;
+  };
+  const watcher = new SessionWatcher({
+    sessionId,
+    sourceLocator: sessionId,
+    projectId: resolveProjectKey({ cwd }),
+    projectRoot: cwd,
+    turnNotesRoot,
+    handoffComposition: createHandoffComposition(),
+    loaderVersion: PLUGIN_VERSION,
+    store,
+    dialogueSource,
+    dialogueProjection,
+    createEngine: createMeasurementEngine,
+    createMeasurementProjection: (_locator, resolveModelPolicy, readings) => createDshMeasurementProjection({
+      cwd,
+      projectRoot: cwd,
+      resolveModelPolicy,
+      ...scratchView.observing({ interpretToolUse, completeToolResult }),
+      valueFiles,
+      lazyValues,
+      readings
+    }),
+    resourceKeysOf,
+    selectLines,
+    readText,
+    modelPolicyFor: policyFor,
+    persistResourceScores
+  });
+  const recall = (toolUseId) => {
+    try {
+      return store.recallAttribution(sessionId, toolUseId);
+    } catch {
+      return null;
+    }
+  };
+  const view = createHeldView({
+    createProjection: ({ completeToolResult: recording }) => createDshMeasurementProjection({
+      cwd,
+      projectRoot: cwd,
+      resolveModelPolicy: policyFor,
+      interpretToolUse,
+      completeToolResult: recording
+    }),
+    completeToolResult,
+    resolveModelPolicy: policyFor,
+    frameCtx: sessionId ? { recall } : {}
+  });
+  const heldView = (events) => view(reduceDshSnapshot(events).observations);
+  return { watcher, dialogueSource, dialogueProjection, heldView, heldScratch: scratchView.read };
+}
+var DSH_TURN_NOTES_ROOT, sharedWorkingTree;
+var init_composition = __esm({
+  "dsh/src/composition.js"() {
+    init_session_watcher();
+    init_handoff();
+    init_engine();
+    init_held_view();
+    init_model_policy();
+    init_pricing_store();
+    init_project_key();
+    init_version();
+    init_constants();
+    init_working_tree();
+    init_resource_attribution();
+    init_tool_evidence();
+    init_file_valuation();
+    init_working_tree_text();
+    init_scratch_view();
+    init_dialogue_source2();
+    init_history_turn_rules2();
+    init_measurement_projection3();
+    init_transcript_observation2();
+    init_tool_evidence_profile2();
+    DSH_TURN_NOTES_ROOT = join7(tmpdir(), "session-watcher", "turn-notes");
+    sharedWorkingTree = null;
+  }
+});
+
+// server.js
+var server_exports = {};
+__export(server_exports, {
+  IDLE_SHUTDOWN_MS: () => IDLE_SHUTDOWN_MS,
+  PORT_DIR: () => PORT_DIR2,
+  SNAPSHOT_THROTTLE_MS: () => SNAPSHOT_THROTTLE_MS,
+  _inspectSseClientsForTest: () => _inspectSseClientsForTest,
+  _setServerTestClock: () => _setServerTestClock,
+  createServer: () => createServer,
+  createWatcherComposition: () => createWatcherComposition,
+  formatLine: () => formatLine,
+  parseArgs: () => parseArgs,
+  resolveBySessionId: () => resolveBySessionId,
+  resolveJsonl: () => resolveJsonl,
+  safeSessionId: () => safeSessionId2,
+  shouldIdleShutdown: () => shouldIdleShutdown,
+  stateFileFor: () => stateFileFor2,
+  writeStateFileExclusive: () => writeStateFileExclusive
+});
+import { createServer as createHttpServer } from "node:http";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname as dirname2, join as join8, resolve as resolve2, basename as basename2, extname as extname2, isAbsolute as isAbsolute2, normalize as normalize2 } from "node:path";
+import { readdirSync as readdirSync5, statSync as statSync6, readFileSync as readFileSync10, mkdirSync as mkdirSync4, unlinkSync as unlinkSync3, openSync as openSync2, writeSync, closeSync as closeSync2, writeFileSync as writeFileSync3, appendFileSync as appendFileSync3, rmSync as rmSync3, realpathSync as realpathSync2 } from "node:fs";
+import { homedir as homedir5 } from "node:os";
+function safeSessionId2(sessionId) {
+  const s = String(sessionId ?? "");
+  if (!s || s === "." || s === ".." || /[/\\\0]/.test(s) || s.includes("..")) return "__invalid_session__";
+  return s;
+}
+function writeStateFileExclusive(path, record2) {
+  const fd = openSync2(path, "wx");
+  try {
+    writeSync(fd, JSON.stringify(record2));
+  } finally {
+    closeSync2(fd);
+  }
+}
+function resolveJsonl(target) {
+  let targetStat;
+  try {
+    targetStat = statSync6(target);
+  } catch {
+    return target;
+  }
+  if (!targetStat.isDirectory()) return target;
+  const found = [];
+  const walk2 = (dir, depth) => {
+    if (depth > 3) return;
+    for (const e of readdirSync5(dir, { withFileTypes: true })) {
+      const p = join8(dir, e.name);
+      if (e.isDirectory()) walk2(p, depth + 1);
+      else if (e.name.endsWith(".jsonl")) found.push(p);
+    }
+  };
+  try {
+    walk2(target, 0);
+  } catch {
+  }
+  const decorated = found.map((p) => {
+    let mtime = -Infinity;
+    try {
+      mtime = statSync6(p).mtimeMs;
+    } catch {
+    }
+    return { p, mtime };
+  }).filter((d) => d.mtime !== -Infinity);
+  decorated.sort((a, b) => b.mtime - a.mtime);
+  return decorated.length ? decorated[0].p : target;
+}
+function resolveBySessionId(projectsRoot, sessionId) {
+  if (!sessionId || sessionId === "default") return null;
+  const wanted = `${sessionId}.jsonl`;
+  const hits = [];
+  const walk2 = (dir, depth) => {
+    if (depth > 3) return;
+    let entries;
+    try {
+      entries = readdirSync5(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = join8(dir, e.name);
+      if (e.isDirectory()) walk2(p, depth + 1);
+      else if (e.name === wanted) hits.push(p);
+    }
+  };
+  walk2(projectsRoot, 0);
+  return hits.length ? hits[0] : null;
+}
+function shouldIdleShutdown({ sseClientsSize, lastRequestMono, now }) {
+  return sseClientsSize === 0 && now - lastRequestMono > IDLE_SHUTDOWN_MS;
+}
+function nodeWorkingTree2() {
+  sharedWorkingTree2 ??= createNodeWorkingTree({
+    path: { isAbsolute: isAbsolute2, resolve: resolve2, normalize: normalize2 },
+    homeDir: homedir5(),
+    cacheEntries: WORKING_TREE_CACHE_ENTRIES,
+    cacheChars: WORKING_TREE_CACHE_CHARS
+  });
+  return sharedWorkingTree2;
+}
+function interpretersFor2({ workingTree, projectRoot, symbols }) {
+  const tree = workingTree ?? nodeWorkingTree2();
+  const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
+  const interpreter = createToolEvidenceInterpreter({
+    attribution,
+    profile: claudeCodeToolEvidenceProfile,
+    limits: ATTRIBUTION_LIMITS
+  });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  return {
+    valueFiles,
+    lazyValues: lazy,
+    selectLines: selectedLinesOf,
+    readText: (path) => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
+    interpretToolUse: interpreter.interpretToolUse,
+    completeToolResult: interpreter.completeToolResult,
+    interpretSkillPayload: claudeCodeToolEvidenceProfile.interpretSkillPayload,
+    interpretTaskNotification: claudeCodeToolEvidenceProfile.interpretTaskNotification,
+    resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: projectRoot })
+  };
+}
+function createWatcherComposition({
+  sessionId = null,
+  sourceLocator = null,
+  projectId = null,
+  projectRoot = null,
+  stateDir = null,
+  store,
+  dialogueSource = null,
+  // Absent an injected lifetime, the one this host process declared for itself. This factory is the only
+  // place production reads the declaration, and every layer below receives the lifetime already bound into
+  // the policy resolver.
+  cacheTtl = resolveClaudeCodeCacheTtl(),
+  now = () => Date.now(),
+  workingTree,
+  symbols = null,
+  persistResourceScores = false
+} = {}) {
+  const {
+    interpretToolUse,
+    completeToolResult,
+    interpretSkillPayload: interpretSkillPayload2,
+    interpretTaskNotification: interpretTaskNotification2,
+    resourceKeysOf,
+    valueFiles,
+    lazyValues,
+    selectLines,
+    readText
+  } = interpretersFor2({ workingTree, projectRoot, symbols });
+  return new SessionWatcher({
+    sessionId,
+    sourceLocator,
+    projectId,
+    projectRoot,
+    // Derived once from the host's existing state directory. `SessionWatcher` has no state-directory
+    // fallback, so a composition that forgot this cannot silently write Turn Notes into the real install.
+    turnNotesRoot: join8(stateDir || PORT_DIR2, "turn-notes"),
+    handoffComposition: createHandoffComposition(),
+    loaderVersion: PLUGIN_VERSION,
+    store,
+    dialogueSource: dialogueSource || createClaudeCodeDialogueSource(),
+    dialogueProjection: createClaudeCodeDialogueProjection(),
+    createEngine: createMeasurementEngine,
+    // The Projection is rebuilt per `replace` and per `rotate`, so the factory takes the effective model resolver and the
+    // readings of the files the application owns rather than closing over them. The locator the application hands first is not read: a
+    // relative path resolves against the row's own `cwd`, else `projectRoot`.
+    createMeasurementProjection: (_locator, resolveModelPolicy, readings) => createClaudeCodeMeasurementProjection({
+      cwd: projectRoot,
+      projectRoot,
+      resolveModelPolicy,
+      interpretToolUse,
+      completeToolResult,
+      interpretSkillPayload: interpretSkillPayload2,
+      interpretTaskNotification: interpretTaskNotification2,
+      valueFiles,
+      lazyValues,
+      readings
+    }),
+    resourceKeysOf,
+    selectLines,
+    readText,
+    // The C ratio is a function of the model AND the prompt-cache lifetime this host declared, and that
+    // lifetime is one fact for the whole composition. Binding it here leaves the measured layers below
+    // passing a model id and nothing else, so no cache lifetime enters their vocabulary.
+    modelPolicyFor: (modelId) => modelPolicyFor(modelId, cacheTtl),
+    persistResourceScores,
+    now
+  });
+}
+function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join8(__dirname, "public"), store = null, disableTelemetrySweep = false, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId }) {
+  const app = (0, import_express.default)();
+  const startMs = Date.now();
+  const sseClients = /* @__PURE__ */ new Set();
+  const server = createHttpServer(app);
+  const resolveStore = () => store || getStore();
+  const dialogueSource = injectedDialogueSource || createClaudeCodeDialogueSource();
+  const dialogueProjection = createClaudeCodeDialogueProjection();
+  const history = { dialogueSource, dialogueProjection, notice: TURN_NOTICE };
+  const formatLoadedHandoff = (core) => loadedHandoffPayload(core, {
+    store: resolveStore(),
+    turnPageBuilder: injectedTurnPageBuilder,
+    ...history
+  });
+  let activeWatcher = watcher;
+  const activate = (next) => {
+    activeWatcher = next;
+    applyEffectiveRatio();
+  };
+  let lastRequestMono = performance.now();
+  app.use((req, res, next) => {
+    lastRequestMono = performance.now();
+    next();
+  });
+  let currentSessionId = sessionId;
+  const effectiveStateDir = stateDir || PORT_DIR2;
+  let pollTimer = null;
+  let lastAdvanceMono = -Infinity;
+  let lastSnapshotMono = -Infinity;
+  const _nowMono = () => _globalTestClockMono != null ? _globalTestClockMono : performance.now();
+  const ownerMeta = { pid: process.pid, startedAt: startMs, clientPid: process.ppid };
+  let driver = null;
+  let candidate = null;
+  const RESOLVE_BACKOFF_MS = [1e3, 2e3, 4e3, 8e3, 16e3, 3e4];
+  let resolveAttempts = 0;
+  let nextResolveMono = -Infinity;
+  const publishedDiscoveryPaths = /* @__PURE__ */ new Set();
+  function writeDiscovery(targetSessionId) {
+    const path = join8(effectiveStateDir, `${safeSessionId2(targetSessionId)}.json`);
+    try {
+      mkdirSync4(effectiveStateDir, { recursive: true });
+      writeFileSync3(path, JSON.stringify({
+        port: server.address()?.port ?? null,
+        pid: ownerMeta.pid,
+        clientPid: ownerMeta.clientPid,
+        // The resolved session locator: null while unresolved, the retained candidate's path while unreadable,
+        // and the installed driver's path after acquisition.
+        transcriptPath: driver?.sourceLocator ?? candidate?.sourceLocator ?? null,
+        sessionId: targetSessionId,
+        startedAt: ownerMeta.startedAt
+      }));
+      publishedDiscoveryPaths.add(path);
+      return { ok: true, path };
+    } catch (error2) {
+      if (process.env.SW_DEBUG) console.error("[discovery]", error2.message);
+      return { ok: false, path, error: error2 };
+    }
+  }
+  let ownerFatalNotified = false;
+  function failOwner(error2) {
+    if (ownerFatalNotified) return;
+    ownerFatalNotified = true;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (onOwnerFatal) onOwnerFatal(error2);
+  }
+  const reportedDiagnosticCodes = /* @__PURE__ */ new Set();
+  function recordDiagnostics(diagnostics) {
+    for (const entry of diagnostics ?? []) {
+      const code = entry?.code ?? "unknown";
+      if (reportedDiagnosticCodes.has(code) && !process.env.SW_DEBUG) continue;
+      reportedDiagnosticCodes.add(code);
+      if (code === "multiple_load_tokens") {
+        console.error("[telemetry] multiple load_handoff tokens in one step; keeping first");
+        continue;
+      }
+      console.error(`[${entry?.scope ?? "diagnostic"}] ${code}: ${entry?.message ?? ""}`);
+    }
+  }
+  let inflight = null;
+  function track(promise) {
+    const tracked = promise.finally(() => {
+      if (inflight === tracked) inflight = null;
+    });
+    inflight = tracked;
+    return tracked;
+  }
+  let stopped = false;
+  function applyFrame(frame) {
+    const prepared = watcher.prepareHarnessFrame(frame);
+    const commit = () => {
+      const result = prepared.commit();
+      recordDiagnostics(result.diagnostics);
+      return result;
+    };
+    if (prepared.wait === null) return commit();
+    return prepared.wait.then(() => stopped ? null : commit());
+  }
+  app.get("/api/health", (req, res) => {
+    res.json({ ok: true, port: server.address()?.port ?? null, uptime: Math.floor((Date.now() - startMs) / 1e3), pid: ownerMeta.pid, startedAt: ownerMeta.startedAt });
+  });
+  app.get("/api/status", (req, res, next) => {
+    try {
+      const ledger = activeWatcher !== watcher && _replayController ? _replayController.ledger : getLiveLedger(currentSessionId);
+      const status = statusWireWithLedger(activeWatcher.getStatus(), ledger);
+      if (req.query.debug && status.rateLamp?.billingCycle) {
+        status.rateLamp.billingCycle.cycleCountInSegment = ledger?.billCycleCount ?? 0;
+      }
+      if (req.query.fmt === "line") {
+        status.port = server.address()?.port ?? null;
+        const line = formatLine(status);
+        const port = status.port ?? "";
+        const url = port ? ` http://127.0.0.1:${port}` : "";
+        const firstNewline = line.indexOf("\n");
+        if (firstNewline === -1) {
+          return res.type("text/plain").send(line + url);
+        }
+        return res.type("text/plain").send(line.slice(0, firstNewline) + url + line.slice(firstNewline));
+      }
+      res.json(status);
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.get("/api/history", (req, res) => {
+    let h = activeWatcher.getHistory();
+    if (req.query.since) {
+      const t = Date.parse(req.query.since);
+      if (!Number.isNaN(t)) h = h.filter((p) => Date.parse(p.ts) >= t);
+    }
+    res.json(h);
+  });
+  app.get("/api/buckets", (req, res, next) => {
+    try {
+      const bd = activeWatcher.getBucketData();
+      const s = activeWatcher.getStatus();
+      res.json(bucketsPayload({ bucketData: bd, status: s, sessionId: currentSessionId, now: Date.now() }));
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.get("/api/stream", (req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+    res.write(": connected\n\n");
+    sseClients.add(res);
+    const del = () => sseClients.delete(res);
+    req.on("close", del);
+    req.on("aborted", del);
+    res.on("close", del);
+    res.on("error", del);
+    if (req.socket) req.socket.setTimeout(3e4, () => req.socket.destroy());
+  });
+  app.use(import_express.default.json({ limit: "64kb" }));
+  app.post("/api/user-overrides", (req, res) => {
+    if (_replayController) {
+      return res.status(409).json({ error: "replay_active", message: "Cannot modify scores during replay" });
+    }
+    const { scores } = req.body || {};
+    if (!isScoreMap(scores)) {
+      return res.status(400).json({ error: "invalid_body", message: INVALID_SCORES_MESSAGE });
+    }
+    const { changed: changed2, rejected } = watcher.applyScores(scores);
+    if (rejected.length > 0) return res.status(400).json(scoreRejection(rejected));
+    if (sseClients.size > 0) {
+      const msg = `data: ${JSON.stringify({ type: "scan" })}
+
+`;
+      for (const c of sseClients) {
+        try {
+          c.write(msg);
+        } catch {
+          sseClients.delete(c);
+        }
+      }
+    }
+    res.json({ ...statusWire(watcher.getStatus()), changed: changed2 });
+  });
+  app.post("/api/preview", (req, res) => {
+    if (_replayController) {
+      return res.status(409).json({ error: "replay_active", message: "Cannot preview scores during replay" });
+    }
+    const { scores } = req.body || {};
+    if (!isScoreMap(scores)) {
+      return res.status(400).json({ error: "invalid_body", message: INVALID_SCORES_MESSAGE });
+    }
+    const scenario = watcher.readScenario(scores);
+    if (scenario.rejected) return res.status(400).json(scoreRejection(scenario.rejected));
+    res.json({ scenario });
+  });
+  app.get("/api/score-candidates", (req, res) => {
+    if (_replayController) {
+      return res.status(409).json({ error: "replay_active", message: "Cannot read score candidates during replay" });
+    }
+    res.json({ candidates: watcher.scoreCandidates() });
+  });
+  app.post("/api/bucket/file", (req, res) => {
+    const { path } = req.body || {};
+    if (typeof path !== "string") return res.status(400).json({ error: "invalid_body", message: INVALID_BUCKET_FILE_MESSAGE });
+    const lineNumbers = activeWatcher.getHeldLines(path);
+    if (lineNumbers === null) return res.status(404).json({ error: "not_held", message: NOT_HELD_MESSAGE });
+    res.json(heldFilePayload(path, lineNumbers, nodeWorkingTree2(), { fileBytes: ATTRIBUTION_LIMITS.fileBytes }, (text) => activeWatcher.selectHeldLines(path, text)));
+  });
+  let _replayController = null;
+  app.post("/api/replay/start", async (req, res) => {
+    const { transcript, speed = 4 } = req.body || {};
+    const replayPath = transcript || driver?.sourceLocator || null;
+    if (!replayPath) return res.status(400).json({ error: "no transcript available" });
+    if (_replayController) {
+      _replayController.stop();
+      _replayController = null;
+    }
+    try {
+      activate(watcher);
+      const [{ ReplayController: ReplayController2 }, { openReplaySource: openReplaySource2 }] = await Promise.all([
+        Promise.resolve().then(() => (init_replay(), replay_exports)),
+        Promise.resolve().then(() => (init_replay_source(), replay_source_exports))
+      ]);
+      const source = openReplaySource2(replayPath);
+      const { index } = source;
+      if (index.length === 0) return res.status(400).json({ error: "no usage rows in transcript" });
+      let replayWatcher;
+      if (source.harness === "dsh") {
+        const { composeWatcher: composeWatcher2 } = await Promise.resolve().then(() => (init_composition(), composition_exports));
+        replayWatcher = composeWatcher2({
+          sessionId: null,
+          cwd: source.header.cwd,
+          store: resolveStore(),
+          turnNotesRoot: join8(effectiveStateDir, "turn-notes"),
+          readSession: async () => source.dialogueSnapshot,
+          cacheTtl: () => cacheTtl
+        }).watcher;
+      } else {
+        replayWatcher = createWatcherComposition({
+          sessionId: null,
+          sourceLocator: replayPath,
+          projectId,
+          projectRoot,
+          stateDir: effectiveStateDir,
+          store: resolveStore(),
+          cacheTtl
+        });
+      }
+      const replayDriver = source.createDriver();
+      activate(replayWatcher);
+      _replayController = new ReplayController2(replayWatcher, index, {
+        driver: replayDriver,
+        speed,
+        onAdvance: () => {
+          if (sseClients.size > 0) {
+            const prog = _replayController?.progress;
+            const tick = JSON.stringify({ type: "tick", uptime: activeWatcher.getStatus().uptime, replay: prog ? { current: prog.current, total: prog.total, speed: prog.speed, paused: prog.paused } : void 0 });
+            for (const c of sseClients) {
+              try {
+                c.write(`data: ${tick}
+
+data: ${JSON.stringify({ type: "scan" })}
+
+`);
+              } catch {
+                sseClients.delete(c);
+              }
+            }
+          }
+        }
+      });
+      _replayController.start();
+      res.json({ ok: true, total: index.length, speed });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+  app.post("/api/replay/stop", (req, res) => {
+    if (_replayController) {
+      _replayController.stop();
+      _replayController = null;
+    }
+    activate(watcher);
+    res.json({ ok: true });
+  });
+  app.post("/api/replay/speed", (req, res) => {
+    const { speed } = req.body || {};
+    if (!_replayController) return res.status(400).json({ error: "no active replay" });
+    if (typeof speed !== "number" || speed <= 0) return res.status(400).json({ error: "invalid speed" });
+    _replayController.speed = speed;
+    res.json({ ok: true, speed: _replayController.speed });
+  });
+  app.post("/api/replay/pause", (req, res) => {
+    if (!_replayController) return res.status(400).json({ error: "no active replay" });
+    _replayController.pause();
+    res.json({ ok: true, paused: true });
+  });
+  app.post("/api/replay/resume", (req, res) => {
+    if (!_replayController) return res.status(400).json({ error: "no active replay" });
+    _replayController.start();
+    res.json({ ok: true, paused: false });
+  });
+  app.get("/api/replay/status", (req, res) => {
+    if (!_replayController) return res.json({ active: false });
+    res.json({ active: true, ..._replayController.progress });
+  });
+  const PREPARE_ERROR_STATUS = {
+    token_not_found: 404,
+    token_collision: 500
+  };
+  app.post("/api/handoff/prepare", (req, res, next) => {
+    try {
+      const body2 = req.body || {};
+      const unknown2 = unknownPrepareParameters(body2);
+      if (unknown2) return res.status(400).json(unknownPrepareReply(unknown2));
+      const { summary, next_task, load_token } = body2;
+      const out2 = watcher.prepareHandoff({ summary, nextTask: next_task, loadToken: load_token });
+      if (out2.status === "error") {
+        return res.status(PREPARE_ERROR_STATUS[out2.error] ?? 400).json(out2);
+      }
+      res.json(out2);
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.get("/api/handoff/load", async (req, res, next) => {
+    try {
+      const { load_token, query, query_mode } = req.query;
+      if (!load_token && query) {
+        return res.json(watcher.searchHandoffs({ query: String(query), queryMode: query_mode }));
+      }
+      const delivered = await watcher.deliverHandoff(
+        load_token ? { loadToken: String(load_token) } : {}
+      );
+      if (delivered.ok === false) {
+        return res.status(503).json({ error: delivered.error, retryable: delivered.retryable === true });
+      }
+      if (!delivered.found) return res.json(delivered);
+      return res.json(await formatLoadedHandoff(delivered));
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.get("/api/turn/page", async (req, res, next) => {
+    try {
+      const headId = Number(req.query.lineage_head);
+      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: "not_found" });
+      try {
+        const store2 = resolveStore();
+        const lineage = fromHandoff({ store: store2, handoffId: headId });
+        if (lineage.length === 0) return res.status(404).json({ error: "not_found" });
+        const result = await injectedTurnPageBuilder({
+          store: store2,
+          lineage,
+          before: req.query.before || null,
+          ...history
+        });
+        return res.json(turnPageWire(result));
+      } catch (err2) {
+        if (err2 && err2.code === "not_found") return res.status(404).json({ error: "not_found" });
+        if (process.env.SW_DEBUG) console.error("[turn_page]", err2);
+        return res.status(503).json({ error: "turn_page_unavailable", retryable: true });
+      }
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.get("/api/turn/search", async (req, res, next) => {
+    try {
+      const headId = Number(req.query.lineage_head);
+      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: "not_found" });
+      try {
+        const store2 = resolveStore();
+        const lineage = fromHandoff({ store: store2, handoffId: headId });
+        if (lineage.length === 0) return res.status(404).json({ error: "not_found" });
+        if (!isValidTurnQuery(req.query.q)) return res.status(400).json({ error: "invalid_query" });
+        const scope = req.query.scope == null ? null : String(req.query.scope);
+        if (scope !== null && parseTurnAddress(scope) === null) return res.status(400).json({ error: "invalid_scope" });
+        return res.json(await searchTranscripts({
+          store: store2,
+          lineage,
+          q: req.query.q,
+          scope,
+          ...history
+        }));
+      } catch (err2) {
+        if (err2 && err2.code === "scope_not_found") return res.status(404).json({ error: "scope_not_found" });
+        if (process.env.SW_DEBUG) console.error("[turn_search]", err2);
+        return res.status(503).json({ error: "search_unavailable" });
+      }
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.get("/api/turn/locate", async (req, res, next) => {
+    try {
+      const headId = Number(req.query.lineage_head);
+      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: "not_found" });
+      try {
+        const store2 = resolveStore();
+        const lineage = fromHandoff({ store: store2, handoffId: headId });
+        if (lineage.length === 0) return res.status(404).json({ error: "not_found" });
+        if (!isValidTurnQuery(req.query.q)) return res.status(400).json({ error: "invalid_query" });
+        return res.json(await locateRanges({ store: store2, lineage, q: req.query.q, ...history }));
+      } catch (err2) {
+        if (process.env.SW_DEBUG) console.error("[turn_locate]", err2);
+        return res.status(503).json({ error: "locate_unavailable" });
+      }
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.get("/api/lineage/headlines", (req, res, next) => {
+    try {
+      const headId = Number(req.query.lineage_head);
+      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: "not_found" });
+      try {
+        const store2 = resolveStore();
+        const lineage = fromHandoff({ store: store2, handoffId: headId });
+        if (lineage.length === 0) return res.status(404).json({ error: "not_found" });
+        const ranges = parseLineagePositions(req.query.k);
+        if (ranges === null) return res.status(400).json({ error: "invalid_k" });
+        const selected = selectLineagePositions(lineageHeadlines({ store: store2, lineage }), ranges);
+        if (selected === null) return res.status(404).json({ error: "not_found" });
+        return res.json({ lineage: selected });
+      } catch (err2) {
+        if (process.env.SW_DEBUG) console.error("[lineage_headlines]", err2);
+        return res.status(503).json({ error: "lineage_headlines_unavailable", retryable: true });
+      }
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.get("/api/turn/browse", (req, res) => {
+    const store2 = resolveStore();
+    const lineage = forLoadedHandoff({ store: store2, sessionId: currentSessionId });
+    const { sections } = buildTurnBrowse({ store: store2, lineage });
+    return res.json({ sections });
+  });
+  const cliRatioAtStartup = ratioOverride;
+  const buildPricingResponse = () => {
+    const model = activeWatcher.getEpochModel() ?? "";
+    return pricingResponse({
+      model,
+      saved: loadPricingOverride(model),
+      policy: modelPolicyFor(model, cacheTtl),
+      cliRatio: cliRatioAtStartup
+    });
+  };
+  const applyEffectiveRatio = () => {
+    const saved = loadPricingOverride(activeWatcher.getEpochModel() ?? "");
+    recordDiagnostics(activeWatcher.setRatioOverride(saved ? saved.ratio : cliRatioAtStartup).diagnostics);
+  };
+  applyEffectiveRatio();
+  app.get("/api/pricing", (req, res) => {
+    res.json(buildPricingResponse());
+  });
+  app.post("/api/pricing", (req, res, next) => {
+    try {
+      const { readPrice, writePrice } = req.body || {};
+      validatePricingInput({ readPrice, writePrice });
+    } catch (e) {
+      return res.status(400).json({ error: "invalid_input", message: e.message });
+    }
+    try {
+      const { readPrice, writePrice, presetId } = req.body || {};
+      const safePresetId = sanitizePresetId(presetId);
+      const model = activeWatcher.getEpochModel() ?? "";
+      if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
+      savePricingOverride(model, { readPrice, writePrice, presetId: safePresetId });
+      applyEffectiveRatio();
+      res.json(buildPricingResponse());
+    } catch (e) {
+      next(e);
+    }
+  });
+  app.delete("/api/pricing", (req, res) => {
+    const model = activeWatcher.getEpochModel() ?? "";
+    if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
+    deletePricingOverride(model);
+    applyEffectiveRatio();
+    res.json(buildPricingResponse());
+  });
+  app.get("/api/debug/rate-lamp/:sid", (req, res) => {
+    const remote = req.socket.remoteAddress || "";
+    const isLoopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+    if (!isLoopback && !process.env.SW_DEBUG) {
+      res.status(403).json({ error: "forbidden", reason: "non-loopback without SW_DEBUG" });
+      return;
+    }
+    const sid = req.params.sid;
+    const ledger = getLiveLedger(sid);
+    const counters = getDebugCounters();
+    const sizes = {
+      recentStopEvents: (ledger?.recentStopEvents || []).length
+    };
+    res.json({ ledger, counters, sizes, enospcPaused: isEnospcPaused(sid) });
+  });
+  app.get("/", (req, res) => res.sendFile(join8(publicDir, "dashboard.html")));
+  app.get("/dashboard", (req, res) => res.sendFile(join8(publicDir, "dashboard.html")));
+  app.use(import_express.default.static(publicDir, {
+    setHeaders: (res) => {
+      res.setHeader("Cache-Control", "no-cache");
+    }
+  }));
+  app.use((err2, req, res, next) => {
+    if (process.env.SW_DEBUG) console.error("[route error]", err2);
+    if (res.headersSent) return next(err2);
+    const status = Number.isInteger(err2?.status) ? err2.status : 500;
+    res.status(status).json({ error: status === 413 ? "payload_too_large" : status === 400 ? "bad_request" : "internal" });
+  });
+  function afterApplication(changed2) {
+    try {
+      const { ledger } = advanceRateLampToCurrent(watcher, currentSessionId, { forcePoll: false });
+      if (process.env.SW_DEBUG && ledger) console.error("[rate-lamp shadow]", JSON.stringify({ billProgress: ledger.billProgress, cycles: ledger.billCycleCount, paused: ledger.pausedReason, applied: ledger.lastAppliedFoldedCallSeq }));
+    } catch (e) {
+      if (process.env.SW_DEBUG) console.error("[rate-lamp]", e.message);
+    }
+    try {
+      if (sseClients.size > 0 && !_replayController) {
+        const tick = JSON.stringify({ type: "tick", uptime: watcher.getStatus().uptime });
+        for (const c of sseClients) {
+          try {
+            c.write(`data: ${tick}
+
+`);
+          } catch {
+            sseClients.delete(c);
+          }
+        }
+      }
+      if (changed2) for (const c of sseClients) {
+        try {
+          c.write(`data: ${JSON.stringify({ type: "scan" })}
+
+`);
+        } catch {
+          sseClients.delete(c);
+        }
+      }
+    } catch (e) {
+      if (process.env.SW_DEBUG) console.error("[sse]", e.message);
+    }
+    if (changed2) {
+      const now = _nowMono();
+      if (now - lastSnapshotMono >= SNAPSHOT_THROTTLE_MS) {
+        lastSnapshotMono = now;
+        try {
+          const snap = watcher.getTerminalSnapshot();
+          resolveStore().saveBatch(currentSessionId, [["profile_snapshot", snap]], { model: snap.model });
+        } catch (e) {
+          if (process.env.SW_DEBUG) console.error("[profile_snapshot]", e.message);
+        }
+      }
+    }
+    try {
+      if (onIdleShutdown && shouldIdleShutdown({ sseClientsSize: sseClients.size, lastRequestMono, now: performance.now() })) {
+        onIdleShutdown();
+      }
+    } catch (e) {
+      if (process.env.SW_DEBUG) console.error("[idle-shutdown]", e.message);
+    }
+  }
+  function runAcquisition() {
+    if (candidate === null) {
+      const now = _nowMono();
+      if (now < nextResolveMono) return void 0;
+      const found = sourceLocator ?? (projectsRoot && currentSessionId ? resolveSourceLocator(projectsRoot, currentSessionId) : null);
+      if (!found) {
+        const step = RESOLVE_BACKOFF_MS[Math.min(resolveAttempts, RESOLVE_BACKOFF_MS.length - 1)];
+        resolveAttempts += 1;
+        nextResolveMono = now + step;
+        return void 0;
+      }
+      candidate = createSourceDriver({ sourceLocator: found, firstReadableTransition: "replace" });
+    }
+    const frame = candidate.advance({ captureMode: "replay" });
+    if (!frame) return void 0;
+    const installing = candidate;
+    const installed = (result2) => {
+      if (result2 === null) return;
+      driver = installing;
+      candidate = null;
+      if (publishedDiscoveryPaths.size > 0) writeDiscovery(currentSessionId);
+      afterApplication(result2.changed);
+    };
+    const discarded = (error2) => {
+      candidate = null;
+      throw error2;
+    };
+    let result;
+    try {
+      result = applyFrame(frame);
+    } catch (error2) {
+      return discarded(error2);
+    }
+    return result instanceof Promise ? result.then(installed, discarded) : installed(result);
+  }
+  function runLiveTick() {
+    const now = _nowMono();
+    if (sseClients.size === 0 && now - lastAdvanceMono < IDLE_HEARTBEAT_MS) return void 0;
+    const frame = driver.advance({ captureMode: "live" });
+    lastAdvanceMono = _nowMono();
+    if (!frame) {
+      afterApplication(false);
+      return void 0;
+    }
+    const result = applyFrame(frame);
+    if (!(result instanceof Promise)) {
+      afterApplication(result.changed);
+      return void 0;
+    }
+    return result.then((applied) => {
+      if (applied !== null) afterApplication(applied.changed);
+    });
+  }
+  function runPollTick() {
+    if (inflight !== null) return void 0;
+    const tick = driver === null ? runAcquisition() : runLiveTick();
+    return tick instanceof Promise ? track(tick) : void 0;
+  }
+  function startPolling() {
+    if (pollIntervalMs <= 0) return;
+    pollTimer = setInterval(() => {
+      const fatal = (error2) => {
+        if (process.env.SW_DEBUG) console.error("[poll]", error2);
+        failOwner(error2);
+      };
+      try {
+        runPollTick()?.catch(fatal);
+      } catch (error2) {
+        fatal(error2);
+      }
+    }, pollIntervalMs);
+    pollTimer.unref?.();
+  }
+  const pingTimer = setInterval(() => {
+    for (const c of sseClients) {
+      try {
+        c.write(": ping\n\n");
+      } catch {
+        sseClients.delete(c);
+      }
+    }
+  }, 15e3);
+  pingTimer.unref?.();
+  function doRotation(newSessionId, transcriptPath) {
+    if (inflight !== null) return track(inflight.then(() => rotate(newSessionId, transcriptPath)));
+    const result = rotate(newSessionId, transcriptPath);
+    return result instanceof Promise ? track(result) : result;
+  }
+  function rotate(newSessionId, transcriptPath) {
+    if (newSessionId === currentSessionId) return { ok: true, noop: true };
+    let newPath = transcriptPath || null;
+    if (!newPath && projectsRoot) newPath = resolveBySessionId(projectsRoot, newSessionId);
+    if (!newPath) return { ok: false, error: "transcript_not_found" };
+    const rotated = createSourceDriver({ sourceLocator: newPath, firstReadableTransition: "append" });
+    const initial = rotated.advance({ captureMode: "live" });
+    const frame = {
+      transition: "rotate",
+      sessionId: newSessionId,
+      sourceLocator: newPath,
+      batches: initial ? initial.batches : [],
+      sourceObserved: initial ? true : false,
+      captureMode: "live"
+    };
+    const rotatedTo = (result2) => {
+      if (result2 === null) throw new Error("the owner has stopped");
+      const oldSessionId = currentSessionId;
+      driver = rotated;
+      currentSessionId = newSessionId;
+      lastSnapshotMono = -Infinity;
+      const oldStateFile = join8(effectiveStateDir, `${safeSessionId2(oldSessionId)}.json`);
+      const published = writeDiscovery(newSessionId);
+      let warning;
+      if (published.ok) {
+        if (published.path !== oldStateFile) {
+          try {
+            unlinkSync3(oldStateFile);
+            publishedDiscoveryPaths.delete(oldStateFile);
+          } catch {
+          }
+        }
+      } else {
+        warning = "state_file_write_failed";
+      }
+      try {
+        advanceRateLampToCurrent(watcher, currentSessionId, { forcePoll: false });
+      } catch (e) {
+        if (process.env.SW_DEBUG) console.error("[rotate rate-lamp]", e.message);
+      }
+      const port = server.address()?.port;
+      const url = port ? `http://127.0.0.1:${port}` : null;
+      const out2 = { ok: true, old_session_id: oldSessionId, new_session_id: newSessionId, url };
+      if (warning) out2.warning = warning;
+      return out2;
+    };
+    const refused = (error2) => {
+      failOwner(error2);
+      throw error2;
+    };
+    let result;
+    try {
+      result = applyFrame(frame);
+    } catch (error2) {
+      return refused(error2);
+    }
+    return result instanceof Promise ? result.then(rotatedTo, refused) : rotatedTo(result);
+  }
+  app.post("/api/rotate", async (req, res) => {
+    const { session_id, transcript_path } = req.body || {};
+    if (!session_id) return res.status(400).json({ ok: false, error: "missing_session_id" });
+    let result;
+    try {
+      result = await doRotation(session_id, transcript_path);
+    } catch (err2) {
+      console.error("[rotate]", err2);
+      return res.status(500).json({ error: "internal" });
+    }
+    res.json(result);
+  });
+  let sweepTimer = null;
+  function scheduleStartupMaintenance() {
+    if (disableTelemetrySweep || sweepTimer || stopped) return;
+    sweepTimer = setTimeout(() => {
+      Promise.resolve().then(() => {
+        const swept = sweepStaleTurnNotes(effectiveStateDir);
+        if (process.env.SW_DEBUG) console.error("[turn-notes-sweep]", swept);
+      }).then(() => {
+        const sessions = sweepStaleState({ store: resolveStore(), portDir: effectiveStateDir });
+        const ports = sweepStalePortFiles(effectiveStateDir);
+        if (process.env.SW_DEBUG) console.error("[state-sweep]", sessions, ports);
+      }).then(() => resolveStore().backfillPendingTelemetry({
+        resolveTranscript: (sid) => resolveBySessionId(projectsRoot, sid),
+        // Reconstruction composes its own `SessionWatcher` through the host's factory, so a carry sweep's
+        // archival path is this owner's own rather than a second table. It reconstructs into THIS owner's
+        // store, which is what keeps an injected-store harness sweeping its own database. The project
+        // context is the composition's NEUTRAL one: the sweep selects by pending telemetry, so the session
+        // it reaches may belong to another project, and this owner's `projectRoot` would be the base of that
+        // session's relative paths, which they were never under.
+        replaySession: (sid, txPath) => replaySessionTelemetry(sid, txPath, {
+          store: resolveStore(),
+          onDiagnostics: recordDiagnostics,
+          createWatcher: ({ store: reconciled, sessionId: sid2, sourceLocator: sourceLocator2 }) => createWatcherComposition({
+            sessionId: sid2,
+            sourceLocator: sourceLocator2,
+            projectId: null,
+            projectRoot: null,
+            stateDir: effectiveStateDir,
+            store: reconciled,
+            // The cache lifetime is NOT neutral the way the project context is: it prices the C ratio, so a
+            // reconstructed session is measured under this owner's lifetime rather than resolving one of
+            // its own.
+            cacheTtl
+          })
+        }),
+        excludeSessionIds: currentSessionId,
+        // don't sweep the still-live session (Set-or-string accepted)
+        limit: 200,
+        budgetMs: 1500
+      })).then((s) => {
+        if (process.env.SW_DEBUG) console.error("[telemetry-sweep]", JSON.stringify(s));
+      }).catch((e) => {
+        if (process.env.SW_DEBUG) console.error("[startup-maintenance]", e.message);
+      });
+    }, 250);
+    sweepTimer.unref();
+  }
+  const turnService = {
+    getTurnSkeleton: () => watcher.getTurnSkeleton(),
+    submitTurnNotes: (input) => watcher.submitTurnNotes(input || {})
+  };
+  const turnReadService = createTurnReadService({
+    store: resolveStore,
+    sessionId: () => currentSessionId,
+    dialogueSource,
+    dialogueProjection,
+    recovery: { notice: TURN_NOTICE, searchHit: SEARCH_HIT_RECOVERY, locateHit: LOCATE_HIT_RECOVERY },
+    turnPageBuilder: injectedTurnPageBuilder
+  });
+  const bootstrap = runPollTick();
+  let started = Promise.resolve();
+  if (bootstrap === void 0) {
+    scheduleStartupMaintenance();
+  } else {
+    started = bootstrap.then(scheduleStartupMaintenance);
+  }
+  return {
+    app,
+    server,
+    sseClients,
+    startPolling,
+    startedAt: startMs,
+    applyEffectiveRatio,
+    started,
+    stopTimers: () => {
+      stopped = true;
+      clearInterval(pollTimer);
+      clearInterval(pingTimer);
+      if (sweepTimer) clearTimeout(sweepTimer);
+    },
+    doRotation,
+    currentSessionId: () => currentSessionId,
+    turnService,
+    turnReadService,
+    // Listen-time discovery creation, and every later republication, go through the one writer. It REPORTS
+    // its outcome: the caller decides whether a failure prevents startup or is merely logged.
+    publishDiscovery: () => writeDiscovery(currentSessionId),
+    // The discovery paths this owner actually published. Cleanup deletes only these, after its pid check.
+    publishedDiscoveryPaths: () => [...publishedDiscoveryPaths],
+    // One tick, exposed so a test drives acquisition, the idle gate and live polling deterministically
+    // instead of waiting on a timer.
+    runPollTick,
+    // The Transcript Playback controller this closure owns, exposed so a consumer reads the very ledger the
+    // playback status branch merges rather than a copy of it.
+    replayController: () => _replayController,
+    // Terminal application finalization, for the owner's cleanup sequence.
+    closeCurrentSegment: () => {
+      const result = watcher.closeCurrentSegment();
+      recordDiagnostics(result.diagnostics);
+      return result;
+    }
+  };
+}
+function _inspectSseClientsForTest(serverHandle) {
+  return serverHandle.sseClients.size;
+}
+function _setServerTestClock(nowMono) {
+  _globalTestClockMono = nowMono;
+}
+function parseArgs(argv) {
+  const get = (flag) => {
+    const i2 = argv.indexOf(flag);
+    return i2 >= 0 ? argv[i2 + 1] : null;
+  };
+  const warnings = [];
+  const lbaseRaw = get("--lbase");
+  let lbase = null;
+  if (lbaseRaw != null) {
+    const n = parseInt(lbaseRaw, 10);
+    if (Number.isFinite(n) && n >= 0) lbase = n;
+    else warnings.push(`ignoring invalid --lbase ${JSON.stringify(lbaseRaw)} (must be >= 0; using auto baseline)`);
+  }
+  const ratioRaw = get("--ratio");
+  let ratioOverride = null;
+  if (ratioRaw != null) {
+    const n = parseFloat(ratioRaw);
+    if (Number.isFinite(n) && n > 0) ratioOverride = n;
+    else warnings.push(`ignoring invalid --ratio ${JSON.stringify(ratioRaw)} (must be a number > 0; using model default)`);
+  }
+  const portRaw = get("--port");
+  let wantPort = 0;
+  if (portRaw != null) {
+    const n = parseInt(portRaw, 10);
+    if (Number.isFinite(n) && n >= 0 && n <= 65535) wantPort = n;
+    else warnings.push(`ignoring invalid --port ${JSON.stringify(portRaw)} (using ephemeral port 0)`);
+  }
+  return {
+    transcript: get("--transcript"),
+    project: get("--project"),
+    session: get("--session"),
+    lbase,
+    ratioOverride,
+    wantPort,
+    open: argv.includes("--open"),
+    warnings
+  };
+}
+var import_express, _major, _minor, __dirname, PORT_DIR2, stateFileFor2, _globalTestClockMono, _idleEnv, IDLE_SHUTDOWN_MS, SNAPSHOT_THROTTLE_MS, isValidTurnQuery, sharedWorkingTree2;
+var init_server3 = __esm({
+  "server.js"() {
+    import_express = __toESM(require_express2(), 1);
+    init_session_watcher();
+    init_engine();
+    init_source_driver();
+    init_measurement_projection2();
+    init_tool_evidence_profile();
+    init_working_tree();
+    init_resource_attribution();
+    init_tool_evidence();
+    init_file_valuation();
+    init_working_tree_text();
+    init_cache_ttl();
+    init_rate_lamp_manager();
+    init_wire();
+    init_constants();
+    init_project_key();
+    init_store();
+    init_legacy_cleanup();
+    init_model_policy();
+    init_pricing_store();
+    init_state_reaper();
+    init_statusline_format();
+    init_carry_sweep();
+    init_handoff();
+    init_version();
+    init_turn();
+    init_turn_history_budget();
+    init_lineage();
+    init_turn_read_service();
+    init_lineage_headlines();
+    init_turn_page();
+    init_turn_browse();
+    init_turn_query();
+    init_dialogue_source();
+    init_history_turn_rules();
+    init_turn_recovery();
+    [_major, _minor] = process.versions.node.split(".").map(Number);
+    if (_major < 22 || _major === 22 && _minor < 16) {
+      console.error("Session Watcher requires Node >=22.16.0 (node:sqlite)");
+      process.exit(1);
+    }
+    __dirname = dirname2(fileURLToPath(import.meta.url));
+    PORT_DIR2 = process.env.SW_STATE_DIR || join8(homedir5(), ".session-watcher");
+    stateFileFor2 = (sessionId) => join8(PORT_DIR2, `${safeSessionId2(sessionId || "default")}.json`);
+    _globalTestClockMono = null;
+    _idleEnv = Number(process.env.SW_IDLE_TTL_MS);
+    IDLE_SHUTDOWN_MS = Number.isFinite(_idleEnv) ? _idleEnv : 24 * 60 * 60 * 1e3;
+    SNAPSHOT_THROTTLE_MS = 3e4;
+    isValidTurnQuery = (q) => typeof q === "string" && q.trim() !== "" && q.length <= HISTORY_EXCERPT_CHARS;
+    sharedWorkingTree2 = null;
+    if (false) {
+      const argv = process.argv.slice(2);
+      const { transcript, project, session, lbase, ratioOverride, wantPort, open, warnings } = parseArgs(argv);
+      for (const w of warnings) console.error(`session-watcher: ${w}`);
+      const projectsRoot = join8(homedir5(), ".claude", "projects");
+      const byId = resolveBySessionId(projectsRoot, session);
+      const jsonlPath = transcript ? resolve2(transcript) : byId || resolveJsonl(resolve2(project || projectsRoot));
+      const sessionId = jsonlPath.endsWith(".jsonl") ? basename2(jsonlPath).replace(/\.jsonl$/, "") : session || "default";
+      const hookSessionId = session || null;
+      const projectId = resolveProjectKey({ claudeProjectDir: process.env.CLAUDE_PROJECT_DIR, cwd: project }) || process.env.CLAUDE_PROJECT_ID || null;
+      const projectRoot = project || null;
+      void lbase;
+      const STATE_FILE = stateFileFor2(sessionId);
+      let shutdown;
+      try {
+        initStore();
+      } catch (e) {
+        console.error("[session-watcher] fatal: store init failed \u2014", e.message);
+        process.exit(1);
+      }
+      const cacheTtl = resolveClaudeCodeCacheTtl();
+      const watcher = createWatcherComposition({
+        sessionId,
+        sourceLocator: jsonlPath,
+        projectId,
+        projectRoot,
+        stateDir: PORT_DIR2,
+        store: getStore(),
+        cacheTtl
+      });
+      let failOwner;
+      const { server, startPolling, sseClients, stopTimers, startedAt, applyEffectiveRatio } = createServer({ watcher, pollIntervalMs: 1e3, sessionId, hookSessionId, projectsRoot, projectRoot, projectId, sourceLocator: jsonlPath, ratioOverride, cacheTtl, onIdleShutdown: () => shutdown(), onOwnerFatal: (error2) => failOwner(error2) });
+      server.listen(wantPort, "127.0.0.1", () => {
+        const port = server.address().port;
+        mkdirSync4(PORT_DIR2, { recursive: true });
+        cleanupLegacyJson(defaultBaseDir());
+        applyEffectiveRatio();
+        try {
+          writeStateFileExclusive(STATE_FILE, { port, pid: process.pid, transcriptPath: jsonlPath, sessionId, hookSessionId: session, startedAt });
+        } catch (e) {
+          if (e.code === "EEXIST") {
+            console.error(
+              `session-watcher: ${sessionId} already owned \u2014 refusing to start. If no live owner (e.g. a prior crash left a stale file), manually delete ${STATE_FILE}.`
+            );
+            process.exit(1);
+          }
+          throw e;
+        }
+        console.log(`PORT=${port}`);
+        startPolling();
+        if (open && !process.env.SW_NO_OPEN) {
+          null.then(({ spawn }) => {
+            const cmd = process.env.BROWSER || (process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open");
+            const opener = spawn(cmd, [`http://127.0.0.1:${port}`], { detached: true, stdio: "ignore" });
+            opener.on("error", () => {
+            });
+            opener.unref();
+          }).catch(() => {
+          });
+        }
+      });
+      shutdown = function shutdown2({ code = 0 } = {}) {
+        stopTimers();
+        for (const c of sseClients) {
+          try {
+            c.end();
+          } catch {
+          }
+        }
+        try {
+          flushAll();
+        } catch {
+        }
+        closeStoreGlobal();
+        try {
+          unlinkSync3(STATE_FILE);
+        } catch {
+        }
+        server.close(() => process.exit(code));
+        setTimeout(() => process.exit(code), 2e3).unref();
+      };
+      failOwner = function failOwner2(error2) {
+        console.error("[session-watcher] fatal:", error2?.message || error2);
+        shutdown({ code: 1 });
+      };
+      process.on("SIGTERM", shutdown);
+      process.on("SIGINT", shutdown);
+      process.on("uncaughtException", (e) => {
+        if (process.env.SW_DEBUG) console.error("[uncaught]", e);
+      });
+      process.on("unhandledRejection", (e) => {
+        if (process.env.SW_DEBUG) console.error("[unhandled]", e);
+      });
+    }
   }
 });
 
@@ -49964,11 +57009,11 @@ async function Module2(moduleArg = {}) {
   }, "quit_");
   var _scriptName = import.meta.url;
   var scriptDirectory = "";
-  function locateFile(path3) {
+  function locateFile(path) {
     if (Module["locateFile"]) {
-      return Module["locateFile"](path3, scriptDirectory);
+      return Module["locateFile"](path, scriptDirectory);
     }
-    return scriptDirectory + path3;
+    return scriptDirectory + path;
   }
   __name(locateFile, "locateFile");
   var readAsync, readBinary;
@@ -53070,8 +60115,8 @@ var init_web_tree_sitter = __esm({
         if (input instanceof Uint8Array) {
           binary2 = input;
         } else if (globalThis.process?.versions.node) {
-          const fs22 = await import("fs/promises");
-          binary2 = await fs22.readFile(input);
+          const fs2 = await import("fs/promises");
+          binary2 = await fs2.readFile(input);
         } else {
           const response = await fetch(input);
           if (!response.ok) {
@@ -53780,11 +60825,29 @@ ${JSON.stringify(symbolNames, null, 2)}`);
 });
 
 // lib/symbol-outline.js
-import { join as join6, dirname as dirname2 } from "node:path";
-import { fileURLToPath } from "node:url";
-import { readFileSync as readFileSync5 } from "node:fs";
+var symbol_outline_exports = {};
+__export(symbol_outline_exports, {
+  REGEX_EXTS: () => REGEX_EXTS,
+  canExtract: () => canExtract,
+  extractSymbolInstances: () => extractSymbolInstances,
+  initParser: () => initParser,
+  isGrammarLoaded: () => isGrammarLoaded,
+  isSupported: () => isSupported,
+  loadGrammar: () => loadGrammar,
+  prepareSymbolGrammar: () => prepareSymbolGrammar,
+  prepareSymbolGrammars: () => prepareSymbolGrammars,
+  symbolPort: () => symbolPort
+});
+import { join as join9, dirname as dirname3 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { readFileSync as readFileSync11, existsSync as existsSync3 } from "node:fs";
+import nodeModule from "node:module";
 function isGrammarLoaded(ext) {
   return grammars.has(EXT_TO_GRAMMAR[ext]);
+}
+function isSupported(ext) {
+  ext = ext.toLowerCase();
+  return ext in EXT_TO_GRAMMAR || REGEX_EXTS.has(ext);
 }
 function canExtract(ext) {
   ext = ext.toLowerCase();
@@ -53795,7 +60858,7 @@ function initParser({ wasmDir } = {}) {
   if (parserReady) return Promise.resolve();
   if (initPromise) return initPromise;
   if (wasmDir) _wasmDir = wasmDir;
-  initPromise = Parser.init({ locateFile: (file) => join6(_wasmDir, file) }).then(() => {
+  initPromise = Parser.init({ locateFile: (file) => join9(_wasmDir, file) }).then(() => {
     parser = new Parser();
     parserReady = true;
   }).catch((err2) => {
@@ -53809,17 +60872,84 @@ function loadGrammar(ext, { wasmDir } = {}) {
   if (!file) return Promise.resolve();
   if (grammars.has(file)) return Promise.resolve();
   if (grammarPromises.has(file)) return grammarPromises.get(file);
-  if ((grammarAttempts.get(file) || 0) >= MAX_GRAMMAR_ATTEMPTS) return Promise.resolve();
   const dir = wasmDir || _wasmDir;
-  const promise = initParser().then(() => Language.load(join6(dir, file))).then((lang) => {
+  const promise = initParser().then(() => Language.load(join9(dir, file))).then((lang) => {
     grammars.set(file, lang);
   }).catch((err2) => {
     grammarPromises.delete(file);
-    if (parserReady) grammarAttempts.set(file, (grammarAttempts.get(file) || 0) + 1);
     throw err2;
   });
   grammarPromises.set(file, promise);
   return promise;
+}
+function packageWasmDir(specifier) {
+  try {
+    return dirname3(requireFromHere.resolve(specifier));
+  } catch {
+    return null;
+  }
+}
+function wasmCandidates(file, sameDir, packageSpecifier) {
+  const dirs = [sameDir, packageWasmDir(packageSpecifier)];
+  return dirs.filter((dir, i2) => dir && dirs.indexOf(dir) === i2 && existsSync3(join9(dir, file)));
+}
+function shared(key, walk2) {
+  const inFlight = walks.get(key);
+  if (inFlight) return inFlight;
+  const promise = walk2().finally(() => walks.delete(key));
+  walks.set(key, promise);
+  return promise;
+}
+function prepareCore(sameDir) {
+  if (parserReady) return Promise.resolve();
+  return shared(CORE_WASM, async () => {
+    let coreError = null;
+    for (const dir of wasmCandidates(CORE_WASM, sameDir, "web-tree-sitter/web-tree-sitter.wasm")) {
+      try {
+        await initParser({ wasmDir: dir });
+      } catch (err2) {
+        coreError = err2;
+      }
+      if (parserReady) return;
+    }
+    throw new Error(`symbol parser core ${CORE_WASM} could not be loaded from ${sameDir} or its package${coreError ? `: ${coreError.message}` : ""}`);
+  });
+}
+function prepareGrammarFile(file, sameDir) {
+  const ext = GRAMMAR_EXT[file];
+  if (grammars.has(file)) return Promise.resolve(null);
+  return shared(file, async () => {
+    let lastError = null;
+    for (const dir of wasmCandidates(file, sameDir, `${GRAMMAR_PACKAGE[file]}/package.json`)) {
+      try {
+        await loadGrammar(ext, { wasmDir: dir });
+      } catch (err2) {
+        lastError = err2;
+      }
+      if (isGrammarLoaded(ext)) return null;
+    }
+    return `${file}${lastError ? ` (${lastError.message})` : ""}`;
+  });
+}
+function prepareSymbolGrammar(ext, { wasmDir } = {}) {
+  const file = EXT_TO_GRAMMAR[ext.toLowerCase()];
+  if (file === void 0 || parserReady && grammars.has(file)) return Promise.resolve();
+  const sameDir = wasmDir ?? _wasmDir;
+  return shared(`grammar:${file}`, async () => {
+    await prepareCore(sameDir);
+    const failure = await prepareGrammarFile(file, sameDir);
+    if (failure !== null) throw new Error(`symbol grammars not loaded: ${failure}`);
+  });
+}
+async function prepareSymbolGrammars({ wasmDir } = {}) {
+  const sameDir = wasmDir ?? _wasmDir;
+  await prepareCore(sameDir);
+  const failures = [];
+  for (const file of new Set(Object.values(EXT_TO_GRAMMAR))) {
+    const failure = await prepareGrammarFile(file, sameDir);
+    if (failure !== null) failures.push(failure);
+  }
+  if (failures.length) throw new Error(`symbol grammars not loaded: ${failures.join(", ")}`);
 }
 function getLanguage(ext) {
   const file = EXT_TO_GRAMMAR[ext];
@@ -53857,9 +60987,41 @@ function varDeclName(node) {
 function nodeSpan(node) {
   return node.endPosition.row - node.startPosition.row + 1;
 }
-function _extractMarkdownSymbols(code) {
-  const normalized = code.replace(/^﻿/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const lines = normalized.split("\n");
+function symbolOf(name2, node, depth, headEnd) {
+  return { name: name2, startLine: rowOf2(node), endLine: node.endPosition.row + 1, depth, headEnd };
+}
+function declHeadEnd(node, lang) {
+  if (lang === "python") {
+    for (let i2 = 0; i2 < node.childCount; i2++) {
+      const child = node.child(i2);
+      if (child.type === ":") return rowOf2(child);
+    }
+  } else {
+    const body2 = node.childForFieldName("body");
+    if (body2) return rowOf2(body2);
+  }
+  return rowOf2(node);
+}
+function valueHeadEnd(declNode, valueNode) {
+  if (valueNode?.type === "arrow_function") {
+    for (let i2 = 0; i2 < valueNode.childCount; i2++) {
+      const child = valueNode.child(i2);
+      if (child.type === "=>") return rowOf2(child);
+    }
+  } else if (valueNode && JS_FUNCTION_VALUE_TYPES.has(valueNode.type)) {
+    return declHeadEnd(valueNode, "javascript");
+  }
+  return rowOf2(declNode);
+}
+function varDeclHeadEnd(node) {
+  for (let i2 = 0; i2 < node.namedChildCount; i2++) {
+    const child = node.namedChild(i2);
+    if (child.type === "variable_declarator") return valueHeadEnd(node, child.childForFieldName("value"));
+  }
+  return rowOf2(node);
+}
+function _scanMarkdown(sourceLines) {
+  const lines = sourceLines.length ? [sourceLines[0].replace(/^\uFEFF/, ""), ...sourceLines.slice(1)] : sourceLines;
   const headings = [];
   let inFence = false;
   let fenceChar = null;
@@ -53914,7 +61076,7 @@ function _extractMarkdownSymbols(code) {
     }
   }
   if (headings.length === 0) return [];
-  const totalLines = lines.length > 0 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+  const totalLines = lines.length;
   const symbols = [];
   const stack = [];
   for (let i2 = 0; i2 < headings.length; i2++) {
@@ -53931,25 +61093,24 @@ function _extractMarkdownSymbols(code) {
         break;
       }
     }
-    symbols.push({ name: fullName, startLine: h.startLine, endLine, depth: stack.length - 1 });
-  }
-  const seen = /* @__PURE__ */ new Set();
-  for (const s of symbols) {
-    if (seen.has(s.name)) return [];
-    seen.add(s.name);
+    symbols.push({ name: fullName, startLine: h.startLine, endLine, depth: stack.length - 1, headEnd: h.startLine });
   }
   return symbols;
 }
-function extractSymbols(code, ext) {
-  ext = ext.toLowerCase();
-  if (ext === ".md") {
-    if (code.length > MAX_SYMBOL_FILE_BYTES) return [];
-    return _extractMarkdownSymbols(code);
-  }
+function _extractTreeSymbols(code, ext) {
   return withTree(code, ext, (tree) => {
     const lang = EXT_TO_LANG[ext] || "javascript";
     return _extractFromTree(tree, ext, lang);
   }) || [];
+}
+function isOutlinable(code) {
+  return code.length <= MAX_SYMBOL_FILE_BYTES;
+}
+function extractSymbolInstances(code, ext) {
+  ext = ext.toLowerCase();
+  if (!isOutlinable(code)) return [];
+  if (ext === ".md") return _scanMarkdown(splitLines(code));
+  return _extractTreeSymbols(code, ext);
 }
 function _extractFromTree(tree, ext, lang) {
   const symbols = [];
@@ -53962,13 +61123,11 @@ function _extractFromTree(tree, ext, lang) {
       else continue;
     }
     if (lang === "python" && node.type === "decorated_definition") {
-      const outerStart = node.startPosition.row + 1;
-      const outerEnd = node.endPosition.row + 1;
       const inner = node.childForFieldName("definition") || node.namedChild(node.namedChildCount - 1);
       if (inner && (inner.type === "function_definition" || inner.type === "class_definition" || inner.type === "async_function_definition")) {
         const name2 = extractName(inner);
         if (name2) {
-          symbols.push({ name: name2, startLine: outerStart, endLine: outerEnd, depth: 0 });
+          symbols.push(symbolOf(name2, node, 0, declHeadEnd(inner, lang)));
           if (inner.type === "class_definition") {
             extractClassMethods(inner, name2, symbols, lang);
           }
@@ -53980,7 +61139,7 @@ function _extractFromTree(tree, ext, lang) {
       if (node.type === "function_definition" || node.type === "async_function_definition" || node.type === "class_definition") {
         const name2 = extractName(node);
         if (name2) {
-          symbols.push({ name: name2, startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, depth: 0 });
+          symbols.push(symbolOf(name2, node, 0, declHeadEnd(node, lang)));
           if (node.type === "class_definition") {
             extractClassMethods(node, name2, symbols, lang);
           }
@@ -53992,7 +61151,7 @@ function _extractFromTree(tree, ext, lang) {
         if (assign && assign.type === "assignment") {
           const left = assign.childForFieldName("left");
           if (left) {
-            symbols.push({ name: left.text, startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, depth: 0 });
+            symbols.push(symbolOf(left.text, node, 0, rowOf2(node)));
           }
         }
       }
@@ -54003,7 +61162,7 @@ function _extractFromTree(tree, ext, lang) {
       if (!name2) continue;
       const span = nodeSpan(node);
       if (lang === "typescript" && TS_EXTRA_LEVEL0.has(node.type) && span < 3) continue;
-      symbols.push({ name: name2, startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, depth: 0 });
+      symbols.push(symbolOf(name2, node, 0, declHeadEnd(node, lang)));
       if (node.type === "class_declaration") {
         extractClassMethods(node, name2, symbols, lang);
       }
@@ -54012,7 +61171,7 @@ function _extractFromTree(tree, ext, lang) {
     if (JS_LEVEL0_VAR_TYPES.has(node.type) && nodeSpan(node) >= 3) {
       const name2 = varDeclName(node);
       if (name2) {
-        symbols.push({ name: name2, startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, depth: 0 });
+        symbols.push(symbolOf(name2, node, 0, varDeclHeadEnd(node)));
       }
     }
   }
@@ -54032,190 +61191,36 @@ function extractClassMethods(classNode, className, symbols, lang) {
   for (let i2 = 0; i2 < body2.namedChildCount; i2++) {
     let node = body2.namedChild(i2);
     if (lang === "python" && node.type === "decorated_definition") {
-      const outerStart = node.startPosition.row + 1;
-      const outerEnd = node.endPosition.row + 1;
       const inner = node.childForFieldName("definition") || node.namedChild(node.namedChildCount - 1);
       if (inner && (inner.type === "function_definition" || inner.type === "async_function_definition")) {
         const name2 = extractName(inner);
-        if (name2) symbols.push({ name: `${className}.${name2}`, startLine: outerStart, endLine: outerEnd, depth: 1 });
+        if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(inner, lang)));
       }
       continue;
     }
     if (node.type === "method_definition") {
       const name2 = extractName(node) || node.childForFieldName("name")?.text;
-      if (name2) symbols.push({ name: `${className}.${name2}`, startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, depth: 1 });
+      if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(node, lang)));
       continue;
     }
     if (lang === "python" && (node.type === "function_definition" || node.type === "async_function_definition")) {
       const name2 = extractName(node);
-      if (name2) symbols.push({ name: `${className}.${name2}`, startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, depth: 1 });
+      if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(node, lang)));
       continue;
     }
     if (lang === "typescript" && node.type === "field_definition" && nodeSpan(node) >= 3) {
       const nameNode = node.childForFieldName("property") || node.childForFieldName("name");
-      if (nameNode) symbols.push({ name: `${className}.${nameNode.text}`, startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1, depth: 1 });
+      if (nameNode) symbols.push(symbolOf(`${className}.${nameNode.text}`, node, 1, valueHeadEnd(node, node.childForFieldName("value"))));
     }
   }
 }
-function fitLinesToSymbols(lineNumbers, symbols) {
-  const matched = /* @__PURE__ */ new Set();
-  const orphanLines = [];
-  let coveredCount = 0;
-  for (const line of lineNumbers) {
-    let tightest = null;
-    let tightestSpan = Infinity;
-    for (const sym of symbols) {
-      if (sym.startLine <= line && line <= sym.endLine) {
-        const span = sym.endLine - sym.startLine;
-        if (span < tightestSpan) {
-          tightest = sym;
-          tightestSpan = span;
-        }
-      }
-    }
-    if (tightest) {
-      matched.add(tightest.name);
-      coveredCount++;
-    } else {
-      orphanLines.push(line);
-    }
-  }
-  return { activeSymbols: [...matched], coveredCount, orphanLines };
-}
-function classifyOrphans(orphanLines, tree, language) {
-  const excludeSet = ORPHAN_EXCLUDE[language] || ORPHAN_EXCLUDE.javascript;
-  let excluded = 0;
-  for (const line of orphanLines) {
-    const node = tree.rootNode.descendantForPosition({ row: line - 1, column: 0 });
-    if (node) {
-      let current = node;
-      while (current.parent && current.parent !== tree.rootNode) current = current.parent;
-      if (excludeSet.has(current.type)) {
-        excluded++;
-      }
-    }
-  }
-  return { excluded, structural: orphanLines.length - excluded };
-}
-function _selectActiveSymbols(symbols, fitResult, totalBucketLines, hasFullSnapshot, excludedOrphanCount) {
-  const cap = 30;
-  if (hasFullSnapshot) {
-    let selected = symbols;
-    if (selected.length > cap) {
-      const maxDepth = selected.reduce((m, s) => Math.max(m, s.depth), 0);
-      for (let d = maxDepth; d > 1 && selected.length > cap; d--) {
-        const atThisDepth = selected.filter((s) => s.depth === d);
-        const others = selected.filter((s) => s.depth !== d);
-        const keep = cap - others.length;
-        if (keep <= 0) {
-          selected = others;
-        } else {
-          selected = others.concat(atThisDepth.slice(0, keep));
-          selected.sort((a, b) => a.startLine - b.startLine);
-        }
-      }
-      if (selected.length > cap) selected = selected.slice(0, cap);
-    }
-    const names = selected.map((s) => s.name);
-    return { activeSymbols: names.length ? names : null };
-  }
-  const { activeSymbols, coveredCount } = fitResult;
-  if (totalBucketLines === 0) return { activeSymbols: null };
-  const adjustedTotal = totalBucketLines - excludedOrphanCount;
-  const adjustedCoverage = adjustedTotal > 0 ? coveredCount / adjustedTotal : 1;
-  if (adjustedCoverage < 0.5) return { activeSymbols: null };
-  const activeSet = new Set(activeSymbols);
-  const seen = /* @__PURE__ */ new Set();
-  const ordered = [];
-  for (const s of symbols) {
-    if (activeSet.has(s.name) && !seen.has(s.name)) {
-      seen.add(s.name);
-      ordered.push(s.name);
-    }
-  }
-  const capped = ordered.slice(0, cap);
-  return { activeSymbols: capped.length ? capped : null };
-}
-function activeSymbolsForPath(code, ext, bucketLineNumbers, hasFullSnapshot) {
-  ext = ext.toLowerCase();
-  if (!canExtract(ext)) return { activeSymbols: null };
-  if (code.length > MAX_SYMBOL_FILE_BYTES) return { activeSymbols: null };
-  if (ext === ".md") {
-    const symbols = _extractMarkdownSymbols(code);
-    if (symbols.length === 0) return { activeSymbols: null };
-    const fitResult = fitLinesToSymbols(bucketLineNumbers, symbols);
-    return _selectActiveSymbols(symbols, fitResult, bucketLineNumbers.length, hasFullSnapshot, 0);
-  }
-  return withTree(code, ext, (tree) => {
-    const lang = EXT_TO_LANG[ext] || "javascript";
-    const symbols = _extractFromTree(tree, ext, lang);
-    const fitResult = fitLinesToSymbols(bucketLineNumbers, symbols);
-    const { excluded } = classifyOrphans(fitResult.orphanLines, tree, lang);
-    return _selectActiveSymbols(symbols, fitResult, bucketLineNumbers.length, hasFullSnapshot, excluded);
-  }) || { activeSymbols: null };
-}
-function buildSymbolRanges(code, ext, keptNames, bucketLineNumbers) {
-  ext = ext.toLowerCase();
-  if (!canExtract(ext)) return /* @__PURE__ */ Object.create(null);
-  if (code.length > MAX_SYMBOL_FILE_BYTES) return /* @__PURE__ */ Object.create(null);
-  const symbols = extractSymbols(code, ext);
-  const symMap = /* @__PURE__ */ new Map();
-  for (const s of symbols) {
-    if (!symMap.has(s.name)) symMap.set(s.name, s);
-  }
-  const result = /* @__PURE__ */ Object.create(null);
-  for (const name2 of keptNames) {
-    const sym = symMap.get(name2);
-    if (!sym) continue;
-    const linesInSymbol = bucketLineNumbers.filter((l) => l >= sym.startLine && l <= sym.endLine);
-    if (linesInSymbol.length === 0) continue;
-    linesInSymbol.sort((a, b) => a - b);
-    const ranges = [];
-    let start2 = linesInSymbol[0], end = linesInSymbol[0];
-    for (let i2 = 1; i2 < linesInSymbol.length; i2++) {
-      if (linesInSymbol[i2] <= end + 1) {
-        end = linesInSymbol[i2];
-      } else {
-        ranges.push([start2, end]);
-        start2 = linesInSymbol[i2];
-        end = linesInSymbol[i2];
-      }
-    }
-    ranges.push([start2, end]);
-    result[name2] = ranges;
-  }
-  return result;
-}
-function resolveSymbolLines(code, ext, symbolRanges) {
-  ext = ext.toLowerCase();
-  const resolved = [];
-  const stale = [];
-  if (!code || !canExtract(ext)) {
-    for (const [name2, ranges] of Object.entries(symbolRanges || {})) {
-      stale.push({ name: name2, storedRanges: ranges });
-    }
-    return { resolved, stale };
-  }
-  const symbols = extractSymbols(code, ext);
-  const symMap = /* @__PURE__ */ new Map();
-  for (const s of symbols) {
-    if (!symMap.has(s.name)) symMap.set(s.name, s);
-  }
-  for (const [name2, ranges] of Object.entries(symbolRanges || {})) {
-    const sym = symMap.get(name2);
-    if (sym) {
-      resolved.push({ name: name2, startLine: sym.startLine, endLine: sym.endLine });
-    } else {
-      stale.push({ name: name2, storedRanges: ranges });
-    }
-  }
-  return { resolved, stale };
-}
-var __dirname, MAX_SYMBOL_FILE_BYTES, EXT_TO_GRAMMAR, EXT_TO_LANG, ORPHAN_EXCLUDE, parser, parserReady, initPromise, grammarPromises, grammars, grammarAttempts, MAX_GRAMMAR_ATTEMPTS, REGEX_EXTS, _wasmDir, JS_LEVEL0_TYPES, JS_LEVEL0_VAR_TYPES, TS_EXTRA_LEVEL0, MD_HEADING_RE, MD_FENCE_OPEN_RE, MD_FENCE_CLOSE_RE;
+var __dirname2, requireFromHere, MAX_SYMBOL_FILE_BYTES, EXT_TO_GRAMMAR, EXT_TO_LANG, parser, parserReady, initPromise, grammarPromises, grammars, REGEX_EXTS, _wasmDir, CORE_WASM, GRAMMAR_PACKAGE, walks, GRAMMAR_EXT, JS_LEVEL0_TYPES, JS_LEVEL0_VAR_TYPES, TS_EXTRA_LEVEL0, rowOf2, JS_FUNCTION_VALUE_TYPES, MD_HEADING_RE, MD_FENCE_OPEN_RE, MD_FENCE_CLOSE_RE, symbolPort;
 var init_symbol_outline = __esm({
   "lib/symbol-outline.js"() {
     init_web_tree_sitter();
-    __dirname = dirname2(fileURLToPath(import.meta.url));
+    init_line_align();
+    __dirname2 = dirname3(fileURLToPath2(import.meta.url));
+    requireFromHere = nodeModule.createRequire(import.meta.url);
     MAX_SYMBOL_FILE_BYTES = 512 * 1024;
     EXT_TO_GRAMMAR = {
       ".js": "tree-sitter-javascript.wasm",
@@ -54237,20 +61242,22 @@ var init_symbol_outline = __esm({
       ".tsx": "typescript",
       ".py": "python"
     };
-    ORPHAN_EXCLUDE = {
-      javascript: /* @__PURE__ */ new Set(["import_statement", "comment", "empty_statement", "hash_bang_line"]),
-      typescript: /* @__PURE__ */ new Set(["import_statement", "comment", "empty_statement", "hash_bang_line"]),
-      python: /* @__PURE__ */ new Set(["import_statement", "import_from_statement", "comment", "pass_statement"])
-    };
     parser = null;
     parserReady = false;
     initPromise = null;
     grammarPromises = /* @__PURE__ */ new Map();
     grammars = /* @__PURE__ */ new Map();
-    grammarAttempts = /* @__PURE__ */ new Map();
-    MAX_GRAMMAR_ATTEMPTS = 3;
     REGEX_EXTS = /* @__PURE__ */ new Set([".md"]);
-    _wasmDir = __dirname;
+    _wasmDir = __dirname2;
+    CORE_WASM = "web-tree-sitter.wasm";
+    GRAMMAR_PACKAGE = {
+      "tree-sitter-javascript.wasm": "tree-sitter-javascript",
+      "tree-sitter-typescript.wasm": "tree-sitter-typescript",
+      "tree-sitter-tsx.wasm": "tree-sitter-typescript",
+      "tree-sitter-python.wasm": "tree-sitter-python"
+    };
+    walks = /* @__PURE__ */ new Map();
+    GRAMMAR_EXT = Object.fromEntries(Object.entries(EXT_TO_GRAMMAR).reverse().map(([ext, file]) => [file, ext]));
     JS_LEVEL0_TYPES = /* @__PURE__ */ new Set([
       "function_declaration",
       "generator_function_declaration",
@@ -54258,6992 +61265,30 @@ var init_symbol_outline = __esm({
     ]);
     JS_LEVEL0_VAR_TYPES = /* @__PURE__ */ new Set(["lexical_declaration", "variable_declaration"]);
     TS_EXTRA_LEVEL0 = /* @__PURE__ */ new Set(["interface_declaration", "type_alias_declaration", "enum_declaration"]);
+    rowOf2 = (node) => node.startPosition.row + 1;
+    JS_FUNCTION_VALUE_TYPES = /* @__PURE__ */ new Set(["function_expression", "generator_function"]);
     MD_HEADING_RE = /^ {0,3}(#{1,3})\s+(.+?)(?:\s+#+\s*)?$/;
     MD_FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
     MD_FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-  }
-});
-
-// lib/resource-enrichment.js
-import { extname, isAbsolute as isAbsolute2, join as join7 } from "node:path";
-import { readFileSync as readFileSync6 } from "node:fs";
-function createResourceEnrichment({
-  readFile = (absPath) => readFileSync6(absPath, "utf8"),
-  // The grammar prewarm request. It performs no filtering of its own: an extension with no grammar, and one
-  // already loaded, are both a resolved promise inside `loadGrammar`.
-  warmer = loadGrammar,
-  loadGrammar: loadGrammar2 = loadGrammar,
-  canExtract: canExtract2 = canExtract
-} = {}) {
-  function warm(keys) {
-    for (const key of keys ?? []) {
-      const ext = extname(String(key)).toLowerCase();
-      try {
-        const pending = warmer(ext);
-        if (pending && typeof pending.catch === "function") pending.catch(() => {
-        });
-      } catch {
-      }
-    }
-    return void 0;
-  }
-  function readCode(absPath) {
-    try {
-      return readFile(absPath);
-    } catch {
-      return null;
-    }
-  }
-  function activeSymbols({ path: path3, lineNumbers = [], fullSnapshot = false }) {
-    const ext = extname(path3);
-    if (!canExtract2(ext)) return null;
-    const code = readCode(path3);
-    if (code == null) return null;
-    try {
-      return activeSymbolsForPath(code, ext, lineNumbers ?? [], fullSnapshot === true).activeSymbols;
-    } catch {
-      return null;
-    }
-  }
-  function symbolRanges({ path: path3, symbols, lineNumbers }) {
-    if (!Array.isArray(symbols) || symbols.length === 0) return null;
-    const ext = extname(path3);
-    if (!canExtract2(ext)) return null;
-    const code = readCode(path3);
-    if (code == null) return null;
-    const coverage = Array.isArray(lineNumbers) ? lineNumbers : [];
-    if (coverage.length === 0) return null;
-    try {
-      const ranges = buildSymbolRanges(code, ext, symbols, coverage);
-      return ranges && Object.keys(ranges).length > 0 ? ranges : null;
-    } catch {
-      return null;
-    }
-  }
-  async function resolveSymbols({ path: path3, symbolRanges: storedRanges, projectDir }) {
-    const stored = storedRanges && typeof storedRanges === "object" ? storedRanges : {};
-    const staleAll = Object.entries(stored).map(([name2, ranges]) => ({ name: name2, storedRanges: ranges }));
-    const ext = extname(path3).toLowerCase();
-    try {
-      await loadGrammar2(ext);
-    } catch {
-    }
-    if (!canExtract2(ext)) return { parsed: false, readable: false, resolved: [], stale: staleAll };
-    const absolute = isAbsolute2(path3) ? path3 : projectDir ? join7(projectDir, path3) : path3;
-    const code = readCode(absolute);
-    if (code == null) return { parsed: true, readable: false, resolved: [], stale: staleAll };
-    const { resolved, stale } = resolveSymbolLines(code, ext, stored);
-    return { parsed: true, readable: true, resolved, stale };
-  }
-  return { warm, activeSymbols, symbolRanges, resolveSymbols };
-}
-var init_resource_enrichment = __esm({
-  "lib/resource-enrichment.js"() {
-    init_symbol_outline();
-  }
-});
-
-// lib/l-measure.js
-function classifyMiss({ cacheRead, prevL }) {
-  if (!(prevL > 0)) return false;
-  return cacheRead < prevL * MISS_CR_DROP;
-}
-var init_l_measure = __esm({
-  "lib/l-measure.js"() {
-    init_constants();
-  }
-});
-
-// lib/settle.js
-function settleDeferred(deltaL, deltaB, pathDeltas, ledger, { epsilon = 1e-6 } = {}) {
-  const dL = Math.max(0, deltaL);
-  const bSurplus = Math.max(0, deltaB - dL);
-  const lSurplus = Math.max(0, dL - deltaB);
-  let posTotal = 0;
-  if (pathDeltas) {
-    for (const d of pathDeltas.values()) if (d > 0) posTotal += d;
-  }
-  const banked = bSurplus;
-  if (banked > 0 && posTotal > 0) {
-    for (const [p, d] of pathDeltas) {
-      if (d <= 0) continue;
-      ledger.byPath.set(p, (ledger.byPath.get(p) || 0) + banked * (d / posTotal));
-    }
-  }
-  const retired = Math.min(ledger.total, lSurplus);
-  const residual = lSurplus - retired;
-  if (retired > 0 && ledger.total > 0) {
-    const frac = retired / ledger.total;
-    for (const [p, amt] of ledger.byPath) {
-      const next = amt - amt * frac;
-      if (next > epsilon) ledger.byPath.set(p, next);
-      else ledger.byPath.delete(p);
-    }
-  }
-  let sum = 0;
-  for (const v of ledger.byPath.values()) sum += v;
-  ledger.total = sum;
-  return { residual, banked, retired };
-}
-var init_settle = __esm({
-  "lib/settle.js"() {
-  }
-});
-
-// lib/rate-lamp.js
-function computeFullCarryBurnRate({ L_read, B_post, B_rebuild, cRatio }) {
-  if (!(B_rebuild > 0) || !(cRatio > 0)) return NaN;
-  return Math.max(0, L_read - B_post) / (cRatio * B_rebuild);
-}
-var init_rate_lamp = __esm({
-  "lib/rate-lamp.js"() {
-  }
-});
-
-// lib/measurement/position.js
-function baselineOf(dead, carried, selector) {
-  let sum = dead;
-  for (const [resourceKey, tokens] of carried) if (selector(resourceKey)) sum += tokens;
-  return sum;
-}
-function mainCallsBetween(prevOrdinal, ordinal) {
-  return prevOrdinal > 0 && ordinal > 0 ? ordinal - prevOrdinal : 1;
-}
-function createPathFold({ dead, R, selector }) {
-  const carried = /* @__PURE__ */ new Map();
-  let u = 0, lambda = 0, F = 0;
-  let physical = 0, combined = 0, spanned = 0;
-  let expected = null;
-  let prev = null;
-  function absorb(frame, calls, E) {
-    const expectedGrowth = E !== null && expected !== null ? E - expected : 0;
-    if (E !== null) expected = E;
-    const { growth } = frame;
-    if (!growth) return;
-    let excess = growth.stock;
-    for (const [resourceKey, delta] of growth.resources) if (selector(resourceKey)) excess -= delta;
-    physical += excess;
-    combined += excess + expectedGrowth;
-    spanned += calls;
-  }
-  const rate = () => spanned > 0 ? Math.max(0, combined) / spanned : 0;
-  const physicalRate = () => spanned > 0 ? Math.max(0, physical) / spanned : 0;
-  return {
-    rate,
-    physicalRate,
-    push(frame) {
-      const calls = mainCallsBetween(prev?.ordinal, frame.mainCallOrdinal);
-      for (const [resourceKey, tokens] of frame.resourceTokens) carried.set(resourceKey, tokens);
-      const B = baselineOf(dead, carried, selector);
-      const x = frame.L / B;
-      const E = frame.p === void 0 ? null : frame.p * Math.min(frame.S, B);
-      if (prev === null) {
-        absorb(frame, calls, E);
-        prev = { B, g: rate(), gPhys: physicalRate(), L: frame.L, ordinal: frame.mainCallOrdinal };
-        return { seq: frame.seq, bDefault: B, x, u: 0, pp: null, mf: null, mfLocal: null, br: null, deltaW: null };
-      }
-      const slots = calls - (frame.recall?.priced ?? 0);
-      u += calls * Math.sqrt(prev.g / (2 * R * prev.B));
-      const V = Math.sqrt(2 * R * prev.B * prev.g);
-      const lambdaHere = calls * V;
-      const fixedHere = slots * (prev.B + R * prev.gPhys);
-      lambda += lambdaHere;
-      F += fixedHere;
-      const mfLocal = lambdaHere > 0 ? lambdaHere / (fixedHere + lambdaHere) : 0;
-      const pp = u > 0 ? (u - 1) * (u - 1) / (2 * u) : null;
-      const mf = lambda > 0 ? lambda / (F + lambda) : 0;
-      const br = pp === null ? null : mf * pp;
-      let deltaW = null;
-      if (prev.B > 0) {
-        const rPrev = computeFullCarryBurnRate({ L_read: prev.L, B_post: prev.B, B_rebuild: prev.B, cRatio: R });
-        const rNow = computeFullCarryBurnRate({ L_read: frame.L, B_post: B, B_rebuild: prev.B, cRatio: R });
-        deltaW = slots * (0.5 * (rPrev + rNow)) + (frame.recall?.net ?? 0) / (R * prev.B);
-      }
-      absorb(frame, calls, E);
-      prev = { B, g: rate(), gPhys: physicalRate(), L: frame.L, ordinal: frame.mainCallOrdinal };
-      return { seq: frame.seq, bDefault: B, x, u, pp, mf, mfLocal, br, deltaW };
-    }
-  };
-}
-function fitAffine(points) {
-  const fitted = [];
-  let su = 0;
-  const distinct = /* @__PURE__ */ new Set();
-  for (const p of points) {
-    if (p.pp === null) continue;
-    fitted.push(p);
-    su += p.u;
-    distinct.add(p.u);
-  }
-  if (distinct.size < 2) return null;
-  const n = fitted.length, uMean = su / n, x0 = fitted[0].x;
-  let suu = 0, sux = 0, sx = 0;
-  for (const p of fitted) {
-    const du = p.u - uMean;
-    suu += du * du;
-    sux += du * (p.x - x0);
-    sx += p.x;
-  }
-  const d = sux / suu;
-  if (!(Number.isFinite(d) && d > 0)) return null;
-  return { a: sx / n - d * uMean, d };
-}
-function landmarksOf(reference, mf) {
-  if (!reference || !(Number.isFinite(mf) && mf > 0)) {
-    return { xSweet: null, xBrAmberL: null, xBrAmberR: null, xBrRedR: null };
-  }
-  const xAt = (u) => xOn(reference, u);
-  return {
-    xSweet: xAt(1),
-    xBrAmberL: xAt(uLeftAtBr(mf, BR_AMBER)),
-    xBrAmberR: xAt(uAtBr(mf, BR_AMBER)),
-    xBrRedR: xAt(uAtBr(mf, BR_RED))
-  };
-}
-function amberStockOf({ reference, u, xBrAmberR, bDefault }, anchorL) {
-  if (!reference || !Number.isFinite(u) || !Number.isFinite(xBrAmberR) || !(Number.isFinite(bDefault) && bDefault > 0)) return null;
-  return anchorL + bDefault * (xBrAmberR - xOn(reference, u));
-}
-var xOn;
-var init_position = __esm({
-  "lib/measurement/position.js"() {
-    init_rate_lamp();
-    init_bill_regret();
-    xOn = (reference, u) => reference.a + reference.d * u;
-  }
-});
-
-// lib/measurement/resident-ledger.js
-function invariant2(ok, message) {
-  if (!ok) throw new Error(`resident ledger invariant: ${message}`);
-}
-function isTokenCount(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-function isSignedTokenCount(value) {
-  return typeof value === "number" && Number.isFinite(value);
-}
-function resourceTokensOf(resource, correction = 0) {
-  return Math.max(0, resource.fragmentTotal + resource.adjustment + resource.overhead - correction);
-}
-function createResidentLedger() {
-  const resources = /* @__PURE__ */ new Map();
-  const residuals = /* @__PURE__ */ new Map();
-  function newResource() {
-    return {
-      fragments: /* @__PURE__ */ new Map(),
-      fragmentTotal: 0,
-      adjustment: 0,
-      overhead: 0,
-      accumulatedSpend: 0,
-      readCount: 0,
-      editCount: 0,
-      pureRereads: 0,
-      // Two independent facts: whether a whole-content snapshot has ever landed (a consumer that wants
-      // line coverage should read the file instead), and whether the next whole-content read is a pure
-      // re-read (write access invalidates that claim).
-      fullSnapshot: false,
-      wholeContentEligible: false,
-      lastTurn: 0,
-      lastCallSeq: 0,
-      touches: []
-    };
-  }
-  function setFragment(resource, key, tokens) {
-    const previous = resource.fragments.get(key) || 0;
-    resource.fragments.set(key, tokens);
-    resource.fragmentTotal += tokens - previous;
-  }
-  function applyFragment(resource, fragment) {
-    if (fragment.vacate !== true) {
-      setFragment(resource, fragment.key, fragment.tokens);
-      return;
-    }
-    const previous = resource.fragments.get(fragment.key);
-    if (previous === void 0) return;
-    resource.fragmentTotal -= previous;
-    resource.fragments.delete(fragment.key);
-  }
-  function pushTouch(owner, seq, mode) {
-    owner.touches.push({ seq, mode });
-    if (owner.touches.length > TOUCH_HISTORY_MAX) {
-      owner.touches.splice(0, owner.touches.length - TOUCH_HISTORY_KEEP);
-    }
-  }
-  function applyEffect(effect, context) {
-    invariant2(effect !== null && typeof effect === "object", "effect must be an object");
-    const access = effect.access;
-    invariant2(access === "read" || access === "write", "effect access must be read or write");
-    invariant2(isTokenCount(effect.overheadTokens), "effect overheadTokens must be a non-negative finite number");
-    invariant2(isTokenCount(effect.spentTokens), "effect spentTokens must be a non-negative finite number");
-    const impacts = effect.impacts;
-    invariant2(Array.isArray(impacts) && impacts.length > 0, "effect must carry at least one impact");
-    invariant2(context !== null && typeof context === "object", "effect context must be an object");
-    const plans = impacts.map((impact) => {
-      invariant2(impact !== null && typeof impact === "object", "impact must be an object");
-      const { resourceKey, mutation } = impact;
-      invariant2(
-        typeof resourceKey === "string" && resourceKey.length > 0,
-        "impact resourceKey must be a non-empty string"
-      );
-      invariant2(mutation !== null && typeof mutation === "object", "impact mutation must be an object");
-      invariant2(MUTATION_KINDS.has(mutation.kind), `unsupported mutation kind: ${String(mutation.kind)}`);
-      if (mutation.kind === "adjust-total") {
-        invariant2(impacts.length === 1, "adjust-total is single-impact");
-        invariant2(isSignedTokenCount(mutation.deltaTokens), "adjust-total deltaTokens must be a finite number");
-        return { resourceKey, mutation, incomingTokens: 0 };
-      }
-      const fragments = mutation.fragments;
-      invariant2(Array.isArray(fragments), "a fragment mutation must carry a fragments array");
-      const seen = /* @__PURE__ */ new Set();
-      let incomingTokens = 0;
-      for (const fragment of fragments) {
-        invariant2(fragment !== null && typeof fragment === "object", "fragment must be an object");
-        invariant2(fragment.key !== void 0 && fragment.key !== null, "fragment key must be present");
-        invariant2(!seen.has(fragment.key), `duplicate fragment key in one impact: ${String(fragment.key)}`);
-        seen.add(fragment.key);
-        invariant2(isTokenCount(fragment.tokens), "fragment tokens must be a non-negative finite number");
-        incomingTokens += fragment.tokens;
-      }
-      return { resourceKey, mutation, incomingTokens };
-    });
-    const single = plans.length === 1;
-    const perImpactOverhead = single && plans[0].mutation.kind === "adjust-total" ? 0 : effect.overheadTokens / plans.length;
-    let injectedTotal = 0;
-    for (const plan of plans) injectedTotal += plan.incomingTokens + perImpactOverhead;
-    for (const plan of plans) {
-      plan.overhead = perImpactOverhead;
-      plan.spend = single ? effect.spentTokens : injectedTotal > 0 ? effect.spentTokens * ((plan.incomingTokens + perImpactOverhead) / injectedTotal) : effect.spentTokens / plans.length;
-    }
-    const before = /* @__PURE__ */ new Map();
-    for (const plan of plans) {
-      if (before.has(plan.resourceKey)) continue;
-      const existing = resources.get(plan.resourceKey);
-      before.set(plan.resourceKey, existing ? resourceTokensOf(existing) : 0);
-    }
-    const newResourceKeys = [];
-    for (const plan of plans) {
-      let resource = resources.get(plan.resourceKey);
-      if (!resource) {
-        resource = newResource();
-        resources.set(plan.resourceKey, resource);
-        newResourceKeys.push(plan.resourceKey);
-      }
-      const { mutation } = plan;
-      if (mutation.kind === "replace-fragments") {
-        resource.fragments = /* @__PURE__ */ new Map();
-        resource.fragmentTotal = 0;
-        resource.adjustment = 0;
-        for (const fragment of mutation.fragments) applyFragment(resource, fragment);
-        resource.overhead = plan.overhead;
-      } else if (mutation.kind === "merge-fragments") {
-        for (const fragment of mutation.fragments) applyFragment(resource, fragment);
-        resource.overhead = plan.overhead;
-      } else {
-        resource.adjustment += mutation.deltaTokens;
-      }
-      const wholeContent = mutation.kind === "replace-fragments";
-      if (wholeContent) resource.fullSnapshot = true;
-      if (access === "write") {
-        resource.wholeContentEligible = false;
-      } else if (wholeContent) {
-        if (resource.wholeContentEligible && plan.incomingTokens > 0) resource.pureRereads += 1;
-        resource.wholeContentEligible = true;
-      }
-      if (plan.spend > 0) resource.accumulatedSpend += plan.spend;
-      if (access === "write") resource.editCount += 1;
-      else resource.readCount += 1;
-      resource.lastTurn = context.turn;
-      resource.lastCallSeq = context.foldedSeq;
-      pushTouch(resource, context.foldedSeq, access === "write" ? "w" : "r");
-    }
-    const positiveResourceDeltas = [];
-    for (const [resourceKey, beforeTokens] of before) {
-      const growth = resourceTokensOf(resources.get(resourceKey)) - beforeTokens;
-      if (growth > 0) positiveResourceDeltas.push({ resourceKey, growth });
-    }
-    return { newResourceKeys, positiveResourceDeltas, diagnostics: [] };
-  }
-  function applyResidualAllocation(allocation) {
-    invariant2(allocation !== null && typeof allocation === "object", "allocation must be an object");
-    const { groupKey, tokens, turn, foldedSeq, hadError, meta } = allocation;
-    invariant2(
-      typeof groupKey === "string" && groupKey.length > 0,
-      "allocation groupKey must be a non-empty string"
-    );
-    invariant2(isTokenCount(tokens) && tokens > 0, "allocation tokens must be a positive finite number");
-    let residual = residuals.get(groupKey);
-    if (!residual) {
-      residual = { tokens: 0, count: 0, lastTurn: 0, lastCallSeq: 0, touches: [], meta: null };
-      residuals.set(groupKey, residual);
-    }
-    residual.tokens += tokens;
-    residual.count += 1;
-    residual.lastTurn = turn;
-    residual.lastCallSeq = foldedSeq;
-    pushTouch(residual, foldedSeq, hadError === true ? "e" : "w");
-    residual.meta = meta ?? null;
-  }
-  function residentTotals() {
-    const out2 = [];
-    for (const [resourceKey, resource] of resources) {
-      const tokens = resourceTokensOf(resource);
-      if (tokens > 0) out2.push({ resourceKey, tokens });
-    }
-    return out2;
-  }
-  function snapshot() {
-    return {
-      resources: [...resources.entries()].map(([resourceKey, value]) => ({
-        resourceKey,
-        ...structuredClone(value)
-      })),
-      residuals: [...residuals.entries()].map(([groupKey, value]) => ({
-        groupKey,
-        ...structuredClone(value)
-      }))
-    };
-  }
-  return { applyEffect, applyResidualAllocation, residentTotals, snapshot };
-}
-var TOUCH_HISTORY_MAX, TOUCH_HISTORY_KEEP, MUTATION_KINDS;
-var init_resident_ledger = __esm({
-  "lib/measurement/resident-ledger.js"() {
-    TOUCH_HISTORY_MAX = 128;
-    TOUCH_HISTORY_KEEP = 64;
-    MUTATION_KINDS = /* @__PURE__ */ new Set(["replace-fragments", "merge-fragments", "adjust-total"]);
-  }
-});
-
-// lib/measurement/usage.js
-var stockOf;
-var init_usage = __esm({
-  "lib/measurement/usage.js"() {
-    stockOf = ({ input, cacheRead, cacheWrite }) => input + cacheRead + cacheWrite;
-  }
-});
-
-// lib/measurement/engine.js
-function invariant3(ok, message) {
-  if (!ok) throw new Error(`measurement engine invariant: ${message}`);
-}
-function isTokenCount2(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-function emaStep(prevG, gInput) {
-  const level = ALPHA_EMA * gInput + (1 - ALPHA_EMA) * prevG;
-  return Math.max(prevG - G_DELTA_CAP, Math.min(prevG + G_DELTA_CAP, level));
-}
-function effectiveG(gEma) {
-  return Math.max(Number.isFinite(gEma) ? gEma : G_FLOOR, G_FLOOR);
-}
-function deriveQuantities({ L, bDefault, cRatio, g }) {
-  const baselineValid = bDefault > 0 && cRatio > 0;
-  const x = baselineValid ? L / bDefault : 1;
-  const dhat = baselineValid ? nucleus(cRatio, g, bDefault) : null;
-  return { baselineValid, x, dhat };
-}
-function diagnostic2(code, message) {
-  return { scope: "measurement-engine", code, message };
-}
-function createMeasurementEngine({ resolveModelPolicy, resolveResourcePolicy } = {}) {
-  invariant3(typeof resolveModelPolicy === "function", "resolveModelPolicy must be a function");
-  invariant3(typeof resolveResourcePolicy === "function", "resolveResourcePolicy must be a function");
-  let segmentSeq = 0;
-  let turnSeq = 0;
-  let pendingTurn = false;
-  let foldedSeq = 0;
-  let calls = [];
-  let epochModel = null;
-  let latestMeasuredModel = null;
-  let epochPolicy = null;
-  let stepsById = /* @__PURE__ */ new Map();
-  let segmentSteps = [];
-  let pendingResiduals = [];
-  let gEma = null;
-  let ledger = createResidentLedger();
-  let dead = 0;
-  let sessionFloor = 0;
-  let settlementCursor = null;
-  let deferred = { total: 0, byPath: /* @__PURE__ */ new Map() };
-  let resourceGrowth = /* @__PURE__ */ new Map();
-  let resourceOverrides = /* @__PURE__ */ new Map();
-  let resourcePolicyByKey = /* @__PURE__ */ new Map();
-  let frames = [];
-  let heldRecall = null;
-  let recordedTokens = /* @__PURE__ */ new Map();
-  let defaultFold = null;
-  let segmentStartTurn = 0;
-  let segmentOutputSum = 0;
-  let segmentUsageCount = 0;
-  let segmentInputSum = 0;
-  let segmentFirstTs = null;
-  let segmentLastTs = null;
-  let segmentLPeak = 0;
-  let segmentGMin = Infinity;
-  function openFreshSegment() {
-    segmentSeq += 1;
-    epochModel = null;
-    latestMeasuredModel = null;
-    epochPolicy = null;
-    stepsById = /* @__PURE__ */ new Map();
-    segmentSteps = [];
-    pendingResiduals = [];
-    gEma = G_FLOOR;
-    ledger = createResidentLedger();
-    dead = 0;
-    sessionFloor = 0;
-    settlementCursor = null;
-    deferred = { total: 0, byPath: /* @__PURE__ */ new Map() };
-    resourceGrowth = /* @__PURE__ */ new Map();
-    resourceOverrides = /* @__PURE__ */ new Map();
-    resourcePolicyByKey = /* @__PURE__ */ new Map();
-    frames = [];
-    heldRecall = null;
-    recordedTokens = /* @__PURE__ */ new Map();
-    defaultFold = null;
-    segmentStartTurn = turnSeq;
-    segmentOutputSum = 0;
-    segmentUsageCount = 0;
-    segmentInputSum = 0;
-    segmentFirstTs = null;
-    segmentLastTs = null;
-    segmentLPeak = 0;
-    segmentGMin = Infinity;
-  }
-  function readModelPolicy(raw) {
-    if (raw === null || typeof raw !== "object") return null;
-    const { cRatio, contextCapacity } = raw;
-    if (!(typeof cRatio === "number" && Number.isFinite(cRatio) && cRatio > 0)) return null;
-    if (!(typeof contextCapacity === "number" && Number.isFinite(contextCapacity) && contextCapacity > 0)) return null;
-    return { cRatio, contextCapacity };
-  }
-  function resolveEpochPolicy(modelId, diagnostics) {
-    let raw = null;
-    try {
-      raw = resolveModelPolicy(modelId);
-    } catch (error2) {
-      diagnostics.push(diagnostic2("model_policy_failed", `model policy resolver threw: ${error2.message}`));
-    }
-    const policy = readModelPolicy(raw);
-    if (policy) return policy;
-    diagnostics.push(diagnostic2(
-      "model_policy_invalid",
-      `model policy for ${String(modelId)} is unusable; falling back to the resolver default`
-    ));
-    let fallback = null;
-    try {
-      fallback = readModelPolicy(resolveModelPolicy(null));
-    } catch (error2) {
-      diagnostics.push(diagnostic2("model_policy_failed", `default model policy resolver threw: ${error2.message}`));
-    }
-    return fallback;
-  }
-  function resolveResourceEntry(resourceKey, diagnostics) {
-    let raw = null;
-    try {
-      raw = resolveResourcePolicy(resourceKey);
-    } catch (error2) {
-      diagnostics.push(diagnostic2("resource_policy_failed", `resource policy resolver threw: ${error2.message}`));
-    }
-    if (raw === null || typeof raw !== "object" || typeof raw.selectedByDefault !== "boolean") {
-      diagnostics.push(diagnostic2(
-        "resource_policy_invalid",
-        `resource policy for ${String(resourceKey)} is unusable; defaulting to selected`
-      ));
-      return { selectedByDefault: true, defaultDiscardReason: null };
-    }
-    const reason = raw.defaultDiscardReason;
-    return {
-      selectedByDefault: raw.selectedByDefault,
-      defaultDiscardReason: typeof reason === "string" && reason.length > 0 ? reason : null
-    };
-  }
-  function policySignature() {
-    const parts2 = [epochPolicy ? epochPolicy.cRatio : null, epochPolicy ? epochPolicy.contextCapacity : null];
-    for (const [resourceKey, entry] of resourcePolicyByKey) {
-      parts2.push(resourceKey, entry.selectedByDefault, entry.defaultDiscardReason);
-    }
-    for (const [resourceKey, value] of resourceOverrides) parts2.push(resourceKey, value);
-    return JSON.stringify(parts2);
-  }
-  function selectedUnder(overrides, resourceKey) {
-    const override = overrides.get(resourceKey);
-    if (override === "include") return true;
-    if (override === "exclude") return false;
-    const entry = resourcePolicyByKey.get(resourceKey);
-    return entry ? entry.selectedByDefault : true;
-  }
-  function selectorOf(overrides) {
-    return (resourceKey) => selectedUnder(overrides, resourceKey);
-  }
-  function isSelected(resourceKey) {
-    return selectedUnder(resourceOverrides, resourceKey);
-  }
-  function recordFrame(step, growth, mainCallOrdinal, recall, p) {
-    const resourceTokens = /* @__PURE__ */ new Map();
-    const totals = ledger.residentTotals();
-    const present = /* @__PURE__ */ new Set();
-    for (const { resourceKey, tokens } of totals) {
-      present.add(resourceKey);
-      if (recordedTokens.get(resourceKey) === tokens) continue;
-      resourceTokens.set(resourceKey, tokens);
-      recordedTokens.set(resourceKey, tokens);
-    }
-    for (const [resourceKey, tokens] of recordedTokens) {
-      if (!(tokens > 0) || present.has(resourceKey)) continue;
-      resourceTokens.set(resourceKey, 0);
-      recordedTokens.set(resourceKey, 0);
-    }
-    const frame = {
-      seq: step.foldedSeq,
-      L: step.L,
-      growth,
-      resourceTokens,
-      mainCallOrdinal,
-      S: stockOf(step.usage),
-      ...recall === null ? {} : { recall },
-      ...p === null ? {} : { p }
-    };
-    frames.push(frame);
-    return frame;
-  }
-  function foldFor(selector) {
-    return epochPolicy ? createPathFold({ dead, R: epochPolicy.cRatio, selector }) : null;
-  }
-  function stampOf(point) {
-    return {
-      bDefault: point.bDefault,
-      x: point.x,
-      u: point.u,
-      pp: point.pp,
-      mf: point.mf,
-      mfLocal: point.mfLocal,
-      br: point.br,
-      deltaW: point.deltaW
-    };
-  }
-  function scenarioPoints(selector) {
-    const fold = foldFor(selector);
-    return fold ? { points: frames.map((frame) => fold.push(frame)), gBar: fold.rate(), gPhys: fold.physicalRate() } : { points: [], gBar: 0, gPhys: 0 };
-  }
-  function stampNewFrame(step, frame) {
-    if (frames.length === 1) defaultFold = foldFor(isSelected);
-    step.stamp = defaultFold ? stampOf(defaultFold.push(frame)) : null;
-  }
-  function restampSegment() {
-    defaultFold = foldFor(isSelected);
-    const bySeq = new Map(segmentSteps.map((step) => [step.foldedSeq, step]));
-    for (const step of segmentSteps) step.stamp = null;
-    if (!defaultFold) return;
-    for (const frame of frames) bySeq.get(frame.seq).stamp = stampOf(defaultFold.push(frame));
-  }
-  function stampedPoints() {
-    const points = [];
-    for (const step of segmentSteps) if (step.stamp) points.push(step.stamp);
-    return points;
-  }
-  function describeScenario(points) {
-    const last = points[points.length - 1];
-    const relabelled = points.map((p) => ({ u: p.u, pp: p.pp, x: 1 + (p.x - 1) * p.bDefault / last.bDefault }));
-    const fit = fitAffine(relabelled);
-    return {
-      u: last.u,
-      pp: last.pp,
-      mf: last.mf,
-      mfLocal: last.mfLocal,
-      br: last.br,
-      bDefault: last.bDefault,
-      reference: fit ? { a: fit.a, d: fit.d, provisional: last.u < 1 } : null,
-      ...landmarksOf(fit, last.mf)
-    };
-  }
-  function bDefaultOf(totals) {
-    let sum = dead;
-    for (const { resourceKey, tokens } of totals) if (isSelected(resourceKey)) sum += tokens;
-    return sum;
-  }
-  function residentTotalOf(totals) {
-    let sum = dead;
-    for (const { tokens } of totals) sum += tokens;
-    return sum;
-  }
-  function readUsage(raw) {
-    invariant3(raw !== null && typeof raw === "object", "step usage must be an object");
-    for (const key of USAGE_KEYS) {
-      invariant3(isTokenCount2(raw[key]), `step usage ${key} must be a non-negative finite number`);
-    }
-    return { input: raw.input, output: raw.output, cacheRead: raw.cacheRead, cacheWrite: raw.cacheWrite };
-  }
-  function readRecall(raw) {
-    if (raw === void 0) return null;
-    invariant3(raw !== null && typeof raw === "object", "step recall must be an object");
-    invariant3(Number.isSafeInteger(raw.priced) && raw.priced >= 0, "step recall count must be a non-negative integer");
-    invariant3(isTokenCount2(raw.net), "step recall net must be a non-negative finite number");
-    return { priced: raw.priced, net: raw.net };
-  }
-  function mergedRecall(held, recall) {
-    if (held === null || recall === null) return held ?? recall;
-    return { priced: held.priced + recall.priced, net: held.net + recall.net };
-  }
-  function readShare(raw) {
-    if (raw === void 0) return null;
-    invariant3(typeof raw === "number" && raw >= 0 && raw <= 1, "step share must be a number between 0 and 1");
-    return raw;
-  }
-  function readTimestamp(raw) {
-    if (raw === void 0 || raw === null) return null;
-    invariant3(typeof raw === "number" && Number.isFinite(raw), "step timestamp must be a finite number or null");
-    return raw;
-  }
-  function ingestResidual(record2) {
-    invariant3(
-      typeof record2.groupKey === "string" && record2.groupKey.length > 0,
-      "residual groupKey must be a non-empty string"
-    );
-    invariant3(isTokenCount2(record2.weight), "residual weight must be a non-negative finite number");
-    pendingResiduals.push({
-      groupKey: record2.groupKey,
-      weight: record2.weight,
-      hadError: record2.hadError === true,
-      meta: record2.meta ?? null,
-      turn: turnSeq,
-      foldedSeq
-    });
-  }
-  function ingestEffect(record2, result) {
-    const applied = ledger.applyEffect(record2, { turn: turnSeq, foldedSeq });
-    for (const { resourceKey, growth } of applied.positiveResourceDeltas) {
-      resourceGrowth.set(resourceKey, (resourceGrowth.get(resourceKey) || 0) + growth);
-    }
-    for (const resourceKey of applied.newResourceKeys) {
-      result.newResourceKeys.push(resourceKey);
-      resourcePolicyByKey.set(resourceKey, resolveResourceEntry(resourceKey, result.diagnostics));
-    }
-    for (const entry of applied.diagnostics) result.diagnostics.push(entry);
-  }
-  function reviseStep(existing, record2, usage, usageTotal, timestamp, result) {
-    if (record2.model !== void 0 && record2.model !== existing.model) {
-      result.diagnostics.push(diagnostic2(
-        "step_model_conflict",
-        `step ${existing.id} keeps its accepted model ${String(existing.model)}`
-      ));
-    }
-    if (usageTotal < existing.usageTotal) {
-      result.diagnostics.push(diagnostic2(
-        "usage_revision_ignored",
-        `step ${existing.id} keeps its higher-total usage`
-      ));
-      return;
-    }
-    segmentOutputSum += usage.output - existing.usage.output;
-    segmentInputSum += usage.input - existing.usage.input;
-    existing.usage = usage;
-    existing.usageTotal = usageTotal;
-    existing.timestamp = timestamp;
-    if (Number.isFinite(timestamp)) segmentLastTs = timestamp;
-    result.revisedCalls += 1;
-  }
-  function settle({ L, totalStock, residentTotal, totals }) {
-    const cursor = settlementCursor;
-    const deltaResident = residentTotal - cursor.residentTotal;
-    const resourceDeltas = /* @__PURE__ */ new Map();
-    const present = /* @__PURE__ */ new Set();
-    for (const { resourceKey, tokens } of totals) {
-      present.add(resourceKey);
-      const delta = tokens - (cursor.resourceTotals.get(resourceKey) ?? 0);
-      if (delta !== 0) resourceDeltas.set(resourceKey, delta);
-    }
-    for (const [resourceKey, tokens] of cursor.resourceTotals) {
-      if (!present.has(resourceKey)) resourceDeltas.set(resourceKey, -tokens);
-    }
-    let deltaL = L - cursor.L;
-    if (cursor.L < sessionFloor && deltaL > 0) deltaL = Math.max(0, L - sessionFloor);
-    const pathDeltas = resourceGrowth;
-    let attributable = 0;
-    for (const d of pathDeltas.values()) if (d > 0) attributable += d;
-    const trialDeferred = { total: deferred.total, byPath: new Map(deferred.byPath) };
-    const settled = settleDeferred(deltaL, deltaResident, pathDeltas, trialDeferred);
-    const escaped = settled.banked - attributable;
-    invariant3(
-      escaped <= SETTLEMENT_EPSILON,
-      `resident growth of ${escaped} escaped per-resource attribution and cannot be banked`
-    );
-    deferred = trialDeferred;
-    resourceGrowth = /* @__PURE__ */ new Map();
-    let deltaStock = totalStock - cursor.totalStock;
-    if (cursor.totalStock < sessionFloor && deltaStock > 0) deltaStock = Math.max(0, totalStock - sessionFloor);
-    const unplacedGrowth = Math.max(0, deltaStock - deltaResident);
-    gEma = emaStep(gEma, unplacedGrowth);
-    distributeResidual(unplacedGrowth);
-    return { stock: deltaStock, resources: resourceDeltas };
-  }
-  function distributeResidual(residual) {
-    if (pendingResiduals.length === 0) return;
-    const candidates = pendingResiduals;
-    pendingResiduals = [];
-    if (!(residual > 0)) return;
-    let totalWeight = 0;
-    for (const candidate of candidates) totalWeight += candidate.weight;
-    for (const candidate of candidates) {
-      const tokens = totalWeight > 0 ? residual * (candidate.weight / totalWeight) : residual / candidates.length;
-      if (!(tokens > 0)) continue;
-      ledger.applyResidualAllocation({
-        groupKey: candidate.groupKey,
-        tokens,
-        turn: candidate.turn,
-        foldedSeq: candidate.foldedSeq,
-        hadError: candidate.hadError,
-        meta: candidate.meta
-      });
-    }
-  }
-  function updateSegmentExtrema(L) {
-    segmentLPeak = Math.max(segmentLPeak, L);
-    segmentGMin = Math.min(segmentGMin, effectiveG(gEma));
-  }
-  function acceptNewStep(record2, usage, usageTotal, timestamp, result) {
-    const totalStock = stockOf(usage);
-    const model = record2.model ?? null;
-    const firstOfEpoch = segmentSteps.length === 0;
-    const share = readShare(record2.p);
-    if (totalStock > 0 && frames.length > 0) {
-      invariant3(
-        mainCallsBetween(frames.at(-1).mainCallOrdinal, record2.mainCallOrdinal) >= 1,
-        "a frame's main call must come after the previous frame's"
-      );
-    }
-    const totals = ledger.residentTotals();
-    if (settlementCursor === null && totalStock > 0) {
-      dead = totalStock - Math.min(totalStock, residentTotalOf(totals));
-      sessionFloor = totalStock;
-      pendingResiduals = [];
-    }
-    const residentTotal = residentTotalOf(totals);
-    const miss = settlementCursor !== null && classifyMiss({ cacheRead: usage.cacheRead, prevL: settlementCursor.L });
-    const L = miss ? totalStock : usage.cacheRead;
-    let growth = null;
-    if (settlementCursor !== null) {
-      growth = settle({ L, totalStock, residentTotal, totals });
-    } else {
-      if (gEma === null) gEma = G_FLOOR;
-      resourceGrowth = /* @__PURE__ */ new Map();
-    }
-    if (pendingTurn || turnSeq === 0) {
-      turnSeq += 1;
-      pendingTurn = false;
-    }
-    foldedSeq += 1;
-    if (firstOfEpoch) {
-      epochModel = model;
-      epochPolicy = resolveEpochPolicy(model, result.diagnostics);
-    }
-    latestMeasuredModel = model;
-    const step = {
-      id: record2.id,
-      model,
-      timestamp,
-      usage,
-      usageTotal,
-      segment: segmentSeq,
-      L,
-      miss,
-      // Read-time cap for the display point: the belief may lead total stock during the cache-warm lag,
-      // and the invariant-safe value is what a chart may show. The cursor below keeps the uncapped belief
-      // so the next step's Δresident stays correct.
-      bAtCall: Math.min(residentTotal, totalStock),
-      gAtCall: effectiveG(gEma),
-      turn: turnSeq,
-      foldedSeq,
-      stamp: null
-    };
-    stepsById.set(step.id, step);
-    segmentSteps.push(step);
-    calls.push(step);
-    segmentOutputSum += usage.output;
-    segmentUsageCount += 1;
-    segmentInputSum += usage.input;
-    if (Number.isFinite(timestamp)) {
-      if (segmentFirstTs === null) segmentFirstTs = timestamp;
-      segmentLastTs = timestamp;
-    }
-    updateSegmentExtrema(L);
-    const recall = mergedRecall(heldRecall, readRecall(record2.recall));
-    if (totalStock > 0) {
-      settlementCursor = { L, totalStock, residentTotal, resourceTotals: new Map(totals.map((t) => [t.resourceKey, t.tokens])) };
-      heldRecall = null;
-      stampNewFrame(step, recordFrame(step, growth, record2.mainCallOrdinal, recall, share));
-    } else {
-      heldRecall = recall;
-    }
-    result.newCalls += 1;
-  }
-  function ingestStep(record2, result) {
-    invariant3(typeof record2.id === "string" && record2.id.length > 0, "step id must be a non-empty string");
-    const usage = readUsage(record2.usage);
-    const timestamp = readTimestamp(record2.timestamp);
-    let usageTotal = 0;
-    for (const key of USAGE_KEYS) usageTotal += usage[key];
-    const existing = stepsById.get(record2.id);
-    if (existing) {
-      reviseStep(existing, record2, usage, usageTotal, timestamp, result);
-      return;
-    }
-    acceptNewStep(record2, usage, usageTotal, timestamp, result);
-  }
-  function ingest(records) {
-    invariant3(Array.isArray(records), "ingest requires an array of records");
-    const result = {
-      newCalls: 0,
-      revisedCalls: 0,
-      newResourceKeys: [],
-      closedSegments: [],
-      diagnostics: []
-    };
-    for (const record2 of records) {
-      invariant3(record2 !== null && typeof record2 === "object", "record must be an object");
-      switch (record2.type) {
-        case "turn-boundary":
-          pendingTurn = true;
-          break;
-        case "epoch": {
-          const closed = finalizeSegment();
-          if (closed) result.closedSegments.push(closed);
-          break;
-        }
-        case "residual":
-          ingestResidual(record2);
-          break;
-        case "effect":
-          ingestEffect(record2, result);
-          break;
-        case "step":
-          ingestStep(record2, result);
-          break;
-        default:
-          invariant3(false, `unsupported record type: ${String(record2.type)}`);
-      }
-    }
-    return result;
-  }
-  function finalizeSegment() {
-    if (segmentSteps.length === 0) {
-      openFreshSegment();
-      return null;
-    }
-    const closing = ledger.snapshot();
-    const corrections = new Map(deferred.byPath);
-    const steps = segmentSteps.map((step) => ({
-      id: step.id,
-      foldedSeq: step.foldedSeq,
-      timestamp: step.timestamp,
-      usage: { ...step.usage }
-    }));
-    const closingDead = dead;
-    const paths = [];
-    let bTotal = closingDead;
-    for (const resource of closing.resources) {
-      const tokens = resourceTokensOf(resource, corrections.get(resource.resourceKey) || 0);
-      if (!(tokens > 0)) continue;
-      paths.push({ path: resource.resourceKey, tokens });
-      bTotal += tokens;
-    }
-    paths.sort((a, b) => b.tokens - a.tokens);
-    const cRatio = epochPolicy ? epochPolicy.cRatio : null;
-    const g = effectiveG(gEma);
-    let brPeak = 0, ppPeak = 0, turnAtBrAmber = null, last = null;
-    for (const step of segmentSteps) {
-      if (!step.stamp) continue;
-      last = step.stamp;
-      brPeak = Math.max(brPeak, step.stamp.br);
-      if (turnAtBrAmber === null && step.stamp.u >= 1 && step.stamp.br >= BR_AMBER) {
-        turnAtBrAmber = step.turn - segmentStartTurn;
-      }
-      ppPeak = Math.max(ppPeak, step.stamp.pp);
-    }
-    const oAvg = segmentUsageCount > 0 ? segmentOutputSum / segmentUsageCount : null;
-    const durationMs = Number.isFinite(segmentFirstTs) && Number.isFinite(segmentLastTs) ? segmentLastTs - segmentFirstTs : null;
-    const closed = {
-      segment: segmentSeq,
-      epochModel,
-      steps,
-      metrics: {
-        lFloor: closingDead,
-        bTotal,
-        lPeak: segmentLPeak,
-        gFinal: g,
-        oAvg,
-        cRatio,
-        turns: turnSeq - segmentStartTurn,
-        durationMs,
-        totalTokensRead: Number.isFinite(segmentInputSum) ? segmentInputSum : null,
-        mf: last ? last.mf : null,
-        ppExit: last ? last.pp : null,
-        brExit: last ? last.br : null,
-        brPeak,
-        ppPeak,
-        p0: cRatio > 0 && g > 0 ? closingDead / (cRatio * g) : null,
-        bAxis: g > 0 && segmentUsageCount > 0 ? 2 * oAvg / g : null,
-        xAxis: closingDead > 0 ? segmentLPeak / closingDead : null,
-        gMin: Number.isFinite(segmentGMin) ? segmentGMin : null,
-        turnAtBrAmber
-      },
-      paths
-    };
-    const { rateLamp } = readView();
-    const lastStep = segmentSteps.at(-1);
-    lastStep.amberStockL = rateLamp.reference?.provisional ? null : amberStockOf(rateLamp, stockOf(lastStep.usage));
-    openFreshSegment();
-    return closed;
-  }
-  function closeCurrentSegment() {
-    const closed = finalizeSegment();
-    return { closedSegments: closed ? [closed] : [], diagnostics: [] };
-  }
-  function readView() {
-    const lastStep = segmentSteps.length ? segmentSteps[segmentSteps.length - 1] : null;
-    const stamp = lastStep ? lastStep.stamp : null;
-    const L = lastStep ? lastStep.L : 0;
-    const B = lastStep ? lastStep.bAtCall : 0;
-    const bDefault = stamp ? stamp.bDefault : 0;
-    const g = effectiveG(gEma);
-    const cRatio = epochPolicy ? epochPolicy.cRatio : null;
-    const q = deriveQuantities({ L, bDefault, cRatio: cRatio ?? 0, g: defaultFold ? defaultFold.rate() : 0 });
-    const lCap = epochPolicy ? epochPolicy.contextCapacity - RESERVED_OUTPUT - CTX_SAFETY_MARGIN : null;
-    const scenario = q.baselineValid && stamp ? describeScenario(stampedPoints()) : null;
-    const rateLamp = scenario ? {
-      reliable: true,
-      basis: "fullCarry",
-      L_read: L,
-      L_cap: lCap,
-      B_post: B,
-      B_rebuild: B,
-      B_default: bDefault,
-      C_RATIO: cRatio,
-      x_display: q.x,
-      dhat: q.dhat,
-      uInst: q.dhat > 0 ? (q.x - 1) / q.dhat : null,
-      gEma: g,
-      ...scenario
-    } : { reliable: false, unavailableReason: "insufficient_data" };
-    return {
-      x: q.x,
-      dhat: q.dhat,
-      L,
-      B,
-      bDefault,
-      g,
-      cRatio,
-      rateLamp,
-      u: scenario ? scenario.u : null,
-      pp: scenario ? scenario.pp : null,
-      mf: scenario ? scenario.mf : null,
-      br: scenario ? scenario.br : null,
-      xSweet: scenario ? scenario.xSweet : null,
-      totalStock: settlementCursor ? settlementCursor.totalStock : 0,
-      usage: lastStep ? { ...lastStep.usage } : null
-    };
-  }
-  function getStatus() {
-    const view = readView();
-    return {
-      L: view.L,
-      B: view.B,
-      bDefault: view.bDefault,
-      g: view.g,
-      x: view.x,
-      dhat: view.dhat,
-      xSweet: view.xSweet,
-      u: view.u,
-      pp: view.pp,
-      mf: view.mf,
-      br: view.br,
-      model: epochModel,
-      latestMeasuredModel,
-      cRatio: view.cRatio,
-      segment: segmentSeq,
-      apiCalls: segmentSteps.length,
-      turnSeq,
-      usage: view.usage,
-      rateLamp: view.rateLamp
-    };
-  }
-  function getHistory() {
-    return calls.map((step) => {
-      const B = step.bAtCall;
-      const L = stockOf(step.usage);
-      return {
-        ts: step.timestamp,
-        segment: step.segment,
-        L,
-        B,
-        x: step.stamp ? step.stamp.x : 1,
-        bDefault: step.stamp ? step.stamp.bDefault : null,
-        u: step.stamp ? step.stamp.u : null,
-        pp: step.stamp ? step.stamp.pp : null,
-        g: step.gAtCall,
-        miss: step.miss === true,
-        cacheRead: step.usage.cacheRead,
-        cacheWrite: step.usage.cacheWrite,
-        turnSeq: step.turn,
-        foldedSeq: step.foldedSeq,
-        ...step.amberStockL === void 0 ? {} : { amberStockL: step.amberStockL }
-      };
-    });
-  }
-  function lineNumbersOf(resource) {
-    const out2 = [];
-    for (const key of resource.fragments.keys()) if (typeof key === "number" && Number.isFinite(key)) out2.push(key);
-    return out2.sort((a, b) => a - b);
-  }
-  function heldLines() {
-    return new Map(ledger.snapshot().resources.map((resource) => [resource.resourceKey, lineNumbersOf(resource)]));
-  }
-  function getBucketData() {
-    const totals = ledger.residentTotals();
-    const residentTotal = residentTotalOf(totals);
-    const totalStock = settlementCursor ? settlementCursor.totalStock : 0;
-    const B = settlementCursor ? Math.min(residentTotal, totalStock) : residentTotal;
-    const lastStep = segmentSteps.length ? segmentSteps[segmentSteps.length - 1] : null;
-    const closing = ledger.snapshot();
-    const paths = [];
-    for (const resource of closing.resources) {
-      const tokens = resourceTokensOf(resource);
-      if (!(tokens > 0)) continue;
-      const totalSpent = Math.max(tokens, Math.round(resource.accumulatedSpend));
-      const entry = resourcePolicyByKey.get(resource.resourceKey);
-      paths.push({
-        path: resource.resourceKey,
-        tokens,
-        lastTurn: resource.lastTurn,
-        lastCallSeq: resource.lastCallSeq,
-        totalSpent,
-        churn: totalSpent / tokens,
-        efficiency: Math.round(tokens / totalSpent * 100),
-        readCount: resource.readCount,
-        editCount: resource.editCount,
-        touchSeqs: resource.touches,
-        pureRereads: resource.pureRereads,
-        defaultSelected: entry ? entry.selectedByDefault : true,
-        defaultDiscardReason: entry ? entry.defaultDiscardReason : null,
-        userOverride: resourceOverrides.get(resource.resourceKey) || null,
-        lineNumbers: lineNumbersOf(resource),
-        fullSnapshot: resource.fullSnapshot
-      });
-    }
-    paths.sort((a, b) => b.tokens - a.tokens);
-    const residual = closing.residuals.map((group) => ({
-      groupKey: group.groupKey,
-      tokens: group.tokens,
-      count: group.count,
-      lastTurn: group.lastTurn,
-      lastCallSeq: group.lastCallSeq,
-      touchSeqs: group.touches,
-      meta: group.meta
-    })).sort((a, b) => b.tokens - a.tokens);
-    return {
-      dead,
-      paths,
-      residual,
-      totalB: B,
-      totalL: lastStep ? lastStep.L : 0,
-      bDefault: bDefaultOf(totals),
-      // Read off the same cursor stock the residual candidates are drawn from, not off L: the
-      // remainder a consumer derives by subtracting the allocated groups from this total then sits
-      // on the channel those groups came from, where a cacheRead-channel total would fall short by
-      // a tool result the stock already carries.
-      totalResidualRaw: totalStock - B,
-      totalResidual: Math.max(0, totalStock - B),
-      currentTurnSeq: turnSeq,
-      segment: segmentSeq
-    };
-  }
-  function getHandoffMeasurement() {
-    const view = readView();
-    const closing = ledger.snapshot();
-    const paths = [];
-    for (const resource of closing.resources) {
-      const tokens = resourceTokensOf(resource);
-      if (!(tokens > 0)) continue;
-      paths.push({
-        path: resource.resourceKey,
-        tokens,
-        lastTurn: resource.lastTurn,
-        fullSnapshot: resource.fullSnapshot,
-        lineNumbers: lineNumbersOf(resource)
-      });
-    }
-    paths.sort((a, b) => b.tokens - a.tokens);
-    return {
-      segment: segmentSeq,
-      turnSeq,
-      epochModel,
-      measurement: {
-        L: view.L,
-        B: view.B,
-        bDefault: view.bDefault,
-        g: view.g,
-        gBar: defaultFold ? defaultFold.rate() : 0,
-        mf: view.mf,
-        br: view.br,
-        u: view.u,
-        pp: view.pp,
-        x: view.x,
-        dhat: view.dhat,
-        cRatio: view.cRatio,
-        dead,
-        sessionFloor
-      },
-      paths
-    };
-  }
-  function readRateLampFrame(sinceFoldedSeq, qualifiedCalls2 = null) {
-    const view = readView();
-    const qualified = qualifiedCalls2 !== null;
-    const steps = qualified ? segmentSteps.slice(0, qualifiedCalls2) : segmentSteps;
-    const samples = [];
-    for (const step of steps) {
-      if (!(step.foldedSeq > sinceFoldedSeq)) continue;
-      const sample = { seq: step.foldedSeq, reliable: view.rateLamp.reliable, turnSeq: step.turn, L_read: step.L };
-      if (view.rateLamp.reliable) {
-        sample.deltaW = step.stamp ? step.stamp.deltaW : null;
-        sample.mf = step.stamp ? step.stamp.mfLocal : null;
-      } else {
-        sample.unavailableReason = view.rateLamp.unavailableReason;
-      }
-      samples.push(sample);
-    }
-    const beforeSegment = (segmentSteps.length > 0 ? segmentSteps[0].foldedSeq : foldedSeq + 1) - 1;
-    return {
-      status: view.rateLamp,
-      progress: { segment: segmentSeq, measuredCalls: segmentSteps.length, sinceFoldedSeq },
-      samples,
-      turnSeq,
-      foldedCallSeq: qualified ? steps.length > 0 ? steps.at(-1).foldedSeq : beforeSegment : foldedSeq,
-      ...qualified ? { qualified: true } : {}
-    };
-  }
-  function parseOverrides(overrides) {
-    invariant3(
-      overrides !== null && typeof overrides === "object" && !Array.isArray(overrides),
-      "resource overrides must be a plain object"
-    );
-    const warnings = [];
-    const known = new Set(ledger.residentTotals().map((total) => total.resourceKey));
-    const next = /* @__PURE__ */ new Map();
-    for (const [resourceKey, value] of Object.entries(overrides)) {
-      if (!resourceKey || !known.has(resourceKey)) {
-        warnings.push({ code: "unknown_resource", resourceKey, value });
-        continue;
-      }
-      if (value !== "include" && value !== "exclude") {
-        warnings.push({ code: "invalid_override_value", resourceKey, value });
-        continue;
-      }
-      next.set(resourceKey, value);
-    }
-    return { next, warnings };
-  }
-  function replaceResourceOverrides(overrides) {
-    const { next, warnings } = parseOverrides(overrides);
-    let changed2 = next.size !== resourceOverrides.size;
-    if (!changed2) {
-      for (const [resourceKey, value] of next) {
-        if (resourceOverrides.get(resourceKey) !== value) {
-          changed2 = true;
-          break;
-        }
-      }
-    }
-    resourceOverrides = next;
-    if (changed2) restampSegment();
-    return { changed: changed2, warnings, diagnostics: [] };
-  }
-  function refreshReadPolicies() {
-    const diagnostics = [];
-    const before = policySignature();
-    if (segmentSteps.length > 0) epochPolicy = resolveEpochPolicy(epochModel, diagnostics);
-    for (const resourceKey of [...resourcePolicyByKey.keys()]) {
-      resourcePolicyByKey.set(resourceKey, resolveResourceEntry(resourceKey, diagnostics));
-    }
-    const changed2 = policySignature() !== before;
-    if (changed2) restampSegment();
-    return { changed: changed2, diagnostics };
-  }
-  function readScenario(overrides) {
-    const { next, warnings } = parseOverrides(overrides);
-    const view = readView();
-    if (!view.rateLamp.reliable) return { reliable: false };
-    const { points, gBar, gPhys } = scenarioPoints(selectorOf(next));
-    return {
-      reliable: true,
-      gBar,
-      gPhys,
-      trajectory: points.filter((p) => p.pp !== null).map((p) => ({ seq: p.seq, x: p.x, u: p.u, pp: p.pp })),
-      ...describeScenario(points),
-      wallP: wallPositionFor(view.cRatio),
-      warnings
-    };
-  }
-  return {
-    ingest,
-    closeCurrentSegment,
-    getStatus,
-    getHistory,
-    getBucketData,
-    heldLines,
-    getHandoffMeasurement,
-    readRateLampFrame,
-    readScenario,
-    replaceResourceOverrides,
-    refreshReadPolicies
-  };
-}
-var USAGE_KEYS, SETTLEMENT_EPSILON;
-var init_engine = __esm({
-  "lib/measurement/engine.js"() {
-    init_constants();
-    init_l_measure();
-    init_settle();
-    init_landmarks();
-    init_bill_regret();
-    init_position();
-    init_resident_ledger();
-    init_usage();
-    USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
-    SETTLEMENT_EPSILON = 1e-6;
-  }
-});
-
-// lib/harness/claude-code/transcript-observation.js
-function normalizeTimestamp(value) {
-  if (value == null) return null;
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? null : parsed;
-}
-function readClaudeCodeRows(buffer, {
-  baseOffset = 0,
-  sourceOrdinal = 1,
-  maxBytes = buffer.length,
-  atEof = false
-} = {}) {
-  const rows = [];
-  const limit = Math.min(buffer.length, maxBytes);
-  let byte = 0;
-  let ordinal = sourceOrdinal;
-  while (byte < limit) {
-    const lf = buffer.indexOf(LF, byte);
-    if (lf === -1 || lf >= limit) break;
-    let contentEnd = lf;
-    if (contentEnd > byte && buffer[contentEnd - 1] === CR) contentEnd--;
-    const row = decodeRow(buffer, byte, contentEnd, lf + 1, baseOffset, ordinal);
-    if (row) rows.push(row);
-    ordinal++;
-    byte = lf + 1;
-  }
-  if (atEof && byte < limit) {
-    const row = decodeRow(buffer, byte, limit, limit, baseOffset, ordinal);
-    if (row) rows.push(row);
-    ordinal++;
-    byte = limit;
-  }
-  return { rows, nextOffset: baseOffset + byte, nextSourceOrdinal: ordinal };
-}
-function decodeRow(buffer, contentStart, contentEnd, byteEnd, baseOffset, ordinal) {
-  let entry;
-  try {
-    entry = JSON.parse(buffer.toString("utf8", contentStart, contentEnd));
-  } catch {
-    return null;
-  }
-  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return null;
-  return {
-    entry,
-    sourceOrdinal: ordinal,
-    sourceEntryId: typeof entry.uuid === "string" ? entry.uuid : null,
-    timestamp: normalizeTimestamp(entry.timestamp),
-    byteStart: baseOffset + contentStart,
-    byteEnd: baseOffset + byteEnd
-  };
-}
-function cacheCreationTotal(usage) {
-  const cc = usage.cache_creation;
-  if (cc && typeof cc === "object") {
-    return (cc.ephemeral_5m_input_tokens || 0) + (cc.ephemeral_1h_input_tokens || 0);
-  }
-  return usage.cache_creation_input_tokens || 0;
-}
-function normalizeClaudeCodeUsage(entry) {
-  if (!entry || entry.type !== "assistant") return null;
-  const message = entry.message;
-  if (!message || !message.usage || typeof message.usage !== "object") return null;
-  const usage = message.usage;
-  if (KNOWN_USAGE_FIELDS.some((field) => usage[field] === null)) return null;
-  const input = usage.input_tokens || 0;
-  const output = usage.output_tokens || 0;
-  const cacheRead = usage.cache_read_input_tokens || 0;
-  const cacheWrite = cacheCreationTotal(usage);
-  if (message.model === "<synthetic>" || input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0) {
-    return null;
-  }
-  return { input, output, cacheRead, cacheWrite };
-}
-function extractSkillText(entry) {
-  const content = entry.message?.content;
-  if (!Array.isArray(content)) return null;
-  let text = "";
-  for (const block of content) {
-    if (block?.type === "text" && typeof block.text === "string") text += block.text;
-  }
-  return text || null;
-}
-function isTaskNotificationRow(entry) {
-  return entry.type === "user" && typeof entry.message?.content === "string" && entry.message.content.trimStart().startsWith(TASK_NOTIFICATION_TAG);
-}
-function isClaudeCodeUserTurnBoundary(entry) {
-  if (!entry || entry.type !== "user") return false;
-  if (entry.isSidechain === true) return false;
-  if (entry.isMeta === true) return false;
-  if (entry.isCompactSummary === true) return false;
-  const message = entry.message;
-  if (!message) return false;
-  const content = message.content;
-  if (typeof content === "string") return !isTaskNotificationRow(entry);
-  if (Array.isArray(content)) return !content.some((block) => block && block.type === "tool_result");
-  return false;
-}
-function createTopology() {
-  return {
-    parentById: /* @__PURE__ */ new Map(),
-    childrenById: /* @__PURE__ */ new Map(),
-    roots: [],
-    writeOrder: [],
-    activeLeafId: null
-  };
-}
-function indexTopologyRow(topology, row) {
-  const id = row.sourceEntryId;
-  if (id === null) return;
-  const parent = row.entry.parentUuid ?? null;
-  topology.parentById.set(id, parent);
-  if (parent) {
-    let children = topology.childrenById.get(parent);
-    if (!children) {
-      children = /* @__PURE__ */ new Set();
-      topology.childrenById.set(parent, children);
-    }
-    children.add(id);
-  } else if (!topology.roots.includes(id)) {
-    topology.roots.push(id);
-  }
-  topology.writeOrder.push(id);
-}
-function newestWriteInSubtree(topology, rootId) {
-  const subtree = /* @__PURE__ */ new Set();
-  const stack = [rootId];
-  while (stack.length > 0) {
-    const id = stack.pop();
-    if (subtree.has(id)) continue;
-    subtree.add(id);
-    const children = topology.childrenById.get(id);
-    if (children) for (const child of children) stack.push(child);
-  }
-  let leaf = rootId;
-  for (const id of topology.writeOrder) if (subtree.has(id)) leaf = id;
-  return leaf;
-}
-function canonicalPath(topology, leafId) {
-  const seen = /* @__PURE__ */ new Set();
-  const reversed = [];
-  let current = leafId;
-  while (current != null) {
-    if (seen.has(current)) break;
-    seen.add(current);
-    reversed.push(current);
-    current = topology.parentById.get(current) ?? null;
-  }
-  return reversed.reverse();
-}
-function resolveCanonical(topology) {
-  const leafByRoot = topology.roots.map((rootId) => newestWriteInSubtree(topology, rootId));
-  const newestId = topology.writeOrder[topology.writeOrder.length - 1];
-  let liveIndex = topology.roots.length - 1;
-  for (let index = 0; index < leafByRoot.length; index++) {
-    if (leafByRoot[index] === newestId) liveIndex = index;
-  }
-  const acceptedIds = /* @__PURE__ */ new Set();
-  let activeLeafId = null;
-  let activePath = [];
-  for (let index = 0; index <= liveIndex; index++) {
-    activeLeafId = leafByRoot[index];
-    activePath = canonicalPath(topology, activeLeafId);
-    for (const id of activePath) acceptedIds.add(id);
-  }
-  return { acceptedIds, activeLeafId, activePath };
-}
-function messageIdFor(row) {
-  const nativeId = row.entry.message?.id;
-  return typeof nativeId === "string" && nativeId.length > 0 ? NATIVE_MESSAGE_NAMESPACE + nativeId : ROW_MESSAGE_NAMESPACE + row.sourceOrdinal;
-}
-function isToolCallId(value) {
-  return typeof value === "string" && value !== "";
-}
-function nativeModelOf(entry) {
-  const model = entry.message?.model;
-  return typeof model === "string" ? model : null;
-}
-function contentObservations(row, base, messageId) {
-  const entry = row.entry;
-  if (entry.isCompactSummary === true) return [];
-  if (entry.isMeta === true) {
-    if (!isToolCallId(entry.sourceToolUseID)) return [];
-    return [{
-      type: "skill-payload",
-      toolUseId: entry.sourceToolUseID,
-      text: extractSkillText(entry) ?? "",
-      ...base,
-      provenance: "harness"
-    }];
-  }
-  const role = entry.type === "assistant" ? "assistant" : entry.type === "user" ? "human" : null;
-  if (role === null) return [];
-  const content = entry.message?.content;
-  if (typeof content === "string") {
-    if (isTaskNotificationRow(entry)) {
-      return [{ type: "task-notification", text: content, ...base, provenance: "harness" }];
-    }
-    return [{ type: "text", role, text: content, messageId, ...base, provenance: role }];
-  }
-  if (!Array.isArray(content)) return [];
-  const observations = [];
-  for (const block of content) {
-    if (!block) continue;
-    if (block.type === "text" && typeof block.text === "string") {
-      if (block.text === "") continue;
-      observations.push({ type: "text", role, text: block.text, messageId, ...base, provenance: role });
-    } else if (block.type === "tool_use" && isToolCallId(block.id)) {
-      observations.push({
-        type: "tool-use",
-        messageId,
-        model: nativeModelOf(entry),
-        cwd: typeof entry.cwd === "string" ? entry.cwd : null,
-        toolUseId: block.id,
-        name: block.name,
-        input: block.input,
-        ...base,
-        provenance: "assistant"
-      });
-    } else if (block.type === "tool_result" && isToolCallId(block.tool_use_id)) {
-      observations.push({
-        type: "tool-result",
-        toolUseId: block.tool_use_id,
-        content: block.content,
-        // An absent is_error stays distinct from a present false: the wire reports the native field.
-        isError: block.is_error === void 0 ? void 0 : block.is_error === true,
-        // The harness's own annotation of this result row, carried through uninterpreted — the tool-name
-        // set is a product of local plugin configuration, so this layer stays name-agnostic. Present with
-        // an absent `annotation` when the row carried none, which a consumer tells from no paired result
-        // at all; the row's time is the observation's own `timestamp`.
-        resultMeta: { annotation: entry.toolUseResult },
-        ...base,
-        provenance: "harness"
-      });
-    }
-  }
-  return observations;
-}
-function observationsForRow(row, { epoch }) {
-  const base = {
-    sourceOrdinal: row.sourceOrdinal,
-    sourceEntryId: row.sourceEntryId,
-    timestamp: row.timestamp
-  };
-  const observations = [];
-  if (epoch) observations.push({ type: "epoch-boundary", ...base, provenance: "harness" });
-  if (isClaudeCodeUserTurnBoundary(row.entry)) {
-    observations.push({ type: "turn-boundary", ...base, provenance: "human" });
-  }
-  const messageId = messageIdFor(row);
-  observations.push(...contentObservations(row, base, messageId));
-  const usage = normalizeClaudeCodeUsage(row.entry);
-  if (usage) {
-    observations.push({
-      type: "usage",
-      messageId,
-      model: nativeModelOf(row.entry),
-      usage,
-      ...base,
-      provenance: "assistant"
-    });
-  }
-  return observations;
-}
-function carriesToolResult(entry) {
-  const content = entry.message?.content;
-  return Array.isArray(content) && content.some((block) => block?.type === "tool_result");
-}
-function createClaudeCodeObservationReducer() {
-  let topology = createTopology();
-  let epochOpenedForRoot = /* @__PURE__ */ new Set();
-  let unobservedIds = /* @__PURE__ */ new Set();
-  let activePath = [];
-  let firstUsageOrdinal = null;
-  function append(rows) {
-    const previousLeafId = topology.activeLeafId;
-    const kept = [];
-    for (const row of rows) {
-      if (row.entry.isSidechain === true) continue;
-      indexTopologyRow(topology, row);
-      kept.push(row);
-    }
-    const resolved = resolveCanonical(topology);
-    topology.activeLeafId = resolved.activeLeafId;
-    activePath = resolved.activePath;
-    if (previousLeafId !== null && !resolved.acceptedIds.has(previousLeafId)) {
-      return { batches: [], staleBranch: true };
-    }
-    for (const id of unobservedIds) {
-      if (resolved.acceptedIds.has(id)) return { batches: [], staleBranch: true };
-    }
-    const batches = [];
-    for (const row of kept) {
-      const id = row.sourceEntryId;
-      if (firstUsageOrdinal === null && normalizeClaudeCodeUsage(row.entry) !== null) {
-        firstUsageOrdinal = row.sourceOrdinal;
-      }
-      if (id !== null && !resolved.acceptedIds.has(id) && !(carriesToolResult(row.entry) && resolved.acceptedIds.has(topology.parentById.get(id)))) {
-        unobservedIds.add(id);
-        continue;
-      }
-      const nonFirstRoot = id !== null && topology.roots.indexOf(id) > 0;
-      const atOrAfterFirstUsage = firstUsageOrdinal !== null && row.sourceOrdinal >= firstUsageOrdinal;
-      const epoch = nonFirstRoot && atOrAfterFirstUsage && !epochOpenedForRoot.has(id);
-      if (epoch) epochOpenedForRoot.add(id);
-      const observations = observationsForRow(row, { epoch });
-      if (observations.length > 0) batches.push(observations);
-    }
-    return { batches, staleBranch: false };
-  }
-  function snapshot() {
-    return {
-      activeLeafId: topology.activeLeafId,
-      activePath: activePath.slice(),
-      roots: topology.roots.slice()
-    };
-  }
-  return { append, snapshot };
-}
-function reduceClaudeCodeSnapshot(rows) {
-  const reducer = createClaudeCodeObservationReducer();
-  const { batches } = reducer.append(rows);
-  const { activeLeafId, activePath } = reducer.snapshot();
-  return { batches, observations: batches.flat(), activeLeafId, activePath };
-}
-var NATIVE_MESSAGE_NAMESPACE, ROW_MESSAGE_NAMESPACE, KNOWN_USAGE_FIELDS, TASK_NOTIFICATION_TAG, LF, CR;
-var init_transcript_observation = __esm({
-  "lib/harness/claude-code/transcript-observation.js"() {
-    NATIVE_MESSAGE_NAMESPACE = "cc:message:";
-    ROW_MESSAGE_NAMESPACE = "cc:row:";
-    KNOWN_USAGE_FIELDS = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
-    TASK_NOTIFICATION_TAG = "<task-notification>";
-    LF = 10;
-    CR = 13;
-  }
-});
-
-// lib/harness/claude-code/source-driver.js
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-function createClaudeCodeSourceDriver({
-  sourceLocator = null,
-  firstReadableTransition = "replace",
-  open = openSync,
-  read = readSync,
-  close = closeSync,
-  stat = fstatSync
-} = {}) {
-  let locator = sourceLocator;
-  let offset = 0;
-  let nextSourceOrdinal = 1;
-  let inode = null;
-  let initialized = false;
-  let reducer = createClaudeCodeObservationReducer();
-  let pendingReplace = null;
-  let closeFailure = null;
-  function rebuild(pendingCaptureMode = null) {
-    reducer = createClaudeCodeObservationReducer();
-    offset = 0;
-    nextSourceOrdinal = 1;
-    pendingReplace = { captureMode: pendingCaptureMode };
-  }
-  function readSpan(fd, from, until) {
-    const length = Math.max(0, until - from);
-    if (length === 0) return Buffer.alloc(0);
-    const buffer = Buffer.allocUnsafe(length);
-    const bytes = read(fd, buffer, 0, length, from);
-    return buffer.subarray(0, bytes);
-  }
-  function advance({ captureMode = "live", limit = Infinity } = {}) {
-    if (closeFailure) throw closeFailure;
-    let fd;
-    try {
-      fd = open(locator, "r");
-    } catch {
-      return null;
-    }
-    try {
-      let status;
-      try {
-        status = stat(fd);
-      } catch {
-        return null;
-      }
-      if (status.size < offset || inode != null && status.ino !== inode) rebuild();
-      const until = Math.min(status.size, limit);
-      let chunk;
-      try {
-        chunk = readSpan(fd, offset, until);
-      } catch {
-        return null;
-      }
-      const reading = readClaudeCodeRows(chunk, {
-        baseOffset: offset,
-        sourceOrdinal: nextSourceOrdinal,
-        maxBytes: chunk.length
-      });
-      let appended = reducer.append(reading.rows);
-      offset = reading.nextOffset;
-      nextSourceOrdinal = reading.nextSourceOrdinal;
-      inode = status.ino;
-      if (appended.staleBranch) {
-        rebuild("replay");
-        const whole = readSpan(fd, 0, until);
-        const rebuilt = readClaudeCodeRows(whole, { maxBytes: whole.length });
-        appended = reducer.append(rebuilt.rows);
-        offset = rebuilt.nextOffset;
-        nextSourceOrdinal = rebuilt.nextSourceOrdinal;
-      }
-      if (initialized && !pendingReplace && appended.batches.length === 0) return null;
-      const transition = initialized ? pendingReplace ? "replace" : "append" : firstReadableTransition;
-      const mode = pendingReplace?.captureMode ?? captureMode;
-      initialized = true;
-      pendingReplace = null;
-      return transition === "replace" ? { transition, sourceLocator: locator, batches: appended.batches, sourceObserved: true, captureMode: mode } : { transition, batches: appended.batches, sourceObserved: true, captureMode: mode };
-    } finally {
-      try {
-        close(fd);
-      } catch (error2) {
-        closeFailure = error2;
-        throw error2;
-      }
-    }
-  }
-  return { advance, get sourceLocator() {
-    return locator;
-  } };
-}
-var init_source_driver = __esm({
-  "lib/harness/claude-code/source-driver.js"() {
-    init_transcript_observation();
-  }
-});
-
-// lib/measurement-projection.js
-function emptyFacts() {
-  return { toolUseIds: /* @__PURE__ */ new Set(), loadToken: null, pathEvents: [] };
-}
-function stepRowFor(step, facts) {
-  return {
-    foldedSeq: step.foldedSeq,
-    ts: step.timestamp,
-    input: step.usage.input,
-    output: step.usage.output,
-    cacheRead: step.usage.cacheRead,
-    cacheCreation: step.usage.cacheWrite,
-    toolCalls: facts ? facts.toolUseIds.size : 0,
-    loadToken: facts ? facts.loadToken : null
-  };
-}
-function joinFacts(factsByStepId, closedSegment) {
-  const steps = [];
-  const events = [];
-  for (const step of closedSegment.steps) {
-    const facts = factsByStepId.get(step.id) ?? null;
-    steps.push(stepRowFor(step, facts));
-    if (!facts) continue;
-    let eventOrdinal = 0;
-    for (const event of facts.pathEvents) {
-      events.push({
-        foldedSeq: step.foldedSeq,
-        eventOrdinal: eventOrdinal++,
-        path: event.path,
-        rawPath: event.rawPath,
-        toolType: event.toolType,
-        isFullRead: event.isFullRead
-      });
-    }
-  }
-  return { steps, events };
-}
-function createMeasurementProjection({
-  scope,
-  context,
-  captureSources,
-  interpretToolUse,
-  completeToolResult,
-  interpretSkillPayload: interpretSkillPayload2
-}) {
-  const invariantPrefix = `${scope.replaceAll("-", " ")} invariant`;
-  function invariant7(ok, message) {
-    if (!ok) throw new Error(`${invariantPrefix}: ${message}`);
-  }
-  function diagnostic3(code, message) {
-    return { scope, code, message };
-  }
-  let callByToolUseId = /* @__PURE__ */ new Map();
-  let scratch = /* @__PURE__ */ new Map();
-  let sidecarByStepId = /* @__PURE__ */ new Map();
-  let mainCalls = 0;
-  let recallSince = { priced: 0, net: 0 };
-  let share = null;
-  let shareAtCall = null;
-  function factsFor(stepId) {
-    let facts = sidecarByStepId.get(stepId);
-    if (!facts) {
-      facts = emptyFacts();
-      sidecarByStepId.set(stepId, facts);
-    }
-    return facts;
-  }
-  function mergeTelemetry(telemetry, diagnostics) {
-    if (!telemetry) return;
-    const stepId = telemetry.issuingStepId;
-    if (typeof stepId !== "string" || stepId.length === 0) return;
-    const facts = factsFor(stepId);
-    if (telemetry.toolUseId != null) facts.toolUseIds.add(telemetry.toolUseId);
-    if (typeof telemetry.loadToken === "string" && telemetry.loadToken.length > 0) {
-      if (facts.loadToken === null) facts.loadToken = telemetry.loadToken;
-      else if (facts.loadToken !== telemetry.loadToken) {
-        diagnostics.push(diagnostic3(
-          "multiple_load_tokens",
-          `step ${stepId} keeps its first load token`
-        ));
-      }
-    }
-    for (const event of telemetry.pathEvents ?? []) facts.pathEvents.push(event);
-  }
-  function pushRecords(interpreted, records, { effectsOnly = false } = {}) {
-    for (const effect of interpreted.effects) records.push({ type: "effect", ...effect });
-    if (effectsOnly) return;
-    for (const residual of interpreted.residuals) records.push({ type: "residual", ...residual });
-  }
-  function projectToolUse(observation, frameCtx, records, diagnostics) {
-    const id = observation.toolUseId;
-    const entry = callByToolUseId.get(id);
-    if (entry && (entry.phase === "await-skill-payload" || entry.phase === "completed")) return;
-    const interpreted = interpretToolUse(observation, context, { scratch, frameCtx });
-    mergeTelemetry(interpreted.telemetry, diagnostics);
-    callByToolUseId.set(id, interpreted.pending ? { phase: "await-result", pending: interpreted.pending } : { phase: "issued" });
-    pushRecords(interpreted, records);
-    if (entry && entry.phase === "held") projectToolResult(entry.result, frameCtx, records, diagnostics);
-  }
-  function projectToolResult(observation, frameCtx, records, diagnostics) {
-    const id = observation.toolUseId;
-    const entry = callByToolUseId.get(id);
-    if (!entry) {
-      callByToolUseId.set(id, { phase: "held", result: observation });
-      return;
-    }
-    if (entry.phase === "issued") {
-      callByToolUseId.set(id, { phase: "completed" });
-      return;
-    }
-    if (entry.phase !== "await-result") return;
-    const completed = completeToolResult(entry.pending, observation, context, { scratch, frameCtx });
-    mergeTelemetry(completed.telemetry, diagnostics);
-    callByToolUseId.set(id, completed.skillContinuation ? {
-      phase: "await-skill-payload",
-      resourceKey: completed.skillContinuation.resourceKey,
-      issuingPolicy: completed.skillContinuation.issuingPolicy
-    } : { phase: "completed" });
-    pushRecords(completed, records, { effectsOnly: observation.effectsOnly === true });
-  }
-  function projectSkillPayload(observation, records, diagnostics) {
-    const entry = callByToolUseId.get(observation.toolUseId);
-    if (!entry || entry.phase !== "await-skill-payload") return;
-    callByToolUseId.set(observation.toolUseId, { phase: "completed" });
-    const interpreted = interpretSkillPayload2(
-      { resourceKey: entry.resourceKey, issuingPolicy: entry.issuingPolicy },
-      observation
-    );
-    mergeTelemetry(interpreted.telemetry, diagnostics);
-    pushRecords(interpreted, records);
-  }
-  function project(observation, frameCtx) {
-    invariant7(observation !== null && typeof observation === "object", "observation must be an object");
-    const records = [];
-    const diagnostics = [];
-    switch (observation.type) {
-      case "epoch-boundary":
-        callByToolUseId = /* @__PURE__ */ new Map();
-        scratch = /* @__PURE__ */ new Map();
-        share = null;
-        shareAtCall = null;
-        records.push({ type: "epoch" });
-        break;
-      case "turn-boundary":
-        records.push({ type: "turn-boundary" });
-        break;
-      case "main-call":
-        mainCalls += 1;
-        shareAtCall = share;
-        if (Number.isFinite(observation.recall?.net) && observation.recall.net >= 0) {
-          recallSince = { priced: recallSince.priced + 1, net: recallSince.net + observation.recall.net };
-        }
-        if (observation.verdict === "pure" || observation.verdict === "other") {
-          share = (1 - RECALL_SHARE_ALPHA) * (share ?? 0) + (observation.verdict === "pure" ? RECALL_SHARE_ALPHA : 0);
-        }
-        break;
-      case "usage": {
-        const recall = recallSince;
-        recallSince = { priced: 0, net: 0 };
-        records.push({
-          type: "step",
-          id: observation.messageId,
-          model: observation.model ?? null,
-          timestamp: observation.timestamp ?? null,
-          usage: {
-            input: observation.usage.input,
-            output: observation.usage.output,
-            cacheRead: observation.usage.cacheRead,
-            cacheWrite: observation.usage.cacheWrite
-          },
-          mainCallOrdinal: mainCalls,
-          ...recall.priced > 0 ? { recall } : {},
-          ...shareAtCall === null ? {} : { p: shareAtCall }
-        });
-        break;
-      }
-      case "tool-use":
-        projectToolUse(observation, frameCtx, records, diagnostics);
-        break;
-      case "tool-result":
-        projectToolResult(observation, frameCtx, records, diagnostics);
-        break;
-      case "skill-payload":
-        projectSkillPayload(observation, records, diagnostics);
-        break;
-      case "text":
-        break;
-      default:
-        invariant7(false, `unsupported observation type: ${String(observation.type)}`);
-    }
-    return { records, diagnostics };
-  }
-  function finishSegment(closedSegment, { captureMode = "live" } = {}) {
-    const closing = sidecarByStepId;
-    sidecarByStepId = /* @__PURE__ */ new Map();
-    callByToolUseId = /* @__PURE__ */ new Map();
-    scratch = /* @__PURE__ */ new Map();
-    const diagnostics = [];
-    if (closedSegment == null) return { artifact: null, diagnostics };
-    let payload;
-    try {
-      payload = joinFacts(closing, closedSegment);
-    } catch (error2) {
-      diagnostics.push(diagnostic3("segment_telemetry_join_failed", `telemetry join failed: ${error2.message}`));
-      return { artifact: null, diagnostics };
-    }
-    return {
-      artifact: {
-        captureSource: captureMode === "replay" ? captureSources.replay : captureSources.live,
-        payload
-      },
-      diagnostics
-    };
-  }
-  return { project, finishSegment };
-}
-var init_measurement_projection = __esm({
-  "lib/measurement-projection.js"() {
-    init_constants();
-  }
-});
-
-// lib/harness/claude-code/measurement-projection.js
-function invariant4(ok, message) {
-  if (!ok) throw new Error(`claude code measurement projection invariant: ${message}`);
-}
-function createClaudeCodeMeasurementProjection({
-  cwd = null,
-  projectRoot = null,
-  resolveModelPolicy,
-  interpretToolUse,
-  completeToolResult,
-  interpretSkillPayload: interpretSkillPayload2,
-  interpretTaskNotification: interpretTaskNotification2
-} = {}) {
-  invariant4(typeof resolveModelPolicy === "function", "resolveModelPolicy must be a function");
-  invariant4(typeof interpretToolUse === "function", "interpretToolUse must be a function");
-  invariant4(typeof completeToolResult === "function", "completeToolResult must be a function");
-  invariant4(typeof interpretSkillPayload2 === "function", "interpretSkillPayload must be a function");
-  invariant4(typeof interpretTaskNotification2 === "function", "interpretTaskNotification must be a function");
-  const sessionCwd = cwd || projectRoot || null;
-  const context = { sessionCwd, resolveModelPolicy };
-  const shared = createMeasurementProjection({
-    scope: "claude-code-measurement-projection",
-    context,
-    captureSources: { live: "cc-live", replay: "cc-replay" },
-    interpretToolUse,
-    completeToolResult,
-    interpretSkillPayload: interpretSkillPayload2
-  });
-  function project(observation, frameCtx) {
-    if (observation?.type === "task-notification") {
-      const interpreted = interpretTaskNotification2(observation);
-      return {
-        records: [
-          ...interpreted.effects.map((effect) => ({ type: "effect", ...effect })),
-          ...interpreted.residuals.map((residual) => ({ type: "residual", ...residual }))
-        ],
-        diagnostics: []
-      };
-    }
-    return shared.project(observation, frameCtx);
-  }
-  return { project, finishSegment: shared.finishSegment };
-}
-var init_measurement_projection2 = __esm({
-  "lib/harness/claude-code/measurement-projection.js"() {
-    init_measurement_projection();
-  }
-});
-
-// lib/bash-feature.js
-function stripShellPreamble(command) {
-  let rest = String(command || "").trim().replace(LEADING_COMMENT_RE, "").trim();
-  for (; ; ) {
-    let m = rest.match(CD_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    m = rest.match(ECHO_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    m = rest.match(FN_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    return rest;
-  }
-}
-function splitByPipe(s) {
-  const stages = [];
-  let current = "";
-  let i2 = 0;
-  while (i2 < s.length) {
-    if (s[i2] === '"') {
-      current += s[i2++];
-      while (i2 < s.length && s[i2] !== '"') {
-        if (s[i2] === "\\") {
-          current += s[i2++];
-          if (i2 < s.length) current += s[i2++];
-          continue;
-        }
-        current += s[i2++];
-      }
-      if (i2 < s.length) current += s[i2++];
-    } else if (s[i2] === "'") {
-      current += s[i2++];
-      while (i2 < s.length && s[i2] !== "'") current += s[i2++];
-      if (i2 < s.length) current += s[i2++];
-    } else if (s[i2] === "\\" && i2 + 1 < s.length && s[i2 + 1] === "|") {
-      let trailingBS = 0;
-      for (let k = current.length - 1; k >= 0 && current[k] === "\\"; k--) trailingBS++;
-      if (trailingBS % 2 === 1) {
-        i2++;
-        const trimmed2 = current.trim();
-        if (trimmed2) stages.push(trimmed2);
-        current = "";
-        i2++;
-      } else {
-        current += s[i2++];
-        current += s[i2++];
-      }
-    } else if (s[i2] === "|" && i2 + 1 < s.length && s[i2 + 1] === "|") {
-      return null;
-    } else if (s[i2] === "|") {
-      const trimmed2 = current.trim();
-      if (trimmed2) stages.push(trimmed2);
-      current = "";
-      i2++;
-    } else {
-      current += s[i2++];
-    }
-  }
-  const trimmed = current.trim();
-  if (trimmed) stages.push(trimmed);
-  return stages;
-}
-function classifyPipe(firstCmd, baseType) {
-  const allStages = splitByPipe(firstCmd);
-  if (allStages === null) return null;
-  if (allStages.length < 2) return baseType;
-  const pipeStages = allStages.slice(1);
-  const pipeTools = pipeStages.map((s) => s.trim().split(/\s+/)[0]);
-  const keepsLines = (stage) => {
-    const trimmed = stage.trim();
-    return trimmed.split(/\s+/)[0] === "head" || SED_LINE_DROP_RE.test(trimmed);
-  };
-  if (baseType === "cat") {
-    if (pipeTools[0] === "head" && pipeTools.slice(1).every((t) => t === "head")) return "head";
-    if ((pipeTools[0] === "grep" || pipeTools[0] === "rg") && /(?:^|\s)-[A-Za-z]*n/.test(pipeStages[0]) && !/(?:^|\s)-[A-Za-z]*[clL]/.test(pipeStages[0]) && pipeStages.slice(1).every(keepsLines)) return "grep-n";
-    return null;
-  }
-  if (baseType === "head") return pipeTools.every((t) => t === "head") ? "head" : null;
-  if (baseType === "grep-n") return pipeStages.every(keepsLines) ? "grep-n" : null;
-  return baseType;
-}
-function redactCmd(cmd) {
-  return String(cmd).replace(/\b[A-Za-z_]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIALS)\s*=\s*\S+/gi, (m) => m.split("=")[0] + "=***").replace(/(--?(?:token|api[-_]?key|password|pass|secret)[=\s]+)\S+/gi, "$1***").replace(/\b(Bearer)\s+\S+/gi, "$1 ***").replace(/(\bhttps?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@").replace(/\/(home|Users|root)\/[^/\s]+/g, "~").replace(/\b\w+@\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, "***@<ip>");
-}
-function pipeActorDisplay(cmd) {
-  const stripped = stripShellPreamble(cmd);
-  const firstLine = stripped.split("\n")[0].split(";")[0];
-  const catMatch = firstLine.match(/^cat\s+(?:-[A-Za-z]*\s*)*['"]?([^\s|;><'"]+)/);
-  const headMatch = !catMatch && firstLine.match(/^head\s+(?:-[A-Za-z]*\s*\d*\s+)*['"]?([^\s|;><'"]+)/);
-  const sourceMatch = catMatch || headMatch;
-  if (!sourceMatch) return null;
-  const allStages = splitByPipe(firstLine);
-  if (allStages === null || allStages.length < 2) return null;
-  if (classifyPipe(firstLine, catMatch ? "cat" : "head") !== null) return null;
-  const filePath = sourceMatch[1];
-  const actorTool = allStages[1].trim().split(/\s+/)[0];
-  return {
-    name: actorTool.length > DISPLAY_CHARS ? actorTool.slice(0, DISPLAY_CHARS) : actorTool,
-    detail: filePath.length > DISPLAY_CHARS ? filePath.slice(-DISPLAY_CHARS) : filePath
-  };
-}
-function bashFeature(command) {
-  if (!command || !String(command).trim()) return { name: "(bash)", detail: "" };
-  let cmd = String(command).trim();
-  cmd = cmd.replace(LEADING_COMMENT_RE, "").trim();
-  if (!cmd) return { name: "(bash)", detail: "" };
-  const pipeActorResult = pipeActorDisplay(cmd);
-  if (pipeActorResult) return pipeActorResult;
-  cmd = cmd.split("|")[0].trim();
-  cmd = cmd.replace(/^source\s+\S+\s*;\s*/i, "");
-  cmd = stripShellPreamble(cmd);
-  while (/^(sudo|env|time|nohup)\s+/.test(cmd)) cmd = cmd.replace(/^(sudo|env|time|nohup)\s+/, "");
-  for (; ; ) {
-    const before = cmd;
-    cmd = cmd.replace(/^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)(?:\s+|\s*(?:&&|;)\s*))+/, "");
-    cmd = stripShellPreamble(cmd.replace(/^(?:&&|;)\s*/, ""));
-    if (cmd === before) break;
-  }
-  const firstLine = cmd.split("\n")[0];
-  const tokens = firstLine.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
-  if (tokens.length === 0) return { name: "(bash)", detail: "" };
-  const tool = tokens[0];
-  if (tool.includes("/") || tool.includes("=")) return { name: "(script)", detail: "" };
-  let name2;
-  let argsStart;
-  if (tool === "git") {
-    let i2 = 1;
-    while (i2 < tokens.length && tokens[i2].startsWith("-")) {
-      if (tokens[i2] === "-C" || tokens[i2] === "-c") i2 += 2;
-      else break;
-    }
-    const sub = i2 < tokens.length ? tokens[i2] : "";
-    name2 = sub ? `git ${sub}` : "git";
-    argsStart = i2 + 1;
-  } else if (tool === "bash" || tool === "sh") {
-    const script = tokens[1] || "";
-    const basename3 = script.includes("/") ? script.split("/").pop() : script;
-    name2 = basename3 ? `${tool} ${basename3}` : tool;
-    argsStart = 2;
-  } else if ((tool === "npm" || tool === "pnpm" || tool === "yarn") && tokens.length > 1) {
-    const sub = tokens[1] || "";
-    if (sub.startsWith("-")) {
-      name2 = tool;
-      argsStart = 1;
-    } else {
-      name2 = `${tool} ${sub}`;
-      argsStart = 2;
-    }
-  } else if (tool === "docker" && tokens.length > 1 && !tokens[1].startsWith("-")) {
-    name2 = `${tool} ${tokens[1]}`;
-    argsStart = 2;
-  } else {
-    name2 = tool;
-    argsStart = 1;
-  }
-  if (name2.length > DISPLAY_CHARS) name2 = name2.slice(0, DISPLAY_CHARS);
-  let detail = "";
-  for (const arg of tokens.slice(argsStart)) {
-    if (/^(?:&&|;|>>?|<<?|&)$/.test(arg)) break;
-    if (arg.startsWith("-")) continue;
-    const urlMatch = arg.match(/^https?:\/\/([^/\s:@]+)/);
-    if (urlMatch) {
-      detail = urlMatch[1];
-      break;
-    }
-    if (!arg.startsWith("$") && !arg.startsWith('"') && !arg.startsWith("'")) {
-      detail = arg;
-      break;
-    }
-  }
-  detail = redactCmd(detail);
-  if (detail.length > DISPLAY_CHARS) detail = detail.slice(0, DISPLAY_CHARS);
-  return { name: name2, detail };
-}
-var LEADING_COMMENT_RE, DISPLAY_CHARS, CD_PREAMBLE_RE, ECHO_PREAMBLE_RE, FN_PREAMBLE_RE, SED_LINE_DROP_RE;
-var init_bash_feature = __esm({
-  "lib/bash-feature.js"() {
-    LEADING_COMMENT_RE = /^(\s*#[^\n]*(\n|$))+/;
-    DISPLAY_CHARS = 40;
-    CD_PREAMBLE_RE = /^cd\s+\S+\s*(?:&&|;)\s*/;
-    ECHO_PREAMBLE_RE = /^echo\s+("[^"$`\\\n]*"|'[^'\n]*'|[^\s"'$`;&|<>]+)\s*(?:&&|;)\s*/;
-    FN_PREAMBLE_RE = /^fn\w+\s*&&\s*/;
-    SED_LINE_DROP_RE = /^sed\s+-n\s+(?:-e\s+)?(['"]?)[\d,$p;\s]+\1$/;
-  }
-});
-
-// lib/harness/claude-code/tool-evidence-profile.js
-function mcpDisplay(toolName) {
-  const segments = toolName.slice(MCP_PREFIX.length).replace(/^plugin_/, "").split("__");
-  const firstSeg = segments[0];
-  const halfLen = Math.floor(firstSeg.length / 2);
-  for (let len = halfLen + 1; len >= 2; len--) {
-    const candidate = firstSeg.slice(0, len);
-    if (firstSeg.slice(len) === "_" + candidate) {
-      segments[0] = candidate;
-      break;
-    }
-  }
-  return segments.join(" ");
-}
-function residualIdentity(name2, input) {
-  if (name2 === "Bash") {
-    const feature = bashFeature(input.command);
-    return { groupKey: feature.name, kind: "bash", detail: feature.detail };
-  }
-  if (name2.startsWith(MCP_PREFIX)) {
-    return { groupKey: mcpDisplay(name2), kind: "mcp", detail: "" };
-  }
-  return { groupKey: name2, kind: "tool", detail: "" };
-}
-function isLoadHandoffTool(name2) {
-  return name2.endsWith("load_handoff");
-}
-function nonFileResource({ name: name2, input }) {
-  return name2 === "Skill" && input.skill ? { resourceKey: "skill:" + input.skill } : null;
-}
-function interpretSkillPayload(continuation, observation) {
-  const text = typeof observation.text === "string" ? observation.text : "";
-  if (!text) return { effects: [], residuals: [], telemetry: null };
-  const tokens = charsToTokens(text, continuation.issuingPolicy.ctp);
-  return {
-    effects: [{
-      access: "read",
-      overheadTokens: SKILL_FRAMING_TOKENS,
-      // The launch confirmation already carried this call's spend; the payload restates the same content
-      // at its real size and buys nothing further.
-      spentTokens: 0,
-      impacts: [{
-        resourceKey: continuation.resourceKey,
-        mutation: { kind: "replace-fragments", fragments: [{ key: 1, tokens }] }
-      }]
-    }],
-    residuals: [],
-    telemetry: null
-  };
-}
-function interpretTaskNotification(observation) {
-  const text = typeof observation.text === "string" ? observation.text : "";
-  const idMatch = text.match(TASK_ID_RE);
-  const idPrefix = idMatch ? idMatch[1].slice(0, TASK_ID_PREFIX_CHARS) : "";
-  const summaryMatch = text.match(TASK_SUMMARY_RE);
-  const detail = summaryMatch ? summaryMatch[1].replace(AGENT_FINISHED_RE, "$1") : idPrefix;
-  return {
-    effects: [],
-    residuals: [{
-      groupKey: "agent:" + idPrefix,
-      weight: text.length,
-      hadError: false,
-      meta: { kind: "agent", detail }
-    }],
-    telemetry: null
-  };
-}
-var MCP_PREFIX, TASK_ID_RE, TASK_SUMMARY_RE, AGENT_FINISHED_RE, TASK_ID_PREFIX_CHARS, claudeCodeToolEvidenceProfile;
-var init_tool_evidence_profile = __esm({
-  "lib/harness/claude-code/tool-evidence-profile.js"() {
-    init_constants();
-    init_bash_feature();
-    init_token_estimate();
-    MCP_PREFIX = "mcp__";
-    TASK_ID_RE = /<task-id>([^<]+)<\/task-id>/;
-    TASK_SUMMARY_RE = /<summary>([^<]*)<\/summary>/;
-    AGENT_FINISHED_RE = /^Agent "(.+)" finished$/;
-    TASK_ID_PREFIX_CHARS = 8;
-    claudeCodeToolEvidenceProfile = {
-      residualIdentity,
-      isLoadHandoffTool,
-      nonFileResource,
-      interpretSkillPayload,
-      interpretTaskNotification
-    };
-  }
-});
-
-// lib/working-tree.js
-import { statSync as statSync3, readFileSync as readFileSync7 } from "node:fs";
-function requireBound(name2, value) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new TypeError(`Working Tree ${name2} must be a finite positive number`);
-  }
-}
-function slashed(text) {
-  return text.replaceAll("\\", "/");
-}
-function createResolver({ path: path3, homeDir }) {
-  if (!path3 || typeof path3.isAbsolute !== "function" || typeof path3.resolve !== "function" || typeof path3.normalize !== "function") {
-    throw new TypeError("Working Tree path must provide isAbsolute, resolve and normalize");
-  }
-  if (homeDir !== null && typeof homeDir !== "string") {
-    throw new TypeError("Working Tree homeDir must be a string or null");
-  }
-  return function resolve3(base, raw) {
-    if (typeof raw !== "string" || raw.length === 0) return null;
-    let value = raw;
-    if (homeDir !== null && raw === "~") value = homeDir;
-    else if (homeDir !== null && raw.startsWith("~/")) value = `${homeDir}/${raw.slice(2)}`;
-    value = slashed(value);
-    if (!path3.isAbsolute(value)) {
-      if (typeof base !== "string" || base.length === 0) return null;
-      const root = slashed(base);
-      if (!path3.isAbsolute(root)) return null;
-      value = path3.resolve(root, value);
-    }
-    return slashed(path3.normalize(value));
-  };
-}
-function createNodeWorkingTree({ path: path3, homeDir, cacheEntries, cacheChars } = {}) {
-  const resolve3 = createResolver({ path: path3, homeDir });
-  requireBound("cacheEntries", cacheEntries);
-  requireBound("cacheChars", cacheChars);
-  const cache = /* @__PURE__ */ new Map();
-  let cachedChars = 0;
-  const orNull = (attempt) => {
-    try {
-      return attempt();
-    } catch {
-      return null;
-    }
-  };
-  function remember(file, st, text) {
-    const old = cache.get(file);
-    if (old) {
-      cachedChars -= old.text.length;
-      cache.delete(file);
-    }
-    if (text.length > cacheChars) return;
-    cache.set(file, { size: st.size, mtimeMs: st.mtimeMs, text });
-    cachedChars += text.length;
-    for (const [key, entry] of cache) {
-      if (cache.size <= cacheEntries && cachedChars <= cacheChars) break;
-      cache.delete(key);
-      cachedChars -= entry.text.length;
-    }
-  }
-  return {
-    resolve: resolve3,
-    stat: (file) => orNull(() => {
-      const st = statSync3(file);
-      return { size: st.size, isFile: st.isFile() };
-    }),
-    readText: (file) => orNull(() => {
-      const st = statSync3(file);
-      if (!st.isFile()) return null;
-      const hit = cache.get(file);
-      if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.text;
-      const text = readFileSync7(file, "utf8");
-      remember(file, st, text);
-      return text;
-    })
-  };
-}
-var init_working_tree = __esm({
-  "lib/working-tree.js"() {
-  }
-});
-
-// lib/resource-attribution.js
-function partsOf(value) {
-  if (typeof value === "string") return [value];
-  if (value === void 0 || value === null) return [];
-  if (Array.isArray(value) && value.every(isBlock)) {
-    return value.filter((block) => block.type === "text" && typeof block.text === "string").map((block) => block.text);
-  }
-  try {
-    return [JSON.stringify(value) ?? ""];
-  } catch {
-    return [];
-  }
-}
-function sideTextOf(value) {
-  return partsOf(value).join("\n");
-}
-function newlinesIn(text) {
-  let count = 0;
-  for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
-  return count;
-}
-function scanLeaves(text, baseDepth) {
-  if (!/^\s*[{[]/.test(text)) return null;
-  try {
-    JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const leaves = [];
-  let depth = baseDepth;
-  let deepest = baseDepth;
-  let line = 0;
-  for (let i2 = 0; i2 < text.length; i2++) {
-    const code = text.charCodeAt(i2);
-    if (code === 34) {
-      let end = i2 + 1;
-      while (text.charCodeAt(end) !== 34) end += text.charCodeAt(end) === 92 ? 2 : 1;
-      let next = end + 1;
-      while (isJsonSpace(text.charCodeAt(next))) next++;
-      if (text.charCodeAt(next) !== 58) leaves.push({ value: JSON.parse(text.slice(i2, end + 1)), depth, line });
-      i2 = end;
-    } else if (code === 123 || code === 91) {
-      depth++;
-      if (depth > deepest) deepest = depth;
-    } else if (code === 125 || code === 93) {
-      depth--;
-    } else if (code === 10) {
-      line++;
-    }
-  }
-  return { leaves, deepest };
-}
-function collectLeaves(parts2, maxDepth, report) {
-  const leaves = [];
-  const descend = (text, lineBase2, baseDepth, parent) => {
-    const layer = scanLeaves(text, baseDepth);
-    if (layer === null) return;
-    report.deepest = Math.max(report.deepest, layer.deepest);
-    for (const leaf of layer.leaves) {
-      if (leaf.depth > maxDepth) continue;
-      const decoded = { value: leaf.value, line: lineBase2 + leaf.line, parent };
-      leaves.push(decoded);
-      descend(leaf.value, 0, leaf.depth, decoded);
-    }
-  };
-  let lineBase = 0;
-  for (const part of parts2) {
-    descend(part, lineBase, 0, null);
-    lineBase += newlinesIn(part) + 1;
-  }
-  return leaves;
-}
-function segmentOf(side, text, owner, counter) {
-  const id = counter.segments++;
-  const lines = splitLines(text).map((raw, index) => {
-    const cue = side === "output" ? stripLinePrefix(raw) : { text: raw, declaredLine: null, path: null };
-    return {
-      side,
-      raw,
-      norm: normalizeLine(cue.text),
-      declared: cue.declaredLine,
-      prefixPath: cue.path,
-      restrict: null,
-      list: false,
-      seq: counter.lines++,
-      key: `${id}:${index}`,
-      ancestors: owner ? [owner.key, ...owner.ancestors] : [],
-      pos: owner ? owner.pos : index
-    };
-  });
-  return { side, lines, inner: owner !== null };
-}
-function segmentsOf(side, maxDepth, report, counter) {
-  const whole = segmentOf(side.name, side.text, null, counter);
-  const segments = [whole];
-  for (const leaf of collectLeaves(side.parts, maxDepth, report)) {
-    const owner = (leaf.parent ? leaf.parent.segment : whole).lines[leaf.line];
-    leaf.segment = segmentOf(side.name, leaf.value, owner, counter);
-    segments.push(leaf.segment);
-  }
-  return segments;
-}
-function tokensOf(line, shell = false) {
-  const tokens = [];
-  let token = "";
-  let quote = null;
-  let open = false;
-  let previous = "";
-  for (const char of line) {
-    if (quote !== null) {
-      if (char === quote) quote = null;
-      else token += char;
-    } else if (char === '"' || char === "'") {
-      quote = char;
-      open = true;
-    } else if (TOKEN_BREAK.test(char) || shell && (char === "(" || char === ")")) {
-      if (open) tokens.push(token);
-      token = "";
-      open = false;
-      if (shell) {
-        const mark = char === "|" ? previous === "|" ? STATEMENT_END : null : MARKS.get(char);
-        if (mark) tokens.push(mark);
-      }
-    } else {
-      token += char;
-      open = true;
-    }
-    previous = char;
-  }
-  if (open) tokens.push(token);
-  return tokens;
-}
-function literalOf(word, names) {
-  let length = word.length;
-  const value = word.replace(VARIABLE, (match, braced, bare) => {
-    const text = names.get(braced ?? bare);
-    if (text === void 0) return match;
-    length += text.length - match.length;
-    return length > PATH_CHARS ? "$" : text;
-  });
-  return EXPANSION.test(value) ? null : value;
-}
-function directoryOf(workingTree, directory, target) {
-  if (target === null || target.startsWith("-")) return null;
-  const resolved = workingTree.resolve(directory, target);
-  if (resolved === null) return null;
-  const key = resolved.length > 1 && resolved.endsWith("/") ? resolved.slice(0, -1) : resolved;
-  return workingTree.stat(key)?.isFile === false ? key : null;
-}
-function holdsCd(lines) {
-  for (const line of lines) {
-    let head = true;
-    for (const token of tokensOf(line.raw, true)) {
-      if (typeof token === "symbol") head = true;
-      else if (head && token === "cd") return true;
-      else head = false;
-    }
-  }
-  return false;
-}
-function followCommand(lines, base, workingTree, visit) {
-  const names = /* @__PURE__ */ new Map();
-  const outer = [];
-  let directory = base;
-  let began = base;
-  let words = [];
-  const settle = () => {
-    const statement = words;
-    words = [];
-    if (statement[0] === "cd") {
-      directory = directoryOf(workingTree, directory, statement.length > 1 ? literalOf(statement[1], names) : null);
-    } else {
-      for (const word of statement.slice(statement[0] === "export" ? 1 : 0)) {
-        const assignment = ASSIGNMENT.exec(word);
-        if (assignment === null) break;
-        names.set(assignment[1], assignment[2]);
-      }
-    }
-  };
-  for (const line of lines) {
-    for (const token of tokensOf(line.raw, true)) {
-      if (token === STATEMENT_END) {
-        settle();
-      } else if (token === SUBSHELL_OPEN) {
-        settle();
-        outer.push(directory);
-      } else if (token === SUBSHELL_CLOSE) {
-        settle();
-        if (outer.length > 0) directory = outer.pop();
-      } else {
-        began = directory;
-        words.push(token);
-        const word = literalOf(token, names);
-        if (word !== null && PATH_SHAPE.test(word)) visit(directory, word, line);
-      }
-    }
-    settle();
-  }
-  return began;
-}
-function gatherCandidates(segments, base, workingTree) {
-  const spelled = /* @__PURE__ */ new Map();
-  const candidates = /* @__PURE__ */ new Map();
-  const fileOf = (directory, spelling) => {
-    const id = `${directory}\0${spelling}`;
-    if (!spelled.has(id)) {
-      const key = workingTree.resolve(directory, spelling);
-      const stat = key === null ? null : workingTree.stat(key);
-      spelled.set(id, stat?.isFile === true ? { key, size: stat.size } : null);
-    }
-    return spelled.get(id);
-  };
-  const cite = (file, line) => {
-    let candidate = candidates.get(file.key);
-    if (!candidate) {
-      candidate = { key: file.key, size: file.size, order: candidates.size, cited: 1, outputAt: [] };
-      candidates.set(file.key, candidate);
-    }
-    if (line.side === "input") candidate.cited = 0;
-    else candidate.outputAt.push(line.pos);
-  };
-  const readCues = (lines, directory) => {
-    for (const line of lines) {
-      const tokens = tokensOf(line.raw);
-      const spellings = tokens.filter((token) => PATH_SHAPE.test(token));
-      if (line.prefixPath !== null) {
-        spellings.push(line.prefixPath);
-        line.restrict = fileOf(directory, line.prefixPath)?.key ?? "";
-      }
-      line.list = line.side === "output" && tokens.length === 1 && PATH_SHAPE.test(tokens[0]) && fileOf(directory, tokens[0]) !== null;
-      for (const spelling of spellings) {
-        const file = fileOf(directory, spelling);
-        if (file !== null) cite(file, line);
-      }
-    }
-  };
-  const input = segments.filter(({ side }) => side === "input");
-  const followed = new Set(input.filter(({ lines }) => holdsCd(lines)));
-  const dropsRawView = followed.size > 0 && input.some(({ inner }) => inner);
-  let outputDirectory = base;
-  for (const segment of input) {
-    if (dropsRawView && !segment.inner) continue;
-    if (followed.has(segment)) {
-      outputDirectory = followCommand(segment.lines, base, workingTree, (directory, spelling, line) => {
-        const file = fileOf(directory, spelling);
-        if (file !== null) cite(file, line);
-      });
-    } else {
-      readCues(segment.lines, base);
-    }
-  }
-  for (const { side, lines } of segments) {
-    if (side === "output") readCues(lines, outputDirectory);
-  }
-  return [...candidates.values()];
-}
-function readCandidates(candidates, bound, workingTree, stats) {
-  stats.candidates.observed.push(candidates.length);
-  if (candidates.length > bound.candidates) stats.candidates.rejected.push(candidates.length);
-  for (const { size } of candidates) {
-    stats.fileBytes.observed.push(size);
-    if (size > bound.fileBytes) stats.fileBytes.rejected.push(size);
-  }
-  const readable = [];
-  for (const candidate of candidates.slice(0, bound.candidates)) {
-    const judged = readableText(workingTree, candidate.key, candidate, bound);
-    if (judged.status !== "readable") continue;
-    candidate.norms = splitLines(judged.text).map(normalizeLine);
-    readable.push(candidate);
-  }
-  return readable;
-}
-function runOf2(candidate, pairs, declared) {
-  const [first] = pairs;
-  return {
-    candidate,
-    pairs,
-    declared,
-    cohesion: pairs.length,
-    distance: distanceOf(candidate, first.line),
-    start: first.file,
-    seq: first.line.seq
-  };
-}
-function createClaims() {
-  const taken = [];
-  const self = /* @__PURE__ */ new Set();
-  const under = /* @__PURE__ */ new Set();
-  return {
-    taken,
-    blocked: (line) => self.has(line.key) || under.has(line.key) || line.ancestors.some((key) => self.has(key)),
-    take(line, candidate, file, tier) {
-      self.add(line.key);
-      for (const key of line.ancestors) under.add(key);
-      taken.push({ line, candidate, file, tier });
-    }
-  };
-}
-function holdsEvidence(lines, floor) {
-  return lines.length >= floor && lines.reduce((chars, line) => chars + line.norm.trim().length, 0) >= EVIDENCE_CHARS;
-}
-function claimRuns(runs, claims, floor) {
-  runs.sort(byPriority);
-  for (const run2 of runs) {
-    let part = [];
-    const flush = () => {
-      if (run2.declared ? part.length > 0 : holdsEvidence(part.map(({ line }) => line), floor)) {
-        for (const { line, file, tier } of part) claims.take(line, run2.candidate, file, tier);
-      }
-      part = [];
-    };
-    for (const pair of run2.pairs) {
-      if (claims.blocked(pair.line)) flush();
-      else part.push(pair);
-    }
-    flush();
-  }
-}
-function declaredRuns(segments, candidates) {
-  const runs = [];
-  for (const candidate of candidates) {
-    for (const { lines } of segments) {
-      let pairs = [];
-      const close = () => {
-        if (pairs.length > 0) runs.push(runOf2(candidate, pairs, true));
-        pairs = [];
-      };
-      for (const line of lines) {
-        const verified = line.declared !== null && !line.list && (line.restrict === null || line.restrict === candidate.key) && candidate.norms[line.declared - 1]?.trimStart() === line.norm.trimStart();
-        if (verified) pairs.push({ line, file: line.declared - 1, tier: "declared" });
-        else close();
-      }
-      close();
-    }
-  }
-  return runs;
-}
-function positionsOf(candidate) {
-  if (!candidate.positions) {
-    candidate.positions = /* @__PURE__ */ new Map();
-    candidate.norms.forEach((norm, at) => {
-      if (candidate.positions.has(norm)) candidate.positions.get(norm).push(at);
-      else candidate.positions.set(norm, [at]);
-    });
-  }
-  return candidate.positions;
-}
-function repeatsElsewhere(candidate, start2, length, budget) {
-  const { norms } = candidate;
-  for (const at of positionsOf(candidate).get(norms[start2])) {
-    if (budget.cells <= 0) return false;
-    let same = 0;
-    if (at !== start2 && at + length <= norms.length) {
-      while (same < length && norms[at + same] === norms[start2 + same]) same++;
-      if (same === length) return true;
-    }
-    budget.cells = Math.max(0, budget.cells - 1 - same);
-  }
-  return false;
-}
-function longestRun(a, alo, ahi, b, blo, bhi) {
-  let best = { file: 0, at: 0, length: 0 };
-  let above = new Uint32Array(bhi - blo + 1);
-  let row = new Uint32Array(bhi - blo + 1);
-  for (let i2 = alo; i2 < ahi; i2++) {
-    for (let j = blo; j < bhi; j++) {
-      const length = a[i2] === b[j] ? above[j - blo] + 1 : 0;
-      row[j - blo + 1] = length;
-      if (length > best.length) best = { file: i2 - length + 1, at: j - length + 1, length };
-    }
-    [above, row] = [row, above];
-  }
-  return best;
-}
-function outrun(candidate, b, from, to, length, forward, budget) {
-  const a = candidate.norms;
-  const own = forward ? 0 : a.length - b.length;
-  const step = forward ? 1 : -1;
-  for (let p = from; p < to; p++) {
-    for (const q of positionsOf(candidate).get(b[p]) ?? []) {
-      if (q === p + own) continue;
-      if (budget.cells <= 0) return true;
-      let run2 = 1;
-      while (a[q + step * run2] !== void 0 && a[q + step * run2] === b[p + step * run2]) run2++;
-      budget.cells = Math.max(0, budget.cells - run2);
-      if (forward ? run2 > length : run2 >= length) return true;
-    }
-  }
-  return false;
-}
-function commonRuns(candidate, b, floor, budget, stats) {
-  const a = candidate.norms;
-  const shared = Math.min(a.length, b.length);
-  let head = 0;
-  while (head < shared && a[head] === b[head]) head++;
-  if (head < floor || head < shared && outrun(candidate, b, 0, head, head, true, budget)) head = 0;
-  let tail = 0;
-  while (tail < shared - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-  if (tail < floor || head + tail < shared && outrun(candidate, b, b.length - tail, b.length, tail, false, budget)) {
-    tail = 0;
-  }
-  const runs = [];
-  if (head > 0) runs.push({ file: 0, at: 0, length: head });
-  if (tail > 0) runs.push({ file: a.length - tail, at: b.length - tail, length: tail });
-  const middle = [head, a.length - tail, head, b.length - tail];
-  if ((middle[1] - middle[0]) * (middle[3] - middle[2]) === 0) stats.alignCells.observed.push(0);
-  const ranges = [middle];
-  while (ranges.length > 0) {
-    const [alo, ahi, blo, bhi] = ranges.pop();
-    const cells = (ahi - alo) * (bhi - blo);
-    if (cells === 0) continue;
-    stats.alignCells.observed.push(cells);
-    if (cells > budget.cells) {
-      stats.alignCells.rejected.push(cells);
-      continue;
-    }
-    budget.cells -= cells;
-    const run2 = longestRun(a, alo, ahi, b, blo, bhi);
-    if (run2.length === 0) continue;
-    runs.push(run2);
-    if (run2.length >= floor) {
-      ranges.push([run2.file + run2.length, ahi, run2.at + run2.length, bhi], [alo, run2.file, blo, run2.at]);
-    }
-  }
-  return runs.sort((x, y) => x.at - y.at);
-}
-function keepRuns(runs, stretch, floor, stats) {
-  const kept = [];
-  for (const run2 of runs) {
-    stats.evidenceFloor.observed.push(run2.length);
-    if (!holdsEvidence(stretch.slice(run2.at, run2.at + run2.length), floor)) {
-      stats.evidenceFloor.rejected.push(run2.length);
-      continue;
-    }
-    const group = Array.from({ length: run2.length }, (_, k) => ({ file: run2.file + k, at: run2.at + k }));
-    const previous = kept.at(-1);
-    const end = previous?.at(-1);
-    const gap = end ? run2.at - end.at - 1 : 0;
-    if (gap > 0 && gap === run2.file - end.file - 1 && stretch.slice(end.at + 1, run2.at).every((line) => line.norm.trim().length <= GAP_FILL_CHARS)) {
-      for (let k = 1; k <= gap; k++) previous.push({ file: end.file + k, at: end.at + k });
-      previous.push(...group);
-    } else {
-      kept.push(group);
-    }
-  }
-  return kept;
-}
-function alignedRuns(segments, candidates, claims, bound, budget, stats) {
-  const runs = [];
-  const align = (candidate, stretch) => {
-    const found = commonRuns(candidate, stretch.map((line) => line.norm), bound.evidenceFloor, budget, stats);
-    for (const group of keepRuns(found, stretch, bound.evidenceFloor, stats)) {
-      const tied = repeatsElsewhere(candidate, group[0].file, group.length, budget);
-      runs.push(runOf2(candidate, group.map(({ file, at }) => ({
-        line: stretch[at],
-        file,
-        tier: tied ? "tied" : placedTier(stretch[at])
-      })), false));
-    }
-  };
-  for (const candidate of candidates) {
-    for (const { lines } of segments) {
-      let stretch = [];
-      const close = () => {
-        if (stretch.length >= bound.evidenceFloor) align(candidate, stretch);
-        stretch = [];
-      };
-      for (const line of lines) {
-        if (!claims.blocked(line) && !line.list && (line.restrict === null || line.restrict === candidate.key)) {
-          stretch.push(line);
-        } else {
-          close();
-        }
-      }
-      close();
-    }
-  }
-  return runs;
-}
-function anchoredLines(segments, candidates, claims) {
-  const free = segments.flatMap(({ lines }) => lines.filter((line) => !claims.blocked(line) && !line.list && line.norm.trim().length >= ANCHOR_CHARS));
-  if (free.length === 0) return;
-  const homes = new Map(free.map((line) => [line.norm, []]));
-  for (const candidate of candidates) {
-    candidate.norms.forEach((norm, file) => homes.get(norm)?.push({ candidate, file }));
-  }
-  for (const line of free) {
-    if (claims.blocked(line)) continue;
-    const held = homes.get(line.norm);
-    const mine = line.restrict === null ? held : held.filter(({ candidate }) => candidate.key === line.restrict);
-    if (mine.length === 1) claims.take(line, mine[0].candidate, mine[0].file, placedTier(line));
-  }
-}
-function requireLimit(limits, name2) {
-  const value = limits?.[name2];
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new TypeError(`Resource Attribution limit ${name2} must be a finite positive number`);
-  }
-  return value;
-}
-function answerOf(sides, taken, stats) {
-  taken.sort((a, b) => a.line.seq - b.line.seq);
-  const groups = /* @__PURE__ */ new Map();
-  const files = {};
-  const matched = { input: 0, output: 0 };
-  for (const { line, candidate, file, tier } of taken) {
-    const id = `${line.side}\0${candidate.key}`;
-    if (!groups.has(id)) groups.set(id, { resourceKey: candidate.key, side: line.side, lines: [] });
-    groups.get(id).lines.push({ line: file + 1, text: line.raw, tier });
-    matched[line.side] += line.raw.length;
-    files[candidate.key] ??= candidate.norms.map(fingerprintOf);
-  }
-  return {
-    matches: [...groups.values()],
-    files,
-    unmatched: Object.fromEntries(sides.map((side) => [side.name, side.text.length - matched[side.name]])),
-    stats
-  };
-}
-function createResourceAttribution({ workingTree, limits } = {}) {
-  const bound = Object.fromEntries(LIMIT_NAMES.map((name2) => [name2, requireLimit(limits, name2)]));
-  for (const method of ["resolve", "stat", "readText"]) {
-    if (typeof workingTree?.[method] !== "function") {
-      throw new TypeError(`Resource Attribution workingTree must provide ${method}`);
-    }
-  }
-  function attributeSides(sides, base) {
-    const stats = newStats();
-    const counter = { lines: 0, segments: 0 };
-    const segments = [];
-    for (const side of sides) {
-      stats.sideChars.observed.push(side.text.length);
-      if (side.text.length > bound.sideChars) {
-        stats.sideChars.rejected.push(side.text.length);
-        continue;
-      }
-      const report = { deepest: 0 };
-      segments.push(...segmentsOf(side, bound.decodeDepth, report, counter));
-      stats.decodeDepth.observed.push(report.deepest);
-      if (report.deepest > bound.decodeDepth) stats.decodeDepth.rejected.push(report.deepest);
-    }
-    const candidates = readCandidates(gatherCandidates(segments, base, workingTree), bound, workingTree, stats);
-    const claims = createClaims();
-    claimRuns(declaredRuns(segments, candidates), claims, bound.evidenceFloor);
-    const budget = { cells: bound.alignCells };
-    claimRuns(alignedRuns(segments, candidates, claims, bound, budget, stats), claims, bound.evidenceFloor);
-    anchoredLines(segments, candidates, claims);
-    return answerOf(sides, claims.taken, stats);
-  }
-  function attribute({ base, input, output } = {}) {
-    const values = { input, output };
-    const sides = SIDES.map((name2) => {
-      const parts2 = partsOf(values[name2]);
-      return { name: name2, parts: parts2, text: parts2.join("\n") };
-    });
-    try {
-      return attributeSides(sides, base);
-    } catch (error2) {
-      return {
-        matches: [],
-        files: {},
-        unmatched: Object.fromEntries(sides.map((side) => [side.name, side.text.length])),
-        stats: { ...newStats(), failed: true, failure: String(error2?.message ?? error2) }
-      };
-    }
-  }
-  return { attribute };
-}
-var LIMIT_NAMES, SIDES, GAP_FILL_CHARS, ANCHOR_CHARS, PATH_CHARS, EVIDENCE_CHARS, isBlock, isJsonSpace, TOKEN_BREAK, PATH_SHAPE, UNCITED, STATEMENT_END, SUBSHELL_OPEN, SUBSHELL_CLOSE, MARKS, VARIABLE, EXPANSION, ASSIGNMENT, distanceOf, byPriority, placedTier, newStats;
-var init_resource_attribution = __esm({
-  "lib/resource-attribution.js"() {
-    init_line_align();
-    init_working_tree_text();
-    LIMIT_NAMES = ["candidates", "fileBytes", "sideChars", "decodeDepth", "alignCells", "evidenceFloor"];
-    SIDES = ["input", "output"];
-    GAP_FILL_CHARS = 3;
-    ANCHOR_CHARS = 24;
-    PATH_CHARS = 4096;
-    EVIDENCE_CHARS = 12;
-    isBlock = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && typeof value.type === "string";
-    isJsonSpace = (code) => code === 32 || code === 9 || code === 10 || code === 13;
-    TOKEN_BREAK = /[\s|;&<>]/;
-    PATH_SHAPE = /[/\\.]/;
-    UNCITED = Number.MAX_SAFE_INTEGER;
-    STATEMENT_END = /* @__PURE__ */ Symbol("statement end");
-    SUBSHELL_OPEN = /* @__PURE__ */ Symbol("subshell open");
-    SUBSHELL_CLOSE = /* @__PURE__ */ Symbol("subshell close");
-    MARKS = /* @__PURE__ */ new Map([[";", STATEMENT_END], ["&", STATEMENT_END], ["(", SUBSHELL_OPEN], [")", SUBSHELL_CLOSE]]);
-    VARIABLE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
-    EXPANSION = /[$`]/;
-    ASSIGNMENT = /^([A-Za-z_]\w*)=(.*)$/;
-    distanceOf = (candidate, line) => line.side === "input" ? UNCITED : candidate.outputAt.reduce((nearest, at) => Math.min(nearest, Math.abs(at - line.pos)), UNCITED);
-    byPriority = (a, b) => b.cohesion - a.cohesion || a.candidate.cited - b.candidate.cited || a.distance - b.distance || a.candidate.order - b.candidate.order || a.start - b.start || a.seq - b.seq;
-    placedTier = (line) => line.declared !== null ? "drifted" : "aligned";
-    newStats = () => ({
-      failed: false,
-      ...Object.fromEntries(LIMIT_NAMES.map((name2) => [name2, { observed: [], rejected: [] }]))
-    });
-  }
-});
-
-// lib/tool-evidence.js
-function baseOf(row, sessionCwd) {
-  if (typeof row.cwd === "string" && row.cwd.length > 0) return row.cwd;
-  if (typeof sessionCwd === "string" && sessionCwd.length > 0) return sessionCwd;
-  return null;
-}
-function resolvedLoadToken(text) {
-  try {
-    const parsed = JSON.parse(text);
-    return typeof parsed?.load_token === "string" ? parsed.load_token : null;
-  } catch {
-    return null;
-  }
-}
-function readEntry(raw) {
-  if (!isObject2(raw) || !isCount(raw.key) || !isCount(raw.chars) || !isCount(raw.cjk) || raw.cjk > raw.chars) return null;
-  const entry = { key: raw.key, chars: raw.chars, cjk: raw.cjk };
-  if (isFingerprint(raw.fp)) entry.fp = raw.fp;
-  if (raw.moved === true) entry.moved = true;
-  return entry;
-}
-function readImpact(raw) {
-  if (!isObject2(raw) || !isText(raw.resourceKey) || raw.resourceKey.length === 0) return null;
-  if (raw.kind !== "replace-fragments" && raw.kind !== "merge-fragments") return null;
-  if (!Array.isArray(raw.entries) || raw.entries.length === 0) return null;
-  const entries = raw.entries.map(readEntry);
-  if (entries.includes(null) || new Set(entries.map((entry) => entry.key)).size !== entries.length) return null;
-  return { resourceKey: raw.resourceKey, kind: raw.kind, entries };
-}
-function readEffect(raw) {
-  if (!isObject2(raw) || raw.access !== "read" && raw.access !== "write") return null;
-  if (!Array.isArray(raw.impacts) || raw.impacts.length === 0) return null;
-  const impacts = raw.impacts.map(readImpact);
-  return impacts.includes(null) ? null : { access: raw.access, impacts };
-}
-function readResidual(raw) {
-  if (!isObject2(raw) || !isText(raw.groupKey) || raw.groupKey.length === 0) return void 0;
-  if (!isText(raw.kind) || !isText(raw.detail) || !isCount(raw.weight)) return void 0;
-  return { groupKey: raw.groupKey, kind: raw.kind, detail: raw.detail, weight: raw.weight };
-}
-function readRecord(raw) {
-  if (!isObject2(raw) || raw.v !== RECORD_VERSION || !Array.isArray(raw.effects)) return null;
-  const effects = raw.effects.map(readEffect);
-  if (effects.includes(null)) return null;
-  const residual = raw.residual === null ? null : readResidual(raw.residual);
-  return residual === void 0 ? null : { v: RECORD_VERSION, effects, residual };
-}
-function impactFor({ resourceKey, lines }, files) {
-  const fingerprints = files?.[resourceKey];
-  const entries = /* @__PURE__ */ new Map();
-  for (const { line, text } of lines) {
-    const entry = { key: line, chars: text.length, cjk: cjkOf(text) };
-    const fp = fingerprints?.[line - 1];
-    if (isFingerprint(fp)) entry.fp = fp;
-    entries.set(line, entry);
-  }
-  let whole = Array.isArray(fingerprints) && fingerprints.length > 0 && entries.size === fingerprints.length;
-  for (let line = 1; whole && line <= fingerprints.length; line++) whole = entries.has(line);
-  return { resourceKey, kind: whole ? "replace-fragments" : "merge-fragments", entries: [...entries.values()] };
-}
-function priced(effects, ctp) {
-  return effects.map(({ access, impacts }) => {
-    let spentTokens = 0;
-    const pricedImpacts = impacts.map(({ resourceKey, kind, entries }) => ({
-      resourceKey,
-      mutation: {
-        kind,
-        fragments: entries.map(({ key, chars, cjk, fp, moved }) => {
-          const tokens = countsToTokens({ chars, cjk }, ctp);
-          if (moved !== true) spentTokens += tokens;
-          const vacated = chars === 0 && cjk === 0 && fp === void 0 && moved !== true;
-          return vacated ? { key, tokens, vacate: true } : { key, tokens };
-        })
-      }
-    }));
-    return { access, overheadTokens: 0, spentTokens, impacts: pricedImpacts };
-  });
-}
-function pathEventsFor(effects, toolType) {
-  return effects.flatMap(({ access, impacts }) => impacts.map(({ resourceKey, mutation }) => ({
-    path: resourceKey,
-    rawPath: resourceKey,
-    toolType,
-    isFullRead: access === "write" ? null : mutation.kind === "replace-fragments" ? 1 : 0
-  })));
-}
-function foldInto(scratch, recorded, effects) {
-  recorded.forEach(({ impacts }, effectAt) => impacts.forEach(({ resourceKey, kind, entries }, impactAt) => {
-    const { fragments } = effects[effectAt].impacts[impactAt].mutation;
-    const held = kind === "replace-fragments" ? /* @__PURE__ */ new Map() : scratch.get(resourceKey) ?? /* @__PURE__ */ new Map();
-    entries.forEach(({ key, chars, cjk, fp, moved }, entryAt) => {
-      if (fragments[entryAt].vacate === true) {
-        held.delete(key);
-        return;
-      }
-      const entry = { chars, cjk, tokens: fragments[entryAt].tokens };
-      if (fp !== void 0) entry.fp = fp;
-      if (moved === true) entry.moved = true;
-      held.set(key, entry);
-    });
-    scratch.set(resourceKey, held);
-  }));
-}
-function movedEntries(held, fingerprints, { maxCells, minTrim }) {
-  if (held === void 0) return { moved: [], judged: true };
-  if (!Array.isArray(fingerprints)) return { moved: [], judged: false };
-  const reach = fingerprints.length + maxCells;
-  const recorded = [];
-  let stranded = false;
-  for (const item of held) {
-    const [key, entry] = item;
-    if (entry.fp !== void 0 && Number.isInteger(key) && key >= 1 && key <= reach) recorded.push(item);
-    else if (entry.chars > 0) stranded = true;
-  }
-  const judged = !stranded;
-  if (recorded.every(([key, entry]) => fingerprints[key - 1] === entry.fp)) return { moved: [], judged };
-  recorded.sort(([a], [b]) => a - b);
-  const slots = new Array(recorded[recorded.length - 1][0]).fill(NaN);
-  for (const [key, entry] of recorded) slots[key - 1] = entry.fp;
-  const pairs = alignOrdered(slots, fingerprints, { maxCells, minTrim });
-  if (pairs === null) return { moved: [], judged: false };
-  const landing = new Map(pairs.map(([from, to]) => [from + 1, to + 1]));
-  const vacated = [];
-  const shifted = [];
-  for (const [key, entry] of recorded) {
-    const at = landing.get(key);
-    if (at === key) continue;
-    vacated.push({ key, chars: 0, cjk: 0 });
-    if (at !== void 0) shifted.push({ key: at, chars: entry.chars, cjk: entry.cjk, fp: entry.fp, moved: true });
-  }
-  return { moved: [...vacated, ...shifted], judged };
-}
-function relocated(impact, moved) {
-  if (moved.length === 0) return impact;
-  const entries = /* @__PURE__ */ new Map();
-  for (const entry of moved) entries.set(entry.key, entry);
-  for (const entry of impact.entries) entries.set(entry.key, entry);
-  return { ...impact, entries: [...entries.values()] };
-}
-function residentPart(matches, effects, scratch, unjudged, ctp) {
-  const matched = /* @__PURE__ */ new Map();
-  for (const { resourceKey, lines } of matches) {
-    let chars = matched.get(resourceKey) ?? 0;
-    for (const { text } of lines) chars += text.length;
-    matched.set(resourceKey, chars);
-  }
-  const folded = new Map([...matched.keys()].map((resourceKey) => [resourceKey, new Map(scratch.get(resourceKey))]));
-  foldInto(folded, effects, priced(effects, ctp));
-  let part = 0;
-  for (const [resourceKey, chars] of matched) {
-    if (unjudged.has(resourceKey)) continue;
-    part += Math.max(0, chars - (charsHeld(folded.get(resourceKey)) - charsHeld(scratch.get(resourceKey))));
-  }
-  return part;
-}
-function requireLimit2(limits, name2) {
-  const value = limits?.[name2];
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new TypeError(`Tool Evidence Interpreter limit ${name2} must be a finite positive number`);
-  }
-}
-function requireMethods(owner, label, methods) {
-  for (const method of methods) {
-    if (typeof owner?.[method] !== "function") {
-      throw new TypeError(`Tool Evidence Interpreter ${label} must provide ${method}`);
-    }
-  }
-}
-function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
-  requireMethods(attribution, "attribution", ["attribute"]);
-  requireMethods(profile, "profile", ["residualIdentity", "isLoadHandoffTool", "nonFileResource"]);
-  for (const name2 of LIMIT_NAMES2) requireLimit2(limits, name2);
-  const readsSkillPayload = typeof profile.interpretSkillPayload === "function";
-  const bound = { maxCells: limits.alignCells, minTrim: limits.evidenceFloor };
-  function partition(pending, observation, scratch) {
-    const { matches, files, unmatched } = attribution.attribute({
-      base: pending.base,
-      input: pending.input,
-      output: observation.content
-    });
-    const handled = /* @__PURE__ */ new Set();
-    const unjudged = /* @__PURE__ */ new Set();
-    const effects = [];
-    for (const access of ["write", "read"]) {
-      const impacts = matches.filter((match) => match.side === "input" === (access === "write")).map((match) => {
-        const impact = impactFor(match, files);
-        const later = handled.has(match.resourceKey);
-        handled.add(match.resourceKey);
-        if (later || impact.kind === "replace-fragments") return impact;
-        const { moved, judged } = movedEntries(scratch.get(match.resourceKey), files?.[match.resourceKey], bound);
-        if (!judged) unjudged.add(match.resourceKey);
-        return relocated(impact, moved);
-      });
-      if (impacts.length > 0) effects.push({ access, impacts });
-    }
-    const weight = unmatched.input + unmatched.output + residentPart(matches, effects, scratch, unjudged, pending.issuingPolicy.ctp);
-    const { groupKey, kind, detail } = pending.residual;
-    return {
-      v: RECORD_VERSION,
-      effects,
-      residual: weight > 0 ? { groupKey, kind, detail, weight } : null
-    };
-  }
-  function recordOf(pending, observation, frameCtx, scratch) {
-    const recalled = typeof frameCtx.recall === "function" ? readRecord(frameCtx.recall(pending.toolUseId)) : null;
-    if (recalled !== null) return recalled;
-    const record2 = partition(pending, observation, scratch);
-    if (typeof frameCtx.remember === "function") frameCtx.remember(pending.toolUseId, record2);
-    return record2;
-  }
-  function emit2(record2, pending, observation, telemetry, scratch) {
-    const effects = priced(record2.effects, pending.issuingPolicy.ctp);
-    foldInto(scratch, record2.effects, effects);
-    telemetry.pathEvents = pathEventsFor(effects, pending.name);
-    const residuals = record2.residual === null ? [] : [{
-      groupKey: record2.residual.groupKey,
-      weight: record2.residual.weight,
-      hadError: observation.isError === true,
-      meta: { kind: record2.residual.kind, detail: record2.residual.detail }
-    }];
-    return { effects, residuals, telemetry, skillContinuation: null };
-  }
-  function completeNonFileResource(pending, observation, telemetry) {
-    if (observation.isError === true) return { effects: [], residuals: [], telemetry, skillContinuation: null };
-    const { resourceKey } = pending.nonFile;
-    const tokens = charsToTokens(sideTextOf(observation.content), pending.issuingPolicy.ctp);
-    const effects = [{
-      access: "read",
-      overheadTokens: SKILL_FRAMING_TOKENS,
-      spentTokens: tokens + SKILL_FRAMING_TOKENS,
-      impacts: [{ resourceKey, mutation: { kind: "replace-fragments", fragments: [{ key: 1, tokens }] } }]
-    }];
-    telemetry.pathEvents = pathEventsFor(effects, pending.name);
-    const skillContinuation = readsSkillPayload ? { resourceKey, issuingPolicy: pending.issuingPolicy } : null;
-    return { effects, residuals: [], telemetry, skillContinuation };
-  }
-  function interpretToolUse(observation, context) {
-    const { toolUseId, name: name2 } = observation;
-    const input = observation.input ?? {};
-    const issuingStepId = observation.messageId ?? null;
-    const loadsHandoff = profile.isLoadHandoffTool(name2);
-    const explicitToken = loadsHandoff && typeof input.load_token === "string" ? input.load_token : null;
-    const nonFile = profile.nonFileResource({ name: name2, input }) ?? null;
-    return {
-      pending: {
-        toolUseId,
-        issuingStepId,
-        issuingPolicy: context.resolveModelPolicy(observation.model ?? null),
-        // An auto-matched load carries no token in its input; the resolved one comes back in its result.
-        awaitLoadToken: loadsHandoff && explicitToken === null,
-        name: name2,
-        input,
-        base: baseOf(observation, context.sessionCwd),
-        nonFile,
-        residual: nonFile === null ? profile.residualIdentity(name2, input) : null
-      },
-      effects: [],
-      residuals: [],
-      telemetry: { toolUseId, issuingStepId, loadToken: explicitToken, pathEvents: [] }
-    };
-  }
-  function completeToolResult(pending, observation, _context, { scratch = /* @__PURE__ */ new Map(), frameCtx } = {}) {
-    const telemetry = {
-      toolUseId: pending.toolUseId,
-      issuingStepId: pending.issuingStepId,
-      loadToken: pending.awaitLoadToken ? resolvedLoadToken(sideTextOf(observation.content)) : null,
-      pathEvents: []
-    };
-    if (pending.nonFile !== null) return completeNonFileResource(pending, observation, telemetry);
-    const ctx = frameCtx ?? {};
-    const record2 = recordOf(pending, observation, ctx, scratch);
-    return emit2(record2, pending, observation, telemetry, scratch);
-  }
-  function resourceKeysOf(pair, capture) {
-    try {
-      const { recall, sessionCwd } = capture ?? {};
-      const input = pair.input ?? {};
-      const resource = profile.nonFileResource({ name: pair.name, input });
-      if (resource) return [resource.resourceKey];
-      const recorded = typeof recall === "function" ? readRecord(recall(pair.toolUseId)) : null;
-      const impacts = recorded ? recorded.effects.flatMap((effect) => effect.impacts) : attribution.attribute({ base: baseOf(pair, sessionCwd), input, output: pair.result }).matches;
-      return [...new Set(impacts.map((impact) => impact.resourceKey))];
-    } catch {
-      return [];
-    }
-  }
-  return { interpretToolUse, completeToolResult, resourceKeysOf };
-}
-var cjkOf, isFingerprint, RECORD_VERSION, isObject2, isCount, isText, charsHeld, LIMIT_NAMES2;
-var init_tool_evidence = __esm({
-  "lib/tool-evidence.js"() {
-    init_constants();
-    init_line_align();
-    init_resource_attribution();
-    init_token_estimate();
-    cjkOf = (text) => (text.match(CJK_RE) ?? []).length;
-    isFingerprint = (value) => Number.isInteger(value) && value >= 0 && value <= 4294967295;
-    RECORD_VERSION = 1;
-    isObject2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-    isCount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
-    isText = (value) => typeof value === "string";
-    charsHeld = (held) => {
-      let total = 0;
-      for (const { chars } of held?.values() ?? []) total += chars;
-      return total;
-    };
-    LIMIT_NAMES2 = ["alignCells", "evidenceFloor"];
-  }
-});
-
-// lib/harness/claude-code/cache-ttl.js
-var cache_ttl_exports = {};
-__export(cache_ttl_exports, {
-  resolveClaudeCodeCacheTtl: () => resolveClaudeCodeCacheTtl
-});
-function resolveClaudeCodeCacheTtl(env = process.env) {
-  return env.CLAUDE_CODE_PROMPT_CACHE_TTL?.trim() ?? null;
-}
-var init_cache_ttl = __esm({
-  "lib/harness/claude-code/cache-ttl.js"() {
-  }
-});
-
-// lib/project-key.js
-var project_key_exports = {};
-__export(project_key_exports, {
-  resolveProjectKey: () => resolveProjectKey
-});
-import { resolve } from "node:path";
-function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
-  const raw = claudeProjectDir || cwd;
-  if (!raw) return null;
-  return resolve(raw);
-}
-var init_project_key = __esm({
-  "lib/project-key.js"() {
-  }
-});
-
-// lib/legacy-cleanup.js
-import { readdirSync as readdirSync3, unlinkSync, rmdirSync, existsSync } from "node:fs";
-import { join as join8 } from "node:path";
-import { homedir as homedir5 } from "node:os";
-var init_legacy_cleanup = __esm({
-  "lib/legacy-cleanup.js"() {
-  }
-});
-
-// lib/model-policy.js
-function ctpFor(modelId) {
-  const id = String(modelId || "");
-  const ctp = CTP_TABLE.find((row) => row.match.test(id)) ?? DEFAULT_CTP;
-  return { ascii: ctp.ascii, cjk: ctp.cjk, version: CTP_VERSION };
-}
-function cRatioFor(modelId, ttl) {
-  const hit = C_RATIO_TABLE.find((r) => r.match.test(modelId));
-  if (!hit) return DEFAULT_C_RATIO;
-  if (typeof hit.ratio === "number") return hit.ratio;
-  return Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio[DEFAULT_CACHE_TTL];
-}
-function contextCapacityFor(modelId) {
-  const hit = CONTEXT_WINDOW_TABLE.find((r) => r.match.test(modelId));
-  return hit ? hit.window : DEFAULT_CONTEXT_WINDOW;
-}
-function pricingFor() {
-  return {
-    readPrice: null,
-    writePrice: null,
-    presets: MODEL_PRICING_PRESETS.map((preset) => ({ ...preset }))
-  };
-}
-function modelPolicyFor(modelId, ttl) {
-  const id = String(modelId ?? "");
-  return {
-    ctp: ctpFor(id),
-    cRatio: cRatioFor(id, ttl),
-    contextCapacity: contextCapacityFor(id),
-    get pricing() {
-      return pricingFor();
-    }
-  };
-}
-var CTP_VERSION;
-var init_model_policy = __esm({
-  "lib/model-policy.js"() {
-    init_constants();
-    CTP_VERSION = 1;
-  }
-});
-
-// lib/pricing-store.js
-function tryGetStore() {
-  try {
-    return getStore();
-  } catch {
-    return null;
-  }
-}
-function sanitizePresetId(presetId) {
-  return typeof presetId === "string" && presetId.length > 0 && presetId.length <= PRESET_ID_MAX_CHARS ? presetId : null;
-}
-function validatePricingInput({ readPrice, writePrice }) {
-  if (!Number.isFinite(readPrice) || !Number.isFinite(writePrice))
-    throw new Error("readPrice and writePrice must be finite numbers");
-  if (readPrice <= 0) throw new Error("readPrice must be > 0");
-  if (writePrice <= 0) throw new Error("writePrice must be > 0");
-  const ratio = writePrice / readPrice;
-  if (ratio < 1) throw new Error("ratio (write/read) must be >= 1");
-  return ratio;
-}
-function savePricingOverride(model, { readPrice, writePrice, presetId }) {
-  const ratio = validatePricingInput({ readPrice, writePrice });
-  const record2 = { readPrice, writePrice, ratio, savedAt: (/* @__PURE__ */ new Date()).toISOString() };
-  if (presetId != null) record2.presetId = presetId;
-  getStore().saveConfig(`pricing:${model}`, record2);
-  return record2;
-}
-function loadPricingOverride(model) {
-  const store = tryGetStore();
-  if (!store) return null;
-  const data = store.loadConfig(`pricing:${model}`);
-  if (!data) return null;
-  if (!Number.isFinite(data.ratio) || data.ratio < 1) return null;
-  if (!Number.isFinite(data.readPrice) || data.readPrice <= 0) return null;
-  if (!Number.isFinite(data.writePrice) || data.writePrice <= 0) return null;
-  return data;
-}
-function deletePricingOverride(model) {
-  getStore().deleteConfig(`pricing:${model}`);
-}
-var PRESET_ID_MAX_CHARS, NO_MODEL_MESSAGE;
-var init_pricing_store = __esm({
-  "lib/pricing-store.js"() {
-    init_store();
-    PRESET_ID_MAX_CHARS = 80;
-    NO_MODEL_MESSAGE = "Model not yet detected; retry after first API call";
-  }
-});
-
-// lib/state-reaper.js
-import { readdirSync as readdirSync4, statSync as statSync4, unlinkSync as unlinkSync2, readFileSync as readFileSync8, rmSync as rmSync2 } from "node:fs";
-import { join as join9 } from "node:path";
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code !== "ESRCH";
-  }
-}
-function isLivePortFile(sessionId, portDir) {
-  if (!portDir) return false;
-  if (!sessionId || /[/\\\0]/.test(sessionId) || sessionId === ".." || sessionId === ".") return false;
-  try {
-    const p = join9(portDir, `${sessionId}.json`);
-    const record2 = JSON.parse(readFileSync8(p, "utf8"));
-    return record2.pid && isPidAlive(record2.pid);
-  } catch {
-    return false;
-  }
-}
-function sweepStaleState({
-  store,
-  maxAgeMs = MAX_AGE_MS,
-  now = Date.now(),
-  portDir = null,
-  limit = GC_BATCH_LIMIT
-}) {
-  return store.sweep(maxAgeMs, {
-    now,
-    isLiveSession: portDir ? (sid) => isLivePortFile(sid, portDir) : void 0,
-    // Neither a replay callback nor a transcript path is passed: an expired session is archived
-    // from its profile snapshot, and one whose archive fails is left in place for a later start to
-    // retry. Reconstruction stays the carry sweep's job, which composes a `SessionWatcher` through
-    // the host's factory — something this module never reaches for.
-    limit
-  });
-}
-function sweepStalePortFiles(portDir, { now = Date.now(), maxAgeMs = MAX_AGE_MS } = {}) {
-  let removed = 0;
-  let entries;
-  try {
-    entries = readdirSync4(portDir);
-  } catch {
-    return 0;
-  }
-  for (const f of entries) {
-    if (!f.endsWith(".json")) continue;
-    const p = join9(portDir, f);
-    try {
-      const st = statSync4(p);
-      if (now - st.mtimeMs > maxAgeMs) {
-        try {
-          const record2 = JSON.parse(readFileSync8(p, "utf8"));
-          if (record2.pid && isPidAlive(record2.pid)) continue;
-        } catch {
-        }
-        unlinkSync2(p);
-        removed++;
-      }
-    } catch {
-    }
-  }
-  return removed;
-}
-function sweepStaleTurnNotes(stateDir, { now = Date.now(), maxAgeMs = MAX_AGE_MS } = {}) {
-  const root = join9(stateDir, "turn-notes");
-  let entries;
-  try {
-    entries = readdirSync4(root, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  let removed = 0;
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const dir = join9(root, entry.name);
-    try {
-      let latest = statSync4(dir).mtimeMs;
-      for (const name2 of readdirSync4(dir)) {
-        try {
-          latest = Math.max(latest, statSync4(join9(dir, name2)).mtimeMs);
-        } catch {
-        }
-      }
-      if (now - latest > maxAgeMs) {
-        rmSync2(dir, { recursive: true, force: true });
-        removed++;
-      }
-    } catch {
-    }
-  }
-  return removed;
-}
-var MAX_AGE_MS;
-var init_state_reaper = __esm({
-  "lib/state-reaper.js"() {
-    init_constants();
-    MAX_AGE_MS = 7 * 24 * 60 * 60 * 1e3;
-  }
-});
-
-// lib/statusline-format.js
-function renderLamp(br, opts) {
-  return LAMP_EMOJI[lampZone(br, opts)];
-}
-function renderBr(br) {
-  if (!Number.isFinite(br) || br < 0) return "b---%";
-  const pct = Math.floor(br * 100);
-  if (pct > 99) return "b+99%";
-  return `b+${String(pct).padStart(2, "0")}%`;
-}
-function renderMeterV3(walletPhase) {
-  const phase = Math.min(0.999999, Math.max(0, walletPhase ?? 0));
-  const pct = Math.floor(phase * 100);
-  const filled = Math.floor(phase * BAR_WIDTH);
-  const bar = "\u2593".repeat(filled) + "\u2591".repeat(BAR_WIDTH - filled);
-  return `${bar}${(pct + "%").padEnd(3)}`;
-}
-function renderBackstopProgress(rl) {
-  const rm = rl?.rentMeter;
-  if (!rm?.depthActive) return `${"\u2591".repeat(BAR_WIDTH)}--%`;
-  return renderMeterV3(rm.depthProgress);
-}
-function renderU(rl) {
-  const u = rl?.u;
-  if (!Number.isFinite(u)) return "u---";
-  return `u${u.toFixed(1)}`;
-}
-function renderDelta(gEma) {
-  const d = Number.isFinite(gEma) && gEma >= 1 ? gEma : null;
-  if (d === null) return "\u0394----";
-  let val;
-  if (d >= 1e3) {
-    const k = d / 1e3;
-    val = k >= 100 ? `${Math.min(Math.round(k), 999)}k` : `${k.toFixed(1)}k`;
-  } else {
-    val = String(Math.round(d));
-  }
-  return `\u0394${val}`.padEnd(5);
-}
-function renderLB(L, B) {
-  return `L${kFmt(L)}/b${kFmt(B)}`.padEnd(11);
-}
-function renderAlertLine(rl) {
-  const stop2 = rl?.lastStopEvent;
-  if (!stop2) return null;
-  return stop2.message;
-}
-function formatLine(s) {
-  const rl = s.rateLamp;
-  if (!rl?.reliable) {
-    return `\u26AA measuring\u2026 \xB7 ${tagOf(s.model)}`;
-  }
-  const lamp = renderLamp(rl.br, { u: rl.u, mf: rl.mf });
-  const meter = renderBackstopProgress(rl);
-  const br = renderBr(rl.br);
-  const u = renderU(rl);
-  const delta = renderDelta(rl.gEma);
-  const lb = renderLB(s.L, s.bDefault ?? s.B);
-  const tag = tagOf(s.model);
-  let line = `${lamp} ${meter} \xB7 ${br} ${u} \xB7 ${delta} ${lb} \xB7 ${tag}`;
-  const alertMsg = renderAlertLine(rl);
-  if (alertMsg) line += `
-\u21BB ${alertMsg}`;
-  return line;
-}
-var BAR_WIDTH, tagOf, kFmt, LAMP_EMOJI;
-var init_statusline_format = __esm({
-  "lib/statusline-format.js"() {
-    init_bill_regret();
-    BAR_WIDTH = 10;
-    tagOf = (model) => {
-      const m = model || "";
-      return m ? m.match(/opus|sonnet|haiku|deepseek/i)?.[0] || m : "model";
-    };
-    kFmt = (n) => {
-      if (!Number.isFinite(n)) return "\u2014";
-      if (n >= 1e3) return (n / 1e3).toFixed(0) + "k";
-      return String(n);
-    };
-    LAMP_EMOJI = { white: "\u26AA", green: "\u{1F7E2}", amber: "\u{1F7E1}", red: "\u{1F534}" };
-  }
-});
-
-// node_modules/ignore/index.js
-var require_ignore = __commonJS({
-  "node_modules/ignore/index.js"(exports, module2) {
-    function makeArray(subject) {
-      return Array.isArray(subject) ? subject : [subject];
-    }
-    var UNDEFINED = void 0;
-    var EMPTY = "";
-    var SPACE = " ";
-    var ESCAPE = "\\";
-    var REGEX_TEST_BLANK_LINE = /^\s+$/;
-    var REGEX_INVALID_TRAILING_BACKSLASH = /(?:[^\\]|^)\\$/;
-    var REGEX_REPLACE_LEADING_EXCAPED_EXCLAMATION = /^\\!/;
-    var REGEX_REPLACE_LEADING_EXCAPED_HASH = /^\\#/;
-    var REGEX_SPLITALL_CRLF = /\r?\n/g;
-    var REGEX_TEST_INVALID_PATH = /^\.{0,2}\/|^\.{1,2}$/;
-    var REGEX_TEST_TRAILING_SLASH = /\/$/;
-    var SLASH = "/";
-    var TMP_KEY_IGNORE = "node-ignore";
-    if (typeof Symbol !== "undefined") {
-      TMP_KEY_IGNORE = /* @__PURE__ */ Symbol.for("node-ignore");
-    }
-    var KEY_IGNORE = TMP_KEY_IGNORE;
-    var define = (object3, key, value) => {
-      Object.defineProperty(object3, key, { value });
-      return value;
-    };
-    var REGEX_REGEXP_RANGE = /([0-z])-([0-z])/g;
-    var RETURN_FALSE = () => false;
-    var sanitizeRange = (range) => range.replace(
-      REGEX_REGEXP_RANGE,
-      (match, from, to) => from.charCodeAt(0) <= to.charCodeAt(0) ? match : EMPTY
-    );
-    var negateRange = (range) => range.startsWith("!") || range.startsWith("\\^") ? `^${range.slice(range[0] === "!" ? 1 : 2)}` : range;
-    var cleanRangeBackSlash = (slashes) => {
-      const { length } = slashes;
-      return slashes.slice(0, length - length % 2);
-    };
-    var REPLACERS = [
-      [
-        // Remove BOM
-        // TODO:
-        // Other similar zero-width characters?
-        /^\uFEFF/,
-        () => EMPTY
-      ],
-      // > Trailing spaces are ignored unless they are quoted with backslash ("\")
-      [
-        // (a\ ) -> (a )
-        // (a  ) -> (a)
-        // (a ) -> (a)
-        // (a \ ) -> (a  )
-        /((?:\\\\)*?)(\\?\s+)$/,
-        (_, m1, m2) => m1 + (m2.indexOf("\\") === 0 ? SPACE : EMPTY)
-      ],
-      // Replace (\ ) with ' '
-      // (\ ) -> ' '
-      // (\\ ) -> '\\ '
-      // (\\\ ) -> '\\ '
-      [
-        /(\\+?)\s/g,
-        (_, m1) => {
-          const { length } = m1;
-          return m1.slice(0, length - length % 2) + SPACE;
-        }
-      ],
-      // Escape metacharacters
-      // which is written down by users but means special for regular expressions.
-      // > There are 12 characters with special meanings:
-      // > - the backslash \,
-      // > - the caret ^,
-      // > - the dollar sign $,
-      // > - the period or dot .,
-      // > - the vertical bar or pipe symbol |,
-      // > - the question mark ?,
-      // > - the asterisk or star *,
-      // > - the plus sign +,
-      // > - the opening parenthesis (,
-      // > - the closing parenthesis ),
-      // > - and the opening square bracket [,
-      // > - the opening curly brace {,
-      // > These special characters are often called "metacharacters".
-      [
-        /[\\$.|*+(){^]/g,
-        (match) => `\\${match}`
-      ],
-      [
-        // > a question mark (?) matches a single character
-        /(?!\\)\?/g,
-        () => "[^/]"
-      ],
-      // leading slash
-      [
-        // > A leading slash matches the beginning of the pathname.
-        // > For example, "/*.c" matches "cat-file.c" but not "mozilla-sha1/sha1.c".
-        // A leading slash matches the beginning of the pathname
-        /^\//,
-        () => "^"
-      ],
-      // replace special metacharacter slash after the leading slash
-      [
-        /\//g,
-        () => "\\/"
-      ],
-      [
-        // > A leading "**" followed by a slash means match in all directories.
-        // > For example, "**/foo" matches file or directory "foo" anywhere,
-        // > the same as pattern "foo".
-        // > "**/foo/bar" matches file or directory "bar" anywhere that is directly
-        // >   under directory "foo".
-        // Notice that the '*'s have been replaced as '\\*'
-        /^\^*(?:\\\*\\\*\\\/)+/,
-        // '**/foo' <-> 'foo'
-        () => "^(?:.*\\/)?"
-      ],
-      // starting
-      [
-        // there will be no leading '/'
-        //   (which has been replaced by section "leading slash")
-        // If starts with '**', adding a '^' to the regular expression also works
-        /^(?=[^^])/,
-        function startingReplacer() {
-          return !/\/(?!$)/.test(this) ? "(?:^|\\/)" : "^";
-        }
-      ],
-      // two globstars
-      [
-        // Use lookahead assertions so that we could match more than one `'/**'`
-        /\\\/\\\*\\\*(?=\\\/|$)/g,
-        // Zero, one or several directories
-        // should not use '*', or it will be replaced by the next replacer
-        // Check if it is not the last `'/**'`
-        (_, index, str) => index + 6 < str.length ? "(?:\\/[^\\/]+)*" : "\\/.+"
-      ],
-      // normal intermediate wildcards
-      [
-        // Never replace escaped '*'
-        // ignore rule '\*' will match the path '*'
-        // 'abc.*/' -> go
-        // 'abc.*'  -> skip this rule,
-        //    coz trailing single wildcard will be handed by [trailing wildcard]
-        /(^|[^\\]+)(\\\*)+(?=.+)/g,
-        // '*.js' matches '.js'
-        // '*.js' doesn't match 'abc'
-        (_, p1, p2) => {
-          const unescaped = p2.replace(/\\\*/g, "[^\\/]*");
-          return p1 + unescaped;
-        }
-      ],
-      [
-        // unescape, revert step 3 except for back slash
-        // For example, if a user escape a '\\*',
-        // after step 3, the result will be '\\\\\\*'
-        /\\\\\\(?=[$.|*+(){^])/g,
-        () => ESCAPE
-      ],
-      [
-        // '\\\\' -> '\\'
-        /\\\\/g,
-        () => ESCAPE
-      ],
-      [
-        // > The range notation, e.g. [a-zA-Z],
-        // > can be used to match one of the characters in a range.
-        // `\` is escaped by step 3
-        /(\\)?\[([^\]/]*?)(\\*)($|\])/g,
-        (match, leadEscape, range, endEscape, close) => leadEscape === ESCAPE ? `\\[${range}${cleanRangeBackSlash(endEscape)}${close}` : close === "]" ? endEscape.length % 2 === 0 ? `[${negateRange(sanitizeRange(range))}${endEscape}]` : "[]" : "[]"
-      ],
-      // ending
-      [
-        // 'js' will not match 'js.'
-        // 'ab' will not match 'abc'
-        /(?:[^*])$/,
-        // WTF!
-        // https://git-scm.com/docs/gitignore
-        // changes in [2.22.1](https://git-scm.com/docs/gitignore/2.22.1)
-        // which re-fixes #24, #38
-        // > If there is a separator at the end of the pattern then the pattern
-        // > will only match directories, otherwise the pattern can match both
-        // > files and directories.
-        // 'js*' will not match 'a.js'
-        // 'js/' will not match 'a.js'
-        // 'js' will match 'a.js' and 'a.js/'
-        (match) => /\/$/.test(match) ? `${match}$` : `${match}(?=$|\\/$)`
-      ]
-    ];
-    var REGEX_REPLACE_TRAILING_WILDCARD = /(^|\\\/)?\\\*$/;
-    var MODE_IGNORE = "regex";
-    var MODE_CHECK_IGNORE = "checkRegex";
-    var UNDERSCORE = "_";
-    var TRAILING_WILD_CARD_REPLACERS = {
-      [MODE_IGNORE](_, p1) {
-        const prefix = p1 ? `${p1}[^/]+` : "[^/]*";
-        return `${prefix}(?=$|\\/$)`;
-      },
-      [MODE_CHECK_IGNORE](_, p1) {
-        const prefix = p1 ? `${p1}[^/]*` : "[^/]*";
-        return `${prefix}(?=$|\\/$)`;
+    symbolPort = {
+      supports: isSupported,
+      loaded: canExtract,
+      load: prepareSymbolGrammar,
+      eligible: isOutlinable,
+      extract(code, ext) {
+        if (!isSupported(ext)) throw new Error(`symbol extraction does not support ${ext}`);
+        if (!canExtract(ext)) throw Object.assign(new Error(`symbol grammar for ${ext} is not loaded`), { code: "symbol_grammar_not_loaded" });
+        return extractSymbolInstances(code, ext);
       }
     };
-    var makeRegexPrefix = (pattern) => REPLACERS.reduce(
-      (prev, [matcher, replacer]) => prev.replace(matcher, replacer.bind(pattern)),
-      pattern
-    );
-    var isString = (subject) => typeof subject === "string";
-    var checkPattern = (pattern) => pattern && isString(pattern) && !REGEX_TEST_BLANK_LINE.test(pattern) && !REGEX_INVALID_TRAILING_BACKSLASH.test(pattern) && pattern.indexOf("#") !== 0;
-    var splitPattern = (pattern) => pattern.split(REGEX_SPLITALL_CRLF).filter(Boolean);
-    var IgnoreRule = class {
-      constructor(pattern, mark, body2, ignoreCase, negative, prefix) {
-        this.pattern = pattern;
-        this.mark = mark;
-        this.negative = negative;
-        define(this, "body", body2);
-        define(this, "ignoreCase", ignoreCase);
-        define(this, "regexPrefix", prefix);
-      }
-      get regex() {
-        const key = UNDERSCORE + MODE_IGNORE;
-        if (this[key]) {
-          return this[key];
-        }
-        return this._make(MODE_IGNORE, key);
-      }
-      get checkRegex() {
-        const key = UNDERSCORE + MODE_CHECK_IGNORE;
-        if (this[key]) {
-          return this[key];
-        }
-        return this._make(MODE_CHECK_IGNORE, key);
-      }
-      _make(mode, key) {
-        const str = this.regexPrefix.replace(
-          REGEX_REPLACE_TRAILING_WILDCARD,
-          // It does not need to bind pattern
-          TRAILING_WILD_CARD_REPLACERS[mode]
-        );
-        const regex = this.ignoreCase ? new RegExp(str, "i") : new RegExp(str);
-        return define(this, key, regex);
-      }
-    };
-    var createRule = ({
-      pattern,
-      mark
-    }, ignoreCase) => {
-      let negative = false;
-      let body2 = pattern;
-      if (body2.indexOf("!") === 0) {
-        negative = true;
-        body2 = body2.substr(1);
-      }
-      body2 = body2.replace(REGEX_REPLACE_LEADING_EXCAPED_EXCLAMATION, "!").replace(REGEX_REPLACE_LEADING_EXCAPED_HASH, "#");
-      const regexPrefix = makeRegexPrefix(body2);
-      return new IgnoreRule(
-        pattern,
-        mark,
-        body2,
-        ignoreCase,
-        negative,
-        regexPrefix
-      );
-    };
-    var RuleManager = class {
-      constructor(ignoreCase) {
-        this._ignoreCase = ignoreCase;
-        this._rules = [];
-      }
-      _add(pattern) {
-        if (pattern && pattern[KEY_IGNORE]) {
-          this._rules = this._rules.concat(pattern._rules._rules);
-          this._added = true;
-          return;
-        }
-        if (isString(pattern)) {
-          pattern = {
-            pattern
-          };
-        }
-        if (checkPattern(pattern.pattern)) {
-          const rule = createRule(pattern, this._ignoreCase);
-          this._added = true;
-          this._rules.push(rule);
-        }
-      }
-      // @param {Array<string> | string | Ignore} pattern
-      add(pattern) {
-        this._added = false;
-        makeArray(
-          isString(pattern) ? splitPattern(pattern) : pattern
-        ).forEach(this._add, this);
-        return this._added;
-      }
-      // Test one single path without recursively checking parent directories
-      //
-      // - checkUnignored `boolean` whether should check if the path is unignored,
-      //   setting `checkUnignored` to `false` could reduce additional
-      //   path matching.
-      // - check `string` either `MODE_IGNORE` or `MODE_CHECK_IGNORE`
-      // @returns {TestResult} true if a file is ignored
-      test(path3, checkUnignored, mode) {
-        let ignored = false;
-        let unignored = false;
-        let matchedRule;
-        this._rules.forEach((rule) => {
-          const { negative } = rule;
-          if (unignored === negative && ignored !== unignored || negative && !ignored && !unignored && !checkUnignored) {
-            return;
-          }
-          const matched = rule[mode].test(path3);
-          if (!matched) {
-            return;
-          }
-          ignored = !negative;
-          unignored = negative;
-          matchedRule = negative ? UNDEFINED : rule;
-        });
-        const ret = {
-          ignored,
-          unignored
-        };
-        if (matchedRule) {
-          ret.rule = matchedRule;
-        }
-        return ret;
-      }
-    };
-    var throwError = (message, Ctor) => {
-      throw new Ctor(message);
-    };
-    var checkPath = (path3, originalPath, doThrow) => {
-      if (!isString(path3)) {
-        return doThrow(
-          `path must be a string, but got \`${originalPath}\``,
-          TypeError
-        );
-      }
-      if (!path3) {
-        return doThrow(`path must not be empty`, TypeError);
-      }
-      if (checkPath.isNotRelative(path3)) {
-        const r = "`path.relative()`d";
-        return doThrow(
-          `path should be a ${r} string, but got "${originalPath}"`,
-          RangeError
-        );
-      }
-      return true;
-    };
-    var isNotRelative = (path3) => REGEX_TEST_INVALID_PATH.test(path3);
-    checkPath.isNotRelative = isNotRelative;
-    checkPath.convert = (p) => p;
-    var Ignore = class {
-      constructor({
-        ignorecase = true,
-        ignoreCase = ignorecase,
-        allowRelativePaths = false
-      } = {}) {
-        define(this, KEY_IGNORE, true);
-        this._rules = new RuleManager(ignoreCase);
-        this._strictPathCheck = !allowRelativePaths;
-        this._initCache();
-      }
-      _initCache() {
-        this._ignoreCache = /* @__PURE__ */ Object.create(null);
-        this._testCache = /* @__PURE__ */ Object.create(null);
-      }
-      add(pattern) {
-        if (this._rules.add(pattern)) {
-          this._initCache();
-        }
-        return this;
-      }
-      // legacy
-      addPattern(pattern) {
-        return this.add(pattern);
-      }
-      // @returns {TestResult}
-      _test(originalPath, cache, checkUnignored, slices) {
-        const path3 = originalPath && checkPath.convert(originalPath);
-        checkPath(
-          path3,
-          originalPath,
-          this._strictPathCheck ? throwError : RETURN_FALSE
-        );
-        return this._t(path3, cache, checkUnignored, slices);
-      }
-      checkIgnore(path3) {
-        if (!REGEX_TEST_TRAILING_SLASH.test(path3)) {
-          return this.test(path3);
-        }
-        const slices = path3.split(SLASH).filter(Boolean);
-        slices.pop();
-        if (slices.length) {
-          const parent = this._t(
-            slices.join(SLASH) + SLASH,
-            this._testCache,
-            true,
-            slices
-          );
-          if (parent.ignored) {
-            return parent;
-          }
-        }
-        return this._rules.test(path3, false, MODE_CHECK_IGNORE);
-      }
-      _t(path3, cache, checkUnignored, slices) {
-        if (path3 in cache) {
-          return cache[path3];
-        }
-        if (!slices) {
-          slices = path3.split(SLASH).filter(Boolean);
-        }
-        slices.pop();
-        if (!slices.length) {
-          return cache[path3] = this._rules.test(path3, checkUnignored, MODE_IGNORE);
-        }
-        const parent = this._t(
-          slices.join(SLASH) + SLASH,
-          cache,
-          checkUnignored,
-          slices
-        );
-        return cache[path3] = parent.ignored ? parent : this._rules.test(path3, checkUnignored, MODE_IGNORE);
-      }
-      ignores(path3) {
-        return this._test(path3, this._ignoreCache, false).ignored;
-      }
-      createFilter() {
-        return (path3) => !this.ignores(path3);
-      }
-      filter(paths) {
-        return makeArray(paths).filter(this.createFilter());
-      }
-      // @returns {TestResult}
-      test(path3) {
-        return this._test(path3, this._testCache, true);
-      }
-    };
-    var factory = (options) => new Ignore(options);
-    var isPathValid = (path3) => checkPath(path3 && checkPath.convert(path3), path3, RETURN_FALSE);
-    var setupWindows = () => {
-      const makePosix = (str) => /^\\\\\?\\/.test(str) || /["<>|\u0000-\u001F]+/u.test(str) ? str : str.replace(/\\/g, "/");
-      checkPath.convert = makePosix;
-      const REGEX_TEST_WINDOWS_PATH_ABSOLUTE = /^[a-z]:\//i;
-      checkPath.isNotRelative = (path3) => REGEX_TEST_WINDOWS_PATH_ABSOLUTE.test(path3) || isNotRelative(path3);
-    };
-    if (
-      // Detect `process` so that it can run in browsers.
-      typeof process !== "undefined" && process.platform === "win32"
-    ) {
-      setupWindows();
-    }
-    module2.exports = factory;
-    factory.default = factory;
-    module2.exports.isPathValid = isPathValid;
-    define(module2.exports, /* @__PURE__ */ Symbol.for("setupWindows"), setupWindows);
-  }
-});
-
-// gitignore-loader.js
-var gitignore_loader_exports = {};
-__export(gitignore_loader_exports, {
-  loadIsIgnored: () => loadIsIgnored
-});
-import fs2 from "node:fs";
-import path2 from "node:path";
-function findGitRoot(cwd) {
-  let dir = cwd;
-  for (let i2 = 0; i2 < 64 && dir; i2++) {
-    if (fs2.existsSync(path2.join(dir, ".git"))) return dir;
-    const parent = path2.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return null;
-}
-function dirsRootToCwd(root, cwd) {
-  const out2 = [];
-  let dir = cwd;
-  while (dir && dir.length >= root.length) {
-    out2.unshift(dir);
-    if (dir === root) break;
-    const parent = path2.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return out2;
-}
-function loadIsIgnored(cwd) {
-  try {
-    const root = findGitRoot(cwd) || cwd;
-    const ig = (0, import_ignore.default)();
-    let found = false;
-    for (const dir of dirsRootToCwd(root, cwd)) {
-      const gi = path2.join(dir, ".gitignore");
-      if (fs2.existsSync(gi)) {
-        ig.add(fs2.readFileSync(gi, "utf8"));
-        found = true;
-      }
-    }
-    const exclude = path2.join(root, ".git", "info", "exclude");
-    if (fs2.existsSync(exclude)) {
-      ig.add(fs2.readFileSync(exclude, "utf8"));
-      found = true;
-    }
-    if (!found) return null;
-    return (rel) => {
-      const abs = path2.resolve(cwd, rel);
-      const relToRoot = path2.relative(root, abs);
-      if (relToRoot.startsWith("..") || path2.isAbsolute(relToRoot)) return false;
-      const posix2 = relToRoot.split(path2.sep).join("/");
-      return posix2 ? ig.ignores(posix2) : false;
-    };
-  } catch {
-    return null;
-  }
-}
-var import_ignore;
-var init_gitignore_loader = __esm({
-  "gitignore-loader.js"() {
-    import_ignore = __toESM(require_ignore(), 1);
-  }
-});
-
-// lib/carry-sweep.js
-import { existsSync as existsSync2, statSync as statSync5 } from "node:fs";
-function replaySessionTelemetry(sessionId, transcriptPath, {
-  store,
-  createWatcher,
-  onDiagnostics = () => {
-  }
-} = {}) {
-  if (typeof createWatcher !== "function") {
-    throw new Error("replaySessionTelemetry requires the host's createWatcher composition callback");
-  }
-  if (!transcriptPath || !existsSync2(transcriptPath)) return null;
-  try {
-    const stat = statSync5(transcriptPath);
-    if (!stat.isFile()) return null;
-    if (stat.size === 0) return true;
-  } catch {
-    return null;
-  }
-  const watcher = createWatcher({ store, sessionId, sourceLocator: transcriptPath });
-  const driver = createClaudeCodeSourceDriver({
-    sourceLocator: transcriptPath,
-    firstReadableTransition: "replace"
-  });
-  let advances = 0;
-  let sawFrame = false;
-  while (advances++ < RECONSTRUCTION_GUARD_MAX) {
-    const frame = driver.advance({ captureMode: "replay" });
-    if (!frame) break;
-    sawFrame = true;
-    onDiagnostics(watcher.applyHarnessFrame(frame).diagnostics);
-  }
-  if (!sawFrame) return null;
-  onDiagnostics(watcher.closeCurrentSegment().diagnostics);
-  return true;
-}
-var RECONSTRUCTION_GUARD_MAX;
-var init_carry_sweep = __esm({
-  "lib/carry-sweep.js"() {
-    init_source_driver();
-    RECONSTRUCTION_GUARD_MAX = 1e5;
-  }
-});
-
-// lib/turn-page.js
-function invariant5(ok, message) {
-  if (!ok) throw new Error(`turn page invariant: ${message}`);
-}
-function renderRecord(label, record2) {
-  const address = record2.t === null ? null : turnAddress(label, record2.t);
-  const pad = address === null ? "" : " ".repeat(address.length + 1);
-  const rows = physicalLines(record2.u).map((line, i2) => `${i2 === 0 && address ? `${address} ` : pad}| U: ${line}`);
-  if (record2.note != null) rows.push(...physicalLines(record2.note).map((line) => `${pad}| A: ${line}`));
-  return rows.join("\n");
-}
-function renderPage(entries, notice) {
-  const blocks = [notice];
-  let openIndex = null;
-  for (const entry of entries) {
-    if (entry.index !== openIndex) {
-      blocks.push(`${entry.label}  ${entry.sourceLabel}`);
-      openIndex = entry.index;
-    }
-    blocks.push(renderRecord(entry.label, entry.record));
-  }
-  return blocks.join("\n\n");
-}
-async function projectSession(store, entry, readSource) {
-  const { readable, turns } = await readSource(entry.sourceLocator);
-  const ordinals = readable ? activePathOrdinals(turns) : null;
-  const addressable = ordinals !== null && ordinals.size > 0;
-  const records = [];
-  for (const row of store.listTurnNotes(entry.sessionId)) {
-    if (!admitsTurn(entry, row.sourceTimestamp)) continue;
-    const record2 = projectTurnRecord(row, ordinals);
-    if (record2.t === null && addressable) continue;
-    records.push({
-      index: entry.index,
-      label: entry.label,
-      sessionId: entry.sessionId,
-      sourceLabel: entry.sourceLabel,
-      record: record2,
-      anchorUuid: row.anchorUuid
-    });
-  }
-  records.sort(addressable ? byOrdinal : byAnchor);
-  return { readable, records };
-}
-async function buildTurnPage({ store, lineage, before = null, dialogueSource, dialogueProjection, notice }) {
-  invariant5(typeof notice === "string" && notice.length > 0, "notice is required");
-  const sources = labelHistorySources(lineage);
-  const readSource = createHistoryReader({ dialogueSource, dialogueProjection });
-  const parsed = /* @__PURE__ */ new Map();
-  const sessionAt = (index) => {
-    if (!parsed.has(index)) parsed.set(index, projectSession(store, sources[index], readSource));
-    return parsed.get(index);
-  };
-  const boundary = before == null ? null : await resolveBefore(before, sources, sessionAt);
-  const newestIndex = boundary ? boundary.index : sources.length - 1;
-  const windowAt = async (index) => {
-    const { records } = await sessionAt(index);
-    if (!boundary || index !== boundary.index || boundary.t === null) return records;
-    return records.filter((e) => e.record.t < boundary.t);
-  };
-  let entries = [];
-  let turnPage = "";
-  let olderRemains = false;
-  fill:
-    for (let index = newestIndex; index >= 0; index--) {
-      const window2 = await windowAt(index);
-      for (let i2 = window2.length - 1; i2 >= 0; i2--) {
-        const candidate = [window2[i2], ...entries];
-        const rendered = renderPage(candidate, notice);
-        if (!isWithinHistoryBudget(estimateWireTokens({ turn_page: rendered }, DEFAULT_CTP))) {
-          olderRemains = true;
-          break fill;
-        }
-        entries = candidate;
-        turnPage = rendered;
-      }
-    }
-  if (entries.length === 0) return { turnPage: "", nextBefore: null };
-  const head = entries[0].record;
-  const nextBefore = olderRemains && head.t !== null ? turnAddress(entries[0].label, head.t) : null;
-  return { turnPage, nextBefore };
-}
-async function resolveBefore(before, sources, sessionAt) {
-  const parsed = parseTurnPageBoundary(before);
-  if (!parsed) throw notFound();
-  const index = sources.findIndex((entry) => entry.label === parsed.label);
-  if (index < 0) throw notFound();
-  if (parsed.sourceOrdinal === null) return { index, t: null };
-  const t = parsed.sourceOrdinal;
-  if (!(await sessionAt(index)).records.some((entry) => entry.record.t === t)) throw notFound();
-  return { index, t };
-}
-var notFound, physicalLines, byOrdinal, byAnchor;
-var init_turn_page = __esm({
-  "lib/turn-page.js"() {
-    init_constants();
-    init_turn_history_budget();
-    init_turn();
-    notFound = () => Object.assign(new Error("not_found"), { code: "not_found" });
-    physicalLines = (text) => String(text).replace(/\r\n?/g, "\n").split("\n");
-    byOrdinal = (a, b) => a.record.t - b.record.t;
-    byAnchor = (a, b) => a.anchorUuid < b.anchorUuid ? -1 : a.anchorUuid > b.anchorUuid ? 1 : 0;
-  }
-});
-
-// lib/turn-query.js
-function foldAscii(s) {
-  let out2 = "";
-  for (let i2 = 0; i2 < s.length; i2++) {
-    const c = s.charCodeAt(i2);
-    out2 += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i2];
-  }
-  return out2;
-}
-function canonicalEntities(fold) {
-  const entities = [];
-  for (const line of dialogueFoldLines(fold)) {
-    if (line.kind === "visible") {
-      entities.push({ text: line.message.text, line: line.sourceOrdinal });
-      continue;
-    }
-    const useLine = line.sourceOrdinal;
-    if (typeof line.tool.name === "string") entities.push({ text: line.tool.name, line: useLine });
-    if (line.tool.input != null) entities.push({ text: stableStringify(line.tool.input), line: useLine });
-    const { resultStr } = serializeResult(line.tool.result);
-    if (resultStr !== null) {
-      entities.push({ text: resultStr, line: line.tool.resultSourceOrdinal ?? useLine });
-    }
-  }
-  return entities;
-}
-function excerptAround(entity, hitStart, hitLength) {
-  const hitEnd = hitStart + hitLength;
-  const remaining = Math.max(0, HISTORY_EXCERPT_CHARS - hitLength);
-  const before = Math.floor(remaining / 2);
-  let start2 = hitStart - before;
-  let end = hitEnd + (remaining - before);
-  if (start2 < 0) {
-    end -= start2;
-    start2 = 0;
-  }
-  if (end > entity.length) {
-    start2 -= end - entity.length;
-    end = entity.length;
-  }
-  if (start2 < 0) start2 = 0;
-  if (start2 < hitStart && isLowSurrogate(entity.charCodeAt(start2))) start2++;
-  if (end > hitEnd && isHighSurrogate(entity.charCodeAt(end - 1))) end--;
-  return (start2 > 0 ? "\u2026" : "") + entity.slice(start2, end) + (end < entity.length ? "\u2026" : "");
-}
-function firstHit(entities, needle) {
-  for (const entity of entities) {
-    const index = foldAscii(entity.text).indexOf(needle);
-    if (index >= 0) return { text: entity.text, index, line: entity.line };
-  }
-  return null;
-}
-async function* sessionsToScan(sources, scope, readSource) {
-  if (scope != null) {
-    yield await scopedSession(sources, scope, readSource);
-    return;
-  }
-  for (let index = sources.length - 1; index >= 0; index--) {
-    const entry = sources[index];
-    if (!entry.sourceLocator) continue;
-    const read = await readSource(entry.sourceLocator);
-    if (!read.readable) continue;
-    yield { entry, folds: read.folds, turns: read.turns };
-  }
-}
-async function scopedSession(sources, scope, readSource) {
-  const parsed = parseTurnAddress(scope);
-  if (!parsed) throw scopeNotFound();
-  const entry = sources.find((e) => e.label === parsed.label);
-  if (!entry || !entry.sourceLocator) throw scopeNotFound();
-  const read = await readSource(entry.sourceLocator);
-  if (!read.readable) throw scopeNotFound();
-  const turns = read.turns.filter((turn) => turn.sourceOrdinal === parsed.sourceOrdinal);
-  if (turns.length !== 1 || !admitsTurn(entry, turns[0].timestamp)) throw scopeNotFound();
-  const span = new Set(turns[0].lines.map((line) => line.foldOrdinal));
-  return {
-    entry,
-    folds: read.folds.filter((fold) => span.has(fold.ordinal)),
-    turns
-  };
-}
-function turnByFold(turns) {
-  const byFold = /* @__PURE__ */ new Map();
-  turns.forEach((turn, turnIndex) => {
-    for (const line of turn.lines) {
-      byFold.set(line.foldOrdinal, { turnIndex, sourceEntryId: turn.sourceEntryId });
-    }
-  });
-  return byFold;
-}
-async function recordByTurnHead(store, entry, turns) {
-  const { records } = await projectSession(store, entry, () => ({ readable: true, turns }));
-  return new Map(records.filter((r) => r.record.t !== null).map((r) => [r.anchorUuid, r.record]));
-}
-async function searchTranscripts({
-  store,
-  lineage,
-  q,
-  scope = null,
-  dialogueSource,
-  dialogueProjection
-}) {
-  const sources = labelHistorySources(lineage);
-  const readSource = createHistoryReader({ dialogueSource, dialogueProjection });
-  const needle = foldAscii(String(q));
-  const wire = (ranges, truncated2) => ({ found: true, ranges, truncated: truncated2 });
-  const groupsOf = (matches) => {
-    const out2 = [];
-    let index = null;
-    let byTurn = /* @__PURE__ */ new Map();
-    for (const m of matches) {
-      if (m.index !== index) {
-        index = m.index;
-        byTurn = /* @__PURE__ */ new Map();
-      }
-      const open = byTurn.get(m.turnKey);
-      if (open) {
-        open.matches.push(m.wire);
-        continue;
-      }
-      const fresh = { label: m.label, record: m.record, sourceLabel: m.sourceLabel, matches: [m.wire] };
-      byTurn.set(m.turnKey, fresh);
-      out2.push(fresh);
-    }
-    return out2.map(({ label, record: record2, sourceLabel, matches: inner }) => ({
-      // The Source whose rows the matches' `line` numbers name, carried once for the turn. The session id
-      // is not carried beside it: Claude Code names a Source for its session, so the identity travels
-      // inside the label.
-      transcript_path: sourceLabel,
-      // The containing turn's own address and record, so a hit can be paged from and narrowed around
-      // instead of being a navigational dead end — carried once for the turn rather than once per match.
-      // All three arrive or none does: a turn with no usable record — one that earned no note, one past
-      // the handoff's capture boundary, or one positioning nothing on the active path — leaves its
-      // matches exactly as bare as they were rather than half-addressed. `scope` addresses the TURN,
-      // while a match's own `line` addresses one row, so the two are not two spellings of one thing.
-      ...record2 && {
-        scope: turnAddress(label, record2.t),
-        u: record2.u,
-        ...record2.note != null && { note: record2.note }
-      },
-      matches: inner
-    }));
-  };
-  const wireOf = (matches) => wire(groupsOf([...matches].reverse()), false);
-  const retained = [];
-  let truncated = false;
-  scan:
-    for await (const { entry, folds, turns } of sessionsToScan(sources, scope, readSource)) {
-      let membership = null;
-      let recordByHead = null;
-      let headFolds = null;
-      for (let i2 = folds.length - 1; i2 >= 0; i2--) {
-        const fold = folds[i2];
-        const hit = firstHit(canonicalEntities(fold), needle);
-        if (!hit) continue;
-        headFolds ??= headFoldsOf(turns);
-        if (fold.message && fold.message.role === "human" && !headFolds.has(fold.ordinal)) continue;
-        let turnKey = entry.sessionId;
-        let record2 = null;
-        if (scope == null) {
-          membership ??= turnByFold(turns);
-          const member = membership.get(fold.ordinal);
-          if (!admitsTurn(entry, member ? turns[member.turnIndex].timestamp : fold.timestamp)) continue;
-          recordByHead ??= await recordByTurnHead(store, entry, turns);
-          turnKey = member ? member.turnIndex : `fold:${fold.ordinal}`;
-          record2 = member && member.sourceEntryId ? recordByHead.get(member.sourceEntryId) ?? null : null;
-        }
-        const candidate = {
-          index: entry.index,
-          label: entry.label,
-          turnKey,
-          record: record2,
-          sourceLabel: entry.sourceLabel,
-          wire: { line: hit.line, span: foldSpan(fold), excerpt: excerptAround(hit.text, hit.index, needle.length) }
-        };
-        if (!isWithinHistoryBudget(estimateWireTokens(wireOf([...retained, candidate]), DEFAULT_CTP))) {
-          truncated = true;
-          break scan;
-        }
-        retained.push(candidate);
-      }
-    }
-  if (retained.length === 0 && !truncated) return { found: false };
-  return wire(groupsOf([...retained].reverse()), truncated);
-}
-async function locateRanges({ store, lineage, q, dialogueSource, dialogueProjection }) {
-  if (!store.turnFtsAvailable()) throw locateUnavailable();
-  const readSource = createHistoryReader({ dialogueSource, dialogueProjection });
-  const members = Map.groupBy(labelHistorySources(lineage), (entry) => entry.sessionId);
-  let rows;
-  try {
-    rows = store.locateTurnNotes([...members.keys()], buildFtsMatch(q, "plain"));
-  } catch (error2) {
-    throw locateUnavailable(error2);
-  }
-  const projected = /* @__PURE__ */ new Map();
-  let accumulated = /* @__PURE__ */ new Map();
-  let hits = 0;
-  for (const row of rows) {
-    const entry = members.get(row.sourceSessionId)?.find((e) => admitsTurn(e, row.sourceTimestamp));
-    if (!entry) continue;
-    if (!projected.has(entry.index)) {
-      const { readable, records } = await projectSession(store, entry, readSource);
-      projected.set(entry.index, readable ? { records, indexByAnchor: new Map(records.map((r, i2) => [r.anchorUuid, i2])) } : null);
-    }
-    const session = projected.get(entry.index);
-    if (!session) continue;
-    const at = session.indexByAnchor.get(row.anchorUuid);
-    if (at === void 0 || session.records[at].record.t === null) continue;
-    const next = new Map(accumulated);
-    const first = Math.max(0, at - LOCATE_WINDOW);
-    const last = Math.min(session.records.length - 1, at + LOCATE_WINDOW);
-    for (let i2 = first; i2 <= last; i2++) {
-      const candidate = session.records[i2];
-      const scope = scopeOf(candidate);
-      if (i2 === at || !next.has(scope)) next.set(scope, locateEntry(candidate, i2 === at, entry.sourceLabel));
-    }
-    if (!isWithinHistoryBudget(estimateWireTokens(locateWire(next), DEFAULT_CTP))) break;
-    accumulated = next;
-    if (++hits === LOCATE_CANDIDATES) break;
-  }
-  if (hits === 0) return { found: false };
-  return locateWire(accumulated);
-}
-var LOCATE_CANDIDATES, LOCATE_WINDOW, scopeNotFound, isHighSurrogate, isLowSurrogate, headFoldsOf, foldSpan, locateUnavailable, notePreview, scopeOf, locateEntry, locateWire;
-var init_turn_query = __esm({
-  "lib/turn-query.js"() {
-    init_constants();
-    init_dialogue_fold();
-    init_dialogue_tool();
-    init_turn_history_budget();
-    init_handoff();
-    init_turn_page();
-    init_turn();
-    LOCATE_CANDIDATES = 5;
-    LOCATE_WINDOW = 2;
-    scopeNotFound = () => Object.assign(new Error("scope_not_found"), { code: "scope_not_found" });
-    isHighSurrogate = (c) => c >= 55296 && c <= 56319;
-    isLowSurrogate = (c) => c >= 56320 && c <= 57343;
-    headFoldsOf = (turns) => new Set(turns.map((turn) => turn.lines[0].foldOrdinal));
-    foldSpan = (fold) => {
-      const own = fold.sourceOrdinal;
-      let min = own;
-      let max = own;
-      for (const pair of fold.toolPairs || []) {
-        const at = pair.resultSourceOrdinal;
-        if (at == null) continue;
-        if (at < min) min = at;
-        if (at > max) max = at;
-      }
-      return [min, max];
-    };
-    locateUnavailable = (cause) => Object.assign(
-      new Error("locate_unavailable", cause === void 0 ? void 0 : { cause }),
-      { code: "locate_unavailable" }
-    );
-    notePreview = (note) => {
-      const cut = truncateToTokens(note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP);
-      return cut === note ? note : `${cut}${truncationMarker(note.length)}`;
-    };
-    scopeOf = ({ label, record: record2 }) => turnAddress(label, record2.t);
-    locateEntry = (projected, isHit, sourceLabel) => {
-      const { index, record: record2 } = projected;
-      const wire = { scope: scopeOf(projected), u: record2.u };
-      if (record2.note != null) wire.note = isHit ? record2.note : notePreview(record2.note);
-      if (isHit) {
-        wire.hit = true;
-        wire.transcript_path = sourceLabel;
-      }
-      return { index, t: record2.t, wire };
-    };
-    locateWire = (accumulated) => ({
-      found: true,
-      ranges: [...accumulated.values()].sort((a, b) => a.index - b.index || a.t - b.t).map((e) => e.wire)
-    });
-  }
-});
-
-// lib/turn-read-service.js
-function createTurnReadService({
-  store,
-  sessionId,
-  dialogueSource,
-  dialogueProjection,
-  recovery,
-  turnPageBuilder = buildTurnPage
-}) {
-  const history = { dialogueSource, dialogueProjection, notice: recovery.notice };
-  return {
-    async turnPage({ before = null } = {}) {
-      try {
-        const lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
-        if (lineage.length === 0) return NO_HANDOFF_LOADED;
-        const page = await turnPageBuilder({
-          store: store(),
-          lineage,
-          before: before || null,
-          ...history
-        });
-        return withPageRecovery(turnPageWire(page));
-      } catch (err2) {
-        if (err2 && err2.code === "not_found") throw new Error(STALE_CURSOR_MESSAGE);
-        if (process.env.SW_DEBUG) console.error("[turn_page_tool]", err2);
-        return withPageRecovery({ error: "turn_page_unavailable", retryable: true });
-      }
-    },
-    async turnSearch({ q, scope = null } = {}) {
-      try {
-        const lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
-        if (lineage.length === 0) return NO_HANDOFF_LOADED;
-        const found = await searchTranscripts({
-          store: store(),
-          lineage,
-          q,
-          scope: scope || null,
-          ...history
-        });
-        return withSearchRecovery(found, { hitRecovery: recovery.searchHit });
-      } catch (err2) {
-        if (err2 && err2.code === "scope_not_found") throw new Error(SCOPE_ABSENT_MESSAGE);
-        if (process.env.SW_DEBUG) console.error("[turn_search_tool]", err2);
-        return withSearchRecovery({ error: "search_unavailable" });
-      }
-    },
-    async turnLocate({ q } = {}) {
-      try {
-        const lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
-        if (lineage.length === 0) return NO_HANDOFF_LOADED;
-        const located = await locateRanges({ store: store(), lineage, q, ...history });
-        return withLocateRecovery(located, { hitRecovery: recovery.locateHit });
-      } catch (err2) {
-        if (process.env.SW_DEBUG) console.error("[turn_locate_tool]", err2);
-        return withLocateRecovery({ error: "locate_unavailable" });
-      }
-    },
-    // The lineage resolves first, then `k`, then the headline reads: a caller that loaded nothing meets
-    // no_handoff_loaded whatever it passed, and a `k` that cannot parse costs no turn-note read. The throw
-    // stays outside the try so that it is not mistaken for a store failure.
-    async lineageHeadlines({ k } = {}) {
-      try {
-        const lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
-        if (lineage.length === 0) return NO_HANDOFF_LOADED;
-        const ranges = parseLineagePositions(k);
-        if (ranges !== null) {
-          const selected = selectLineagePositions(lineageHeadlines({ store: store(), lineage }), ranges);
-          if (selected !== null) return { lineage: selected };
-        }
-      } catch (err2) {
-        if (process.env.SW_DEBUG) console.error("[lineage_headlines_tool]", err2);
-        return withHeadlinesRecovery({ error: "lineage_headlines_unavailable", retryable: true });
-      }
-      throw new Error(UNUSABLE_POSITIONS_MESSAGE);
-    }
-  };
-}
-var init_turn_read_service = __esm({
-  "lib/turn-read-service.js"() {
-    init_lineage();
-    init_lineage_headlines();
-    init_turn_tool_recovery();
-    init_turn_browse();
-    init_turn_page();
-    init_turn_query();
-    init_wire();
-  }
-});
-
-// lib/harness/claude-code/dialogue-source.js
-import { readFileSync as readFileSync9 } from "node:fs";
-function createClaudeCodeDialogueSource({ readFile = readFileSync9 } = {}) {
-  return {
-    async read(sourceLocator) {
-      let buffer;
-      try {
-        buffer = readFile(sourceLocator);
-      } catch {
-        return { status: "unavailable", observations: [] };
-      }
-      const rows = readClaudeCodeRows(buffer, { atEof: true }).rows;
-      return { status: "ok", observations: reduceClaudeCodeSnapshot(rows).observations };
-    }
-  };
-}
-var init_dialogue_source = __esm({
-  "lib/harness/claude-code/dialogue-source.js"() {
-    init_transcript_observation();
-  }
-});
-
-// lib/harness/claude-code/history-turn-rules.js
-function cleanUserText(rawText) {
-  const s = String(rawText || "").replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<local-command-caveat>[\s\S]*?<\/local-command-caveat>/g, "");
-  const captured = [];
-  for (const m of s.matchAll(CAPTURE)) captured.push({ tag: m[1], text: m[2].trim() });
-  const residue = s.replace(TAG_BLOCKS, "").trim();
-  if (/^\[Request interrupted/.test(residue)) return null;
-  if (!residue && captured.length === 0) return null;
-  const segments = [];
-  for (let i2 = 0; i2 < captured.length; i2++) {
-    const c = captured[i2];
-    if (c.tag === "command-name") {
-      const next = captured[i2 + 1];
-      if (next && next.tag === "command-args" && next.text) {
-        segments.push(`${c.text} ${next.text}`);
-        i2++;
-      } else segments.push(c.text);
-    } else if (c.tag === "bash-input") segments.push(`!${c.text}`);
-  }
-  if (residue) segments.push(residue);
-  return segments.filter(Boolean).join(" \u2014 ") || null;
-}
-function createClaudeCodeHumanHeadRule() {
-  return (line) => {
-    if (line.kind !== "visible" || line.message.role !== "human") return PASS;
-    const raw = String(line.message.text ?? "");
-    const cleaned = cleanUserText(raw);
-    if (cleaned === null) return ABSORB;
-    if (cleaned === EXIT_COMMAND && raw.includes(EXIT_ECHO)) return { kind: "ACK", text: cleaned };
-    return { kind: "HEAD", text: cleaned };
-  };
-}
-function projectAskAnswers(raw) {
-  const answers = raw && typeof raw === "object" && !Array.isArray(raw) ? raw.answers : null;
-  if (!answers || typeof answers !== "object" || Array.isArray(answers)) return { readable: false, cleaned: "" };
-  const headers = /* @__PURE__ */ new Map();
-  for (const q of Array.isArray(raw.questions) ? raw.questions : []) {
-    if (q && typeof q === "object" && q.question != null) headers.set(String(q.question), q.header);
-  }
-  const segments = [];
-  for (const [question, answer] of Object.entries(answers)) {
-    const label = headers.get(question) ?? question;
-    const notes = raw.annotations?.[question]?.notes;
-    const body2 = notes ? `${answer} \xB7 ${notes}` : String(answer);
-    segments.push(`${label} \u2192 ${body2}`);
-  }
-  return { readable: true, cleaned: segments.join(" \u2014 ").trim() };
-}
-function askFallbackCut(result) {
-  const s = String(result ?? "").replace(/\r\n?/g, "\n").trim();
-  if (!s) return "";
-  if (s.length <= ASK_FALLBACK_HEAD + ASK_FALLBACK_TAIL) return s;
-  return safePrefix(s, ASK_FALLBACK_HEAD) + "\u2026" + safeSuffix(s, ASK_FALLBACK_TAIL);
-}
-function createClaudeCodeAskHeadRule() {
-  return (line) => {
-    if (line.kind !== "tool" || line.tool.name !== ASK_TOOL_NAME) return PASS;
-    if (line.tool.isError === true) return ABSORB;
-    const structured = projectAskAnswers(line.tool.resultMeta?.annotation);
-    const cleaned = structured.readable ? structured.cleaned : askFallbackCut(line.tool.result);
-    if (!cleaned) return ABSORB;
-    return { kind: "HEAD", text: cleaned };
-  };
-}
-function createClaudeCodeDialogueProjection() {
-  const rules = [
-    createClaudeCodeHumanHeadRule(),
-    createClaudeCodeAskHeadRule()
-  ];
-  return {
-    project(observations) {
-      return projectDialogue(observations);
-    },
-    groupTurns(lines) {
-      return groupTurns(lines, rules);
-    }
-  };
-}
-var TAG_BLOCKS, CAPTURE, EXIT_ECHO, EXIT_COMMAND, ASK_TOOL_NAME, ASK_FALLBACK_HEAD, ASK_FALLBACK_TAIL;
-var init_history_turn_rules = __esm({
-  "lib/harness/claude-code/history-turn-rules.js"() {
-    init_turn();
-    init_dialogue_fold();
-    init_turn_history_budget();
-    TAG_BLOCKS = /<(command-[a-z-]+|local-command-[a-z-]+|bash-[a-z-]+)>[\s\S]*?<\/\1>/g;
-    CAPTURE = /<(command-name|command-args|bash-input)>([\s\S]*?)<\/\1>/g;
-    EXIT_ECHO = "<command-name>/exit</command-name>";
-    EXIT_COMMAND = "/exit";
-    ASK_TOOL_NAME = "AskUserQuestion";
-    ASK_FALLBACK_HEAD = 200;
-    ASK_FALLBACK_TAIL = 200;
-  }
-});
-
-// lib/harness/claude-code/turn-recovery.js
-var TURN_NOTICE, SEARCH_HIT_RECOVERY, LOCATE_HIT_RECOVERY;
-var init_turn_recovery = __esm({
-  "lib/harness/claude-code/turn-recovery.js"() {
-    TURN_NOTICE = "Historical turns are evidence of what happened; read them to confirm or correct the handoff summary. Each session header names that session's transcript file, and a row's T is that file's row as grep -n numbers it.";
-    SEARCH_HIT_RECOVERY = "line is the transcript row an excerpt sits on and span the rows around it, from its fold's anchor to its results, both as grep -n numbers them; read transcript_path there for the full text. An entry's scope names its turn: pass it as scope to search that turn alone, or as turn_page's before to read the history leading up to it.";
-    LOCATE_HIT_RECOVERY = "A hit's transcript_path holds its turn at row T of its scope, as grep -n numbers rows; the other entries are the turns adjacent to a hit. Pass a scope as turn_search's scope to search that turn for a literal, or as turn_page's before to read the history leading up to it.";
-  }
-});
-
-// lib/replay.js
-var replay_exports = {};
-__export(replay_exports, {
-  ReplayController: () => ReplayController,
-  indexTranscript: () => indexTranscript
-});
-import { readFileSync as readFileSync10 } from "node:fs";
-function indexTranscript(filePath) {
-  const buf = readFileSync10(filePath);
-  const steps = [];
-  let pos = 0;
-  let lastTs = null;
-  const idToIndex = /* @__PURE__ */ new Map();
-  while (pos < buf.length) {
-    const nlIdx = buf.indexOf(10, pos);
-    if (nlIdx === -1) break;
-    const lineEnd = nlIdx + 1;
-    const head = buf.slice(pos, Math.min(pos + INDEX_HEAD_BYTES, lineEnd)).toString("utf8");
-    const tsMatch = head.match(/"timestamp"\s*:\s*"([^"]+)"/);
-    if (tsMatch) {
-      const p = Date.parse(tsMatch[1]);
-      if (!Number.isNaN(p)) lastTs = p;
-    }
-    if (head.includes('"usage"')) {
-      const idMatch = head.match(/"id"\s*:\s*"([^"]+)"/);
-      const msgId = idMatch ? idMatch[1] : null;
-      if (msgId && idToIndex.has(msgId)) {
-        const prevIdx = idToIndex.get(msgId);
-        steps[prevIdx] = { limit: lineEnd, ts: lastTs };
-      } else {
-        const idx = steps.length;
-        steps.push({ limit: lineEnd, ts: lastTs });
-        if (msgId) idToIndex.set(msgId, idx);
-      }
-    }
-    pos = lineEnd;
-  }
-  return steps;
-}
-var INDEX_HEAD_BYTES, ReplayController;
-var init_replay = __esm({
-  "lib/replay.js"() {
-    init_rate_lamp_store();
-    INDEX_HEAD_BYTES = 8192;
-    ReplayController = class {
-      constructor(watcher, index, { speed = 4, onAdvance = null, driver = null } = {}) {
-        this._watcher = watcher;
-        this._driver = driver;
-        this._index = index;
-        this._speed = Math.max(0.1, speed);
-        this._cursor = 0;
-        this._timer = null;
-        this._onAdvance = onAdvance;
-        this._paused = false;
-        this._done = false;
-        this._ledger = null;
-      }
-      /** The playback rent ledger, merged into the playback status by the host. */
-      get ledger() {
-        return this._ledger;
-      }
-      _drain() {
-        const frame = this._watcher.readRateLampFrame(this._ledger ? this._ledger.lastAppliedFoldedCallSeq : 0);
-        const key = stateKeyForStatus({ segment: frame.progress.segment });
-        if (!this._ledger || this._ledger.stateKey !== key) this._ledger = freshLedger(key);
-        drainFrame(this._ledger, frame);
-      }
-      get speed() {
-        return this._speed;
-      }
-      set speed(v) {
-        this._speed = Math.max(0.1, v);
-      }
-      get progress() {
-        return { current: this._cursor, total: this._index.length, done: this._done, paused: this._paused, speed: this._speed };
-      }
-      start() {
-        if (this._timer) return;
-        this._paused = false;
-        this._scheduleNext();
-      }
-      pause() {
-        this._paused = true;
-        if (this._timer) {
-          clearTimeout(this._timer);
-          this._timer = null;
-        }
-      }
-      stop() {
-        this.pause();
-        this._done = true;
-      }
-      _advance(limit) {
-        return this._driver.advance({ captureMode: "replay", limit });
-      }
-      _scheduleNext() {
-        if (this._paused || this._done) return;
-        if (this._cursor >= this._index.length) {
-          const frame2 = this._advance(Infinity);
-          if (frame2) {
-            this._watcher.applyHarnessFrame(frame2);
-            this._drain();
-          }
-          this._done = true;
-          if (this._onAdvance) this._onAdvance();
-          return;
-        }
-        const step = this._index[this._cursor];
-        this._cursor++;
-        const frame = this._advance(step.limit);
-        if (frame) {
-          this._watcher.applyHarnessFrame(frame);
-          this._drain();
-        }
-        if (this._onAdvance) this._onAdvance();
-        if (this._cursor < this._index.length) {
-          const next = this._index[this._cursor];
-          const rawGap = next.ts && step.ts ? Math.max(0, next.ts - step.ts) : 0;
-          const clampedGap = Math.min(1e4, rawGap);
-          const minDelay = this._speed >= 20 ? 50 : 500;
-          const delay = Math.max(minDelay, clampedGap / this._speed);
-          this._timer = setTimeout(() => {
-            this._timer = null;
-            this._scheduleNext();
-          }, delay).unref();
-        } else {
-          this._timer = setTimeout(() => {
-            this._timer = null;
-            this._scheduleNext();
-          }, 100).unref();
-        }
-      }
-    };
-  }
-});
-
-// lib/harness/dsh/log-frames.js
-import { gunzipSync, zstdDecompressSync } from "node:zlib";
-function walkZstdFrames(buffer) {
-  const frames = [];
-  for (let start2 = 0, end; start2 < buffer.length; start2 = end) {
-    end = completeFrameEnd(buffer, start2);
-    if (end === null) break;
-    frames.push(zstdDecompressSync(buffer.subarray(start2, end)));
-  }
-  return frames;
-}
-function completeFrameEnd(buffer, start2) {
-  let offset = start2;
-  if (buffer.length - offset < 4) return null;
-  if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) {
-    throw new Error(`corrupt Zstandard session log: invalid frame magic at byte ${offset}`);
-  }
-  offset += 4;
-  if (offset === buffer.length) return null;
-  const descriptor = buffer.readUInt8(offset);
-  offset += 1;
-  if ((descriptor & 24) !== 0) {
-    throw new Error(`corrupt Zstandard session log: reserved frame-header bit at byte ${offset - 1}`);
-  }
-  const contentSizeFlag = descriptor >>> 6;
-  const singleSegment = (descriptor & 32) !== 0;
-  const checksum = (descriptor & 4) !== 0;
-  const dictionaryFlag = descriptor & 3;
-  const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag;
-  const contentSizeBytes = contentSizeFlag === 0 ? singleSegment ? 1 : 0 : 1 << contentSizeFlag;
-  offset += (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes;
-  if (offset > buffer.length) return null;
-  for (; ; ) {
-    if (buffer.length - offset < 3) return null;
-    const blockHeader = buffer.readUIntLE(offset, 3);
-    offset += 3;
-    const blockType = blockHeader >>> 1 & 3;
-    if (blockType === 3) {
-      throw new Error(`corrupt Zstandard session log: reserved block type at byte ${offset - 3}`);
-    }
-    offset += blockType === 1 ? 1 : blockHeader >>> 3;
-    if (offset > buffer.length) return null;
-    if ((blockHeader & 1) !== 0) break;
-  }
-  if (checksum) offset += 4;
-  return offset > buffer.length ? null : offset;
-}
-function sessionHeaderOf(line) {
-  let record2;
-  try {
-    record2 = JSON.parse(line);
-  } catch {
-    return null;
-  }
-  return record2 !== null && typeof record2 === "object" && record2.type === "session" ? record2 : null;
-}
-function decodeDshLog(buffer) {
-  const zstd = buffer.length >= 4 && buffer.readUInt32LE(0) === ZSTD_MAGIC;
-  const gzip = !zstd && buffer.length >= 2 && buffer.readUInt16LE(0) === GZIP_MAGIC;
-  const plaintext = zstd ? Buffer.concat(walkZstdFrames(buffer)) : gzip ? gunzipSync(buffer) : buffer;
-  const firstLineEnd = plaintext.indexOf(10);
-  const header = sessionHeaderOf(plaintext.subarray(0, firstLineEnd === -1 ? plaintext.length : firstLineEnd).toString("utf8"));
-  if (header === null) {
-    if (zstd || gzip) throw new Error("not a DSH session log: its first line is not a session header");
-    return null;
-  }
-  const [, ...events] = plaintext.toString("utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
-  return { header, events };
-}
-var ZSTD_MAGIC, GZIP_MAGIC;
-var init_log_frames = __esm({
-  "lib/harness/dsh/log-frames.js"() {
-    ZSTD_MAGIC = 4247762216;
-    GZIP_MAGIC = 35615;
-  }
-});
-
-// lib/measurement/source-facts.js
-function initialSourceFacts() {
-  return { epoch: 0, headDone: false, points: [], carriers: [] };
-}
-function withCarrier(facts, input) {
-  const listed = new Set(input.sealed);
-  return {
-    ...facts,
-    points: facts.points.filter((point) => point.role !== "current" || !listed.has(point.seq)),
-    carriers: [...facts.carriers, { seq: input.seq, epoch: facts.epoch, post: null }]
-  };
-}
-function withMainCall(facts, input) {
-  const usage = usageOf(input);
-  const waiting = facts.carriers.some((carrier) => carrier.epoch === facts.epoch && carrier.post === null);
-  const carriers = waiting ? facts.carriers.map((carrier) => carrier.epoch === facts.epoch && carrier.post === null ? { ...carrier, post: { seq: input.seq, usage } } : carrier) : facts.carriers;
-  if (usage === null) return waiting ? { ...facts, carriers } : facts;
-  const role = facts.headDone ? waiting ? "post" : "current" : "head";
-  return { ...facts, headDone: facts.headDone || stockOf(usage) > 0, points: [...facts.points, { seq: input.seq, role }], carriers };
-}
-function qualifiedCalls(facts) {
-  const pending = facts.points.findIndex((point) => point.role === "current");
-  return pending === -1 ? facts.points.length : pending;
-}
-function foldSourceFacts(facts, input) {
-  if (!isIndex(input.seq)) return facts;
-  if (startsEpoch(input)) return { ...facts, epoch: facts.epoch + 1, headDone: false, points: [] };
-  if (isCarrier(input)) return withCarrier(facts, input);
-  if (input.mainCall) return withMainCall(facts, input);
-  return facts;
-}
-var isCarrier, usageOf, startsEpoch, isIndex;
-var init_source_facts = __esm({
-  "lib/measurement/source-facts.js"() {
-    init_usage();
-    isCarrier = (input) => Array.isArray(input.sealed);
-    usageOf = (input) => input.observations.find((observation) => observation.type === "usage")?.usage ?? null;
-    startsEpoch = ({ observations }) => observations.some((observation) => observation.type === "epoch-boundary");
-    isIndex = (value) => Number.isSafeInteger(value) && value >= 0;
-  }
-});
-
-// lib/measurement/source-fold.js
-function sealedBatch(batch, selected) {
-  return batch.flatMap((observation) => {
-    if (observation.type === "tool-result") return [observation.effectsOnly ? observation : { ...observation, effectsOnly: true }];
-    if (observation.type === "usage") return selected ? [observation] : [];
-    return ["main-call", "tool-use", "epoch-boundary"].includes(observation.type) ? [observation] : [];
-  });
-}
-function createSourceFold() {
-  const kept = [];
-  const keptBySeq = /* @__PURE__ */ new Map();
-  let epochStart = 0;
-  let facts = initialSourceFacts();
-  function push(input) {
-    const { observations, diagnostics, sealed = [] } = input;
-    facts = foldSourceFacts(facts, input);
-    let rewound = false;
-    if (sealed.length > 0) {
-      const listed = new Set(sealed);
-      const selected = new Set(facts.points.map((point) => point.seq));
-      for (let index = epochStart; index < kept.length; index += 1) {
-        if (!listed.has(kept[index].seq)) continue;
-        const next = sealedBatch(kept[index].batch, selected.has(kept[index].seq));
-        if (!changed(kept[index].batch, next)) continue;
-        kept[index].batch = next;
-        rewound = true;
-      }
-    }
-    for (const { seq, recall, verdict } of input.recall ?? []) {
-      const entry2 = keptBySeq.get(seq);
-      if (entry2 === void 0) continue;
-      const at = entry2.batch.findIndex((observation) => observation.type === "main-call");
-      if (at < 0 || sameRecall(entry2.batch[at].recall, recall ?? void 0) && entry2.batch[at].verdict === (verdict ?? void 0)) continue;
-      entry2.batch = entry2.batch.with(at, mainCallFact(seq, recall, verdict));
-      rewound = true;
-    }
-    const own = input.recall?.find((stated) => stated.seq === input.seq);
-    const batch = input.mainCall ? [mainCallFact(input.seq, own?.recall, own?.verdict), ...observations] : observations;
-    if (batch.length === 0) return { batch: null, rewound, diagnostics };
-    if (batch.some((observation) => observation.type === "epoch-boundary")) epochStart = kept.length;
-    const entry = { seq: input.seq, batch };
-    kept.push(entry);
-    keptBySeq.set(input.seq, entry);
-    return { batch, rewound, diagnostics };
-  }
-  function batches() {
-    return kept.map((entry) => entry.batch).filter((batch) => batch.length > 0);
-  }
-  return { push, batches, qualifiedCalls: () => qualifiedCalls(facts), facts: () => facts };
-}
-var changed, sameRecall, mainCallFact;
-var init_source_fold = __esm({
-  "lib/measurement/source-fold.js"() {
-    init_source_facts();
-    changed = (before, after) => before.length !== after.length || before.some((observation, index) => observation !== after[index]);
-    sameRecall = (a, b) => a === void 0 || b === void 0 ? a === b : a.net === b.net;
-    mainCallFact = (seq, recall, verdict) => ({
-      type: "main-call",
-      sourceOrdinal: seq,
-      ...recall == null ? {} : { recall },
-      ...verdict == null ? {} : { verdict }
-    });
-  }
-});
-
-// lib/harness/dsh/load-message.js
-function loadRouteOf(message) {
-  return message?.source?.kind === LOAD_MESSAGE_KIND ? message.source.route : void 0;
-}
-function loadCallsOf(message) {
-  const calls = message?.source?.calls;
-  const content = message?.content;
-  if (!Array.isArray(calls) || !Array.isArray(content) || calls.length !== content.length) return null;
-  if (!calls.every(isCall) || !content.every(isTextBlock)) return null;
-  return calls.map(({ id, name: name2, arguments: args2 }, index) => ({ id, name: name2, arguments: args2, text: content[index].text }));
-}
-var LOAD_MESSAGE_KIND, isId, isCall, isTextBlock;
-var init_load_message = __esm({
-  "lib/harness/dsh/load-message.js"() {
-    LOAD_MESSAGE_KIND = "session-watcher-load";
-    isId = (value) => typeof value === "string" && value !== "";
-    isCall = (call) => call !== null && typeof call === "object" && isId(call.id) && typeof call.name === "string" && typeof call.arguments === "string";
-    isTextBlock = (block) => block?.type === "text" && typeof block.text === "string";
-  }
-});
-
-// lib/system-reminder.js
-var init_system_reminder = __esm({
-  "lib/system-reminder.js"() {
-  }
-});
-
-// lib/inner-seal/state-block.js
-var init_state_block = __esm({
-  "lib/inner-seal/state-block.js"() {
-  }
-});
-
-// lib/inner-seal/carrier.js
-var INNER_SEAL_KIND;
-var init_carrier = __esm({
-  "lib/inner-seal/carrier.js"() {
-    init_carried_evidence();
-    init_system_reminder();
-    init_state_block();
-    INNER_SEAL_KIND = "session-watcher-inner-seal";
-  }
-});
-
-// lib/harness/dsh/transcript-observation.js
-function violation(event, field) {
-  const at = isIndex2(event.seq) ? ` at seq ${event.seq}` : "";
-  return {
-    observations: [],
-    diagnostics: [{ scope: SCOPE, code: "shape-violation", message: `${event.type}${at}: malformed ${field}` }]
-  };
-}
-function faultOf(checks) {
-  return checks.find(([, holds]) => !holds)?.[0] ?? null;
-}
-function envelopeChecks(event) {
-  return [["seq", isIndex2(event.seq)], ["time", Number.isFinite(event.time)]];
-}
-function baseOf2(event) {
-  return { sourceOrdinal: event.seq, sourceEntryId: String(event.seq), timestamp: event.time };
-}
-function isContent(content, ...shapes) {
-  return Array.isArray(content) && content.every((block) => isObject3(block) && shapes.every((shaped) => shaped(block)));
-}
-function textOf(content) {
-  return content.filter((block) => block.type === "text").map((block) => block.text).join("");
-}
-function callIdOf(turn, step, id) {
-  return `${turn}:${step}:${id}`;
-}
-function parseArguments(raw) {
-  try {
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return raw;
-  }
-}
-function isUsage(usage) {
-  return isObject3(usage) && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens) && (usage.cacheReadTokens === void 0 || Number.isFinite(usage.cacheReadTokens)) && (usage.cacheWriteTokens === void 0 || Number.isFinite(usage.cacheWriteTokens));
-}
-function usageOf2(usage) {
-  return {
-    input: usage.inputTokens,
-    output: usage.outputTokens,
-    cacheRead: usage.cacheReadTokens ?? 0,
-    cacheWrite: usage.cacheWriteTokens ?? 0
-  };
-}
-function reduceHumanMessage(event) {
-  const { data } = event;
-  const fault = faultOf([
-    ...envelopeChecks(event),
-    ["data.id", isId2(data.id)],
-    ["data.content", isContent(data.content, textShaped)]
-  ]);
-  if (fault !== null) return violation(event, fault);
-  const base = baseOf2(event);
-  const observations = [{ type: "turn-boundary", ...base, provenance: "human" }];
-  const text = textOf(data.content);
-  if (text !== "") {
-    observations.push({
-      type: "text",
-      role: "human",
-      text,
-      messageId: MESSAGE_NAMESPACE + data.id,
-      ...base,
-      provenance: "human"
-    });
-  }
-  return { observations, diagnostics: [] };
-}
-function reduceCheckpoint(event) {
-  if (!isSurfaceOp(event.surfaceOp)) return violation(event, "surfaceOp");
-  if (event.surfaceOp === "append") return nothing();
-  const fault = faultOf(envelopeChecks(event));
-  if (fault !== null) return violation(event, fault);
-  return { observations: [{ type: "epoch-boundary", ...baseOf2(event), provenance: "harness" }], diagnostics: [] };
-}
-function reduceLoadMessage(event) {
-  const { data } = event;
-  const calls = loadCallsOf(data);
-  const fault = faultOf([
-    ...envelopeChecks(event),
-    ["data.id", isId2(data.id)],
-    ["data.source.route", isRoute(loadRouteOf(data))],
-    ["data.source.calls", calls !== null]
-  ]);
-  if (fault !== null) return violation(event, fault);
-  const base = baseOf2(event);
-  const messageId = MESSAGE_NAMESPACE + data.id;
-  const { model } = loadRouteOf(data);
-  const observations = calls.flatMap(({ id, name: name2, arguments: args2, text }) => [
-    {
-      type: "tool-use",
-      messageId,
-      model,
-      cwd: null,
-      toolUseId: id,
-      name: name2,
-      input: parseArguments(args2),
-      ...base,
-      provenance: "harness"
-    },
-    {
-      type: "tool-result",
-      toolUseId: id,
-      content: text,
-      isError: false,
-      resultMeta: { meta: null, error: null },
-      ...base,
-      provenance: "harness"
-    }
-  ]);
-  return { observations, diagnostics: [] };
-}
-function reduceInnerSeal(event) {
-  const seqs = event.sourceEventSeqs;
-  if (!Array.isArray(seqs) || !seqs.every(isIndex2)) return violation(event, "sourceEventSeqs");
-  return { observations: [], diagnostics: [], sealed: seqs };
-}
-function reduceUserMessage(event) {
-  const kind = event.data?.source?.kind;
-  if (kind === "user") return reduceHumanMessage(event);
-  if (kind === "compact-checkpoint") return reduceCheckpoint(event);
-  if (kind === LOAD_MESSAGE_KIND) return reduceLoadMessage(event);
-  if (kind === INNER_SEAL_KIND) return reduceInnerSeal(event);
-  return typeof kind === "string" ? nothing() : violation(event, "data.source.kind");
-}
-function reduceAssistantMessage(event) {
-  const { data } = event;
-  const message = data?.message;
-  const fault = faultOf([
-    ...envelopeChecks(event),
-    ["data.turn", isIndex2(data?.turn)],
-    ["data.step", isIndex2(data?.step)],
-    ["data.message.id", isId2(message?.id)],
-    ["data.message.source.model", typeof message?.source?.model === "string"],
-    ["data.message.content", isContent(message?.content, textShaped, toolCallShaped)],
-    ["data.usage", data?.usage === void 0 || isUsage(data.usage)]
-  ]);
-  if (fault !== null) return violation(event, fault);
-  const base = baseOf2(event);
-  const messageId = MESSAGE_NAMESPACE + message.id;
-  const model = message.source.model;
-  const observations = [];
-  const text = textOf(message.content);
-  if (text !== "") {
-    observations.push({ type: "text", role: "assistant", text, messageId, ...base, provenance: "assistant" });
-  }
-  for (const block of message.content) {
-    if (block.type !== "tool-call") continue;
-    observations.push({
-      type: "tool-use",
-      messageId,
-      model,
-      cwd: null,
-      toolUseId: callIdOf(data.turn, data.step, block.id),
-      name: block.name,
-      input: parseArguments(block.arguments),
-      ...base,
-      provenance: "assistant"
-    });
-  }
-  if (data.usage !== void 0) {
-    observations.push({
-      type: "usage",
-      messageId,
-      model,
-      usage: usageOf2(data.usage),
-      ...base,
-      provenance: "assistant"
-    });
-  }
-  return { observations, diagnostics: [] };
-}
-function reduceToolResult(event) {
-  if (!isSurfaceOp(event.surfaceOp)) return violation(event, "surfaceOp");
-  if (event.surfaceOp !== "append") return nothing();
-  const { data } = event;
-  const message = data?.message;
-  const fault = faultOf([
-    ...envelopeChecks(event),
-    ["data.turn", isIndex2(data?.turn)],
-    ["data.step", isIndex2(data?.step)],
-    ["data.message.toolCallId", isId2(message?.toolCallId)],
-    ["data.message.isError", message?.isError === void 0 || typeof message.isError === "boolean"],
-    ["data.message.content", isContent(message?.content, textShaped)]
-  ]);
-  if (fault !== null) return violation(event, fault);
-  return {
-    observations: [{
-      type: "tool-result",
-      toolUseId: callIdOf(data.turn, data.step, message.toolCallId),
-      content: textOf(message.content),
-      isError: message.isError,
-      // The tool's private metadata and failure identity ride uninterpreted, as Claude Code's
-      // `toolUseResult` does.
-      resultMeta: { meta: data.meta ?? null, error: data.error ?? null },
-      ...baseOf2(event),
-      provenance: "harness"
-    }],
-    diagnostics: []
-  };
-}
-function reduceDshEvent(event) {
-  switch (event.type) {
-    case "user/message":
-      return reduceUserMessage(event);
-    case "assistant/message":
-      return reduceAssistantMessage(event);
-    case "tool/result":
-      return reduceToolResult(event);
-    default:
-      return nothing();
-  }
-}
-function foldInputOf(event) {
-  return { ...reduceDshEvent(event), seq: event.seq, mainCall: isMainCall(event) };
-}
-function reduceDshSnapshot(events) {
-  const batches = [];
-  const diagnostics = [];
-  for (const event of events) {
-    const reduced = reduceDshEvent(event);
-    if (reduced.observations.length > 0) batches.push(reduced.observations);
-    diagnostics.push(...reduced.diagnostics);
-  }
-  return { batches, observations: batches.flat(), diagnostics };
-}
-var SCOPE, MESSAGE_NAMESPACE, isObject3, isIndex2, isId2, isSurfaceOp, nothing, textShaped, toolCallShaped, isRoute, isMainCall;
-var init_transcript_observation2 = __esm({
-  "lib/harness/dsh/transcript-observation.js"() {
-    init_load_message();
-    init_carrier();
-    SCOPE = "dsh-transcript-observation";
-    MESSAGE_NAMESPACE = "dsh:message:";
-    isObject3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-    isIndex2 = (value) => Number.isSafeInteger(value) && value >= 0;
-    isId2 = (value) => typeof value === "string" && value !== "";
-    isSurfaceOp = (value) => value === "append" || isObject3(value) && value.op === "replace";
-    nothing = () => ({ observations: [], diagnostics: [] });
-    textShaped = (block) => block.type !== "text" || typeof block.text === "string";
-    toolCallShaped = (block) => block.type !== "tool-call" || isId2(block.id) && typeof block.name === "string" && typeof block.arguments === "string";
-    isRoute = (route) => isObject3(route) && typeof route.provider === "string" && typeof route.model === "string";
-    isMainCall = (event) => event.type === "assistant/message" && isIndex2(event.seq);
-  }
-});
-
-// lib/harness/dsh/playback.js
-function indexDshLog(events) {
-  return events.filter((event) => event.type === "assistant/message" && event.data?.usage !== void 0).map((event) => ({ limit: event.seq, ts: event.time }));
-}
-function createDshPlaybackDriver({ sessionId, events }) {
-  const fold = createSourceFold();
-  let cursor = 0;
-  let replaced = false;
-  function advance({ captureMode = "replay", limit = Infinity } = {}) {
-    const batches = [];
-    let rewound = false;
-    for (; cursor < events.length && events[cursor].seq <= limit; cursor += 1) {
-      const pushed = fold.push(foldInputOf(events[cursor]));
-      rewound = rewound || pushed.rewound;
-      if (pushed.batch !== null) batches.push(pushed.batch);
-    }
-    if (rewound) {
-      replaced = true;
-      return {
-        transition: "replace",
-        sourceLocator: sessionId,
-        batches: fold.batches(),
-        sourceObserved: true,
-        captureMode: "replay"
-      };
-    }
-    if (batches.length === 0) return null;
-    if (replaced) return { transition: "append", batches, sourceObserved: true, captureMode };
-    replaced = true;
-    return { transition: "replace", sourceLocator: sessionId, batches, sourceObserved: true, captureMode };
-  }
-  return { advance };
-}
-var init_playback = __esm({
-  "lib/harness/dsh/playback.js"() {
-    init_source_fold();
-    init_transcript_observation2();
-  }
-});
-
-// lib/replay-source.js
-var replay_source_exports = {};
-__export(replay_source_exports, {
-  openReplaySource: () => openReplaySource
-});
-import { readFileSync as readFileSync11 } from "node:fs";
-function openReplaySource(path3) {
-  const log = decodeDshLog(readFileSync11(path3));
-  if (log !== null) {
-    const { header, events } = log;
-    return {
-      harness: "dsh",
-      index: indexDshLog(events),
-      createDriver: () => createDshPlaybackDriver({ sessionId: header.id, events }),
-      header,
-      dialogueSnapshot: { session: header, inheritedEventCount: 0, events }
-    };
-  }
-  return {
-    harness: "claude-code",
-    index: indexTranscript(path3),
-    createDriver: () => createClaudeCodeSourceDriver({ sourceLocator: path3, firstReadableTransition: "replace" }),
-    header: null,
-    dialogueSnapshot: null
-  };
-}
-var init_replay_source = __esm({
-  "lib/replay-source.js"() {
-    init_replay();
-    init_source_driver();
-    init_log_frames();
-    init_playback();
-  }
-});
-
-// lib/held-view.js
-function createHeldView({ createProjection, completeToolResult, resolveModelPolicy, frameCtx }) {
-  return (observations) => {
-    let completed = [];
-    const projection = createProjection({
-      completeToolResult: (pending, observation, context, options) => {
-        const answer = completeToolResult(pending, observation, context, options);
-        completed.push({ effects: answer.effects, text: observation.content, seq: observation.sourceOrdinal });
-        return answer;
-      }
-    });
-    const engine = createMeasurementEngine({ resolveModelPolicy, resolveResourcePolicy: SELECTED });
-    let skills = /* @__PURE__ */ new Map();
-    const effects = [];
-    for (const observation of observations) {
-      completed = [];
-      const { records } = projection.project(observation, frameCtx);
-      engine.ingest(records.filter((record2) => record2.type === "effect" || record2.type === "epoch"));
-      if (records.some((record2) => record2.type === "epoch")) skills = /* @__PURE__ */ new Map();
-      for (const { effects: answered, text, seq } of completed) {
-        for (const { resourceKey } of answered.flatMap((effect) => effect.impacts)) {
-          const isSkill = resourceKey.startsWith(SKILL_RESOURCE_PREFIX);
-          const key = isSkill ? resourceKey.slice(SKILL_RESOURCE_PREFIX.length) : resourceKey;
-          if (isSkill) skills.set(key, text);
-          effects.push({ seq, kind: isSkill ? "skill" : "path", key });
-        }
-      }
-    }
-    const paths = new Map([...engine.heldLines()].filter(([key]) => !key.startsWith(SKILL_RESOURCE_PREFIX)));
-    return { paths, skills, effects };
-  };
-}
-var SELECTED;
-var init_held_view = __esm({
-  "lib/held-view.js"() {
-    init_engine();
-    init_resource_policy();
-    SELECTED = () => ({ selectedByDefault: true, defaultDiscardReason: null });
-  }
-});
-
-// lib/scratch-view.js
-function createScratchView() {
-  let scratch = null;
-  const note = (options) => {
-    scratch = options?.scratch ?? scratch;
-  };
-  return {
-    observing: ({ interpretToolUse, completeToolResult }) => ({
-      interpretToolUse: (observation, context, options) => {
-        note(options);
-        return interpretToolUse(observation, context, options);
-      },
-      completeToolResult: (pending, observation, context, options) => {
-        note(options);
-        return completeToolResult(pending, observation, context, options);
-      }
-    }),
-    read: () => scratch
-  };
-}
-var init_scratch_view = __esm({
-  "lib/scratch-view.js"() {
-  }
-});
-
-// lib/harness/dsh/dialogue-source.js
-function createDshDialogueSource({ readSession }) {
-  return {
-    async read(sessionId) {
-      let snapshot;
-      try {
-        snapshot = await readSession(sessionId);
-      } catch {
-        return { status: "unavailable", observations: [] };
-      }
-      return { status: "ok", observations: reduceDshSnapshot(snapshot.events).observations };
-    }
-  };
-}
-var init_dialogue_source2 = __esm({
-  "lib/harness/dsh/dialogue-source.js"() {
-    init_transcript_observation2();
-  }
-});
-
-// lib/harness/dsh/ask-result.js
-function askAnswersOf(resultText) {
-  let value;
-  try {
-    value = JSON.parse(resultText);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(value?.answers)) return [];
-  const answers = [];
-  for (const answer of value.answers) {
-    const { id, selected, custom: custom3 } = answer ?? {};
-    if (!Array.isArray(selected) || !selected.every((label) => typeof label === "string")) return [];
-    if (custom3 !== void 0 && typeof custom3 !== "string") return [];
-    answers.push(custom3 === void 0 ? { id, selected } : { id, selected, custom: custom3 });
-  }
-  return answers;
-}
-var init_ask_result = __esm({
-  "lib/harness/dsh/ask-result.js"() {
-  }
-});
-
-// lib/harness/dsh/history-turn-rules.js
-function createDshHumanHeadRule() {
-  return (line) => {
-    if (line.kind !== "visible" || line.message.role !== "human") return PASS;
-    const text = line.message.text.trim();
-    return text === "" ? ABSORB : { kind: "HEAD", text };
-  };
-}
-function createDshAskHeadRule() {
-  return (line) => {
-    if (line.kind !== "tool" || line.tool.name !== ASK_TOOL_NAME2) return PASS;
-    if (line.tool.isError === true) return ABSORB;
-    const text = askAnswersOf(line.tool.result).flatMap(({ selected, custom: custom3 }) => custom3 ? [...selected, custom3] : selected).join("\n").trim();
-    return text === "" ? ABSORB : { kind: "HEAD", text };
-  };
-}
-function createDshDialogueProjection() {
-  const rules = [
-    createDshHumanHeadRule(),
-    createDshAskHeadRule()
-  ];
-  return {
-    project(observations) {
-      return projectDialogue(observations);
-    },
-    groupTurns(lines) {
-      return groupTurns(lines, rules);
-    }
-  };
-}
-var ASK_TOOL_NAME2;
-var init_history_turn_rules2 = __esm({
-  "lib/harness/dsh/history-turn-rules.js"() {
-    init_turn();
-    init_dialogue_fold();
-    init_ask_result();
-    ASK_TOOL_NAME2 = "ask_user_question";
-  }
-});
-
-// lib/harness/dsh/measurement-projection.js
-function invariant6(ok, message) {
-  if (!ok) throw new Error(`dsh measurement projection invariant: ${message}`);
-}
-function noSkillPayload() {
-  invariant6(false, "no skill payload phase in DSH");
-}
-function createDshMeasurementProjection({
-  cwd = null,
-  projectRoot = null,
-  resolveModelPolicy,
-  interpretToolUse,
-  completeToolResult
-} = {}) {
-  invariant6(typeof interpretToolUse === "function", "interpretToolUse must be a function");
-  invariant6(typeof completeToolResult === "function", "completeToolResult must be a function");
-  const context = { sessionCwd: cwd || projectRoot || null, resolveModelPolicy };
-  return createMeasurementProjection({
-    scope: "dsh-measurement-projection",
-    context,
-    captureSources: { live: "dsh-live", replay: "dsh-replay" },
-    interpretToolUse,
-    completeToolResult,
-    interpretSkillPayload: noSkillPayload
-  });
-}
-var init_measurement_projection3 = __esm({
-  "lib/harness/dsh/measurement-projection.js"() {
-    init_measurement_projection();
-  }
-});
-
-// lib/harness/dsh/tool-evidence-profile.js
-function residualIdentity2(name2, input) {
-  if (name2 === "bash") {
-    const feature = bashFeature(input.command);
-    return { groupKey: feature.name, kind: "bash", detail: feature.detail };
-  }
-  if (name2.startsWith(MCP_PREFIX2)) {
-    return { groupKey: name2.slice(MCP_PREFIX2.length), kind: "mcp", detail: "" };
-  }
-  return { groupKey: name2, kind: AGENT_TOOLS.has(name2) ? "agent" : "tool", detail: "" };
-}
-function isLoadHandoffTool2(name2) {
-  return name2.endsWith("load_handoff");
-}
-function nonFileResource2({ name: name2, input }) {
-  return name2 === "skill" && input.name ? { resourceKey: "skill:" + input.name } : null;
-}
-var MCP_PREFIX2, AGENT_TOOLS, dshToolEvidenceProfile;
-var init_tool_evidence_profile2 = __esm({
-  "lib/harness/dsh/tool-evidence-profile.js"() {
-    init_bash_feature();
-    MCP_PREFIX2 = "mcp__";
-    AGENT_TOOLS = /* @__PURE__ */ new Set(["subagent", "subagent_fork", "workflow", "send_message"]);
-    dshToolEvidenceProfile = { residualIdentity: residualIdentity2, isLoadHandoffTool: isLoadHandoffTool2, nonFileResource: nonFileResource2 };
-  }
-});
-
-// dsh/src/composition.js
-var composition_exports = {};
-__export(composition_exports, {
-  DSH_TURN_NOTES_ROOT: () => DSH_TURN_NOTES_ROOT,
-  composeWatcher: () => composeWatcher,
-  nodeWorkingTree: () => nodeWorkingTree
-});
-import { tmpdir } from "node:os";
-import nodePath, { join as join10 } from "node:path";
-function nodeWorkingTree() {
-  sharedWorkingTree ??= createNodeWorkingTree({
-    path: nodePath,
-    homeDir: null,
-    cacheEntries: WORKING_TREE_CACHE_ENTRIES,
-    cacheChars: WORKING_TREE_CACHE_CHARS
-  });
-  return sharedWorkingTree;
-}
-function interpretersFor({ workingTree, cwd }) {
-  const attribution = createResourceAttribution({ workingTree: workingTree ?? nodeWorkingTree(), limits: ATTRIBUTION_LIMITS });
-  const interpreter = createToolEvidenceInterpreter({
-    attribution,
-    profile: dshToolEvidenceProfile,
-    limits: ATTRIBUTION_LIMITS
-  });
-  return {
-    interpretToolUse: interpreter.interpretToolUse,
-    completeToolResult: interpreter.completeToolResult,
-    resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: cwd })
-  };
-}
-function composeWatcher({
-  sessionId,
-  cwd,
-  store,
-  turnNotesRoot,
-  readSession,
-  isIgnored,
-  cacheTtl,
-  workingTree
-}) {
-  const dialogueSource = createDshDialogueSource({ readSession });
-  const dialogueProjection = createDshDialogueProjection();
-  const { interpretToolUse, completeToolResult, resourceKeysOf } = interpretersFor({ workingTree, cwd });
-  const scratchView = createScratchView();
-  const policyFor = (modelId) => {
-    const policy = modelPolicyFor(modelId, cacheTtl() ?? DEFAULT_CACHE_TTL);
-    const saved = loadPricingOverride(modelId);
-    if (saved) policy.cRatio = saved.ratio;
-    return policy;
-  };
-  const watcher = new SessionWatcher({
-    sessionId,
-    sourceLocator: sessionId,
-    projectId: resolveProjectKey({ cwd }),
-    projectRoot: cwd,
-    turnNotesRoot,
-    resourcePolicy: createResourcePolicy({ projectRoot: cwd, isIgnored }),
-    resourceEnrichment: createResourceEnrichment(),
-    handoffComposition: createHandoffComposition(),
-    loaderVersion: PLUGIN_VERSION,
-    store,
-    dialogueSource,
-    dialogueProjection,
-    createEngine: createMeasurementEngine,
-    createMeasurementProjection: (_locator, resolveModelPolicy) => createDshMeasurementProjection({
-      cwd,
-      projectRoot: cwd,
-      resolveModelPolicy,
-      ...scratchView.observing({ interpretToolUse, completeToolResult })
-    }),
-    resourceKeysOf,
-    modelPolicyFor: policyFor
-  });
-  const recall = (toolUseId) => {
-    try {
-      return store.recallAttribution(sessionId, toolUseId);
-    } catch {
-      return null;
-    }
-  };
-  const view = createHeldView({
-    createProjection: ({ completeToolResult: recording }) => createDshMeasurementProjection({
-      cwd,
-      projectRoot: cwd,
-      resolveModelPolicy: policyFor,
-      interpretToolUse,
-      completeToolResult: recording
-    }),
-    completeToolResult,
-    resolveModelPolicy: policyFor,
-    frameCtx: sessionId ? { recall } : {}
-  });
-  const heldView = (events) => view(reduceDshSnapshot(events).observations);
-  return { watcher, dialogueSource, dialogueProjection, heldView, heldScratch: scratchView.read };
-}
-var DSH_TURN_NOTES_ROOT, sharedWorkingTree;
-var init_composition = __esm({
-  "dsh/src/composition.js"() {
-    init_session_watcher();
-    init_resource_policy();
-    init_resource_enrichment();
-    init_handoff();
-    init_engine();
-    init_held_view();
-    init_model_policy();
-    init_pricing_store();
-    init_project_key();
-    init_version();
-    init_constants();
-    init_working_tree();
-    init_resource_attribution();
-    init_tool_evidence();
-    init_scratch_view();
-    init_dialogue_source2();
-    init_history_turn_rules2();
-    init_measurement_projection3();
-    init_transcript_observation2();
-    init_tool_evidence_profile2();
-    DSH_TURN_NOTES_ROOT = join10(tmpdir(), "session-watcher", "turn-notes");
-    sharedWorkingTree = null;
-  }
-});
-
-// server.js
-var server_exports = {};
-__export(server_exports, {
-  IDLE_SHUTDOWN_MS: () => IDLE_SHUTDOWN_MS,
-  PORT_DIR: () => PORT_DIR2,
-  SNAPSHOT_THROTTLE_MS: () => SNAPSHOT_THROTTLE_MS,
-  _inspectSseClientsForTest: () => _inspectSseClientsForTest,
-  _setServerTestClock: () => _setServerTestClock,
-  createServer: () => createServer,
-  createWatcherComposition: () => createWatcherComposition,
-  formatLine: () => formatLine,
-  parseArgs: () => parseArgs,
-  resolveBySessionId: () => resolveBySessionId,
-  resolveJsonl: () => resolveJsonl,
-  safeSessionId: () => safeSessionId2,
-  shouldIdleShutdown: () => shouldIdleShutdown,
-  stateFileFor: () => stateFileFor2,
-  writeStateFileExclusive: () => writeStateFileExclusive
-});
-import { createServer as createHttpServer } from "node:http";
-import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
-import { dirname as dirname3, join as join11, resolve as resolve2, basename as basename2, extname as extname2, isAbsolute as isAbsolute3, normalize as normalize2 } from "node:path";
-import { readdirSync as readdirSync5, statSync as statSync6, readFileSync as readFileSync12, mkdirSync as mkdirSync4, unlinkSync as unlinkSync3, openSync as openSync2, writeSync, closeSync as closeSync2, writeFileSync as writeFileSync3, appendFileSync as appendFileSync3, rmSync as rmSync3, realpathSync } from "node:fs";
-import { homedir as homedir6 } from "node:os";
-function safeSessionId2(sessionId) {
-  const s = String(sessionId ?? "");
-  if (!s || s === "." || s === ".." || /[/\\\0]/.test(s) || s.includes("..")) return "__invalid_session__";
-  return s;
-}
-function writeStateFileExclusive(path3, record2) {
-  const fd = openSync2(path3, "wx");
-  try {
-    writeSync(fd, JSON.stringify(record2));
-  } finally {
-    closeSync2(fd);
-  }
-}
-function resolveJsonl(target) {
-  let targetStat;
-  try {
-    targetStat = statSync6(target);
-  } catch {
-    return target;
-  }
-  if (!targetStat.isDirectory()) return target;
-  const found = [];
-  const walk2 = (dir, depth) => {
-    if (depth > 3) return;
-    for (const e of readdirSync5(dir, { withFileTypes: true })) {
-      const p = join11(dir, e.name);
-      if (e.isDirectory()) walk2(p, depth + 1);
-      else if (e.name.endsWith(".jsonl")) found.push(p);
-    }
-  };
-  try {
-    walk2(target, 0);
-  } catch {
-  }
-  const decorated = found.map((p) => {
-    let mtime = -Infinity;
-    try {
-      mtime = statSync6(p).mtimeMs;
-    } catch {
-    }
-    return { p, mtime };
-  }).filter((d) => d.mtime !== -Infinity);
-  decorated.sort((a, b) => b.mtime - a.mtime);
-  return decorated.length ? decorated[0].p : target;
-}
-function resolveBySessionId(projectsRoot, sessionId) {
-  if (!sessionId || sessionId === "default") return null;
-  const wanted = `${sessionId}.jsonl`;
-  const hits = [];
-  const walk2 = (dir, depth) => {
-    if (depth > 3) return;
-    let entries;
-    try {
-      entries = readdirSync5(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      const p = join11(dir, e.name);
-      if (e.isDirectory()) walk2(p, depth + 1);
-      else if (e.name === wanted) hits.push(p);
-    }
-  };
-  walk2(projectsRoot, 0);
-  return hits.length ? hits[0] : null;
-}
-function shouldIdleShutdown({ sseClientsSize, lastRequestMono, now }) {
-  return sseClientsSize === 0 && now - lastRequestMono > IDLE_SHUTDOWN_MS;
-}
-function nodeWorkingTree2() {
-  sharedWorkingTree2 ??= createNodeWorkingTree({
-    path: { isAbsolute: isAbsolute3, resolve: resolve2, normalize: normalize2 },
-    homeDir: homedir6(),
-    cacheEntries: WORKING_TREE_CACHE_ENTRIES,
-    cacheChars: WORKING_TREE_CACHE_CHARS
-  });
-  return sharedWorkingTree2;
-}
-function interpretersFor2({ workingTree, projectRoot }) {
-  const attribution = createResourceAttribution({ workingTree: workingTree ?? nodeWorkingTree2(), limits: ATTRIBUTION_LIMITS });
-  const interpreter = createToolEvidenceInterpreter({
-    attribution,
-    profile: claudeCodeToolEvidenceProfile,
-    limits: ATTRIBUTION_LIMITS
-  });
-  return {
-    interpretToolUse: interpreter.interpretToolUse,
-    completeToolResult: interpreter.completeToolResult,
-    interpretSkillPayload: claudeCodeToolEvidenceProfile.interpretSkillPayload,
-    interpretTaskNotification: claudeCodeToolEvidenceProfile.interpretTaskNotification,
-    resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: projectRoot })
-  };
-}
-function createWatcherComposition({
-  sessionId = null,
-  sourceLocator = null,
-  projectId = null,
-  projectRoot = null,
-  stateDir = null,
-  store,
-  isIgnored = null,
-  dialogueSource = null,
-  // Absent an injected lifetime, the one this host process declared for itself. This factory is the only
-  // place production reads the declaration, and every layer below receives the lifetime already bound into
-  // the policy resolver.
-  cacheTtl = resolveClaudeCodeCacheTtl(),
-  now = () => Date.now(),
-  workingTree
-} = {}) {
-  const resourcePolicy = createResourcePolicy({ projectRoot, isIgnored });
-  const resourceEnrichment = createResourceEnrichment();
-  const {
-    interpretToolUse,
-    completeToolResult,
-    interpretSkillPayload: interpretSkillPayload2,
-    interpretTaskNotification: interpretTaskNotification2,
-    resourceKeysOf
-  } = interpretersFor2({ workingTree, projectRoot });
-  return new SessionWatcher({
-    sessionId,
-    sourceLocator,
-    projectId,
-    projectRoot,
-    // Derived once from the host's existing state directory. `SessionWatcher` has no state-directory
-    // fallback, so a composition that forgot this cannot silently write Turn Notes into the real install.
-    turnNotesRoot: join11(stateDir || PORT_DIR2, "turn-notes"),
-    resourcePolicy,
-    resourceEnrichment,
-    handoffComposition: createHandoffComposition(),
-    loaderVersion: PLUGIN_VERSION,
-    store,
-    dialogueSource: dialogueSource || createClaudeCodeDialogueSource(),
-    dialogueProjection: createClaudeCodeDialogueProjection(),
-    createEngine: createMeasurementEngine,
-    // The Projection is rebuilt per `replace` and per `rotate`, so the factory takes the effective model resolver
-    // the application owns rather than closing over it. The locator the application hands first is not read: a
-    // relative path resolves against the row's own `cwd`, else `projectRoot`.
-    createMeasurementProjection: (_locator, resolveModelPolicy) => createClaudeCodeMeasurementProjection({
-      cwd: projectRoot,
-      projectRoot,
-      resolveModelPolicy,
-      interpretToolUse,
-      completeToolResult,
-      interpretSkillPayload: interpretSkillPayload2,
-      interpretTaskNotification: interpretTaskNotification2
-    }),
-    resourceKeysOf,
-    // The C ratio is a function of the model AND the prompt-cache lifetime this host declared, and that
-    // lifetime is one fact for the whole composition. Binding it here leaves the measured layers below
-    // passing a model id and nothing else, so no cache lifetime enters their vocabulary.
-    modelPolicyFor: (modelId) => modelPolicyFor(modelId, cacheTtl),
-    now
-  });
-}
-function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join11(__dirname2, "public"), store = null, disableTelemetrySweep = false, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId }) {
-  const app = (0, import_express.default)();
-  const startMs = Date.now();
-  const sseClients = /* @__PURE__ */ new Set();
-  const server = createHttpServer(app);
-  const resolveStore = () => store || getStore();
-  const dialogueSource = injectedDialogueSource || createClaudeCodeDialogueSource();
-  const dialogueProjection = createClaudeCodeDialogueProjection();
-  const history = { dialogueSource, dialogueProjection, notice: TURN_NOTICE };
-  const formatLoadedHandoff = (core) => loadedHandoffPayload(core, {
-    store: resolveStore(),
-    turnPageBuilder: injectedTurnPageBuilder,
-    ...history
-  });
-  let activeWatcher = watcher;
-  const activate = (next) => {
-    activeWatcher = next;
-    applyEffectiveRatio();
-  };
-  let lastRequestMono = performance.now();
-  app.use((req, res, next) => {
-    lastRequestMono = performance.now();
-    next();
-  });
-  let currentSessionId = sessionId;
-  const effectiveStateDir = stateDir || PORT_DIR2;
-  let pollTimer = null;
-  let lastAdvanceMono = -Infinity;
-  let lastSnapshotMono = -Infinity;
-  const _nowMono = () => _globalTestClockMono != null ? _globalTestClockMono : performance.now();
-  const ownerMeta = { pid: process.pid, startedAt: startMs, clientPid: process.ppid };
-  let driver = null;
-  let candidate = null;
-  const RESOLVE_BACKOFF_MS = [1e3, 2e3, 4e3, 8e3, 16e3, 3e4];
-  let resolveAttempts = 0;
-  let nextResolveMono = -Infinity;
-  const publishedDiscoveryPaths = /* @__PURE__ */ new Set();
-  function writeDiscovery(targetSessionId) {
-    const path3 = join11(effectiveStateDir, `${safeSessionId2(targetSessionId)}.json`);
-    try {
-      mkdirSync4(effectiveStateDir, { recursive: true });
-      writeFileSync3(path3, JSON.stringify({
-        port: server.address()?.port ?? null,
-        pid: ownerMeta.pid,
-        clientPid: ownerMeta.clientPid,
-        // The resolved session locator: null while unresolved, the retained candidate's path while unreadable,
-        // and the installed driver's path after acquisition.
-        transcriptPath: driver?.sourceLocator ?? candidate?.sourceLocator ?? null,
-        sessionId: targetSessionId,
-        startedAt: ownerMeta.startedAt
-      }));
-      publishedDiscoveryPaths.add(path3);
-      return { ok: true, path: path3 };
-    } catch (error2) {
-      if (process.env.SW_DEBUG) console.error("[discovery]", error2.message);
-      return { ok: false, path: path3, error: error2 };
-    }
-  }
-  let ownerFatalNotified = false;
-  function failOwner(error2) {
-    if (ownerFatalNotified) return;
-    ownerFatalNotified = true;
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-    if (onOwnerFatal) onOwnerFatal(error2);
-  }
-  const reportedDiagnosticCodes = /* @__PURE__ */ new Set();
-  function recordDiagnostics(diagnostics) {
-    for (const entry of diagnostics ?? []) {
-      const code = entry?.code ?? "unknown";
-      if (reportedDiagnosticCodes.has(code) && !process.env.SW_DEBUG) continue;
-      reportedDiagnosticCodes.add(code);
-      if (code === "multiple_load_tokens") {
-        console.error("[telemetry] multiple load_handoff tokens in one step; keeping first");
-        continue;
-      }
-      console.error(`[${entry?.scope ?? "diagnostic"}] ${code}: ${entry?.message ?? ""}`);
-    }
-  }
-  function applyFrame(frame) {
-    const result = watcher.applyHarnessFrame(frame);
-    recordDiagnostics(result.diagnostics);
-    return result;
-  }
-  app.get("/api/health", (req, res) => {
-    res.json({ ok: true, port: server.address()?.port ?? null, uptime: Math.floor((Date.now() - startMs) / 1e3), pid: ownerMeta.pid, startedAt: ownerMeta.startedAt });
-  });
-  app.get("/api/status", (req, res, next) => {
-    try {
-      const ledger = activeWatcher !== watcher && _replayController ? _replayController.ledger : getLiveLedger(currentSessionId);
-      const status = statusWireWithLedger(activeWatcher.getStatus(), ledger);
-      if (req.query.debug && status.rateLamp?.billingCycle) {
-        status.rateLamp.billingCycle.cycleCountInSegment = ledger?.billCycleCount ?? 0;
-      }
-      if (req.query.fmt === "line") {
-        status.port = server.address()?.port ?? null;
-        const line = formatLine(status);
-        const port = status.port ?? "";
-        const url = port ? ` http://127.0.0.1:${port}` : "";
-        const firstNewline = line.indexOf("\n");
-        if (firstNewline === -1) {
-          return res.type("text/plain").send(line + url);
-        }
-        return res.type("text/plain").send(line.slice(0, firstNewline) + url + line.slice(firstNewline));
-      }
-      res.json(status);
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.get("/api/history", (req, res) => {
-    let h = activeWatcher.getHistory();
-    if (req.query.since) {
-      const t = Date.parse(req.query.since);
-      if (!Number.isNaN(t)) h = h.filter((p) => Date.parse(p.ts) >= t);
-    }
-    res.json(h);
-  });
-  app.get("/api/buckets", (req, res, next) => {
-    try {
-      const includeSymbols = req.query.symbols === "1";
-      const bd = activeWatcher.getBucketData({ includeSymbols });
-      const s = activeWatcher.getStatus();
-      res.json(bucketsPayload({ bucketData: bd, status: s, sessionId: currentSessionId, now: Date.now() }));
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.get("/api/stream", (req, res) => {
-    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-    res.write(": connected\n\n");
-    sseClients.add(res);
-    const del = () => sseClients.delete(res);
-    req.on("close", del);
-    req.on("aborted", del);
-    res.on("close", del);
-    res.on("error", del);
-    if (req.socket) req.socket.setTimeout(3e4, () => req.socket.destroy());
-  });
-  app.use(import_express.default.json({ limit: "64kb" }));
-  app.post("/api/user-overrides", (req, res) => {
-    if (_replayController) {
-      return res.status(409).json({ error: "replay_active", message: "Cannot modify overrides during replay" });
-    }
-    const { overrides } = req.body || {};
-    if (!isOverrideMap(overrides)) {
-      return res.status(400).json({ error: "invalid_body", message: INVALID_OVERRIDES_MESSAGE });
-    }
-    const replaced = watcher.replaceUserOverrides(overrides);
-    const warnings = overrideWarnings(replaced.warnings);
-    if (sseClients.size > 0) {
-      const msg = `data: ${JSON.stringify({ type: "scan" })}
-
-`;
-      for (const c of sseClients) {
-        try {
-          c.write(msg);
-        } catch {
-          sseClients.delete(c);
-        }
-      }
-    }
-    const response = statusWire(watcher.getStatus());
-    if (warnings.length > 0) response.warnings = warnings;
-    res.json(response);
-  });
-  app.post("/api/preview", (req, res) => {
-    if (_replayController) {
-      return res.status(409).json({ error: "replay_active", message: "Cannot preview overrides during replay" });
-    }
-    const { overrides } = req.body || {};
-    if (!isOverrideMap(overrides)) {
-      return res.status(400).json({ error: "invalid_body", message: INVALID_OVERRIDES_MESSAGE });
-    }
-    res.json({ scenario: watcher.readScenario(overrides) });
-  });
-  app.post("/api/bucket/file", (req, res) => {
-    const { path: path3 } = req.body || {};
-    if (typeof path3 !== "string") return res.status(400).json({ error: "invalid_body", message: INVALID_BUCKET_FILE_MESSAGE });
-    const lineNumbers = activeWatcher.getHeldLines(path3);
-    if (lineNumbers === null) return res.status(404).json({ error: "not_held", message: NOT_HELD_MESSAGE });
-    res.json(heldFilePayload(path3, lineNumbers, nodeWorkingTree2(), { fileBytes: ATTRIBUTION_LIMITS.fileBytes }));
-  });
-  let _replayController = null;
-  app.post("/api/replay/start", async (req, res) => {
-    const { transcript, speed = 4 } = req.body || {};
-    const replayPath = transcript || driver?.sourceLocator || null;
-    if (!replayPath) return res.status(400).json({ error: "no transcript available" });
-    if (_replayController) {
-      _replayController.stop();
-      _replayController = null;
-    }
-    try {
-      activate(watcher);
-      const [{ ReplayController: ReplayController2 }, { openReplaySource: openReplaySource2 }] = await Promise.all([
-        Promise.resolve().then(() => (init_replay(), replay_exports)),
-        Promise.resolve().then(() => (init_replay_source(), replay_source_exports))
-      ]);
-      const source = openReplaySource2(replayPath);
-      const { index } = source;
-      if (index.length === 0) return res.status(400).json({ error: "no usage rows in transcript" });
-      let replayWatcher;
-      if (source.harness === "dsh") {
-        const { composeWatcher: composeWatcher2 } = await Promise.resolve().then(() => (init_composition(), composition_exports));
-        replayWatcher = composeWatcher2({
-          sessionId: null,
-          cwd: source.header.cwd,
-          store: resolveStore(),
-          turnNotesRoot: join11(effectiveStateDir, "turn-notes"),
-          readSession: async () => source.dialogueSnapshot,
-          isIgnored: null,
-          cacheTtl: () => cacheTtl
-        }).watcher;
-      } else {
-        replayWatcher = createWatcherComposition({
-          sessionId: null,
-          sourceLocator: replayPath,
-          projectId,
-          projectRoot,
-          stateDir: effectiveStateDir,
-          store: resolveStore(),
-          isIgnored: null,
-          cacheTtl
-        });
-      }
-      const replayDriver = source.createDriver();
-      activate(replayWatcher);
-      _replayController = new ReplayController2(replayWatcher, index, {
-        driver: replayDriver,
-        speed,
-        onAdvance: () => {
-          if (sseClients.size > 0) {
-            const prog = _replayController?.progress;
-            const tick = JSON.stringify({ type: "tick", uptime: activeWatcher.getStatus().uptime, replay: prog ? { current: prog.current, total: prog.total, speed: prog.speed, paused: prog.paused } : void 0 });
-            for (const c of sseClients) {
-              try {
-                c.write(`data: ${tick}
-
-data: ${JSON.stringify({ type: "scan" })}
-
-`);
-              } catch {
-                sseClients.delete(c);
-              }
-            }
-          }
-        }
-      });
-      _replayController.start();
-      res.json({ ok: true, total: index.length, speed });
-    } catch (e) {
-      res.status(500).json({ error: e.message });
-    }
-  });
-  app.post("/api/replay/stop", (req, res) => {
-    if (_replayController) {
-      _replayController.stop();
-      _replayController = null;
-    }
-    activate(watcher);
-    res.json({ ok: true });
-  });
-  app.post("/api/replay/speed", (req, res) => {
-    const { speed } = req.body || {};
-    if (!_replayController) return res.status(400).json({ error: "no active replay" });
-    if (typeof speed !== "number" || speed <= 0) return res.status(400).json({ error: "invalid speed" });
-    _replayController.speed = speed;
-    res.json({ ok: true, speed: _replayController.speed });
-  });
-  app.post("/api/replay/pause", (req, res) => {
-    if (!_replayController) return res.status(400).json({ error: "no active replay" });
-    _replayController.pause();
-    res.json({ ok: true, paused: true });
-  });
-  app.post("/api/replay/resume", (req, res) => {
-    if (!_replayController) return res.status(400).json({ error: "no active replay" });
-    _replayController.start();
-    res.json({ ok: true, paused: false });
-  });
-  app.get("/api/replay/status", (req, res) => {
-    if (!_replayController) return res.json({ active: false });
-    res.json({ active: true, ..._replayController.progress });
-  });
-  const PREPARE_ERROR_STATUS = {
-    stale_bucket_summary: 409,
-    token_not_found: 404,
-    token_collision: 500
-  };
-  app.post("/api/handoff/prepare", (req, res, next) => {
-    try {
-      const {
-        paths_to_keep,
-        skills_to_keep,
-        summary,
-        next_task,
-        observed_segment,
-        load_token: existingToken
-      } = req.body || {};
-      const out2 = watcher.prepareHandoff({
-        pathsToKeep: paths_to_keep,
-        skillsToKeep: skills_to_keep,
-        summary,
-        nextTask: next_task,
-        observedSegment: observed_segment,
-        loadToken: existingToken
-      });
-      if (out2.status === "error") {
-        return res.status(PREPARE_ERROR_STATUS[out2.error] ?? 400).json(out2);
-      }
-      res.json(out2);
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.get("/api/handoff/load", async (req, res, next) => {
-    try {
-      const { load_token, query, query_mode } = req.query;
-      if (!load_token && query) {
-        return res.json(watcher.searchHandoffs({ query: String(query), queryMode: query_mode }));
-      }
-      const delivered = await watcher.deliverHandoff(
-        load_token ? { loadToken: String(load_token) } : {}
-      );
-      if (delivered.ok === false) {
-        return res.status(503).json({ error: delivered.error, retryable: delivered.retryable === true });
-      }
-      if (!delivered.found) return res.json(delivered);
-      return res.json(await formatLoadedHandoff(delivered));
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.get("/api/turn/page", async (req, res, next) => {
-    try {
-      const headId = Number(req.query.lineage_head);
-      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: "not_found" });
-      try {
-        const store2 = resolveStore();
-        const lineage = fromHandoff({ store: store2, handoffId: headId });
-        if (lineage.length === 0) return res.status(404).json({ error: "not_found" });
-        const result = await injectedTurnPageBuilder({
-          store: store2,
-          lineage,
-          before: req.query.before || null,
-          ...history
-        });
-        return res.json(turnPageWire(result));
-      } catch (err2) {
-        if (err2 && err2.code === "not_found") return res.status(404).json({ error: "not_found" });
-        if (process.env.SW_DEBUG) console.error("[turn_page]", err2);
-        return res.status(503).json({ error: "turn_page_unavailable", retryable: true });
-      }
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.get("/api/turn/search", async (req, res, next) => {
-    try {
-      const headId = Number(req.query.lineage_head);
-      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: "not_found" });
-      try {
-        const store2 = resolveStore();
-        const lineage = fromHandoff({ store: store2, handoffId: headId });
-        if (lineage.length === 0) return res.status(404).json({ error: "not_found" });
-        if (!isValidTurnQuery(req.query.q)) return res.status(400).json({ error: "invalid_query" });
-        const scope = req.query.scope == null ? null : String(req.query.scope);
-        if (scope !== null && parseTurnAddress(scope) === null) return res.status(400).json({ error: "invalid_scope" });
-        return res.json(await searchTranscripts({
-          store: store2,
-          lineage,
-          q: req.query.q,
-          scope,
-          ...history
-        }));
-      } catch (err2) {
-        if (err2 && err2.code === "scope_not_found") return res.status(404).json({ error: "scope_not_found" });
-        if (process.env.SW_DEBUG) console.error("[turn_search]", err2);
-        return res.status(503).json({ error: "search_unavailable" });
-      }
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.get("/api/turn/locate", async (req, res, next) => {
-    try {
-      const headId = Number(req.query.lineage_head);
-      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: "not_found" });
-      try {
-        const store2 = resolveStore();
-        const lineage = fromHandoff({ store: store2, handoffId: headId });
-        if (lineage.length === 0) return res.status(404).json({ error: "not_found" });
-        if (!isValidTurnQuery(req.query.q)) return res.status(400).json({ error: "invalid_query" });
-        return res.json(await locateRanges({ store: store2, lineage, q: req.query.q, ...history }));
-      } catch (err2) {
-        if (process.env.SW_DEBUG) console.error("[turn_locate]", err2);
-        return res.status(503).json({ error: "locate_unavailable" });
-      }
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.get("/api/lineage/headlines", (req, res, next) => {
-    try {
-      const headId = Number(req.query.lineage_head);
-      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: "not_found" });
-      try {
-        const store2 = resolveStore();
-        const lineage = fromHandoff({ store: store2, handoffId: headId });
-        if (lineage.length === 0) return res.status(404).json({ error: "not_found" });
-        const ranges = parseLineagePositions(req.query.k);
-        if (ranges === null) return res.status(400).json({ error: "invalid_k" });
-        const selected = selectLineagePositions(lineageHeadlines({ store: store2, lineage }), ranges);
-        if (selected === null) return res.status(404).json({ error: "not_found" });
-        return res.json({ lineage: selected });
-      } catch (err2) {
-        if (process.env.SW_DEBUG) console.error("[lineage_headlines]", err2);
-        return res.status(503).json({ error: "lineage_headlines_unavailable", retryable: true });
-      }
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.get("/api/turn/browse", (req, res) => {
-    const store2 = resolveStore();
-    const lineage = forLoadedHandoff({ store: store2, sessionId: currentSessionId });
-    const { sections } = buildTurnBrowse({ store: store2, lineage });
-    return res.json({ sections });
-  });
-  const cliRatioAtStartup = ratioOverride;
-  const buildPricingResponse = () => {
-    const model = activeWatcher.getEpochModel() ?? "";
-    return pricingResponse({
-      model,
-      saved: loadPricingOverride(model),
-      policy: modelPolicyFor(model, cacheTtl),
-      cliRatio: cliRatioAtStartup
-    });
-  };
-  const applyEffectiveRatio = () => {
-    const saved = loadPricingOverride(activeWatcher.getEpochModel() ?? "");
-    recordDiagnostics(activeWatcher.setRatioOverride(saved ? saved.ratio : cliRatioAtStartup).diagnostics);
-  };
-  applyEffectiveRatio();
-  app.get("/api/pricing", (req, res) => {
-    res.json(buildPricingResponse());
-  });
-  app.post("/api/pricing", (req, res, next) => {
-    try {
-      const { readPrice, writePrice } = req.body || {};
-      validatePricingInput({ readPrice, writePrice });
-    } catch (e) {
-      return res.status(400).json({ error: "invalid_input", message: e.message });
-    }
-    try {
-      const { readPrice, writePrice, presetId } = req.body || {};
-      const safePresetId = sanitizePresetId(presetId);
-      const model = activeWatcher.getEpochModel() ?? "";
-      if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
-      savePricingOverride(model, { readPrice, writePrice, presetId: safePresetId });
-      applyEffectiveRatio();
-      res.json(buildPricingResponse());
-    } catch (e) {
-      next(e);
-    }
-  });
-  app.delete("/api/pricing", (req, res) => {
-    const model = activeWatcher.getEpochModel() ?? "";
-    if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
-    deletePricingOverride(model);
-    applyEffectiveRatio();
-    res.json(buildPricingResponse());
-  });
-  app.get("/api/debug/rate-lamp/:sid", (req, res) => {
-    const remote = req.socket.remoteAddress || "";
-    const isLoopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
-    if (!isLoopback && !process.env.SW_DEBUG) {
-      res.status(403).json({ error: "forbidden", reason: "non-loopback without SW_DEBUG" });
-      return;
-    }
-    const sid = req.params.sid;
-    const ledger = getLiveLedger(sid);
-    const counters = getDebugCounters();
-    const sizes = {
-      recentStopEvents: (ledger?.recentStopEvents || []).length
-    };
-    res.json({ ledger, counters, sizes, enospcPaused: isEnospcPaused(sid) });
-  });
-  app.get("/", (req, res) => res.sendFile(join11(publicDir, "dashboard.html")));
-  app.get("/dashboard", (req, res) => res.sendFile(join11(publicDir, "dashboard.html")));
-  app.use(import_express.default.static(publicDir, {
-    setHeaders: (res) => {
-      res.setHeader("Cache-Control", "no-cache");
-    }
-  }));
-  app.use((err2, req, res, next) => {
-    if (process.env.SW_DEBUG) console.error("[route error]", err2);
-    if (res.headersSent) return next(err2);
-    const status = Number.isInteger(err2?.status) ? err2.status : 500;
-    res.status(status).json({ error: status === 413 ? "payload_too_large" : status === 400 ? "bad_request" : "internal" });
-  });
-  function afterApplication(changed2) {
-    try {
-      const { ledger } = advanceRateLampToCurrent(watcher, currentSessionId, { forcePoll: false });
-      if (process.env.SW_DEBUG && ledger) console.error("[rate-lamp shadow]", JSON.stringify({ billProgress: ledger.billProgress, cycles: ledger.billCycleCount, paused: ledger.pausedReason, applied: ledger.lastAppliedFoldedCallSeq }));
-    } catch (e) {
-      if (process.env.SW_DEBUG) console.error("[rate-lamp]", e.message);
-    }
-    try {
-      if (sseClients.size > 0 && !_replayController) {
-        const tick = JSON.stringify({ type: "tick", uptime: watcher.getStatus().uptime });
-        for (const c of sseClients) {
-          try {
-            c.write(`data: ${tick}
-
-`);
-          } catch {
-            sseClients.delete(c);
-          }
-        }
-      }
-      if (changed2) for (const c of sseClients) {
-        try {
-          c.write(`data: ${JSON.stringify({ type: "scan" })}
-
-`);
-        } catch {
-          sseClients.delete(c);
-        }
-      }
-    } catch (e) {
-      if (process.env.SW_DEBUG) console.error("[sse]", e.message);
-    }
-    if (changed2) {
-      const now = _nowMono();
-      if (now - lastSnapshotMono >= SNAPSHOT_THROTTLE_MS) {
-        lastSnapshotMono = now;
-        try {
-          const snap = watcher.getTerminalSnapshot();
-          resolveStore().saveBatch(currentSessionId, [["profile_snapshot", snap]], { model: snap.model });
-        } catch (e) {
-          if (process.env.SW_DEBUG) console.error("[profile_snapshot]", e.message);
-        }
-      }
-    }
-    try {
-      if (onIdleShutdown && shouldIdleShutdown({ sseClientsSize: sseClients.size, lastRequestMono, now: performance.now() })) {
-        onIdleShutdown();
-      }
-    } catch (e) {
-      if (process.env.SW_DEBUG) console.error("[idle-shutdown]", e.message);
-    }
-  }
-  function runAcquisition() {
-    if (candidate === null) {
-      const now = _nowMono();
-      if (now < nextResolveMono) return;
-      const found = sourceLocator ?? (projectsRoot && currentSessionId ? resolveSourceLocator(projectsRoot, currentSessionId) : null);
-      if (!found) {
-        const step = RESOLVE_BACKOFF_MS[Math.min(resolveAttempts, RESOLVE_BACKOFF_MS.length - 1)];
-        resolveAttempts += 1;
-        nextResolveMono = now + step;
-        return;
-      }
-      candidate = createSourceDriver({ sourceLocator: found, firstReadableTransition: "replace" });
-    }
-    const frame = candidate.advance({ captureMode: "replay" });
-    if (!frame) return;
-    let result;
-    try {
-      result = applyFrame(frame);
-    } catch (error2) {
-      candidate = null;
-      throw error2;
-    }
-    driver = candidate;
-    candidate = null;
-    if (publishedDiscoveryPaths.size > 0) writeDiscovery(currentSessionId);
-    afterApplication(result.changed);
-  }
-  function runPollTick() {
-    if (driver === null) {
-      runAcquisition();
-      return;
-    }
-    const now = _nowMono();
-    if (sseClients.size === 0 && now - lastAdvanceMono < IDLE_HEARTBEAT_MS) return;
-    const frame = driver.advance({ captureMode: "live" });
-    lastAdvanceMono = _nowMono();
-    afterApplication(frame ? applyFrame(frame).changed : false);
-  }
-  function startPolling() {
-    if (pollIntervalMs <= 0) return;
-    pollTimer = setInterval(() => {
-      try {
-        runPollTick();
-      } catch (error2) {
-        if (process.env.SW_DEBUG) console.error("[poll]", error2);
-        failOwner(error2);
-      }
-    }, pollIntervalMs);
-    pollTimer.unref?.();
-  }
-  const pingTimer = setInterval(() => {
-    for (const c of sseClients) {
-      try {
-        c.write(": ping\n\n");
-      } catch {
-        sseClients.delete(c);
-      }
-    }
-  }, 15e3);
-  pingTimer.unref?.();
-  function doRotation(newSessionId, transcriptPath) {
-    if (newSessionId === currentSessionId) return { ok: true, noop: true };
-    let newPath = transcriptPath || null;
-    if (!newPath && projectsRoot) newPath = resolveBySessionId(projectsRoot, newSessionId);
-    if (!newPath) return { ok: false, error: "transcript_not_found" };
-    const rotated = createSourceDriver({ sourceLocator: newPath, firstReadableTransition: "append" });
-    const initial = rotated.advance({ captureMode: "live" });
-    const frame = {
-      transition: "rotate",
-      sessionId: newSessionId,
-      sourceLocator: newPath,
-      batches: initial ? initial.batches : [],
-      sourceObserved: initial ? true : false,
-      captureMode: "live"
-    };
-    let result;
-    try {
-      result = applyFrame(frame);
-    } catch (error2) {
-      failOwner(error2);
-      throw error2;
-    }
-    const oldSessionId = currentSessionId;
-    driver = rotated;
-    currentSessionId = newSessionId;
-    lastSnapshotMono = -Infinity;
-    const oldStateFile = join11(effectiveStateDir, `${safeSessionId2(oldSessionId)}.json`);
-    const published = writeDiscovery(newSessionId);
-    let warning;
-    if (published.ok) {
-      if (published.path !== oldStateFile) {
-        try {
-          unlinkSync3(oldStateFile);
-          publishedDiscoveryPaths.delete(oldStateFile);
-        } catch {
-        }
-      }
-    } else {
-      warning = "state_file_write_failed";
-    }
-    try {
-      advanceRateLampToCurrent(watcher, currentSessionId, { forcePoll: false });
-    } catch (e) {
-      if (process.env.SW_DEBUG) console.error("[rotate rate-lamp]", e.message);
-    }
-    void result;
-    const port = server.address()?.port;
-    const url = port ? `http://127.0.0.1:${port}` : null;
-    const out2 = { ok: true, old_session_id: oldSessionId, new_session_id: newSessionId, url };
-    if (warning) out2.warning = warning;
-    return out2;
-  }
-  app.post("/api/rotate", (req, res) => {
-    const { session_id, transcript_path } = req.body || {};
-    if (!session_id) return res.status(400).json({ ok: false, error: "missing_session_id" });
-    let result;
-    try {
-      result = doRotation(session_id, transcript_path);
-    } catch (err2) {
-      console.error("[rotate]", err2);
-      return res.status(500).json({ error: "internal" });
-    }
-    res.json(result);
-  });
-  let sweepTimer = null;
-  function scheduleStartupMaintenance() {
-    if (disableTelemetrySweep || sweepTimer) return;
-    sweepTimer = setTimeout(() => {
-      Promise.resolve().then(() => {
-        const swept = sweepStaleTurnNotes(effectiveStateDir);
-        if (process.env.SW_DEBUG) console.error("[turn-notes-sweep]", swept);
-      }).then(() => {
-        const sessions = sweepStaleState({ store: resolveStore(), portDir: effectiveStateDir });
-        const ports = sweepStalePortFiles(effectiveStateDir);
-        if (process.env.SW_DEBUG) console.error("[state-sweep]", sessions, ports);
-      }).then(() => resolveStore().backfillPendingTelemetry({
-        resolveTranscript: (sid) => resolveBySessionId(projectsRoot, sid),
-        // Reconstruction composes its own `SessionWatcher` through the host's factory, so a carry sweep's
-        // archival path is this owner's own rather than a second table. It reconstructs into THIS owner's
-        // store, which is what keeps an injected-store harness sweeping its own database. The project
-        // context is the composition's NEUTRAL one: the sweep selects by pending telemetry, so the session
-        // it reaches may belong to another project, and this owner's `projectRoot` would exclude that
-        // session's resources against a boundary they were never inside.
-        replaySession: (sid, txPath) => replaySessionTelemetry(sid, txPath, {
-          store: resolveStore(),
-          onDiagnostics: recordDiagnostics,
-          createWatcher: ({ store: reconciled, sessionId: sid2, sourceLocator: sourceLocator2 }) => createWatcherComposition({
-            sessionId: sid2,
-            sourceLocator: sourceLocator2,
-            projectId: null,
-            projectRoot: null,
-            stateDir: effectiveStateDir,
-            store: reconciled,
-            isIgnored: null,
-            // The cache lifetime is NOT neutral the way the project context is: it prices the C ratio, so a
-            // reconstructed session is measured under this owner's lifetime rather than resolving one of
-            // its own.
-            cacheTtl
-          })
-        }),
-        excludeSessionIds: currentSessionId,
-        // don't sweep the still-live session (Set-or-string accepted)
-        limit: 200,
-        budgetMs: 1500
-      })).then((s) => {
-        if (process.env.SW_DEBUG) console.error("[telemetry-sweep]", JSON.stringify(s));
-      }).catch((e) => {
-        if (process.env.SW_DEBUG) console.error("[startup-maintenance]", e.message);
-      });
-    }, 250);
-    sweepTimer.unref();
-  }
-  const turnService = {
-    getTurnSkeleton: () => watcher.getTurnSkeleton(),
-    submitTurnNotes: (input) => watcher.submitTurnNotes(input || {})
-  };
-  const turnReadService = createTurnReadService({
-    store: resolveStore,
-    sessionId: () => currentSessionId,
-    dialogueSource,
-    dialogueProjection,
-    recovery: { notice: TURN_NOTICE, searchHit: SEARCH_HIT_RECOVERY, locateHit: LOCATE_HIT_RECOVERY },
-    turnPageBuilder: injectedTurnPageBuilder
-  });
-  runPollTick();
-  scheduleStartupMaintenance();
-  return {
-    app,
-    server,
-    sseClients,
-    startPolling,
-    startedAt: startMs,
-    applyEffectiveRatio,
-    stopTimers: () => {
-      clearInterval(pollTimer);
-      clearInterval(pingTimer);
-      if (sweepTimer) clearTimeout(sweepTimer);
-    },
-    doRotation,
-    currentSessionId: () => currentSessionId,
-    turnService,
-    turnReadService,
-    // Listen-time discovery creation, and every later republication, go through the one writer. It REPORTS
-    // its outcome: the caller decides whether a failure prevents startup or is merely logged.
-    publishDiscovery: () => writeDiscovery(currentSessionId),
-    // The discovery paths this owner actually published. Cleanup deletes only these, after its pid check.
-    publishedDiscoveryPaths: () => [...publishedDiscoveryPaths],
-    // One tick, exposed so a test drives acquisition, the idle gate and live polling deterministically
-    // instead of waiting on a timer.
-    runPollTick,
-    // The Transcript Playback controller this closure owns, exposed so a consumer reads the very ledger the
-    // playback status branch merges rather than a copy of it.
-    replayController: () => _replayController,
-    // Terminal application finalization, for the owner's cleanup sequence.
-    closeCurrentSegment: () => {
-      const result = watcher.closeCurrentSegment();
-      recordDiagnostics(result.diagnostics);
-      return result;
-    }
-  };
-}
-function _inspectSseClientsForTest(serverHandle) {
-  return serverHandle.sseClients.size;
-}
-function _setServerTestClock(nowMono) {
-  _globalTestClockMono = nowMono;
-}
-function parseArgs(argv) {
-  const get = (flag) => {
-    const i2 = argv.indexOf(flag);
-    return i2 >= 0 ? argv[i2 + 1] : null;
-  };
-  const warnings = [];
-  const lbaseRaw = get("--lbase");
-  let lbase = null;
-  if (lbaseRaw != null) {
-    const n = parseInt(lbaseRaw, 10);
-    if (Number.isFinite(n) && n >= 0) lbase = n;
-    else warnings.push(`ignoring invalid --lbase ${JSON.stringify(lbaseRaw)} (must be >= 0; using auto baseline)`);
-  }
-  const ratioRaw = get("--ratio");
-  let ratioOverride = null;
-  if (ratioRaw != null) {
-    const n = parseFloat(ratioRaw);
-    if (Number.isFinite(n) && n > 0) ratioOverride = n;
-    else warnings.push(`ignoring invalid --ratio ${JSON.stringify(ratioRaw)} (must be a number > 0; using model default)`);
-  }
-  const portRaw = get("--port");
-  let wantPort = 0;
-  if (portRaw != null) {
-    const n = parseInt(portRaw, 10);
-    if (Number.isFinite(n) && n >= 0 && n <= 65535) wantPort = n;
-    else warnings.push(`ignoring invalid --port ${JSON.stringify(portRaw)} (using ephemeral port 0)`);
-  }
-  return {
-    transcript: get("--transcript"),
-    project: get("--project"),
-    session: get("--session"),
-    lbase,
-    ratioOverride,
-    wantPort,
-    open: argv.includes("--open"),
-    warnings
-  };
-}
-var import_express, _major, _minor, __dirname2, PORT_DIR2, stateFileFor2, _globalTestClockMono, _idleEnv, IDLE_SHUTDOWN_MS, SNAPSHOT_THROTTLE_MS, isValidTurnQuery, sharedWorkingTree2;
-var init_server3 = __esm({
-  "server.js"() {
-    import_express = __toESM(require_express2(), 1);
-    init_session_watcher();
-    init_resource_policy();
-    init_resource_enrichment();
-    init_engine();
-    init_source_driver();
-    init_measurement_projection2();
-    init_tool_evidence_profile();
-    init_working_tree();
-    init_resource_attribution();
-    init_tool_evidence();
-    init_cache_ttl();
-    init_rate_lamp_manager();
-    init_wire();
-    init_constants();
-    init_project_key();
-    init_store();
-    init_legacy_cleanup();
-    init_model_policy();
-    init_pricing_store();
-    init_state_reaper();
-    init_statusline_format();
-    init_gitignore_loader();
-    init_carry_sweep();
-    init_handoff();
-    init_version();
-    init_turn();
-    init_turn_history_budget();
-    init_lineage();
-    init_turn_read_service();
-    init_lineage_headlines();
-    init_turn_page();
-    init_turn_browse();
-    init_turn_query();
-    init_dialogue_source();
-    init_history_turn_rules();
-    init_turn_recovery();
-    [_major, _minor] = process.versions.node.split(".").map(Number);
-    if (_major < 22 || _major === 22 && _minor < 16) {
-      console.error("Session Watcher requires Node >=22.16.0 (node:sqlite)");
-      process.exit(1);
-    }
-    __dirname2 = dirname3(fileURLToPath2(import.meta.url));
-    PORT_DIR2 = process.env.SW_STATE_DIR || join11(homedir6(), ".session-watcher");
-    stateFileFor2 = (sessionId) => join11(PORT_DIR2, `${safeSessionId2(sessionId || "default")}.json`);
-    _globalTestClockMono = null;
-    _idleEnv = Number(process.env.SW_IDLE_TTL_MS);
-    IDLE_SHUTDOWN_MS = Number.isFinite(_idleEnv) ? _idleEnv : 24 * 60 * 60 * 1e3;
-    SNAPSHOT_THROTTLE_MS = 3e4;
-    isValidTurnQuery = (q) => typeof q === "string" && q.trim() !== "" && q.length <= HISTORY_EXCERPT_CHARS;
-    sharedWorkingTree2 = null;
-    if (false) {
-      const argv = process.argv.slice(2);
-      const { transcript, project, session, lbase, ratioOverride, wantPort, open, warnings } = parseArgs(argv);
-      for (const w of warnings) console.error(`session-watcher: ${w}`);
-      const projectsRoot = join11(homedir6(), ".claude", "projects");
-      const byId = resolveBySessionId(projectsRoot, session);
-      const jsonlPath = transcript ? resolve2(transcript) : byId || resolveJsonl(resolve2(project || projectsRoot));
-      const sessionId = jsonlPath.endsWith(".jsonl") ? basename2(jsonlPath).replace(/\.jsonl$/, "") : session || "default";
-      const hookSessionId = session || null;
-      const projectId = resolveProjectKey({ claudeProjectDir: process.env.CLAUDE_PROJECT_DIR, cwd: project }) || process.env.CLAUDE_PROJECT_ID || null;
-      const projectRoot = project || null;
-      void lbase;
-      const STATE_FILE = stateFileFor2(sessionId);
-      let shutdown;
-      try {
-        initStore();
-      } catch (e) {
-        console.error("[session-watcher] fatal: store init failed \u2014", e.message);
-        process.exit(1);
-      }
-      const cacheTtl = resolveClaudeCodeCacheTtl();
-      const watcher = createWatcherComposition({
-        sessionId,
-        sourceLocator: jsonlPath,
-        projectId,
-        projectRoot,
-        stateDir: PORT_DIR2,
-        store: getStore(),
-        isIgnored: projectRoot ? loadIsIgnored(projectRoot) : null,
-        cacheTtl
-      });
-      let failOwner;
-      const { server, startPolling, sseClients, stopTimers, startedAt, applyEffectiveRatio } = createServer({ watcher, pollIntervalMs: 1e3, sessionId, hookSessionId, projectsRoot, projectRoot, projectId, sourceLocator: jsonlPath, ratioOverride, cacheTtl, onIdleShutdown: () => shutdown(), onOwnerFatal: (error2) => failOwner(error2) });
-      server.listen(wantPort, "127.0.0.1", () => {
-        const port = server.address().port;
-        mkdirSync4(PORT_DIR2, { recursive: true });
-        cleanupLegacyJson(defaultBaseDir());
-        applyEffectiveRatio();
-        try {
-          writeStateFileExclusive(STATE_FILE, { port, pid: process.pid, transcriptPath: jsonlPath, sessionId, hookSessionId: session, startedAt });
-        } catch (e) {
-          if (e.code === "EEXIST") {
-            console.error(
-              `session-watcher: ${sessionId} already owned \u2014 refusing to start. If no live owner (e.g. a prior crash left a stale file), manually delete ${STATE_FILE}.`
-            );
-            process.exit(1);
-          }
-          throw e;
-        }
-        console.log(`PORT=${port}`);
-        startPolling();
-        if (open && !process.env.SW_NO_OPEN) {
-          null.then(({ spawn }) => {
-            const cmd = process.env.BROWSER || (process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open");
-            const opener = spawn(cmd, [`http://127.0.0.1:${port}`], { detached: true, stdio: "ignore" });
-            opener.on("error", () => {
-            });
-            opener.unref();
-          }).catch(() => {
-          });
-        }
-      });
-      shutdown = function shutdown2({ code = 0 } = {}) {
-        stopTimers();
-        for (const c of sseClients) {
-          try {
-            c.end();
-          } catch {
-          }
-        }
-        try {
-          flushAll();
-        } catch {
-        }
-        closeStoreGlobal();
-        try {
-          unlinkSync3(STATE_FILE);
-        } catch {
-        }
-        server.close(() => process.exit(code));
-        setTimeout(() => process.exit(code), 2e3).unref();
-      };
-      failOwner = function failOwner2(error2) {
-        console.error("[session-watcher] fatal:", error2?.message || error2);
-        shutdown({ code: 1 });
-      };
-      process.on("SIGTERM", shutdown);
-      process.on("SIGINT", shutdown);
-      process.on("uncaughtException", (e) => {
-        if (process.env.SW_DEBUG) console.error("[uncaught]", e);
-      });
-      process.on("unhandledRejection", (e) => {
-        if (process.env.SW_DEBUG) console.error("[unhandled]", e);
-      });
-    }
   }
 });
 
 // index.js
 import { pathToFileURL as pathToFileURL2, fileURLToPath as fileURLToPath3 } from "node:url";
-import { realpathSync as realpathSync2, readFileSync as readFileSync13, unlinkSync as unlinkSync4, mkdirSync as mkdirSync5 } from "node:fs";
-import { join as join12 } from "node:path";
-import { homedir as homedir7 } from "node:os";
+import { realpathSync as realpathSync3, readFileSync as readFileSync12, unlinkSync as unlinkSync4, mkdirSync as mkdirSync5 } from "node:fs";
+import { join as join10 } from "node:path";
+import { homedir as homedir6 } from "node:os";
 
 // lib/probe.js
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -61281,18 +61326,22 @@ init_lineage_headlines();
 init_turn_tool_recovery();
 init_wire();
 
+// lib/real-path.js
+import { realpathSync } from "node:fs";
+var realPathOf = realpathSync.native;
+
 // lib/launcher.js
-import { join as join4 } from "node:path";
-import { homedir as homedir4 } from "node:os";
+import { join as join3 } from "node:path";
+import { homedir as homedir3 } from "node:os";
 import { readFileSync as readFileSync3, readdirSync as readdirSync2 } from "node:fs";
 import { get as httpGet } from "node:http";
-var PORT_DIR = process.env.SW_STATE_DIR || join4(homedir4(), ".session-watcher");
+var PORT_DIR = process.env.SW_STATE_DIR || join3(homedir3(), ".session-watcher");
 function safeSessionId(sessionId) {
   const s = String(sessionId ?? "");
   if (!s || s === "." || s === ".." || /[/\\\0]/.test(s) || s.includes("..")) return "__invalid_session__";
   return s;
 }
-var stateFileFor = (sessionId) => join4(PORT_DIR, `${safeSessionId(sessionId || "default")}.json`);
+var stateFileFor = (sessionId) => join3(PORT_DIR, `${safeSessionId(sessionId || "default")}.json`);
 function sessionIdOf(env = process.env) {
   return env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "default";
 }
@@ -61334,7 +61383,7 @@ function scanStateByHookSessionId(sessionId) {
   for (const f of files) {
     if (!f.endsWith(".json")) continue;
     try {
-      const st = JSON.parse(readFileSync3(join4(PORT_DIR, f), "utf8"));
+      const st = JSON.parse(readFileSync3(join3(PORT_DIR, f), "utf8"));
       if (st.hookSessionId === sessionId) return st;
     } catch {
       continue;
@@ -61453,10 +61502,10 @@ function registerTurnReadTools({ mcpServer, z, turnReadService, reply }) {
     annotations: { readOnlyHint: true }
   }, async (input) => reply(await turnReadService.lineageHeadlines(input || {})));
 }
-var __selfReal = realpathSync2(fileURLToPath3(import.meta.url));
+var __selfReal = realpathSync3(fileURLToPath3(import.meta.url));
 var __argvReal = (() => {
   try {
-    return realpathSync2(process.argv[1]);
+    return realpathSync3(process.argv[1]);
   } catch {
     return "";
   }
@@ -61471,10 +61520,9 @@ if (__selfReal === __argvReal) {
     const { initStore: initStore2, closeStoreGlobal: closeStoreGlobal2, getStore: getStore2 } = await Promise.resolve().then(() => (init_store(), store_exports));
     const { flushAll: flushAll2 } = await Promise.resolve().then(() => (init_rate_lamp_manager(), rate_lamp_manager_exports));
     const { resolveProjectKey: resolveProjectKey2 } = await Promise.resolve().then(() => (init_project_key(), project_key_exports));
-    const { loadIsIgnored: loadIsIgnored2 } = await Promise.resolve().then(() => (init_gitignore_loader(), gitignore_loader_exports));
     const { resolveClaudeCodeCacheTtl: resolveClaudeCodeCacheTtl2 } = await Promise.resolve().then(() => (init_cache_ttl(), cache_ttl_exports));
     const sessionId = process.env.CLAUDE_CODE_SESSION_ID || "default";
-    const projectsRoot = join12(homedir7(), ".claude", "projects");
+    const projectsRoot = join10(homedir6(), ".claude", "projects");
     const transcriptPath = resolveBySessionId2(projectsRoot, sessionId);
     const cwd = process.cwd();
     const projectId = resolveProjectKey2({ claudeProjectDir: process.env.CLAUDE_PROJECT_DIR, cwd });
@@ -61485,6 +61533,7 @@ if (__selfReal === __argvReal) {
       console.error("[session-watcher] fatal: store init failed \u2014", e.message);
       process.exit(1);
     }
+    const { symbolPort: symbolPort2 } = await Promise.resolve().then(() => (init_symbol_outline(), symbol_outline_exports));
     const cacheTtl = resolveClaudeCodeCacheTtl2();
     const watcher = createWatcherComposition2({
       sessionId,
@@ -61493,8 +61542,9 @@ if (__selfReal === __argvReal) {
       projectRoot: cwd,
       stateDir: effectiveStateDir,
       store: getStore2(),
-      isIgnored: loadIsIgnored2(cwd),
-      cacheTtl
+      cacheTtl,
+      symbols: symbolPort2,
+      persistResourceScores: true
     });
     let cleanup;
     const failOwner = (error2) => {
@@ -61519,6 +61569,7 @@ if (__selfReal === __argvReal) {
         cacheTtl,
         onOwnerFatal: failOwner
       });
+      await handle2.started;
     } catch (error2) {
       console.error("[session-watcher] fatal: owner startup failed \u2014", error2?.message || error2);
       try {
@@ -61571,7 +61622,7 @@ if (__selfReal === __argvReal) {
       }
       for (const stateFile of publishedDiscoveryPaths()) {
         try {
-          const st = JSON.parse(readFileSync13(stateFile, "utf8"));
+          const st = JSON.parse(readFileSync12(stateFile, "utf8"));
           if (st.pid === process.pid) unlinkSync4(stateFile);
         } catch {
         }
@@ -61610,11 +61661,13 @@ if (__selfReal === __argvReal) {
     });
     const mcpServer = new McpServer2({ name: "session-watcher", version: PLUGIN_VERSION });
     const reply = (obj) => ({ content: [{ type: "text", text: JSON.stringify(obj) }] });
+    const textReply = (text) => ({ content: [{ type: "text", text }] });
+    const places = { cwd, home: homedir6() };
     const probeCall = (tool) => probeMcp({
       tool,
       envSessionId: process.env.CLAUDE_CODE_SESSION_ID
     });
-    const inprocFetch = async (path3, opts = {}) => {
+    const inprocFetch = async (path, opts = {}) => {
       let retries = 0;
       while (!server.listening && retries < 30) {
         await new Promise((r) => setTimeout(r, 100));
@@ -61622,7 +61675,7 @@ if (__selfReal === __argvReal) {
       }
       const port = server.address()?.port;
       if (!port) return { error: "server_not_ready" };
-      const url = `http://127.0.0.1:${port}${path3}`;
+      const url = `http://127.0.0.1:${port}${path}`;
       const res = await fetch(url, opts);
       return res.json();
     };
@@ -61638,27 +61691,52 @@ if (__selfReal === __argvReal) {
       return reply({ running: true, url: `http://127.0.0.1:${port}`, sessionId: currentSessionId(), reading });
     });
     mcpServer.registerTool("get_bucket_summary", {
-      description: "Return the current context bucket structure (files, skills) with each row's token size and the session's br, so the agent can decide what to carry over before the context reset the host offers.",
+      description: "List what the session's current context holds: each file and skill with its token size, beside the session id and the segment.",
       inputSchema: {},
       annotations: { readOnlyHint: true }
     }, async () => {
       probeCall("get_bucket_summary");
-      const body2 = await inprocFetch("/api/buckets?symbols=1");
-      return reply(body2.error ? body2 : bucketSummaryPayload(body2));
+      const body2 = await inprocFetch("/api/buckets");
+      return body2.error ? reply(body2) : textReply(bucketSummaryText(body2, body2.session_id, places));
+    });
+    mcpServer.registerTool("get_score_candidates", {
+      description: "List the resources the session holds and the tier each counts at.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true }
+    }, async () => {
+      probeCall("get_score_candidates");
+      const body2 = await inprocFetch("/api/score-candidates");
+      return body2.error ? reply(body2) : textReply(scoreCandidatesText(body2.candidates, places));
+    });
+    mcpServer.registerTool("apply_scores", {
+      description: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill takes N or A.",
+      // `z.any()` keeps the dynamic keys, an own `__proto__` among them, for the route's own check.
+      inputSchema: {
+        scores: z.any().describe(`{ "<key>": "N" | "R" | "S" | "A" } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`),
+        others: z.enum(["N", "A"]).optional().describe('"N" | "A": the tier of every resource scores leaves out; omit to leave them unchanged')
+      },
+      annotations: { readOnlyHint: false }
+    }, async ({ scores, others }) => {
+      probeCall("apply_scores");
+      const held = await inprocFetch("/api/score-candidates");
+      if (held.error) return reply(held);
+      const { batch, refusal } = scoreBatchOf(scores, others, held.candidates, places, realPathOf);
+      const body2 = await inprocFetch("/api/user-overrides", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scores: batch })
+      });
+      if (body2.error === "invalid_scores") return reply(refusal(body2.rejected));
+      return reply(body2.error ? body2 : { changed: body2.changed });
     });
     mcpServer.registerTool("prepare_handoff", {
-      description: "Persist a keep/discard decision + structured summary before the context reset the host offers; returns a human-readable token to restore context in the next segment.",
-      inputSchema: {
-        paths_to_keep: z.array(z.object({
-          path: z.string().describe("File path (project-relative)"),
-          symbols: z.array(z.string()).optional().describe("Key symbols to focus on in this file (function/class names)")
-        })).optional().describe("Files to carry over with optional symbol hints; lines are auto-populated from B_rebuild data"),
-        skills_to_keep: z.array(z.string()).optional().describe('Skill names to carry over (e.g. "systematic-debugging", "brainstorming")'),
-        load_token: z.string().optional().describe('Existing token to revise. An undelivered handoff keeps its token and changes only the parameters passed \u2014 the others keep their stored values, and `skills_to_keep: []` or `next_task: ""` clears its own. A delivered handoff is immutable, so passing its token creates a new handoff from the parameters given, under a new token. Omit to create new'),
-        summary: z.string().optional().describe("Structured summary of current work state"),
-        next_task: z.string().optional().describe("What comes next"),
-        observed_segment: z.number().int().optional().describe("Segment index from get_bucket_summary, for a consistency check")
-      },
+      description: "Store a handoff of the current work before the context reset the host offers. It keeps the files and skills the tiers set by apply_scores give, and returns the load token the next segment restores it by.",
+      // Passthrough, so a name `prepare_handoff` no longer takes reaches the route that refuses it.
+      inputSchema: z.object({
+        load_token: z.string().optional().describe("Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one."),
+        summary: z.string().optional().describe("Structured summary of the current work state"),
+        next_task: z.string().optional().describe(`The task the handoff carries on, in one line, such as the user's request under way; handoffs are listed and found by it. On a revision "" clears it`)
+      }).passthrough(),
       annotations: { readOnlyHint: false }
     }, async (input) => {
       probeCall("prepare_handoff");
@@ -61703,7 +61781,7 @@ if (__selfReal === __argvReal) {
       },
       annotations: { readOnlyHint: false }
     }, async ({ session_id, transcript_path }) => {
-      return reply(doRotation(session_id, transcript_path));
+      return reply(await doRotation(session_id, transcript_path));
     });
     await mcpServer.connect(new StdioServerTransport2());
     console.error("session-watcher MCP server ready");

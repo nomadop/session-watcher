@@ -1,5 +1,4 @@
-// dsh/src/client/monitor-files-model.js — the display model of the evidence page and the handoff files page: the groups and files each lists as plain data with the texts already worded, the shortened path and the view state of the list.
-// The React list renders this one model, so the two pages never disagree on what a file says. It imports the pure state module beside it and the rows module of `public/lib`, and nothing else, so Node and the browser bundle load it alike.
+// dsh/src/client/monitor-files-model.js — the shared file-list model and view state for carried evidence, handoff reads and current file tiers.
 import { NOT_AVAILABLE, PART_SEPARATOR } from './monitor-state.js';
 import { spanText, linesOf } from '../../../public/lib/fileRows.js';
 
@@ -236,26 +235,32 @@ function readNoteOf({ total }, t) {
 }
 
 /**
- * The files page's model, `{ mode: 'read', groups, summary, sub, foot }`, from the `files` of the `inner-monitor/handoff` detail: one group of the files, each by its path relative to the root they share, a `file` item for a file with lines and a `plain` item for one with none.
- * `summary` is the files, the lines they show and their segments; `sub` names the root the paths are relative to, null where they share none; `foot` is empty.
+ * One list for the handoff's recorded files and the current files. `tiersByPath` is keyed by the original path; omitting it treats every recorded line as already carried at A. A current file's `selectedLines` comes from the host, never from a client projection of its tier.
  */
-export function readFilesOf(files, t) {
+export function readFilesOf(files, t, { tiersByPath } = {}) {
   const root = commonRoot(files.map(file => file.path));
   const items = files.map((file, at) => {
+    const { total = null, runs = [], reason, selectedLines } = file;
+    const id = `read:${at}`;
     const path = file.path.slice(root.length);
-    return file.runs.length === 0
-      ? plainItem(`read:${at}`, path, readNoteOf(file, t), null, false)
-      : fileItem({ id: `read:${at}`, path, total: file.total, runs: file.runs, withdrawn: [], verb: 'read', note: null }, t);
+    const tier = tiersByPath === undefined ? 'A' : tiersByPath[file.path];
+    if (runLines(runs) === 0) {
+      const note = reason === undefined ? { text: readNoteOf({ total }, t), tone: null }
+        : reason === 'unavailable' ? { text: t('monitor.files.unavailable'), tone: 'err' }
+          : stateNoteOf({ state: 'unreadable', reason }, t);
+      return { ...plainItem(id, path, note.text, note.tone, false), tier };
+    }
+    return { ...fileItem({ id, path, total, runs, withdrawn: [], verb: 'read', note: null }, t), tier, selectedLines: tiersByPath === undefined ? 'all' : selectedLines };
   });
   return {
     mode: 'read',
-    groups: items.length === 0 ? [] : [groupOf('read', t, items)],
+    groups: items.length === 0 ? [] : [groupOf(tiersByPath === undefined ? 'read' : 'held', t, items)],
     summary: [
       { text: t('monitor.files.summary.files', { count: files.length }), tone: null },
-      { text: t('monitor.files.lines', { count: files.reduce((sum, file) => sum + runLines(file.runs), 0) }), tone: null },
-      { text: t('monitor.files.segments', { count: files.reduce((sum, file) => sum + file.runs.length, 0) }), tone: null },
+      { text: t('monitor.files.lines', { count: files.reduce((sum, file) => sum + runLines(file.runs ?? []), 0) }), tone: null },
+      { text: t('monitor.files.segments', { count: files.reduce((sum, file) => sum + (file.runs?.length ?? 0), 0) }), tone: null },
     ],
-    sub: rootNoteOf(root, t),
+    sub: [rootNoteOf(root, t), tiersByPath === undefined ? null : t('monitor.files.counted')].filter(part => part !== null).join(PART_SEPARATOR) || null,
     foot: [],
   };
 }

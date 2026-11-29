@@ -13,7 +13,6 @@ const R = 10;
 function makeEngine() {
   return createMeasurementEngine({
     resolveModelPolicy: () => ({ cRatio: R, contextCapacity: 1_000_000 }),
-    resolveResourcePolicy: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
   });
 }
 const usage = (cacheRead, input = 0, cacheWrite = 0) => ({ input, output: 1, cacheRead, cacheWrite });

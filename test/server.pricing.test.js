@@ -86,7 +86,7 @@ test('createWatcherComposition — an uninjected cache lifetime is the host decl
     process.env.CLAUDE_CODE_PROMPT_CACHE_TTL = declared;
     const watcher = createWatcherComposition({
       sessionId: 'env-ttl', sourceLocator: transcriptPath, projectId: null, projectRoot: tmpDir,
-      stateDir: join(tmpDir, 'state'), store, isIgnored: null,
+      stateDir: join(tmpDir, 'state'), store,
     });
     watcher.applyHarnessFrame(createClaudeCodeSourceDriver({ sourceLocator: transcriptPath }).advance());
     assert.equal(watcher.getStatus().cRatio, atDeclared,

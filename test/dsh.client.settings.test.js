@@ -9,7 +9,7 @@ import { SETTINGS_ENTRY } from '../dsh/src/client/settings.js';
 import { SOURCE_FAILURES } from '../dsh/src/pi-ai-integration.js';
 import { OPTIONS, stubDocument, fakeCtx } from './helpers/dsh-client-context.js';
 
-const ACCEPTED = { showCompactionOption: false, compactionPreset: 'M2', subagentsInheritCompaction: false };
+const ACCEPTED = { showCompactionOption: false, compactionPreset: 'M2', subagentsInheritCompaction: false, bucketScoreCalibration: false, autoHandoff: false };
 const CATALOG = {
   default: { provider: 'p-main', model: 'm-one' }, routableProviders: ['p-main'],
   groups: [{ id: 'p-main', name: 'Main Provider', models: [{ id: 'm-one', name: 'Model One' }, { id: 'm-two', name: 'Model Two' }] }],
@@ -82,14 +82,14 @@ test('the category is registered under settings.section once its services stand:
   assert.ok(bare.registrations.some(r => r.options.name === 'conversation.view'));
 });
 
-test('the page shows what the mirror accepted in DSH\'s own words and controls: the two groups, the four settings by name, the policy\'s five names and the backup model\'s none, with the save and cancel held off until something is staged', (t) => {
+test('the page shows what the mirror accepted in DSH\'s own words and controls: the three groups, the six settings by name, the policy\'s five names and the backup model\'s none, with the save and cancel held off until something is staged', (t) => {
   const { entry } = mounted(t);
   const html = page(entry);
-  for (const key of ['settings.group.experimental', 'settings.group.preferences', 'settings.show.title', 'settings.policy.title', 'settings.backup.title', 'settings.inherit.title', 'settings.cancel', 'settings.save']) {
+  for (const key of ['settings.group.experimental', 'settings.group.preferences', 'settings.group.scoring', 'settings.show.title', 'settings.autoHandoff.title', 'settings.policy.title', 'settings.backup.title', 'settings.inherit.title', 'settings.score.title', 'settings.score.description', 'settings.cancel', 'settings.save']) {
     assert.ok(html.includes(`${NS}:${key}`), key);
   }
   for (const id of ['E2', 'W2', 'M2', 'S3', 'X3']) assert.ok(html.includes(`${NS}:monitor.quote.preset.${id}`), id);
-  assert.equal((html.match(/role="switch"/g) ?? []).length, 2, 'two ordinary switches');
+  assert.equal((html.match(/role="switch"/g) ?? []).length, 4, 'four ordinary switches');
   assert.match(html, /<option value="M2" selected/);
   assert.match(html, /<option value="" selected[^>]*>[^<]*settings\.backup\.none/, 'no backup model is chosen for the user');
   assert.equal((html.match(/<button type="button" class="sw-set-button[^"]*" disabled/g) ?? []).length, 2, 'nothing staged: both buttons are held off');
@@ -110,7 +110,7 @@ test('before the mirror holds the settings the page shows its state and no contr
   const html = page(entry);
   assert.ok(html.includes(`${NS}:settings.readOnly`));
   assert.equal((html.match(/<select[^>]*disabled/g) ?? []).length, 2);
-  assert.equal((html.match(/role="switch"[^>]*disabled|disabled[^>]*role="switch"/g) ?? []).length, 2);
+  assert.equal((html.match(/role="switch"[^>]*disabled|disabled[^>]*role="switch"/g) ?? []).length, 4);
 });
 
 test('a save through the page\'s form writes the staged settings to the mirror, fenced by the revision the staging began at, and the page then shows what the mirror holds; a refusal and a transport failure leave the draft on screen with the failure, and a cancel returns the page to the mirror', async (t) => {
@@ -139,6 +139,64 @@ test('a save through the page\'s form writes the staged settings to the mirror, 
     form.cancel();
     assert.match(page(entry), /<option value="X3" selected/, `${answer}: cancel returns to the mirror`);
     assert.doesNotMatch(page(entry), /settings\.saveFailed/);
+  }
+});
+
+test('the resource scoring switch is a setting of its own under a group of its own, off until saved on: toggling stages it in the draft and writes nothing, a save writes that one field to the mirror and the page then shows what the mirror holds, and no compaction choice is touched', async (t) => {
+  const { entry, forms } = mounted(t);
+  const { form } = entry.options.inject();
+  const scoreSwitch = html => (html.match(/<button[^>]*>/g) ?? []).find(tag => tag.includes(`aria-label="${NS}:settings.score.title"`));
+  assert.match(scoreSwitch(page(entry)), /aria-checked="false"/, 'off until saved on');
+  assert.ok(page(entry).includes(`${NS}:settings.group.scoring`), 'under a group that is neither the compaction preferences nor the experimental one');
+
+  assert.equal(form.set('bucketScoreCalibration', true), true);
+  assert.match(scoreSwitch(page(entry)), /aria-checked="true"/, 'the draft shows before it is saved');
+  assert.deepEqual(forms.form.mutations, [], 'nothing was written');
+  assert.equal(await form.save(), true);
+  assert.deepEqual(forms.form.mutations, [{ ops: [{ op: 'set', path: ['bucketScoreCalibration'], value: true }], expectedRevision: 7 }]);
+  assert.deepEqual(forms.form.getSnapshot().value, { ...ACCEPTED, bucketScoreCalibration: true });
+  assert.match(scoreSwitch(page(entry)), /aria-checked="true"/, 'and shows what the mirror holds');
+});
+
+test('the auto handoff switch is an experimental setting of its own, off until saved on: staged on it shows the calibration switch on and held with its reason while the draft keeps the saved calibration value, a save writes that one field, and turning it off writes that one field again and the saved calibration value shows and changes again, whether it was saved off or on', async (t) => {
+  const switchOf = (html, title) => (html.match(/<button[^>]*>/g) ?? []).find(tag => tag.includes(`aria-label="${NS}:${title}"`));
+  const handoff = html => switchOf(html, 'settings.autoHandoff.title');
+  const calibration = html => switchOf(html, 'settings.score.title');
+  const reason = `${NS}:settings.score.lockedByAutoHandoff`;
+
+  const { entry, forms } = mounted(t);
+  const { form } = entry.options.inject();
+  const off = page(entry);
+  assert.match(handoff(off), /aria-checked="false"/, 'off until saved on');
+  assert.ok(off.includes(`${NS}:settings.autoHandoff.description`));
+  assert.match(calibration(off), /aria-checked="false"/);
+  assert.doesNotMatch(calibration(off), /disabled/);
+  assert.equal(off.includes(reason), false, 'no reason is shown while nothing locks the calibration');
+
+  assert.equal(form.set('autoHandoff', true), true);
+  const staged = page(entry);
+  assert.match(handoff(staged), /aria-checked="true"/, 'the draft shows before it is saved');
+  assert.match(calibration(staged), /aria-checked="true"/, 'the calibration shows as on');
+  assert.match(calibration(staged), /disabled/, 'and cannot be changed');
+  assert.ok(staged.includes(reason), 'with the reason beside it');
+  assert.equal(form.getSnapshot().values.bucketScoreCalibration, false, 'the draft keeps the saved calibration value');
+  assert.deepEqual(forms.form.mutations, [], 'nothing was written');
+  assert.equal(await form.save(), true);
+  assert.deepEqual(forms.form.mutations, [{ ops: [{ op: 'set', path: ['autoHandoff'], value: true }], expectedRevision: 7 }], 'a save writes the one field');
+  assert.equal(forms.form.getSnapshot().value.bucketScoreCalibration, false, 'and the saved calibration value stands');
+
+  // Turned off again, whatever the calibration was saved as: the save writes the one field and not the calibration's, whose saved value shows again and changes again.
+  for (const saved of [false, true]) {
+    forms.form.push({ value: { ...ACCEPTED, bucketScoreCalibration: saved, autoHandoff: true }, revision: 20 });
+    assert.match(calibration(page(entry)), /aria-checked="true"[^>]*disabled|disabled[^>]*aria-checked="true"/, `saved ${saved}: held on while the auto handoff is on`);
+    assert.equal(form.set('autoHandoff', false), true);
+    assert.equal(await form.save(), true);
+    assert.deepEqual(forms.form.mutations.at(-1), { ops: [{ op: 'set', path: ['autoHandoff'], value: false }], expectedRevision: 20 }, `saved ${saved}: turning it off writes that one field`);
+    assert.equal(forms.form.getSnapshot().value.bucketScoreCalibration, saved, `saved ${saved}: and the calibration's saved value is the one that stands`);
+    const restored = page(entry);
+    assert.match(calibration(restored), new RegExp(`aria-checked="${saved}"`), `saved ${saved}: the saved value shows again`);
+    assert.doesNotMatch(calibration(restored), /disabled/, `saved ${saved}: and can be changed`);
+    assert.equal(restored.includes(reason), false);
   }
 });
 
@@ -216,6 +274,36 @@ test('the integration status is read from the host without a session and follows
   await integration.load();
   assert.deepEqual(integration.getSnapshot(), { failure: null });
   assert.equal(notified, 2);
+});
+
+test('the calibrated model families are read from the host without a session; a refusal or a transport failure leaves what the store held', async (t) => {
+  const asked = [];
+  let answer = { ok: true, value: { families: ['Claude', 'DeepSeek'] } };
+  const { entry } = mounted(t, { rpcCall: async (channel, endpoint, payload) => { asked.push({ channel, endpoint, payload }); if (answer === 'throw') throw new Error('the transport failed'); return answer; } });
+  const { calibrated } = entry.options.inject();
+  assert.deepEqual(calibrated.getSnapshot(), { families: [] }, 'nothing is named before the host has answered');
+  let notified = 0;
+  calibrated.subscribe(() => { notified += 1; });
+  await calibrated.load();
+  assert.deepEqual(asked, [{ channel: '/session-watcher', endpoint: 'model-policy/calibrated', payload: {} }]);
+  assert.deepEqual(calibrated.getSnapshot(), { families: ['Claude', 'DeepSeek'] });
+  assert.equal(notified, 1);
+  await calibrated.load();
+  assert.equal(notified, 1, 'an answer that changes nothing notifies nobody');
+  answer = 'throw';
+  await calibrated.load();
+  answer = { ok: false, error: { code: 'unknown_endpoint', message: 'unknown endpoint model-policy/calibrated', details: {} } };
+  await calibrated.load();
+  assert.deepEqual(calibrated.getSnapshot(), { families: ['Claude', 'DeepSeek'] }, 'a host that cannot answer leaves what was held');
+});
+
+test('the compaction policy row names the calibrated model families the host answered, and says nothing of them while none are known', (t) => {
+  const { entry } = mounted(t);
+  const store = families => ({ getSnapshot: () => ({ families }), subscribe: () => () => {}, load: async () => {} });
+  const named = page(entry, { calibrated: store(['Claude', 'DeepSeek', 'GPT']) });
+  assert.ok(named.includes(`${NS}:settings.policy.calibrated`) && named.includes('Claude/DeepSeek/GPT'), 'the families, in the host\'s order');
+  assert.ok(!page(entry, { calibrated: store([]) }).includes('settings.policy.calibrated'));
+  for (const dictionary of [en, zh]) assert.ok(dictionary['settings.policy.calibrated'].includes('{models}'));
 });
 
 // ── The carrier cache switch ─────────────────────────────────────────────────

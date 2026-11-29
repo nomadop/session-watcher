@@ -52,7 +52,6 @@ function makeProjection(overrides = {}) {
 function makeEngine() {
   return createMeasurementEngine({
     resolveModelPolicy,
-    resolveResourcePolicy: () => ({ selectedByDefault: true, defaultDiscardReason: null }),
   });
 }
 

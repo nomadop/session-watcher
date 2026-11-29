@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { readBlockFeedback, READ_BLOCK_RECORD_TYPE } from '../../dsh/src/read-guard.js';
+import { readBlockFeedback, READ_BLOCK_RECORD_TYPE, READ_OVERLAP_RECORD_TYPE } from '../../dsh/src/read-guard.js';
 import { isReadBlockRecord } from '../../lib/inner-seal/read-block-record.js';
-import { CARRIER_KIND, INNER_CALL_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_STEPS, SEAL_WAIT_TURNS, slotNotes, turnOf } from './dsh-shipped-loop.js';
+import { isReadOverlapRecord } from '../../lib/inner-seal/read-overlap-record.js';
+import { CARRIER_KIND, INNER_CALL_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_STEPS, SEAL_WAIT_TURNS, slotNotes, turnOf, untilLive } from './dsh-shipped-loop.js';
 
 const [scenario] = process.argv.slice(2);
 const ROOT = realpathSync(process.env.TMPDIR);
@@ -43,14 +44,15 @@ async function* summary(count) {
 const isCarrierEvent = event => event?.type === 'user/message' && event.data?.source?.kind === CARRIER_KIND;
 const textsOf = content => content.filter(block => block.type === 'text').map(block => block.text).join('');
 
-// The calls of `events` after `at`, each `{ name, arguments, result, record }`: the dispatched call, the error or answer it ended in and the read block record appended between them, if any.
+// The calls of `events` after `at`, each `{ name, arguments, result, record, overlap }`: the dispatched call, the error or answer it ended in and the read block record and the read overlap record appended between them, if any.
 function callsAfter(events, at) {
   const after = events.slice(at);
   const calls = after.filter(event => event.type === 'tool/call');
   return calls.map((call) => {
     const result = after.find(event => event.type === 'tool/result' && event.surfaceOp === 'append' && event.data.message.toolCallId === call.data.callId && event.data.step === call.data.step && event.data.turn === call.data.turn);
     const record = after.find(event => event.type === READ_BLOCK_RECORD_TYPE && event.data.callId === call.data.callId && event.data.turn === call.data.turn && event.data.step === call.data.step);
-    return { name: call.data.name, arguments: JSON.parse(call.data.arguments), call, result, record };
+    const overlap = after.find(event => event.type === READ_OVERLAP_RECORD_TYPE && event.data.callId === call.data.callId && event.data.turn === call.data.turn && event.data.step === call.data.step);
+    return { name: call.data.name, arguments: JSON.parse(call.data.arguments), call, result, record, overlap };
   });
 }
 
@@ -76,6 +78,8 @@ async function session({ enabled }) {
   for (const [file, rows] of Object.entries(files)) writeFileSync(join(dir, file), textOf(rows));
   const agent = await harness.create(`guard-${enabled ? 'on' : 'off'}-${Date.now().toString(16)}`, { provider: 'mock', model: 'loop-model' }, { cwd: dir });
   assert.deepEqual(await call('inner-mode/select', { sessionId: agent.session.id, enabled }), { ok: true, value: {} });
+  // The guard reads only a live entry's scratch, and the first entry's bootstrap waits for the packaged symbol grammars, which a scripted turn does not outlast.
+  await untilLive(call, agent.session.id);
   return { ...rig, agent, session: agent.session, dir, files, at: file => join(dir, file) };
 }
 
@@ -132,6 +136,12 @@ const SCENARIOS = {
     assert.equal(changed.result.data.message.isError, false, 'a rewritten file is read as any read is');
     assert.ok(textsOf(changed.result.data.message.content).includes('bravo line 4, rewritten behind the agent'));
     assert.equal(changed.record, undefined, 'and no block is recorded');
+    // Nine of its ten lines are the held ones, the share the monitor is told at: the result is the read's own, and the overlap is recorded between the call and the result.
+    assert.ok(changed.overlap !== undefined, 'the overlap is recorded');
+    assert.ok(isReadOverlapRecord(changed.overlap.data));
+    assert.deepEqual(changed.overlap.data, { v: 1, turn: changed.call.data.turn, step: changed.call.data.step, callId: changed.call.data.callId });
+    assert.ok(changed.call.seq < changed.overlap.seq && changed.overlap.seq < changed.result.seq, 'the record stands between the call and its result');
+    assert.equal(textsOf(changed.result.data.message.content).split('\n').length >= 10, true, 'the text the model got is the read\'s own');
 
     // A read that asks for lines the context never held, beside lines it holds: the whole read runs.
     writeFileSync(join(dir, 'c.txt'), textOf(lines('charlie', 6)));
@@ -139,6 +149,9 @@ const SCENARIOS = {
     await turnOf(agent, llm, directive('read', { file_path: at('c.txt') }));
     const [fresh] = callsAfter(log.snapshotEvents(), newAt);
     assert.equal(fresh.result.data.message.isError, false, 'a file never read is read');
+    assert.equal(fresh.overlap, undefined, 'and holds no overlap');
+    assert.equal(blocked.overlap, undefined, 'a block is no overlap');
+    assert.equal(relative.overlap, undefined);
 
     assert.deepEqual(stderrLines.filter(line => line.includes('read_guard') || line.includes('inner_')), [], 'no diagnostic of the guard or the seal');
     console.log(JSON.stringify({ blocked: blocked.record.data, plainTurns: plain, sealSteps: SEAL_STEPS }));

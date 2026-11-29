@@ -51,6 +51,22 @@ test('search found:false routes to locate and to a wider literal', () => {
   assert.match(out.recovery, /near-miss/);
 });
 
+// A scoped search reads one turn, so its miss cannot claim the literal is absent from the history and
+// has to hand back the unscoped search; the unscoped miss keeps routing to a wider literal and locate.
+test('a scoped search miss recovers differently from an unscoped one and leaves the rest unchanged', () => {
+  const unscoped = withSearchRecovery({ found: false });
+  const scoped = withSearchRecovery({ found: false }, { scoped: true });
+  assert.equal(scoped.found, false);
+  assert.notEqual(scoped.recovery, unscoped.recovery);
+  assert.deepEqual(withSearchRecovery({ found: false }, { scoped: false }), unscoped);
+  for (const result of [{ found: true, ranges: [{}], truncated: true }, { error: 'search_unavailable' }]) {
+    assert.deepEqual(withSearchRecovery(result, { scoped: true }), withSearchRecovery(result));
+  }
+  assert.deepEqual(
+    withSearchRecovery({ found: true, ranges: [{}], truncated: false }, { hitRecovery: 'h', scoped: true }),
+    withSearchRecovery({ found: true, ranges: [{}], truncated: false }, { hitRecovery: 'h' }));
+});
+
 test('search truncated routes to a scope', () => {
   const out = withSearchRecovery({ found: true, ranges: [{}], truncated: true });
   assert.match(out.recovery, /scope/);

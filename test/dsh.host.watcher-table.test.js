@@ -18,9 +18,11 @@ import { modelPolicyFor } from '../lib/model-policy.js';
 import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL } from '../lib/constants.js';
 import {
   reusedCallIdAcrossSteps, FIRST_STEP_END, toolResult, sessionLog, compactCheckpoint,
-  turnStart, userMessage, requestHeader, stepStart, assistantMessage, stepEnd, turnEnd, loadMessage,
+  turnStart, userMessage, requestHeader, stepStart, assistantMessage, stepEnd, turnEnd, loadMessage, innerEnd,
 } from './helpers/dsh-events.js';
-import { readResultText } from './helpers/attribution-fixtures.js';
+import { dshCallLog, editableTree, readResultText } from './helpers/attribution-fixtures.js';
+import { gatedPort } from './helpers/gated-port.js';
+import { prepareSymbolGrammars } from '../lib/symbol-outline.js';
 
 let dir;
 
@@ -54,7 +56,7 @@ function fakeReader() {
 }
 
 // A table over `composeWatcher` and the temporary store, under the handed `modelNames` or the table's own default; `composed` keeps what each `compose` returned, by session id, and `adapt` may replace members of the composition before the table receives it.
-function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore() } = {}) {
+function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree } = {}) {
   const reader = fakeReader();
   const composed = new Map();
   const table = createWatcherTable({
@@ -63,7 +65,7 @@ function buildTable({ cacheTtlFor, modelNames, adapt = composition => compositio
     ...(modelNames ? { modelNames } : {}),
     compose: ({ sessionId, cwd, cacheTtl }) => {
       const composition = adapt(composeWatcher({
-        sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, isIgnored: null,
+        sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, symbols, workingTree,
       }), sessionId);
       composed.set(sessionId, composition);
       return composition;
@@ -160,7 +162,7 @@ test('a snapshot installs as one replay frame and queued events past its tail be
 
   const { watcher: reference } = composeWatcher({
     sessionId: 's-reference', cwd: '/repo', cacheTtl: () => null, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'),
-    readSession: async () => ({ events: log }), isIgnored: null,
+    readSession: async () => ({ events: log }),
   });
   const driver = createDshSourceDriver({ sessionId: 's-reference', onDiagnostics: () => {} });
   reference.applyHarnessFrame(driver.install(log));
@@ -208,8 +210,8 @@ test('a throwing frame path fails the watcher with frame_application_failed', as
   const { table, reader, composed } = buildTable({
     adapt: composition => {
       const { watcher } = composition;
-      const apply = watcher.applyHarnessFrame.bind(watcher);
-      watcher.applyHarnessFrame = (frame) => {
+      const apply = watcher.prepareHarnessFrame.bind(watcher);
+      watcher.prepareHarnessFrame = (frame) => {
         if (throwNext) { throwNext = false; throw new Error('frame broke'); }
         return apply(frame);
       };
@@ -530,6 +532,118 @@ test('the policy follows the route\'s declared lifetime', async () => {
   assert.equal(table.get('s-snapshot').watcher.getStatus().cRatio, longRow);
 });
 
+test('a snapshot that waits for a grammar is priced under the lifetime of its own route, whatever route an event fed behind it declares', async () => {
+  const longRow = modelPolicyFor(CLAUDE_MODEL, LONG_CACHE_TTL).cRatio;
+  const defaultRow = modelPolicyFor(CLAUDE_MODEL, DEFAULT_CACHE_TTL).cRatio;
+  const A = '/repo/src/a.js';
+  const B = '/repo/src/b.js';
+  const readOf = (path, lines) => ({ name: 'read', args: { file_path: path.replace('/repo/', '') }, text: readResultText(path, lines) });
+  const files = { [A]: 'export function a() { return 1; }\n', [B]: 'export function b() { return 2; }\n' };
+  const routes = ['route-default', 'route-default', 'route-long'];
+  let calls = 0;
+  const log = dshCallLog([readOf(A, ['export function a() { return 1; }']), readOf(B, ['export function b() { return 2; }']), readOf(B, ['export function b() { return 2; }'])]).events
+    .map((event) => {
+      if (event.type !== 'assistant/message') return event;
+      const source = { ...event.data.message.source, model: CLAUDE_MODEL, provider: routes[calls++] };
+      return { ...event, data: { ...event.data, message: { ...event.data.message, source } } };
+    });
+  const messages = log.flatMap((event, at) => (event.type === 'assistant/message' ? [at] : []));
+  await prepareSymbolGrammars();
+  const port = gatedPort();
+  const { table, reader } = buildTable({
+    cacheTtlFor: route => (route === 'route-long' ? LONG_CACHE_TTL : null), symbols: port, workingTree: editableTree(files).workingTree,
+  });
+
+  table.ensure(sessionOf('s-ttl'));
+  reader.settle('s-ttl', log.slice(0, messages[1] + 1));
+  await settled();
+  assert.deepEqual([...new Set(port.asked)], ['.js'], 'the point of the second call waits for the grammar of the file the first read');
+  for (const event of log.slice(messages[1] + 1, messages[2] + 1)) table.feed('s-ttl', event);
+  port.release();
+  await settled();
+
+  const entry = table.get('s-ttl');
+  assert.equal(entry.state, 'live');
+  assert.equal(entry.watcher.getStatus().cRatio, defaultRow, 'the epoch is priced under the lifetime of the route its snapshot ends in');
+  assert.notEqual(defaultRow, longRow);
+  assert.equal(entry.cacheTtl, LONG_CACHE_TTL, 'and the call fed behind it is the one that moves the lifetime, once it lands');
+  assert.equal(entry.watcher.getHistory().length, 3);
+});
+
+test('a disposeAll at any turn after an install that waited for a grammar ends a bootstrapping entry there: it archives nothing, turns nothing live and announces nothing afterwards', async () => {
+  const A = '/repo/src/a.js';
+  const B = '/repo/src/b.js';
+  const readOf = (path, lines) => ({ name: 'read', args: { file_path: path.replace('/repo/', '') }, text: readResultText(path, lines) });
+  const files = { [A]: 'export function a() { return 1; }\n', [B]: 'export function b() { return 2; }\n' };
+  const log = dshCallLog([readOf(A, ['export function a() { return 1; }']), readOf(B, ['export function b() { return 2; }'])]).events;
+  const snapshot = log.slice(0, log.findLastIndex(event => event.type === 'assistant/message') + 1);
+  await prepareSymbolGrammars();
+  const microtasks = async (count) => { for (let turn = 0; turn < count; turn += 1) await null; };
+  for (const disposed of [false, true]) {
+    for (let turns = 0; turns < 40; turns += 1) {
+      const id = `s-${disposed ? 'disposed' : 'open'}-${turns}`;
+      const port = gatedPort();
+      const { table, reader } = buildTable({ symbols: port, workingTree: editableTree(files).workingTree });
+      table.ensure(sessionOf(id));
+      reader.settle(id, snapshot);
+      await settled();
+      assert.equal(table.get(id).state, 'bootstrapping', 'the install waits for the grammar');
+      if (disposed) table.dispose(id);
+      port.release();
+      await microtasks(turns);
+      const before = table.get(id).state;
+      const archivedBefore = archivedSources(id).length;
+      const heard = [];
+      table.onChange(sessionId => heard.push(sessionId));
+      table.disposeAll();
+      const heardAtDisposal = heard.length;
+      await settled();
+      assert.deepEqual(table.get(id), { state: 'unobserved' }, `${id}: removed`);
+      assert.equal(heard.length, heardAtDisposal, `${id}: nothing announced after disposeAll`);
+      if (before === 'bootstrapping') assert.equal(archivedSources(id).length, archivedBefore, `${id}: nothing archived after disposeAll`);
+    }
+  }
+});
+
+test('a call fed around the end of a grammar-gated bootstrap is measured', async () => {
+  const A = '/repo/src/a.js';
+  const B = '/repo/src/b.js';
+  const readOf = (path, lines) => ({ name: 'read', args: { file_path: path.replace('/repo/', '') }, text: readResultText(path, lines) });
+  const files = { [A]: 'export function a() { return 1; }\n', [B]: 'export function b() { return 2; }\n' };
+  const log = dshCallLog([readOf(A, ['export function a() { return 1; }']), readOf(B, ['export function b() { return 2; }']), readOf(B, ['export function b() { return 2; }'])]).events;
+  const messages = log.flatMap((event, at) => (event.type === 'assistant/message' ? [at] : []));
+  const snapshot = log.slice(0, messages[1] + 1);
+  const behind = log.slice(messages[1] + 1, messages[2]);
+  const last = log[messages[2]];
+  await prepareSymbolGrammars();
+  const microtasks = async (count) => { for (let turn = 0; turn < count; turn += 1) await null; };
+  // `last` is fed before the release (`turns` null) or that many microtask turns after it.
+  async function run(id, turns) {
+    const port = gatedPort();
+    const { table, reader } = buildTable({ symbols: port, workingTree: editableTree(files).workingTree });
+    table.ensure(sessionOf(id));
+    reader.settle(id, snapshot);
+    await settled();
+    assert.equal(table.get(id).state, 'bootstrapping', `${id}: the install waits for the grammar`);
+    for (const event of behind) table.feed(id, event);
+    if (turns === null) table.feed(id, last);
+    port.release();
+    if (turns !== null) {
+      await microtasks(turns);
+      table.feed(id, last);
+    }
+    await settled();
+    const entry = table.get(id);
+    assert.equal(entry.state, 'live', `${id}: live`);
+    return { points: entry.watcher.getHistory().length, calls: table.epochProgress(id).calls };
+  }
+  const reference = await run('s-fed-before', null);
+  assert.deepEqual(reference, { points: 3, calls: 3 }, 'the snapshot\'s two calls and the one fed behind it');
+  for (let turns = 0; turns < 40; turns += 1) {
+    assert.deepEqual(await run(`s-fed-${turns}`, turns), reference, `s-fed-${turns}: the call fed ${turns} turns after the release is measured`);
+  }
+});
+
 // Every session id the table's change listener hears, in order.
 function listen(table) {
   const heard = [];
@@ -548,8 +662,8 @@ test('onChange hears the entry turn live, each applied append frame, its failure
   const { table, reader } = buildTable({
     adapt: composition => {
       const { watcher } = composition;
-      const apply = watcher.applyHarnessFrame.bind(watcher);
-      watcher.applyHarnessFrame = (frame) => {
+      const apply = watcher.prepareHarnessFrame.bind(watcher);
+      watcher.prepareHarnessFrame = (frame) => {
         if (throwNext) throw new Error('frame broke');
         return apply(frame);
       };
@@ -1008,6 +1122,23 @@ test('a live entry adds each fed event to the source index', async () => {
   assert.deepEqual(table.eventFacts('s-live-index'), factsOf(log));
 });
 
+test('a plugin record the seal appends reaches the source index as a fact like any event: the end record of a summary alone, whether it came in the snapshot or was fed', async () => {
+  const log = reusedCallIdAcrossSteps();
+  const summarized = { ...innerEnd({ attempt: 0, outcome: 'summarized', reason: '', slots: [{ seqs: [1], text: 'a note' }], verbatimSeqs: [] }), seq: log.length };
+  const failed = { ...innerEnd({ attempt: 0, outcome: 'failed', reason: 'no' }), seq: log.length + 1 };
+  const { table, reader } = buildTable();
+  table.ensure(sessionOf('s-summarized-index'));
+  reader.settle('s-summarized-index', [...log.slice(0, FIRST_STEP_END + 1)]);
+  await settled();
+
+  for (const event of [...log.slice(FIRST_STEP_END + 1), summarized, failed]) table.feed('s-summarized-index', event);
+
+  const facts = table.eventFacts('s-summarized-index');
+  assert.equal(facts.get(summarized.seq).summarized, true);
+  assert.equal(facts.get(failed.seq).summarized, false);
+  assert.deepEqual([...facts].filter(([, fact]) => fact.summarized).map(([seq]) => seq), [summarized.seq]);
+});
+
 test('the index of a snapshot with the events fed before it arrived, overlapping it or not, equals the index of the whole log', async () => {
   const log = reusedCallIdAcrossSteps();
   const { table, reader } = buildTable();
@@ -1023,6 +1154,26 @@ test('the index of a snapshot with the events fed before it arrived, overlapping
   assert.deepEqual(table.eventFacts('s-overlap'), factsOf(log));
 });
 
+test('epochProgress answers a live entry\'s watcher with the main calls its Source\'s open epoch has taken, and nothing for a session the table lacks or an entry that is not live', async () => {
+  const log = reusedCallIdAcrossSteps();
+  const callsIn = events => events.filter(event => event.type === 'assistant/message').length;
+  const { table, reader } = buildTable();
+  assert.equal(table.epochProgress('s-progress'), null, 'no entry');
+  table.ensure(sessionOf('s-progress'));
+  assert.equal(table.epochProgress('s-progress'), null, 'bootstrapping');
+
+  reader.settle('s-progress', log.slice(0, FIRST_STEP_END + 1));
+  await settled();
+  assert.deepEqual(table.epochProgress('s-progress'), { watcher: table.get('s-progress').watcher, epoch: 0, calls: callsIn(log.slice(0, FIRST_STEP_END + 1)) });
+
+  for (const event of log.slice(FIRST_STEP_END + 1)) table.feed('s-progress', event);
+  assert.deepEqual(table.epochProgress('s-progress'), { watcher: table.get('s-progress').watcher, epoch: 0, calls: callsIn(log) });
+  assert.ok(callsIn(log) > callsIn(log.slice(0, FIRST_STEP_END + 1)), 'the live feed adds calls');
+
+  table.dispose('s-progress');
+  assert.equal(table.epochProgress('s-progress'), null, 'removed');
+});
+
 test('events fed after the measurement failed still reach the source index', async (t) => {
   captureStderr(t);
   const log = reusedCallIdAcrossSteps();
@@ -1030,8 +1181,8 @@ test('events fed after the measurement failed still reach the source index', asy
   const { table, reader } = buildTable({
     adapt: composition => {
       const { watcher } = composition;
-      const apply = watcher.applyHarnessFrame.bind(watcher);
-      watcher.applyHarnessFrame = (frame) => {
+      const apply = watcher.prepareHarnessFrame.bind(watcher);
+      watcher.prepareHarnessFrame = (frame) => {
         if (throwNext) { throwNext = false; throw new Error('frame broke'); }
         return apply(frame);
       };
@@ -1074,7 +1225,7 @@ test('a snapshot whose measurement install fails leaves the index ready', async 
   const log = reusedCallIdAcrossSteps();
   const { table, reader } = buildTable({
     adapt: composition => {
-      composition.watcher.applyHarnessFrame = () => { throw new Error('install broke'); };
+      composition.watcher.prepareHarnessFrame = () => { throw new Error('install broke'); };
       return composition;
     },
   });

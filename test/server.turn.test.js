@@ -607,9 +607,12 @@ describe('Turn page endpoint — 负载形态与 load_handoff 同一性', () => 
   let ctx, store, loadToken, handoffId, dir, pageTranscriptPath;
   const sessionId = 'sid-tp-norm';
   const projectId = 'proj-boot';
+  // 每次对 Source 的读取是否向它要了 carrier 行；读取本身仍交给真实的 Claude Code Source。
+  const askedCarrierRows = [];
+  const spiedSource = { read: (locator, options) => { askedCarrierRows.push(options?.carrierRows === true); return dialogueSource.read(locator); } };
 
   before(async () => {
-    ctx = await bootTestServer({ sessionId });
+    ctx = await bootTestServer({ sessionId, dialogueSource: spiedSource });
     store = ctx.store;
     dir = mkdtempSync(join(tmpdir(), 'sw-tp-norm-'));
 
@@ -666,6 +669,19 @@ describe('Turn page endpoint — 负载形态与 load_handoff 同一性', () => 
       turn_page: loaded.turn_page,
       ...(loaded.next_before ? { next_before: loaded.next_before } : {}),
     });
+  });
+
+  test('carrier 区只属于 load 的那一页：load 向 Source 要 carrier 行，缺省 before、裸标签 before 与带 T 的 before 的 HTTP 页都不要', async () => {
+    askedCarrierRows.length = 0;
+    const loaded = await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {});
+    assert.equal(askedCarrierRows.includes(true), true, 'load asks for the carrier rows');
+
+    askedCarrierRows.length = 0;
+    for (const before of [null, 'S1', loaded.next_before]) {
+      const query = before === null ? '' : `&before=${encodeURIComponent(before)}`;
+      await ctx.request(`/api/turn/page?lineage_head=${handoffId}${query}`, {});
+    }
+    assert.equal(askedCarrierRows.length > 0 && !askedCarrierRows.includes(true), true, 'no page route asks for carrier rows');
   });
 
   test('next_before：存在、格式正确、load 与 HTTP 相同、翻页不重叠', async () => {

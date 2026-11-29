@@ -24,7 +24,7 @@ test('a session with no mode record and one whose record follows its first turn 
   runShippedScenario(t, 'loop-records-and-pruner', CHECKOUT, LOOP);
 });
 
-test('the Rate Lamp in a later segment: its clocks stand at zero while the calls are pending, the seal\'s post moves the bill clock under the same state key and the calls behind the post move none, beside the user\'s override and the saved archives', SHIPPED, (t) => {
+test('the Rate Lamp in a later segment: its clocks stand at zero while the calls are pending, the seal\'s post moves the bill clock under the same state key and the calls behind the post move none, the calls the seal withdrew leave the epoch\'s measurement, beside the user\'s two scores in separate batches and the saved archives', SHIPPED, (t) => {
   runShippedScenario(t, 'loop-lamp', CHECKOUT, LOOP);
 });
 
@@ -34,6 +34,10 @@ test('consecutive user-triggered failures through the real loop: a content_filte
 
 test('a summary reply that finishes normally and is not the notes object, through the shipped host and the real loop: the seal asks again over the same request inside the turn, each request an attempt of its own, the failed ones ended with their calls recorded and the third sealing with one prune and one carrier', SHIPPED, (t) => {
   runShippedScenario(t, 'loop-format-retry', CHECKOUT, LOOP);
+});
+
+test('Stop during an inner summary waits for the carrier before turn/end, without admitting the stopped step or sending its request', SHIPPED, (t) => {
+  runShippedScenario(t, 'loop-stop-summary', CHECKOUT, LOOP);
 });
 
 test('a summary reply that finishes normally and fails JSON syntax alone, through the shipped host and the real loop: the library the host bundles recovers it locally, so the seal commits after the one request with no failed attempt and no second dispatch, its first note as the model meant it', SHIPPED, (t) => {

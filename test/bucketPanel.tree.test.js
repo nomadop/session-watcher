@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTree, buildCompactInstruction, paintIndentGuides } from '../public/elements/bucketPanel.js';
+import { buildTree, paintIndentGuides } from '../public/elements/bucketPanel.js';
 
 const base = {
   dead: 8500, skills: [], paths: [], residual: { bash: [], mcp: [] },
@@ -12,14 +12,33 @@ function flatten(nodes, out = []) {
   return out;
 }
 
-test('buildTree: system group has locked system prompt + checkable skills', () => {
-  const tree = buildTree({ ...base, skills: [{ name: 'brainstorming', tokens: 2100, lastTurn: 42 }] });
+test('buildTree: system group has a locked system prompt that is no scoring object, and skills that are, at their formal tier', () => {
+  const tree = buildTree({ ...base, skills: [
+    { name: 'brainstorming', tokens: 2100, lastTurn: 42, tier: 'A', bContribution: 2100 },
+    { name: 'tdd', tokens: 900, lastTurn: 41 },
+  ] });
   const all = flatten(tree);
   const sys = all.find(n => n.kind === 'system');
-  assert.ok(sys && sys.locked && sys.tokens === 8500, 'system prompt locked, tokens=dead');
-  const skill = all.find(n => n.kind === 'skill');
-  assert.ok(skill && skill.selectable && skill.defaultSelected === true, 'skill checkable + default checked');
-  assert.equal(skill.name, 'brainstorming');
+  assert.ok(sys && sys.locked && !sys.scorable && sys.tokens === 8500, 'system prompt locked, tokens=dead');
+  const [skill, bare] = all.filter(n => n.kind === 'skill');
+  assert.ok(skill.scorable, 'a skill is a scoring object');
+  assert.deepEqual([skill.name, skill.tier, skill.contribution], ['brainstorming', 'A', 2100]);
+  assert.deepEqual([bare.tier, bare.contribution], ['N', null], 'a skill row with no tier is at the default of a skill, and one with no contribution has no reading of it');
+});
+
+test('buildTree: a file row carries its formal tier and the contribution the baseline counts of it, and a directory is a scoring object of no tier of its own', () => {
+  const tree = buildTree({ ...base, paths: [
+    { path: 'src/auth/index.js', tokens: 5200, lastTurn: 42, tier: 'R', bContribution: 380 },
+    { path: 'src/auth/middleware.js', tokens: 2100, lastTurn: 40, bContribution: null },
+  ] });
+  const dir = tree.find(n => n.kind === 'dir');
+  assert.ok(dir.scorable && !('tier' in dir) && !('contribution' in dir));
+  const [first, second] = dir.children;
+  assert.deepEqual([first.scorable, first.tier, first.contribution], [true, 'R', 380]);
+  assert.deepEqual([second.tier, second.contribution], ['A', null]);
+  for (const node of [dir, ...dir.children]) {
+    for (const member of ['selected', 'selectable', 'defaultSelected', 'userOverride', 'defaultDiscardReason']) assert.equal(member in node, false, member);
+  }
 });
 
 test('buildTree: single file under a dir shows full path inline (no dir row)', () => {
@@ -44,16 +63,16 @@ test('buildTree: multiple files sharing a prefix create a dir row with indented 
   assert.equal(dir.tokens, 7300);
 });
 
-test('buildTree: output group derives clamped others; bash/mcp default unchecked', () => {
+test('buildTree: output group derives clamped others; the residual rows and others are no scoring objects', () => {
   const tree = buildTree({ ...base,
     residual: { bash: [{ name: 'npm test', detail: '', tokens: 12000, lastTurn: 40 }], mcp: [{ tool: 'serena find_symbol', tokens: 3000, lastTurn: 41 }] },
     totalResidual: 50000, totalResidualRaw: 50000, totalL: 90000,
   });
   const all = flatten(tree);
   const bash = all.find(n => n.kind === 'bash');
-  assert.ok(bash && bash.defaultSelected === false && bash.selectable, 'bash unchecked + selectable');
+  assert.ok(bash && !bash.scorable, 'bash is no scoring object');
   const others = all.find(n => n.kind === 'others');
-  assert.ok(others && others.locked, 'others locked');
+  assert.ok(others && others.locked && !others.scorable, 'others locked');
   assert.equal(others.tokens, 50000 - 12000 - 3000, 'others = residualRaw − bash − mcp');
 });
 
@@ -91,7 +110,7 @@ test('buildTree: negative others drift emits console.warn (review GPT-tests, spe
   assert.ok(warnings.some(w => /bucket measurement drift/.test(w)), 'drift warning fired');
 });
 
-test('buildTree: empty directory (no selectable leaves) is not emitted (review Gemini三)', () => {
+test('buildTree: empty directory (no leaves) is not emitted (review Gemini三)', () => {
   // A degenerate input can only produce an empty dir via internal folding; assert no dir node has 0 children.
   const tree = buildTree({ ...base, paths: [{ path: 'a/x.js', tokens: 1, lastTurn: 1 }] });
   assert.ok(!flatten(tree).some(n => n.kind === 'dir' && (!n.children || n.children.length === 0)), 'no empty dir rows');
@@ -131,11 +150,11 @@ test('buildTree: node ids follow the scheme and are unique', () => {
   assert.ok(all.find(n => n.id === 'skill:s1'), 'skill id scheme');
   assert.ok(all.find(n => n.id === 'file:a/x.js'), 'file id scheme');
   assert.ok(all.find(n => n.id === 'bash:npm test'), 'bash id scheme');
-  const ids = all.filter(n => n.selectable).map(n => n.id);
+  const ids = all.filter(n => n.scorable).map(n => n.id);
   assert.equal(new Set(ids).size, ids.length, 'ids unique');
 });
 
-test('buildTree: a residual.tool list folds into a selectable tool directory and leaves others', () => {
+test('buildTree: a residual.tool list folds into a tool directory that scores nothing and leaves others', () => {
   const tree = buildTree({ ...base,
     residual: { bash: [], mcp: [], agent: [], tool: [
       { name: 'glob', detail: '', tokens: 900, lastTurn: 3 },
@@ -144,9 +163,9 @@ test('buildTree: a residual.tool list folds into a selectable tool directory and
     totalResidual: 2000, totalResidualRaw: 2000, totalL: 10000,
   });
   const dir = tree.find(n => n.id === 'dir:output:tool');
-  assert.ok(dir && dir.selectable && dir.group === 'output', 'a selectable tool directory in the output group');
-  assert.deepEqual(dir.children.map(c => [c.id, c.kind, c.selectable, c.defaultSelected]),
-    [['tool:glob', 'tool', true, false], ['tool:web_fetch', 'tool', true, false]]);
+  assert.ok(dir && !dir.scorable && dir.group === 'output', 'a tool directory in the output group, no scoring object');
+  assert.deepEqual(dir.children.map(c => [c.id, c.kind, c.scorable]),
+    [['tool:glob', 'tool', false], ['tool:web_fetch', 'tool', false]]);
   assert.equal(flatten(tree).find(n => n.kind === 'others').tokens, 500, 'the tool tokens left others');
 });
 
@@ -161,14 +180,6 @@ test('buildTree: others subtracts the tool family beside bash, mcp and agent', (
     totalResidual: 50000, totalResidualRaw: 50000, totalL: 90000,
   });
   assert.equal(flatten(tree).find(n => n.kind === 'others').tokens, 50000 - 12000 - 3000 - 2000 - 4000);
-});
-
-test('buildTree: an unselected tool leaf makes the compact instruction discard its raw output', () => {
-  const tree = buildTree({ ...base,
-    residual: { bash: [], mcp: [], agent: [], tool: [{ name: 'glob', detail: '', tokens: 900, lastTurn: 3 }] },
-    totalResidual: 2000, totalResidualRaw: 2000, totalL: 10000,
-  });
-  assert.match(buildCompactInstruction(tree), /discard raw glob output/);
 });
 
 test('paintIndentGuides: 引导线只写 backgroundImage，留出 background-color 给 :hover', () => {

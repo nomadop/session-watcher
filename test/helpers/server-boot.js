@@ -33,7 +33,10 @@ const HARNESS_CACHE_TTL = DEFAULT_CACHE_TTL;
 
 // A Read whose output carries `N\t` line prefixes: the matcher's declared-line tier attributes a fed path to
 // those lines, so it becomes resident content rather than an unattributed residual.
-const numberedRead = (content) => content.split('\n').map((line, i) => `${i + 1}\t${line}`).join('\n');
+// `shown` limits the result to those line numbers, as a Read with an offset and a limit would.
+const numberedRead = (content, shown = null) => content.split('\n')
+  .map((line, i) => [i + 1, line]).filter(([number]) => shown === null || shown.includes(number))
+  .map(([number, line]) => `${number}\t${line}`).join('\n');
 
 // What a Read of a fed path shows unless the call says otherwise, so a working tree that declares the same file
 // from this constant answers the lines the transcript shows.
@@ -42,12 +45,12 @@ export const MEASURED_CONTENT = 'export const touched = 1;\n'.repeat(12);
 // The complete declared surface of the shared application: every named operation a consumer may call, and
 // nothing else. Host wiring and the tests below are held to exactly this list.
 export const WATCHER_OPERATIONS = [
-  'applyHarnessFrame', 'closeCurrentSegment',
-  'getStatus', 'getHistory', 'getBucketData', 'getHeldLines', 'getTerminalSnapshot',
+  'applyHarnessFrame', 'prepareHarnessFrame', 'closeCurrentSegment',
+  'getStatus', 'getHistory', 'getBucketData', 'getHeldLines', 'selectHeldLines', 'getTerminalSnapshot',
   'getCurrentModel', 'getEpochModel', 'getCurrentCtp',
   'prepareHandoff', 'searchHandoffs', 'deliverHandoff',
   'getTurnSkeleton', 'submitTurnNotes',
-  'readRateLampFrame', 'readScenario', 'replaceUserOverrides', 'setRatioOverride',
+  'readRateLampFrame', 'readScenario', 'applyScores', 'scoreCandidates', 'setRatioOverride',
 ];
 
 /**
@@ -118,7 +121,7 @@ function pumpTick(handle) {
   if (pumpClock === null) pumpClock = performance.now() + PUMP_STEP_MS;
   pumpClock += PUMP_STEP_MS;
   _setServerTestClock(pumpClock);
-  handle.runPollTick();
+  return handle.runPollTick();
 }
 
 /**
@@ -183,7 +186,7 @@ export function writeMeasuredTranscript(spec = {}) {
 export function composeForTranscript({
   transcriptPath, sessionId = 'test-session', projectId = null, projectRoot = null,
   pollIntervalMs = 0, projectsRoot = null, ratioOverride = null, disableTelemetrySweep = true,
-  guard = true, cacheTtl = HARNESS_CACHE_TTL, workingTree, ...rest
+  guard = true, cacheTtl = HARNESS_CACHE_TTL, workingTree, persistResourceScores, symbols, ...rest
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sw-compose-'));
   const stateDir = join(dir, 'state');
@@ -193,8 +196,8 @@ export function composeForTranscript({
   // wants another one names it once and the pair cannot drift apart. `workingTree` is the composition's own
   // argument: left out, the tree is the process's Node tree.
   const watcher = createWatcherComposition({
-    sessionId, sourceLocator: transcriptPath, projectId, projectRoot, stateDir, store, isIgnored: null,
-    cacheTtl, workingTree,
+    sessionId, sourceLocator: transcriptPath, projectId, projectRoot, stateDir, store,
+    cacheTtl, workingTree, persistResourceScores, symbols,
   });
   const handle = createServer({
     watcher: guard ? strictWatcherFacade(watcher) : watcher,
@@ -239,6 +242,8 @@ export async function bootTestServer(opts = {}) {
     // The composition's working tree, as `composeForTranscript` takes it. A boot that names none reads the real temp
     // `cwd` this harness writes its files into.
     workingTree,
+    // The symbol port the composition values and selects files at S through, as `createWatcherComposition` takes it. A boot that names none has none, which leaves S the R of the file.
+    symbols,
   } = opts;
 
   const dir = mkdtempSync(join(tmpdir(), 'sw-boot-'));
@@ -290,9 +295,9 @@ export async function bootTestServer(opts = {}) {
     projectRoot: cwd,
     stateDir,
     store,
-    isIgnored: null,
     cacheTtl: HARNESS_CACHE_TTL,
     workingTree,
+    symbols,
     ...(dialogueSource ? { dialogueSource } : {}),
   });
 
@@ -383,9 +388,9 @@ export async function bootTestServer(opts = {}) {
     appendRows: (rows) => { const written = append(rows); pumpTick(handle); return written; },
 
     // Make each (cwd-relative) path resident: write the real file, append a Read tool use plus its result
-    // carrying the file's own numbered lines, then let the host's tick acquire them. Returns the absolute
+    // carrying the file's own numbered lines (only those of `shown` when it is given), then let the host's tick acquire them. Returns the absolute
     // paths written. Every path rides ONE issuing step, so a caller gets one measured call per call here.
-    touchBucketPaths: (paths, { content = MEASURED_CONTENT } = {}) => {
+    touchBucketPaths: (paths, { content = MEASURED_CONTENT, shown = null } = {}) => {
       const abs = [];
       const rows = [];
       const label = `touch${++seq}`;
@@ -400,7 +405,7 @@ export async function bootTestServer(opts = {}) {
         const toolUseId = nextUuid(`${label}-tu`);
         toolUses.push({ toolUseId, absPath });
         results.push(toolResult({
-          uuid: nextUuid(`${label}-r`), toolUseId, content: numberedRead(content),
+          uuid: nextUuid(`${label}-r`), toolUseId, content: numberedRead(content, shown),
         }));
       }
       // One assistant row per tool use keeps each Read on its own native row, which is the shape a real
@@ -434,7 +439,6 @@ export async function bootTestServer(opts = {}) {
         projectRoot: cwd,
         stateDir,
         store: secondStore,
-        isIgnored: null,
         cacheTtl: HARNESS_CACHE_TTL,
         workingTree,
       });

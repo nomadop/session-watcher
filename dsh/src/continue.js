@@ -1,4 +1,4 @@
-// dsh/src/continue.js — `/sw-continue`: the clear as one compaction-protocol transaction the plugin writes itself with no model call, and the command around it.
+// dsh/src/continue.js — the clear shared by automatic handoff and `/sw-continue`, written as compaction without a model call, and the command around it.
 // It knows no Cordis: the watcher table, the store, the token meter, the flush, the load's delivery, read and working directory, and the DSH values it builds events from (`kit`) reach it by parameter.
 import { randomUUID } from 'node:crypto';
 
@@ -34,7 +34,6 @@ const NOTHING_TO_CLEAR = 'No history to clear.';
 
 const clearedText = ({ count, shadowedTokenCount }, token) => `Cleared ${count} history items (~${shadowedTokenCount} tokens); loaded handoff ${token}.`;
 const notLoadedText = (reason, token) => `Context cleared, but the handoff was not loaded: ${reason}. Run /sw-load ${token}.`;
-const textBlocks = token => [{ type: 'text', text: checkpointText(token) }];
 const messageOf = error => (error instanceof Error ? error.message : String(error));
 
 // The priced nodes after the `system/message` head, or all of them when another event starts the surface.
@@ -52,25 +51,26 @@ function closeWithError(session, lifecycle, cause) {
 }
 
 /**
- * Shadow every surface node after the `system/message` head (every node when none heads the surface) behind one compact-checkpoint, which opens a new Context Epoch, in the four appends of a compaction: `compaction/start`, `compaction/summary`, the replacing `user/message` and `compaction/end`, all under the invocation's `commandId`.
+ * Shadow every surface node after the `system/message` head (every node when none heads the surface) behind one compact-checkpoint, which opens a new Context Epoch, in the four appends of a compaction: `compaction/start`, `compaction/summary`, the replacing `user/message` and `compaction/end`, all owned as the caller says: the command's invocation (`commandId`, with the turn `null` of a command that runs while the agent is idle) or the open `turn` of an automatic clear made at that turn's stop point, which has no command and writes no `sourceCommandId` at all.
  * The appends run in one synchronous stretch, so no abort or other writer falls inside the transaction.
  * `kit` is `{ CompactionId, compactCheckpointSource, createUserMessage }`, the DSH values the events are built from.
  *
  * @returns {{ count: number, shadowedTokenCount: number } | null} the shadowed nodes' count and their heuristic price; `null` with nothing appended when no node lies after the head
  * @throws {ClearError} `start` when nothing was appended; `commit` once `compaction/start` has been, after a `compaction/end` carrying `error` unless the end itself was what failed
  */
-export function clearSurface({ session, meter, kit, commandId, token }) {
+export function clearSurface({ session, meter, kit, commandId, token, turn = null }) {
   const compactionId = kit.CompactionId(randomUUID());
-  const lifecycle = { compactionId, sourceCommandId: commandId, turn: null };
+  const byCommand = commandId === undefined ? {} : { sourceCommandId: commandId };
+  const lifecycle = { compactionId, ...byCommand, turn };
   let range;
   let checkpoint;
+  let content;
   let startEvent;
   try {
     range = nodesAfterHead(session, meter);
     if (range.length === 0) return null;
-    checkpoint = kit.createUserMessage({
-      content: textBlocks(token), source: kit.compactCheckpointSource(compactionId, commandId),
-    });
+    content = [{ type: 'text', text: checkpointText(token, { automatic: commandId === undefined }) }];
+    checkpoint = kit.createUserMessage({ content, source: kit.compactCheckpointSource(compactionId, commandId) });
     startEvent = session.append('compaction/start', lifecycle);
   } catch (cause) {
     throw new ClearError('start', `clearing could not start: ${messageOf(cause)}`, { cause });
@@ -84,8 +84,8 @@ export function clearSurface({ session, meter, kit, commandId, token }) {
     // The summary prices the replacement that follows: the token meter folds a replace with the `compaction/summary` immediately before it, so an event between the two expires that price and the replacement is then folded without it.
     summaryEvent = session.append('compaction/summary', {
       compactionId,
-      sourceCommandId: commandId,
-      summary: textBlocks(token),
+      ...byCommand,
+      summary: content,
       shadowedRange,
       shadowedSeqs,
       shadowedTokenCount,

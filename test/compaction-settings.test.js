@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createSettingsDraft, PRESET_IDS } from '../public/lib/compactionSettings.js';
 import { KAPPA_PRESETS } from '../lib/inner-seal/quote.js';
 
-const ACCEPTED = Object.freeze({ showCompactionOption: false, compactionPreset: 'M2', summaryFallbackModel: null, subagentsInheritCompaction: false });
+const ACCEPTED = Object.freeze({ showCompactionOption: false, compactionPreset: 'M2', summaryFallbackModel: null, subagentsInheritCompaction: false, bucketScoreCalibration: false, autoHandoff: false });
 const BACKUP = Object.freeze({ provider: 'p-backup', model: 'm-backup' });
 
 // A settings capability over one accepted state: `write(changes, revision)` rejects, folds the changes into the state and bumps its revision, or answers and leaves the mirror as it was, as `outcome` says (`refuse` and `ignore` are the host's refusal and an answer its mirror does not show); `hold` leaves the write pending until the test settles the entry it pushes on `held`.
@@ -54,14 +54,18 @@ test('an edit stages over the accepted values and nothing is written: it shows i
   const draft = createSettingsDraft({ settings, models: NO_MODELS });
   assert.equal(draft.set('compactionPreset', 'S3'), true);
   assert.equal(draft.set('showCompactionOption', true), true);
-  assert.deepEqual(draft.getSnapshot().values, { ...ACCEPTED, compactionPreset: 'S3', showCompactionOption: true });
+  assert.equal(draft.set('bucketScoreCalibration', true), true);
+  assert.equal(draft.set('autoHandoff', true), true);
+  assert.deepEqual(draft.getSnapshot().values, { ...ACCEPTED, compactionPreset: 'S3', showCompactionOption: true, bucketScoreCalibration: true, autoHandoff: true });
   assert.equal(draft.getSnapshot().dirty, true);
   assert.equal(settings.writes.length, 0);
   draft.set('compactionPreset', 'M2');
   draft.set('showCompactionOption', false);
+  draft.set('bucketScoreCalibration', false);
+  draft.set('autoHandoff', false);
   assert.equal(draft.getSnapshot().dirty, false, 'a draft equal to the accepted values is no draft');
 
-  for (const [field, value] of [['compactionPreset', 'Z9'], ['compactionPreset', 'S3 '], ['showCompactionOption', 'yes'], ['summaryFallbackModel', { provider: 'p' }], ['summaryFallbackModel', { provider: '', model: 'm' }], ['nonsense', true]]) {
+  for (const [field, value] of [['compactionPreset', 'Z9'], ['compactionPreset', 'S3 '], ['showCompactionOption', 'yes'], ['bucketScoreCalibration', 1], ['autoHandoff', 'on'], ['summaryFallbackModel', { provider: 'p' }], ['summaryFallbackModel', { provider: '', model: 'm' }], ['nonsense', true]]) {
     assert.equal(draft.set(field, value), false, `${field} ${JSON.stringify(value)}`);
   }
   assert.equal(draft.getSnapshot().dirty, false);

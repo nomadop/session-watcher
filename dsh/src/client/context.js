@@ -12,7 +12,7 @@ const ENDPOINTS = {
 };
 
 /** The HTTP status of each failure code: `server.js`'s status for its route codes, and 404 for `rpc.js`'s `unknown_endpoint`. */
-const FAILURE_STATUS = { invalid_body: 400, invalid_input: 400, no_model: 409, not_held: 404, unknown_endpoint: 404 };
+const FAILURE_STATUS = { invalid_body: 400, invalid_scores: 400, invalid_input: 400, no_model: 409, not_held: 404, unknown_endpoint: 404 };
 
 const response = (ok, status, body) => ({ ok, status, json: async () => body });
 

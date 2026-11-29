@@ -1,12 +1,22 @@
-// public/elements/bucketPanel.js — Bucket panel element (v3): keep/discard checkboxes
-// + compact-instruction generator; a file row opens the drawer of the lines the session holds of it. Replaces bucketTree.js placeholder.
-// Element contract: mount(root, ctx) → { update(snapshot), destroy() }
+// public/elements/bucketPanel.js — Bucket panel element (v3): the Resource Score of each file and skill (`CONTEXT.md` Resource
+// Score) as a tier control per row, a draft of the tiers the user means to change that only Apply delivers, and the readings of
+// the formal baseline beside what each row attributes; a file row opens the drawer of the lines the session holds of it.
+// The rows are the formal data, the draft is laid over their tiers for the controls alone, and a preview folds the draft apart
+// from both. Element contract: mount(root, ctx) → { update(snapshot), destroy() }
 
-import { OTHERS_DRIFT_WARN_PCT, DONUT_CIRCUMFERENCE, COPY_FEEDBACK_MS } from '../lib/uiConstants.js';
+import { OTHERS_DRIFT_WARN_PCT, DONUT_CIRCUMFERENCE } from '../lib/uiConstants.js';
 import { churnTier, maxChildTier } from '../lib/churnTier.js';
 import { redactCmd } from '../lib/redaction.js';
 import { createFileDrawer } from './fileDrawer.js';
 export { redactCmd };
+
+const SUBTITLE = 'rebuild cost · click a tier to score';
+
+// What each tier of a resource counts in the rebuild baseline (`CONTEXT.md` Resource Score), for the control's hint.
+const TIER_WORDS = {
+  file: { A: 'every attributed line', N: 'not counted', R: 'the head and tail, clipped', S: 'by symbol' },
+  skill: { A: 'its whole text', N: 'not counted' },
+};
 
 // ─── buildTree helpers ────────────────────────────────────────────────────────
 
@@ -23,7 +33,6 @@ function foldPaths(paths) {
   if (files.length === 0) return [];
 
   function makeFileLeaf(p, name, indent) {
-    const defaultSel = p.defaultSelected !== false; // explicit false → excluded
     const waste = (p.totalSpent ?? p.tokens ?? 0) - (p.tokens ?? 0);
     const tier = churnTier({ churn: p.churn ?? null, waste, pureRereads: p.pureRereads ?? 0 });
     return {
@@ -43,15 +52,13 @@ function foldPaths(paths) {
       editCount: p.editCount ?? 0,
       efficiency: p.efficiency ?? null,
       touchSeqs: p.touchSeqs ?? null,
-      defaultDiscardReason: p.defaultDiscardReason ?? null,
-      userOverride: p.userOverride || null,
       churnTier: tier,
       lastTurn: p.lastTurn ?? null,
       lastCallSeq: p.lastCallSeq ?? null,
       locked: false,
-      selectable: true,
-      defaultSelected: defaultSel,
-      selected: defaultSel,
+      scorable: true,
+      tier: p.tier ?? 'A',
+      contribution: p.bContribution ?? null,
       children: null,
       indent,
     };
@@ -75,9 +82,7 @@ function foldPaths(paths) {
       churnTier: dirTier,
       lastTurn: null,
       locked: false,
-      selectable: true,
-      defaultSelected: true,
-      selected: true,
+      scorable: true,
       children,
       indent,
       collapsed: true,
@@ -223,9 +228,7 @@ function foldResidual(kind, list, nameOf) {
       lastCallSeq: item.lastCallSeq ?? null,
       touchSeqs: item.touchSeqs ?? null,
       locked: false,
-      selectable: true,
-      defaultSelected: false,
-      selected: false,
+      scorable: false,
       children: null,
       indent,
     };
@@ -250,9 +253,7 @@ function foldResidual(kind, list, nameOf) {
     tokens,
     lastTurn: null,
     locked: false,
-    selectable: true,
-    defaultSelected: false,
-    selected: false,
+    scorable: false,
     children,
     indent: 0,
     collapsed: true,
@@ -285,9 +286,7 @@ export function buildTree(bucketData) {
     tokens: bucketData.dead || 0,
     lastTurn: null,
     locked: true,
-    selectable: false,
-    defaultSelected: false,
-    selected: false,
+    scorable: false,
     children: null,
     indent: 0,
   });
@@ -305,11 +304,10 @@ export function buildTree(bucketData) {
       tokens: s.tokens ?? 0,
       lastTurn: s.lastTurn ?? null,
       lastCallSeq: s.lastCallSeq ?? null,
-      userOverride: s.userOverride || null,
       locked: false,
-      selectable: true,
-      defaultSelected: true,
-      selected: true,
+      scorable: true,
+      tier: s.tier ?? 'N',
+      contribution: s.bContribution ?? null,
       children: null,
       indent: 0,
     });
@@ -348,9 +346,7 @@ export function buildTree(bucketData) {
     tokens: Math.max(0, othersRaw),
     lastTurn: null,
     locked: true,
-    selectable: false,
-    defaultSelected: false,
-    selected: false,
+    scorable: false,
     children: null,
     indent: 0,
   });
@@ -393,38 +389,72 @@ export function flattenDirs(tree, out = []) {
   return out;
 }
 
+// ─── Resource scores ──────────────────────────────────────────────────────────
+
+const FILE_TIER_CYCLE = ['A', 'N', 'R', 'S'];
+const SKILL_TIER_CYCLE = ['A', 'N'];
+
 /**
- * Derive checkbox state from descendant leaves.
- * Accepts a dir node OR a children array.
- * Only counts selectable leaves. Zero selectable → 'unchecked'.
- * @param {BucketNode|BucketNode[]} nodeOrChildren
- * @returns {'checked'|'unchecked'|'half'}
+ * The tier a click on the control of a file or a skill scores it at after `tier`: A, N, R, S and A again for a file, A and N
+ * for a skill.
+ * @param {'file'|'skill'} kind
+ * @param {'A'|'N'|'R'|'S'} tier
  */
-export function deriveDirState(nodeOrChildren) {
-  const src = Array.isArray(nodeOrChildren) ? nodeOrChildren : (nodeOrChildren?.children || []);
-  const leaves = flattenLeaves(src).filter(n => n.selectable);
-  if (leaves.length === 0) return 'unchecked';
-  const sel = leaves.filter(n => n.selected).length;
-  if (sel === 0) return 'unchecked';
-  if (sel === leaves.length) return 'checked';
-  return 'half';
+export function nextTier(kind, tier) {
+  const cycle = kind === 'skill' ? SKILL_TIER_CYCLE : FILE_TIER_CYCLE;
+  return cycle[(cycle.indexOf(tier) + 1) % cycle.length];
 }
 
 /**
- * Compute leaf-only token totals for the donut chart.
- * Dir aggregate tokens are excluded — only leaf nodes contribute.
- * @param {BucketNode[]} tree
- * @returns {{ fixed: number, selected: number, discarded: number, total: number }}
+ * The tier a directory's control shows: `'A'` when every file under it is at A, `'N'` when every one is at N, `'mixed'`
+ * otherwise. `tierOf` answers a file leaf's tier, the draft laid over the formal one.
+ * @param {BucketNode} dir
+ * @param {(leaf: BucketNode) => string} tierOf
+ * @returns {'A'|'N'|'mixed'}
  */
-export function summarize(tree) {
-  let fixed = 0, selected = 0, discarded = 0;
+export function dirTierOf(dir, tierOf) {
+  const tiers = new Set(flattenLeaves(dir.children ?? []).map(tierOf));
+  if (tiers.size === 1 && tiers.has('A')) return 'A';
+  if (tiers.size === 1 && tiers.has('N')) return 'N';
+  return 'mixed';
+}
+
+/** The tier a click on a directory's control takes every file under it to: N from all A, A from anything else. */
+export const dirTargetTier = state => (state === 'A' ? 'N' : 'A');
+
+/**
+ * The `{ scores }` Apply and the preview send: every scorable leaf whose draft tier differs from its formal tier, by its
+ * resource key. The draft holds no other entry, so a key the user moved and moved back is not among them, and a directory has none.
+ * @param {BucketNode[]} tree
+ * @param {Map<string, string>} draft resource key → tier
+ */
+export function scoresOf(tree, draft) {
+  const scores = {};
+  for (const leaf of flattenLeaves(tree)) {
+    const tier = draft.get(leaf.label);
+    if (leaf.scorable && tier !== undefined && tier !== leaf.tier) scores[leaf.label] = tier;
+  }
+  return scores;
+}
+
+/**
+ * Compute leaf-only token totals for the donut chart: the fixed item, `selected`, which is what the formal baseline counts
+ * beside it, and `discarded`, everything the rows attribute beyond that. Dir aggregate tokens are excluded — only leaf nodes
+ * contribute. Without a formal baseline (`bDefault` not positive) there is none to read, and the two are zero.
+ * @param {BucketNode[]} tree
+ * @param {number} bDefault the formal baseline, the fixed item included
+ * @returns {{ fixed: number, selected: number, discarded: number, total: number, available: boolean }}
+ */
+export function summarize(tree, bDefault) {
+  let fixed = 0, attributed = 0;
   for (const leaf of flattenLeaves(tree)) {
     if (leaf.locked && leaf.kind === 'system') fixed += leaf.tokens;
-    else if (leaf.locked && leaf.kind === 'others') discarded += leaf.tokens;
-    else if (leaf.selected) selected += leaf.tokens;
-    else discarded += leaf.tokens;
+    else attributed += leaf.tokens;
   }
-  return { fixed, selected, discarded, total: fixed + selected + discarded };
+  const available = bDefault > 0;
+  const selected = available ? Math.max(0, bDefault - fixed) : 0;
+  const discarded = available ? Math.max(0, attributed - selected) : 0;
+  return { fixed, selected, discarded, total: fixed + selected + discarded, available };
 }
 
 /**
@@ -447,126 +477,23 @@ export function donutSegments({ fixed, selected, discarded }) {
   };
 }
 
-// ─── Selection state helpers ──────────────────────────────────────────────────
-
 /**
- * Apply a Map<path, bool> of user overrides to the tree's selectable leaves.
- * Each selectable leaf: selected = overrides.has(leaf.label) ? overrides.get(leaf.label) : leaf.defaultSelected.
- * Mutates in place; returns void.
- * @param {BucketNode[]} tree
- * @param {Map<string, boolean>} overrides
+ * The share of the light layer of a row's minibar its solid fill takes: what the formal baseline counts of the row over what the
+ * row attributes, no more than all of it. Only the colour is clamped; the readings beside it are not. None where there is
+ * nothing counted, or no reading of it.
  */
-export function applyOverrides(tree, overrides) {
-  for (const leaf of flattenLeaves(tree)) {
-    if (!leaf.selectable) continue;
-    leaf.selected = overrides.has(leaf.label) ? overrides.get(leaf.label) : leaf.defaultSelected;
-  }
+export function solidShare(contribution, tokens) {
+  if (!(contribution > 0) || !(tokens > 0)) return 0;
+  return Math.min(1, contribution / tokens);
 }
 
 /**
- * Build the override payload for POST /api/user-overrides.
- * Includes all non-default states: local toggles + backend overrides the frontend has rendered.
- * Backend overrides on leaves without a local toggle are carried, so a one-shot inference is not lost.
- * Output-group leaves (the residual families) are skipped: their labels are not override targets.
- * Apply, the Handoff auto-apply and the preview publisher all build their payload here.
+ * The reading of a row: `B/attributed` for a file, B the formal baseline counts of it and attributed what the session holds of
+ * it, `—` for B where there is no formal reading; the attributed amount alone for any other row.
  */
-export function buildOverridePayload(tree) {
-  const overrides = {};
-  for (const leaf of flattenLeaves(tree)) {
-    if (!leaf.selectable) continue;
-    if (leaf.group === 'output') continue; // residual-family labels aren't valid paths
-    if (leaf.selected && !leaf.defaultSelected) {
-      overrides[leaf.label] = 'include';
-    } else if (!leaf.selected && leaf.defaultSelected) {
-      overrides[leaf.label] = 'exclude';
-    }
-  }
-  return overrides;
-}
-
-// Pure helper — exported so tests can import without touching the DOM.
-// Builds a natural-language /compact instruction from the tree's live selection state.
-// Signature CHANGED from old {keptPaths, discardedBash, discardedMcp} to (tree) because
-// half-select generation requires per-child state unavailable in the flat form. (§8.1/§8.2)
-export function buildCompactInstruction(tree) {
-  const clauses = [];
-  const retain = [];
-
-  // Recurse the PATHS group; nested sub-dirs are reached, not only the top level.
-  //   - fully-selected dir  → retain <dir>            (do NOT descend — the whole subtree is kept)
-  //   - fully-unselected dir → (nothing; its files are discarded implicitly)
-  //   - half-selected dir   → summarize <dir> excluding <unchecked descendant leaf names>, THEN recurse
-  //                            into child dirs so a deeper half-selected sub-dir gets its own clause
-  //   - kept lone file      → retain <file>
-  function walkPath(node) {
-    // redactCmd rewrites a home-anchored path to its `~` form before the instruction carries it.
-    if (node.kind === 'file') { if (node.selected) retain.push(redactCmd(node.name)); return; }
-    if (node.kind !== 'dir') return;
-    const state = deriveDirState(node);              // read off the descendant leaves, not the dir row
-    if (state === 'checked') { retain.push(redactCmd(node.name)); return; }
-    if (state === 'unchecked') return;
-    // half: summarize this dir excluding its unchecked descendant LEAVES, then recurse into sub-dirs
-    const excluded = flattenLeaves(node.children).filter(l => l.selectable && !l.selected).map(l => redactCmd(l.name));
-    clauses.push(`summarize ${redactCmd(node.name)} briefly, excluding ${excluded.join(', ')}`);
-    for (const c of node.children) if (c.kind === 'dir') walkPath(c);
-  }
-  for (const n of tree) if (n.group === 'paths') walkPath(n);
-  if (retain.length) clauses.unshift(`retain detailed context for ${retain.join(' and ')}`);
-
-  // 2b. Unchecked skills (group==='system', selectable, kind==='skill') → discard
-  const discardedSkills = [];
-  for (const leaf of flattenLeaves(tree)) {
-    if (leaf.kind === 'skill' && leaf.selectable && !leaf.selected) {
-      discardedSkills.push(leaf.name);
-    }
-  }
-  if (discardedSkills.length) clauses.push(`discard skill context: ${discardedSkills.join(', ')}`);
-
-  // 3. Unchecked residual-family leaves → discard (redacted). Iterate leaves so a bash DIR's children are covered too.
-  //    leaf.name is already the SERVER-EXTRACTED feature; redactCmd is defense-in-depth. The detail comes
-  //    along because the feature alone leaves same-command invocations indistinguishable.
-  const discards = [];
-  for (const leaf of flattenLeaves(tree)) {
-    if (RESIDUAL_KINDS.has(leaf.kind) && leaf.selectable && !leaf.selected) {
-      const bashLabel = [leaf.name, leaf.detail].filter(Boolean).join(' ');
-      const label = leaf.kind === 'bash' ? redactCmd(bashLabel)
-        : leaf.kind === 'agent' ? (leaf.detail || leaf.name)
-        : (leaf.tool || leaf.name);
-      discards.push(`${label} output`);
-    }
-  }
-  if (discards.length) clauses.push(`discard raw ${discards.join(', ')}, keeping only failing assertions and error names`);
-
-  if (!clauses.length) return '';  // guard: nothing to compact
-  return '/compact ' + clauses.join('; ');
-}
-
-// Builds a /sw-handoff instruction from the tree's selection state.
-// Only checked items are listed as keep — unchecked items are implicitly discarded.
-export function buildHandoffInstruction(tree) {
-  const keep = [];
-
-  // Paths
-  function walkPath(node) {
-    if (node.kind === 'file') { if (node.selected) keep.push(redactCmd(node.name)); return; }
-    if (node.kind !== 'dir') return;
-    const state = deriveDirState(node);
-    if (state === 'checked') { keep.push(redactCmd(node.name)); return; }
-    if (state === 'unchecked') return;
-    // half-selected: descend
-    for (const c of node.children) walkPath(c);
-  }
-  for (const n of tree) if (n.group === 'paths') walkPath(n);
-
-  // Skills
-  for (const leaf of flattenLeaves(tree)) {
-    if (leaf.kind === 'skill' && leaf.selectable && leaf.selected) {
-      keep.push(leaf.name);
-    }
-  }
-
-  if (!keep.length) return '';
-  return '/sw-handoff keep: ' + keep.join(', ');
+export function readingOf(node) {
+  if (node.kind !== 'file') return tokenLabel(node.tokens);
+  return `${node.contribution === null ? '—' : tokenLabel(node.contribution)}/${tokenLabel(node.tokens)}`;
 }
 
 // ─── Private DOM helpers ──────────────────────────────────────────────────────
@@ -645,20 +572,20 @@ export function latestOnly() {
  * The preview request lifecycle: the latest-wins gate, the content key the live publication stands
  * for, and the withdraw/publish steps around one `/api/preview` fold. Gate and key are per-instance,
  * so `mount` builds one publisher per mount rather than sharing one.
- * `hasSelection` and `overridesOf` stay separate because the clear path keys on the selection, so a
+ * `hasSelection` and `scoresOf` stay separate because the clear path keys on the selection, so a
  * selection whose payload folds to an empty map still takes the request path.
  * The clear path publishes before its first suspension point, which is what lets `destroy` withdraw
  * the ghost and drop the card without awaiting.
- * @param {{fetchImpl: Function, emit: Function, hasSelection: Function, overridesOf: Function}} deps
+ * @param {{fetchImpl: Function, emit: Function, hasSelection: Function, scoresOf: Function}} deps
  * @returns {(forceFalse?: boolean) => Promise<void>} dispatchPreview
  */
-export function createPreviewPublisher({ fetchImpl, emit, hasSelection, overridesOf }) {
+export function createPreviewPublisher({ fetchImpl, emit, hasSelection, scoresOf }) {
   const previewGate = latestOnly();
-  // The override map the current publication describes, compared by content: the tree is rebuilt in token
+  // The score map the current publication describes, compared by content: the tree is rebuilt in token
   // order on every snapshot, so insertion order is not identity. Written only by `publish`, so a request
   // that never publishes moves nothing.
   let shownKey = null;
-  const keyOf = (overrides) => JSON.stringify(Object.keys(overrides).sort().map(k => [k, overrides[k]]));
+  const keyOf = (scores) => JSON.stringify(Object.keys(scores).sort().map(k => [k, scores[k]]));
   function publish(detail, key) {
     shownKey = key;
     emit(detail);
@@ -673,14 +600,14 @@ export function createPreviewPublisher({ fetchImpl, emit, hasSelection, override
       return;
     }
     const token = previewGate.next();
-    const overrides = overridesOf();
-    const key = keyOf(overrides);
+    const scores = scoresOf();
+    const key = keyOf(scores);
     // A scenario stands only for the map it was folded for: a changed map withdraws the picture before the
     // request goes out; the same map (a status-update re-post) keeps it until the response lands.
     if (key !== shownKey) publish({ dirty: true, scenario: null }, key);
     try {
       const res = await fetchImpl('/api/preview', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ overrides }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scores }),
       });
       if (!previewGate.isLatest(token)) return;
       if (!res.ok) { publish({ dirty: true, scenario: null }, key); return; }
@@ -699,24 +626,22 @@ export function mount(root, ctx) {
   // ── Closure state ──────────────────────────────────────────────────────────
   const state = {
     tree: [],
-    selectionOverrides: new Map(),   // leaf path (label) → bool (user toggles since last Apply/Reset)
+    draft: new Map(),                // resource key → tier: the tiers the user means to change, which only Apply delivers
     collapsedOverrides: new Map(),   // dir id → bool (user fold toggles)
     sectionCollapsed: { system: false, paths: false, output: true }, // section-level fold
     prevSegment: null,
+    bDefault: 0,                     // the formal baseline of the data the tree was built from
     lastGoodBucketData: null,        // last non-null bd — fallback for transient failures
     _bodyTips: [],                   // tooltip elements appended to ctx.overlayRoot (for cleanup)
   };
 
-  /** Toggle helper — auto-removes entry if target matches committed state (eliminates phantom dirty). */
-  function setLocalSelection(selectionOverrides, leaf, target) {
-    const committed = leaf.userOverride === 'include' ? true
-                    : leaf.userOverride === 'exclude' ? false
-                    : leaf.defaultSelected;
-    if (target === committed) {
-      selectionOverrides.delete(leaf.label);
-    } else {
-      selectionOverrides.set(leaf.label, target);
-    }
+  /** A leaf's tier as the controls show it: the draft's, else the formal one. */
+  const tierOf = leaf => state.draft.get(leaf.label) ?? leaf.tier;
+
+  /** Sets the draft tier of a leaf; a tier equal to the formal one is no change and leaves no entry. */
+  function setDraft(leaf, tier) {
+    if (tier === leaf.tier) state.draft.delete(leaf.label);
+    else state.draft.set(leaf.label, tier);
   }
 
   // ── Card structure (outer shell, rebuilt once) ─────────────────────────────
@@ -772,7 +697,7 @@ export function mount(root, ctx) {
   h3.textContent = 'Context buckets';
   const subtitle = document.createElement('div');
   subtitle.className = 'subtitle';
-  subtitle.textContent = 'rebuild cost · uncheck to plan handoff';
+  subtitle.textContent = SUBTITLE;
   headerInfo.appendChild(h3);
   headerInfo.appendChild(subtitle);
 
@@ -812,10 +737,11 @@ export function mount(root, ctx) {
   const footer = document.createElement('div');
   footer.className = 'bucket-footer';
 
-  const resetBtn = document.createElement('button');
-  resetBtn.className = 'bucket-reset-btn';
-  resetBtn.textContent = 'Reset';
-  resetBtn.type = 'button';
+  const discardBtn = document.createElement('button');
+  discardBtn.className = 'bucket-discard-btn';
+  discardBtn.textContent = 'Discard draft';
+  discardBtn.type = 'button';
+  discardBtn.hidden = true;
 
   const applyBtn = document.createElement('button');
   applyBtn.className = 'bucket-apply-btn';
@@ -823,15 +749,8 @@ export function mount(root, ctx) {
   applyBtn.type = 'button';
   applyBtn.disabled = true;
 
-  const handoffBtn = document.createElement('button');
-  handoffBtn.className = 'bucket-copy-btn';
-  handoffBtn.textContent = 'Prepare handoff';
-  handoffBtn.type = 'button';
-  handoffBtn.title = 'Run /sw-handoff in your session to preserve checked context';
-
-  footer.appendChild(resetBtn);
+  footer.appendChild(discardBtn);
   footer.appendChild(applyBtn);
-  footer.appendChild(handoffBtn);
 
   card.appendChild(sweepTrack);
   card.appendChild(header);
@@ -851,8 +770,8 @@ export function mount(root, ctx) {
   const dispatchPreview = createPreviewPublisher({
     fetchImpl: ctx.request,
     emit: (detail) => ctx.bus.dispatchEvent(new CustomEvent('sw-bucket-preview', { detail })),
-    hasSelection: () => state.selectionOverrides.size > 0,
-    overridesOf: () => buildOverridePayload(state.tree),
+    hasSelection: () => state.draft.size > 0,
+    scoresOf: () => scoresOf(state.tree, state.draft),
   });
 
   let _hoveredNodeId = null; // track currently hovered row across re-renders
@@ -870,6 +789,31 @@ export function mount(root, ctx) {
 
   // ── Render helpers ─────────────────────────────────────────────────────────
 
+  // The tier control of a row: a file's or a skill's own tier, a directory's as its files stand together, and for a row that is
+  // no scoring object an empty spacer that keeps the names in line.
+  function makeControl(node) {
+    const control = document.createElement('span');
+    control.className = 'bucket-tier';
+    if (!node.scorable) {
+      control.classList.add('is-none');
+      control.setAttribute('aria-hidden', 'true');
+      return control;
+    }
+    if (node.kind === 'dir') {
+      const stand = dirTierOf(node, tierOf);
+      control.dataset.state = stand;
+      const files = stand === 'A' ? 'Every file is at A' : stand === 'N' ? 'Every file is at N' : 'The files are at different tiers';
+      control.title = `${files}. Click to score them all ${dirTargetTier(stand)}.`;
+    } else {
+      const tier = tierOf(node);
+      control.dataset.tier = tier;
+      control.textContent = tier;
+      control.title = `Tier ${tier}: ${TIER_WORDS[node.kind][tier]}. Click for ${nextTier(node.kind, tier)}.`;
+    }
+    control.setAttribute('aria-label', control.title);
+    return control;
+  }
+
   function makeRow(node, maxLeafTokens) {
     const row = document.createElement('div');
     row.className = 'bucket-row';
@@ -885,35 +829,10 @@ export function mount(root, ctx) {
     if (node.lastCallSeq != null) row.dataset.lastCallSeq = String(node.lastCallSeq);
     row.setAttribute('tabindex', '0');
     row.setAttribute('role', 'option');
+    // A row stands out only while it holds a tier not yet delivered: the formal tier colours and dims nothing.
+    if (node.scorable && node.kind !== 'dir' && state.draft.has(node.label)) row.classList.add('is-pending');
 
-    // Excluded rows: file with defaultSelected === false, or dir where ALL leaves are excluded
-    const isExcluded = node.kind === 'file'
-      ? node.defaultSelected === false
-      : node.kind === 'dir' && flattenLeaves(node.children).every(l => l.defaultSelected === false);
-    if (isExcluded) row.classList.add('is-excluded');
-
-    // Checkbox
-    const cb = document.createElement('span');
-    cb.className = 'bucket-cb';
-    if (node.locked) {
-      cb.classList.add('locked');
-      if (node.kind !== 'others') cb.classList.add('checked');
-      row.setAttribute('aria-disabled', 'true');
-      row.setAttribute('aria-checked', node.kind !== 'others' ? 'true' : 'false');
-    } else if (node.kind === 'dir') {
-      const ds = deriveDirState(node);
-      if (ds === 'checked') cb.classList.add('checked');
-      else if (ds === 'half') cb.classList.add('half');
-      row.setAttribute('aria-checked', ds === 'checked' ? 'true' : ds === 'half' ? 'mixed' : 'false');
-    } else {
-      if (node.selected) cb.classList.add('checked');
-      // Excluded rows: checkbox unchecked by default (no 'checked' class)
-      row.setAttribute('aria-checked', node.selected ? 'true' : 'false');
-    }
-    row.appendChild(cb);
-
-    // Override indicator — wavy underline on name (set via data attr, styled in CSS)
-    // Applied below after nameEl is created
+    row.appendChild(makeControl(node));
 
     // Expand arrow (dirs only) — SVG chevron-right, rotated via CSS
     if (node.kind === 'dir') {
@@ -923,7 +842,6 @@ export function mount(root, ctx) {
       expand.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>';
       row.appendChild(expand);
     }
-
 
     // Name + optional count badge
     const nameWrap = document.createElement('span');
@@ -939,7 +857,6 @@ export function mount(root, ctx) {
       else if (tier === 'coral') nameEl.classList.add('churn-high');
     }
     nameEl.textContent = node.displayName;
-    if (node.userOverride) nameEl.dataset.override = node.userOverride;
     nameWrap.appendChild(nameEl);
 
     if (node.count > 1 && RESIDUAL_KINDS.has(node.kind)) {
@@ -950,24 +867,44 @@ export function mount(root, ctx) {
     }
     row.appendChild(nameWrap);
 
-    // Right cluster: token count + mini-bar
+    // Right cluster: token reading + mini-bar. The readings are the formal data's, never the draft's.
     const right = document.createElement('span');
     right.className = 'bucket-right';
 
     const tokEl = document.createElement('span');
     tokEl.className = 'bucket-tokens';
-    tokEl.textContent = tokenLabel(node.tokens);
+    tokEl.textContent = readingOf(node);
+    if (node.kind === 'file') {
+      tokEl.title = node.contribution === null
+        ? `No baseline is read yet. ${tokenLabel(node.tokens)} attributed to the file.`
+        : `${tokenLabel(node.contribution)} counted in the baseline at tier ${node.tier}, of ${tokenLabel(node.tokens)} attributed to the file.`;
+    } else if (node.kind === 'skill') {
+      tokEl.title = `${tokenLabel(node.tokens)} held by the skill.`;
+    }
     right.appendChild(tokEl);
 
     const barWrap = document.createElement('span');
     barWrap.className = 'bucket-bar-wrap';
     const bar = document.createElement('span');
     bar.className = 'bucket-bar ' + barColorClass(node);
-    // sqrt scale: preserves ratio perception while expanding small-value resolution
+    // sqrt scale: preserves ratio perception while expanding small-value resolution. The width is what the row attributes,
+    // whatever the baseline counts of it, and the axis is the largest of those.
     const pct = maxLeafTokens > 0
       ? (Math.sqrt(node.tokens) / Math.sqrt(maxLeafTokens)) * 100
       : 0;
     bar.style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
+    // A file or a skill draws what the baseline counts of it as a solid fill within that width; the rows the baseline reads
+    // no tier of keep the one solid bar they had.
+    if (node.scorable && node.kind !== 'dir') {
+      bar.classList.add('is-layered');
+      const share = solidShare(node.contribution, node.tokens);
+      if (share > 0) {
+        const fill = document.createElement('span');
+        fill.className = 'bucket-fill';
+        fill.style.width = `${(share * 100).toFixed(1)}%`;
+        bar.appendChild(fill);
+      }
+    }
     barWrap.appendChild(bar);
     right.appendChild(barWrap);
 
@@ -1000,18 +937,9 @@ export function mount(root, ctx) {
         tip.style.display = 'none';
         tip.style.left = '';
       });
-      if (isExcluded && node.defaultDiscardReason) {
-        const excLine = document.createElement('div');
-        excLine.className = 'tooltip-excluded';
-        excLine.textContent = 'excluded';
-        const reason = document.createElement('span');
-        reason.className = 'reason';
-        reason.textContent = node.defaultDiscardReason;
-        excLine.appendChild(reason);
-        tip.appendChild(excLine);
-      }
       const rows = [
-        ['retained', tokenLabel(node.tokens)],
+        ['tier', node.tier],
+        ['attributed', tokenLabel(node.tokens)],
         ['total spent', tokenLabel(node.totalSpent ?? node.tokens)],
         ['ops', `${node.readCount ?? 0}R · ${node.editCount ?? 0}E`],
       ];
@@ -1042,24 +970,8 @@ export function mount(root, ctx) {
       state._bodyTips.push(tip);
     }
 
-    // Exclude semantics tooltip (§11)
-    if (node.selectable && !node.locked) {
-      const cbTitle = node.selected
-        ? ''
-        : 'Exclude = this file is not required for restart rebuild. Does not reduce your position.';
-      if (cbTitle) cb.title = cbTitle;
-    }
-
-    // Dim row if not selected, or if it's the uncontrollable 'others' residual
-    if (node.kind === 'others') {
-      row.style.opacity = '0.5';
-    } else if (!node.locked) {
-      if (node.kind === 'dir') {
-        if (deriveDirState(node) === 'unchecked') row.style.opacity = '0.5';
-      } else if (!node.selected) {
-        row.style.opacity = '0.5';
-      }
-    }
+    // The uncontrollable 'others' residual stays dim, as it was.
+    if (node.kind === 'others') row.style.opacity = '0.5';
 
     return row;
   }
@@ -1084,6 +996,8 @@ export function mount(root, ctx) {
   }
 
   function render() {
+    // The tree is drawn again from scratch on every change, which would drop the focus of the row a key press just changed.
+    const focused = treeEl.contains(document.activeElement) ? document.activeElement.closest('.bucket-row')?.dataset.id : null;
     // Clear + rebuild — bucket list can change between polls
     for (const t of state._bodyTips) t.remove();
     state._bodyTips.length = 0;
@@ -1144,9 +1058,10 @@ export function mount(root, ctx) {
     makeSection('output', outputNodes, !systemNodes.length && !pathNodes.length);
 
     treeEl.appendChild(frag);
+    if (focused != null) [...treeEl.querySelectorAll('.bucket-row')].find(row => row.dataset.id === focused)?.focus({ preventScroll: true });
 
     // ── Update donut ──
-    const sums = summarize(state.tree);
+    const sums = summarize(state.tree, state.bDefault);
     const segs = donutSegments(sums);
     circleSystem.setAttribute('stroke-dasharray', segs.system.dasharray);
     circleSystem.setAttribute('stroke-dashoffset', String(segs.system.dashoffset));
@@ -1156,28 +1071,14 @@ export function mount(root, ctx) {
     circleDiscarded.setAttribute('stroke-dashoffset', String(segs.discarded.dashoffset));
 
     // ── Update stats ──
-    statSelectedSpan.textContent = `selected ${tokenLabel(sums.selected)}`;
-    statDiscardedSpan.textContent = `discarded ${sums.discarded >= 0 ? tokenLabel(sums.discarded) : '0'}`;
+    // Without a formal baseline there is nothing to say of what is counted and what is not, and the two stay unsaid.
+    statSelectedSpan.textContent = sums.available ? `selected ${tokenLabel(sums.selected)}` : 'selected —';
+    statDiscardedSpan.textContent = sums.available ? `discarded ${tokenLabel(sums.discarded)}` : 'discarded —';
 
-    // Footer dirty state + Reset context-awareness (G1 fix: ghost = local uncommitted toggles)
-    const hasLocalGhost = state.selectionOverrides.size > 0;
-    const hasBackendOverrides = flattenLeaves(state.tree).some(n => n.userOverride != null);
-    // Only enable Apply if at least one non-output leaf is toggled (output overrides are not persisted)
-    const hasApplicableGhost = hasLocalGhost && flattenLeaves(state.tree)
-      .some(n => n.selectable && n.group !== 'output' && state.selectionOverrides.has(n.label));
-    applyBtn.disabled = !hasApplicableGhost;
-    if (hasLocalGhost) {
-      resetBtn.textContent = 'Reset preview';
-      resetBtn.classList.add('active');
-      resetBtn.style.display = '';
-    } else if (hasBackendOverrides) {
-      resetBtn.textContent = 'Reset overrides';
-      resetBtn.classList.add('active');
-      resetBtn.style.display = '';
-    } else {
-      resetBtn.classList.remove('active');
-      resetBtn.style.display = 'none';
-    }
+    // The draft is what Apply sends, and it is there to be sent or dropped.
+    const hasDraft = state.draft.size > 0;
+    applyBtn.disabled = !hasDraft;
+    discardBtn.hidden = !hasDraft;
   }
 
   function renderSkeleton() {
@@ -1283,8 +1184,6 @@ export function mount(root, ctx) {
     }
     treeEl.appendChild(frag);
 
-    // Footer: reset to non-dirty state
-    resetBtn.classList.remove('active');
   }
 
   function updateSyncState() {
@@ -1376,7 +1275,7 @@ export function mount(root, ctx) {
         return;
       }
       state.lastGoodBucketData = bd;
-      subtitle.textContent = 'rebuild cost · uncheck to plan handoff';
+      subtitle.textContent = SUBTITLE;
       // Restore stats area
       headerStats.innerHTML = '';
       headerStats.appendChild(statSelectedEl);
@@ -1388,25 +1287,15 @@ export function mount(root, ctx) {
     // 2. Segment-change GC
     const currentSegment = snapshot?.status?.segment ?? bd.segment ?? null;
     if (currentSegment !== state.prevSegment) {
-      state.selectionOverrides.clear();
+      state.draft.clear();
       state.collapsedOverrides.clear();
       state.prevSegment = currentSegment;
       dispatchPreview(true); // clear ghost
     }
 
-    // 4. Build tree
+    // 4. Build tree. The formal baseline is the data's own, the fixed item included.
     state.tree = buildTree(bd);
-
-    // 5. Apply overrides
-    applyOverrides(state.tree, state.selectionOverrides);
-
-    // 5b. Apply backend userOverride to leaves NOT already locally toggled
-    for (const leaf of flattenLeaves(state.tree)) {
-      if (!leaf.selectable) continue;
-      if (state.selectionOverrides.has(leaf.label)) continue; // local toggle takes precedence
-      if (leaf.userOverride === 'include') leaf.selected = true;
-      else if (leaf.userOverride === 'exclude') leaf.selected = false;
-    }
+    state.bDefault = bd.bDefault ?? 0;
 
     // 6. Collapse reapply
     for (const dirNode of flattenDirs(state.tree)) {
@@ -1415,10 +1304,10 @@ export function mount(root, ctx) {
       }
     }
 
-    // 7. Override GC — use leaf.label (path), matching selectionOverrides key format
-    const liveLeafLabels = new Set(flattenLeaves(state.tree).filter(n => n.selectable).map(n => n.label));
-    for (const k of state.selectionOverrides.keys()) {
-      if (!liveLeafLabels.has(k)) state.selectionOverrides.delete(k);
+    // 7. Draft GC: a key the data no longer holds, or the formal tier of which is now the one drafted, is no change to deliver.
+    const formalTiers = new Map(flattenLeaves(state.tree).filter(n => n.scorable).map(n => [n.label, n.tier]));
+    for (const [key, tier] of state.draft) {
+      if (formalTiers.get(key) === undefined || formalTiers.get(key) === tier) state.draft.delete(key);
     }
     const liveDirIds = new Set(flattenDirs(state.tree).map(n => n.id));
     for (const k of state.collapsedOverrides.keys()) {
@@ -1446,9 +1335,8 @@ export function mount(root, ctx) {
     // 9b. Update sync state chip/sweep
     updateSyncState();
 
-    // 10. The ghost stands for the local override map — a backend override is NOT dirty. An empty map is a
-    // withdrawal, including when step 7's own collection emptied it, and the publisher is silent when there is
-    // nothing published to withdraw.
+    // 10. The ghost stands for the draft. An empty draft is a withdrawal, including when step 7's own collection emptied
+    // it, and the publisher is silent when there is nothing published to withdraw.
     dispatchPreview();
   }
 
@@ -1459,69 +1347,22 @@ export function mount(root, ctx) {
   }
 
 
-  // ── showCopyOverlay: fallback when clipboard API fails ────────────────────
-  function showCopyOverlay(text) {
-    const existing = card.querySelector('.bucket-copy-overlay');
-    if (existing) existing.remove();
-    const overlay = document.createElement('div');
-    overlay.className = 'bucket-copy-overlay';
-    const ta = document.createElement('textarea');
-    ta.readOnly = true;
-    ta.value = text;
-    ta.setAttribute('aria-label', 'Handoff instruction — select all and copy');
-    const dismissBtn = document.createElement('button');
-    dismissBtn.type = 'button';
-    dismissBtn.textContent = 'Dismiss';
-    dismissBtn.className = 'bucket-copy-overlay-dismiss';
-    overlay.appendChild(ta);
-    overlay.appendChild(dismissBtn);
-    card.appendChild(overlay);
-    ta.focus();
-    ta.select();
-    dismissBtn.addEventListener('click', () => overlay.remove(), { once: true });
-  }
+  // ── Scoring ────────────────────────────────────────────────────────────────
 
-  // ── Copy timeout ref (cleaned up in destroy) ──────────────────────────────
-  let copyTimeout = null;
-
-  // ── Checkbox toggle (delegated) ────────────────────────────────────────────
-  treeEl.addEventListener('click', (e) => {
-    const cbEl = e.target.closest('.bucket-cb');
-    if (!cbEl) return; // not a checkbox click
-    const row = cbEl.closest('.bucket-row');
-    if (!row) return;
-    const id = row.dataset.id;
-    const node = findNodeById(state.tree, id);
-    if (!node || node.locked || !node.selectable) return;
-
+  // A click or a Space on a row takes its resource to the next tier, or every file under a directory to the one tier the
+  // directory's standing calls for. The rows are the formal data, so only the draft moves.
+  function scoreNode(node) {
+    if (!node.scorable) return;
     if (node.kind === 'dir') {
-      // Directory toggle: batch all descendant selectable leaves
-      const dirState = deriveDirState(node);
-      const target = dirState !== 'checked'; // checked → uncheck all; else check all
-      for (const leaf of flattenLeaves(node.children)) {
-        if (leaf.selectable) {
-          leaf.selected = target;
-          setLocalSelection(state.selectionOverrides, leaf, target);
-        }
-      }
+      const target = dirTargetTier(dirTierOf(node, tierOf));
+      for (const leaf of flattenLeaves(node.children)) setDraft(leaf, target);
     } else {
-      // Leaf toggle
-      node.selected = !node.selected;
-      setLocalSelection(state.selectionOverrides, node, node.selected);
+      setDraft(node, nextTier(node.kind, tierOf(node)));
     }
     refreshDerived();
-  });
+  }
 
-  // ── Row body click (NOT checkbox): a directory folds, a file opens its drawer ─
-  treeEl.addEventListener('click', (e) => {
-    if (e.target.closest('.bucket-cb')) return; // checkbox handled above
-    const row = e.target.closest('.bucket-row');
-    if (!row) return;
-    const id = row.dataset.id;
-    const node = findNodeById(state.tree, id);
-    if (node?.kind === 'file') { openFile(node); return; }
-    if (!node || node.kind !== 'dir') return;
-
+  function toggleFold(node, row) {
     node.collapsed = !node.collapsed;
     state.collapsedOverrides.set(node.id, node.collapsed);
 
@@ -1533,6 +1374,17 @@ export function mount(root, ctx) {
     // Toggle expand glyph class
     const expand = row.querySelector('.bucket-expand');
     if (expand) expand.classList.toggle('collapsed', node.collapsed);
+  }
+
+  // The control scores, the rest of a row acts as it always did: a directory folds, a file opens its drawer.
+  treeEl.addEventListener('click', (e) => {
+    const row = e.target.closest('.bucket-row');
+    if (!row) return;
+    const node = findNodeById(state.tree, row.dataset.id);
+    if (!node) return;
+    if (e.target.closest('.bucket-tier')) { scoreNode(node); return; }
+    if (node.kind === 'file') { openFile(node); return; }
+    if (node.kind === 'dir') toggleFold(node, row);
   });
 
   // ── Section-level fold (click section label) ───────────────────────────────
@@ -1550,36 +1402,33 @@ export function mount(root, ctx) {
   });
 
   // ── Apply ─────────────────────────────────────────────────────────────────
+  // Only what the draft really changes goes out, and only here. A refusal is no success: the draft stays as it was, the user is told,
+  // and nothing of it is sent again in another shape. What Apply changed shows when the data next arrives.
   let _applyNoticeTimeout = null;
   applyBtn.addEventListener('click', async () => {
     if (applyBtn.disabled) return;
-    // Check if output-group toggles will be dropped
-    const skippedOutput = flattenLeaves(state.tree)
-      .some(n => n.selectable && n.group === 'output' && state.selectionOverrides.has(n.label));
-    const overrides = buildOverridePayload(state.tree);
+    const scores = scoresOf(state.tree, state.draft);
     applyBtn.disabled = true;
     applyBtn.textContent = 'Applying…';
+    let applied = false;
     try {
       const res = await ctx.request('/api/user-overrides', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ overrides }),
+        body: JSON.stringify({ scores }),
       });
-      if (res.ok) {
-        // Success — clear local ghost state
-        state.selectionOverrides.clear();
-        dispatchPreview(true);
-        // Show transient notice if output-group toggles were dropped
-        if (skippedOutput) {
-          showApplyNotice('tool overrides not saved');
-        }
-      }
+      applied = res.ok;
     } catch (e) {
-      console.error('[override apply]', e);
+      console.error('[score apply]', e);
+    }
+    if (applied) {
+      state.draft.clear();
+      dispatchPreview(true);
+    } else {
+      showApplyNotice('Scores were not applied');
     }
     applyBtn.textContent = 'Apply';
-    // Disabled state is restored from the current ghost on every outcome, error and 409 included
-    applyBtn.disabled = (state.selectionOverrides.size === 0);
+    render();
   });
 
   function showApplyNotice(msg) {
@@ -1598,82 +1447,12 @@ export function mount(root, ctx) {
     }, 4000);
   }
 
-  // ── Reset ──────────────────────────────────────────────────────────────────
-  resetBtn.addEventListener('click', async () => {
-    if (state.selectionOverrides.size > 0) {
-      // Has local ghost: reset preview only (pure frontend)
-      state.selectionOverrides.clear();
-      applyOverrides(state.tree, state.selectionOverrides);
-      // Reapply backend overrides
-      for (const leaf of flattenLeaves(state.tree)) {
-        if (!leaf.selectable) continue;
-        if (leaf.userOverride === 'include') leaf.selected = true;
-        else if (leaf.userOverride === 'exclude') leaf.selected = false;
-      }
-      render();
-      dispatchPreview(true);
-    } else {
-      // No ghost but has active overrides: reset backend
-      resetBtn.disabled = true;
-      resetBtn.textContent = 'Resetting…';
-      try {
-        await ctx.request('/api/user-overrides', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ overrides: {} }),
-        });
-        state.selectionOverrides.clear();
-        // Stale leaf.userOverride is cleared before the next data round so setLocalSelection cannot commit it
-        for (const leaf of flattenLeaves(state.tree)) { leaf.userOverride = null; }
-        render();
-        dispatchPreview(true);
-      } catch (e) {
-        console.error('[override reset]', e);
-      }
-      resetBtn.textContent = 'Reset';
-      resetBtn.disabled = false;
-    }
-  });
-
-  // ── Handoff copy ────────────────────────────────────────────────────────────
-  handoffBtn.addEventListener('click', async () => {
-    // Auto-Apply if there are local uncommitted toggles
-    if (state.selectionOverrides.size > 0) {
-      const overrides = buildOverridePayload(state.tree);
-      try {
-        const res = await ctx.request('/api/user-overrides', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ overrides }),
-        });
-        // The ghost clears only once the write has landed, so a refused Apply leaves the toggles for the
-        // warning below to find.
-        if (res.ok) { state.selectionOverrides.clear(); dispatchPreview(true); }
-      } catch (e) {
-        console.error('[handoff auto-apply]', e);
-      }
-    }
-    // Warn user if auto-Apply failed (override not saved to backend)
-    if (state.selectionOverrides.size > 0) {
-      handoffBtn.textContent = '⚠ Override not saved';
-      await new Promise(r => setTimeout(r, 2000));
-    }
-    // Then proceed with existing handoff logic
-    const text = buildHandoffInstruction(state.tree);
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      handoffBtn.classList.add('copied');
-      handoffBtn.textContent = '✓ Copied';
-      if (copyTimeout) clearTimeout(copyTimeout);
-      copyTimeout = setTimeout(() => {
-        handoffBtn.classList.remove('copied');
-        handoffBtn.textContent = 'Prepare handoff';
-        copyTimeout = null;
-      }, COPY_FEEDBACK_MS);
-    } catch {
-      showCopyOverlay(text);
-    }
+  // ── Discard ────────────────────────────────────────────────────────────────
+  // The draft goes and its preview with it; nothing is written and no formal reading moves.
+  discardBtn.addEventListener('click', () => {
+    state.draft.clear();
+    render();
+    dispatchPreview(true);
   });
 
   // ── Hover linkage ──────────────────────────────────────────────────────────
@@ -1705,38 +1484,27 @@ export function mount(root, ctx) {
   });
 
   // ── Keyboard a11y ──────────────────────────────────────────────────────────
+  // Space scores the row; Enter opens a file's drawer and folds a directory, as a click on the rest of the row does.
   treeEl.addEventListener('keydown', (e) => {
     if (e.key !== ' ' && e.key !== 'Enter') return;
     const row = e.target.closest('.bucket-row');
     if (!row) return;
-    const id = row.dataset.id;
-    const node = findNodeById(state.tree, id);
-    if (!node || node.locked || !node.selectable) return;
-    e.preventDefault();
-    // Enter opens a file's drawer; Space keeps toggling its check.
-    if (e.key === 'Enter' && node.kind === 'file') { openFile(node); return; }
-    if (node.kind === 'dir') {
-      const dirState = deriveDirState(node);
-      const target = dirState !== 'checked';
-      for (const leaf of flattenLeaves(node.children)) {
-        if (leaf.selectable) {
-          leaf.selected = target;
-          setLocalSelection(state.selectionOverrides, leaf, target);
-        }
-      }
-    } else {
-      node.selected = !node.selected;
-      setLocalSelection(state.selectionOverrides, node, node.selected);
+    const node = findNodeById(state.tree, row.dataset.id);
+    if (!node) return;
+    if (e.key === ' ') {
+      if (!node.scorable) return;
+      e.preventDefault();
+      scoreNode(node);
+      return;
     }
-    refreshDerived();
+    if (node.kind === 'file') { e.preventDefault(); openFile(node); return; }
+    if (node.kind === 'dir') { e.preventDefault(); toggleFold(node, row); }
   });
 
   // ── destroy() ─────────────────────────────────────────────────────────────
   function destroy() {
     clearStaleInterval();
-    if (copyTimeout) { clearTimeout(copyTimeout); copyTimeout = null; }
-    const overlay = card.querySelector('.bucket-copy-overlay');
-    if (overlay) overlay.remove();
+    if (_applyNoticeTimeout) { clearTimeout(_applyNoticeTimeout); _applyNoticeTimeout = null; }
     for (const t of state._bodyTips) t.remove();
     state._bodyTips.length = 0;
     if (unsubBucketState) unsubBucketState();

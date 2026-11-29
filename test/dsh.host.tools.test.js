@@ -12,7 +12,8 @@ import { createHandoffDelivery, createTools } from '../dsh/src/tools.js';
 import { createWatcherTable } from '../dsh/src/watcher-table.js';
 import { initStore, getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
-import { bucketsPayload, bucketSummaryPayload, loadedHandoffPayload, statusDigest, statusWireWithLedger } from '../lib/wire.js';
+import { bucketSummaryPayload, bucketSummaryText, loadedHandoffPayload, scoreCandidatesText, scoreRejection, statusDigest, statusWireWithLedger } from '../lib/wire.js';
+import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
 import { buildTurnPage } from '../lib/turn-page.js';
 import { createTurnReadService } from '../lib/turn-read-service.js';
 import { UNUSABLE_POSITIONS_MESSAGE, withLoadRecovery } from '../lib/turn-tool-recovery.js';
@@ -24,14 +25,16 @@ import {
   turnEnd, stepStart, stepEnd, userMessage, assistantMessage, header,
 } from './helpers/dsh-events.js';
 import { createFakeContext, fakeSession, fakeSessionLogs, fakeSessionTitle } from './helpers/dsh-fake-context.js';
-import { filesUnder, watchedTree, writeFilesUnder } from './helpers/attribution-fixtures.js';
+import { rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
+import { dshCallLog, filesUnder, readResultText, watchedTree, writeFilesUnder } from './helpers/attribution-fixtures.js';
+import { symlinkedDirectory } from './helpers/symlink-alias.js';
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
 const NODE_MODULES = fileURLToPath(new URL('../node_modules/', import.meta.url));
 
 // The Claude Code set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
 const EXPECTED_TOOLS = [
-  'get_bucket_summary', 'get_turn_skeleton', 'lineage_headlines', 'prepare_handoff',
+  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'lineage_headlines', 'prepare_handoff',
   'submit_turn_notes', 'turn_locate', 'turn_page', 'turn_search',
   'watcher_status',
 ];
@@ -40,7 +43,9 @@ const EXPECTED_TOOLS = [
 const MINIMAL_ARGS = {
   watcher_status: {},
   get_bucket_summary: {},
-  prepare_handoff: { paths_to_keep: [], summary: 'summary' },
+  get_score_candidates: {},
+  apply_scores: { scores: {} },
+  prepare_handoff: { summary: 'summary' },
   get_turn_skeleton: {},
   submit_turn_notes: { snapshot_id: 'snapshot' },
   turn_page: {},
@@ -64,7 +69,7 @@ afterEach(() => {
 
 // The host over a fake context, every definition `ctx.tools.register` receives recorded by name; `snapshots` maps a session id to its snapshot's events, empty unless given, and `listSessions` backs the persisted listing.
 // `deliver` is the commands' delivery over the host's table, store and title service, and `load(args, id, signal)` calls it for the session `id`.
-function mountHost({ sessions = [], snapshots = {}, readSession, listSessions, sessionTitle } = {}) {
+function mountHost({ sessions = [], snapshots = {}, readSession, listSessions, sessionTitle, readSettings } = {}) {
   const read = readSession
     ?? (async sessionId => ({ session: {}, inheritedEventCount: 0, events: snapshots[sessionId] ?? [] }));
   const logs = Object.fromEntries(sessions.map(({ id, header }) => [id, { header: { id, ...header }, events: snapshots[id] ?? [] }]));
@@ -73,8 +78,8 @@ function mountHost({ sessions = [], snapshots = {}, readSession, listSessions, s
   const register = ctx.tools.register;
   ctx.tools.register = (definition) => { registered.push(definition); register(definition); };
   const { table } = applyHost(ctx, {
-    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), loadIsIgnored: () => null,
-    skillsDir: SKILLS_DIR, queryKit: { extractSessionEventText: () => '', HarnessError: class HarnessError extends Error { constructor(message, code) { super(message); this.code = code; } } },
+    defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
+    skillsDir: SKILLS_DIR, readSettings, queryKit: { extractSessionEventText: () => '', HarnessError: class HarnessError extends Error { constructor(message, code) { super(message); this.code = code; } } },
   });
   const tool = name => registered.find(definition => definition.name === name);
   const deliver = createHandoffDelivery({ table, store: getStore(), sessionTitle: () => ctx.get('sessionTitle') });
@@ -90,7 +95,7 @@ const waitingCalls = ({ tool, load }) => [
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
-const execFor = (id, signal = new AbortController().signal) => ({ agent: { session: { id } }, signal });
+const execFor = (id, signal = new AbortController().signal) => ({ agent: { session: { id, surface: { nodes: [] } } }, signal });
 
 const run = (definition, args, id, signal) => definition.execute(args, execFor(id, signal));
 
@@ -123,7 +128,7 @@ async function prepareNotedHandoff(tool, sessionId) {
     .replace(/^(## NOTE\[(\d+)\])$/gm, (_line, heading, slot) => `${heading}\nnote${slot} ${'n'.repeat(2000)}`);
   writeFileSync(skeleton.notes_path, notes);
   assert.deepEqual(await run(tool('submit_turn_notes'), { snapshot_id: skeleton.snapshot_id }, sessionId), { committed: true });
-  const prepared = await run(tool('prepare_handoff'), { paths_to_keep: [], summary: 'summary', next_task: 'next' }, sessionId);
+  const prepared = await run(tool('prepare_handoff'), { summary: 'summary', next_task: 'next' }, sessionId);
   assert.equal(prepared.status, 'ready');
   return prepared.load_token;
 }
@@ -153,7 +158,7 @@ test('every tool selects the watcher of exec.agent.session.id', async (t) => {
   const live = mountHost({ sessions: ['s-c', 's-d'].map(id => fakeSession({ id })) });
   await settled();
   for (const sessionId of ['s-c', 's-d']) {
-    assert.equal((await run(live.tool('get_bucket_summary'), {}, sessionId)).session_id, sessionId);
+    assert.equal(await run(live.tool('get_bucket_summary'), {}, sessionId), bucketSummaryText(live.table.get(sessionId).watcher.getBucketData(), sessionId, { cwd: '/repo' }));
   }
   live.ctx.dispose();
 });
@@ -176,19 +181,45 @@ function countingReader(snapshots = {}) {
   return { reads, readSession };
 }
 
-test('watcher_status replies { running: true, sessionId, reading } with the digest of the RPC status payload', async () => {
+test('watcher_status replies { running: true, sessionId, reading, reuse } with the digest of the RPC status payload', async () => {
   const { ctx, table, tool } = mountHost({
     sessions: [fakeSession({ id: 's-live' }), fakeSession({ id: 's-empty' })], snapshots: { 's-live': reusedCallIdAcrossSteps() },
   });
   await settled();
   const reply = await run(tool('watcher_status'), {}, 's-live');
   assert.equal(reply.reading.reliable, true, 'a metered session reads reliable, so the case cannot pass on an all-null digest');
-  assert.deepEqual(reply, { running: true, sessionId: 's-live', reading: readingOf(table, 's-live') });
+  assert.deepEqual(reply, { running: true, sessionId: 's-live', reading: readingOf(table, 's-live'), reuse: null }, 'no file or skill is attributed, so the bucket is empty');
 
   const empty = await run(tool('watcher_status'), {}, 's-empty');
   assert.equal(empty.reading.reliable, false);
-  assert.deepEqual(empty, { running: true, sessionId: 's-empty', reading: readingOf(table, 's-empty') });
+  assert.deepEqual(empty, { running: true, sessionId: 's-empty', reading: readingOf(table, 's-empty'), reuse: null });
   ctx.dispose();
+});
+
+test('watcher_status prices reuse over all bucket rows even when applying scores changes the reading', async (t) => {
+  const { table, tool, tiers } = await scoredTools();
+  try {
+    const id = 's-scored';
+    const { watcher } = table.get(id);
+    const getStatus = watcher.getStatus.bind(watcher);
+    // At this stock, the excess rent over the fixture's roughly 50k floor exceeds the fresh-cycle quote at every share.
+    t.mock.method(watcher, 'getStatus', () => ({ ...getStatus(), L: 115_000, g: 1_000, cRatio: 10 }));
+    assert.equal((await tiers())[SCORED_SKILL], 'N');
+    const summary = await run(tool('get_bucket_summary'), {}, id);
+    const rows = rowsOfText(summary.split('\n').slice(2).join('\n'), '/repo');
+    assert.equal(rows.length, 3, 'the bucket includes the two files and the unscored skill');
+    const bucketTokens = rows.reduce((sum, { column }) => sum + Number(column), 0);
+    const before = await run(tool('watcher_status'), {}, id);
+    assert.deepEqual(before.reuse, { bucketTokens, continueAtShare: { '25%': false, '50%': false, '75%': false, '100%': false } });
+
+    assert.deepEqual(await run(tool('apply_scores'), { scores: {}, others: 'N' }, id), { changed: true });
+    const after = await run(tool('watcher_status'), {}, id);
+    assert.ok(after.reading.B < before.reading.B);
+    assert.notEqual(after.reading.u, before.reading.u);
+    assert.deepEqual(after.reuse, before.reuse);
+  } finally {
+    table.disposeAll();
+  }
 });
 
 test('watcher_status writes a non-finite measure as null, as the Claude Code text does', async (t) => {
@@ -250,7 +281,7 @@ test('watcher_status named at a persisted session the table lacks reads it once,
   assert.equal(table.get('s-stored').state, 'live');
   for (const reply of replies) {
     assert.equal(reply.reading.reliable, true);
-    assert.deepEqual(reply, { running: true, sessionId: 's-stored', reading: readingOf(table, 's-stored') });
+    assert.deepEqual(reply, { running: true, sessionId: 's-stored', reading: readingOf(table, 's-stored'), reuse: null });
   }
   ctx.dispose();
 });
@@ -279,6 +310,102 @@ test('watcher_status named at a failed session rejects with its diagnostic', asy
   await settled();
   await assert.rejects(run(tool('watcher_status'), { sessionId: 's-failed' }, 's-caller'),
     error => error instanceof Error && error.message === 'read refused');
+  ctx.dispose();
+});
+
+// The summary `get_bucket_summary` owes a session: the text of its watcher's buckets, written from the working directory the tests give its sessions, and the payload that text is made from.
+const summaryOf = (table, sessionId) => bucketSummaryText(table.get(sessionId).watcher.getBucketData(), sessionId, { cwd: join(dir, 'repo') });
+const payloadOf = (table, sessionId) => bucketSummaryPayload(table.get(sessionId).watcher.getBucketData(), sessionId);
+
+test('get_bucket_summary named at another live session replies that session\'s files and waits on the caller\'s watcher never', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const held = deferred();
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
+  const { ctx, table, tool } = mountHost({
+    sessions: ['s-failing', 's-booting', 's-target'].map(id => fakeSession({ id, cwd })),
+    readSession: (sessionId) => {
+      if (sessionId === 's-failing') return Promise.reject(new Error('read refused'));
+      if (sessionId === 's-booting') return held.promise;
+      return Promise.resolve({ session: {}, inheritedEventCount: 0, events: reusedCallIdAcrossSteps() });
+    },
+  });
+  await settled();
+  for (const caller of ['s-failing', 's-booting']) {
+    const reply = await run(tool('get_bucket_summary'), { sessionId: 's-target' }, caller);
+    assert.ok(payloadOf(table, 's-target').paths.length > 0, `${caller} reads the target's files`);
+    assert.equal(reply, summaryOf(table, 's-target'), caller);
+  }
+  assert.equal(table.get('s-booting').state, 'bootstrapping', 'the caller\'s entry was left unresolved');
+  held.resolve({ session: {}, inheritedEventCount: 0, events: [] });
+  await settled();
+  ctx.dispose();
+});
+
+test('get_bucket_summary without sessionId replies the caller\'s own files, not another live session\'s', async () => {
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
+  const { ctx, table, tool } = mountHost({
+    sessions: ['s-caller', 's-other'].map(id => fakeSession({ id, cwd })),
+    snapshots: { 's-other': reusedCallIdAcrossSteps() },
+  });
+  await settled();
+  const reply = await run(tool('get_bucket_summary'), {}, 's-caller');
+  assert.equal(reply, summaryOf(table, 's-caller'));
+  assert.deepEqual(payloadOf(table, 's-caller').paths, []);
+  assert.ok(payloadOf(table, 's-other').paths.length > 0);
+  assert.notEqual(reply, summaryOf(table, 's-other'));
+  ctx.dispose();
+});
+
+test('get_bucket_summary writes the files of the session it names from that session\'s working directory, not the caller\'s', async () => {
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
+  const { ctx, table, tool } = mountHost({
+    sessions: [fakeSession({ id: 's-caller', cwd: join(dir, 'elsewhere') }), fakeSession({ id: 's-target', cwd })],
+    snapshots: { 's-target': reusedCallIdAcrossSteps() },
+  });
+  await settled();
+  const reply = await run(tool('get_bucket_summary'), { sessionId: 's-target' }, 's-caller');
+  assert.ok(payloadOf(table, 's-target').paths.length > 0);
+  assert.equal(reply, bucketSummaryText(table.get('s-target').watcher.getBucketData(), 's-target', { cwd }));
+  assert.notEqual(reply, bucketSummaryText(table.get('s-target').watcher.getBucketData(), 's-target', { cwd: join(dir, 'elsewhere') }));
+  ctx.dispose();
+});
+
+test('get_bucket_summary named at a persisted session the table lacks reconstructs it once and replies its files', async () => {
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
+  const { reads, readSession } = countingReader({ 's-stored': reusedCallIdAcrossSteps() });
+  const { ctx, table, tool } = mountHost({
+    sessions: [fakeSession({ id: 's-caller', cwd })],
+    listSessions: () => [{ header: header({ id: 's-stored', cwd }), live: false, persisted: true }], readSession,
+  });
+  await settled();
+  assert.deepEqual(table.get('s-stored'), { state: 'unobserved' });
+  const replies = await Promise.all([
+    run(tool('get_bucket_summary'), { sessionId: 's-stored' }, 's-caller'),
+    run(tool('get_bucket_summary'), { sessionId: 's-stored' }, 's-caller'),
+  ]);
+  assert.equal(reads['s-stored'], 1, 'two concurrent calls build one watcher');
+  assert.equal(table.get('s-stored').state, 'live');
+  for (const reply of replies) {
+    assert.ok(payloadOf(table, 's-stored').paths.length > 0);
+    assert.equal(reply, summaryOf(table, 's-stored'));
+  }
+  ctx.dispose();
+});
+
+test('get_bucket_summary named at a session the listing lacks rejects with its id and creates no entry', async () => {
+  const { reads, readSession } = countingReader();
+  const { ctx, table, tool } = mountHost({
+    sessions: [fakeSession({ id: 's-caller' })], listSessions: () => [persisted('s-other')], readSession,
+  });
+  await settled();
+  await assert.rejects(run(tool('get_bucket_summary'), { sessionId: 's-nowhere' }, 's-caller'),
+    error => error instanceof Error && error.message.includes('s-nowhere') && /neither running nor persisted/.test(error.message));
+  assert.equal(reads['s-nowhere'], undefined);
+  assert.deepEqual(table.get('s-nowhere'), { state: 'unobserved' });
   ctx.dispose();
 });
 
@@ -320,7 +447,7 @@ test('a tool called during bootstrapping waits for the snapshot and the handoff 
       : Promise.resolve({ session: {}, inheritedEventCount: 0, events: source })),
   });
   await settled();
-  const prepared = await run(tool('prepare_handoff'), { paths_to_keep: [], summary: 'summary' }, 's-src');
+  const prepared = await run(tool('prepare_handoff'), { summary: 'summary' }, 's-src');
 
   const loading = load({ load_token: prepared.load_token }, 's-boot');
   await settled();
@@ -439,18 +566,32 @@ test('the handoff delivery, get_bucket_summary and the turn reads answer the val
   });
   await settled();
   const store = getStore();
-  const T = Date.UTC(2026, 9, 1);
-  const tools = createTools({ defineTool: definition => definition, table, store, now: () => T });
+  const tools = createTools({ defineTool: definition => definition, table, store });
   const tool = name => tools.find(definition => definition.name === name);
   const deliver = createHandoffDelivery({ table, store });
   const load = (args, id) => deliver({ agent: { session: { id } }, signal: new AbortController().signal, args });
   const dst = table.get('s-dst');
 
-  const buckets = dst.watcher.getBucketData({ includeSymbols: true });
-  assert.ok(buckets.paths.some(row => row.activeSymbols?.length > 0), 'the read files carry symbols');
-  assert.deepEqual(await run(tool('get_bucket_summary'), {}, 's-dst'), bucketSummaryPayload(bucketsPayload({
-    bucketData: buckets, status: dst.watcher.getStatus(), sessionId: 's-dst', now: T,
-  })));
+  // The grammar is loaded and the files are of its format, and neither the bucket read nor the summary carries symbols.
+  const buckets = dst.watcher.getBucketData();
+  assert.ok(buckets.paths.length > 0, 'the read files are held');
+  assert.ok(buckets.paths.every(row => !('activeSymbols' in row)), 'no bucket row carries symbols');
+  // What the tool answers is the text of the shared payload: the same files and skills, one line each.
+  const places = { cwd };
+  const summary = await run(tool('get_bucket_summary'), {}, 's-dst');
+  assert.equal(summary, bucketSummaryText(buckets, 's-dst', places));
+  const byKey = rows => [...rows].sort(([x], [y]) => x.localeCompare(y));
+  assert.deepEqual(byKey(rowsOfText(summary.split('\n').slice(2).join('\n'), cwd).map(({ key, column }) => [key, Number(column)])),
+    byKey([...buckets.paths.map(row => [row.path, Math.round(row.tokens)]), ...buckets.skills.map(row => [`skill:${row.name}`, Math.round(row.tokens)])]));
+  // A scored session answers it too, with the paths it holds.
+  const [scored] = buckets.paths;
+  assert.deepEqual(dst.watcher.applyScores({ [scored.path]: 'N' }), { changed: true, rejected: [] });
+  const afterScore = await run(tool('get_bucket_summary'), {}, 's-dst');
+  assert.equal(afterScore, bucketSummaryText(dst.watcher.getBucketData(), 's-dst', places));
+  assert.deepEqual(rowsOfText(afterScore.split('\n').slice(2).join('\n'), cwd).filter(({ key }) => !key.startsWith('skill:')).map(({ key }) => key).sort(), buckets.paths.map(row => row.path).sort());
+  const prepared = await run(tool('prepare_handoff'), { summary: 'summary', next_task: 'next' }, 's-dst');
+  assert.equal(prepared.status, 'ready', 'a handoff is prepared over a scored session, the path at N left out');
+  dst.watcher.applyScores({ [scored.path]: 'A' });
 
   const token = await prepareNotedHandoff(tool, 's-src');
   const loaded = await load({ load_token: token }, 's-dst');
@@ -500,18 +641,18 @@ const READ_FILES = filesUnder('/repo', REUSED_CALL_ID_FILES);
 
 // The tools over a watcher table composed over `workingTree`. A `compose` of the production composition is all
 // `applyHost` adds, and it hands the composition no tree: the process's own reads the real files.
-function mountAttributedTable({ snapshots, workingTree }) {
+function mountAttributedTable({ snapshots, workingTree, publish, cwd = '/repo' }) {
   initStore(join(dir, 'store.sqlite'));
   const readSession = async sessionId => ({ session: {}, inheritedEventCount: 0, events: snapshots[sessionId] ?? [] });
   const table = createWatcherTable({
     readSession,
     compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
-      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession, isIgnored: null,
+      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession,
       workingTree,
     }),
   });
-  for (const id of Object.keys(snapshots)) table.ensure({ id, header: { cwd: '/repo' } });
-  const tools = createTools({ defineTool: definition => definition, table, store: getStore() });
+  for (const id of Object.keys(snapshots)) table.ensure({ id, header: { cwd } });
+  const tools = createTools({ defineTool: definition => definition, table, store: getStore(), publish });
   const deliver = createHandoffDelivery({ table, store: getStore() });
   return {
     table, tool: name => tools.find(definition => definition.name === name),
@@ -540,6 +681,241 @@ test('the turn reads and the handoff delivery over a table composed over a worki
   }
 });
 
+// A live session that holds two files and a skill, each from a call of its own, over the files' tree.
+const SCORED_FILES = { 'src/a.js': ['export const a = 1;', 'export const a2 = 2;'], 'src/b.js': ['export const b = 2;', 'export default b;'] };
+const SCORED_A = '/repo/src/a.js';
+const SCORED_B = '/repo/src/b.js';
+const SCORED_SKILL = 'skill:tdd';
+function scoredEvents() {
+  const skillText = ['<skill_content name="tdd">', '<skill_instructions>', '# Test-Driven Development', 'Red, then green.', '</skill_instructions>', '</skill_content>'].join('\n');
+  return dshCallLog([
+    { name: 'read', args: { file_path: 'src/a.js' }, text: readResultText(SCORED_A, SCORED_FILES['src/a.js']) },
+    { name: 'read', args: { file_path: 'src/b.js' }, text: readResultText(SCORED_B, SCORED_FILES['src/b.js']) },
+    { name: 'skill', args: { name: 'tdd' }, text: skillText },
+  ]).events;
+}
+
+// The scoring tools over that session, each `publish` the table's tools make recorded.
+async function scoredTools() {
+  const published = [];
+  const mounted = mountAttributedTable({
+    snapshots: { 's-scored': scoredEvents() }, workingTree: watchedTree(filesUnder('/repo', SCORED_FILES)).workingTree,
+    publish: sessionId => published.push(sessionId),
+  });
+  await settled();
+  const tiers = async () => tiersOfText(await run(mounted.tool('get_score_candidates'), {}, 's-scored'));
+  return { ...mounted, published, tiers, status: () => mounted.table.get('s-scored').watcher.getStatus() };
+}
+
+test('scoring tools follow the current setting without needing a watcher when calibration is on', async () => {
+  const id = 's-booting';
+  const snapshot = deferred();
+  let bucketScoreCalibration = false;
+  const { ctx, tool } = mountHost({
+    sessions: [fakeSession({ id })], readSession: () => snapshot.promise, readSettings: () => ({ bucketScoreCalibration }),
+  });
+  const scores = sessionId => ['get_score_candidates', 'apply_scores'].map(name => run(tool(name), MINIMAL_ARGS[name], sessionId));
+  const refused = calls => Promise.all(calls.map(call => assert.rejects(call, /automatic resource scoring is enabled.*skip/i)));
+  try {
+    const duringBootstrap = refused(scores(id));
+    bucketScoreCalibration = true;
+    snapshot.resolve({ session: {}, inheritedEventCount: 0, events: [] });
+    await duringBootstrap;
+    await refused(scores('s-unobserved'));
+
+    bucketScoreCalibration = false;
+    assert.deepEqual(await Promise.all(scores(id)), ['none', { changed: false }]);
+  } finally {
+    ctx.dispose();
+  }
+});
+
+test('get_score_candidates answers the keys the session holds one line each with the tier as its column, a file written from the session\'s working directory, and nothing else', async () => {
+  const { table, tool, tiers } = await scoredTools();
+  try {
+    const reply = await run(tool('get_score_candidates'), {}, 's-scored');
+    assert.equal(reply, scoreCandidatesText(table.get('s-scored').watcher.scoreCandidates(), { cwd: '/repo' }));
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'A', [SCORED_B]: 'A', [SCORED_SKILL]: 'N' });
+    assert.equal(reply.includes('/repo/'), false, 'a file under the working directory is written from it');
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('apply_scores keys a file as get_score_candidates lists it or by its whole path, and names a refused key as it was submitted', async () => {
+  const { table, tool, published, tiers } = await scoredTools();
+  try {
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { 'src/a.js': 'N', './src/b.js': 'R', [SCORED_SKILL]: 'A' } }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'N', [SCORED_B]: 'R', [SCORED_SKILL]: 'A' });
+    assert.deepEqual(published, ['s-scored']);
+
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { 'src/a.js': 'R' }, others: 'N' }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'R', [SCORED_B]: 'N', [SCORED_SKILL]: 'N' }, 'a key written from the working directory is the candidate scores names, so others leaves it be');
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_B]: 'A' } }, 's-scored'), { changed: true }, 'a whole path is a key as it was');
+
+    const before = await tiers();
+    for (const [scores, rejected] of [
+      [{ 'src/a.js': 'include' }, [{ code: 'invalid_tier', key: 'src/a.js', value: 'include' }]],
+      [{ 'src/nope.js': 'N', 'src/b.js': 'A' }, [{ code: 'unknown_resource', key: 'src/nope.js', value: 'N' }]],
+      [{ 'src/a.js': 'N', [SCORED_A]: 'A' }, [{ code: 'unknown_resource', key: 'src/a.js', value: 'N' }]],
+      [{ '~/src/a.js': 'N' }, [{ code: 'unknown_resource', key: '~/src/a.js', value: 'N' }]],
+    ]) {
+      assert.deepEqual(await run(tool('apply_scores'), { scores }, 's-scored'), scoreRejection(rejected), JSON.stringify(scores));
+      assert.deepEqual(await tiers(), before, 'a refused batch applies none of it');
+    }
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('apply_scores resolves a path through a symlink to the file the session holds, and a key that is also the file as listed refuses the batch whole', async () => {
+  const { link, real, remove } = symlinkedDirectory({ 'src/a.js': 'a\n', 'src/b.js': 'b\n' });
+  // The session holds the files as its calls spelled them, behind the symlink, while a read result shows their real paths.
+  const events = dshCallLog(Object.entries(SCORED_FILES).map(([file, lines]) => (
+    { name: 'read', args: { file_path: `${link}/${file}` }, text: readResultText(`${real}/${file}`, lines) }
+  ))).events;
+  const { table, tool } = mountAttributedTable({ snapshots: { 's-link': events }, workingTree: watchedTree(filesUnder(link, SCORED_FILES)).workingTree, cwd: link });
+  const tiers = async () => tiersOfText(await run(tool('get_score_candidates'), {}, 's-link'), link);
+  try {
+    await settled();
+    assert.deepEqual(await tiers(), { [`${link}/src/a.js`]: 'A', [`${link}/src/b.js`]: 'A' }, 'precondition: the files are held under the spelling of their calls');
+
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [`${real}/src/a.js`]: 'R' }, others: 'N' }, 's-link'), { changed: true });
+    assert.deepEqual(await tiers(), { [`${link}/src/a.js`]: 'R', [`${link}/src/b.js`]: 'N' }, 'the real path is the candidate scores names, so others leaves it be');
+
+    const before = await tiers();
+    const refused = await run(tool('apply_scores'), { scores: { [`${real}/src/a.js`]: 'N', 'src/a.js': 'A' } }, 's-link');
+    assert.deepEqual(refused, scoreRejection([
+      { code: 'unknown_resource', key: `${real}/src/a.js`, value: 'N' }, { code: 'unknown_resource', key: 'src/a.js', value: 'A' },
+    ]), 'two keys for one file are named as submitted');
+    assert.deepEqual(await tiers(), before, 'a refused batch applies none of it');
+  } finally {
+    table.disposeAll();
+    remove();
+  }
+});
+
+test('apply_scores answers { changed } alone and publishes the caller\'s session when a tier changed, and only then', async () => {
+  const { table, tool, published, tiers, status } = await scoredTools();
+  try {
+    const base = status().bDefault;
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' } }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'N', [SCORED_B]: 'A', [SCORED_SKILL]: 'N' });
+    assert.ok(status().bDefault < base, 'the scored resource leaves the baseline');
+    assert.deepEqual(published, ['s-scored']);
+
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' } }, 's-scored'), { changed: false });
+    assert.deepEqual(await run(tool('apply_scores'), { scores: {} }, 's-scored'), { changed: false });
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_SKILL]: 'N' } }, 's-scored'), { changed: false }, 'an N of an unscored skill is its default');
+    assert.deepEqual(published, ['s-scored'], 'a batch that changes no tier publishes nothing');
+
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'A', [SCORED_SKILL]: 'A' } }, 's-scored'), { changed: true });
+    assert.deepEqual(published, ['s-scored', 's-scored']);
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'A', [SCORED_B]: 'A', [SCORED_SKILL]: 'A' });
+    assert.ok(status().bDefault > base, 'the skill scored at A adds its resident total');
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('apply_scores answers a refused batch with the shared rejection body, applies none of it and publishes nothing', async () => {
+  const { table, tool, published, tiers, status } = await scoredTools();
+  try {
+    const before = { tiers: await tiers(), status: status(), history: table.get('s-scored').watcher.getHistory() };
+    // JSON text makes `__proto__` a key of its own, the way the registry hands a call's arguments over.
+    const batches = [
+      [{ [SCORED_B]: 'N', '/repo/nope.js': 'A' }, [{ code: 'unknown_resource', key: '/repo/nope.js', value: 'A' }]],
+      [{ [SCORED_B]: 'N', [`${SCORED_A}#render`]: 'S' }, [{ code: 'unknown_resource', key: `${SCORED_A}#render`, value: 'S' }]],
+      [{ [SCORED_B]: 'N', [`${SCORED_A}:2-4`]: 'R' }, [{ code: 'unknown_resource', key: `${SCORED_A}:2-4`, value: 'R' }]],
+      [{ [SCORED_B]: 'N', [SCORED_A]: 'include' }, [{ code: 'invalid_tier', key: SCORED_A, value: 'include' }]],
+      [{ [SCORED_B]: 'N', [SCORED_SKILL]: 'R' }, [{ code: 'invalid_tier', key: SCORED_SKILL, value: 'R' }]],
+      [{ [SCORED_B]: 'N', [SCORED_SKILL]: 'S' }, [{ code: 'invalid_tier', key: SCORED_SKILL, value: 'S' }]],
+      [JSON.parse(`{"__proto__":"N","${SCORED_B}":"N"}`), [{ code: 'unknown_resource', key: '__proto__', value: 'N' }]],
+    ];
+    assert.ok(Object.hasOwn(batches.at(-1)[0], '__proto__'), 'precondition: the batch carries the key as its own');
+    for (const [scores, rejected] of batches) {
+      const reply = await run(tool('apply_scores'), { scores }, 's-scored');
+      assert.deepEqual(reply, scoreRejection(rejected));
+      assert.equal('changed' in reply, false);
+      assert.deepEqual(await tiers(), before.tiers);
+    }
+    assert.deepEqual(published, []);
+    assert.deepEqual(status(), before.status);
+    assert.deepEqual(table.get('s-scored').watcher.getHistory(), before.history);
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('apply_scores whose scores the Store cannot keep fails the call and leaves the tiers', async () => {
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, SCORED_FILES);
+  const file = join(cwd, 'src/a.js');
+  const events = dshCallLog([{ name: 'read', args: { file_path: file }, text: readResultText(file, SCORED_FILES['src/a.js']) }]).events;
+  const { ctx, tool } = mountHost({ sessions: [fakeSession({ id: 's-scored', cwd })], snapshots: { 's-scored': events } });
+  await settled();
+  const tiers = async () => tiersOfText(await run(tool('get_score_candidates'), {}, 's-scored'), cwd);
+  assert.deepEqual(await tiers(), { [file]: 'A' });
+  const store = getStore();
+  const save = store.save.bind(store);
+  store.save = (id, key, ...rest) => {
+    if (key === RESOURCE_SCORES_KEY) throw new Error('disk I/O error');
+    return save(id, key, ...rest);
+  };
+
+  await assert.rejects(run(tool('apply_scores'), { scores: { [file]: 'N' } }, 's-scored'), /disk I\/O error/);
+
+  assert.deepEqual(await tiers(), { [file]: 'A' });
+  delete store.save;
+  assert.deepEqual(await run(tool('apply_scores'), { scores: { [file]: 'N' } }, 's-scored'), { changed: true });
+  ctx.dispose();
+});
+
+test('apply_scores with others sets every candidate scores leaves out, as one batch the Engine judges whole', async () => {
+  const { table, tool, published, tiers, status } = await scoredTools();
+  try {
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'R' }, others: 'N' }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'R', [SCORED_B]: 'N', [SCORED_SKILL]: 'N' });
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'R' }, others: 'A' }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'R', [SCORED_B]: 'A', [SCORED_SKILL]: 'A' });
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'R' }, others: 'A' }, 's-scored'), { changed: false });
+    assert.deepEqual(published, ['s-scored', 's-scored'], 'a batch that changes no tier publishes nothing');
+
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_B]: 'N' } }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'R', [SCORED_B]: 'N', [SCORED_SKILL]: 'A' }, 'without others the keys scores leaves out keep their tier');
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N', [SCORED_B]: 'N' }, others: 'A' }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'N', [SCORED_B]: 'N', [SCORED_SKILL]: 'A' }, 'an N in scores stays N beside others');
+
+    const before = { tiers: await tiers(), status: status(), history: table.get('s-scored').watcher.getHistory(), published: [...published] };
+    for (const scores of [{ [SCORED_A]: 'A', '/repo/nope.js': 'A' }, { [SCORED_A]: 'include' }, { [SCORED_SKILL]: 'R' }, JSON.parse(`{"__proto__":"N","${SCORED_A}":"A"}`)]) {
+      for (const others of ['N', 'A']) {
+        const reply = await run(tool('apply_scores'), { scores, others }, 's-scored');
+        assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
+        assert.equal('changed' in reply, false);
+      }
+    }
+    assert.deepEqual(await tiers(), before.tiers);
+    assert.deepEqual(status(), before.status);
+    assert.deepEqual(table.get('s-scored').watcher.getHistory(), before.history);
+    assert.deepEqual(published, before.published);
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('the scoring tools answer no reading: apply_scores a verdict alone and get_score_candidates the list', async () => {
+  const { table, tool } = await scoredTools();
+  try {
+    const valid = await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' } }, 's-scored');
+    assert.deepEqual(Object.keys(valid), ['changed']);
+    const candidates = await run(tool('get_score_candidates'), {}, 's-scored');
+    assert.equal(typeof candidates, 'string');
+    for (const row of rowsOfText(candidates)) assert.deepEqual(Object.keys(row).sort(), ['column', 'key']);
+  } finally {
+    table.disposeAll();
+  }
+});
+
 test('a tool\'s value is the JSON its Claude Code text encodes', async (t) => {
   const { ctx, table, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
   await settled();
@@ -552,47 +928,46 @@ test('a tool\'s value is the JSON its Claude Code text encodes', async (t) => {
   ctx.dispose();
 });
 
-test('prepare_handoff maps its snake-case input and returns an error result as data', async () => {
-  const { ctx, tool } = mountHost({
-    sessions: [fakeSession({ id: 's-src' })], snapshots: { 's-src': reusedCallIdAcrossSteps() },
+test('prepare_handoff maps its snake-case input, keeps what the tiers set and returns an error result as data', async () => {
+  const { table, tool } = mountAttributedTable({
+    snapshots: { 's-src': scoredEvents() }, workingTree: watchedTree(filesUnder('/repo', SCORED_FILES)).workingTree,
   });
+  const ctx = { dispose: () => table.disposeAll() };
   await settled();
-  const stale = await run(tool('prepare_handoff'), { paths_to_keep: [], summary: 'summary', observed_segment: 7 }, 's-src');
-  assert.equal(stale.status, 'error');
-  assert.equal(stale.error, 'stale_bucket_summary');
+  const { watcher } = table.get('s-src');
+  const paths = watcher.scoreCandidates().filter(({ kind }) => kind === 'file').map(({ key }) => key);
+  assert.ok(paths.length > 0, 'precondition: the session holds files');
+  const missing = await run(tool('prepare_handoff'), {}, 's-src');
+  assert.equal(missing.status, 'error');
+  assert.equal(missing.error, 'summary_required');
+  for (const old of [{ paths_to_keep: [] }, { skills_to_keep: [] }, { observed_segment: 0 }]) {
+    const refused = await run(tool('prepare_handoff'), { summary: 'summary', ...old }, 's-src');
+    assert.deepEqual([refused.status, refused.error, refused.parameters], ['error', 'unknown_parameters', Object.keys(old)]);
+  }
+  assert.equal(getStore()._db.prepare('SELECT COUNT(*) c FROM handoff').get().c, 0, 'a refused call writes nothing');
 
-  const prepared = await run(tool('prepare_handoff'), {
-    paths_to_keep: [{ path: 'src/a.js', symbols: ['a'] }], skills_to_keep: ['sw-handoff'], summary: 'the summary', next_task: 'the next task',
-    observed_segment: 0,
-  }, 's-src');
+  const prepared = await run(tool('prepare_handoff'), { summary: 'the summary', next_task: 'the next task' }, 's-src');
   assert.equal(prepared.status, 'ready');
   const rowOf = token => getStore()._db.prepare('SELECT summary, next_task, paths_to_keep FROM handoff WHERE load_token = ?')
     .get(token);
   const row = rowOf(prepared.load_token);
   assert.equal(row.summary, 'the summary');
   assert.equal(row.next_task, 'the next task');
-  const kept = JSON.parse(row.paths_to_keep);
-  assert.deepEqual(kept.paths.map(entry => [entry.path, entry.symbols]), [['src/a.js', ['a']]]);
-  assert.deepEqual(kept.skills, ['sw-handoff']);
+  const keptPaths = token => JSON.parse(rowOf(token).paths_to_keep).map(entry => entry.path);
 
-  const revised = await run(tool('prepare_handoff'), {
-    paths_to_keep: [{ path: 'src/b.js' }], summary: 'the revised summary', load_token: prepared.load_token,
-  }, 's-src');
+  watcher.applyScores(Object.fromEntries(paths.map(path => [path, 'N'])));
+  const revised = await run(tool('prepare_handoff'), { summary: 'the revised summary', load_token: prepared.load_token }, 's-src');
   assert.equal(revised.load_token, prepared.load_token, 'an undelivered token is revised in place');
   assert.equal(rowOf(prepared.load_token).summary, 'the revised summary');
+  assert.deepEqual(keptPaths(prepared.load_token), [], 'the files scored out of the handoff left it with the revision');
 
   const before = rowOf(prepared.load_token);
   const patched = await run(tool('prepare_handoff'), { load_token: prepared.load_token, next_task: 'the patched next task' }, 's-src');
   assert.equal(patched.status, 'ready');
-  assert.deepEqual(patched.patched, ['next_task']);
+  assert.deepEqual(patched.patched, ['next_task', 'paths_to_keep', 'skills_to_keep']);
   const after = rowOf(prepared.load_token);
   assert.equal(after.next_task, 'the patched next task');
   assert.equal(after.summary, before.summary);
-  assert.equal(after.paths_to_keep, before.paths_to_keep);
-
-  const withoutPaths = await run(tool('prepare_handoff'), { summary: 'a summary without paths' }, 's-src');
-  assert.equal(withoutPaths.status, 'error');
-  assert.equal(withoutPaths.error, 'paths_to_keep_required');
   ctx.dispose();
 });
 
@@ -622,7 +997,7 @@ function mountTitled() {
   });
   const prepare = async (nextTask) => {
     const prepared = await run(host.tool('prepare_handoff'), {
-      paths_to_keep: [], summary: 'summary', ...(nextTask === undefined ? {} : { next_task: nextTask }),
+      summary: 'summary', ...(nextTask === undefined ? {} : { next_task: nextTask }),
     }, 's-src');
     assert.equal(prepared.status, 'ready');
     return prepared.load_token;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateLoadToken, redactSecrets, normalizeKeepPath, cjkBigrams, buildFtsMatch, SUFFIX_WORDS, STOP_WORDS } from '../lib/handoff.js';
+import { generateLoadToken, redactSecrets, cjkBigrams, buildFtsMatch, SUFFIX_WORDS, STOP_WORDS } from '../lib/handoff.js';
 
 const seq = (...vals) => { let i = 0; return () => vals[i++ % vals.length]; };
 
@@ -54,25 +54,6 @@ test('redactSecrets covers github_pat_, JWT/Bearer, Slack, .env', () => {
   assert.match(redactSecrets('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.abc123'), /\[REDACTED\]/);
   assert.match(redactSecrets('token xoxb-123456789012-123456789012-AbCdEfGhIjKl here'), /\[REDACTED\]/);
   assert.match(redactSecrets('DB_PASSWORD=supersecret123'), /\[REDACTED\]/);
-});
-
-test('normalizeKeepPath: separators, leading slash, .. rejection', () => {
-  assert.deepEqual(normalizeKeepPath('src\\auth\\mw.js'), { path: 'src/auth/mw.js', invalid: false });
-  // Absolute without projectDir → external
-  assert.deepEqual(normalizeKeepPath('/src/app.js'), { path: '/src/app.js', invalid: false, external: true });
-  // R1-G: posix.normalize('src/../../etc/passwd') → '../etc/passwd'; starts with '..' → invalid
-  assert.deepEqual(normalizeKeepPath('src/../../etc/passwd'), { path: '../etc/passwd', invalid: true });
-  assert.equal(normalizeKeepPath('./a/../b.js').path, 'b.js');
-});
-
-test('normalizeKeepPath: projectDir relativizes in-project absolute paths', () => {
-  assert.deepEqual(normalizeKeepPath('/workspace/lib/store.js', '/workspace'), { path: 'lib/store.js', invalid: false });
-  assert.deepEqual(normalizeKeepPath('/workspace', '/workspace'), { path: '.', invalid: false });
-  // Outside project → external
-  assert.deepEqual(normalizeKeepPath('/home/user/.claude/settings.json', '/workspace'),
-    { path: '/home/user/.claude/settings.json', invalid: false, external: true });
-  // Relative path unaffected by projectDir
-  assert.deepEqual(normalizeKeepPath('lib/foo.js', '/workspace'), { path: 'lib/foo.js', invalid: false });
 });
 
 test('cjkBigrams: contiguous CJK run → bigrams; ASCII → empty', () => {

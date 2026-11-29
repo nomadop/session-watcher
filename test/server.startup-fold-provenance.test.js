@@ -57,7 +57,6 @@ function bootOverTranscript(rows) {
   const sessionId = `sf-${randomUUID()}`;
   const watcher = createWatcherComposition({
     sessionId, sourceLocator: transcript, projectId: null, projectRoot: dir, stateDir: dir, store,
-    isIgnored: null,
   });
   const srv = createServer({
     watcher: strictWatcherFacade(watcher), pollIntervalMs: 0, sessionId, sourceLocator: transcript,

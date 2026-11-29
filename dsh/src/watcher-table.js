@@ -45,25 +45,29 @@ const PASS_THROUGH_NAMES = {
  * An entry is `bootstrapping` from `ensure` until its snapshot installs, then `live`; a rejected snapshot or a throw on the frame path makes it `failed`, its terminal state, holding the one diagnostic that failed it.
  * `ensure` throws once `disposeAll` has run, the table's terminal transition, and plants no entry.
  * `dispose` archives a `live` entry and removes it, marks a `bootstrapping` one so its snapshot installs, archives and removes it, and removes a `failed` one, each archive under the mode the watcher's own live mark decides; every removal and every failure releases the session from the Rate Lamp manager.
- * `cacheTtlFor(route)` maps the route of an `assistant/message` to the cache lifetime its entry's model policy prices under.
+ * `disposeAll` ends every entry at once, whatever frames and disposals it holds in flight: a `live` entry is archived as of the frames that have landed and removed, a `bootstrapping` or `failed` one removed, and nothing an entry's continuations hold afterwards writes, reports or announces anything.
+ * `cacheTtlFor(route)` maps the route of an `assistant/message` to the cache lifetime its entry's model policy prices under; each frame is applied under the lifetime of the route its own event declared, which the entry's `cacheTtl` takes when the frame lands and no earlier.
  * `innerModeOn(sessionId)` answers whether the session's inner mode is on (`inner-mode.js`), read at every frame the entry's driver makes, so it holds from the session's first call. A session that answers true has the calls its Source qualifies on its frames (`qualifyCalls` of `createDshSourceDriver`), so its Rate Lamp budget counts that prefix and nothing pending; one that answers false, or nothing, is an ordinary session whose budget counts every call.
+ * A frame is applied the way `prepareHarnessFrame` of its watcher lets it: at once when no point of it waits for a symbol grammar, else after the grammar is loaded and with everything of the frame out of sight until then. The frames of an entry land in the order they were made, and what follows a landed frame (its diagnostics, the Rate Lamp, the announcement `onChange` makes, the cut `epochProgress` reports) follows it; so a later event, a rewind or a disposal of a session never overtakes an earlier frame, and a grammar that cannot be loaded fails the entry as a frame that could not be applied (`frame_application_failed`).
  * `modelNames` is a `createModelNames` result, a pass-through when absent: each `request/header` fed warms its pair without the feed awaiting it; a snapshot installs once every pair named by its events and by the events fed before it arrived has settled once; and every event reaches the driver through `mapEvent`, so an `assistant/message` or a load message whose pair has a name by then carries it.
  * The events fed while bootstrapping wait in the entry, in order, and reach the driver after the snapshot's install, ahead of its drain.
  * Each entry also keeps the `seq → eventFactOf` Map of its session's raw events, the index the inner-seal trigger reads (`innerSource`) and the auxiliary call reads for the request header it sends (`headerSeqIn`), apart from the measurement: `feed` adds an event before it looks at the entry's state, so a failed or bootstrapping entry still takes the facts, and the snapshot's events merge in before the model-name warm-up, which alone makes `eventFacts(sessionId)` answer the Map, `null` for an unobserved session, one whose snapshot was rejected (no retry until a disposed entry is built again) and one not yet merged. Disposal drops the Map with the entry.
  * `heldView(sessionId, events)` answers the entry's composition `heldView` over the raw slice `events` in every state of its measurement, and null for a session the table lacks; it leaves with the entry.
  * `heldScratch(sessionId)` answers the composition's `heldScratch()` for an entry that is `live` and null for any other state or session.
+ * `epochProgress(sessionId)` answers `{ watcher, epoch, calls }` for an entry that is `live` and null for any other state or session: the entry's watcher beside how far its Source's open epoch has come (`progress` of the driver), as of the last frame that landed while one waits. It reads what the fold has taken and waits for nothing.
  * `onChange(listener)` adds a listener the table calls with the session id once each when an entry turns `live`, when a fed event applies a frame, when an entry fails and when it is removed; the frames the snapshot install drains are covered by the `live` call, and a listener's throw is a `handler_failed` line.
+ * `onWalletReminders(sessionId, fired)` receives each non-empty batch of reminders the Rate Lamp just committed for an entry that has not been disposed.
  *
  * @param {{ compose: (options: { sessionId: string, cwd: string|null, cacheTtl: () => string|null }) =>
  *   { watcher: object, dialogueSource: object, dialogueProjection: object, heldView: (events: object[]) => object, heldScratch?: () => (Map<string, Map<number, object>>|null) },
  *   readSession: (sessionId: string) => Promise<{ events: object[] }>,
  *   cacheTtlFor?: (route: string|undefined) => string|null,
- *   innerModeOn?: (sessionId: string) => boolean,
+ *   innerModeOn?: (sessionId: string) => boolean, onWalletReminders?: (sessionId: string, fired: object[]) => void,
  *   modelNames?: { warm: (pairs: object[]) => Promise<unknown>, pairsOf: (events: object[]) => object[],
  *     mapEvent: (event: object) => object } }} options
  */
 export function createWatcherTable({
-  compose, readSession, cacheTtlFor = () => null, innerModeOn = () => false, modelNames = PASS_THROUGH_NAMES,
+  compose, readSession, cacheTtlFor = () => null, innerModeOn = () => false, modelNames = PASS_THROUGH_NAMES, onWalletReminders,
 }) {
   const entries = new Map();
   const listeners = new Set();
@@ -79,14 +83,14 @@ export function createWatcherTable({
     for (const diagnostic of diagnostics) writeDiagnostic(sessionId, diagnostic);
   }
 
-  // A malformed `assistant/message` is the reducer's to report, so reading its route never throws.
+  // The lifetime the latest `assistant/message` the entry has seen declares, which the frames made from then on are applied under (`landing`). A malformed one is the reducer's to report, so reading its route never throws.
   function noteRoute(entry, event) {
-    if (event.type === 'assistant/message') entry.cacheTtl = cacheTtlFor(event.data?.message?.source?.provider);
+    if (event.type === 'assistant/message') entry.routeTtl = cacheTtlFor(event.data?.message?.source?.provider);
   }
 
   function liveView(entry) {
-    const { watcher, dialogueSource, dialogueProjection, cacheTtl } = entry;
-    return { state: 'live', watcher, dialogueSource, dialogueProjection, cacheTtl };
+    const { watcher, dialogueSource, dialogueProjection, cacheTtl, cwd } = entry;
+    return { state: 'live', watcher, dialogueSource, dialogueProjection, cacheTtl, cwd };
   }
 
   function settleWaiters(entry, settle) {
@@ -106,21 +110,79 @@ export function createWatcherTable({
     notify(entry.sessionId);
   }
 
-  // A disposal during bootstrap reaches this twice, and only the call that removed the entry notifies.
+  // An entry is removed once, whichever continuation reaches this last: the state `removed` is the end of its ownership, which every continuation that waited finds and leaves it by.
   function remove(entry) {
-    const removed = entries.delete(entry.sessionId);
+    if (entry.state === 'removed') return;
+    entry.state = 'removed';
+    entries.delete(entry.sessionId);
     releaseSession(entry.sessionId);
     settleWaiters(entry, waiter => waiter.reject(missingEntry(entry.sessionId)));
-    if (removed) notify(entry.sessionId);
+    notify(entry.sessionId);
   }
 
-  function apply(entry, frame) {
-    writeAll(entry.sessionId, entry.watcher.applyHarnessFrame(frame).diagnostics);
+  // The entry is still the table's and has not failed: a frame that waited finds it so, or finds nothing left to do.
+  const current = entry => entry.state === 'bootstrapping' || entry.state === 'live';
+
+  // A frame lands under the lifetime of its own route: the entry's `cacheTtl`, which the composition prices by and the readers see, moves with it and never ahead of it.
+  function landing(entry, prepared, ttl) {
+    entry.cacheTtl = ttl;
+    return prepared.commit();
+  }
+
+  // What follows a frame that has landed: its diagnostics, the Rate Lamp, the cut it stands at, and the announcement of a frame an event made.
+  function landed(entry, result, progress, announce) {
+    writeAll(entry.sessionId, result.diagnostics);
     try {
-      advanceRateLampToCurrent(entry.watcher, entry.sessionId, { forcePoll: false });
+      const { fired } = advanceRateLampToCurrent(entry.watcher, entry.sessionId, { forcePoll: false });
+      if (fired.length > 0 && !entry.disposed) onWalletReminders?.(entry.sessionId, fired);
     } catch (error) {
       writeDiagnostic(entry.sessionId, handlerFailed(error));
     }
+    entry.committedProgress = progress;
+    if (announce) notify(entry.sessionId);
+  }
+
+  // The rest of a frame that waits for its grammars: it lands, or fails its entry, and the entry's count of frames in flight goes down by it. Never rejects.
+  async function finish(entry, prepared, progress, announce, ttl) {
+    try {
+      if (prepared.wait !== null) await prepared.wait;
+      if (current(entry)) landed(entry, landing(entry, prepared, ttl), progress, announce);
+    } catch (error) {
+      if (current(entry)) fail(entry, hostDiagnostic('frame_application_failed', error));
+    } finally {
+      entry.inflight -= 1;
+    }
+  }
+
+  // One frame of the entry, in the order the frames were made. With none in flight it is prepared and, when no point of it waits, committed in the same turn; else it is prepared after the one before it has landed, the watcher taking one frame at a time.
+  function submit(entry, frame, announce, ttl) {
+    const progress = entry.driver.progress();
+    if (entry.inflight === 0) {
+      const prepared = entry.watcher.prepareHarnessFrame(frame);
+      if (prepared.wait === null) {
+        landed(entry, landing(entry, prepared, ttl), progress, announce);
+        return;
+      }
+      entry.inflight = 1;
+      entry.tail = finish(entry, prepared, progress, announce, ttl);
+      return;
+    }
+    entry.inflight += 1;
+    entry.tail = entry.tail.then(() => {
+      if (!current(entry)) {
+        entry.inflight -= 1;
+        return undefined;
+      }
+      let prepared;
+      try {
+        prepared = entry.watcher.prepareHarnessFrame(frame);
+      } catch (error) {
+        entry.inflight -= 1;
+        fail(entry, hostDiagnostic('frame_application_failed', error));
+        return undefined;
+      }
+      return finish(entry, prepared, progress, announce, ttl);
+    });
   }
 
   // The driver cannot be reused after a reducer, sink or application throw, so the entry fails instead of retrying.
@@ -136,14 +198,33 @@ export function createWatcherTable({
 
   const mapped = event => modelNames.mapEvent(event);
 
-  // The driver answers null to an event fed before its drain, so the pending events' frames are the drain's alone.
+  // The driver answers null to an event fed before its drain, so the pending events' frames are the drain's alone. Every frame of the install is applied under the lifetime of the route the snapshot ends in.
   function install(entry, events) {
     const lastCall = events.findLast(event => event.type === 'assistant/message');
     if (lastCall !== undefined) noteRoute(entry, lastCall);
-    apply(entry, entry.driver.install(events.map(mapped)));
-    for (const event of entry.pending) entry.driver.feed(mapped(event));
+    const ttl = entry.routeTtl;
+    const frames = [entry.driver.install(events.map(mapped))];
+    for (const { event } of entry.pending) entry.driver.feed(mapped(event));
     entry.pending = [];
-    for (const frame of entry.driver.drain()) apply(entry, frame);
+    frames.push(...entry.driver.drain());
+    for (const frame of frames) submit(entry, frame, false, ttl);
+  }
+
+  async function installed(entry) {
+    for (;;) {
+      await entry.tail;
+      if (entry.state !== 'bootstrapping') return false;
+      if (entry.pending.length === 0 && entry.inflight === 0) return true;
+      const fed = entry.pending;
+      entry.pending = [];
+      for (const { event, ttl } of fed) {
+        const applied = onFramePath(entry, () => {
+          const frame = entry.driver.feed(mapped(event));
+          if (frame !== null) submit(entry, frame, false, ttl);
+        });
+        if (!applied) return false;
+      }
+    }
   }
 
   // Never rejects: an unhandled rejection exits the DSH host.
@@ -153,14 +234,20 @@ export function createWatcherTable({
       try {
         snapshot = await reading;
       } catch (error) {
-        fail(entry, hostDiagnostic('read_session_rejected', error));
+        if (entry.state === 'bootstrapping') fail(entry, hostDiagnostic('read_session_rejected', error));
         return;
       }
       for (const event of snapshot.events) entry.facts.set(event.seq, eventFactOf(event));
       entry.sourceReady = true;
-      await modelNames.warm(modelNames.pairsOf([...snapshot.events, ...entry.pending]));
+      if (entry.state !== 'bootstrapping') return;
+      await modelNames.warm(modelNames.pairsOf([...snapshot.events, ...entry.pending.map(({ event }) => event)]));
       if (entry.state !== 'bootstrapping') return;
       if (!onFramePath(entry, () => install(entry, snapshot.events))) return;
+      // An event fed in the turn between `installed` answering true and this resuming is pending again, so the wait ends on a check made in the segment that turns the entry live.
+      while (entry.pending.length > 0 || entry.inflight > 0) {
+        if (!await installed(entry)) return;
+      }
+      if (entry.state !== 'bootstrapping') return;
       if (entry.disposed) {
         try {
           writeAll(entry.sessionId, entry.watcher.closeCurrentSegment().diagnostics);
@@ -169,6 +256,7 @@ export function createWatcherTable({
         }
         return;
       }
+      entry.committedProgress = entry.driver.progress();
       entry.state = 'live';
       const view = liveView(entry);
       settleWaiters(entry, waiter => waiter.resolve(view));
@@ -185,8 +273,10 @@ export function createWatcherTable({
     const sessionId = session.id;
     if (entries.has(sessionId)) return;
     const entry = {
-      sessionId, state: 'bootstrapping', disposed: false, cacheTtl: null, diagnostic: null, waiters: new Set(),
+      sessionId, state: 'bootstrapping', disposed: false, cwd: session.header.cwd, cacheTtl: null, routeTtl: null, diagnostic: null, waiters: new Set(),
       pending: [], facts: new Map(), sourceReady: false,
+      // The frames of the entry in flight, the promise of the last of them, whether its disposal waits behind them, and the cut of the last frame that landed.
+      inflight: 0, tail: Promise.resolve(), closing: false, committedProgress: null,
     };
     const { watcher, dialogueSource, dialogueProjection, heldView: viewOf, heldScratch: scratchOf } = compose({
       sessionId, cwd: session.header.cwd, cacheTtl: () => entry.cacheTtl,
@@ -202,27 +292,39 @@ export function createWatcherTable({
 
   function feed(sessionId, event) {
     const entry = entries.get(sessionId);
-    if (entry === undefined) return;
+    if (entry === undefined || entry.closing) return;
     entry.facts.set(event.seq, eventFactOf(event));
     if (entry.state !== 'bootstrapping' && entry.state !== 'live') return;
     // `warm` settles through `allSettled`, so the promise left unawaited never rejects (test/dsh.host.watcher-table.test.js `a rejected warm-up never fails the entry`).
     if (event.type === 'request/header') void modelNames.warm(modelNames.pairsOf([event]));
-    let frame = null;
-    const applied = onFramePath(entry, () => {
+    onFramePath(entry, () => {
       noteRoute(entry, event);
       if (entry.state === 'bootstrapping') {
-        entry.pending.push(event);
+        entry.pending.push({ event, ttl: entry.routeTtl });
         return;
       }
-      frame = entry.driver.feed(mapped(event));
-      if (frame !== null) apply(entry, frame);
+      const frame = entry.driver.feed(mapped(event));
+      if (frame !== null) submit(entry, frame, true, entry.routeTtl);
     });
-    if (applied && frame !== null) notify(sessionId);
+  }
+
+  // The archival of a live entry and its removal, even when the archival throws, so no closed session keeps a ledger the write-behind timer retries.
+  function retire(entry) {
+    if (entry.state === 'removed') return;
+    if (entry.state === 'failed') {
+      remove(entry);
+      return;
+    }
+    try {
+      writeAll(entry.sessionId, entry.watcher.closeCurrentSegment().diagnostics);
+    } finally {
+      remove(entry);
+    }
   }
 
   function dispose(sessionId) {
     const entry = entries.get(sessionId);
-    if (entry === undefined) return;
+    if (entry === undefined || entry.closing) return;
     if (entry.state === 'bootstrapping') {
       entry.disposed = true;
       return;
@@ -231,18 +333,27 @@ export function createWatcherTable({
       remove(entry);
       return;
     }
-    // Removed even when the archival throws, so no closed session keeps a ledger the write-behind timer retries.
-    try {
-      writeAll(sessionId, entry.watcher.closeCurrentSegment().diagnostics);
-    } finally {
-      remove(entry);
+    // Behind the frames in flight, so the segment archives what they landed.
+    if (entry.inflight > 0) {
+      entry.closing = true;
+      entry.tail = entry.tail.then(() => {
+        try { retire(entry); } catch (error) { writeDiagnostic(entry.sessionId, handlerFailed(error)); }
+      });
+      return;
     }
+    retire(entry);
   }
 
+  // The end of every entry while the store is open: a live one archives as of the frames that have landed, whatever it still holds in flight, and every continuation that waited finds its entry removed.
   function disposeAll() {
     closed = true;
-    for (const sessionId of [...entries.keys()]) {
-      try { dispose(sessionId); } catch (error) { writeDiagnostic(sessionId, handlerFailed(error)); }
+    for (const entry of [...entries.values()]) {
+      try {
+        if (entry.state === 'live') retire(entry);
+        else remove(entry);
+      } catch (error) {
+        writeDiagnostic(entry.sessionId, handlerFailed(error));
+      }
     }
   }
 
@@ -296,5 +407,11 @@ export function createWatcherTable({
     return entry?.state === 'live' ? entry.heldScratch?.() ?? null : null;
   }
 
-  return { ensure, feed, dispose, disposeAll, get, waitLive, live, onChange, eventFacts, heldView, heldScratch };
+  function epochProgress(sessionId) {
+    const entry = entries.get(sessionId);
+    if (entry?.state !== 'live') return null;
+    return { watcher: entry.watcher, ...(entry.inflight > 0 ? entry.committedProgress : entry.driver.progress()) };
+  }
+
+  return { ensure, feed, dispose, disposeAll, get, waitLive, live, onChange, eventFacts, heldView, heldScratch, epochProgress };
 }

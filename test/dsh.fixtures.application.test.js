@@ -30,7 +30,7 @@ async function withFixtureWatcher(name, run) {
   try {
     const { watcher } = composeWatcher({
       sessionId, cwd: header.cwd, store, turnNotesRoot: join(stateDir, 'turn-notes'), readSession,
-      isIgnored: null, cacheTtl: () => null, workingTree: readWorkingTreeFixture(name),
+      cacheTtl: () => null, workingTree: readWorkingTreeFixture(name),
     });
     const diagnostics = [];
     const driver = createDshSourceDriver({ sessionId, onDiagnostics: reported => diagnostics.push(...reported) });

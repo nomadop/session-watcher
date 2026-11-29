@@ -1,6 +1,6 @@
 // An inner seal rebuilt within its Context Epoch, end to end: the DSH composition's SessionWatcher over a real Store in
 // a temporary directory, the DSH source driver, and authored logs whose inner-seal carriers withdraw the source they
-// replace. The rewind is the driver's replay replace over the folded batches; the same log installed cold, and the same
+// replace. The rewind is the driver's replay rewind over the open epoch's folded batches; the same log installed cold, and the same
 // log with its carriers taken out, are what it is held against.
 import test, { afterEach, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,15 +12,16 @@ import { composeWatcher } from '../dsh/src/composition.js';
 import { createWatcherTable } from '../dsh/src/watcher-table.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { closeStore, closeStoreGlobal, getStore, initStore, openStore } from '../lib/store.js';
-import { getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
+import { advanceRateLampToCurrent, getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import {
   assistantMessage, compactCheckpoint, innerSealCarrier, loadMessage, sessionLog, stepEnd, stepStart, toolResult, turnEnd,
   turnStart, userMessage,
 } from './helpers/dsh-events.js';
-import { CWD, editableTree, linesText, readResultText, watchedTree } from './helpers/attribution-fixtures.js';
+import {
+  CWD, assertEstimateReads, bucketWithoutBaseline, contributionsOf, editableTree, linesText, readResultText, watchedTree,
+} from './helpers/attribution-fixtures.js';
 
 const SESSION = 's-sealed';
-const UNTOUCHED = { resolve: 0, stat: 0, readText: 0 };
 
 let dir;
 const stores = [];
@@ -170,7 +171,7 @@ const stockOfStep = (step) => { const { inputTokens, cacheReadTokens = 0, cacheW
 function watch({ store, workingTree, sessionId = SESSION }) {
   const { watcher } = composeWatcher({
     sessionId, cwd: CWD, store, turnNotesRoot: join(dir, 'turn-notes'),
-    readSession: async () => ({ events: [] }), isIgnored: null, cacheTtl: () => null, workingTree,
+    readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree,
   });
   const diagnostics = [];
   const frames = [];
@@ -204,12 +205,24 @@ function runLive({ store = newStore(), log, sessionId }) {
 }
 
 const withoutUptime = ({ uptime: _ignored, ...status }) => status;
-// What a reader of the watcher sees, and the Engine's own rows with the fragment lines they hold.
+const omit = (row, keys) => Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
+const pick = (row, keys) => Object.fromEntries(keys.map(key => [key, row[key]]));
+// What a reader of the watcher sees in two parts. The state is what the Source and the records fix, and the Engine's own
+// rows with the fragment lines they hold; the baseline is what the tree at the time of the reading adds, the estimates each
+// point's files are valued at and every figure read against it.
+const BASELINE_STATUS = ['bDefault', 'x', 'dhat', 'xSweet', 'u', 'pp', 'mf', 'br', 'rateLamp'];
+const BASELINE_POINT = ['bDefault', 'x', 'u', 'pp', 'amberStockL'];
 const stateOf = watcher => JSON.parse(JSON.stringify({
-  status: withoutUptime(watcher.getStatus()),
-  history: watcher.getHistory(),
-  buckets: watcher.getBucketData(),
-  engineRows: watcher._engine.getBucketData().paths,
+  status: omit(withoutUptime(watcher.getStatus()), BASELINE_STATUS),
+  history: watcher.getHistory().map(point => omit(point, BASELINE_POINT)),
+  buckets: bucketWithoutBaseline(watcher.getBucketData()),
+  engineRows: watcher._engine.getBucketData().paths.map(row => omit(row, ['tier', 'bContribution'])),
+}));
+const baselineOf = watcher => JSON.parse(JSON.stringify({
+  status: pick(watcher.getStatus(), BASELINE_STATUS),
+  history: watcher.getHistory().map(point => pick(point, BASELINE_POINT.filter(key => key in point))),
+  bucket: watcher.getBucketData().bDefault,
+  contributions: contributionsOf(watcher.getBucketData()),
 }));
 
 // What an off-mode run must equal: per resource, its lines, its tokens and its counts.
@@ -226,7 +239,7 @@ const toolUseIdOf = step => `1:${step}:call_${step}`;
 // ── Live against cold ────────────────────────────────────────────────────────
 
 describe('an inner seal rebuilds the measurement within its epoch', () => {
-  test('each live carrier is one replay replace, the rewind writes no record, and later calls append live and keep theirs', () => {
+  test('each live carrier is one replay rewind, the rewind writes no record, and later calls append live and keep theirs', () => {
     const log = logOf(SEALED);
     const tree = editableTree(log.disks[0]);
     const store = newStore();
@@ -241,8 +254,8 @@ describe('an inner seal rebuilds the measurement within its epoch', () => {
     });
 
     const modes = rig.frames.slice(1).map(frame => `${frame.transition}/${frame.captureMode}`);
-    assert.deepEqual(modes.filter(mode => mode === 'replace/replay').length, 2, 'one rebuild per carrier');
-    assert.ok(modes.every(mode => mode === 'replace/replay' || mode === 'append/live'), modes.join(' '));
+    assert.deepEqual(modes.filter(mode => mode === 'rewind/replay').length, 2, 'one rebuild per carrier');
+    assert.ok(modes.every(mode => mode === 'rewind/replay' || mode === 'append/live'), modes.join(' '));
     assert.deepEqual(recordsAt, [[7, 7], [9, 9]], 'a rebuild keeps no record of its own');
     assert.equal(recordCount(store), CALLS.length, 'every call made live keeps its record');
     assert.equal(rig.watcher.getStatus().segment, 0, 'no seal opens a Context Epoch');
@@ -257,7 +270,8 @@ describe('an inner seal rebuilds the measurement within its epoch', () => {
     cold.snapshot(log.events);
 
     assert.deepEqual(stateOf(cold.watcher), stateOf(rig.watcher));
-    assert.deepEqual(tree.calls, UNTOUCHED, 'the cold install replays the records');
+    assert.notDeepEqual(baselineOf(cold.watcher), baselineOf(rig.watcher), 'the cold install values the files at the tree it finds, which holds none');
+    assertEstimateReads(tree.calls, 'the cold install replays the records', { text: false });
     assert.deepEqual(cold.diagnostics, []);
   });
 
@@ -330,7 +344,7 @@ describe('an inner seal rebuilds the measurement within its epoch', () => {
     assert.equal(rig.watcher.getStatus().segment, 1);
   });
 
-  test('a user\'s overrides in the sealed epoch stay in force across the rebuild', () => {
+  test('a user\'s scores in the sealed epoch stay in force across the rebuild', () => {
     const log = logOf([0, 3, { seal: ['question', 0] }, 4]);
     const seal = log.events.findIndex(event => event.data?.source?.kind === 'session-watcher-inner-seal');
     const tree = editableTree(log.disks[0]);
@@ -338,11 +352,99 @@ describe('an inner seal rebuilds the measurement within its epoch', () => {
     rig.snapshot([]);
     log.events.forEach((event, index) => {
       tree.set(log.disks[index]);
-      if (index === seal) rig.watcher.replaceUserOverrides({ [B]: 'exclude' });
+      if (index === seal) rig.watcher.applyScores({ [B]: 'N' });
       rig.feed(event);
     });
-    assert.equal(rig.frames.filter(frame => frame.transition === 'replace').length, 2);
-    assert.equal(rig.watcher.getBucketData().paths.find(row => row.path === B).userOverride, 'exclude');
+    assert.equal(rig.frames.filter(frame => frame.transition === 'rewind').length, 1);
+    assert.equal(rig.watcher.getBucketData().paths.find(row => row.path === B).tier, 'N');
+  });
+});
+
+// ── A rewind of the open epoch alone ─────────────────────────────────────────
+
+// Two epochs, each with a seal of its own: the second epoch's carrier rewinds the second epoch.
+const TWO_EPOCHS = [0, 1, 2, { seal: ['question', 0, 1] }, 'checkpoint', 3, 4, 5, { seal: [4, 5] }, 6];
+
+// A store whose archive writes are listed, as `[kind, segment]`.
+function spied(store) {
+  const writes = [];
+  const profile = store.archiveSegmentProfile.bind(store);
+  const telemetry = store.archiveSegmentTelemetry.bind(store);
+  store.archiveSegmentProfile = (sessionId, segment, ...rest) => { writes.push(['profile', segment]); return profile(sessionId, segment, ...rest); };
+  store.archiveSegmentTelemetry = (sessionId, segment, ...rest) => { writes.push(['telemetry', segment]); return telemetry(sessionId, segment, ...rest); };
+  return writes;
+}
+
+describe('a seal rewinds the open epoch alone', () => {
+  test('the rewind frame holds the batches behind the epoch\'s boundary, and the epoch before it is neither closed nor archived again', () => {
+    const log = logOf(TWO_EPOCHS);
+    const store = newStore();
+    const writes = spied(store);
+    const rig = watch({ store, workingTree: editableTree(log.disks[0]).workingTree });
+    rig.snapshot([]);
+    log.events.forEach(event => rig.feed(event));
+
+    const checkpoint = log.events.findIndex(event => event.data?.source?.kind === 'compact-checkpoint');
+    const rewinds = rig.frames.filter(frame => frame.transition === 'rewind');
+    assert.equal(rewinds.length, 2);
+    assert.ok(rewinds[0].batches.flat().every(observation => observation.sourceOrdinal < checkpoint), 'the first carrier rewinds the first epoch');
+    const later = rewinds[1].batches.flat();
+    assert.ok(later.length > 0 && later.every(observation => observation.sourceOrdinal > checkpoint), 'the second carrier rewinds the epoch the compaction opened, its boundary left out');
+    assert.deepEqual(writes, [['profile', 0], ['telemetry', 0]], 'the first epoch archived once, at its boundary');
+    assert.deepEqual(store.getProfileSegments(SESSION).map(profile => profile.segment), [0]);
+    assert.equal(rig.watcher.getStatus().segment, 1);
+    assert.deepEqual(rig.diagnostics, []);
+  });
+
+  test('the live feed ends where a cold install of the whole log stands, the epochs behind the rewound one as they closed', () => {
+    const log = logOf(TWO_EPOCHS);
+    const { rig, store } = runLive({ log });
+    const cold = watch({ store, workingTree: watchedTree({}).workingTree });
+    cold.snapshot(log.events);
+
+    assert.equal(rig.watcher.getHistory().filter(point => point.segment === 0).length, 2, 'the first epoch keeps the head and the call its carrier left');
+    assert.deepEqual(stateOf(cold.watcher), stateOf(rig.watcher));
+    assert.deepEqual(cold.diagnostics, []);
+  });
+
+  test('an epoch rewound live is archived at its boundary as a cold install of the same log archives it, the figures the disk\'s baseline decides apart', () => {
+    // Read-only calls whose texts hold at every version of the tree, so a cold install over a store that kept no record matches the same lines. The two the carrier withdraws stand at the epoch's peak stock, and the second reads a file whose belief outgrows what the stock confirms.
+    const read = (file, lines) => ({ name: 'read', args: { file_path: file.replace('/repo/', '') }, text: readResultText(file, lines), disk: ON_V2 });
+    const log = logOf([0, 1, 2, { seal: [1, 2] }, 'checkpoint', 3], {
+      calls: [read(B, B_LINES), read(KEPT, KEPT_LINES), read(C, C_LINES), read(D, D_LINES)],
+    });
+    const live = runLive({ log });
+    const coldStore = newStore();
+    watch({ store: coldStore, workingTree: watchedTree(ON_V2).workingTree }).snapshot(log.events);
+
+    const archivedOf = store => ({
+      profiles: store.getProfileSegments(SESSION).map(row => pick(row, [
+        'segment', 'model', 'lFloor', 'bTotal', 'lPeak', 'gFinal', 'oAvg', 'cRatio', 'turns', 'durationMs', 'totalTokensRead', 'p0', 'bAxis', 'xAxis', 'gMin',
+      ])),
+      paths: store._db.prepare('SELECT segment, path, tokens FROM profile_paths WHERE session_id = ? ORDER BY segment, path').all(SESSION).map(row => ({ ...row })),
+    });
+    assert.equal(live.rig.frames.filter(frame => frame.transition === 'rewind').length, 1);
+    assert.equal(archivedOf(live.store).profiles.length, 1);
+    assert.deepEqual(archivedOf(live.store), archivedOf(coldStore));
+  });
+
+  test('a score written in the open epoch survives its rewind, and one written in an epoch before it ended with that epoch', () => {
+    const log = logOf([3, 'checkpoint', 4, 5, { seal: [4, 5] }, 9]);
+    const checkpoint = log.events.findIndex(event => event.data?.source?.kind === 'compact-checkpoint');
+    const seal = log.events.findIndex(isCarrier);
+    const tree = editableTree(log.disks[0]);
+    const rig = watch({ store: newStore(), workingTree: tree.workingTree });
+    rig.snapshot([]);
+    log.events.forEach((event, index) => {
+      tree.set(log.disks[index]);
+      if (index === checkpoint) assert.equal(rig.watcher.applyScores({ [B]: 'N' }).changed, true);
+      if (index === seal) rig.watcher.applyScores({ [C]: 'N' });
+      rig.feed(event);
+    });
+
+    const tiers = Object.fromEntries(rig.watcher.scoreCandidates().map(({ key, tier }) => [key, tier]));
+    assert.equal(rig.frames.filter(frame => frame.transition === 'rewind').length, 1);
+    assert.deepEqual([tiers[B], tiers[C]], ['A', 'N']);
   });
 });
 
@@ -353,9 +455,8 @@ describe('an inner seal rebuilds the measurement within its epoch', () => {
 const FIRST_STOCK = 3 + STOCK_BASE;
 const FLASH = 'deepseek-v4-flash';   // priced above the default model, by the same ratio table the watcher reads
 
-// The token total the default selection carries beyond the dead.
-const selectedTokens = ({ paths, skills }) => [...paths, ...skills]
-  .filter(row => row.defaultSelected).reduce((sum, row) => sum + row.tokens, 0);
+// Every resource the epoch holds, scored N.
+const allAtN = watcher => Object.fromEntries(watcher.scoreCandidates().map(({ key }) => [key, 'N']));
 
 describe('a seal leaves the epoch head the calls that stay are measured against', () => {
   test('the first call stays through a seal that lists it, so its dead stands against the calls after it', () => {
@@ -386,22 +487,20 @@ describe('a seal leaves the epoch head the calls that stay are measured against'
 
     const bucket = watcher.getBucketData();
     assert.equal(bucket.dead, FIRST_STOCK);
-    assert.ok(Math.abs(bucket.bDefault - (FIRST_STOCK + selectedTokens(bucket))) < 1e-6, 'the default baseline is the dead and the selected resources');
+    assert.ok(bucket.bDefault > FIRST_STOCK, 'the default baseline is the dead and the estimates of the files');
     assert.ok(Math.abs(watcher.getStatus().bDefault - bucket.bDefault) < 1e-6);
 
-    const bRow = bucket.paths.find(row => row.path === B);
-    const preview = watcher.readScenario({ [B]: 'exclude' });
-    assert.ok(Math.abs(preview.bDefault - (FIRST_STOCK + selectedTokens(bucket) - bRow.tokens)) < 1e-6, 'a preview prices the same dead');
+    const preview = watcher.readScenario({ [B]: 'N' });
+    assert.ok(preview.bDefault < bucket.bDefault && preview.bDefault > FIRST_STOCK, 'a preview takes one file out of the baseline');
+    assert.equal(watcher.readScenario(allAtN(watcher)).bDefault, FIRST_STOCK, 'a preview with every resource out prices the same dead alone');
 
-    const prepared = watcher.prepareHandoff({ pathsToKeep: [{ path: B }], summary: 'Kept the module.', nextTask: 'Go on.' });
+    const prepared = watcher.prepareHandoff({ summary: 'Kept the module.', nextTask: 'Go on.' });
     assert.equal(prepared.status, 'ready');
     const row = store.getHandoffByToken(prepared.load_token);
     const previous = JSON.parse(row.previousStats);
-    const stats = JSON.parse(row.preparedStats);
     assert.deepEqual([previous.dead, previous.session_floor], [FIRST_STOCK, FIRST_STOCK]);
-    assert.deepEqual([stats.dead, stats.session_floor], [FIRST_STOCK, FIRST_STOCK]);
     assert.ok(row.keptTokens > 0);
-    assert.equal(stats.b_kept, row.keptTokens + FIRST_STOCK);
+    assert.equal(row.preparedStats, null, 'a handoff states no kept scenario');
     assert.deepEqual(rig.diagnostics, []);
   });
 
@@ -492,20 +591,24 @@ describe('a session that starts with /sw-load', () => {
     assert.deepEqual(cold.diagnostics, []);
   });
 
-  test('the floor is the first call\'s whole stock, and a selector change moves the baseline by the path it selects and leaves the dead', () => {
+  test('the floor is the first call\'s whole stock, and a score moves the baseline by the path it scores and leaves the dead', () => {
     const log = logWith();
     const dead = FIRST_STOCK - loadedTokens(log);
     const { rig: { watcher }, store } = runLive({ log });
 
     const before = watcher.getBucketData();
     const kept = before.paths.find(row => row.path === KEPT);
-    assert.ok(kept.defaultSelected && kept.tokens > 0);
-    watcher.replaceUserOverrides({ [KEPT]: 'exclude' });
+    assert.ok(kept.tier === 'A' && kept.tokens > 0);
+    watcher.applyScores({ [KEPT]: 'N' });
     const after = watcher.getBucketData();
     assert.equal(after.dead, dead);
-    assert.ok(Math.abs(after.bDefault - (before.bDefault - kept.tokens)) < 1e-6, 'the selection moves the resource part of the baseline alone');
+    assert.ok(after.bDefault < before.bDefault, 'the path leaves the baseline');
+    watcher.applyScores(allAtN(watcher));
+    assert.equal(watcher.getBucketData().bDefault, dead, 'with every resource out, the baseline is the dead alone');
+    watcher.applyScores(Object.fromEntries(watcher.scoreCandidates().map(({ key }) => [key, 'A'])));
+    assert.equal(watcher.getBucketData().bDefault, before.bDefault, 'and every resource at A reads the baseline it read before');
 
-    const prepared = watcher.prepareHandoff({ pathsToKeep: [{ path: B }], summary: 'Kept.', nextTask: 'Go on.' });
+    const prepared = watcher.prepareHandoff({ summary: 'Kept.', nextTask: 'Go on.' });
     const previous = JSON.parse(store.getHandoffByToken(prepared.load_token).previousStats);
     assert.deepEqual([previous.dead, previous.session_floor], [dead, FIRST_STOCK], 'the floor is the stock whole and the dead is not');
   });
@@ -544,7 +647,7 @@ describe('the Rate Lamp across a seal', () => {
       readSession: () => new Promise((resolve) => { release = resolve; }),
       compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
         sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'),
-        readSession: async () => ({ events: [] }), isIgnored: null, workingTree: tree.workingTree,
+        readSession: async () => ({ events: [] }),workingTree: tree.workingTree,
       }),
     });
     table.ensure({ id: SESSION, header: { cwd: CWD } });
@@ -606,5 +709,200 @@ describe('the Rate Lamp across a seal', () => {
     assert.equal(after.stateKey, before.stateKey);
     assert.equal(table.get(SESSION).watcher.getBucketData().dead, FIRST_STOCK);
     table.disposeAll();
+  });
+});
+
+// ── The first read of the Rate Lamp after a rebuild ──────────────────────────
+// The scores a user wrote in the epoch are restored by the time the rebuild's frame has been applied, so the manager's
+// first read of it, which replaces a qualified budget with the integral over the prefix as the path now gives it, reads
+// the restored fold. Events of an authored log are fed one at a time through the real table, driver and manager, and each
+// cut is held against a fresh watcher that took the same Source in one install and was scored before the manager's first
+// read: scored, and at the default. The authored carriers stand for the table's fixture; the seal the host makes is the
+// shipped-loop case of `test/dsh.inner-seal.integration.test.js`.
+describe('the first Rate Lamp read after a seal rebuild', () => {
+  // Every call reads a whole file from the one tree, so a fresh watcher valuing the files at its own time values them as
+  // the table did.
+  const STEP_FILES = [A, B, C, D, NOTES, B, C];
+  const READS = STEP_FILES.map((file, index) => ({
+    name: 'read', args: { file_path: file.replace('/repo/', '') },
+    text: readResultText(file, { [A]: V1, [B]: B_LINES, [C]: C_LINES, [D]: D_LINES, [NOTES]: NOTES_LINES }[file]), disk: ON_V1, index,
+  }));
+  // Steps: the head (0), two calls the first seal withdraws, the post behind its carrier (3), a call and a second seal that
+  // lists the post and that call, the post behind the second carrier (5), a pending call.
+  const PLAN = [0, 1, 2, { seal: ['question', 1, 2] }, 3, 4, { seal: ['carriers', 3, 4] }, 5, 6];
+  const SCORED = { [B]: 'N', [C]: 'N' };
+  const log = logOf(PLAN, { calls: READS });
+  const carrierAt = log.events.findIndex(isCarrier);
+  const secondCarrierAt = log.events.findLastIndex(isCarrier);
+  // A post stands in the budget once its step has ended: its cut is that step's end.
+  const postAfter = (from) => {
+    const call = log.events.findIndex((event, index) => index > from && event.type === 'assistant/message');
+    return log.events.findIndex((event, index) => index > call && event.type === 'step/end');
+  };
+  const CUTS = { seal1: carrierAt, post1: postAfter(carrierAt), seal2: secondCarrierAt, post2: postAfter(secondCarrierAt) };
+
+  beforeEach(() => {
+    initStore(join(dir, 'global.sqlite'));
+    _resetRateLampManagerForTest();
+  });
+
+  afterEach(() => {
+    _resetRateLampManagerForTest();
+    closeStoreGlobal();
+  });
+
+  async function tableOver(tree, { qualified }) {
+    let release;
+    const table = createWatcherTable({
+      readSession: () => new Promise((resolve) => { release = resolve; }),
+      innerModeOn: () => qualified,
+      compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
+        sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'),
+        readSession: async () => ({ events: [] }), workingTree: tree.workingTree,
+      }),
+    });
+    return { table, ready: async (id) => {
+      table.ensure({ id, header: { cwd: CWD } });
+      release({ session: {}, inheritedEventCount: 0, events: [] });
+      await new Promise(resolve => setImmediate(resolve));
+    } };
+  }
+
+  const clocksOf = (id) => {
+    const { billProgress, billCycleCount, walletPhase, walletLapCount, lastAppliedFoldedCallSeq } = getLiveLedger(id);
+    return { billProgress, billCycleCount, walletPhase, walletLapCount, lastAppliedFoldedCallSeq };
+  };
+  const billOf = ({ billProgress, billCycleCount }) => billCycleCount + billProgress;
+
+  // A fresh watcher over the log up to `cut`, installed whole, scored when `scores` is given, then read by the manager once.
+  function coldAt(cut, { scores = null, qualified, id }) {
+    const tree = editableTree(ON_V1);
+    const { watcher } = composeWatcher({
+      sessionId: id, cwd: CWD, store: newStore(), turnNotesRoot: join(dir, 'turn-notes'),
+      readSession: async () => ({ events: [] }), cacheTtl: () => null, workingTree: tree.workingTree,
+    });
+    const driver = createDshSourceDriver({ sessionId: id, onDiagnostics: () => {}, qualifyCalls: () => qualified });
+    watcher.applyHarnessFrame(driver.install(log.events.slice(0, cut + 1)));
+    for (const frame of driver.drain()) watcher.applyHarnessFrame(frame);
+    if (scores !== null) assert.deepEqual(watcher.applyScores(scores).rejected, []);
+    advanceRateLampToCurrent(watcher, id);
+    return { watcher, clocks: clocksOf(id), bDefault: watcher.readRateLampFrame(0).status.B_default };
+  }
+
+  // The table fed the log one event at a time, scored just ahead of the first carrier, each cut's reading kept.
+  async function feedThrough({ id, qualified, scoresAt = carrierAt }) {
+    const tree = editableTree(log.disks[0]);
+    const { table, ready } = await tableOver(tree, { qualified });
+    await ready(id);
+    const cuts = {};
+    const before = {};
+    log.events.forEach((event, index) => {
+      if (index === scoresAt) assert.deepEqual(table.get(id).watcher.applyScores(SCORED).rejected, []);
+      const name = Object.keys(CUTS).find(key => CUTS[key] === index);
+      if (name !== undefined && index > 0) before[name] = getLiveLedger(id) === null ? null : clocksOf(id);
+      tree.set(log.disks[index]);
+      table.feed(id, event);
+      if (name !== undefined) {
+        const { watcher } = table.get(id);
+        cuts[name] = { clocks: clocksOf(id), bDefault: watcher.readRateLampFrame(0).status.B_default, tiers: watcher.scoreCandidates() };
+      }
+    });
+    table.disposeAll();
+    return { cuts, before };
+  }
+
+  test('a qualified budget is replaced from the restored scores, and a call behind a seal is stamped by them', async () => {
+    const subject = await feedThrough({ id: 's-first-read-q', qualified: true });
+    const scored = Object.fromEntries(Object.entries(CUTS).map(([name, at]) => [name, coldAt(at, { scores: SCORED, qualified: true, id: `s-ctl-scored-${name}` })]));
+    const plain = Object.fromEntries(Object.entries(CUTS).map(([name, at]) => [name, coldAt(at, { qualified: true, id: `s-ctl-plain-${name}` })]));
+
+    for (const cut of ['post1', 'seal2', 'post2']) {
+      assert.notEqual(scored[cut].bDefault, plain[cut].bDefault, `${cut}: scoring moves the formal B`);
+      assert.notEqual(billOf(scored[cut].clocks), billOf(plain[cut].clocks), `${cut}: and the budget the prefix gives`);
+      assert.equal(subject.cuts[cut].bDefault, scored[cut].bDefault, `${cut}: the formal B is the scored one`);
+      assert.deepEqual(subject.cuts[cut].clocks, scored[cut].clocks, `${cut}: the budget is the scored one`);
+    }
+    assert.deepEqual(subject.cuts.seal1.clocks, scored.seal1.clocks, 'right behind the first carrier the prefix is the head alone');
+    assert.equal(billOf(subject.cuts.seal1.clocks), 0);
+  });
+
+  test('without a qualified prefix the cursor is anchored at the rebuild, no clock replays, and the next call is stamped by the restored scores', async () => {
+    const id = 's-first-read-plain';
+    const subject = await feedThrough({ id, qualified: false });
+    assert.ok(billOf(subject.before.seal1) > 0, 'precondition: the calls ahead of the seal moved the clocks');
+    const { lastAppliedFoldedCallSeq: cursorBefore, ...clocksBefore } = subject.before.seal1;
+    const { lastAppliedFoldedCallSeq: cursor, ...clocksAfter } = subject.cuts.seal1.clocks;
+    assert.deepEqual(clocksAfter, clocksBefore, 'the rebuilt samples are not integrated again');
+    assert.ok(cursor <= cursorBefore, 'the cursor stands at the rebuilt tail');
+
+    const post = (qualified, scores) => coldAt(CUTS.post1, { scores, qualified: false, id: `s-ctl-${scores === null ? 'plain' : 'scored'}-post` }).watcher.readRateLampFrame(0).samples.at(-1).deltaW;
+    const withScores = post(false, SCORED);
+    const withoutScores = post(false, null);
+    assert.notEqual(withScores, withoutScores, 'precondition: scoring moves the call\'s increment');
+    assert.ok(Math.abs(billOf(subject.cuts.post1.clocks) - billOf(subject.cuts.seal1.clocks) - withScores) < 1e-9,
+      'the call behind the seal advances the budget by the restored fold\'s increment');
+  });
+});
+
+// ── The readings a rewind takes again ────────────────────────────────────────
+
+// A rewind values each point from the readings the live run made of the files, so a disk that has changed under them
+// since moves nothing. The carrier is fed against a tree whose files hold fewer lines than they did, and every other event
+// against the tree the live run had.
+describe('a seal rewinds over the readings the live run made of the files', () => {
+  const reading = (file, lines) => ({ name: 'read', args: { file_path: file.replace('/repo/', '') }, text: readResultText(file, lines), disk: ON_V2 });
+  const READS = [reading(B, B_LINES), reading(C, C_LINES), reading(D, D_LINES), reading(NOTES, NOTES_LINES)];
+  // A file with its first line alone is worth its header and one row, less than the rows the live run held of it.
+  const REVISED = { ...ON_V2, [B]: linesText(B_LINES.slice(0, 1)), [C]: linesText(C_LINES.slice(0, 1)), [D]: linesText(D_LINES.slice(0, 1)) };
+  // The second call's step is the one the carrier takes the usage of: the file the first call read is valued at that
+  // usage, and the file the second read at the usage after it.
+  const LOG = logOf([0, 1, 2, { seal: [1] }, 3], { calls: READS });
+  const sealedOn = (disk) => {
+    const carrier = LOG.events.findIndex(isCarrier);
+    return { events: LOG.events, disks: LOG.disks.map((current, index) => (index === carrier ? disk : current)) };
+  };
+  const samplesOf = watcher => watcher.readRateLampFrame(0).samples.map(({ seq, deltaW, mf }) => ({ seq, deltaW, mf }));
+
+  test('over a disk that changed under the files at the carrier, the baseline, the phases and the increments are those of the same run over the disk it had', () => {
+    const store = newStore();
+    const unchanged = runLive({ store, log: sealedOn(ON_V2) }).rig;
+    const revised = runLive({ log: sealedOn(REVISED) }).rig;
+
+    assert.equal(revised.frames.filter(frame => frame.transition === 'rewind').length, 1);
+    assert.deepEqual(revised.watcher.getHistory().map(point => point.L), [1, 3, 4, 5].map(stockOfStep), 'the second step is gone');
+    assert.deepEqual(baselineOf(revised.watcher), baselineOf(unchanged.watcher));
+    assert.deepEqual(samplesOf(revised.watcher), samplesOf(unchanged.watcher));
+    assert.deepEqual(stateOf(revised.watcher), stateOf(unchanged.watcher));
+    assert.ok(samplesOf(revised.watcher).some(sample => sample.deltaW > 0), 'the increments are priced');
+
+    // A cold install of the same log takes the disk as it finds it, so the files that hold fewer lines are worth less, and their lines past the end match nothing.
+    const cold = (disk) => {
+      const rig = watch({ store, workingTree: editableTree(disk).workingTree });
+      rig.snapshot(sealedOn(ON_V2).events);
+      return rig.watcher;
+    };
+    assert.notDeepEqual(baselineOf(cold(REVISED)), baselineOf(cold(ON_V2)));
+    assert.deepEqual(baselineOf(cold(ON_V2)), baselineOf(unchanged.watcher), 'a cold install over the disk the live run had is the live run');
+    assert.deepEqual(revised.diagnostics, []);
+  });
+
+  test('the point behind the one the carrier took away states the files of the interval it left as that point read them', () => {
+    const log = sealedOn(REVISED);
+    const carrier = log.events.findIndex(isCarrier);
+    const tree = editableTree(log.disks[0]);
+    const rig = watch({ store: newStore(), workingTree: tree.workingTree });
+    rig.snapshot([]);
+    const bDefaultAt = step => rig.watcher.getHistory().find(point => point.L === stockOfStep(step))?.bDefault;
+    let before = null;
+    log.events.forEach((event, index) => {
+      tree.set(log.disks[index]);
+      if (index === carrier) before = { second: bDefaultAt(2), third: bDefaultAt(3) };
+      rig.feed(event);
+    });
+
+    assert.ok(before.second < before.third, 'precondition: the third point holds a file the second does not');
+    assert.equal(bDefaultAt(2), undefined, 'the second point is gone');
+    // The first file was valued at the second point, the second file at the third; the third point of the rewind holds both.
+    assert.equal(bDefaultAt(3), before.third);
   });
 });

@@ -15,12 +15,12 @@ const PRESET = 'E2';
 import { parentMetaParts, quoteFactsOf } from '../dsh/src/client/monitor-model.js';
 import { exportSession } from '../dsh/src/client/monitor-export.js';
 import { CARRIED_WORDING, carriedNote } from '../lib/carried-evidence.js';
-import { INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE } from '../dsh/src/inner-seal.js';
+import { INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE } from '../dsh/src/inner-seal.js';
 import {
   heldInContext, innerMonitorProjection, isMonitorInput, rowsOf, createMonitorAccess, MONITOR_PROJECTION_KEY, PREVIEW_SOURCE_CHARS,
 } from '../dsh/src/inner-monitor-read.js';
 import {
-  assistantMessage, attempt, compactCheckpoint, compactionPrune, ignorableEvent, innerAttempt, innerCall, innerEnd, innerSealCarrier, loadFollowUp, loadPayload, loadReads, prunedResult, readBlockRecord, requestHeader, toolCall, toolResult,
+  assistantMessage, attempt, compactCheckpoint, compactionPrune, ignorableEvent, innerAttempt, innerCall, innerEnd, innerSealCarrier, loadFollowUp, loadPayload, loadReads, prunedResult, readBlockRecord, readOverlapRecord, requestHeader, toolCall, toolResult,
   turnStart, userMessage,
 } from './helpers/dsh-events.js';
 import { newSession } from './helpers/dsh-mode-kit.js';
@@ -220,6 +220,24 @@ test('an end record decides a failed or cancelled status and gives its reason, t
   }
 });
 
+test('an end record that only summarized decides a summarized status with the call it came after kept as it finished, no carrier and no context change, and the state it folds to is one the schema accepts', { skip }, () => {
+  const { source, start, call } = sealOf({ stream: answer(SUMMARIES) });
+  const end = innerEnd({ attempt: start.seq, outcome: 'summarized', reason: '', slots: [{ seqs: [1], text: 'a note' }], verbatimSeqs: [] });
+  const events = [...source, start, call, end];
+
+  const [row] = rowsFor(events);
+
+  assert.equal(row?.status, 'summarized');
+  assert.equal(row?.endedAt, end.time);
+  assert.equal(row?.revision, end.seq);
+  assert.equal(row?.slots, null, 'a summary has no carrier');
+  assert.equal(row?.reason, null, 'an end record with an empty reason records none');
+  assert.equal(row?.contextChange, null);
+  assert.deepEqual(row?.call, { state: 'received', endedAt: CALL_ENDED_AT, finish: 'stop', thrown: null, input: PROMPT, output: SUMMARIES, outputDisplay: 'one\ntwo\nthree', usage: USAGE });
+  const folded = fold(events);
+  assert.deepEqual(projection.stateSchema.parse(JSON.parse(JSON.stringify(folded))), folded);
+});
+
 test('a start and a failed end with no call and no live entry still show the start\'s C tail as the input, cut at PREVIEW_SOURCE_CHARS, and the call as absent', { skip }, () => {
   const tail = 'x'.repeat(PREVIEW_SOURCE_CHARS + 40);
   const { source, start } = sealOf({ tail });
@@ -359,6 +377,25 @@ test('a response that is a complete JSON object of strings reads as its strings 
   assert.equal(cut?.call.outputDisplay, `${a}\n${b}\n${'c'.repeat(PREVIEW_SOURCE_CHARS - 402)}`, 'cut after decoding, not parsed from the cut text');
 });
 
+test('a reply object whose `notes` are strings shows as those strings one to a line, the scores beside them and any other key left out, in the recorded call as in a live entry; a reply whose `notes` are not an object of strings shows as the raw output', { skip }, () => {
+  const displayOf = (text) => {
+    const { source, start, call } = sealOf({ stream: answer(text) });
+    const [recorded] = rowsFor([...source, start, call]);
+    const [live] = rowsFor([...source, start], [entryOf(start, { phase: 'validating', endedAt: CALL_ENDED_AT, stream: answer(text) })]);
+    assert.equal(live?.call.outputDisplay, recorded?.call.outputDisplay, 'a live entry reads as the recorded call will');
+    return recorded?.call.outputDisplay;
+  };
+  assert.equal(displayOf('{"scores":{"/repo/a.js":"S","skill:tdd":"N"},"notes":{"2":"beta\\nline","1":"alpha"}}'), 'alpha\nbeta\nline');
+  assert.equal(displayOf('{"notes":{"1":"alpha"},"scores":"none","remark":1}'), 'alpha');
+  assert.equal(displayOf('{"scores":{},"notes":{}}'), '', 'no notes has no lines');
+  for (const text of [
+    '{"scores":{},"notes":{"1":"x","2":1}}', '{"scores":{},"notes":{"1":["x"]}}', '{"scores":{},"notes":"x"}', '{"scores":{},"notes":["x"]}', '{"scores":{},"notes":null}',
+    '{"scores":{"/repo/a.js":"S"}}', '{"scores":{},"notes":{"1":"one",', '{"scores":{},"notes":{"1":"x"}} trailing',
+  ]) {
+    assert.equal(displayOf(text), text, JSON.stringify(text));
+  }
+});
+
 test('a response that is no complete JSON object of strings shows as the raw output: partial, an array, other JSON, mixed or nested values and text, and one that does not assemble has no display', { skip }, () => {
   const displayOf = (text) => {
     const { source, start, call } = sealOf({ stream: answer(text) });
@@ -410,8 +447,8 @@ test('the revision is the greatest seq of the start, call, end and carrier facts
 test('the projection is keyed session-watcher/inner-monitor, versioned, and starts from a new empty state each time', { skip }, () => {
   assert.equal(projection.key, 'session-watcher/inner-monitor');
   assert.equal(MONITOR_PROJECTION_KEY, projection.key);
-  assert.equal(projection.stateVersion, 19, 'the version of the state whose latest request keeps its dispatched calls and that no longer reads old attributions off a carrier');
-  assert.deepEqual(projection.init(), { attempts: [], handoffs: [], lastMainUsage: null, settlementBefore: null, lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], sessionId: null, source: { epoch: 0, headDone: false, points: [], carriers: [] } });
+  assert.equal(projection.stateVersion, 22, 'the version of the state that also folds the gate calls');
+  assert.deepEqual(projection.init(), { attempts: [], scores: [], gates: [], handoffs: [], walletAlerts: [], lastMainUsage: null, settlementBefore: null, lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], sessionId: null, source: { epoch: 0, headDone: false, points: [], carriers: [] } });
   assert.notEqual(projection.init(), projection.init());
 });
 
@@ -547,6 +584,45 @@ test('a read the guard blocked warns the slot that seals its call as a direct re
   const detail = await access.slot(id, sealed[0].seq, assistant.seq);
   assert.deepEqual(kindsOf(detail), [['read-block'], ['read-block'], [], [], []], 'on the cards of the calls the records name');
   assert.deepEqual(detail.tools.warnings, [], 'every occurrence is placed on a card');
+});
+
+test('a read the guard let through as mostly held warns the slot that seals its call as an overlap, through a record that reads as one of a call of the latest request after a seal, beside a block and never in its place', { skip }, async () => {
+  const first = sealOf();
+  const reads = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => readCall(id, `${id}.js`));
+  const [assistant, ...dispatched] = dispatchedStep(reads, { step: 2 });
+  const answers = reads.map(({ id }) => toolResult({ callId: id, step: 2, text: 'text' }));
+  const unreadable = readOverlapRecord({ callId: 'd', step: 2 });
+  delete unreadable.data.callId;
+  const records = [
+    readOverlapRecord({ callId: 'a', step: 2 }), readOverlapRecord({ callId: 'b', step: 2 }), readOverlapRecord({ callId: 'c', step: 3 }),
+    readOverlapRecord({ callId: 'e', turn: 2, step: 2 }), readOverlapRecord({ callId: 'ghost', step: 2 }), unreadable,
+    readBlockRecord({ callId: 'f', step: 2 }),
+  ];
+  const sealed = sealSteps([assistant, ...dispatched, ...answers]);
+  const log = [...eventsOfSeal(first), assistant, ...dispatched, ...records, ...answers, ...sealed];
+  const folded = fold(log);
+  assert.deepEqual(folded.attempts[1].slotWarnings, { [assistant.seq]: ['read-overlap', 'read-block'] }, 'once for the two reads of the slot');
+  assert.deepEqual(folded.attempts[1].slotDispatches, { [assistant.seq]: [
+    { kind: 'read-overlap', seq: dispatched[0].seq }, { kind: 'read-overlap', seq: dispatched[1].seq }, { kind: 'read-block', seq: dispatched[5].seq },
+  ] });
+  assert.deepEqual(projection.stateSchema.parse(structuredClone(folded)), folded);
+
+  const { access, id } = detailsOver(log);
+  assert.deepEqual((await access.rows(id)).attempts.map(row => row.slotWarnings), [undefined, { [assistant.seq]: ['read-overlap', 'read-block'] }]);
+  const detail = await access.slot(id, sealed[0].seq, assistant.seq);
+  assert.deepEqual(kindsOf(detail), [['read-overlap'], ['read-overlap'], [], [], [], ['read-block']], 'on the cards of the calls the records name');
+  assert.deepEqual(detail.tools.warnings, [], 'every occurrence is placed on a card');
+});
+
+test('a read overlap record before any seal, or after the latest request has moved on, warns nothing, and one that arrives with no dispatch of its call folds to the state it found', { skip }, () => {
+  const [assistant, ...dispatched] = dispatchedStep([readCall('a', 'a.js')], { step: 1 });
+  const early = fold([assistant, ...dispatched, readOverlapRecord({ callId: 'a', step: 1 })]);
+  assert.equal(early.postSeal, null);
+  const sealed = [...eventsOfSeal(sealOf())];
+  const [next, ...nextDispatched] = dispatchedStep([readCall('b', 'b.js')], { step: 3 });
+  const before = fold([...sealed, next, ...nextDispatched]);
+  const moved = fold([...sealed, next, ...nextDispatched, readOverlapRecord({ callId: 'a', step: 1 })]);
+  assert.deepEqual(moved, before);
 });
 
 test('the state a resumed fold reads keeps the dispatched calls of the latest request after a seal, and refuses a request whose calls are no list of call ids and seqs', { skip }, () => {
@@ -882,7 +958,7 @@ test('the state schema accepts the states the fold reaches and refuses any other
   const end = innerEnd({ attempt: start.seq, reason: 'a stray end' });
   const good = fold([...source, start, call, end, carrier]);
   assert.deepEqual(projection.stateSchema.parse(structuredClone(good)), good, 'an attempt that holds every fact');
-  assert.deepEqual(projection.stateSchema.parse(projection.init()), { attempts: [], handoffs: [], lastMainUsage: null, settlementBefore: null, lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], sessionId: null, source: { epoch: 0, headDone: false, points: [], carriers: [] } });
+  assert.deepEqual(projection.stateSchema.parse(projection.init()), { attempts: [], scores: [], gates: [], handoffs: [], walletAlerts: [], lastMainUsage: null, settlementBefore: null, lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], sessionId: null, source: { epoch: 0, headDone: false, points: [], carriers: [] } });
 
   for (const [why, change] of [
     ['an id that is not a seq', attempt => { attempt.id = -1; }],
@@ -971,7 +1047,7 @@ test('rows answers undefined for a session the host holds no instance of and sto
 
   assert.equal(await access.rows('s-not-held'), undefined);
   assert.deepEqual(reads, []);
-  assert.deepEqual(await access.rows(held.id), { attempts: [], handoffs: [] });
+  assert.deepEqual(await access.rows(held.id), { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] });
   assert.deepEqual(reads, ['s-held']);
 });
 
@@ -990,10 +1066,10 @@ test('the rows merge the attempts the projection folded from the session\'s log 
     call: { state: 'generating', endedAt: null, finish: null, thrown: null, input: PROMPT, output: '{"1":"one",', outputDisplay: '{"1":"one",', usage: null },
     contextChange: null, trigger: { q: 1.04, kappa: 1.1 }, stepN: 8, cRatio: 30, epoch: 0,
   };
-  assert.deepEqual(await access.rows(session.id), { attempts: [row], handoffs: [] });
+  assert.deepEqual(await access.rows(session.id), { attempts: [row], handoffs: [], scores: [], gates: [], walletAlerts: [] });
 
   snapshot = streamOf([BLOCK_START, delta('{"1":"one",'), delta('"2":"two"}')]);
-  assert.deepEqual(await access.rows(session.id), { attempts: [{ ...row, call: { ...row.call, output: '{"1":"one","2":"two"}', outputDisplay: 'one\ntwo' } }], handoffs: [] }, 'the stream moves the response and nothing else');
+  assert.deepEqual(await access.rows(session.id), { attempts: [{ ...row, call: { ...row.call, output: '{"1":"one","2":"two"}', outputDisplay: 'one\ntwo' } }], handoffs: [], scores: [], gates: [], walletAlerts: [] }, 'the stream moves the response and nothing else');
 
   snapshot = answer(SUMMARIES);
   attempt.responded({ endedAt: CALL_ENDED_AT });
@@ -1003,6 +1079,9 @@ test('the rows merge the attempts the projection folded from the session\'s log 
       call: { state: 'received', endedAt: CALL_ENDED_AT, finish: 'stop', thrown: null, input: PROMPT, output: SUMMARIES, outputDisplay: 'one\ntwo\nthree', usage: USAGE },
     }],
     handoffs: [],
+    scores: [],
+    gates: [],
+    walletAlerts: [],
   });
 
   attempt.failed(new Error('the summary text is not a JSON object of 3 strings keyed "1" to "3"'), { cancelled: false, cancelReason: undefined });
@@ -1014,7 +1093,98 @@ test('the rows merge the attempts the projection folded from the session\'s log 
       call: { state: 'absent', endedAt: null, finish: null, thrown: null, input: PROMPT, output: null, outputDisplay: null, usage: null },
     }],
     handoffs: [],
+    scores: [],
+    gates: [],
+    walletAlerts: [],
   });
+});
+
+test('a calibration row follows its live entry and end record, keeping legacy tier changes and position but not the whole baseline', { skip }, async () => {
+  const session = newSession('s-score');
+  const { access, monitor } = accessOver(session);
+  const snapshot = answer('{"scores":{},"others":"N"}');
+  const call = { purpose: 'bucket-score', selection: { provider: 'deepseek', model: 'deepseek-v4-pro' }, input: { tail: TAIL_MESSAGE }, stream: snapshot, endedAt: CALL_ENDED_AT };
+  const calibration = monitor.begin(session, { score: { calls: 7 } });
+  calibration.dispatch(requestFor(session.id, () => snapshot));
+  const started = session.snapshotEvents().at(-1);
+  assert.equal(started.type, INNER_ATTEMPT_RECORD_TYPE);
+
+  const flight = (await access.rows(session.id)).scores;
+  assert.deepEqual(flight.map(({ id, status, calls, epoch, change, endedAt }) => ({ id, status, calls, epoch, change, endedAt })), [{ id: started.seq, status: 'generating', calls: 7, epoch: 0, change: null, endedAt: null }]);
+  assert.deepEqual((await access.rows(session.id)).attempts, [], 'and it is no attempt of a seal');
+  const unknown = (await accessOver(session).access.rows(session.id)).scores;
+  assert.deepEqual(unknown.map(({ status }) => status), ['unknown'], 'its start with no end and nothing in flight is unknown');
+
+  calibration.responded({ endedAt: CALL_ENDED_AT });
+  calibration.recordCall(call);
+  const tiers = [{ key: '/repo/a.js', from: 'A', to: 'N' }];
+  calibration.end({ outcome: 'applied', reason: '', change: { tiers, b: { before: 1000, after: 900 }, u: { before: 0, after: 0.25 } } });
+  const end = session.snapshotEvents().at(-1);
+  assert.equal(end.type, INNER_END_RECORD_TYPE);
+  const [row] = (await access.rows(session.id)).scores;
+  assert.deepEqual([row.status, row.reason, row.endedAt, row.revision], ['applied', null, end.time, end.seq]);
+  assert.deepEqual(row.change, { tiers, resources: null, u: { before: 0, after: 0.25 } }, 'a legacy whole baseline is not a historical resource reading');
+  assert.equal(row.call.state, 'received');
+  const reading = createMonitorAccess({
+    sessionOf: id => (id === session.id ? session : undefined),
+    readMonitor: held => projection.stateSchema.parse(JSON.parse(JSON.stringify(fold(held.snapshotEvents())))),
+    live: () => [],
+    kit,
+    readSession: async sessionId => ({ session: { id: sessionId }, inheritedEventCount: 0, events: structuredClone(session.snapshotEvents()) }),
+    readStored: async () => undefined,
+    nextTaskOf: () => null,
+  });
+  const detail = await reading.score(session.id, row.id);
+  assert.deepEqual([detail.row.change, detail.ids.end, detail.response.blocks.map(block => block.text).join('')], [row.change, end.seq, '{"scores":{},"others":"N"}']);
+});
+
+test('a calibration end\'s change reads its resource readings when it records them, whatever else an older record holds: an old whole-baseline key is ignored, equal readings are shown, and an invalid reading or tier refuses the whole change', { skip }, async () => {
+  const tiers = [{ key: '/repo/a.js', from: 'A', to: 'N' }];
+  const u = { before: 0, after: 0.25 };
+  const cases = [
+    ['an old baseline key of any shape and no resources', { tiers, b: 'the whole baseline', u }, { tiers, resources: null, u }],
+    ['an old baseline reading and no resources', { tiers, b: { before: 1000, after: 900 }, u }, { tiers, resources: null, u }],
+    ['no resources and no old key', { tiers, u }, { tiers, resources: null, u }],
+    ['equal readings', { tiers, resources: { before: 0, after: 0 }, u }, { tiers, resources: { before: 0, after: 0 }, u }],
+    ['resources beside an old baseline key', { tiers, resources: { before: 40, after: 30 }, b: { before: 1000, after: 900 }, u }, { tiers, resources: { before: 40, after: 30 }, u }],
+    ['a resources reading that is none', { tiers, resources: 'x', u }, null],
+    ['a tier that is none', { tiers: [{ key: '/repo/a.js', from: 'A' }], u }, null],
+  ];
+  for (const [why, change, expected] of cases) {
+    const session = newSession('s-change');
+    const { access, monitor } = accessOver(session);
+    const calibration = monitor.begin(session, { score: { calls: 1 } });
+    calibration.dispatch(requestFor(session.id, () => answer('{}')));
+    calibration.end({ outcome: 'applied', reason: '', change });
+
+    const [row] = (await access.rows(session.id)).scores;
+    assert.deepEqual(row.change, expected, why);
+    const state = JSON.parse(JSON.stringify(fold(session.snapshotEvents())));
+    const kept = projection.stateSchema.parse(state);
+    assert.equal(kept.scores[0].end.change?.b, undefined, `${why}: the folded state keeps no old baseline`);
+  }
+
+  // A state persisted before the change was read this way still parses, its old key neither read nor shown.
+  const session = newSession('s-persisted');
+  const calibration = accessOver(session).monitor.begin(session, { score: { calls: 1 } });
+  calibration.dispatch(requestFor(session.id, () => answer('{}')));
+  calibration.end({ outcome: 'applied', reason: '', change: { tiers, resources: { before: 40, after: 30 }, u } });
+  const persisted = JSON.parse(JSON.stringify(fold(session.snapshotEvents())));
+  persisted.scores[0].end.change = { tiers, b: { before: 1000, after: 900 }, u };
+  const parsed = projection.stateSchema.parse(persisted);
+  assert.deepEqual(parsed.scores[0].end.change.tiers, tiers);
+});
+
+test('the call of a caller with no row of its own leaves the rows as they were: its attempt, call and completed end are in the log and are no attempt of a seal and no calibration', { skip }, async () => {
+  const session = newSession('s-third');
+  const { access, monitor } = accessOver(session);
+  const snapshot = answer('hello');
+  const third = monitor.begin(session);
+  third.dispatch(requestFor(session.id, () => snapshot));
+  third.recordCall({ purpose: 'a-third-caller', selection: { provider: 'deepseek', model: 'deepseek-v4-pro' }, input: { tail: TAIL_MESSAGE }, stream: snapshot, endedAt: CALL_ENDED_AT });
+  third.end({ outcome: 'completed', reason: '' });
+  assert.deepEqual(session.snapshotEvents().slice(-3).map(event => event.type), [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE]);
+  assert.deepEqual(await access.rows(session.id), { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] });
 });
 
 test('a session\'s rows carry the attempts of that session alone, in flight or recorded', { skip }, async () => {
@@ -1030,7 +1200,7 @@ test('a session\'s rows carry the attempts of that session alone, in flight or r
 
   assert.deepEqual((await access.rows(first.id)).attempts.map(row => [row.id, row.status]), [[first.snapshotEvents().at(-1).seq, 'generating']]);
   assert.deepEqual((await access.rows(second.id)).attempts.map(row => [row.id, row.status]), [[second.snapshotEvents().at(-2).seq, 'failed']]);
-  assert.deepEqual(await access.rows(idle.id), { attempts: [], handoffs: [] });
+  assert.deepEqual(await access.rows(idle.id), { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] });
 });
 
 test('a failing projection read is not caught by the access: the error reaches its caller', { skip }, async () => {
@@ -1109,9 +1279,9 @@ function conversation({ withTools = true, askText = 'please work', calls = [{ id
 }
 
 // The start, the call that names it, the prune and the carrier of a seal over `conv`, the carrier's B being `changes` when given; `conv.header` is not among them.
-function sealedOver(conv, { tail = LONG_PROMPT, stream = answer(SUMMARIES), slots = conv.slots, changes, carrierCache, request = { headerSeq: conv.header.seq, tools: { count: TOOLS.length } } } = {}) {
+function sealedOver(conv, { tail = LONG_PROMPT, stream = answer(SUMMARIES), slots = conv.slots, changes, carrierCache, scores, request = { headerSeq: conv.header.seq, tools: { count: TOOLS.length } } } = {}) {
   const start = innerAttempt({ range: conv.range, tail, request });
-  const call = innerCall({ range: conv.range, tail, stream, endedAt: CALL_ENDED_AT, attempt: start.seq, carrierCache });
+  const call = innerCall({ range: conv.range, tail, stream, endedAt: CALL_ENDED_AT, attempt: start.seq, carrierCache, scores });
   const prune = compactionPrune(conv.ask);
   const carrier = innerSealCarrier({ sourceEventSeqs: [call.seq, prune.seq, ...conv.range, conv.original.seq], slots, changes });
   return { start, call, prune, carrier };
@@ -1136,6 +1306,26 @@ function detailsOver(events, { live = [], readSession, read = events } = {}) {
   });
   return { access, reads, id: held.id };
 }
+
+test('the call detail carries the scores its call record holds as they are, and null where the record holds none or no object, the call is still live, or none is recorded', { skip }, async () => {
+  const conv = conversation();
+  const detailOf = async (events, options) => {
+    const over = detailsOver(events, options);
+    return over.access.call(over.id, events.find(event => event.type === 'plugin:session-watcher/inner-attempt').seq);
+  };
+  const given = { '/repo/a.js': 'S', 'skill:tdd': 'Q', 'unlisted.js': 3 };
+  const scored = sealedOver(conv, { scores: given });
+  assert.deepEqual((await detailOf([conv.header, ...conv.source, scored.start, scored.call, scored.prune, scored.carrier]))?.scores, given);
+
+  for (const scores of [undefined, null, 'S', ['S']]) {
+    const bare = sealedOver(conv, { scores });
+    assert.equal((await detailOf([conv.header, ...conv.source, bare.start, bare.call, bare.prune, bare.carrier]))?.scores, null, JSON.stringify(scores));
+  }
+
+  const { start } = sealedOver(conv);
+  assert.equal((await detailOf([conv.header, ...conv.source, start], { live: [entryOf(start)] }))?.scores, null, 'a live entry has none');
+  assert.equal((await detailOf([conv.header, ...conv.source, start]))?.scores, null, 'no call is recorded');
+});
 
 test('the call of a recorded attempt answers the row the list shows with the ids of its facts and its timing, from one read of the session log', { skip }, async () => {
   const conv = conversation();
