@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session Watcher JavaScript 语法",
+    "description": "让 Session Watcher 能读懂 JavaScript 和 JSX 文件的结构，按符号估算会话所持内容。语法文件就在本包里；在 Session Watcher 的设置页查看和切换。"
+  }
+}

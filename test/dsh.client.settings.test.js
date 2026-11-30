@@ -632,3 +632,203 @@ test('the page shows the Responses breakpoint switch under the carrier cache swi
   assert.equal(carrierChecked(row(CARRIER('on'), RESPONSES({ on: true }))), 'true');
   assert.equal(carrierChecked(row(CARRIER('off'), RESPONSES({ on: true }))), 'false');
 });
+
+// ── The optional syntax bundles ──────────────────────────────────────────────
+
+const GROUP_INSTALL = { name: '@x/grammar-javascript', version: '0.1.0' };
+const GRAMMARS = (groups = [{ id: 'javascript', selected: false, state: 'disabled' }], extra = {}) => ({
+  getSnapshot: () => ({ state: 'ready', groups, busy: false, outcome: null, ...extra }), subscribe: () => () => {}, load: async () => {}, set: async () => {},
+});
+const grammarControl = html => controlOf(html, 'settings.grammar.javascript.title');
+const OUTCOME_NAMES = ['enabled', 'disabled', 'restart-required', 'asset-failed', 'not-confirmed', 'failed', 'busy', 'unavailable', 'install-confirmation-required', 'install-failed', 'install-unconfirmed'];
+
+test('the grammar store reads the status without a session and asks for a change as the owner\'s, naming the group and the state wanted: a forbidden answer hides the rows, a refusal or a transport failure leaves what was shown, the answer to a change is kept beside the status read again, and a second request meanwhile is not sent', async (t) => {
+  const asked = [];
+  const answers = {
+    'grammar/status': { ok: true, value: { groups: [{ id: 'javascript', state: 'disabled' }] } }, 'grammar/set': { ok: true, value: { outcome: 'enabled' } },
+  };
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let hold = false;
+  const { entry } = mounted(t, {
+    rpcCall: async (channel, endpoint, payload) => {
+      asked.push({ channel, endpoint, payload });
+      if (answers[endpoint] === 'throw') throw new Error('the transport failed');
+      if (hold && endpoint === 'grammar/set') await gate;
+      return answers[endpoint];
+    },
+  });
+  const { grammars } = entry.options.inject();
+  assert.deepEqual(grammars.getSnapshot(), { state: 'loading', groups: [], busy: false, outcome: null }, 'nothing is shown before the host has answered');
+  await grammars.load();
+  assert.deepEqual(asked, [{ channel: '/session-watcher', endpoint: 'grammar/status', payload: {} }]);
+  assert.deepEqual(grammars.getSnapshot(), { state: 'ready', groups: [{ id: 'javascript', state: 'disabled' }], busy: false, outcome: null });
+
+  answers['grammar/status'] = 'throw';
+  await grammars.load();
+  answers['grammar/status'] = { ok: false, error: { code: 'unknown_endpoint', message: 'unknown endpoint', details: {} } };
+  await grammars.load();
+  assert.equal(grammars.getSnapshot().groups[0].state, 'disabled', 'a host that cannot answer leaves what was shown');
+
+  answers['grammar/status'] = { ok: true, value: { groups: [{ id: 'javascript', state: 'ready' }] } };
+  asked.length = 0;
+  hold = true;
+  const first = grammars.set('javascript', true);
+  const second = grammars.set('javascript', false);
+  assert.equal(grammars.getSnapshot().busy, true);
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(asked.map(({ endpoint, payload }) => [endpoint, payload]), [['grammar/set', { group: 'javascript', enabled: true }], ['grammar/status', {}]], 'one request, then a read');
+  assert.deepEqual(grammars.getSnapshot(), { state: 'ready', groups: [{ id: 'javascript', state: 'ready' }], busy: false, outcome: { group: 'javascript', outcome: 'enabled' } });
+
+  hold = false;
+  answers['grammar/set'] = 'throw';
+  await grammars.set('javascript', false);
+  assert.deepEqual(grammars.getSnapshot().outcome, { group: 'javascript', outcome: 'failed' });
+  answers['grammar/set'] = { ok: true, value: { outcome: 'asset-failed', reason: 'asset-invalid', asset: 'tree-sitter-javascript.wasm' } };
+  await grammars.set('javascript', true);
+  assert.deepEqual(grammars.getSnapshot().outcome, { group: 'javascript', outcome: 'asset-failed', reason: 'asset-invalid', asset: 'tree-sitter-javascript.wasm' });
+
+  answers['grammar/status'] = { ok: false, error: { code: 'forbidden', message: 'owner only', details: {} } };
+  await grammars.load();
+  assert.deepEqual(grammars.getSnapshot(), { state: 'hidden', groups: [], busy: false, outcome: null });
+});
+
+test('a change notice is the answer to that change alone: it is shown after the change\'s own status read and goes when a later status read succeeds, a failed read leaves it with the rest of what was shown', async (t) => {
+  const answers = {
+    'grammar/status': { ok: true, value: { groups: [{ id: 'javascript', selected: false, state: 'disabled' }] } }, 'grammar/set': { ok: true, value: { outcome: 'enabled' } },
+  };
+  const { entry } = mounted(t, {
+    rpcCall: async (channel, endpoint) => {
+      if (answers[endpoint] === 'throw') throw new Error('the transport failed');
+      return answers[endpoint];
+    },
+  });
+  const { grammars } = entry.options.inject();
+  await grammars.load();
+  answers['grammar/status'] = { ok: true, value: { groups: [{ id: 'javascript', selected: true, state: 'ready' }] } };
+  await grammars.set('javascript', true);
+  assert.deepEqual(grammars.getSnapshot(), { state: 'ready', groups: [{ id: 'javascript', selected: true, state: 'ready' }], busy: false, outcome: { group: 'javascript', outcome: 'enabled' } }, 'the notice of the change that was just asked for is shown');
+
+  answers['grammar/status'] = 'throw';
+  await grammars.load();
+  assert.deepEqual(grammars.getSnapshot().outcome, { group: 'javascript', outcome: 'enabled' }, 'a read that failed knows nothing newer');
+
+  answers['grammar/status'] = { ok: true, value: { groups: [{ id: 'javascript', selected: false, state: 'disabled' }] } };
+  await grammars.load();
+  assert.deepEqual(grammars.getSnapshot(), { state: 'ready', groups: [{ id: 'javascript', selected: false, state: 'disabled' }], busy: false, outcome: null }, 'the page opened again after the plugin was switched elsewhere shows the new selection and no notice of the old change');
+
+  answers['grammar/status'] = { ok: false, error: { code: 'forbidden', message: 'owner only', details: {} } };
+  await grammars.load();
+  assert.deepEqual(grammars.getSnapshot(), { state: 'hidden', groups: [], busy: false, outcome: null });
+});
+
+test('a group the host reports as not installed is installed only through the owner\'s confirmation: switching on opens it and asks the host nothing, cancelling closes it, confirming asks once with the literal confirmation and the version the page showed and nothing else, and a confirmation nobody opened, or one that outlives its reading, sends nothing', async (t) => {
+  const asked = [];
+  const answers = {
+    'grammar/status': { ok: true, value: { groups: [{ id: 'javascript', state: 'not-installed', install: GROUP_INSTALL }] } },
+    'grammar/set': { ok: true, value: { outcome: 'enabled', installed: true } },
+  };
+  const { entry } = mounted(t, { rpcCall: async (channel, endpoint, payload) => { asked.push([endpoint, payload]); return answers[endpoint]; } });
+  const { grammars } = entry.options.inject();
+  const sets = () => asked.filter(([endpoint]) => endpoint === 'grammar/set');
+  await grammars.load();
+  await grammars.confirmInstall();
+  assert.deepEqual(sets(), [], 'nobody opened a confirmation');
+  await grammars.set('javascript', true);
+  assert.equal(grammars.getSnapshot().confirming, 'javascript');
+  assert.deepEqual(sets(), [], 'switching on asks the host nothing yet');
+  grammars.cancelInstall();
+  assert.equal('confirming' in grammars.getSnapshot(), false);
+  await grammars.confirmInstall();
+  assert.deepEqual(sets(), [], 'a cancelled confirmation sends nothing');
+
+  await grammars.set('javascript', true);
+  answers['grammar/status'] = { ok: true, value: { groups: [{ id: 'javascript', state: 'ready' }] } };
+  await grammars.confirmInstall();
+  assert.deepEqual(sets(), [['grammar/set', { group: 'javascript', enabled: true, confirmInstall: true, version: GROUP_INSTALL.version }]]);
+  assert.deepEqual(grammars.getSnapshot(), { state: 'ready', groups: [{ id: 'javascript', state: 'ready' }], busy: false, outcome: { group: 'javascript', outcome: 'enabled', installed: true } });
+
+  // A confirmation does not outlive the reading it was opened for.
+  answers['grammar/status'] = { ok: true, value: { groups: [{ id: 'javascript', state: 'not-installed', install: GROUP_INSTALL }] } };
+  await grammars.load();
+  await grammars.set('javascript', true);
+  assert.equal(grammars.getSnapshot().confirming, 'javascript');
+  answers['grammar/status'] = { ok: true, value: { groups: [{ id: 'javascript', state: 'disabled' }] } };
+  await grammars.load();
+  assert.equal('confirming' in grammars.getSnapshot(), false);
+  // A group that is installed switches without one.
+  asked.length = 0;
+  await grammars.set('javascript', true);
+  assert.deepEqual(sets(), [['grammar/set', { group: 'javascript', enabled: true }]]);
+});
+
+test('the page shows each syntax group the host reports with its switch, the saved selection and what runs told apart: the switch shows what is saved, the usable or not usable reading is worded on its own, the install offered and confirmed in the owner\'s own words, and nothing while the answer is awaited or the caller is not the owner', (t) => {
+  const { entry } = mounted(t);
+  const row = (grammars, extra = {}) => page(entry, { grammars, ...extra });
+  for (const hidden of ['loading', 'hidden']) assert.doesNotMatch(row(GRAMMARS([], { state: hidden })), /data-sw-grammar/, hidden);
+  const group = (selected, state, more = {}) => GRAMMARS([{ id: 'javascript', selected, state, ...more }]);
+  const key = name => `${NS}:settings.grammar.${name}`;
+
+  const off = row(GRAMMARS());
+  assert.match(off, /data-sw-grammar/);
+  for (const name of ['settings.group.grammar', 'settings.grammar.description', 'settings.grammar.javascript.title']) assert.ok(off.includes(`${NS}:${name}`), name);
+  assert.equal(checkedOf(grammarControl(off)), 'false');
+  assert.equal(heldOff(grammarControl(off)), false);
+  for (const name of ['ready', 'loading', 'pending', 'pluginFailed', 'failed', 'offRunning.ready', 'offRunning.unusable']) assert.ok(!off.includes(key(name)), `saved off and nothing running says nothing of ${name}`);
+
+  // What is saved is what the switch shows, whatever the running reading: it can then be switched off from every state a selection leads to.
+  const ready = row(group(true, 'ready'));
+  assert.equal(checkedOf(grammarControl(ready)), 'true');
+  assert.ok(ready.includes(key('ready')), 'a mounted and validated grammar is in use');
+  for (const [state, name] of [['loading', 'loading'], ['pending', 'pending'], ['plugin-failed', 'pluginFailed'], ['failed', 'failed']]) {
+    const html = row(group(true, state, { reason: 'asset-invalid', asset: 'tree-sitter-javascript.wasm' }));
+    assert.ok(html.includes(key(name)), state);
+    assert.ok(!html.includes(key('ready')), `${state}: a reading that is not confirmed usable is not told as in use`);
+    assert.equal(checkedOf(grammarControl(html)), 'true', `${state}: saved on is shown on`);
+    assert.equal(heldOff(grammarControl(html)), false, `${state}: and can be switched off`);
+  }
+  const failed = row(group(true, 'failed', { reason: 'asset-invalid', asset: 'tree-sitter-javascript.wasm' }));
+  assert.ok(failed.includes(key('reason.asset-invalid')) && failed.includes('tree-sitter-javascript.wasm'), 'the reason and the file at fault');
+
+  // Saved off while the grammar still runs: shown off, and told as still running, never as stopped.
+  const stillReady = row(group(false, 'ready'));
+  assert.equal(checkedOf(grammarControl(stillReady)), 'false');
+  assert.ok(stillReady.includes(key('offRunning.ready')) && !stillReady.includes(key('ready')));
+  for (const state of ['loading', 'failed']) {
+    const html = row(group(false, state, { reason: 'asset-invalid', asset: 'tree-sitter-javascript.wasm' }));
+    assert.equal(checkedOf(grammarControl(html)), 'false', state);
+    assert.ok(html.includes(key('offRunning.unusable')) && !html.includes(key('offRunning.ready')), state);
+  }
+
+  for (const reason of ['unreadable', 'damaged']) {
+    const html = row(GRAMMARS([{ id: 'javascript', state: 'unavailable', reason }]));
+    assert.ok(html.includes(`${NS}:settings.grammar.unavailable.${reason}`), reason);
+    assert.equal(heldOff(grammarControl(html)), true, reason);
+  }
+  const unavailable = row(GRAMMARS([{ id: 'javascript', state: 'unavailable' }]));
+  assert.ok(unavailable.includes(`${NS}:settings.grammar.unavailable`) && heldOff(grammarControl(unavailable)));
+  assert.equal(heldOff(grammarControl(row(GRAMMARS(undefined, { busy: true })))), true, 'the control is held while a change runs');
+
+  const named = key => `${NS}:${key}${JSON.stringify(GROUP_INSTALL)}`.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+  const offered = row(GRAMMARS([{ id: 'javascript', state: 'not-installed', install: GROUP_INSTALL }]));
+  assert.ok(offered.includes(named('settings.grammar.notInstalled')), 'the package and version');
+  assert.doesNotMatch(offered, /data-sw-grammar-install/, 'no confirmation is open');
+  const asking = row(GRAMMARS([{ id: 'javascript', state: 'not-installed', install: GROUP_INSTALL }], { confirming: 'javascript' }));
+  assert.ok(asking.includes(named('settings.grammar.install.confirm')));
+  assert.match(asking, /role="alertdialog"/);
+  for (const control of ['accept', 'cancel']) assert.match(asking, new RegExp(`data-sw-grammar-install-${control}`));
+  const running = row(GRAMMARS([{ id: 'javascript', state: 'not-installed', install: GROUP_INSTALL }], { confirming: 'javascript', busy: true }));
+  assert.ok(running.includes(`${NS}:settings.grammar.install.running`) && !asking.includes('install.running'));
+  assert.equal(heldOff(running.match(/<button[^>]*data-sw-grammar-install-accept[^>]*>/)[0]), true);
+
+  for (const name of OUTCOME_NAMES) {
+    const html = row(GRAMMARS(undefined, { outcome: { group: 'javascript', outcome: name } }));
+    assert.ok(html.includes(`${NS}:settings.grammar.outcome.${name}`), name);
+    assert.equal([...html.matchAll(/data-sw-grammar-outcome/g)].length, 1, name);
+  }
+  assert.doesNotMatch(off, /data-sw-grammar-outcome/);
+  assert.ok(row(GRAMMARS(undefined, { outcome: { group: 'javascript', outcome: 'enabled', installed: true } })).includes(`${NS}:settings.grammar.outcome.installed-enabled`));
+  assert.ok(row(GRAMMARS(undefined, { outcome: { group: 'javascript', outcome: 'install-failed', reason: 'network' } })).includes(`${NS}:settings.grammar.outcome.install-failed.reason{&quot;reason&quot;:&quot;network&quot;}`));
+  assert.ok(row(GRAMMARS(undefined, { outcome: { group: 'javascript', outcome: 'asset-failed', reason: 'asset-invalid', asset: 'tree-sitter-javascript.wasm' } })).includes(`${NS}:settings.grammar.reason.asset-invalid`));
+});

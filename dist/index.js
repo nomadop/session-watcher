@@ -54,7 +54,7 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.12.0",
+      version: "0.12.1",
       description: "Local Claude Code context-cost monitor, transcript replay, buckets, and handoff",
       type: "module",
       license: "MIT",
@@ -3793,7 +3793,7 @@ var init_carried_evidence = __esm({
 });
 
 // lib/resource-key.js
-var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf;
+var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf, SCORE_TIERS;
 var init_resource_key = __esm({
   "lib/resource-key.js"() {
     SKILL_RESOURCE_PREFIX = "skill:";
@@ -3801,6 +3801,7 @@ var init_resource_key = __esm({
     skillKeyOf = (name2) => `${SKILL_RESOURCE_PREFIX}${name2}`;
     skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length);
     defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
+    SCORE_TIERS = Object.freeze(["N", "R", "S", "A"]);
   }
 });
 
@@ -4024,7 +4025,7 @@ async function loadedHandoffPayload(core, { store, turnPageBuilder, dialogueSour
     return { ...core, turn_page_error: "turn_page_unavailable" };
   }
 }
-var INVALID_SCORES_MESSAGE, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE;
+var quotedTiers, INVALID_SCORES_MESSAGE, APPLY_SCORES_WORDS, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE;
 var init_wire = __esm({
   "lib/wire.js"() {
     init_rate_lamp_manager();
@@ -4037,7 +4038,13 @@ var init_wire = __esm({
     init_working_tree_text();
     init_resource_key();
     init_resource_list();
-    INVALID_SCORES_MESSAGE = 'Body must contain { scores: { key: "N"|"R"|"S"|"A" } }';
+    quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator);
+    INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`;
+    APPLY_SCORES_WORDS = {
+      tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill counts at N or A, and an R or S for it counts as N.",
+      scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
+      others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out; omit to leave them unchanged`
+    };
     INVALID_BUCKET_FILE_MESSAGE = "Body must contain { path: string }";
     NOT_HELD_MESSAGE = "The path is not held in the current context.";
   }
@@ -51087,10 +51094,10 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     for (const [key, value] of Object.entries(scores)) {
       if (!held.has(key)) {
         rejected.push({ code: "unknown_resource", key, value });
-      } else if (!(isSkillKey(key) ? SKILL_TIERS : FILE_TIERS).has(value)) {
+      } else if (!SCORE_TIERS.includes(value)) {
         rejected.push({ code: "invalid_tier", key, value });
       } else {
-        entries.push([key, value]);
+        entries.push([key, effectiveTierOf(key, value)]);
       }
     }
     return { entries, rejected, held };
@@ -51157,7 +51164,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     refreshReadPolicies
   };
 }
-var USAGE_KEYS, FILE_TIERS, SKILL_TIERS, SETTLEMENT_EPSILON;
+var USAGE_KEYS, SKILL_COUNTED_TIERS, effectiveTierOf, SETTLEMENT_EPSILON;
 var init_engine = __esm({
   "lib/measurement/engine.js"() {
     init_constants();
@@ -51171,8 +51178,8 @@ var init_engine = __esm({
     init_frame_scorer();
     init_resource_key();
     USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
-    FILE_TIERS = /* @__PURE__ */ new Set(["N", "R", "S", "A"]);
-    SKILL_TIERS = /* @__PURE__ */ new Set(["N", "A"]);
+    SKILL_COUNTED_TIERS = /* @__PURE__ */ new Set(["N", "A"]);
+    effectiveTierOf = (resourceKey, tier) => isSkillKey(resourceKey) && !SKILL_COUNTED_TIERS.has(tier) ? defaultTierOf(resourceKey) : tier;
     SETTLEMENT_EPSILON = 1e-6;
   }
 });
@@ -60830,10 +60837,13 @@ __export(symbol_outline_exports, {
   REGEX_EXTS: () => REGEX_EXTS,
   canExtract: () => canExtract,
   extractSymbolInstances: () => extractSymbolInstances,
+  grammarExtensions: () => grammarExtensions,
   initParser: () => initParser,
   isGrammarLoaded: () => isGrammarLoaded,
+  isOutlinable: () => isOutlinable,
   isSupported: () => isSupported,
   loadGrammar: () => loadGrammar,
+  loadGrammarBytes: () => loadGrammarBytes,
   prepareSymbolGrammar: () => prepareSymbolGrammar,
   prepareSymbolGrammars: () => prepareSymbolGrammars,
   symbolPort: () => symbolPort
@@ -60845,6 +60855,9 @@ import nodeModule from "node:module";
 function isGrammarLoaded(ext) {
   return grammars.has(EXT_TO_GRAMMAR[ext]);
 }
+function grammarExtensions(file) {
+  return Object.keys(EXT_TO_GRAMMAR).filter((ext) => EXT_TO_GRAMMAR[ext] === file);
+}
 function isSupported(ext) {
   ext = ext.toLowerCase();
   return ext in EXT_TO_GRAMMAR || REGEX_EXTS.has(ext);
@@ -60854,11 +60867,11 @@ function canExtract(ext) {
   if (REGEX_EXTS.has(ext)) return true;
   return parserReady && isGrammarLoaded(ext);
 }
-function initParser({ wasmDir } = {}) {
+function initParser({ wasmDir, packageCore = false } = {}) {
   if (parserReady) return Promise.resolve();
   if (initPromise) return initPromise;
   if (wasmDir) _wasmDir = wasmDir;
-  initPromise = Parser.init({ locateFile: (file) => join9(_wasmDir, file) }).then(() => {
+  initPromise = Parser.init(packageCore ? void 0 : { locateFile: (file) => join9(_wasmDir, file) }).then(() => {
     parser = new Parser();
     parserReady = true;
   }).catch((err2) => {
@@ -60881,6 +60894,12 @@ function loadGrammar(ext, { wasmDir } = {}) {
   });
   grammarPromises.set(file, promise);
   return promise;
+}
+async function loadGrammarBytes(bytes) {
+  await initParser({ packageCore: true });
+  const language = await Language.load(bytes);
+  parser.setLanguage(language);
+  return language;
 }
 function packageWasmDir(specifier) {
   try {
@@ -60955,14 +60974,14 @@ function getLanguage(ext) {
   const file = EXT_TO_GRAMMAR[ext];
   return file ? grammars.get(file) : void 0;
 }
-function parse3(code, ext) {
-  const lang = getLanguage(ext);
+function parse3(code, ext, language) {
+  const lang = language ?? getLanguage(ext);
   if (!lang) return null;
   parser.setLanguage(lang);
   return parser.parse(code);
 }
-function withTree(code, ext, fn) {
-  const tree = parse3(code, ext);
+function withTree(code, ext, language, fn) {
+  const tree = parse3(code, ext, language);
   if (!tree) return null;
   try {
     return fn(tree);
@@ -61097,8 +61116,8 @@ function _scanMarkdown(sourceLines) {
   }
   return symbols;
 }
-function _extractTreeSymbols(code, ext) {
-  return withTree(code, ext, (tree) => {
+function _extractTreeSymbols(code, ext, language) {
+  return withTree(code, ext, language, (tree) => {
     const lang = EXT_TO_LANG[ext] || "javascript";
     return _extractFromTree(tree, ext, lang);
   }) || [];
@@ -61106,11 +61125,11 @@ function _extractTreeSymbols(code, ext) {
 function isOutlinable(code) {
   return code.length <= MAX_SYMBOL_FILE_BYTES;
 }
-function extractSymbolInstances(code, ext) {
+function extractSymbolInstances(code, ext, language) {
   ext = ext.toLowerCase();
   if (!isOutlinable(code)) return [];
   if (ext === ".md") return _scanMarkdown(splitLines(code));
-  return _extractTreeSymbols(code, ext);
+  return _extractTreeSymbols(code, ext, language);
 }
 function _extractFromTree(tree, ext, lang) {
   const symbols = [];
@@ -61329,6 +61348,9 @@ init_wire();
 // lib/real-path.js
 import { realpathSync } from "node:fs";
 var realPathOf = realpathSync.native;
+
+// index.js
+init_resource_key();
 
 // lib/launcher.js
 import { join as join3 } from "node:path";
@@ -61709,11 +61731,11 @@ if (__selfReal === __argvReal) {
       return body2.error ? reply(body2) : textReply(scoreCandidatesText(body2.candidates, places));
     });
     mcpServer.registerTool("apply_scores", {
-      description: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill takes N or A.",
+      description: APPLY_SCORES_WORDS.tool,
       // `z.any()` keeps the dynamic keys, an own `__proto__` among them, for the route's own check.
       inputSchema: {
-        scores: z.any().describe(`{ "<key>": "N" | "R" | "S" | "A" } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`),
-        others: z.enum(["N", "A"]).optional().describe('"N" | "A": the tier of every resource scores leaves out; omit to leave them unchanged')
+        scores: z.any().describe(APPLY_SCORES_WORDS.scores),
+        others: z.enum(SCORE_TIERS).optional().describe(APPLY_SCORES_WORDS.others)
       },
       annotations: { readOnlyHint: false }
     }, async ({ scores, others }) => {

@@ -74,6 +74,10 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 **回本** 页把每个分段里压缩的节省和成本记在一起，召回也计价：纯召回请求单独计作成本，召回结果的驻留从节省里冲减。图中分段 #1 的结算以亏损收尾，分段 #2 的累计盈亏先落到零线以下，之后回本。单位是读价 token，按本会话的缓存写读价比折算，不是账单。
 
+## 语法轮廓
+
+按 S 档估算的文件按符号计量，这需要对应语言的语法，而插件本身不带语法。它们以可选 bundle 提供，JavaScript 与 JSX、TypeScript 与 TSX、Python 各一个；在 设置 → Session Watcher → 语法轮廓 里，经 owner 确认后按精确版本安装，并可开关。运行中的主机尚无某种语言的已验证语法（需其 bundle 已安装、开启并通过检查，仅保存了开关不算）时，它的文件按 S 档估算与按 R 档相同；你选的 S 档保持不变，Markdown 仍按标题分组。升级也不会替你安装任何东西。涉及的包、该行显示的内容和语法文件未通过检查时的处理见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/#syntax-outlines)。
+
 ## 数据与限制
 
 - 插件读取它所加载进的 DSH 主机的会话事件日志，以及日志里提到的文件。它把状态写在 `~/.session-watcher` 下，与 Claude Code 插件共用；准备中的交接还会把它的轮次笔记作为工作文件放在系统临时目录。插件不上传任何内容，也没有遥测；agent 发给模型 provider 的内容是主机的常规流量，包括交接文本。

@@ -170,22 +170,56 @@ test('a file at N contributes nothing and stays a candidate and a row, and a ski
   assert.equal(engine.getStatus().bDefault, dead + 100, 'the skill scored at A is the dead and its resident total');
 });
 
-test('a skill is scored at N or A, the tiers R and S are refused for it, and the rows carry the tier', () => {
+test('a skill counts at N or A: the tiers R and S resolve to its default N, over an A as over an N, and the rows carry the tier', () => {
   const engine = makeEngine();
   engine.ingest([resident(TDD, 100), ...POINT_1]);
   const dead = 10_000 - 700;
   const rows = () => Object.fromEntries(engine.getBucketData().paths.map(row => [row.path, row.tier]));
   assert.deepEqual(rows(), { [A]: 'A', [TDD]: 'N' });
   assert.equal(engine.getStatus().bDefault, dead + 300);
-  assert.deepEqual(engine.applyScores({ [TDD]: 'R' }), { changed: false, rejected: [{ code: 'invalid_tier', key: TDD, value: 'R' }] });
-  assert.deepEqual(engine.applyScores({ [TDD]: 'S' }).rejected, [{ code: 'invalid_tier', key: TDD, value: 'S' }]);
+  assert.deepEqual(engine.applyScores({ [TDD]: 'R' }), { changed: false, rejected: [] }, 'an R of an N skill is its default');
+  assert.deepEqual(engine.applyScores({ [TDD]: 'S' }), { changed: false, rejected: [] });
   assert.equal(engine.applyScores({ [TDD]: 'N' }).changed, false, 'N is the default of a skill, so an explicit N of an N is no change');
   assert.equal(engine.applyScores({ [TDD]: 'A' }).changed, true);
   assert.deepEqual(rows(), { [A]: 'A', [TDD]: 'A' });
   assert.equal(engine.getStatus().bDefault, dead + 100 + 300);
   assert.equal(engine.applyScores({ [TDD]: 'A' }).changed, false, 'an explicit A of an A is no change');
+  for (const tier of ['R', 'S']) {
+    assert.deepEqual(engine.applyScores({ [TDD]: tier }), { changed: true, rejected: [] }, `an ${tier} resets an A skill`);
+    assert.deepEqual(rows(), { [A]: 'A', [TDD]: 'N' }, `${tier}: the row reads the effective tier`);
+    assert.deepEqual(engine.scoreCandidates().find(({ key }) => key === TDD), { key: TDD, kind: 'skill', tier: 'N' });
+    assert.equal(engine.getStatus().bDefault, dead + 300, `${tier}: back at N, the resident total leaves the baseline again`);
+    engine.applyScores({ [TDD]: 'A' });
+  }
   assert.equal(engine.applyScores({ [TDD]: 'N' }).changed, true);
   assert.equal(engine.getStatus().bDefault, dead + 300, 'back at N, the resident total leaves the baseline again');
+});
+
+test('a skill requested at R or S is persisted as its effective tier alone: an A reset leaves its key out and a repeat changes nothing', () => {
+  const engine = makeEngine();
+  engine.ingest([resident(TDD, 100), ...POINT_1]);
+  engine.applyScores({ [TDD]: 'A' });
+  const persisted = [];
+  assert.deepEqual(engine.applyScores({ [A]: 'R', [TDD]: 'S' }, tiers => persisted.push(tiers)), { changed: true, rejected: [] });
+  assert.deepEqual(persisted, [{ [A]: 'R' }], 'the skill is at its default, so only the file is kept off its default');
+  assert.deepEqual(engine.applyScores({ [A]: 'R', [TDD]: 'R' }, tiers => persisted.push(tiers)), { changed: false, rejected: [] });
+  assert.deepEqual(persisted.at(-1), { [A]: 'R' });
+});
+
+test('a skill read by a preview at R or S is read as the apply then reads it, and the preview writes nothing', () => {
+  const engine = makeEngine();
+  engine.ingest([resident(TDD, 100), ...POINT_1, step('s2', 10_300)]);
+  engine.applyScores({ [TDD]: 'A' });
+  const kept = () => reads(engine);
+  const before = kept();
+  const previews = Object.fromEntries(['R', 'S', 'N'].map(tier => [tier, engine.readScenario({ [TDD]: tier })]));
+  assert.deepEqual(kept(), before, 'a preview writes nothing');
+  assert.deepEqual(previews.R, previews.N, 'an R previews the default N');
+  assert.deepEqual(previews.S, previews.N);
+  assert.notEqual(previews.R.bDefault, before.status.bDefault, 'precondition: the reset moves the reading');
+  engine.applyScores({ [TDD]: 'R' });
+  assert.equal(previews.R.bDefault, engine.getStatus().bDefault);
+  assert.equal(previews.R.u, engine.getStatus().u);
 });
 
 // What the formal baseline counts of each row: its tokens at the point and tier `bDefault` was read at, so the dead and the rows add up to it.
@@ -312,7 +346,7 @@ test('a batch with a key the epoch does not hold, a symbol, a line range or a ti
   const batch = JSON.parse(JSON.stringify({
     [B]: 'N', [`${A}#render`]: 'S', [`${A}:3-7`]: 'R', '/repo/missing.js': 'A', [C]: 'N', '': 'N',
   }));
-  assert.deepEqual(engine.applyScores({ ...batch, [A]: 'include', [TDD]: 'R' }), {
+  assert.deepEqual(engine.applyScores({ ...batch, [A]: 'include', [TDD]: 'maybe' }), {
     changed: false,
     rejected: [
       { code: 'unknown_resource', key: `${A}#render`, value: 'S' },
@@ -321,8 +355,14 @@ test('a batch with a key the epoch does not hold, a symbol, a line range or a ti
       { code: 'unknown_resource', key: C, value: 'N' },
       { code: 'unknown_resource', key: '', value: 'N' },
       { code: 'invalid_tier', key: A, value: 'include' },
-      { code: 'invalid_tier', key: TDD, value: 'R' },
+      { code: 'invalid_tier', key: TDD, value: 'maybe' },
     ],
+  });
+
+  // A skill at R is a valid entry, so it neither swallows the entries that fail beside it nor takes effect with them.
+  assert.deepEqual(engine.applyScores({ [TDD]: 'R', [`${A}#render`]: 'S', [B]: 'include' }), {
+    changed: false,
+    rejected: [{ code: 'unknown_resource', key: `${A}#render`, value: 'S' }, { code: 'invalid_tier', key: B, value: 'include' }],
   });
 
   // JSON carries `__proto__` as a key of its own, which the engine holds no resource of.

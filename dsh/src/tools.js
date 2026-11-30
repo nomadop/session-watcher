@@ -1,8 +1,9 @@
 // dsh/src/tools.js — the session watcher's agent tools on the DSH host: the Claude Code MCP tool set minus `rotate_session` and `load_handoff`, each answering for the calling agent's own session, `watcher_status` and `get_bucket_summary` also for any session they name.
-// Descriptions and the parameter descriptions `index.js` declares are `index.js`'s, word for word; the `sessionId` of `watcher_status` and `get_bucket_summary` exists on this host alone. A returned value is what the Claude Code tool's text carries: the JSON it encodes, `watcher_status`'s without its `url` and with a `reuse` beside its `reading`, or, for `get_bucket_summary` and `get_score_candidates`, the text itself; a watcher method's throw propagates as the tool's error.
+// Descriptions and the parameter descriptions `index.js` declares are `index.js`'s, word for word, `apply_scores`'s `APPLY_SCORES_WORDS` being the one text both read; the `sessionId` of `watcher_status` and `get_bucket_summary` exists on this host alone. A returned value is what the Claude Code tool's text carries: the JSON it encodes, `watcher_status`'s without its `url` and with a `reuse` beside its `reading`, or, for `get_bucket_summary` and `get_score_candidates`, the text itself; a watcher method's throw propagates as the tool's error.
 import {
-  bucketSummaryText, loadedHandoffPayload, scoreBatchOf, scoreCandidatesText, statusDigest, statusWireWithLedger,
+  APPLY_SCORES_WORDS, bucketSummaryText, loadedHandoffPayload, scoreBatchOf, scoreCandidatesText, statusDigest, statusWireWithLedger,
 } from '../../lib/wire.js';
+import { SCORE_TIERS } from '../../lib/resource-key.js';
 import { unknownPrepareParameters, unknownPrepareReply } from '../../lib/handoff.js';
 import { realPathOf } from '../../lib/real-path.js';
 import { getLiveLedger } from '../../lib/rate-lamp-manager.js';
@@ -98,7 +99,7 @@ export function createHandoffDelivery({ table, store, sessionTitle = () => undef
  * A `sessionId` the table has not observed goes through `resolvePersisted(sessionId, signal)`, which ensures the persisted record it finds and answers it, or null when the host has no such session, which the tool reports as an error naming the id.
  * `store` is the store the turn reads go through; `publish(sessionId)` signals that a session's readings changed, which `apply_scores` does when a tier changed.
  * `get_turn_skeleton` and `submit_turn_notes` capture the calling session up to the entry its surface owns when an auto handoff is under way (`captureBoundOf`), the conversation before it with the last working turn, and as the manual handoff does otherwise, the turn that asks excluded.
- * When `bucketScoreEnabled()` is true, both scoring tools throw with instructions to skip scoring. Otherwise `apply_scores` answers `{ changed }`, or the shared rejection body of a batch refused whole, as data, its keys as the call submitted them; a call without `scores`, or with an `others` outside `N` and `A`, fails in the registry's parameter check before the tool runs. `others` sets each candidate `scores` leaves out, in the one batch the watcher judges whole.
+ * When `bucketScoreEnabled()` is true, both scoring tools throw with instructions to skip scoring. Otherwise `apply_scores` answers `{ changed }`, or the shared rejection body of a batch refused whole, as data, its keys as the call submitted them; a call without `scores`, or with an `others` outside `SCORE_TIERS`, fails in the registry's parameter check before the tool runs. `others` sets each candidate `scores` leaves out, in the one batch the watcher judges whole.
  *
  * @param {{ defineTool: Function, table: { get: Function, waitLive: Function, eventFacts: Function }, store: object, publish?: (sessionId: string) => void,
  *   resolvePersisted?: (sessionId: string, signal: AbortSignal) => Promise<object|null>, bucketScoreEnabled?: () => boolean }} options
@@ -188,10 +189,10 @@ export function createTools({
     }),
     tool({
       name: 'apply_scores',
-      description: 'Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill takes N or A.',
+      description: APPLY_SCORES_WORDS.tool,
       parameters: {
-        scores: { type: 'object', required: true, additionalProperties: true, description: '{ "<key>": "N" | "R" | "S" | "A" } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file\'s whole path' },
-        others: { type: 'string', enum: ['N', 'A'], description: '"N" | "A": the tier of every resource scores leaves out; omit to leave them unchanged' },
+        scores: { type: 'object', required: true, additionalProperties: true, description: APPLY_SCORES_WORDS.scores },
+        others: { type: 'string', enum: [...SCORE_TIERS], description: APPLY_SCORES_WORDS.others },
       },
       check: assertScoringAvailable,
       run: ({ scores, others }, { watcher, sessionId, cwd }) => {

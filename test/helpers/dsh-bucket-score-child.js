@@ -106,7 +106,7 @@ const SCENARIOS = {
     await rig.ctx.fiber.dispose();
   },
 
-  // The reply the model gives decides the score through the real Engine: a null, a batch with an unknown key, an invalid tier, a skill at R or no others, and a reply that is no JSON, each leave the tiers and the baseline as they were with the turn going on to its own answer, an empty scores with others N sets the whole bucket to N, and a sparse one sets the keys it names and every other to N.
+  // The reply the model gives decides the score through the real Engine: a null, a command envelope that is invalid (an others outside the tier vocabulary, an extra key, no scores, a reply that is no JSON) and a batch the score refuses whole (an unknown key, an invalid tier, an own __proto__ key) each leave the tiers and the baseline as they were with the turn going on to its own answer, each ending as its own outcome; an empty scores with others N sets the whole bucket to N, a sparse one sets the keys it names and every other to what its others says, and without others the keys it leaves out keep their tier.
   async 'replies-through-the-score'() {
     const dir = join(ROOT, 'replies');
     mkdirSync(dir, { recursive: true });
@@ -126,7 +126,8 @@ const SCENARIOS = {
       return Object.fromEntries(candidates.map(({ key, tier }) => [key, tier]));
     };
     const readings = async () => ({ tiers: await tiers(), bDefault: (await call('buckets', { sessionId })).value.payload.bDefault });
-    // The attempt `answer` is given to, reached by plain turns, and what the session reads after it.
+    const statuses = async () => (await call('inner-monitor', { sessionId })).value.scores.map(({ status }) => status);
+    // The attempt `answer` is given to, reached by plain turns, and what the session reads after it, beside the status its row ended as.
     const attempt = async (label, answer) => {
       const before = scoreRequests(adapter).length;
       answers.push(answer);
@@ -137,29 +138,53 @@ const SCENARIOS = {
       assert.equal(scoreRequests(adapter).length, before + 1, `${label}: one request`);
       const answered = agent.session.snapshotEvents().findLast(event => event.type === 'assistant/message').data.message.content.some(block => block.type === 'text' && block.text.startsWith('reply'));
       assert.equal(answered, true, `${label}: the turn went on to its own answer`);
-      return readings();
+      const ended = await statuses();
+      assert.equal(ended.length, before + 1, `${label}: one row`);
+      return { ...await readings(), status: ended.at(-1) };
     };
     const start = await readings();
     assert.deepEqual(start.tiers, { [a]: 'A', [b]: 'A', [SKILL_KEY]: 'N' });
     const refused = {
-      'a null': 'null',
-      'an unknown key': JSON.stringify({ scores: { '/work/nope.js': 'A', [a]: 'R' }, others: 'N' }),
-      'an invalid tier': JSON.stringify({ scores: { [a]: 'include' }, others: 'N' }),
-      'a skill at R': JSON.stringify({ scores: { [SKILL_KEY]: 'R', [a]: 'N' }, others: 'N' }),
-      'an own __proto__ key': `{"scores":{"__proto__":"N","${a}":"N"},"others":"N"}`,
-      'no others': JSON.stringify({ scores: { [a]: 'N' } }),
-      'a reply in a code fence': `\`\`\`json\n${JSON.stringify({ scores: { [a]: 'N' }, others: 'N' })}\n\`\`\``,
+      'a null': ['null', 'unscored'],
+      'an unknown key': [JSON.stringify({ scores: { '/work/nope.js': 'A', [a]: 'R' }, others: 'N' }), 'rejected'],
+      'an invalid tier': [JSON.stringify({ scores: { [a]: 'include' }, others: 'N' }), 'rejected'],
+      'an invalid tier beside a skill at R': [JSON.stringify({ scores: { [SKILL_KEY]: 'R', [a]: 'include' }, others: 'N' }), 'rejected'],
+      'an own __proto__ key': [`{"scores":{"__proto__":"N","${a}":"N"},"others":"N"}`, 'rejected'],
+      'an others outside the tier vocabulary': [JSON.stringify({ scores: { [a]: 'N' }, others: 'X' }), 'invalid'],
+      'an others of null': [JSON.stringify({ scores: { [a]: 'N' }, others: null }), 'invalid'],
+      'an extra key': [JSON.stringify({ scores: { [a]: 'N' }, others: 'N', notes: {} }), 'invalid'],
+      'no scores': [JSON.stringify({ others: 'N' }), 'invalid'],
+      'a reply in a code fence': [`\`\`\`json\n${JSON.stringify({ scores: { [a]: 'N' }, others: 'N' })}\n\`\`\``, 'invalid'],
     };
-    for (const [label, answer] of Object.entries(refused)) {
-      assert.deepEqual(await attempt(label, answer), start, `${label}: the tiers and the baseline stand`);
+    for (const [label, [answer, status]] of Object.entries(refused)) {
+      const read = await attempt(label, answer);
+      assert.deepEqual({ tiers: read.tiers, bDefault: read.bDefault }, start, `${label}: the tiers and the baseline stand`);
+      assert.equal(read.status, status, `${label}: the row ends as ${status}`);
     }
     const cleared = await attempt('an empty scores', '{"scores":{},"others":"N"}');
     assert.deepEqual(cleared.tiers, { [a]: 'N', [b]: 'N', [SKILL_KEY]: 'N' }, 'an empty scores with others N sets the whole bucket to N');
     assert.ok(cleared.bDefault < start.bDefault, 'and the baseline with it');
     const sparse = await attempt('a sparse reply', JSON.stringify({ scores: { [b]: 'S', [SKILL_KEY]: 'A' }, others: 'N' }));
-    assert.deepEqual(sparse.tiers, { [a]: 'N', [b]: 'S', [SKILL_KEY]: 'A' }, 'a sparse reply sets the keys it names and every other to N');
+    assert.deepEqual(sparse.tiers, { [a]: 'N', [b]: 'S', [SKILL_KEY]: 'A' }, 'a sparse reply sets the keys it names and every other to its others');
     assert.notEqual(sparse.bDefault, cleared.bDefault);
-    console.log(JSON.stringify({ attempts: scoreRequests(adapter).length, start: start.bDefault, cleared: cleared.bDefault, sparse: sparse.bDefault }));
+    // An others R: the file it leaves out is taken from N to R, the skill that was at A is reset to N, and the key named keeps its own tier over it.
+    const toR = await attempt('others R', JSON.stringify({ scores: { [b]: 'A' }, others: 'R' }));
+    assert.deepEqual(toR.tiers, { [a]: 'R', [b]: 'A', [SKILL_KEY]: 'N' }, 'others R sets a file to R, resets an A skill to N, and an explicit score wins');
+    // No others: the keys the reply leaves out keep their tier, a file at R among them, which is no default of a file.
+    const named = await attempt('a reply with no others', JSON.stringify({ scores: { [SKILL_KEY]: 'A' } }));
+    assert.deepEqual(named.tiers, { [a]: 'R', [b]: 'A', [SKILL_KEY]: 'A' }, 'without others only the named key moves');
+    assert.equal(named.status, 'applied');
+    // An S named for the A skill resets it, beside an others S that the files take.
+    const toS = await attempt('others S', JSON.stringify({ scores: { [SKILL_KEY]: 'S' }, others: 'S' }));
+    assert.deepEqual(toS.tiers, { [a]: 'S', [b]: 'S', [SKILL_KEY]: 'N' }, 'a skill named at S counts at N, and others S sets the files it leaves out');
+    // An others A takes what was not at A to A, the skill included, and an explicit N stays.
+    const toA = await attempt('others A', JSON.stringify({ scores: { [a]: 'N' }, others: 'A' }));
+    assert.deepEqual(toA.tiers, { [a]: 'N', [b]: 'A', [SKILL_KEY]: 'A' }, 'others A takes the resources left out from S and N to A, and an explicit N wins');
+    // A reply that changes nothing is its own outcome.
+    const same = await attempt('a repeat', JSON.stringify({ scores: { [a]: 'N' }, others: 'A' }));
+    assert.deepEqual(same.tiers, toA.tiers);
+    assert.equal(same.status, 'unchanged');
+    console.log(JSON.stringify({ attempts: scoreRequests(adapter).length, start: start.bDefault, cleared: cleared.bDefault, sparse: sparse.bDefault, toA: toA.bDefault }));
     await ctx.fiber.dispose();
   },
 

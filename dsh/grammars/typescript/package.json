@@ -1,0 +1,38 @@
+{
+  "name": "@nomadop/session-watcher-dsh-grammar-typescript",
+  "version": "0.1.0",
+  "description": "The TypeScript and TSX grammars of Session Watcher for DeepSeek Harness, as an optional bundle",
+  "type": "module",
+  "license": "MIT",
+  "author": "Longju Cheng",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nomadop/session-watcher.git",
+    "directory": "dsh/grammars/typescript"
+  },
+  "homepage": "https://nomadop.github.io/session-watcher/",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "dist/",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

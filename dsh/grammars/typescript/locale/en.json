@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session Watcher TypeScript syntax",
+    "description": "Lets Session Watcher read the structure of TypeScript and TSX files, so it can value what a session holds by symbol. The two grammar files are in this package and are used together or not at all; Session Watcher's Settings page is where it is shown and switched."
+  }
+}

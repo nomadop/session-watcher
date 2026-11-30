@@ -828,8 +828,9 @@ test('apply_scores answers a refused batch with the shared rejection body, appli
       [{ [SCORED_B]: 'N', [`${SCORED_A}#render`]: 'S' }, [{ code: 'unknown_resource', key: `${SCORED_A}#render`, value: 'S' }]],
       [{ [SCORED_B]: 'N', [`${SCORED_A}:2-4`]: 'R' }, [{ code: 'unknown_resource', key: `${SCORED_A}:2-4`, value: 'R' }]],
       [{ [SCORED_B]: 'N', [SCORED_A]: 'include' }, [{ code: 'invalid_tier', key: SCORED_A, value: 'include' }]],
-      [{ [SCORED_B]: 'N', [SCORED_SKILL]: 'R' }, [{ code: 'invalid_tier', key: SCORED_SKILL, value: 'R' }]],
-      [{ [SCORED_B]: 'N', [SCORED_SKILL]: 'S' }, [{ code: 'invalid_tier', key: SCORED_SKILL, value: 'S' }]],
+      [{ [SCORED_B]: 'N', [SCORED_SKILL]: 'include' }, [{ code: 'invalid_tier', key: SCORED_SKILL, value: 'include' }]],
+      // A skill at R is a valid entry: it is no part of the refusal beside the entry that fails.
+      [{ [SCORED_B]: 'N', [SCORED_SKILL]: 'R', '/repo/nope.js': 'A' }, [{ code: 'unknown_resource', key: '/repo/nope.js', value: 'A' }]],
       [JSON.parse(`{"__proto__":"N","${SCORED_B}":"N"}`), [{ code: 'unknown_resource', key: '__proto__', value: 'N' }]],
     ];
     assert.ok(Object.hasOwn(batches.at(-1)[0], '__proto__'), 'precondition: the batch carries the key as its own');
@@ -885,10 +886,16 @@ test('apply_scores with others sets every candidate scores leaves out, as one ba
     assert.deepEqual(await tiers(), { [SCORED_A]: 'R', [SCORED_B]: 'N', [SCORED_SKILL]: 'A' }, 'without others the keys scores leaves out keep their tier');
     assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N', [SCORED_B]: 'N' }, others: 'A' }, 's-scored'), { changed: true });
     assert.deepEqual(await tiers(), { [SCORED_A]: 'N', [SCORED_B]: 'N', [SCORED_SKILL]: 'A' }, 'an N in scores stays N beside others');
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'A' }, others: 'S' }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'A', [SCORED_B]: 'S', [SCORED_SKILL]: 'N' }, 'others S takes a file from N to S and resets the A skill to its default');
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_SKILL]: 'A' } }, 's-scored'), { changed: true });
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' }, others: 'R' }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'N', [SCORED_B]: 'R', [SCORED_SKILL]: 'N' }, 'others R likewise');
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_SKILL]: 'A', [SCORED_B]: 'N' } }, 's-scored'), { changed: true });
 
     const before = { tiers: await tiers(), status: status(), history: table.get('s-scored').watcher.getHistory(), published: [...published] };
-    for (const scores of [{ [SCORED_A]: 'A', '/repo/nope.js': 'A' }, { [SCORED_A]: 'include' }, { [SCORED_SKILL]: 'R' }, JSON.parse(`{"__proto__":"N","${SCORED_A}":"A"}`)]) {
-      for (const others of ['N', 'A']) {
+    for (const scores of [{ [SCORED_A]: 'A', '/repo/nope.js': 'A' }, { [SCORED_A]: 'include' }, { [SCORED_SKILL]: 'include' }, JSON.parse(`{"__proto__":"N","${SCORED_A}":"A"}`)]) {
+      for (const others of ['N', 'R', 'S', 'A']) {
         const reply = await run(tool('apply_scores'), { scores, others }, 's-scored');
         assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
         assert.equal('changed' in reply, false);

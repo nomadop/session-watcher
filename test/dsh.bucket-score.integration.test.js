@@ -10,7 +10,7 @@ test('the calibration through the real loop: a switch that is off makes no reque
   runShippedScenario(t, 'calibrates-in-loop', CHECKOUT, { child: 'dsh-bucket-score-child.js', timeout: 180_000 });
 });
 
-test('the reply decides the score through the real Engine: a null, an unknown key, an invalid tier, a skill at R, an own __proto__ key, a missing others and a code fence leave the tiers and the baseline as they were and the turn goes on, an empty scores with others N sets the whole bucket to N, and a sparse reply sets the keys it names and every other to N', SHIPPED, (t) => {
+test('the reply decides the score through the real Engine: a null, an invalid command (an others outside the tier vocabulary, an extra key, no scores, a code fence) and a batch the score refuses whole (an unknown key, an invalid tier, an own __proto__ key) leave the tiers and the baseline as they were and the turn goes on, each ending as its own outcome; an empty scores with others N sets the whole bucket to N, others of R, S and A set the resources scores leaves out with an explicit score winning and an A skill reset by R and S, and a reply with no others moves only the keys it names', SHIPPED, (t) => {
   runShippedScenario(t, 'replies-through-the-score', CHECKOUT, { child: 'dsh-bucket-score-child.js', timeout: 180_000 });
 });
 

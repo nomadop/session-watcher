@@ -1,0 +1,3 @@
+- insert:
+    - id: session-watcher-grammar-python
+      name: '@nomadop/session-watcher-dsh-grammar-python'

@@ -2,6 +2,8 @@ import { build } from 'esbuild';
 import { cpSync, rmSync, mkdirSync, chmodSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GRAMMAR_GROUPS } from '../dsh/src/grammar-groups.js';
+import { WASM_SOURCES, writeGrammarBundles } from './grammar-bundles.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -72,15 +74,11 @@ async function main() {
   cpSync(join(ROOT, 'public'), join(DIST, 'public'), { recursive: true });
 
   // 4b. Copy tree-sitter WASM files (not bundleable by esbuild)
-  const WASM_SOURCES = [
-    ['web-tree-sitter/web-tree-sitter.wasm', 'web-tree-sitter.wasm'],
-    ['tree-sitter-javascript/tree-sitter-javascript.wasm', 'tree-sitter-javascript.wasm'],
-    ['tree-sitter-typescript/tree-sitter-typescript.wasm', 'tree-sitter-typescript.wasm'],
-    ['tree-sitter-typescript/tree-sitter-tsx.wasm', 'tree-sitter-tsx.wasm'],
-    ['tree-sitter-python/tree-sitter-python.wasm', 'tree-sitter-python.wasm'],
-  ];
   for (const [src, dest] of WASM_SOURCES)
     cpSync(join(ROOT, 'node_modules', src), join(DIST, dest));
+
+  // 4c. The optional DSH grammar bundles (`dsh/grammars/<group>/dist/`) carry the same files of their own group, with the upstream license, from the same list.
+  writeGrammarBundles(ROOT, GRAMMAR_GROUPS);
 
   // 5. Bundle bin/session-watcher.js (CLI — single file, includes cli.js + replay-server.js)
   // esbuild inlines the dynamic import('lib/cli.js') → one self-contained bundle.
@@ -108,7 +106,7 @@ async function main() {
   chmodSync(join(DIST, 'bin', 'session-watcher.js'), 0o755);
 
   // 7. Bundle the DSH host plugin beside the Claude Code plugin (dsh/dist/).
-  // The DSH packages stay external: the profile's runtime resolution supplies them to a linked directory by peer name.
+  // The DSH packages stay external: the profile's runtime resolution supplies them to a linked directory by peer name. So does the parser, `web-tree-sitter`, which the package declares as a dependency at one exact version and which locates its own core WASM: the host entry carries no WASM file, the grammars arriving from the optional bundles (`dsh/grammars/`).
   const DSH_DIST = join(ROOT, 'dsh', 'dist');
   rmSync(DSH_DIST, { recursive: true, force: true });
   // The host entry bundles the JSON recovery library (`ai-json-repair`) with the packages of its closure that the bundle holds; each license text goes with its code as the vendored adapter's does below.
@@ -116,7 +114,7 @@ async function main() {
     .map(name => noticeOf(`the npm package ${name}`, join(ROOT, 'node_modules', name, 'LICENSE'))).join('\n');
   await build({
     ...shared,
-    external: ['node:*', '@deepseek-ai/*'],
+    external: ['node:*', '@deepseek-ai/*', 'web-tree-sitter'],
     entryPoints: [join(ROOT, 'dsh', 'src', 'index.js')],
     outfile: join(DSH_DIST, 'index.js'),
     banner: { js: `${hostNotices}\n${REQUIRE_SHIM}` },
@@ -136,9 +134,6 @@ async function main() {
   rmSync(COMPANION_DIST, { recursive: true, force: true });
   mkdirSync(COMPANION_DIST, { recursive: true });
   cpSync(join(DSH_DIST, 'pi-ai-index.js'), join(COMPANION_DIST, 'pi-ai-index.js'));
-  // lib/symbol-outline.js loads the WASM files relative to the bundle
-  for (const [src, dest] of WASM_SOURCES)
-    cpSync(join(ROOT, 'node_modules', src), join(DSH_DIST, dest));
   // The Claude Code skill `sw-load` stays out: DSH loads a handoff through its `/sw-load` command.
   cpSync(join(ROOT, 'skills'), join(DSH_DIST, 'skills'), {
     recursive: true, filter: source => source !== join(ROOT, 'skills', 'sw-load'),
@@ -172,7 +167,7 @@ async function main() {
     plugins: [redirectChart],
   });
 
-  console.log('Build complete → dist/, dsh/dist/, dsh/carrier-cache/dist/');
+  console.log('Build complete → dist/, dsh/dist/, dsh/carrier-cache/dist/, dsh/grammars/*/dist/');
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

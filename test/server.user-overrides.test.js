@@ -124,7 +124,7 @@ test('POST /api/user-overrides refuses the include/exclude body as invalid_body 
 test('POST /api/user-overrides refuses a mixed batch whole, naming each entry that fails, and the readings stay', async () => {
   await withServer(async (port, w) => {
     const before = readings(w);
-    // BUNDLE at N is valid on its own: it must not take effect beside the entries that are not.
+    // BUNDLE at N and the skill at R are valid on their own: they must not take effect beside the entries that are not, nor be named among them.
     const batch = {
       [BUNDLE]: 'N', '/workspace/nope.js': 'A', [`${APP}#render`]: 'S', [`${APP}:2-4`]: 'R', [APP]: 'include', [SKILL]: 'R',
     };
@@ -137,7 +137,6 @@ test('POST /api/user-overrides refuses a mixed batch whole, naming each entry th
       { code: 'unknown_resource', key: `${APP}#render`, value: 'S' },
       { code: 'unknown_resource', key: `${APP}:2-4`, value: 'R' },
       { code: 'invalid_tier', key: APP, value: 'include' },
-      { code: 'invalid_tier', key: SKILL, value: 'R' },
     ]);
     for (const { key } of body.rejected) assert.ok(body.message.includes(JSON.stringify(key)), `the message names ${key}`);
     assert.deepEqual(readings(w), before);
@@ -173,17 +172,27 @@ test('POST /api/user-overrides whose scores the Store cannot keep answers 500 in
   }, { persistResourceScores: true });
 });
 
-test('a skill is at N until scored, is scored at A and back at N, and R and S are refused for it', async () => {
+test('a skill is at N until scored, is scored at A and back at N, and R and S written for it count as N while a tier outside the vocabulary is refused', async () => {
   await withServer(async (port, w) => {
     const base = w.getStatus().bDefault;
     assert.equal(tiersOf(w)[SKILL], 'N');
+    for (const tier of ['R', 'S']) {
+      assert.equal((await post(port, { scores: { [SKILL]: tier } })).status, 200, `${tier} of an N skill`);
+      assert.equal(tiersOf(w)[SKILL], 'N');
+      assert.equal(w.getStatus().bDefault, base, `${tier} of an N skill is no change`);
+    }
     assert.equal((await post(port, { scores: { [SKILL]: 'A' } })).status, 200);
     assert.equal(tiersOf(w)[SKILL], 'A');
     assert.ok(w.getStatus().bDefault > base, 'the skill enters the baseline at A');
+    const res = await post(port, { scores: { [SKILL]: 'maybe' } });
+    assert.equal(res.status, 400);
+    assert.deepEqual((await res.json()).rejected, [{ code: 'invalid_tier', key: SKILL, value: 'maybe' }]);
+    assert.equal(tiersOf(w)[SKILL], 'A', 'a refused batch leaves the tier');
     for (const tier of ['R', 'S']) {
-      const res = await post(port, { scores: { [SKILL]: tier } });
-      assert.equal(res.status, 400, tier);
-      assert.deepEqual((await res.json()).rejected, [{ code: 'invalid_tier', key: SKILL, value: tier }]);
+      assert.equal((await post(port, { scores: { [SKILL]: tier } })).status, 200, `${tier} of an A skill`);
+      assert.equal(tiersOf(w)[SKILL], 'N', `${tier} resets the skill to its default`);
+      assert.equal(w.getStatus().bDefault, base, `${tier}: the skill leaves the baseline`);
+      await post(port, { scores: { [SKILL]: 'A' } });
     }
     assert.equal((await post(port, { scores: { [SKILL]: 'N' } })).status, 200);
     assert.equal(w.getStatus().bDefault, base, 'N is the baseline without the skill, as it was');

@@ -9,8 +9,9 @@ import { HISTORY_EXCERPT_CHARS } from './lib/turn-history-budget.js';
 import { TURN_ADDRESS_RE, TURN_PAGE_BOUNDARY_RE } from './lib/turn.js';
 import { parseLineagePositions } from './lib/lineage-headlines.js';
 import { UNUSABLE_POSITIONS_MESSAGE } from './lib/turn-tool-recovery.js';
-import { bucketSummaryText, scoreBatchOf, scoreCandidatesText, statusDigest } from './lib/wire.js';
+import { APPLY_SCORES_WORDS, bucketSummaryText, scoreBatchOf, scoreCandidatesText, statusDigest } from './lib/wire.js';
 import { realPathOf } from './lib/real-path.js';
+import { SCORE_TIERS } from './lib/resource-key.js';
 // Re-export launcher functions for backward compatibility (tests, manual usage)
 export { stateFileFor, sessionIdOf, probeHealth, readState, watcherStatus, getBucketSummary, prepareHandoff, loadHandoff, rotateSession } from './lib/launcher.js';
 
@@ -282,11 +283,11 @@ if (__selfReal === __argvReal) {
       return body.error ? reply(body) : textReply(scoreCandidatesText(body.candidates, places));
     });
     mcpServer.registerTool('apply_scores', {
-      description: 'Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill takes N or A.',
+      description: APPLY_SCORES_WORDS.tool,
       // `z.any()` keeps the dynamic keys, an own `__proto__` among them, for the route's own check.
       inputSchema: {
-        scores: z.any().describe('{ "<key>": "N" | "R" | "S" | "A" } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file\'s whole path'),
-        others: z.enum(['N', 'A']).optional().describe('"N" | "A": the tier of every resource scores leaves out; omit to leave them unchanged'),
+        scores: z.any().describe(APPLY_SCORES_WORDS.scores),
+        others: z.enum(SCORE_TIERS).optional().describe(APPLY_SCORES_WORDS.others),
       },
       annotations: { readOnlyHint: false },
     }, async ({ scores, others }) => {

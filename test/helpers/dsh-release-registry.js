@@ -30,7 +30,7 @@ export const manifestOf = file => JSON.parse(run('tar', ['-xOzf', file, 'package
 /**
  * A loopback npm registry over packed tarballs. `publish(file)` adds the package the tarball holds; each request is recorded in `requests` as `{ method, path }`.
  * `hold(name, version)` makes the next tarball request for that version wait: the answer is withheld, headers included, until `release()`; `reached` settles once the request has arrived.
- * @returns {Promise<{ url: string, publish: (file: string) => { name: string, version: string }, hold: (name: string, version: string) => { reached: Promise<void>, release: () => void }, requests: { method: string, path: string }[], tarballRequests: (name: string, version: string) => number, close: () => Promise<void> }>}
+ * @returns {Promise<{ url: string, publish: (file: string) => { name: string, version: string }, hold: (name: string, version: string) => { reached: Promise<void>, release: () => void }, requests: { method: string, path: string }[], tarballRequests: (name: string, version: string) => number, requestsFor: (name: string) => { method: string, path: string }[], close: () => Promise<void> }>}
  */
 export async function startRegistry() {
   const published = new Map();
@@ -110,6 +110,8 @@ export async function startRegistry() {
     },
     requests,
     tarballRequests: (name, version) => requests.filter(each => each.path.endsWith(`/-/${tarballName(name, version)}`)).length,
+    /** Every request, packument or tarball, that named the package `name`. */
+    requestsFor: name => requests.filter(each => each.path === `/${name}` || each.path.startsWith(`/${name}/`)),
     close: () => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()); }),
   };
 }
@@ -174,25 +176,101 @@ export async function workingTreeTarball(directory, destination, { version } = {
   return pack(staged, join(destination, `tarball-${basename(staged)}`));
 }
 
+// ── The one upstream package the optional grammar bundles' host stands on ──
+/**
+ * The npm package the grammar path installs that this repository does not publish: the parser core, the host's own exact dependency, whose integrity is the one `package-lock.json` holds. The grammar files are no package of their own: each bundle's tarball carries its group's.
+ * Under `SW_DSH_UPSTREAM=1` the core is downloaded from the public registry and checked against that integrity before it is served; otherwise a fixture stands in, and the case reports which one it ran on.
+ */
+export const UPSTREAM = {
+  core: { name: 'web-tree-sitter', version: '0.26.11' },
+};
+
+/** Whether the grammar cases take the parser core from the public registry, integrity checked, instead of from a fixture. */
+export const upstreamRequested = () => process.env.SW_DSH_UPSTREAM === '1';
+
+const integrityOf = bytes => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+
+// curl, which retries a connection that drops: the global `fetch` and `node:https` of this Node reach the public registry from the formal acceptance's network only some of the time.
+async function downloadUpstream({ name, version, integrity }, destination) {
+  mkdirSync(destination, { recursive: true });
+  const file = join(destination, `${name.split('/').at(-1)}-${version}.tgz`);
+  run('curl', ['--fail', '--silent', '--show-error', '--location', '--retry', '5', '--retry-all-errors', '--connect-timeout', '20', '--output', file, `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-${version}.tgz`]);
+  assert.equal(integrityOf(readFileSync(file)), integrity, `${name}@${version} is not the package npm published`);
+  return file;
+}
+
+/** A tarball of the directory `staged/package`, the layout npm packs. */
+function tarballOf(staged, file) {
+  run('tar', ['-czf', file, '-C', staged, 'package']);
+  return file;
+}
+
+/**
+ * The parser core `web-tree-sitter@0.26.11` as a registry serves it, and where it came from: `upstream` the tarball npm published, checked against the integrity of `package-lock.json`; `fixture` the files of this repository's installation of that exact version, repacked unchanged.
+ * @returns {Promise<{ file: string, provenance: 'upstream' | 'fixture' }>}
+ */
+export async function coreTarball(destination) {
+  const { name, version } = UPSTREAM.core;
+  const locked = JSON.parse(readFileSync(join(REPO, 'package-lock.json'), 'utf8')).packages[`node_modules/${name}`];
+  assert.equal(locked.version, version, `package-lock.json holds ${name}@${locked.version}, not the ${version} the host pins`);
+  if (upstreamRequested()) return { file: await downloadUpstream({ name, version, integrity: locked.integrity }, join(destination, 'upstream')), provenance: 'upstream' };
+  const installed = join(REPO, 'node_modules', name);
+  assert.equal(JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version, version, `the installed ${name} is not ${version}`);
+  const staged = mkdtempSync(join(destination, 'core-'));
+  cpSync(installed, join(staged, 'package'), { recursive: true });
+  return { file: tarballOf(staged, join(destination, `${name}-${version}-fixture.tgz`)), provenance: 'fixture' };
+}
+
+/**
+ * The JavaScript grammar bundle as this working tree packs it, its entry replaced by one that fails the way `kind` says: `import` throws as the Loader imports it, so no fiber stands for the row, `mount` imports and throws in `apply`, so the row's fiber fails. The manifest, patch and locale files are the bundle's own, so the host's table names it exactly.
+ * @param {string} destination
+ * @param {'import' | 'mount'} kind
+ */
+export async function brokenEntryBundleTarball(destination, kind) {
+  const source = join(REPO, 'dsh', 'grammars', 'javascript');
+  const staged = mkdtempSync(join(destination, 'broken-entry-'));
+  for (const entry of ['package.json', 'cordis.patch.yml', 'locale', 'icon.svg', 'README.md', 'LICENSE', 'dist']) cpSync(join(source, entry), join(staged, entry), { recursive: true });
+  const failure = 'the entry failed at /private/path/entry.js';
+  writeFileSync(join(staged, 'index.js'), kind === 'import'
+    ? `throw new Error(${JSON.stringify(failure)});\n`
+    : `export function apply() { throw new Error(${JSON.stringify(failure)}); }\n`);
+  return pack(staged, join(destination, `tarball-${basename(staged)}`));
+}
+
+/**
+ * The grammar bundle of group `id` as this working tree packs it with its `dist` damaged on purpose: each key of `replace` names a grammar file that holds those bytes instead, and each name of `remove` is left out of the archive. Everything else, manifest and entry included, is the bundle's own, so the host's table names it exactly and the damage is the file's alone.
+ * @param {string} destination
+ * @param {string} id
+ * @param {{ replace?: Record<string, Uint8Array>, remove?: string[] }} damage
+ */
+export async function damagedBundleTarball(destination, id, { replace = {}, remove = [] }) {
+  const staged = mkdtempSync(join(destination, 'damaged-'));
+  cpSync(join(REPO, 'dsh', 'grammars', id), staged, { recursive: true });
+  for (const name of [...Object.keys(replace), ...remove]) assert.ok(existsSync(join(staged, 'dist', name)), `the ${id} bundle carries no ${name} to damage`);
+  for (const [name, bytes] of Object.entries(replace)) writeFileSync(join(staged, 'dist', name), bytes);
+  for (const name of remove) rmSync(join(staged, 'dist', name));
+  return pack(staged, join(destination, `tarball-${basename(staged)}`));
+}
+
 const APP_BOOT = 'packages/boot/app-boot/lib/index.js';
 
 /** Why the release-path cases skip: only an unset checkout. Under a configured one nothing skips; a missing prerequisite fails the case. */
 export const releaseSkip = checkout => (checkout ? false : 'SW_DSH_CHECKOUT is unset');
 
 /**
- * One scenario of `dsh-release-child.js` in a fresh Node process whose home, Harness home and temp directory sit in a fixture of its own and which holds no profile: every profile the scenario boots is its own, over the checkout's installation, with no package of this repository linked into it.
+ * One scenario of the child script `child` (default `dsh-release-child.js`) in a fresh Node process whose home, Harness home and temp directory sit in a fixture of its own and which holds no profile: every profile the scenario boots is its own, over the checkout's installation, with no package of this repository linked into it. `env` adds variables to the process's own, which holds no others.
  * A checkout that names no DSH runtime, or a working tree without the built host entry, fails the case; what the child writes to stdout is the case's diagnostic.
  */
-export function runReleaseScenario(t, scenario, checkout, { timeout = 240_000 } = {}) {
+export function runReleaseScenario(t, scenario, checkout, { timeout = 240_000, child = 'dsh-release-child.js', env = {} } = {}) {
   assert.ok(existsSync(join(checkout, APP_BOOT)), `SW_DSH_CHECKOUT names no ${APP_BOOT}`);
   assert.ok(existsSync(join(REPO, 'dsh', 'dist', 'index.js')), 'dsh/dist/index.js is not built; run node scripts/build.js');
   const root = mkdtempSync(join(tmpdir(), 'sw-dsh-release-'));
   t.after(() => { rmSync(root, { recursive: true, force: true }); });
   for (const path of ['home', 'dsh-home', 'tmp']) mkdirSync(join(root, path));
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL('./dsh-release-child.js', import.meta.url)), scenario], {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${child}`, import.meta.url)), scenario], {
     encoding: 'utf8',
     timeout,
-    env: { PATH: process.env.PATH, HOME: join(root, 'home'), DSH_HOME: join(root, 'dsh-home'), TMPDIR: join(root, 'tmp'), SW_DSH_CHECKOUT: checkout },
+    env: { PATH: process.env.PATH, HOME: join(root, 'home'), DSH_HOME: join(root, 'dsh-home'), TMPDIR: join(root, 'tmp'), SW_DSH_CHECKOUT: checkout, ...env },
   });
   assert.equal(result.status, 0, `scenario ${scenario} exited ${result.status} (${result.signal})\n${result.stderr}`);
   if (result.stdout.length > 0) t.diagnostic(result.stdout.trimEnd());

@@ -21,6 +21,10 @@ const MODE_UNAVAILABLE = failure('inner_mode_unavailable', 'The inner compaction
 const MONITOR_UNAVAILABLE = failure('inner_monitor_unavailable', 'The inner compaction monitor is not available in this host.');
 const FORBIDDEN = failure('forbidden', 'Only the owner of this host can manage the carrier cache.');
 const CARRIER_CACHE_UNAVAILABLE = failure('carrier_cache_unavailable', 'The carrier cache switch is not available in this host.');
+const GRAMMAR_FORBIDDEN = failure('forbidden', 'Only the owner of this host can manage the grammar bundles.');
+const GRAMMAR_UNAVAILABLE = failure('grammar_unavailable', 'The grammar bundle switch is not available in this host.');
+const GRAMMAR_BODY = failure('invalid_body', 'Body must contain { group: string, enabled: boolean }');
+const GRAMMAR_FAILED = failure('grammar_switch_failed', 'The grammar bundle switch failed. See the host log.');
 const MONITOR_NOT_COMMITTED = failure('inner_monitor_not_committed', 'The inner compaction attempt has no committed seal, so it has no slots.');
 const TARGET_FORBIDDEN = failure('forbidden', 'Only the owner of this host can read the text of a recalled event.');
 const TARGET_NOT_RECALLED = failure('inner_monitor_not_recalled', 'The event is not a recall target of this settlement at this cut.');
@@ -44,12 +48,14 @@ const NO_CARRIER = { not_committed: MONITOR_NOT_COMMITTED };
  * `pi-ai/status` names no session and answers before any session is looked up: `{ failure }`, null or the `{ cause }` of the opt-in pi-ai entry (`pi-ai-integration.js`) that `piAiFailure()` reads at each call, null while that entry is not mounted or serves its routes.
  * `model-policy/calibrated` names no session either and answers `{ families }`, the `family` of each `CTP_TABLE` row in its order.
  * `carrier-cache/status` and `carrier-cache/set` name no session and answer for the owner of the host alone: the fourth argument of the channel's handler is the `PeerScope` the connection layer admitted the call for, and a call whose `peer.principal.kind` is not `owner` (or that has no peer) is `forbidden` before the switch (`carrierCache()`, null where the host holds none, `carrier_cache_unavailable`) is read. The bundles the switch acts on and the one package it may install are fixed in the switch; the body of `set` is `{ enabled: boolean, confirmInstall?: boolean }` and nothing else is read, `confirmInstall` counting only as the literal `true`.
+ * `grammar/status` and `grammar/set` name no session and answer for the owner alone, as the carrier cache's do, from the grammar bundle switch (`grammar-switch.js`) that `grammarSwitch()` answers, null where the host holds none (`grammar_unavailable`). `grammar/status` answers `{ groups }`. The body of `grammar/set` is `{ group: string, enabled: boolean, confirmInstall?: boolean, version?: string }`, a group the host does not know being `invalid_body`: only a first install reads `confirmInstall`, which counts as the literal `true` and only for the `version` of the package the status offered; nothing else is read, and a failure of the switch is one stderr line and an answer that tells none of it.
  * `bucket/file` answers `heldFilePayload` of the watcher's held lines of the body's `path`, read from `workingTree`, with the lines its tier selects (`selectHeldLines`); a `path` that is no string is `invalid_body` and one the watcher has no resource at is `not_held`.
  * `store` is the store the lineage and the turn browse read; `workingTree` is the tree `bucket/file` reads; `now` stamps the buckets payload; `publish(sessionId)` signals that a session's readings changed.
  *
  * @param {{ table: { get: Function, live: Function }, store: object, workingTree: object, now?: () => number, publish?: (sessionId: string) => void,
  *   piAiFailure?: () => ({ cause: string }|null),
  *   carrierCache?: () => ({ status: () => Promise<object>, set: (enabled: boolean, options: { confirmInstall: boolean }) => Promise<object> } | null),
+ *   grammarSwitch?: () => ({ has: (id: string) => boolean, status: () => Promise<object>, set: (id: string, enabled: boolean, options: { confirmInstall: boolean, version?: string }) => Promise<object> } | null),
  *   resolvePersisted?: (sessionId: string) => Promise<object|null>,
  *   innerMode?: () => ({ display: (sessionId: string) => Promise<object|undefined>, select: (sessionId: string, enabled: boolean) => string } | null),
  *   innerMonitor?: () => ({ rows: (sessionId: string) => Reply, call: (sessionId: string, attempt: number) => Reply, slots: (sessionId: string, attempt: number) => Reply,
@@ -61,7 +67,7 @@ const NO_CARRIER = { not_committed: MONITOR_NOT_COMMITTED };
  */
 export function createRpcHandler({
   table, store, workingTree, now = Date.now, publish = () => {}, resolvePersisted = async () => null, innerMode = () => null, innerMonitor = () => null,
-  piAiFailure = () => null, carrierCache = () => null,
+  piAiFailure = () => null, carrierCache = () => null, grammarSwitch = () => null,
 }) {
   // The policy is the one the watcher meters under, priced at the lifetime its entry declares.
   function pricing({ watcher, cacheTtl }) {
@@ -219,10 +225,28 @@ export function createRpcHandler({
     }
   }
 
+  async function answerGrammar(endpoint, payload, peer) {
+    if (peer?.principal?.kind !== 'owner') return GRAMMAR_FORBIDDEN;
+    const access = grammarSwitch();
+    if (access === null) return GRAMMAR_UNAVAILABLE;
+    const body = payload || {};
+    if (endpoint === 'grammar/set' && (typeof body.enabled !== 'boolean' || typeof body.group !== 'string' || !access.has(body.group))) return GRAMMAR_BODY;
+    try {
+      const value = endpoint === 'grammar/status'
+        ? await access.status()
+        : await access.set(body.group, body.enabled, { confirmInstall: body.confirmInstall === true, version: body.version });
+      return { ok: true, value };
+    } catch (error) {
+      writeDiagnostic(null, hostDiagnostic('grammar_switch_failed', error));
+      return GRAMMAR_FAILED;
+    }
+  }
+
   return async (endpoint, payload, _signal, peer) => {
     if (endpoint === 'pi-ai/status') return { ok: true, value: { failure: piAiFailure() } };
     if (endpoint === 'model-policy/calibrated') return { ok: true, value: { families: CTP_TABLE.map(row => row.family) } };
     if (Object.hasOwn(carrierEndpoints, endpoint)) return answerCarrierCache(endpoint, payload, peer);
+    if (endpoint === 'grammar/status' || endpoint === 'grammar/set') return answerGrammar(endpoint, payload, peer);
     if (!Object.hasOwn(endpoints, endpoint) && !Object.hasOwn(modeEndpoints, endpoint) && !Object.hasOwn(monitorEndpoints, endpoint)) {
       return failure('unknown_endpoint', `unknown endpoint ${endpoint}`);
     }

@@ -2,17 +2,17 @@
 // The registry is a loopback server that serves packed tarballs and nothing more (`dsh-release-registry.js`); pnpm, the plugin manager, the Loader, HMR and the Connection are the checkout's, and every profile is the scenario's own, holding no package of this repository but what the registry installed. Credentials are fixture placeholders and every endpoint is a loopback port of this process.
 // A scenario that fails an assertion exits non-zero with it on stderr.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { OFFICIAL_CARRIER_BUNDLE } from '../../dsh/src/carrier-cache-switch.js';
 import { PI_AI_SERVICE, CARRIER_EVIDENCE_SERVICE, CARRIER_PREFIX_SERVICE } from '../../dsh/src/pi-ai-integration.js';
 import { channelOn, mountHostServices } from './dsh-shipped-loop.js';
+import { activeRow, addFromRegistry, bundlesOf, FIBER_ACTIVE, hostActive, manifestOfProfile, packageDir, rowOf } from './dsh-release-profile.js';
 import {
   activation, CARRIER_TABLE, carrierPrefixOf, COMPANION_SPECIFIER, conversationOf, endpoints, joinedText, KEY_REF, mountComposition, REPLACEMENT_ID, REPLACEMENT_SPECIFIER, send, waitFor,
 } from './dsh-pi-ai-fixture.js';
-import { manifestOf, RELEASED_COMPANION, RELEASED_SW, registryPnpm, releasedTarball, startRegistry, workingTreeTarball } from './dsh-release-registry.js';
+import { coreTarball, manifestOf, RELEASED_COMPANION, RELEASED_SW, registryPnpm, releasedTarball, startRegistry, workingTreeTarball } from './dsh-release-registry.js';
 
 const [scenario] = process.argv.slice(2);
 
@@ -20,8 +20,6 @@ const SW = '@nomadop/session-watcher-dsh';
 const COMPANION = OFFICIAL_CARRIER_BUNDLE;
 /** The version the candidate Session Watcher package is staged under: newer than the release the migration starts from, and no release's identity. */
 const SW_TEST_VERSION = '0.11.2-carrier-upgrade-test.0';
-/** Cordis's `FiberState.ACTIVE`. */
-const FIBER_ACTIVE = 2;
 /** A request of the endpoint the release after the previous one added, for a session that exists nowhere: what it is answered with tells whether the host that is running has it. */
 const SETTLEMENT_TARGET = { sessionId: 'none', segment: 0, through: 0, seq: 0 };
 
@@ -48,11 +46,12 @@ async function bounded(promise, ms, what) {
 }
 
 // ── The packages ────────────────────────────────────────────────────────────
-// The tarballs this working tree packs: the companion as its manifest stands and the Session Watcher package staged under `SW_TEST_VERSION`, so the workspace manifest keeps the version of the main release.
+// The tarballs this working tree packs: the companion as its manifest stands and the Session Watcher package staged under `SW_TEST_VERSION`, so the workspace manifest keeps the version of the main release; `core` is the parser the host package declares as its one dependency, which the registry must serve for the host to install.
 async function candidates(root) {
   const companion = await workingTreeTarball('dsh/carrier-cache', root);
   const host = await workingTreeTarball('dsh', root, { version: SW_TEST_VERSION });
-  return { companion: { file: companion, version: manifestOf(companion).version }, host: { file: host, version: SW_TEST_VERSION } };
+  const { file: core } = await coreTarball(root);
+  return { companion: { file: companion, version: manifestOf(companion).version }, host: { file: host, version: SW_TEST_VERSION }, core: { file: core } };
 }
 
 // The tarballs the previous releases carried, repacked from the commits that released them.
@@ -77,12 +76,6 @@ async function profileOver(registry, served, options = {}) {
   return { ...rig, manager: rig.ctx.get('pluginManager'), served };
 }
 
-const rowOf = (ctx, id) => { try { return ctx.loader.resolve(`include:${id}`); } catch { return undefined; } };
-const activeRow = (ctx, id) => rowOf(ctx, id)?.fiber?.state === FIBER_ACTIVE;
-const manifestOfProfile = rig => JSON.parse(readFileSync(join(rig.profileDir, 'package.json'), 'utf8'));
-const packageDir = (rig, name) => join(rig.profileDir, 'node_modules', ...name.split('/'));
-const bundlesOf = rig => manifestOfProfile(rig).dsh.profile.bundles;
-
 // One request of the conversation `H C1 C2 C3 A` shape with two carriers in the current format, through the llm service to the route's loopback endpoint: the body the endpoint recorded, after a stop.
 async function conversation(rig) {
   const before = rig.served.requests.length;
@@ -99,17 +92,6 @@ const warningsOf = rig => rig.ctx.logger.buffer.filter(each => each.type === 'wa
 const carrierPoints = body => body.messages
   .filter(message => message.role === 'user' && joinedText(message.content).startsWith(carrierPrefixOf(CARRIER_TABLE)))
   .map(message => Array.isArray(message.content) && message.content.at(-1).cache_control?.type === 'ephemeral');
-
-// A profile package added by the real pnpm from `registry` before the profile boots.
-function addFromRegistry(registry, spec) {
-  return ({ dir, home }) => new Promise((resolve, reject) => {
-    const child = spawn('pnpm', ['add', '--save-exact', spec], { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME, ...registryPnpm(home, registry.url).env } });
-    let log = '';
-    child.stdout.on('data', (data) => { log += data; });
-    child.stderr.on('data', (data) => { log += data; });
-    child.on('close', status => (status === 0 ? resolve() : reject(new Error(`pnpm add ${spec} exited ${status}\n${log}`))));
-  });
-}
 
 // The replacement row of the profile as the running Loader holds it, and the package that owns its module.
 function replacementOf(rig) {
@@ -132,8 +114,6 @@ function assertServing(rig, { specifier, ownerDir, ownerVersion, ownerName }) {
   assert.deepEqual(rig.ctx.get(PI_AI_SERVICE).routes(), ['sw-anthropic']);
 }
 
-const hostActive = rig => waitFor(() => activeRow(rig.ctx, 'session-watcher'), 30_000);
-
 const SCENARIOS = {
   // A profile that has the candidate host and no companion: the Settings page offers the companion at exactly the version this working tree packs, installs nothing before the owner confirms, and the owner's confirmation installs that version from the registry, selects it and serves the route through the adapter the companion carries.
   async 'fresh-settings'() {
@@ -143,7 +123,7 @@ const SCENARIOS = {
     const previous = await released(root);
     const next = await candidates(root);
     assertBumped(next.companion, previous.companion);
-    for (const each of [previous.companion, next.companion, next.host]) registry.publish(each.file);
+    for (const each of [previous.companion, next.companion, next.host, next.core]) registry.publish(each.file);
     const rig = await profileOver(registry, served);
     const { ctx, manager } = rig;
     const plan = await manager.registries();
@@ -213,7 +193,7 @@ const SCENARIOS = {
     const previous = await released(root);
     const next = await candidates(root);
     assertBumped(next.companion, previous.companion);
-    for (const each of [previous.host, previous.companion, next.companion, next.host]) registry.publish(each.file);
+    for (const each of [previous.host, previous.companion, next.companion, next.host, next.core]) registry.publish(each.file);
     const rig = await profileOver(registry, served);
     const { ctx, manager } = rig;
     const nativeRequest = await conversation(rig);

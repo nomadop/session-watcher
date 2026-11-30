@@ -187,6 +187,7 @@ test('expandOthers sets every candidate scores leaves out to the tier, and hands
   const scores = { '/a.js': 'R' };
   assert.deepEqual(expandOthers(scores, 'N', candidates), { '/a.js': 'R', '/b.js': 'N', 'skill:tdd': 'N' });
   assert.deepEqual(expandOthers(scores, 'A', candidates), { '/a.js': 'R', '/b.js': 'A', 'skill:tdd': 'A' });
+  for (const tier of ['R', 'S']) assert.deepEqual(expandOthers(scores, tier, candidates), { '/a.js': 'R', '/b.js': tier, 'skill:tdd': tier }, `${tier} is laid over every candidate left out, a skill's included: the formal score reads its effective tier`);
   assert.deepEqual(scores, { '/a.js': 'R' }, 'the caller\'s scores are not written to');
   assert.deepEqual(expandOthers({ '/a.js': 'N', '/b.js': 'N' }, 'A', candidates), { '/a.js': 'N', '/b.js': 'N', 'skill:tdd': 'A' }, 'an N in scores stays N');
   assert.deepEqual(expandOthers({}, 'N', candidates), { '/a.js': 'N', '/b.js': 'N', 'skill:tdd': 'N' });

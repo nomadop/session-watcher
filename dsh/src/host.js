@@ -20,6 +20,7 @@ import { createRpcHandler } from './rpc.js';
 import { CARRIER_EVIDENCE_SERVICE, CARRIER_PREFIX_SERVICE, CARRIER_SETTINGS_SERVICE, PI_AI_SERVICE } from './pi-ai-integration.js';
 import { createCarrierEvidence } from './carrier-evidence.js';
 import { carrierCacheDepsOf, createCarrierCacheSwitch } from './carrier-cache-switch.js';
+import { createGrammarSwitch } from './grammar-switch.js';
 import { createSignalHub } from './signal.js';
 import { createHandoffDelivery, createTools } from './tools.js';
 import { createContinueCommand } from './continue.js';
@@ -62,12 +63,13 @@ const SESSION_NOT_FOUND = 'SESSION_QUERY_SESSION_NOT_FOUND';
  * The host provides `CARRIER_EVIDENCE_SERVICE` (`carrier-evidence.js`), which the opt-in pi-ai entry's wrapped payload hook reports each serialization's closed result to, `CARRIER_SETTINGS_SERVICE`, which the entry asks whether the owner's Responses breakpoint switch is on, and `CARRIER_PREFIX_SERVICE`, which it asks at each call of the hook what a carrier opens with (`carrierPrefixOf` over the DSH wording table); the seal takes a scope of the evidence service around each summary request's stream, and the request's call record keeps what the scope held. The channel's `carrier-cache/status` and `carrier-cache/set` answer the owner alone from the one switch (`carrier-cache-switch.js`) the host builds over the `pluginManager`, `loader` and `llm` services and the pi-ai entry's service, each read at the call.
  * `carrierInstallTarget()` is the install target of the official carrier cache bundle (`carrier-cache-switch.js`), `{ spec, version }` or null; the plugin face gives the bundle's name at the version of its own `package.json`, and a composition that passes none leaves a profile without the bundle with no switch.
  * `turnNotesRoot` is the Turn Notes root.
- * `symbols` is the symbol port every watcher values files at S through (`symbolPort` of `lib/symbol-outline.js`), or absent: the port loads the grammar a file's point needs when the point needs it, and an entry whose frame waits for one is applied once it is loaded and fails with `frame_application_failed` when it cannot be. Absent, no watcher has a port, so S reads as R, and no entry waits.
+ * `symbols` is a symbol port every watcher values files at S through, or absent: a port that loads the grammar a file's point needs when the point needs it (`load` and `loaded`) makes an entry whose frame waits for one apply once it is loaded and fail with `frame_application_failed` when it cannot be. Absent, no watcher has a port, so S reads as R, and no entry waits.
+ * `grammars` is the DSH symbol grammars (`createSymbolGrammars` of `symbol-grammars.js`) and takes the place of `symbols`: the port every watcher values S through is the one it answers, synchronous and without a wait, which supports a format only while the optional grammar bundle that carries it stands validated, and the host mounts each group's provider injection on `ctx` and gives the owner's switch of the bundles to the channel's `grammar/status` and `grammar/set` over the `pluginManager` service, read at each call. A caller that passes none has neither.
  * No handler or disposer throws into the host: a failure is a watcher's diagnostic or a stderr line.
  *
  * @returns {{ table: ReturnType<typeof createWatcherTable> }}
  */
-export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir, commandKit, queryKit, innerKit, readSettings, carrierInstallTarget, symbols }) {
+export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir, commandKit, queryKit, innerKit, readSettings, carrierInstallTarget, symbols, grammars }) {
   initStore(storePath);
   // Registered right after the store opens, so a disposal after a later throw in `apply` still closes it.
   ctx.effect(() => () => {
@@ -118,11 +120,13 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
     // The mode the child's projection answers, the one authority of whether a session's budget counts the qualified prefix; a host without the child has no mode to read.
     innerModeOn: sessionId => modeAccess?.read(sessionId)?.mode === 'on',
     cacheTtlFor: route => cacheTtlForRetention(readCacheRetention(route)),
-    // A host that passes no `symbols` has no port, so S reads as R and no entry waits.
+    // A host that passes neither `symbols` nor `grammars` has no port, so S reads as R and no entry waits.
     compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
-      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot, readSession, workingTree, symbols, persistResourceScores: true,
+      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot, readSession, workingTree, symbols: grammars?.port ?? symbols, persistResourceScores: true,
     }),
   });
+  // The optional grammar bundles stand as their providers appear and leave; the port the watchers value through answers for what stands at each call.
+  grammars?.mount(ctx);
   // The one resolution of a session the table has not observed, for the RPC channel and the tools: it ensures the listing's record for `sessionId`, whose id is only in its header, and answers the record or null; `signal` aborts the listing, and a throw from the listing or the ensure propagates.
   const resolvePersisted = async (sessionId, signal) => {
     const record = (await ctx.sessionQuery.listSessions(signal)).find(each => each.header.id === sessionId) ?? null;
@@ -359,6 +363,9 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
   // The owner's switch of the carrier cache bundle over the services of this context, read at each call; the one instance holds the request in flight.
   const carrierCacheSwitch = createCarrierCacheSwitch(carrierCacheDepsOf(ctx, { installTarget: carrierInstallTarget }));
 
+  // The owner's switch of the optional grammar bundles over the plugin manager read at each call; a host given no grammars has none.
+  const grammarSwitch = grammars === undefined ? null : createGrammarSwitch({ groups: grammars.groups, manager: () => ctx.get('pluginManager'), grammars });
+
   // The cause the mounted pi-ai entry gives for serving no route, and nothing of what the entry holds beyond it; null while none is mounted.
   const piAiFailure = () => {
     const failure = ctx.get(PI_AI_SERVICE)?.failure;
@@ -370,7 +377,7 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
   ctx.inject(['connection', 'webServer'], (child) => {
     child.extend({ webServer: child.webServer }).connection.rpc.handle('/session-watcher', createRpcHandler({
       table, store: getStore(), workingTree, publish: hub.publish, resolvePersisted, innerMode: () => modeAccess, innerMonitor: () => monitorAccess, piAiFailure,
-      carrierCache: () => carrierCacheSwitch,
+      carrierCache: () => carrierCacheSwitch, grammarSwitch: () => grammarSwitch,
     }));
     child.connection.fetch.register(hub.route());
     child.effect(() => () => hub.closeAll());

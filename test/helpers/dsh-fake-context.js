@@ -205,7 +205,7 @@ function noAdapterLlm() {
  * `llm` is a top-level service, on the context itself; without one given it is a service whose `resolveModelInfo` rejects with the llm service's `NO_ADAPTER` Error and whose `listConfigurableProviders` answers `[]`.
  * `connection` and `settings` are the optional services, present when given and reachable only on an `inject` child: reading one on the context itself throws, as Cordis does for a service the plugin does not inject.
  * `webServer`, `sessionTitle`, `tokenMeter`, `commands`, `workingDirectory`, `fs`, `agents`, `attachments`, `sessionProjections`, `jobs` and `systemPrompt` are such services too. `get(name)` answers any present service on the context itself and undefined for an absent one, as Cordis's does without the inject requirement.
- * `inject(deps, callback)` calls back at once when every named service is present, with a child `{ ...services, effect, extend, on }` whose `commands` registers as an effect of the child, whose `on(name, handler)` is a listener `emit` runs until the child is disposed and whose `extend(props)` answers a context that inherits the child and whose own `props` shadow its services, as Cordis's `extend` does; what the callback returns, or resolves to, is collected as the child's disposer, and one that resolves after the child was disposed runs at once; `unprovide(name)` runs the disposers of every child that injects `name` and drops the service.
+ * `inject(deps, callback)` calls back when every named service is present, at once or once `provide` brings the last of them, with a child `{ ...services, effect, extend, on }` whose `commands` registers as an effect of the child, whose `on(name, handler)` is a listener `emit` runs until the child is disposed and whose `extend(props)` answers a context that inherits the child and whose own `props` shadow its services, as Cordis's `extend` does; what the callback returns, or resolves to, is collected as the child's disposer, and one that resolves after the child was disposed runs at once; `unprovide(name)` drops the service and runs the disposers of every child that injects it, and a later `provide` of it mounts those injections again.
  * `sessionReads` are the further session query reads `fakeSessionLogs` answers.
  * `sessions.flush(session)` records the session in `sessions.flushed` and resolves `true`, or rejects with `flushError` when given; like the real method it works only when called on `sessions`.
  * `skills.register` records each registration in `skills.registered` and returns a disposer, as the real method does.
@@ -221,7 +221,6 @@ export function createFakeContext({
   }).filter(([, value]) => value !== undefined));
   const listeners = [];
   const disposers = [];
-  const children = [];
 
   const sessionQuery = {
     readSession(sessionId) {
@@ -250,12 +249,47 @@ export function createFakeContext({
     },
   };
 
+  // An injection mounts its child while every service it names stands and disposes it when one leaves, mounting again when they return, as Cordis does.
+  const injections = [];
+  const mount = (injection) => {
+    const { deps, callback } = injection;
+    const child = { deps, disposers: [], disposed: false };
+    injection.child = child;
+    const context = {
+      ...Object.fromEntries(deps.map(name => [name, name === 'commands' ? commandsOwnedBy(child, services.get(name)) : services.get(name)])),
+      effect(execute) { child.disposers.push(execute()); },
+      on(name, handler, options) {
+        const listener = { name, handler, options };
+        listeners.push(listener);
+        child.disposers.push(() => { listeners.splice(listeners.indexOf(listener), 1); });
+      },
+      extend: props => Object.assign(Object.create(context), props),
+    };
+    const settle = (dispose) => {
+      if (typeof dispose !== 'function') return;
+      if (child.disposed) dispose();
+      else child.disposers.push(dispose);
+    };
+    Promise.resolve(callback(context)).then(settle);
+  };
+  const settleInjections = () => {
+    for (const injection of injections) {
+      const present = injection.deps.every(name => services.has(name));
+      if (present && injection.child === null) mount(injection);
+      if (!present && injection.child !== null) {
+        injection.child.disposed = true;
+        for (const dispose of injection.child.disposers.splice(0)) dispose();
+        injection.child = null;
+      }
+    }
+  };
+
   const ctx = {
     sessions: sessionStore,
     sessionQuery,
     llm,
     get: name => (services.has(name) ? services.get(name) : sibling?.get(name)),
-    provide(name, value) { services.set(name, value); },
+    provide(name, value) { services.set(name, value); settleInjections(); },
     tools: {
       register() {},
     },
@@ -272,32 +306,12 @@ export function createFakeContext({
       for (const dispose of disposers.splice(0)) dispose();
     },
     inject(deps, callback) {
-      if (!deps.every(name => services.has(name))) return;
-      const child = { deps, disposers: [], disposed: false };
-      children.push(child);
-      const context = {
-        ...Object.fromEntries(deps.map(name => [name, name === 'commands' ? commandsOwnedBy(child, services.get(name)) : services.get(name)])),
-        effect(execute) { child.disposers.push(execute()); },
-        on(name, handler, options) {
-          const listener = { name, handler, options };
-          listeners.push(listener);
-          child.disposers.push(() => { listeners.splice(listeners.indexOf(listener), 1); });
-        },
-        extend: props => Object.assign(Object.create(context), props),
-      };
-      const settle = (dispose) => {
-        if (typeof dispose !== 'function') return;
-        if (child.disposed) dispose();
-        else child.disposers.push(dispose);
-      };
-      Promise.resolve(callback(context)).then(settle);
+      injections.push({ deps, callback, child: null });
+      settleInjections();
     },
     unprovide(name) {
-      for (const child of children.filter(each => each.deps.includes(name))) {
-        child.disposed = true;
-        for (const dispose of child.disposers.splice(0)) dispose();
-      }
       services.delete(name);
+      settleInjections();
     },
   };
   for (const name of ['connection', 'webServer', 'settings', 'sessionTitle', 'tokenMeter', 'commands', 'workingDirectory', 'fs', 'agents', 'attachments', 'sessionProjections', 'jobs', 'systemPrompt']) {

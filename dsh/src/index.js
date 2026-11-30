@@ -14,7 +14,8 @@ import { applyHost, HOST_INJECT } from './host.js';
 import { OFFICIAL_CARRIER_BUNDLE } from './carrier-cache-switch.js';
 import { DSH_TURN_NOTES_ROOT } from './composition.js';
 import { KAPPA_PRESETS } from '../../lib/inner-seal/quote.js';
-import { symbolPort } from '../../lib/symbol-outline.js';
+import { GRAMMAR_GROUPS } from './grammar-groups.js';
+import { createSymbolGrammars } from './symbol-grammars.js';
 
 // The official bundle is versioned on its own and released only when it changes, so the install target takes the version of its package.json (inlined at build time), never `PLUGIN_VERSION`.
 const CARRIER_INSTALL_TARGET = { spec: `${OFFICIAL_CARRIER_BUNDLE}@${carrierCachePackage.version}`, version: carrierCachePackage.version };
@@ -43,8 +44,8 @@ export const Config = z.object({
 // Cordis collects `apply`'s return value as an effect and rejects a plain object, so `apply` discards `applyHost`'s table.
 export function apply(ctx, config) {
   applyHost(ctx, {
-    // The port loads the grammar a point of an entry needs, when it needs it.
-    symbols: symbolPort,
+    // The symbol port is the one over the optional grammar bundles: S is R until a bundle's grammar stands.
+    grammars: createSymbolGrammars({ groups: GRAMMAR_GROUPS }),
     defineTool,
     commandKit: { CompactionId, compactCheckpointSource, createUserMessage },
     queryKit: { extractSessionEventText, HarnessError },

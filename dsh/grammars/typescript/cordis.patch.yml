@@ -1,0 +1,3 @@
+- insert:
+    - id: session-watcher-grammar-typescript
+      name: '@nomadop/session-watcher-dsh-grammar-typescript'

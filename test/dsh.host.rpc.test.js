@@ -594,7 +594,7 @@ test('user-overrides and preview score the files and the skill of a live session
   }));
 
   const before = { status: watcher.getStatus(), history: watcher.getHistory(), bucket: watcher.getBucketData() };
-  const mixed = { [b]: 'N', [`${a}#a`]: 'S', [SKILL]: 'R', [a]: 'include' };
+  const mixed = { [b]: 'N', [`${a}#a`]: 'S', [SKILL]: 'maybe', [a]: 'include' };
   const refused = watcher.readScenario(mixed).rejected;
   assert.deepEqual(refused.map(({ code, key }) => [code, key]), [['unknown_resource', `${a}#a`], ['invalid_tier', SKILL], ['invalid_tier', a]]);
   const refusal = failure('invalid_scores', scoreRejection(refused).message);

@@ -511,8 +511,8 @@ describe('the scoring tools, over a real MCP stdio session that holds resources'
       { scores: { [files.b]: 'N', [`${files.a}#render`]: 'S' }, rejected: [{ code: 'unknown_resource', key: `${files.a}#render`, value: 'S' }] },
       { scores: { [files.b]: 'N', [`${files.a}:2-4`]: 'R' }, rejected: [{ code: 'unknown_resource', key: `${files.a}:2-4`, value: 'R' }] },
       { scores: { [files.b]: 'N', [files.a]: 'include' }, rejected: [{ code: 'invalid_tier', key: files.a, value: 'include' }] },
-      { scores: { [files.b]: 'N', [SKILL]: 'R' }, rejected: [{ code: 'invalid_tier', key: SKILL, value: 'R' }] },
-      { scores: { [files.b]: 'N', [SKILL]: 'S' }, rejected: [{ code: 'invalid_tier', key: SKILL, value: 'S' }] },
+      { scores: { [files.b]: 'N', [SKILL]: 'include' }, rejected: [{ code: 'invalid_tier', key: SKILL, value: 'include' }] },
+      { scores: { [files.b]: 'N', [SKILL]: 'R', '/work/nope.js': 'A' }, rejected: [{ code: 'unknown_resource', key: '/work/nope.js', value: 'A' }] },
       { scores: JSON.parse('{"__proto__":"N","' + files.b + '":"N"}'), rejected: [{ code: 'unknown_resource', key: '__proto__', value: 'N' }] },
     ];
     assert.ok(Object.hasOwn(batches.at(-1).scores, '__proto__'), 'precondition: the batch carries the key as its own');
@@ -543,7 +543,7 @@ describe('the scoring tools, over a real MCP stdio session that holds resources'
     assert.equal((await call('apply_scores', { scores: [] })).error, 'invalid_body');
   });
 
-  test('others sets every resource scores leaves out, a batch without it leaves them, and an invalid others is refused by parameter validation', async () => {
+  test('others takes every tier of the vocabulary and sets every resource scores leaves out, a batch without it leaves them, an explicit score wins, and an invalid others is refused by parameter validation', async () => {
     const reset = { [files.a]: 'A', [files.b]: 'A', [SKILL]: 'N' };
     await call('apply_scores', { scores: reset });
     assert.deepEqual(await tiers(), reset);
@@ -551,16 +551,29 @@ describe('the scoring tools, over a real MCP stdio session that holds resources'
     assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'N' }), { changed: true });
     assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'N', [SKILL]: 'N' });
     assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'A' }), { changed: true });
-    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'A', [SKILL]: 'A' });
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'A', [SKILL]: 'A' }, 'N, R and S resources the batch left out are all taken to A, a skill included');
     assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'A' }), { changed: false });
 
+    // R and S are the defaults a file may be given; a skill left out at R or S counts at its default N, as an A skill does when it is named.
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'N' }, others: 'S' }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'N', [files.b]: 'S', [SKILL]: 'N' }, 'an explicit N wins over others, a file takes S and the A skill is reset');
+    await call('apply_scores', { scores: { [SKILL]: 'A' } });
+    assert.deepEqual(await call('apply_scores', { scores: { [files.b]: 'A' }, others: 'R' }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'A', [SKILL]: 'N' }, 'a file takes R and the A skill is reset');
+    await call('apply_scores', { scores: { [SKILL]: 'A' } });
+    assert.deepEqual(await call('apply_scores', { scores: { [SKILL]: 'S' } }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'A', [SKILL]: 'N' }, 'an S named for an A skill resets it to N');
+
     assert.deepEqual(await call('apply_scores', { scores: { [files.b]: 'N' } }), { changed: true });
-    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'N', [SKILL]: 'A' }, 'without others the keys scores leaves out keep their tier');
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'N', [SKILL]: 'N' }, 'without others the keys scores leaves out keep their tier, a file at R among them');
+    await call('apply_scores', { scores: { [files.b]: 'S', [SKILL]: 'A' } });
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'N' } }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'N', [files.b]: 'S', [SKILL]: 'A' }, 'without others an S file and an A skill are not restored to their defaults');
     assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'N', [files.b]: 'N' }, others: 'A' }), { changed: true });
     assert.deepEqual(await tiers(), { [files.a]: 'N', [files.b]: 'N', [SKILL]: 'A' }, 'an N in scores stays N beside others');
 
     const held = { tiers: await tiers(), bDefault: (await status()).bDefault };
-    for (const others of ['R', 'S', 'n', '', null, 1]) {
+    for (const others of ['n', '', null, 1, 'include']) {
       const result = await callTool('apply_scores', { scores: { [files.a]: 'A' }, others });
       assert.equal(result.isError, true, `others ${JSON.stringify(others)} is refused before the tool runs`);
     }
@@ -568,9 +581,10 @@ describe('the scoring tools, over a real MCP stdio session that holds resources'
     for (const [scores, rejected] of [
       [{ [files.a]: 'A', '/work/nope.js': 'A' }, [{ code: 'unknown_resource', key: '/work/nope.js', value: 'A' }]],
       [{ [files.a]: 'include' }, [{ code: 'invalid_tier', key: files.a, value: 'include' }]],
-      [{ [SKILL]: 'R' }, [{ code: 'invalid_tier', key: SKILL, value: 'R' }]],
+      [{ [SKILL]: 'include' }, [{ code: 'invalid_tier', key: SKILL, value: 'include' }]],
+      [{ [SKILL]: 'R', '/work/nope.js': 'A' }, [{ code: 'unknown_resource', key: '/work/nope.js', value: 'A' }]],
     ]) {
-      for (const others of ['N', 'A']) {
+      for (const others of ['N', 'R', 'S', 'A']) {
         const reply = await call('apply_scores', { scores, others });
         assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
         assert.deepEqual(reply.rejected, rejected);

@@ -1,4 +1,4 @@
-// dsh/src/client/settings.js — the Session Watcher category of DSH's Settings: the DSH adapter that binds the compaction settings form to the host's configuration mirror and model catalog, the new-session switch's visibility, the failure of the opt-in pi-ai entry the host reports, the owner's carrier cache switch with the Responses breakpoint switch under it, and the page the category shows.
+// dsh/src/client/settings.js — the Session Watcher category of DSH's Settings: the DSH adapter that binds the compaction settings form to the host's configuration mirror and model catalog, the new-session switch's visibility, the failure of the opt-in pi-ai entry the host reports, the owner's carrier cache switch with the Responses breakpoint switch under it, the owner's switches of the optional syntax bundles, and the page the category shows.
 // The form's logic is `public/lib/compactionSettings.js`; this module supplies its capabilities from DSH services and renders its snapshot, and keeps no setting of its own.
 import React from 'react';
 import { createSettingsDraft, PRESET_IDS } from '../../../public/lib/compactionSettings.js';
@@ -207,6 +207,82 @@ export function createCarrierCacheStore({ call }) {
   };
 }
 
+/**
+ * The owner's switches of the optional syntax bundles as the host reports them, as a store of `{ state, groups, confirming?, busy, outcome }`.
+ * `state` is `loading` until the host has answered `grammar/status`, then `ready` with `groups`, one `{ id, selected?, state, install?, reason?, asset? }` for each group the host knows (`selected` what is saved for an installed bundle, `state` the host's own word for what runs, the two independent: `not-installed`, `disabled`, `loading`, `ready`, `pending`, `plugin-failed`, `failed`, `unavailable`), and `hidden` where the host answers `forbidden`, which says the caller is not its owner: a presentation only, since the host decides who may change anything.
+ * `load()` asks again, as the page does each time it opens and after each change; a refusal or a transport failure leaves what the store held, and an answer drops the notice of an earlier change, which the status read it came from no longer describes. `set(id, enabled)` asks the host for the change with a body naming the group and the state alone, keeps `busy` true until the host has answered and the status is read again, and ignores a second request meanwhile; its `outcome` is the host's answer with the `group` it was for, or `{ group, outcome: 'failed' }` where none came.
+ * Where the host reports a group `not-installed`, switching it on asks the host nothing: it opens the owner's confirmation (`confirming` the group), which `cancelInstall()` closes and `confirmInstall()` answers with the one request that carries `confirmInstall: true` and the version the page showed, so the host installs nothing but what the owner saw. A confirmation nobody opened sends nothing, and one does not outlive the `not-installed` reading it was opened for.
+ *
+ * @param {{ call: (endpoint: string, payload: object) => Promise<object> }} options
+ */
+export function createGrammarStore({ call }) {
+  let snapshot = { state: 'loading', groups: [], busy: false, outcome: null };
+  const listeners = new Set();
+  const publish = (next) => {
+    if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
+    snapshot = next;
+    for (const listener of [...listeners]) listener();
+  };
+  const ask = async (endpoint, payload) => {
+    try {
+      return await call(endpoint, payload);
+    } catch {
+      return undefined;
+    }
+  };
+  const forbidden = reply => reply?.ok === false && reply.error?.code === 'forbidden';
+  const hidden = () => publish({ state: 'hidden', groups: [], busy: false, outcome: null });
+  async function load() {
+    const reply = await ask('grammar/status', {});
+    if (forbidden(reply)) {
+      hidden();
+    } else if (reply?.ok === true && Array.isArray(reply.value?.groups)) {
+      const { groups } = reply.value;
+      const open = groups.some(({ id, state }) => id === snapshot.confirming && state === 'not-installed');
+      publish({ state: 'ready', groups, ...(open ? { confirming: snapshot.confirming } : {}), busy: snapshot.busy, outcome: null });
+    }
+  }
+  // One change asked of the host; the confirmation it may have been asked under ends with it.
+  async function change(body) {
+    publish({ ...snapshot, busy: true, outcome: null });
+    const reply = await ask('grammar/set', body);
+    if (forbidden(reply)) {
+      hidden();
+      return;
+    }
+    const outcome = { group: body.group, ...(reply?.ok === true ? reply.value : { outcome: 'failed' }) };
+    await load();
+    const { confirming, ...settled } = snapshot;
+    publish({ ...settled, busy: false, outcome });
+  }
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    load,
+    async set(id, enabled) {
+      if (snapshot.busy) return;
+      if (enabled && snapshot.groups.find(group => group.id === id)?.state === 'not-installed') {
+        publish({ ...snapshot, confirming: id, outcome: null });
+        return;
+      }
+      await change({ group: id, enabled });
+    },
+    cancelInstall() {
+      if (snapshot.busy || snapshot.confirming === undefined) return;
+      const { confirming, ...closed } = snapshot;
+      publish(closed);
+    },
+    async confirmInstall() {
+      const group = snapshot.groups.find(({ id }) => id === snapshot.confirming);
+      if (snapshot.busy || group?.install === undefined) return;
+      await change({ group: group.id, enabled: true, confirmInstall: true, version: group.install.version });
+    },
+  };
+}
+
 /** The field of the plugin's Config, in the configuration mirror, that holds the owner's Responses breakpoint switch; the host reads it at each request (`CARRIER_SETTINGS_SERVICE`). */
 const RESPONSES_FIELD = 'carrierResponsesBreakpoint';
 
@@ -326,14 +402,72 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
     })));
 }
 
+// What the host's answer to a change is told as: the key under `settings.grammar.outcome`, a selection that installed the bundle first saying so and an install that failed for a code of the manager's naming it.
+const grammarOutcomeKey = ({ outcome, installed, reason }) => {
+  if (outcome === 'enabled' && installed === true) return 'installed-enabled';
+  return outcome === 'install-failed' && reason !== undefined ? 'install-failed.reason' : outcome;
+};
+
+// The running reading of an installed group in words, told apart from the saved selection the switch shows: usable now, being checked, a file or plugin that cannot be used, saved on and not running, or saved off and still running. A reading that is not confirmed usable is never told as in use, and a saved off that still runs is never told as stopped.
+function GrammarReading({ group, t }) {
+  const { selected, state, reason, asset } = group;
+  const running = state === 'ready' || state === 'loading' || state === 'failed';
+  const failure = state === 'failed' ? [' ', t(`settings.grammar.reason.${reason}`, { asset })] : [];
+  if (selected !== true && running) {
+    return h('p', { className: 'sw-set-note', role: 'status', 'data-sw-grammar-reading': 'off-running' }, t(state === 'ready' ? 'settings.grammar.offRunning.ready' : 'settings.grammar.offRunning.unusable'), ...failure);
+  }
+  if (selected !== true) return null;
+  const key = { ready: 'ready', loading: 'loading', pending: 'pending', 'plugin-failed': 'pluginFailed', failed: 'failed' }[state];
+  if (key === undefined) return null;
+  return h('p', { className: state === 'ready' || state === 'loading' ? 'sw-set-note' : 'sw-set-note sw-set-error', role: 'status', 'data-sw-grammar-reading': state }, t(`settings.grammar.${key}`), ...failure);
+}
+
+// One syntax group's row: its name, what the host's reading of it is in words, the owner's confirmation of its install and the answer to the last change made to it. The control shows what is saved, so a selection that is loading, failed or not running can be switched off and a saved off that still runs is shown off; whether the syntax is usable is told beside it.
+function GrammarRow({ group, grammars, confirming, busy, outcome, id, t }) {
+  const { state, install } = group;
+  const rowId = `${id}-grammar-${group.id}`;
+  const title = t(`settings.grammar.${group.id}.title`);
+  const asking = state === 'not-installed' && confirming === group.id;
+  const notes = [
+    state === 'not-installed' ? h('p', { key: 'not-installed', className: 'sw-set-note', role: 'status' }, t('settings.grammar.notInstalled', install)) : null,
+    asking
+      ? h('div', { key: 'install', className: 'sw-set-note sw-set-integration', role: 'alertdialog', 'aria-label': t('settings.grammar.install.accept'), 'data-sw-grammar-install': '' },
+        h('p', null, t('settings.grammar.install.confirm', install)),
+        busy ? h('p', { role: 'status' }, t('settings.grammar.install.running')) : null,
+        h('button', { type: 'button', className: 'sw-set-button', disabled: busy, 'data-sw-grammar-install-accept': '', onClick: () => { void grammars.confirmInstall(); } }, t('settings.grammar.install.accept')),
+        h('button', { type: 'button', className: 'sw-set-button', disabled: busy, 'data-sw-grammar-install-cancel': '', onClick: () => { grammars.cancelInstall(); } }, t('settings.grammar.install.cancel')))
+      : null,
+    h(GrammarReading, { key: 'reading', group, t }),
+    state === 'unavailable' ? h('p', { key: 'unavailable', className: 'sw-set-note', role: 'status' }, t(group.reason === undefined ? 'settings.grammar.unavailable' : `settings.grammar.unavailable.${group.reason}`)) : null,
+    outcome?.group === group.id
+      ? h('p', { key: 'outcome', className: 'sw-set-note', role: 'status', 'data-sw-grammar-outcome': outcome.outcome },
+        t(`settings.grammar.outcome.${grammarOutcomeKey(outcome)}`, { reason: outcome.reason }),
+        outcome.outcome === 'asset-failed' ? ` ${t(`settings.grammar.reason.${outcome.reason}`, { asset: outcome.asset })}` : null)
+      : null,
+  ];
+  return h(Row, { id: rowId, title, notes },
+    h(Switch, { checked: group.selected === true, label: title, disabled: busy || state === 'unavailable', onChange: (next) => { void grammars.set(group.id, next); } }));
+}
+
+// The syntax bundles' rows: the owner's control of each optional bundle a first switching on installs after the owner's confirmation, nothing while the host has not answered or says the caller is not its owner. The page reads the status each time it opens.
+function GrammarRows({ grammars, id, t }) {
+  const { state, groups, confirming, busy, outcome } = useSnapshot(grammars);
+  React.useEffect(() => { void grammars.load(); }, [grammars]);
+  if (state === 'loading' || state === 'hidden') return null;
+  return h('div', { 'data-sw-grammar': '' },
+    h('h3', { className: 'sw-set-group' }, t('settings.group.grammar')),
+    h('p', { className: 'sw-set-note' }, t('settings.grammar.description')),
+    ...groups.map(group => h(GrammarRow, { key: group.id, group, grammars, confirming, busy, outcome, id, t })));
+}
+
 const NOTICE_TEXT = { loading: 'settings.loading', unavailable: 'settings.unavailable' };
 
 // One setting's row: its name and sentence on the left, its control on the right, wrapping under them where the page is narrow.
 function Row({ id, title, description, notes, children }) {
-  return h('div', { className: 'sw-set-row', role: 'group', 'aria-labelledby': `${id}-title`, 'aria-describedby': `${id}-text` },
+  return h('div', { className: 'sw-set-row', role: 'group', 'aria-labelledby': `${id}-title`, 'aria-describedby': description === undefined ? undefined : `${id}-text` },
     h('div', { className: 'sw-set-text' },
       h('div', { className: 'sw-set-title', id: `${id}-title` }, title),
-      h('div', { className: 'sw-set-desc', id: `${id}-text` }, description),
+      description === undefined ? null : h('div', { className: 'sw-set-desc', id: `${id}-text` }, description),
       ...notes),
     h('div', { className: 'sw-set-control' }, children));
 }
@@ -357,10 +491,10 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
 }
 
 /**
- * The category's page: three groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named under the footer once known, and the owner's carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`), rows of their own that act at once and never wait for Save.
+ * The category's page: three groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named under the footer once known, and the owner's carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`) and the owner's syntax bundle switches (`createGrammarStore`), rows of their own that act at once and never wait for Save.
  * Leaving the page drops the unsaved draft.
  */
-export function CompactionSettings({ form, integration, calibrated, carrier, responses, t }) {
+export function CompactionSettings({ form, integration, calibrated, carrier, responses, grammars, t }) {
   const snapshot = useSnapshot(form);
   const { failure } = useSnapshot(integration);
   const { families } = useSnapshot(calibrated);
@@ -373,7 +507,7 @@ export function CompactionSettings({ form, integration, calibrated, carrier, res
   React.useEffect(() => { void calibrated.load(); }, [calibrated]);
   const heading = h('h2', { className: 'sw-set-heading' }, t('settings.title'));
   if (snapshot.status !== 'ready') {
-    return h('section', { className: 'sw-set' }, heading, h(IntegrationFailure, { failure, t }), h('p', { className: 'sw-set-note', role: 'status' }, t(NOTICE_TEXT[snapshot.status])), h(CarrierCacheRow, { carrier, responses, id, t }));
+    return h('section', { className: 'sw-set' }, heading, h(IntegrationFailure, { failure, t }), h('p', { className: 'sw-set-note', role: 'status' }, t(NOTICE_TEXT[snapshot.status])), h(GrammarRows, { grammars, id, t }), h(CarrierCacheRow, { carrier, responses, id, t }));
   }
   const { values, catalog, choices } = snapshot;
   const locked = !snapshot.writable || snapshot.saving;
@@ -415,6 +549,7 @@ export function CompactionSettings({ form, integration, calibrated, carrier, res
       checked: values.bucketScoreCalibration || values.autoHandoff === true, label: t('settings.score.title'), disabled: locked || values.autoHandoff === true,
       onChange: (next) => { form.set('bucketScoreCalibration', next); },
     })),
+    h(GrammarRows, { grammars, id, t }),
     h(CarrierCacheRow, { carrier, responses, id, t }),
     h('div', { className: 'sw-set-footer' },
       snapshot.failed ? h('p', { className: 'sw-set-failed', role: 'status' }, t('settings.saveFailed')) : null,
@@ -439,6 +574,7 @@ export function registerSettingsSection(child, { t, call }) {
   const integration = createIntegrationStatus({ call });
   const calibrated = createCalibratedFamilies({ call });
   const carrier = createCarrierCacheStore({ call });
+  const grammars = createGrammarStore({ call });
   const responses = createResponsesBreakpointStore({ entry: child.configForms.get(SETTINGS_ENTRY) });
   child.slots.inject('settings.section', () => child.slots.register({
     name: 'settings.section',
@@ -446,6 +582,6 @@ export function registerSettingsSection(child, { t, call }) {
     order: SETTINGS_SECTION_ORDER,
     locale: NS,
     label: () => t('settings.nav'),
-    inject: () => ({ form, integration, calibrated, carrier, responses }),
+    inject: () => ({ form, integration, calibrated, carrier, responses, grammars }),
   }, CompactionSettings));
 }

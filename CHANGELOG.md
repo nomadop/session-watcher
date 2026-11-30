@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.1 (2026-11-30) — Syntax outlines on DSH come from optional bundles, and one score command for every writer
+
+### DSH plugin
+
+- **Symbol outlines come from three optional syntax bundles, which Settings installs and switches on after the owner confirms** — the DSH package no longer carries the tree-sitter grammars, so a file scored S counts by symbol only while the running host holds a validated grammar of its language, which takes its bundle installed, switched on and past its check, and not whatever the saved switch says: JavaScript and JSX (`.js`, `.mjs`, `.cjs`, `.jsx`), TypeScript and TSX (`.ts`, `.mts`, `.tsx`) and Python (`.py`). Without a usable grammar those files count at S as at R, the S you chose is kept, and Markdown still groups by heading. Upgrading installs nothing by itself: **Settings → Session Watcher → Syntax outlines** names each bundle and the exact version it would install, installs it only after you confirm, and switches it on and off; updating and removing stay on the Plugins page. A bundle that is switched on applies to the points a session takes afterwards, with no restart where the host applies plugin changes live, and stored points keep their value; where changes wait for the host's next start, a switch changes the running syntax in neither direction until then. A grammar file that fails its check, or one of the two files of the TypeScript and TSX bundle, leaves its language at R and says which file in the page. Each bundle is one npm package that carries the grammar files of its language itself, the ones the Claude Code plugin ships, and depends on no other package. [Syntax outlines](https://nomadop.github.io/session-watcher/docs/dsh/#syntax-outlines) describes it.
+
+### DSH plugin and Claude Code
+
+- **`apply_scores` takes `others` over every tier, and an R or S for a skill counts as N** — `others` is any of `N`, `R`, `S` and `A`, as `scores` already took them, and the periodic scoring's reply is decoded to the same command, with `others` optional. A skill counts at N or A: an R or S given for one, by any writer, the dashboard's routes included, is stored and previewed as its default N. An unknown key or an invalid tier still refuses the whole batch.
+
 ## 0.12.0 (2026-11-29) — Automatic handoff on DSH, resource scores that outlive a restart, and READMEs as product pages
 
 ### DSH plugin

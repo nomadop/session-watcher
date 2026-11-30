@@ -1,13 +1,16 @@
-// test/helpers/dsh-grammars-child.js — the symbol grammars of the packaged DSH host, run in a fresh Node process by `test/dsh.packaged-grammars.test.js` against the package copy its parent handed the profile.
-// The host is as cold as a process can make it: nothing has loaded a grammar, no session is live, and the first entry the table makes is a persisted session's, rebuilt from its stored Source through the listing and the read (`mountShipped`), with no call of that log arriving after the rebuild.
+// test/helpers/dsh-grammars-child.js — the symbol grammars of the packaged DSH host, run in a fresh Node process by `test/dsh.packaged-grammars.test.js` against the package copy its parent handed the profile: the copy holds the host and its one dependency, the parser core, and no grammar.
+// The host is as cold as a process can make it: nothing has loaded a grammar, no session is live, and the first entry the table makes is a persisted session's, rebuilt from its stored Source through the listing and the read (`mountShipped`), with no call of that log arriving after the rebuild. A grammar reaches it only as a bundle's provider does.
 // The process starts with `HOME`, `DSH_HOME` and `TMPDIR` inside the fixture the parent made. A scenario that fails an assertion exits non-zero with it on stderr; what it writes to stdout is the evidence the case reports.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { GRAMMAR_GROUPS } from '../../dsh/src/grammar-groups.js';
 import { GRAMMAR_FILE_LINES, grammarCounts } from './grammar-fixture.js';
+import { JS_ASSET, fixtureBytes, fixtureProvider } from './grammar-assets.js';
 import { reusedCallIdAcrossSteps } from './dsh-events.js';
 import { writeFilesUnder } from './attribution-fixtures.js';
 import { CHECKOUT, IMPORTER, mountShipped, PROFILE_DIR, settled } from './dsh-shipped-loop.js';
@@ -28,10 +31,19 @@ function persisted(id) {
   return { id, cwd, file: join(cwd, 'src', 'a.js'), log, listed: { header: { version: 4, id, createdAt: 1, isSeeded: false, cwd }, live: false, persisted: true } };
 }
 
-// The host over the persisted `sessions`, with nothing else mounted: no live session, no warm-up of any grammar.
-function coldHost(sessions) {
+const JAVASCRIPT = GRAMMAR_GROUPS.find(group => group.id === 'javascript');
+
+// The plugin manager of a profile that holds the JavaScript bundle selected, as far as the host reads it.
+const managerWithBundle = () => ({
+  async listBundles() {
+    return [{ name: JAVASCRIPT.bundle, version: JAVASCRIPT.version, availability: 'profile', enabled: true, installed: true, rows: [], overrides: [] }];
+  },
+});
+
+// The host over the persisted `sessions`, with nothing else mounted but what `provided` names: no live session, no warm-up of any grammar.
+function coldHost(sessions, provided = {}) {
   return mountShipped({
-    provided: {},
+    provided,
     settings: {},
     listSessions: async () => sessions.map(({ listed }) => listed),
     readSession: async (sessionId) => {
@@ -58,6 +70,10 @@ function resolutionEvidence(ctx) {
   const entryFile = realpathSync(join(PROFILE_DIR, 'node_modules', '@nomadop', 'session-watcher-dsh', 'dist', 'index.js'));
   const entryUrl = pathToFileURL(entryFile).href;
   const manifest = JSON.parse(readFileSync(join(entryFile, '..', '..', 'package.json'), 'utf8'));
+  // The parser core, the package's one dependency, resolves from the copy's own `node_modules`.
+  const core = realpathSync(createRequire(entryFile).resolve('web-tree-sitter/web-tree-sitter.wasm'));
+  assert.ok(core.startsWith(join(realpathSync(join(entryFile, '..', '..')), 'node_modules', 'web-tree-sitter')), `the parser core resolves from ${core}`);
+  assert.deepEqual(Object.keys(manifest.dependencies), ['web-tree-sitter']);
   const own = ctx.pluginPackages.packageOf(manifest.name, pathToFileURL(IMPORTER).href);
   assert.ok(own, 'the table answers for the entry package');
   assert.equal(realpathSync(own.dir), realpathSync(join(entryFile, '..', '..')), 'the table resolves the entry to the copy the profile links');
@@ -77,58 +93,59 @@ function resolutionEvidence(ctx) {
   };
 }
 
-const SCENARIOS = {
-  // The first entry the cold host makes rebuilds a stored Source that reads the file, the package holding no Python grammar: its first point that holds the file loads the JavaScript grammar and reads each tier at the baseline its text prices, S apart from R, and nothing arrives after the rebuild.
-  async 'cold-positive'() {
-    const stored = persisted('s-cold');
-    const rig = await coldHost([stored]);
-    const { call } = rig;
-    assert.deepEqual(await call('status', { sessionId: stored.id }), { ok: true, value: { state: 'bootstrapping' } }, 'the listing makes the first entry');
-    assert.equal((await settled(call, 'status', stored.id)).state, 'live');
-    const held = (await call('history', { sessionId: stored.id })).value.payload;
-    assert.equal(held.length, 2, 'the rebuilt log measures its two calls and the log has no third');
-    assert.equal(held[0].bDefault, STOCK, 'the first call opens at the stock alone');
-    const key = (await call('score-candidates', { sessionId: stored.id })).value.payload.candidates.find(({ key: candidate }) => candidate === stored.file)?.key;
-    assert.ok(key, 'the file the first call read is a candidate');
+// The first entry the cold host makes, rebuilt from `stored`, whose points measure at `STOCK` and then at the stock plus what the file counts at the tier it is scored: the baselines of S and R once the entry is live.
+async function tiers(call, stored) {
+  await call('status', { sessionId: stored.id });
+  assert.equal((await settled(call, 'status', stored.id)).state, 'live');
+  const held = (await call('history', { sessionId: stored.id })).value.payload;
+  assert.equal(held.length, 2, 'the rebuilt log measures its two calls and the log has no third');
+  assert.equal(held[0].bDefault, STOCK, 'the first call opens at the stock alone');
+  const key = (await call('score-candidates', { sessionId: stored.id })).value.payload.candidates.find(({ key: candidate }) => candidate === stored.file)?.key;
+  assert.ok(key, 'the file the first call read is a candidate');
+  const atTier = async (tier) => {
+    const written = await call('user-overrides', { sessionId: stored.id, scores: { [key]: tier } });
+    assert.equal(written.ok, true, JSON.stringify(written));
+    const points = (await call('history', { sessionId: stored.id })).value.payload;
+    assert.equal(points.length, 2, `${tier} adds no point`);
+    return points[1].bDefault;
+  };
+  const counts = grammarCounts(stored.file, ASCII_PER_TOKEN, ': ');
+  return { atR: await atTier('R'), atS: await atTier('S'), expected: { R: STOCK + counts.R, S: STOCK + counts.S } };
+}
 
-    const atTier = async (tier) => {
-      const written = await call('user-overrides', { sessionId: stored.id, scores: { [key]: tier } });
-      assert.equal(written.ok, true, JSON.stringify(written));
-      const points = (await call('history', { sessionId: stored.id })).value.payload;
-      assert.equal(points.length, 2, `${tier} adds no point`);
-      return points[1].bDefault;
-    };
-    const counts = grammarCounts(stored.file, ASCII_PER_TOKEN, ': ');
-    const expected = tier => STOCK + counts[tier];
-    const atR = await atTier('R');
-    const atS = await atTier('S');
-    assert.ok(Math.abs(atR - expected('R')) < 1e-6, `R: ${atR} is not ${expected('R')}`);
-    assert.ok(Math.abs(atS - expected('S')) < 1e-6, `S: ${atS} is not ${expected('S')}`);
-    assert.notEqual(atS, atR, 'S is not R once the grammars are loaded');
+const SCENARIOS = {
+  // The first entry rebuilds a stored Source that reads a JavaScript file, the grammar bundle's provider mounted and validated before it: the first point that holds the file reads each tier at the baseline its text prices, S apart from R, and nothing arrives after the rebuild.
+  async 'cold-bundle'() {
+    const stored = persisted('s-cold');
+    const rig = await coldHost([stored], { pluginManager: managerWithBundle(), [JAVASCRIPT.service]: fixtureProvider({ [JS_ASSET]: fixtureBytes(JS_ASSET) }) });
+    const { call } = rig;
+    const ready = async () => (await call('grammar/status', {})).value.groups.find(group => group.id === 'javascript').state;
+    for (let waited = 0; waited < 15_000 && await ready() !== 'ready'; waited += 25) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(await ready(), 'ready', 'the grammar validated before the first entry');
+    const { atR, atS, expected } = await tiers(call, stored);
+    assert.ok(Math.abs(atR - expected.R) < 1e-6, `R: ${atR} is not ${expected.R}`);
+    assert.ok(Math.abs(atS - expected.S) < 1e-6, `S: ${atS} is not ${expected.S}`);
+    assert.notEqual(atS, atR, 'S is not R once the grammar stands');
     console.log(JSON.stringify({ atR, atS, resolution: resolutionEvidence(rig.ctx) }));
     await rig.finish();
   },
 
-  // The package holds no JavaScript grammar: the first entry fails at the frame whose point needs it, with the cause, no point is measured, a second persisted session fails the same way, and the host answers on.
-  async 'cold-negative'() {
+  // The package holds no grammar and no bundle is mounted: the first entry is live with S as R, as the second persisted session's is, and nothing fails for want of a grammar.
+  async 'cold-no-bundle'() {
     const first = persisted('s-cold-first');
     const second = persisted('s-cold-second');
     const rig = await coldHost([first, second]);
     const { call } = rig;
-    const failed = await (async () => { await call('status', { sessionId: first.id }); return settled(call, 'history', first.id); })();
-    assert.equal(failed.state, 'failed', JSON.stringify(failed));
-    assert.equal(failed.diagnostic.code, 'frame_application_failed');
-    assert.match(failed.diagnostic.message, /symbol grammars not loaded: tree-sitter-javascript\.wasm/);
-    assert.equal(failed.payload, undefined, 'no point is served');
-
-    await call('status', { sessionId: second.id });
-    const again = await settled(call, 'history', second.id);
-    assert.equal(again.state, 'failed');
-    assert.equal(again.diagnostic.message, failed.diagnostic.message);
-    assert.equal(again.payload, undefined);
+    const one = await tiers(call, first);
+    assert.ok(Math.abs(one.atR - one.expected.R) < 1e-6, `R: ${one.atR} is not ${one.expected.R}`);
+    assert.equal(one.atS, one.atR, 'S is R with no grammar');
+    const two = await tiers(call, second);
+    assert.equal(two.atS, two.atR);
+    assert.deepEqual(await call('grammar/status', {}), { ok: true, value: { groups: ['javascript', 'typescript', 'python'].map(id => ({ id, state: 'unavailable' })) } }, 'a profile with no plugin manager offers nothing to install, whichever group');
     assert.deepEqual(await call('pi-ai/status', {}), { ok: true, value: { failure: null } });
     assert.deepEqual(await call('status', { sessionId: 's-nobody' }), { ok: true, value: { state: 'unobserved' } }, 'the channel answers for a session it does not hold');
-    console.log(JSON.stringify({ diagnostic: failed.diagnostic, resolution: resolutionEvidence(rig.ctx) }));
+    assert.deepEqual(rig.errors(), [], 'the host logged no error');
+    console.log(JSON.stringify({ atR: one.atR, resolution: resolutionEvidence(rig.ctx) }));
     await rig.finish();
   },
 };

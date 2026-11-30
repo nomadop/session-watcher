@@ -163,6 +163,42 @@ var en = {
   "settings.carrier.outcome.install-confirmation-required": "Confirm the install to continue.",
   "settings.carrier.outcome.install-failed": "Install failed.",
   "settings.carrier.outcome.install-unconfirmed": "Couldn't verify the plugin installation. Check the Plugins page.",
+  "settings.group.grammar": "Code structure",
+  "settings.grammar.description": "On handoff or restart, keeps whole functions and classes around the parts of these files in use. When off, only those lines are kept, trimmed to their start and end if long.",
+  "settings.grammar.javascript.title": "JavaScript and JSX",
+  "settings.grammar.typescript.title": "TypeScript and TSX",
+  "settings.grammar.python.title": "Python",
+  "settings.grammar.notInstalled": "Turning this on installs {name} {version}.",
+  "settings.grammar.install.confirm": "Install {name} {version} and turn it on? It applies to every session in this profile.",
+  "settings.grammar.install.accept": "Install and switch on",
+  "settings.grammar.install.cancel": "Cancel",
+  "settings.grammar.install.running": "Installing\u2026",
+  "settings.grammar.ready": "Active.",
+  "settings.grammar.loading": "Loading\u2026",
+  "settings.grammar.pending": "On, but not active yet. Restart the host or check the Plugins page.",
+  "settings.grammar.pluginFailed": "The plugin failed to start, so this isn't active. Check the Plugins page.",
+  "settings.grammar.failed": "The plugin's files can't be used, so this isn't active. Check the Plugins page.",
+  "settings.grammar.offRunning.ready": "Off. Stops after the host restarts.",
+  "settings.grammar.offRunning.unusable": "Off.",
+  "settings.grammar.reason.asset-invalid": "This file isn't compatible with this version: {asset}.",
+  "settings.grammar.reason.asset-unreadable": "Couldn't read the plugin file: {asset}.",
+  "settings.grammar.reason.provider-invalid": "The plugin isn't compatible with this version.",
+  "settings.grammar.unavailable": "Not supported here.",
+  "settings.grammar.unavailable.unreadable": "Couldn't read the plugin list. Check the Plugins page and reload.",
+  "settings.grammar.unavailable.damaged": "The syntax plugin can't be loaded. Repair or remove it on the Plugins page.",
+  "settings.grammar.outcome.enabled": "Turned on.",
+  "settings.grammar.outcome.installed-enabled": "Installed and turned on.",
+  "settings.grammar.outcome.disabled": "Turned off.",
+  "settings.grammar.outcome.restart-required": "Saved. Takes effect after the host restarts.",
+  "settings.grammar.outcome.asset-failed": "Turned on, but the plugin's files can't be used. Check the Plugins page.",
+  "settings.grammar.outcome.not-confirmed": "Couldn't confirm the change took effect. Check the Plugins page.",
+  "settings.grammar.outcome.failed": "The change failed. Check the Plugins page.",
+  "settings.grammar.outcome.busy": "Another change is in progress. Try again shortly.",
+  "settings.grammar.outcome.unavailable": "Not supported here.",
+  "settings.grammar.outcome.install-confirmation-required": "Confirm the install to continue.",
+  "settings.grammar.outcome.install-failed": "Install failed. Check the Plugins page.",
+  "settings.grammar.outcome.install-failed.reason": "Install failed ({reason}). Check the Plugins page.",
+  "settings.grammar.outcome.install-unconfirmed": "Couldn't confirm the install. Check the Plugins page.",
   "monitor.label": "SW Events",
   "monitor.region": "Events",
   "monitor.rows.loading": "Reading the events of this session\u2026",
@@ -791,6 +827,42 @@ var zh = {
   "settings.carrier.outcome.install-confirmation-required": "\u8BF7\u786E\u8BA4\u5B89\u88C5\u540E\u518D\u7EE7\u7EED\u3002",
   "settings.carrier.outcome.install-failed": "\u5B89\u88C5\u5931\u8D25\u3002",
   "settings.carrier.outcome.install-unconfirmed": "\u65E0\u6CD5\u786E\u8BA4\u63D2\u4EF6\u5B89\u88C5\u72B6\u6001\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u68C0\u67E5\u3002",
+  "settings.group.grammar": "\u4EE3\u7801\u7ED3\u6784\u89E3\u6790",
+  "settings.grammar.description": "\u4EA4\u63A5\u6216\u91CD\u542F\u65F6\uFF0C\u6309\u51FD\u6570\u3001\u7C7B\u7B49\u5B8C\u6574\u4EE3\u7801\u5757\u4FDD\u7559\u8FD9\u4E9B\u6587\u4EF6\u91CC\u7528\u5230\u7684\u90E8\u5206\uFF1B\u5173\u95ED\u65F6\u53EA\u4FDD\u7559\u7528\u5230\u7684\u884C\uFF0C\u8FC7\u957F\u65F6\u622A\u53D6\u9996\u5C3E\u3002",
+  "settings.grammar.javascript.title": "JavaScript \u548C JSX",
+  "settings.grammar.typescript.title": "TypeScript \u548C TSX",
+  "settings.grammar.python.title": "Python",
+  "settings.grammar.notInstalled": "\u5F00\u542F\u65F6\u4F1A\u5B89\u88C5\u63D2\u4EF6 {name} {version}\u3002",
+  "settings.grammar.install.confirm": "\u5B89\u88C5 {name} {version} \u5E76\u5F00\u542F\uFF1F\u5F53\u524D\u914D\u7F6E\u4E0B\u7684\u6240\u6709\u4F1A\u8BDD\u90FD\u4F1A\u4F7F\u7528\u5B83\u3002",
+  "settings.grammar.install.accept": "\u5B89\u88C5\u5E76\u5F00\u542F",
+  "settings.grammar.install.cancel": "\u53D6\u6D88",
+  "settings.grammar.install.running": "\u6B63\u5728\u5B89\u88C5\u2026",
+  "settings.grammar.ready": "\u5DF2\u751F\u6548\u3002",
+  "settings.grammar.loading": "\u6B63\u5728\u52A0\u8F7D\u2026",
+  "settings.grammar.pending": "\u5DF2\u5F00\u542F\uFF0C\u5C1A\u672A\u751F\u6548\u3002\u8BF7\u91CD\u542F\u4E3B\u673A\uFF0C\u6216\u5230\u63D2\u4EF6\u9875\u67E5\u770B\u3002",
+  "settings.grammar.pluginFailed": "\u63D2\u4EF6\u542F\u52A8\u5931\u8D25\uFF0C\u6682\u672A\u751F\u6548\u3002\u8BF7\u5230\u63D2\u4EF6\u9875\u67E5\u770B\u3002",
+  "settings.grammar.failed": "\u63D2\u4EF6\u6587\u4EF6\u65E0\u6CD5\u4F7F\u7528\uFF0C\u6682\u672A\u751F\u6548\u3002\u8BF7\u5230\u63D2\u4EF6\u9875\u67E5\u770B\u3002",
+  "settings.grammar.offRunning.ready": "\u5DF2\u5173\u95ED\uFF0C\u91CD\u542F\u4E3B\u673A\u540E\u505C\u7528\u3002",
+  "settings.grammar.offRunning.unusable": "\u5DF2\u5173\u95ED\u3002",
+  "settings.grammar.reason.asset-invalid": "\u63D2\u4EF6\u6587\u4EF6\u4E0E\u5F53\u524D\u7248\u672C\u4E0D\u517C\u5BB9\uFF1A{asset}\u3002",
+  "settings.grammar.reason.asset-unreadable": "\u65E0\u6CD5\u8BFB\u53D6\u63D2\u4EF6\u6587\u4EF6\uFF1A{asset}\u3002",
+  "settings.grammar.reason.provider-invalid": "\u63D2\u4EF6\u4E0E\u5F53\u524D\u7248\u672C\u4E0D\u517C\u5BB9\u3002",
+  "settings.grammar.unavailable": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u6B64\u529F\u80FD\u3002",
+  "settings.grammar.unavailable.unreadable": "\u65E0\u6CD5\u8BFB\u53D6\u63D2\u4EF6\u5217\u8868\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u67E5\u770B\u540E\u5237\u65B0\u3002",
+  "settings.grammar.unavailable.damaged": "\u65E0\u6CD5\u52A0\u8F7D\u8BED\u6CD5\u63D2\u4EF6\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u4FEE\u590D\u6216\u79FB\u9664\u3002",
+  "settings.grammar.outcome.enabled": "\u5DF2\u5F00\u542F\u3002",
+  "settings.grammar.outcome.installed-enabled": "\u5DF2\u5B89\u88C5\u5E76\u5F00\u542F\u3002",
+  "settings.grammar.outcome.disabled": "\u5DF2\u5173\u95ED\u3002",
+  "settings.grammar.outcome.restart-required": "\u5DF2\u4FDD\u5B58\uFF0C\u91CD\u542F\u4E3B\u673A\u540E\u751F\u6548\u3002",
+  "settings.grammar.outcome.asset-failed": "\u5DF2\u5F00\u542F\uFF0C\u4F46\u63D2\u4EF6\u6587\u4EF6\u65E0\u6CD5\u4F7F\u7528\u3002\u8BF7\u5230\u63D2\u4EF6\u9875\u67E5\u770B\u3002",
+  "settings.grammar.outcome.not-confirmed": "\u65E0\u6CD5\u786E\u8BA4\u662F\u5426\u751F\u6548\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u67E5\u770B\u3002",
+  "settings.grammar.outcome.failed": "\u66F4\u6539\u5931\u8D25\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u68C0\u67E5\u3002",
+  "settings.grammar.outcome.busy": "\u53E6\u4E00\u9879\u66F4\u6539\u6B63\u5728\u8FDB\u884C\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5\u3002",
+  "settings.grammar.outcome.unavailable": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u6B64\u529F\u80FD\u3002",
+  "settings.grammar.outcome.install-confirmation-required": "\u8BF7\u786E\u8BA4\u5B89\u88C5\u540E\u518D\u7EE7\u7EED\u3002",
+  "settings.grammar.outcome.install-failed": "\u5B89\u88C5\u5931\u8D25\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u68C0\u67E5\u3002",
+  "settings.grammar.outcome.install-failed.reason": "\u5B89\u88C5\u5931\u8D25\uFF08{reason}\uFF09\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u68C0\u67E5\u3002",
+  "settings.grammar.outcome.install-unconfirmed": "\u65E0\u6CD5\u786E\u8BA4\u662F\u5426\u5B89\u88C5\u6210\u529F\uFF0C\u8BF7\u5230\u63D2\u4EF6\u9875\u67E5\u770B\u3002",
   "monitor.label": "SW\u4E8B\u4EF6",
   "monitor.region": "\u4E8B\u4EF6",
   "monitor.rows.loading": "\u6B63\u5728\u8BFB\u53D6\u6B64\u4F1A\u8BDD\u7684\u4E8B\u4EF6\u2026",
@@ -23917,6 +23989,74 @@ function createCarrierCacheStore({ call }) {
     }
   };
 }
+function createGrammarStore({ call }) {
+  let snapshot = { state: "loading", groups: [], busy: false, outcome: null };
+  const listeners = /* @__PURE__ */ new Set();
+  const publish = (next) => {
+    if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
+    snapshot = next;
+    for (const listener of [...listeners]) listener();
+  };
+  const ask = async (endpoint, payload) => {
+    try {
+      return await call(endpoint, payload);
+    } catch {
+      return void 0;
+    }
+  };
+  const forbidden = (reply) => reply?.ok === false && reply.error?.code === "forbidden";
+  const hidden = () => publish({ state: "hidden", groups: [], busy: false, outcome: null });
+  async function load() {
+    const reply = await ask("grammar/status", {});
+    if (forbidden(reply)) {
+      hidden();
+    } else if (reply?.ok === true && Array.isArray(reply.value?.groups)) {
+      const { groups } = reply.value;
+      const open = groups.some(({ id, state }) => id === snapshot.confirming && state === "not-installed");
+      publish({ state: "ready", groups, ...open ? { confirming: snapshot.confirming } : {}, busy: snapshot.busy, outcome: null });
+    }
+  }
+  async function change(body) {
+    publish({ ...snapshot, busy: true, outcome: null });
+    const reply = await ask("grammar/set", body);
+    if (forbidden(reply)) {
+      hidden();
+      return;
+    }
+    const outcome = { group: body.group, ...reply?.ok === true ? reply.value : { outcome: "failed" } };
+    await load();
+    const { confirming, ...settled } = snapshot;
+    publish({ ...settled, busy: false, outcome });
+  }
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    load,
+    async set(id, enabled) {
+      if (snapshot.busy) return;
+      if (enabled && snapshot.groups.find((group) => group.id === id)?.state === "not-installed") {
+        publish({ ...snapshot, confirming: id, outcome: null });
+        return;
+      }
+      await change({ group: id, enabled });
+    },
+    cancelInstall() {
+      if (snapshot.busy || snapshot.confirming === void 0) return;
+      const { confirming, ...closed } = snapshot;
+      publish(closed);
+    },
+    async confirmInstall() {
+      const group = snapshot.groups.find(({ id }) => id === snapshot.confirming);
+      if (snapshot.busy || group?.install === void 0) return;
+      await change({ group: group.id, enabled: true, confirmInstall: true, version: group.install.version });
+    }
+  };
+}
 var RESPONSES_FIELD = "carrierResponsesBreakpoint";
 function createResponsesBreakpointStore({ entry }) {
   let saving = false;
@@ -24053,16 +24193,82 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
     )
   );
 }
+var grammarOutcomeKey = ({ outcome, installed, reason }) => {
+  if (outcome === "enabled" && installed === true) return "installed-enabled";
+  return outcome === "install-failed" && reason !== void 0 ? "install-failed.reason" : outcome;
+};
+function GrammarReading({ group, t }) {
+  const { selected, state, reason, asset } = group;
+  const running = state === "ready" || state === "loading" || state === "failed";
+  const failure = state === "failed" ? [" ", t(`settings.grammar.reason.${reason}`, { asset })] : [];
+  if (selected !== true && running) {
+    return h13("p", { className: "sw-set-note", role: "status", "data-sw-grammar-reading": "off-running" }, t(state === "ready" ? "settings.grammar.offRunning.ready" : "settings.grammar.offRunning.unusable"), ...failure);
+  }
+  if (selected !== true) return null;
+  const key = { ready: "ready", loading: "loading", pending: "pending", "plugin-failed": "pluginFailed", failed: "failed" }[state];
+  if (key === void 0) return null;
+  return h13("p", { className: state === "ready" || state === "loading" ? "sw-set-note" : "sw-set-note sw-set-error", role: "status", "data-sw-grammar-reading": state }, t(`settings.grammar.${key}`), ...failure);
+}
+function GrammarRow({ group, grammars, confirming, busy, outcome, id, t }) {
+  const { state, install } = group;
+  const rowId = `${id}-grammar-${group.id}`;
+  const title = t(`settings.grammar.${group.id}.title`);
+  const asking = state === "not-installed" && confirming === group.id;
+  const notes = [
+    state === "not-installed" ? h13("p", { key: "not-installed", className: "sw-set-note", role: "status" }, t("settings.grammar.notInstalled", install)) : null,
+    asking ? h13(
+      "div",
+      { key: "install", className: "sw-set-note sw-set-integration", role: "alertdialog", "aria-label": t("settings.grammar.install.accept"), "data-sw-grammar-install": "" },
+      h13("p", null, t("settings.grammar.install.confirm", install)),
+      busy ? h13("p", { role: "status" }, t("settings.grammar.install.running")) : null,
+      h13("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-grammar-install-accept": "", onClick: () => {
+        void grammars.confirmInstall();
+      } }, t("settings.grammar.install.accept")),
+      h13("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-grammar-install-cancel": "", onClick: () => {
+        grammars.cancelInstall();
+      } }, t("settings.grammar.install.cancel"))
+    ) : null,
+    h13(GrammarReading, { key: "reading", group, t }),
+    state === "unavailable" ? h13("p", { key: "unavailable", className: "sw-set-note", role: "status" }, t(group.reason === void 0 ? "settings.grammar.unavailable" : `settings.grammar.unavailable.${group.reason}`)) : null,
+    outcome?.group === group.id ? h13(
+      "p",
+      { key: "outcome", className: "sw-set-note", role: "status", "data-sw-grammar-outcome": outcome.outcome },
+      t(`settings.grammar.outcome.${grammarOutcomeKey(outcome)}`, { reason: outcome.reason }),
+      outcome.outcome === "asset-failed" ? ` ${t(`settings.grammar.reason.${outcome.reason}`, { asset: outcome.asset })}` : null
+    ) : null
+  ];
+  return h13(
+    Row2,
+    { id: rowId, title, notes },
+    h13(Switch, { checked: group.selected === true, label: title, disabled: busy || state === "unavailable", onChange: (next) => {
+      void grammars.set(group.id, next);
+    } })
+  );
+}
+function GrammarRows({ grammars, id, t }) {
+  const { state, groups, confirming, busy, outcome } = useSnapshot(grammars);
+  import_react12.default.useEffect(() => {
+    void grammars.load();
+  }, [grammars]);
+  if (state === "loading" || state === "hidden") return null;
+  return h13(
+    "div",
+    { "data-sw-grammar": "" },
+    h13("h3", { className: "sw-set-group" }, t("settings.group.grammar")),
+    h13("p", { className: "sw-set-note" }, t("settings.grammar.description")),
+    ...groups.map((group) => h13(GrammarRow, { key: group.id, group, grammars, confirming, busy, outcome, id, t }))
+  );
+}
 var NOTICE_TEXT = { loading: "settings.loading", unavailable: "settings.unavailable" };
 function Row2({ id, title, description, notes, children }) {
   return h13(
     "div",
-    { className: "sw-set-row", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-text` },
+    { className: "sw-set-row", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": description === void 0 ? void 0 : `${id}-text` },
     h13(
       "div",
       { className: "sw-set-text" },
       h13("div", { className: "sw-set-title", id: `${id}-title` }, title),
-      h13("div", { className: "sw-set-desc", id: `${id}-text` }, description),
+      description === void 0 ? null : h13("div", { className: "sw-set-desc", id: `${id}-text` }, description),
       ...notes
     ),
     h13("div", { className: "sw-set-control" }, children)
@@ -24093,7 +24299,7 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
     )
   );
 }
-function CompactionSettings({ form, integration, calibrated, carrier, responses, t }) {
+function CompactionSettings({ form, integration, calibrated, carrier, responses, grammars, t }) {
   const snapshot = useSnapshot(form);
   const { failure } = useSnapshot(integration);
   const { families } = useSnapshot(calibrated);
@@ -24112,7 +24318,7 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
   }, [calibrated]);
   const heading = h13("h2", { className: "sw-set-heading" }, t("settings.title"));
   if (snapshot.status !== "ready") {
-    return h13("section", { className: "sw-set" }, heading, h13(IntegrationFailure, { failure, t }), h13("p", { className: "sw-set-note", role: "status" }, t(NOTICE_TEXT[snapshot.status])), h13(CarrierCacheRow, { carrier, responses, id, t }));
+    return h13("section", { className: "sw-set" }, heading, h13(IntegrationFailure, { failure, t }), h13("p", { className: "sw-set-note", role: "status" }, t(NOTICE_TEXT[snapshot.status])), h13(GrammarRows, { grammars, id, t }), h13(CarrierCacheRow, { carrier, responses, id, t }));
   }
   const { values, catalog, choices } = snapshot;
   const locked = !snapshot.writable || snapshot.saving;
@@ -24181,6 +24387,7 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
         form.set("bucketScoreCalibration", next);
       }
     })),
+    h13(GrammarRows, { grammars, id, t }),
     h13(CarrierCacheRow, { carrier, responses, id, t }),
     h13(
       "div",
@@ -24206,6 +24413,7 @@ function registerSettingsSection(child, { t, call }) {
   const integration = createIntegrationStatus({ call });
   const calibrated = createCalibratedFamilies({ call });
   const carrier = createCarrierCacheStore({ call });
+  const grammars = createGrammarStore({ call });
   const responses = createResponsesBreakpointStore({ entry: child.configForms.get(SETTINGS_ENTRY) });
   child.slots.inject("settings.section", () => child.slots.register({
     name: "settings.section",
@@ -24213,7 +24421,7 @@ function registerSettingsSection(child, { t, call }) {
     order: SETTINGS_SECTION_ORDER,
     locale: NS,
     label: () => t("settings.nav"),
-    inject: () => ({ form, integration, calibrated, carrier, responses })
+    inject: () => ({ form, integration, calibrated, carrier, responses, grammars })
   }, CompactionSettings));
 }
 

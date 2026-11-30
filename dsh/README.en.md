@@ -74,6 +74,10 @@ A compaction expands into its summary: a line per step, a preview of the step's 
 
 The **Payback** page keeps the savings and the cost of a segment's compactions in one account, and prices recall: a pure recall request counts as cost on its own, and what recalled results leave resident is taken off the savings. In the picture segment #1 settles at a loss, and segment #2's cumulative net falls below zero before it pays back. The unit is read-price tokens, converted at the session's cache write-to-read price ratio; it is not a bill.
 
+## Syntax outlines
+
+A file scored S counts by symbol, which needs a grammar of its language, and the plugin itself carries none. They come as optional bundles, one each for JavaScript and JSX, TypeScript and TSX, and Python, which **Settings → Session Watcher → Syntax outlines** installs at an exact version after the owner confirms, and switches on and off. While the running host holds no validated grammar of a language, which takes its bundle installed, switched on and past its check and not the saved switch alone, its files count at S as at R; the S you chose is kept and Markdown still groups by heading. Nothing is installed for you, upgrading included. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/#syntax-outlines) give the packages, what the row shows and what happens when a grammar file fails its check.
+
 ## Data and limits
 
 - The plugin reads the session event log of the DSH host it loads into, and the files that log names. It writes its state under `~/.session-watcher`, which it shares with the Claude Code plugin; a handoff in preparation also keeps its turn notes as working files in the system temp directory. The plugin uploads nothing and has no telemetry; what the agent sends to its model provider is the host's usual traffic, handoff text included.

@@ -2,7 +2,7 @@
 // It knows no Cordis and imports no DSH package: the stream values reach it by parameter, and the watcher and the services by the host.
 import { BUCKET_SCORE_PURPOSE } from '../../lib/inner-seal/call-record.js';
 import { realPathOf } from '../../lib/real-path.js';
-import { FILE_TIERS, SKILL_TIERS } from '../../lib/resource-key.js';
+import { FILE_TIERS, SCORE_TIERS, SKILL_TIERS } from '../../lib/resource-key.js';
 import { isScoreMap, scoreBatchOf, scoreCandidatesText } from '../../lib/wire.js';
 import { cancelCauseText, closeCall, streamFailureOf } from './session-call.js';
 import { hostDiagnostic, writeDiagnostic } from './watcher-table.js';
@@ -21,14 +21,14 @@ ${SKILL_TIERS}
 Held now, one per line: its key, then in brackets the tier it counts at now:
 {candidates}
 
-Reply with one JSON object, as plain text and nothing else, with no code fence, with two keys. "scores" gives the tier of each resource you set under its key as written there, each at most once and no other key. "others" is "N": every listed resource "scores" leaves out is set to N. To keep one file at S and one skill whole, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "others": "N"}. When you cannot tell which resources the line of work needs, reply the JSON value null and nothing is changed.`;
+Reply with one JSON object, as plain text and nothing else, with no code fence, whose keys are "scores" and, optionally, "others", and no other. "scores" gives the tier of each resource you set under its key as written there, each at most once and no other key. "others" is one of ${SCORE_TIERS.join(', ')}: every listed resource "scores" leaves out is set to it, and a resource "scores" names keeps the tier you gave it; without "others", the resources "scores" leaves out keep the tier they count at now. A skill counts at N or A, so an R or S for it, named or taken from "others", leaves it at N. To keep one file at S and one skill whole while every other resource is set to N, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "others": "N"}; to move those two alone, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}}. When you cannot tell which resources the line of work needs, reply the JSON value null and nothing is changed.`;
 
 /** The tail message of the call over `candidates`, as `scoreCandidates` lists them, each file written from `cwd`, the session's working directory. DSH reads `~` as a directory's name, so no home directory shortens a path here. */
 export const scoreTailOf = (candidates, cwd) => TAIL_TEMPLATE.replace('{candidates}', () => scoreCandidatesText(candidates, { cwd }));
 
 /**
- * What a reply's text states: `null` for the JSON value null, which scores nothing, `{ scores }` for an object of exactly a `scores` map and an `others` of `"N"`, and undefined for any other text.
- * It is the whole text as JSON: no code fence, no text beside the value and no repair of a syntax that fails.
+ * What a reply's text states: `null` for the JSON value null, which scores nothing, `{ scores, others }` for an object of a `scores` map and an optional `others` of a tier of `SCORE_TIERS` and no other key, `others` undefined where it is absent, and undefined for any other text.
+ * It is the whole text as JSON: no code fence, no text beside the value and no repair of a syntax that fails. An entry of `scores` is the formal score's to judge, so a key it does not hold or a value outside the vocabulary reaches it as written.
  */
 export function scoreReplyOf(text) {
   let parsed;
@@ -40,7 +40,9 @@ export function scoreReplyOf(text) {
   if (parsed === null) return null;
   if (typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
   const keys = Object.keys(parsed);
-  return keys.length === 2 && keys.includes('scores') && keys.includes('others') && parsed.others === 'N' && isScoreMap(parsed.scores) ? { scores: parsed.scores } : undefined;
+  const { scores, others } = parsed;
+  const envelope = keys.includes('scores') && keys.every(key => key === 'scores' || key === 'others');
+  return envelope && isScoreMap(scores) && (others === undefined || SCORE_TIERS.includes(others)) ? { scores, others } : undefined;
 }
 
 // Wording for reported outcomes; a refusal or a failure adds its reason.
@@ -136,7 +138,7 @@ export function createBucketScore({ enabled, progressOf, eventFacts, sessionCall
       try {
         // One synchronous stretch: nothing writes the score between the readings and the apply.
         const before = read();
-        applied = watcher.applyScores(scoreBatchOf(reply.scores, 'N', candidates, { cwd }, realPathOf).batch);
+        applied = watcher.applyScores(scoreBatchOf(reply.scores, reply.others, candidates, { cwd }, realPathOf).batch);
         const after = applied.changed && before !== null ? read() : null;
         if (after !== null) change = changeOf(before, after);
       } catch (error) {

@@ -119,6 +119,21 @@ test('a reply of sparse scores with others N is handed the formal score as the b
   assert.deepEqual(rig.published, ['calibrated']);
 });
 
+test('a reply of scores with another others of the tier vocabulary is handed on with it, and one with no others is handed on as the keys it names alone', { skip }, async () => {
+  for (const others of ['R', 'S', 'A']) {
+    const rig = calibration({ answer: replyOf(JSON.stringify({ scores: { '/repo/a.js': 'N' }, others })) });
+    await rig.checkpoint();
+    assert.deepEqual(rig.applied, [{ '/repo/a.js': 'N', '/repo/b.js': others, 'skill:tdd': others }], `others ${others}: the candidates left out take it, the key named keeps its own`);
+  }
+  const bare = calibration({ answer: replyOf('{"scores":{"/repo/a.js":"S","skill:tdd":"A"}}') });
+  assert.deepEqual(await bare.checkpoint(), ENTER);
+  assert.deepEqual(bare.applied, [{ '/repo/a.js': 'S', 'skill:tdd': 'A' }], 'with no others the batch leaves the other candidates to the score');
+  assert.deepEqual(bare.published, ['calibrated']);
+  const empty = calibration({ answer: replyOf('{"scores":{}}'), result: { changed: false, rejected: [] } });
+  await empty.checkpoint();
+  assert.deepEqual(empty.applied, [{}], 'an empty scores with no others is a batch of none');
+});
+
 test('an empty scores with others N sets every candidate to N, and a batch that changes nothing signals nobody', { skip }, async () => {
   const rig = calibration({ answer: replyOf('{"scores":{},"others":"N"}'), result: { changed: false, rejected: [] } });
   await rig.checkpoint();
@@ -136,7 +151,7 @@ test('a reply of JSON null scores nothing, and a batch the score refuses whole s
   assert.deepEqual([refused.applied.length, refused.published], [1, []]);
 });
 
-test('a reply that is not exactly an object of scores and an others of N is not applied: other text, a code fence, a missing or other others, another key, scores that are no object, a tool call, a stream with no finish or one that stopped for another reason, or one that threw', { skip }, async () => {
+test('a reply that is not exactly an object of scores and an optional others of a tier is not applied: other text, a code fence, an others outside the tier vocabulary, no scores, another key, scores that are no object, a tool call, a stream with no finish or one that stopped for another reason, or one that threw', { skip }, async () => {
   const stopped = kind => () => chunks(...textChunks('{"scores":{},"others":"N"}'), USAGE, { type: 'finish', reason: { kind } });
   const cases = {
     'prose': replyOf('Keep a.js.'),
@@ -145,11 +160,13 @@ test('a reply that is not exactly an object of scores and an others of N is not 
     'empty text': replyOf(''),
     'a string': replyOf('"N"'),
     'an array': replyOf('[]'),
-    'no others': replyOf('{"scores":{"/repo/a.js":"S"}}'),
-    'others A': replyOf('{"scores":{},"others":"A"}'),
-    'others R': replyOf('{"scores":{},"others":"R"}'),
+    'others outside the tier vocabulary': replyOf('{"scores":{},"others":"X"}'),
+    'others in lower case': replyOf('{"scores":{},"others":"n"}'),
+    'others null': replyOf('{"scores":{},"others":null}'),
+    'others a number': replyOf('{"scores":{},"others":1}'),
     'no scores': replyOf('{"others":"N"}'),
     'an extra key': replyOf('{"scores":{},"others":"N","notes":{}}'),
+    'an extra key beside no others': replyOf('{"scores":{},"notes":{}}'),
     'scores null': replyOf('{"scores":null,"others":"N"}'),
     'scores an array': replyOf('{"scores":["/repo/a.js"],"others":"N"}'),
     'scores a string': replyOf('{"scores":"N","others":"N"}'),

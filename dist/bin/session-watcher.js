@@ -21116,9 +21116,9 @@ var require_express2 = __commonJS({
 });
 
 // lib/resource-key.js
-var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf, init_resource_key = __esm({
+var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf, SCORE_TIERS, init_resource_key = __esm({
   "lib/resource-key.js"() {
-    SKILL_RESOURCE_PREFIX = "skill:", isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX), skillKeyOf = (name) => `${SKILL_RESOURCE_PREFIX}${name}`, skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length), defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
+    SKILL_RESOURCE_PREFIX = "skill:", isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX), skillKeyOf = (name) => `${SKILL_RESOURCE_PREFIX}${name}`, skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length), defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A", SCORE_TIERS = Object.freeze(["N", "R", "S", "A"]);
   }
 });
 
@@ -23896,7 +23896,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     invariant3(scores !== null && typeof scores == "object" && !Array.isArray(scores), "resource scores must be a plain object");
     let held = heldLines(), entries = [], rejected = [];
     for (let [key, value] of Object.entries(scores))
-      held.has(key) ? (isSkillKey(key) ? SKILL_TIERS : FILE_TIERS).has(value) ? entries.push([key, value]) : rejected.push({ code: "invalid_tier", key, value }) : rejected.push({ code: "unknown_resource", key, value });
+      held.has(key) ? SCORE_TIERS.includes(value) ? entries.push([key, effectiveTierOf(key, value)]) : rejected.push({ code: "invalid_tier", key, value }) : rejected.push({ code: "unknown_resource", key, value });
     return { entries, rejected, held };
   }
   function laidOver(entries) {
@@ -23953,7 +23953,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     refreshReadPolicies
   };
 }
-var USAGE_KEYS, FILE_TIERS, SKILL_TIERS, SETTLEMENT_EPSILON, init_engine = __esm({
+var USAGE_KEYS, SKILL_COUNTED_TIERS, effectiveTierOf, SETTLEMENT_EPSILON, init_engine = __esm({
   "lib/measurement/engine.js"() {
     init_constants();
     init_l_measure();
@@ -23965,7 +23965,7 @@ var USAGE_KEYS, FILE_TIERS, SKILL_TIERS, SETTLEMENT_EPSILON, init_engine = __esm
     init_usage();
     init_frame_scorer();
     init_resource_key();
-    USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"], FILE_TIERS = /* @__PURE__ */ new Set(["N", "R", "S", "A"]), SKILL_TIERS = /* @__PURE__ */ new Set(["N", "A"]), SETTLEMENT_EPSILON = 1e-6;
+    USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"], SKILL_COUNTED_TIERS = /* @__PURE__ */ new Set(["N", "A"]), effectiveTierOf = (resourceKey, tier) => isSkillKey(resourceKey) && !SKILL_COUNTED_TIERS.has(tier) ? defaultTierOf(resourceKey) : tier, SETTLEMENT_EPSILON = 1e-6;
   }
 });
 
@@ -25770,7 +25770,7 @@ async function loadedHandoffPayload(core, { store, turnPageBuilder, dialogueSour
     return process.env.SW_DEBUG && console.error("[turn_page_load]", err), { ...core, turn_page_error: "turn_page_unavailable" };
   }
 }
-var INVALID_SCORES_MESSAGE, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE, init_wire = __esm({
+var quotedTiers, INVALID_SCORES_MESSAGE, APPLY_SCORES_WORDS, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE, init_wire = __esm({
   "lib/wire.js"() {
     init_rate_lamp_manager();
     init_bill_regret();
@@ -25782,7 +25782,11 @@ var INVALID_SCORES_MESSAGE, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE, init_
     init_working_tree_text();
     init_resource_key();
     init_resource_list();
-    INVALID_SCORES_MESSAGE = 'Body must contain { scores: { key: "N"|"R"|"S"|"A" } }';
+    quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator), INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`, APPLY_SCORES_WORDS = {
+      tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill counts at N or A, and an R or S for it counts as N.",
+      scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
+      others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out; omit to leave them unchanged`
+    };
     INVALID_BUCKET_FILE_MESSAGE = "Body must contain { path: string }", NOT_HELD_MESSAGE = "The path is not held in the current context.";
   }
 });
@@ -26076,7 +26080,7 @@ var package_default, init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.12.0",
+      version: "0.12.1",
       description: "Local Claude Code context-cost monitor, transcript replay, buckets, and handoff",
       type: "module",
       license: "MIT",
@@ -28116,7 +28120,7 @@ function parseCliArgs(argv) {
 }
 
 // bin/session-watcher.js
-var VERSION = "0.12.0", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
+var VERSION = "0.12.1", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
 if (isMain) {
   let args = parseCliArgs(process.argv.slice(2));
   args.command === "help" && (console.log(`Usage: session-watcher <command> [options]

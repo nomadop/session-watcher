@@ -40,7 +40,7 @@ The baseline measures how many tokens the model would need to re-ingest if the s
 
 **Units.** tokens
 
-**Definition.** The subset of B_full that a restart would rebuild: the system overhead floor plus what each tracked resource contributes at its score. A file is scored N (nothing), R (its first and last lines), S (the symbols its lines fall in) or A (every line it holds); a skill is scored N or A. A file counts at most what the session holds of it. Until scored, a file counts at A and a skill at N. This is the value used as the position denominator throughout the cost model.
+**Definition.** The subset of B_full that a restart would rebuild: the system overhead floor plus what each tracked resource contributes at its score. A file is scored N (nothing), R (its first and last lines), S (the symbols its lines fall in) or A (every line it holds); a skill is scored N or A, and an R or S written for it counts as N. Under DSH a file of a language with a grammar bundle counts at S as at R while the running host holds no validated grammar of that language, which takes its bundle installed, switched on and past its check and not the saved switch alone, and its S is kept; Markdown still groups by heading ([Syntax outlines](https://nomadop.github.io/session-watcher/docs/dsh/#syntax-outlines)). A file counts at most what the session holds of it. Until scored, a file counts at A and a skill at N. This is the value used as the position denominator throughout the cost model.
 
 When every tracked resource is scored N, B_default equals the system overhead floor. While B_default is zero, the baseline validity gate withholds every position quantity except the position ratio, which reports its fallback.
 

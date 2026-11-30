@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session Watcher Python syntax",
+    "description": "Lets Session Watcher read the structure of Python files, so it can value what a session holds by symbol. The grammar file is in this package; Session Watcher's Settings page is where it is shown and switched."
+  }
+}

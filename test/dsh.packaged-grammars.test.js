@@ -1,27 +1,30 @@
-// The DSH host as built, its package copied outside the repository as it ships (`dsh/package.json` and what its `files` lists) and linked into a temporary profile, mounted cold over the real packages of the checkout `SW_DSH_CHECKOUT` names: the first entry rebuilds a stored Source that reads a JavaScript file and the host loads that packaged grammar when the first point holding the file needs it, a copy that lacks the Python grammar file included, and a copy that lacks the JavaScript grammar file, which the package layout cannot supply either, fails the entry that needed it with the cause while the host goes on. Without the checkout the cases skip.
+// The DSH host as built, its package copied outside the repository as it ships (`dsh/package.json` and what its `files` lists) with its one dependency, the parser core, beside it, and linked into a temporary profile, mounted cold over the real packages of the checkout `SW_DSH_CHECKOUT` names: the package carries no grammar, so the grammar a host values by reaches it only as an optional bundle's provider does. With a provider mounted and validated before the first entry, the first entry rebuilds a stored Source that reads a JavaScript file and values it by symbol; with none, the same entry is live and values S as R, with nothing failed for want of a grammar. Without the checkout the cases skip.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import hostPackage from '../dsh/package.json' with { type: 'json' };
 
 import { runShippedScenario, shippedEntrySkip } from './helpers/dsh-shipped-entry.js';
-import { copyColdPackage, JS_GRAMMAR, PYTHON_GRAMMAR } from './helpers/cold-package.js';
+import { copyColdPackage } from './helpers/cold-package.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const SHIPPED = { skip: shippedEntrySkip(CHECKOUT), timeout: 120_000 };
 // The package as it ships: its manifest and what the manifest's `files` lists.
 const PACKAGE = ['package.json', ...hostPackage.files].map(entry => ({ from: join('dsh', entry), to: entry.replace(/\/$/, '') }));
 
-test('the packaged host starts cold without a Python grammar and its first entry rebuilds a stored Source that reads a JavaScript file: the first point that holds the file reads S and R at the baselines their texts price, and they differ', SHIPPED, (t) => {
-  const packageDir = copyColdPackage(t, PACKAGE, { omit: [PYTHON_GRAMMAR] });
-  runShippedScenario(t, 'cold-positive', CHECKOUT, { child: 'dsh-grammars-child.js', timeout: 120_000, packageDir });
+const packaged = (t) => {
+  const packageDir = copyColdPackage(t, PACKAGE, { installed: Object.keys(hostPackage.dependencies) });
+  assert.deepEqual(readdirSync(join(packageDir, 'dist')).filter(file => file.endsWith('.wasm')), [], 'the copy carries no grammar file of its own');
+  return packageDir;
+};
+
+test('the packaged host starts cold with its dependency and no grammar of its own, and with a grammar bundle\'s provider validated before it, the first entry rebuilds a stored Source that reads a JavaScript file: the first point that holds the file reads S and R at the baselines their texts price, and they differ', SHIPPED, (t) => {
+  runShippedScenario(t, 'cold-bundle', CHECKOUT, { child: 'dsh-grammars-child.js', timeout: 120_000, packageDir: packaged(t) });
 });
 
-test('a package without the JavaScript grammar file fails the entry as frame_application_failed naming the grammar, writes no point, and the host and its other sessions answer on', SHIPPED, (t) => {
-  const packageDir = copyColdPackage(t, PACKAGE, { omit: [JS_GRAMMAR] });
-  const result = runShippedScenario(t, 'cold-negative', CHECKOUT, { child: 'dsh-grammars-child.js', timeout: 120_000, packageDir });
-  assert.match(result.stderr, /\[dsh-host\] frame_application_failed: symbol grammars not loaded: tree-sitter-javascript\.wasm/);
-  assert.equal(existsSync(join(packageDir, 'dist', JS_GRAMMAR)), false, 'the copy holds no JavaScript grammar');
+test('the packaged host with no grammar bundle goes live for each persisted session it is asked about, values the file S as R, offers nothing to install where the profile has no plugin manager, logs no error, and answers on', SHIPPED, (t) => {
+  const result = runShippedScenario(t, 'cold-no-bundle', CHECKOUT, { child: 'dsh-grammars-child.js', timeout: 120_000, packageDir: packaged(t) });
+  assert.equal(result.stderr.includes('frame_application_failed'), false);
 });

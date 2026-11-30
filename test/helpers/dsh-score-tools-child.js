@@ -114,8 +114,9 @@ const SCENARIOS = {
       [JSON.stringify({ scores: { [b]: 'N', [`${a}#render`]: 'S' } }), [{ code: 'unknown_resource', key: `${a}#render`, value: 'S' }]],
       [JSON.stringify({ scores: { [b]: 'N', [`${a}:2-4`]: 'R' } }), [{ code: 'unknown_resource', key: `${a}:2-4`, value: 'R' }]],
       [JSON.stringify({ scores: { [b]: 'N', [a]: 'include' } }), [{ code: 'invalid_tier', key: a, value: 'include' }]],
-      [JSON.stringify({ scores: { [b]: 'N', [SKILL_KEY]: 'R' } }), [{ code: 'invalid_tier', key: SKILL_KEY, value: 'R' }]],
-      [JSON.stringify({ scores: { [b]: 'N', [SKILL_KEY]: 'S' } }), [{ code: 'invalid_tier', key: SKILL_KEY, value: 'S' }]],
+      [JSON.stringify({ scores: { [b]: 'N', [SKILL_KEY]: 'include' } }), [{ code: 'invalid_tier', key: SKILL_KEY, value: 'include' }]],
+      // A skill at R or S is a valid entry: it takes no part in the refusal beside the entry that fails.
+      [JSON.stringify({ scores: { [b]: 'N', [SKILL_KEY]: 'R', '/work/nope.js': 'A' } }), [{ code: 'unknown_resource', key: '/work/nope.js', value: 'A' }]],
       // The raw text of the arguments makes `__proto__` a key of the batch's own.
       [`{"scores":{"__proto__":"N","${b}":"N"}}`, [{ code: 'unknown_resource', key: '__proto__', value: 'N' }]],
     ];
@@ -144,7 +145,7 @@ const SCENARIOS = {
     }
     assert.deepEqual(await tiers(), held.tiers);
 
-    // `others` through the real registry: it sets every candidate `scores` leaves out, a batch without it leaves them, and a value outside its enum is the registry's parameter error.
+    // `others` through the real registry: any tier of the vocabulary sets every candidate `scores` leaves out, a batch without it leaves them, an explicit score wins, and a value outside the vocabulary is the registry's parameter error.
     const applied = async (args) => dataOf(await turn(`tool:apply_scores ${JSON.stringify(args)}`));
     const restore = { [a]: 'N', [b]: 'A', [SKILL_KEY]: 'N' };
     assert.deepEqual(await tiers(), restore, 'precondition');
@@ -152,16 +153,28 @@ const SCENARIOS = {
     assert.deepEqual(await tiers(), { [a]: 'R', [b]: 'N', [SKILL_KEY]: 'N' });
     assert.deepEqual(await applied({ scores: { [a]: 'R' }, others: 'A' }), { changed: true });
     assert.deepEqual(await tiers(), { [a]: 'R', [b]: 'A', [SKILL_KEY]: 'A' });
+    // R and S are tiers of a file, and a skill left to them counts at its default N: the A skill is reset.
+    assert.deepEqual(await applied({ scores: { [a]: 'N' }, others: 'S' }), { changed: true });
+    assert.deepEqual(await tiers(), { [a]: 'N', [b]: 'S', [SKILL_KEY]: 'N' }, 'an explicit N wins over others S, a file takes S and the A skill is reset');
+    assert.deepEqual(await applied({ scores: { [SKILL_KEY]: 'A' } }), { changed: true });
+    assert.deepEqual(await applied({ scores: { [a]: 'A' }, others: 'R' }), { changed: true });
+    assert.deepEqual(await tiers(), { [a]: 'A', [b]: 'R', [SKILL_KEY]: 'N' }, 'a file takes R and the A skill is reset');
+    assert.deepEqual(await applied({ scores: { [SKILL_KEY]: 'A' } }), { changed: true });
+    assert.deepEqual(await applied({ scores: { [SKILL_KEY]: 'S' } }), { changed: true });
+    assert.deepEqual(await tiers(), { [a]: 'A', [b]: 'R', [SKILL_KEY]: 'N' }, 'an S named for an A skill resets it to N');
+    assert.deepEqual(await applied({ scores: { [a]: 'N' } }), { changed: true });
+    assert.deepEqual(await tiers(), { [a]: 'N', [b]: 'R', [SKILL_KEY]: 'N' }, 'without others the keys scores leaves out keep their tier, a file at R among them');
+    assert.deepEqual(await applied({ scores: { [SKILL_KEY]: 'A' } }), { changed: true });
     assert.deepEqual(await applied({ scores: { [b]: 'N' } }), { changed: true });
-    assert.deepEqual(await tiers(), { [a]: 'R', [b]: 'N', [SKILL_KEY]: 'A' }, 'without others the keys scores leaves out keep their tier');
+    assert.deepEqual(await tiers(), { [a]: 'N', [b]: 'N', [SKILL_KEY]: 'A' }, 'without others an A skill is not restored to its default');
     const beforeOthers = { tiers: await tiers(), points: await history() };
-    for (const others of ['R', 'S', 'n', '', 1]) {
+    for (const others of ['n', '', 1, 'include']) {
       const refusedOthers = outcome(await turn(`tool:apply_scores ${JSON.stringify({ scores: { [a]: 'A' }, others })}`));
       assert.equal(refusedOthers.isError, true, `others ${JSON.stringify(others)}: ${refusedOthers.text}`);
       assert.ok(refusedOthers.text.includes('others'), refusedOthers.text);
     }
-    for (const scores of [{ [a]: 'A', '/work/nope.js': 'A' }, { [a]: 'include' }, { [SKILL_KEY]: 'R' }]) {
-      for (const others of ['N', 'A']) {
+    for (const scores of [{ [a]: 'A', '/work/nope.js': 'A' }, { [a]: 'include' }, { [SKILL_KEY]: 'include' }, { [SKILL_KEY]: 'R', '/work/nope.js': 'A' }]) {
+      for (const others of ['N', 'R', 'S', 'A']) {
         const reply = await applied({ scores, others });
         assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
         assert.equal('changed' in reply, false);
