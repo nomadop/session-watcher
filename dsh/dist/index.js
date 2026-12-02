@@ -2909,11 +2909,11 @@ var require_validate = __commonJS({
         jsonPointer = $data;
         data = names_1.default.rootData;
       } else {
-        const matches = RELATIVE_JSON_POINTER.exec($data);
-        if (!matches)
+        const matches2 = RELATIVE_JSON_POINTER.exec($data);
+        if (!matches2)
           throw new Error(`Invalid JSON-pointer: ${$data}`);
-        const up = +matches[1];
-        jsonPointer = matches[2];
+        const up = +matches2[1];
+        jsonPointer = matches2[2];
         if (jsonPointer === "#") {
           if (up >= dataLevel)
             throw new Error(errorMsg("property/index", up));
@@ -3610,11 +3610,11 @@ var require_schemes = __commonJS({
         urnComponent.error = "URN can not be parsed";
         return urnComponent;
       }
-      const matches = urnComponent.path.match(URN_REG);
-      if (matches) {
+      const matches2 = urnComponent.path.match(URN_REG);
+      if (matches2) {
         const scheme = options.scheme || urnComponent.scheme || "urn";
-        urnComponent.nid = matches[1].toLowerCase();
-        urnComponent.nss = matches[2];
+        urnComponent.nid = matches2[1].toLowerCase();
+        urnComponent.nss = matches2[2];
         const urnScheme = `${scheme}:${options.nid || urnComponent.nid}`;
         const schemeHandler = getSchemeHandler(urnScheme);
         urnComponent.path = void 0;
@@ -3884,8 +3884,8 @@ var require_fast_uri = __commonJS({
       return uriTokens.join("");
     }
     var URI_PARSE = /^(?:([^#/:?]+):)?(?:\/\/((?:([^#/?@]*)@)?(\[[^#/?\]]+\]|[^#/:?]*)(?::(\d*))?))?([^#?]*)(?:\?([^#]*))?(?:#((?:.|[\n\r])*))?/u;
-    function getParseError(parsed, matches) {
-      if (matches[2] !== void 0 && parsed.path && parsed.path[0] !== "/") {
+    function getParseError(parsed, matches2) {
+      if (matches2[2] !== void 0 && parsed.path && parsed.path[0] !== "/") {
         return 'URI path must start with "/" when authority is present.';
       }
       if (typeof parsed.port === "number" && (parsed.port < 0 || parsed.port > 65535)) {
@@ -3913,19 +3913,19 @@ var require_fast_uri = __commonJS({
           uri = "//" + uri;
         }
       }
-      const matches = uri.match(URI_PARSE);
-      if (matches) {
-        parsed.scheme = matches[1];
-        parsed.userinfo = matches[3];
-        parsed.host = matches[4];
-        parsed.port = parseInt(matches[5], 10);
-        parsed.path = matches[6] || "";
-        parsed.query = matches[7];
-        parsed.fragment = matches[8];
+      const matches2 = uri.match(URI_PARSE);
+      if (matches2) {
+        parsed.scheme = matches2[1];
+        parsed.userinfo = matches2[3];
+        parsed.host = matches2[4];
+        parsed.port = parseInt(matches2[5], 10);
+        parsed.path = matches2[6] || "";
+        parsed.query = matches2[7];
+        parsed.fragment = matches2[8];
         if (isNaN(parsed.port)) {
-          parsed.port = matches[5];
+          parsed.port = matches2[5];
         }
-        const parseError = getParseError(parsed, matches);
+        const parseError = getParseError(parsed, matches2);
         if (parseError !== void 0) {
           parsed.error = parsed.error || parseError;
           malformedAuthorityOrPort = true;
@@ -8873,8 +8873,8 @@ var SchemaRepairer = class {
         if (propSchema === void 0) {
           continue;
         }
-        const [filled, filledValue] = this.fillMissingRequiredForSalvage(propSchema, `${path}.${key}`);
-        if (filled) {
+        const [filled2, filledValue] = this.fillMissingRequiredForSalvage(propSchema, `${path}.${key}`);
+        if (filled2) {
           objectValue[key] = filledValue;
           this.log("Filled missing required property while salvaging", `${path}.${key}`);
         }
@@ -9461,7 +9461,7 @@ var repairJson = Object.assign(jsonRepair, { parse: jsonParse });
 // dsh/carrier-cache/package.json
 var package_default = {
   name: "@nomadop/session-watcher-dsh-carrier-cache",
-  version: "0.3.0",
+  version: "0.3.1",
   description: "Session Watcher's carrier cache adapter for DeepSeek Harness, with the profile layer that activates it",
   type: "module",
   license: "MIT",
@@ -9517,8 +9517,14 @@ import { performance } from "node:perf_hooks";
 // lib/constants.js
 var RECENT_STOP_EVENTS_LIMIT = 32;
 var RECENT_PROCESSED_HOOK_IDS_LIMIT = 128;
-var DEFAULT_CACHE_TTL = "5m";
+var SHORT_CACHE_TTL = "5m";
 var LONG_CACHE_TTL = "1h";
+var DEFAULT_CACHE_TTL = SHORT_CACHE_TTL;
+var PROMPT_CACHE_IDLE_TTL_TABLE = [
+  { match: /deepseek/i, ttlMs: { short: 23.5 * 60 * 6e4, long: 23.5 * 60 * 6e4 } },
+  { match: /claude|opus|sonnet|haiku|fable/i, ttlMs: { short: 4.5 * 6e4, long: 54 * 6e4 } },
+  { match: /gpt|luna|terra|sol|astra/i, ttlMs: { short: 27 * 6e4, long: 11.5 * 60 * 6e4 } }
+];
 var C_RATIO_TABLE = [
   // A keyed row prices its longer lifetime's cache write above its DEFAULT_CACHE_TTL one — equal entries do
   // not express invariance, a scalar row does, and a provider whose price does not move with the lifetime
@@ -9621,7 +9627,7 @@ var ATTRIBUTION_LIMITS = {
   alignCells: 4e6,
   evidenceFloor: 3
 };
-var FILE_SCORE_BUDGETS = { R: 400, S: 150 };
+var FILE_FILL_THRESHOLDS = Object.freeze({ R: 72, S: 360, B: 900 });
 
 // lib/store.js
 var yieldTick = () => new Promise((r) => setImmediate(r));
@@ -10979,6 +10985,7 @@ function closeStoreGlobal() {
 
 // lib/harness/dsh/cache-ttl.js
 function cacheTtlForRetention(retention) {
+  if (retention === "short") return SHORT_CACHE_TTL;
   return retention === "long" ? LONG_CACHE_TTL : null;
 }
 
@@ -11151,7 +11158,7 @@ function renderFileEvidence(displayPath, { totalLines, runs }, { maxChars = Infi
   for (const { lines } of runs) {
     if (lines.length === 0) continue;
     if (apartFrom(previous, lines[0].number)) whole.push(SEPARATOR);
-    whole.push(...lines.map(rowOf));
+    whole.push(lines.map(rowOf).join("\n"));
     previous = { last: lines.at(-1).number, capped: false };
   }
   const text = whole.join("\n");
@@ -11169,7 +11176,9 @@ function renderFileEvidence(displayPath, { totalLines, runs }, { maxChars = Infi
     if (count === 0) return;
     const taken = lines.slice(0, count);
     const capped = count < lines.length;
-    parts.push(...apart ? [SEPARATOR] : [], ...taken.map(rowOf), ...capped ? [noticeOf(taken.at(-1).number)] : []);
+    if (apart) parts.push(SEPARATOR);
+    parts.push(taken.map(rowOf).join("\n"));
+    if (capped) parts.push(noticeOf(taken.at(-1).number));
     shown[at] = count;
     previous = { last: taken.at(-1).number, capped };
     room -= length;
@@ -11474,7 +11483,7 @@ function violation(event, field) {
   };
 }
 function faultOf(checks) {
-  return checks.find(([, holds]) => !holds)?.[0] ?? null;
+  return checks.find(([, holds2]) => !holds2)?.[0] ?? null;
 }
 function envelopeChecks(event) {
   return [["seq", isIndex(event.seq)], ["time", Number.isFinite(event.time)]];
@@ -11810,7 +11819,7 @@ function walletAlertRowOf({ seq: id, time, data }) {
   const { epoch, lap, lamp, L, bDefault, u, br } = data;
   return { id, time, epoch, lap, lamp, L, bDefault, u, br };
 }
-var walletAlertOf = (data) => data?.v === VERSION && isReadings(data) ? { epoch: data.epoch, lap: data.lap } : null;
+var walletAlertOf = (data) => data?.v === VERSION && isReadings(data) ? { epoch: data.epoch, lap: data.lap, lamp: data.lamp } : null;
 
 // lib/harness/dsh/auto-entry.js
 var AUTO_HANDOFF_KIND = "session-watcher-auto-handoff";
@@ -12761,7 +12770,7 @@ function createHandoffComposition({
       }
       entry.hp = hashFile(path);
       entry.total_line_count = countFileLinesBounded(path);
-      entry.selected_line_count = lines.reduce((n, [a, b]) => n + (b - a + 1), 0);
+      entry.selected_line_count = (lines ?? []).reduce((n, [a, b]) => n + (b - a + 1), 0);
       return entry;
     });
     const bucketSnapshot = JSON.stringify({
@@ -13521,6 +13530,13 @@ function cRatioFor(modelId, ttl) {
   if (typeof hit.ratio === "number") return hit.ratio;
   return Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio[DEFAULT_CACHE_TTL];
 }
+function promptCacheIdleTtlMsFor(modelId, ttl) {
+  const tier = ttl === SHORT_CACHE_TTL ? "short" : ttl === LONG_CACHE_TTL ? "long" : null;
+  if (tier === null || typeof modelId !== "string" || modelId.trim() === "") return null;
+  const windows = PROMPT_CACHE_IDLE_TTL_TABLE.find((row) => modelId.search(row.match) !== -1)?.ttlMs;
+  const ms = windows && Object.hasOwn(windows, tier) ? windows[tier] : null;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
 function contextCapacityFor(modelId) {
   const hit = CONTEXT_WINDOW_TABLE.find((r) => r.match.test(modelId));
   return hit ? hit.window : DEFAULT_CONTEXT_WINDOW;
@@ -13538,6 +13554,7 @@ function modelPolicyFor(modelId, ttl) {
     ctp: ctpFor(id),
     cRatio: cRatioFor(id, ttl),
     contextCapacity: contextCapacityFor(id),
+    promptCacheIdleTtlMs: promptCacheIdleTtlMsFor(modelId, ttl),
     get pricing() {
       return pricingFor();
     }
@@ -13558,8 +13575,8 @@ var isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX);
 var skillKeyOf = (name2) => `${SKILL_RESOURCE_PREFIX}${name2}`;
 var skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length);
 var defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
-var SCORE_TIERS = Object.freeze(["N", "R", "S", "A"]);
-var FILE_TIERS = "- a file: N none of it; R the lines this conversation read of it, clipped to a head and tail; S the symbols those lines fall in; A all of those lines.";
+var SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
+var FILE_TIERS = "- a file, as far as it was read: N nothing; R its outline; S its outline with the opening of each part; B its code without the comments; A all of it.";
 var SKILL_TIERS = "- a skill: N none of it; A its text.";
 
 // lib/turn-note.js
@@ -13650,6 +13667,12 @@ function readPolicy(modelPolicyFor2, modelId) {
 var BUDGET_FIELDS = ["seq", "reliable", "unavailableReason", "deltaW", "mf"];
 var sameBudgetSample = (a, b) => BUDGET_FIELDS.every((field) => a[field] === b[field]);
 var RESIDUAL_FAMILIES = /* @__PURE__ */ new Set(["bash", "mcp", "agent", "tool"]);
+function cacheTtlStateOf({ promptCacheIdleTtlMs: ttlMs, latestMeasuredAt, usage }, now) {
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0 || !Number.isFinite(latestMeasuredAt) || !(usage?.cacheRead > 0 || usage?.cacheWrite > 0)) return "unknown";
+  const idleMs = now - latestMeasuredAt;
+  if (!Number.isFinite(idleMs) || idleMs < 0) return "unknown";
+  return idleMs >= ttlMs ? "expired" : "not_expired";
+}
 var SessionWatcher = class {
   constructor({
     sessionId = null,
@@ -13752,7 +13775,7 @@ var SessionWatcher = class {
    *
    * The frame is projected whole now, the Engine and everything a reader sees untouched: the scratch the frame works in is a copy of the epoch's,
    * its Attribution Records, its Segment Telemetry and its other effects outside the Projection wait for the commit, and a Projection or interpreter fault throws from here with nothing applied and no grammar asked for.
-   * `wait` is null when no point of the frame waits for a grammar, and `commit()` may follow at once; else it settles once the grammars are loaded, and rejects with the load's cause, which the caller meets as it meets a frame it cannot apply: the frame is dropped then.
+   * `wait` is null when no point of the frame waits for a grammar, and `commit()` may follow at once; else it settles once the loads of the grammars have ended, and a rejection is met by the caller as it meets a frame it cannot apply: the frame is dropped then.
    * `commit()` values the points that waited from what they took, before any record reaches the Engine, and applies the frame as `applyHarnessFrame` does, synchronously. One frame is prepared at a time, and closing the segment drops the one prepared.
    *
    * @param {object} frame as `applyHarnessFrame` takes it
@@ -13818,7 +13841,7 @@ var SessionWatcher = class {
     invariant2(this._prepared === plan, "this is not the frame prepared");
     invariant2(plan.wait === null || plan.settled === true, "the wait of the prepared frame has not settled");
     this._prepared = null;
-    for (const { settle } of plan.deferrals) settle();
+    for (const { settle: settle2 } of plan.deferrals) settle2();
     return this._apply(plan.frame, plan);
   }
   // The one application of a frame behind both entries: `plan` is null for a frame applied at once, whose observations are projected as the
@@ -14112,6 +14135,7 @@ var SessionWatcher = class {
       ...status.rateLamp,
       unavailableReason: status.apiCalls === 0 && !this._hasObservedSource ? "no_transcript" : "insufficient_data"
     };
+    const now = this._now();
     return {
       L: status.L,
       B: status.B,
@@ -14128,9 +14152,10 @@ var SessionWatcher = class {
       // derive comes from the epoch model.
       model: status.latestMeasuredModel ?? "",
       cRatio: this._readCRatio(status.cRatio, status.latestMeasuredModel),
+      cacheTtl: cacheTtlStateOf(status, now),
       segment: status.segment,
       apiCalls: status.apiCalls,
-      uptime: Math.floor((this._now() - this._startMs) / 1e3),
+      uptime: Math.floor((now - this._startMs) / 1e3),
       rateLamp,
       sourceLocator: this._sourceLocator
     };
@@ -14198,24 +14223,14 @@ var SessionWatcher = class {
     if (isSkillKey(path)) return null;
     return this._engine.heldLines().get(path) ?? null;
   }
-  // The lines of the file at `path` that its tier selects now, ascending, as `text` is the file: the composition's `selectLines`
-  // projects the held lines at the tier the Engine scores the file, with the declaration head lines S supplies, under the
-  // Epoch Model's policy, never the latest measured step's. `text` is the caller's own read of the Working Tree, so nothing is read here and nothing is kept.
-  // Null for a path the Engine does not hold, a Skill key, a watcher composed with no selection, and a path at S whose grammar is not loaded.
+  // The lines of the file at `path` that its tier selects now, ascending. The composition's `selectLines` takes the held lines and the tier the Engine scores the file at, and returns an empty list where the tier takes none of them. `text` is the caller's own read of the Working Tree, so nothing is read here and nothing is kept.
+  // Null for a path the Engine does not hold, a Skill key, a watcher composed with no selection and a file with no held line `text` has.
   selectHeldLines(path, text) {
     if (this._selectLines === null || isSkillKey(path)) return null;
     const lines = this._engine.heldLines().get(path);
     if (lines === void 0) return null;
     const { tier } = this._engine.scoreCandidates().find(({ key }) => key === path);
-    try {
-      return this._selectLinesAt(path, text, lines, tier);
-    } catch (error) {
-      if (error?.code === "symbol_grammar_not_loaded") return null;
-      throw error;
-    }
-  }
-  _selectLinesAt(path, text, lines, tier) {
-    return this._selectLines({ resourceKey: path, text, lines, tier, ctp: this._resolveModelPolicy(this.getEpochModel()).ctp });
+    return this._selectLines({ resourceKey: path, text, lines, tier });
   }
   // The value host wiring persists unchanged as `profile_snapshot`. `b_total` is the UNCAPPED resident total:
   // the read-time cap belongs to the live dashboard, while persistence needs the belief its own path rows sum
@@ -14292,7 +14307,7 @@ var SessionWatcher = class {
   }
   // ── Handoff operations ─────────────────────────────────────────────────────
   // What the tiers in force keep, as the next session will read it: each non-N file read once from the Working Tree now, with
-  // the lines its tier selects (`selectHeldLines`'s rule), a file that gives none left out; each skill at A; and
+  // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A; and
   // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
   // moved since that point, so the selection and the contribution can differ.
   _keptByTiers() {
@@ -14306,8 +14321,8 @@ var SessionWatcher = class {
         continue;
       }
       const text = this._selectLines === null || this._readText === null ? null : this._readText(key);
-      const selected = text === null ? null : this._selectLinesAt(key, text, held.get(key), tier);
-      if (selected?.length > 0) files.push({ path: key, lines: selected });
+      const selected = text === null ? null : this._selectLines({ resourceKey: key, text, lines: held.get(key), tier });
+      if (selected != null) files.push({ path: key, lines: selected });
     }
     const keptTokens = this._engine.getBucketData().paths.reduce((sum, row) => row.tier === "N" ? sum : sum + (row.bContribution ?? 0), 0);
     return { files, skills, keptTokens };
@@ -14945,6 +14960,7 @@ function createFrameScorer({ tierOf }) {
 // lib/measurement/engine.js
 var USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
 var SKILL_COUNTED_TIERS = /* @__PURE__ */ new Set(["N", "A"]);
+var VALUED_TIERS = SCORE_TIERS.filter((tier) => tier !== "N");
 var effectiveTierOf = (resourceKey, tier) => isSkillKey(resourceKey) && !SKILL_COUNTED_TIERS.has(tier) ? defaultTierOf(resourceKey) : tier;
 var SETTLEMENT_EPSILON = 1e-6;
 function invariant4(ok, message) {
@@ -15045,10 +15061,10 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
   }
   function readModelPolicy(raw) {
     if (raw === null || typeof raw !== "object") return null;
-    const { cRatio, contextCapacity } = raw;
+    const { cRatio, contextCapacity, promptCacheIdleTtlMs = null } = raw;
     if (!(typeof cRatio === "number" && Number.isFinite(cRatio) && cRatio > 0)) return null;
     if (!(typeof contextCapacity === "number" && Number.isFinite(contextCapacity) && contextCapacity > 0)) return null;
-    return { cRatio, contextCapacity };
+    return { cRatio, contextCapacity, promptCacheIdleTtlMs };
   }
   function resolveEpochPolicy(modelId, diagnostics) {
     let raw = null;
@@ -15071,7 +15087,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     }
     return fallback;
   }
-  function policySignature() {
+  function foldPolicySignature() {
     const parts = [epochPolicy ? epochPolicy.cRatio : null, epochPolicy ? epochPolicy.contextCapacity : null];
     for (const [resourceKey, tier] of tiers) parts.push(resourceKey, tier);
     return JSON.stringify(parts);
@@ -15095,7 +15111,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     const fileValues = [];
     for (const [resourceKey, value] of pendingFileValues) {
       const recorded = recordedFileValues.get(resourceKey);
-      if (recorded !== void 0 && recorded.R === value.R && recorded.S === value.S && recorded.A === value.A) continue;
+      if (recorded !== void 0 && VALUED_TIERS.every((tier) => recorded[tier] === value[tier])) continue;
       recordedFileValues.set(resourceKey, value);
       fileValues.push({ resourceKey, ...value });
     }
@@ -15209,11 +15225,11 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     for (const value of record.values) {
       invariant4(value !== null && typeof value === "object", "a file value must be an object");
       invariant4(typeof value.resourceKey === "string" && value.resourceKey.length > 0, "a file value resourceKey must be a non-empty string");
-      for (const tier of ["R", "S", "A"]) {
+      for (const tier of VALUED_TIERS) {
         invariant4(isTokenCount2(value[tier]), `a file value ${tier} must be a non-negative finite number`);
       }
     }
-    for (const { resourceKey, R, S, A } of record.values) pendingFileValues.set(resourceKey, { R, S, A });
+    for (const value of record.values) pendingFileValues.set(value.resourceKey, Object.fromEntries(VALUED_TIERS.map((tier) => [tier, value[tier]])));
   }
   function ingestResidual(record) {
     invariant4(
@@ -15260,7 +15276,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     if (Number.isFinite(timestamp)) segmentLastTs = timestamp;
     result.revisedCalls += 1;
   }
-  function settle({ L, totalStock, residentTotal, totals }) {
+  function settle2({ L, totalStock, residentTotal, totals }) {
     const cursor = settlementCursor;
     const deltaResident = residentTotal - cursor.residentTotal;
     const resourceDeltas = /* @__PURE__ */ new Map();
@@ -15340,7 +15356,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     const L = miss ? totalStock : usage.cacheRead;
     let growth = null;
     if (settlementCursor !== null) {
-      growth = settle({ L, totalStock, residentTotal, totals });
+      growth = settle2({ L, totalStock, residentTotal, totals });
     } else {
       if (gEma === null) gEma = G_FLOOR;
       resourceGrowth = /* @__PURE__ */ new Map();
@@ -15565,7 +15581,8 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       br: scenario ? scenario.br : null,
       xSweet: scenario ? scenario.xSweet : null,
       totalStock: settlementCursor ? settlementCursor.totalStock : 0,
-      usage: lastStep ? { ...lastStep.usage } : null
+      usage: lastStep ? { ...lastStep.usage } : null,
+      latestMeasuredAt: lastStep?.timestamp ?? null
     };
   }
   function getStatus() {
@@ -15589,6 +15606,8 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       apiCalls: segmentSteps.length,
       turnSeq,
       usage: view.usage,
+      latestMeasuredAt: view.latestMeasuredAt,
+      promptCacheIdleTtlMs: epochPolicy?.promptCacheIdleTtlMs ?? null,
       rateLamp: view.rateLamp
     };
   }
@@ -15791,11 +15810,12 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
   }
   function refreshReadPolicies() {
     const diagnostics = [];
-    const before = policySignature();
+    const before = foldPolicySignature();
+    const previousTtl = epochPolicy?.promptCacheIdleTtlMs;
     if (segmentSteps.length > 0) epochPolicy = resolveEpochPolicy(epochModel, diagnostics);
-    const changed2 = policySignature() !== before;
-    if (changed2) restampSegment();
-    return { changed: changed2, diagnostics };
+    const foldChanged = foldPolicySignature() !== before;
+    if (foldChanged) restampSegment();
+    return { changed: foldChanged || previousTtl !== epochPolicy?.promptCacheIdleTtlMs, diagnostics };
   }
   function readScenario(scores) {
     const { entries, rejected } = parseScores(scores);
@@ -15916,7 +15936,7 @@ function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
 // package.json
 var package_default2 = {
   name: "@nomadop/session-watcher",
-  version: "0.12.1",
+  version: "0.12.2",
   description: "Local Claude Code context-cost monitor, transcript replay, buckets, and handoff",
   type: "module",
   license: "MIT",
@@ -16253,7 +16273,7 @@ function followCommand(lines, base, workingTree, visit) {
   let directory = base;
   let began = base;
   let words = [];
-  const settle = () => {
+  const settle2 = () => {
     const statement = words;
     words = [];
     if (statement[0] === "cd") {
@@ -16269,12 +16289,12 @@ function followCommand(lines, base, workingTree, visit) {
   for (const line of lines) {
     for (const token of tokensOf(line.raw, true)) {
       if (token === STATEMENT_END) {
-        settle();
+        settle2();
       } else if (token === SUBSHELL_OPEN) {
-        settle();
+        settle2();
         outer.push(directory);
       } else if (token === SUBSHELL_CLOSE) {
-        settle();
+        settle2();
         if (outer.length > 0) directory = outer.pop();
       } else {
         began = directory;
@@ -16283,7 +16303,7 @@ function followCommand(lines, base, workingTree, visit) {
         if (word !== null && PATH_SHAPE.test(word)) visit(directory, word, line);
       }
     }
-    settle();
+    settle2();
   }
   return began;
 }
@@ -16813,9 +16833,9 @@ var charsHeld = (held) => {
   for (const { chars } of held?.values() ?? []) total += chars;
   return total;
 };
-function residentPart(matches, effects, scratch, unjudged, ctp) {
+function residentPart(matches2, effects, scratch, unjudged, ctp) {
   const matched = /* @__PURE__ */ new Map();
-  for (const { resourceKey, lines } of matches) {
+  for (const { resourceKey, lines } of matches2) {
     let chars = matched.get(resourceKey) ?? 0;
     for (const { text } of lines) chars += text.length;
     matched.set(resourceKey, chars);
@@ -16850,7 +16870,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
   const readsSkillPayload = typeof profile.interpretSkillPayload === "function";
   const bound = { maxCells: limits.alignCells, minTrim: limits.evidenceFloor };
   function partition(pending, observation, scratch) {
-    const { matches, files, unmatched } = attribution.attribute({
+    const { matches: matches2, files, unmatched } = attribution.attribute({
       base: pending.base,
       input: pending.input,
       output: observation.content
@@ -16859,7 +16879,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
     const unjudged = /* @__PURE__ */ new Set();
     const effects = [];
     for (const access of ["write", "read"]) {
-      const impacts = matches.filter((match) => match.side === "input" === (access === "write")).map((match) => {
+      const impacts = matches2.filter((match) => match.side === "input" === (access === "write")).map((match) => {
         const impact = impactFor(match, files);
         const later = handled.has(match.resourceKey);
         handled.add(match.resourceKey);
@@ -16870,7 +16890,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
       });
       if (impacts.length > 0) effects.push({ access, impacts });
     }
-    const weight = unmatched.input + unmatched.output + residentPart(matches, effects, scratch, unjudged, pending.issuingPolicy.ctp);
+    const weight = unmatched.input + unmatched.output + residentPart(matches2, effects, scratch, unjudged, pending.issuingPolicy.ctp);
     const { groupKey, kind, detail } = pending.residual;
     return {
       v: RECORD_VERSION,
@@ -16971,176 +16991,151 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
 // lib/file-valuation.js
 import { extname } from "node:path";
 
-// lib/line-clip.js
-var GAP_ROW = "--";
-var omittedRow = (count) => `(\u2026 ${count} lines omitted)`;
-var isBlank = (line) => line.text.trim() === "";
-var positionOf = (line) => line.position ?? line.number;
-function trimBlank(lines) {
-  let start = 0;
-  let end = lines.length;
-  while (start < end && isBlank(lines[start])) start++;
-  while (end > start && isBlank(lines[end - 1])) end--;
-  return lines.slice(start, end);
-}
-function rowsOf(lines, { at = 0, count = 0 } = {}) {
-  const rows = [];
-  for (let i = 0; i <= lines.length; i++) {
-    const marked = i === at && count > 0;
-    if (marked) rows.push(omittedRow(count));
-    if (i === lines.length) break;
-    if (i > 0 && !marked && positionOf(lines[i]) !== positionOf(lines[i - 1]) + 1) rows.push(GAP_ROW);
-    rows.push(`${lines[i].number}: ${lines[i].text}`);
-  }
-  return rows;
-}
-function clipBody(lines, budget, tokensOf2) {
-  const costOf = (rows2) => tokensOf2(rows2.map((row) => `${row}
-`).join(""));
-  const all = rowsOf(lines);
-  if (lines.length < 3 || costOf(all) <= budget) return { rows: all, shown: lines };
-  const rowsWith = (head2, tail2) => rowsOf([...lines.slice(0, head2), ...lines.slice(lines.length - tail2)], {
-    at: head2,
-    count: lines.length - head2 - tail2
-  });
-  let head = 1;
-  let tail = 1;
-  let rows = rowsWith(head, tail);
-  for (let takeHead = true; costOf(rows) < budget && head + tail < lines.length; takeHead = !takeHead) {
-    if (takeHead) head++;
-    else tail++;
-    rows = rowsWith(head, tail);
-  }
-  return { rows, shown: [...lines.slice(0, head), ...lines.slice(lines.length - tail)] };
-}
-function clipLines(lines, { budget, tokensOf: tokensOf2, lead = [] }) {
-  const body = trimBlank(lines);
-  const { rows, shown } = clipBody(body, budget, tokensOf2);
-  const shownNumbers = new Set(shown.map((line) => line.number));
-  const missing = lead.filter((line) => !shownNumbers.has(line.number));
-  const head = rowsOf(missing);
-  const apart = missing.length > 0 && rows.length > 0 && positionOf(body[0]) !== positionOf(missing[missing.length - 1]) + 1;
-  return {
-    rows: [...head, ...apart ? [GAP_ROW] : [], ...rows],
-    shown: [...missing, ...shown].map((line) => line.number)
+// lib/structure-fill.js
+var UNFINISHED = { finished: false, residual: 0 };
+function fillStructure(model, attributed, threshold, costOf) {
+  const selected = [];
+  const heldOf = (item) => item.lines.filter((line) => attributed.has(line));
+  const bodiesOf = (layer) => layer.flatMap((item) => item.bodies);
+  const take = (lines) => {
+    for (const line of lines) selected.push(line);
   };
+  const takeHeads = (layer) => {
+    for (const item of layer) if (item.head) take(heldOf(item));
+  };
+  const headsOnly = (layer) => {
+    takeHeads(layer);
+    bodiesOf(layer).forEach(headsOnly);
+  };
+  const takeWhole = (layer, kind, budget) => {
+    let left = budget;
+    for (const item of layer) {
+      if (!kind(item)) continue;
+      const lines = heldOf(item);
+      if (lines.length === 0) continue;
+      const cost = costOf(lines);
+      if (cost > left) return null;
+      take(lines);
+      left -= cost;
+    }
+    return left;
+  };
+  const fillLayer = (layer, budget) => {
+    takeHeads(layer);
+    const left = takeWhole(layer, (item) => !item.head && !item.lowPriority, budget);
+    if (left === null) {
+      bodiesOf(layer).forEach(headsOnly);
+      return UNFINISHED;
+    }
+    let finished = true;
+    let residual = left;
+    for (const body of bodiesOf(layer)) {
+      const below = fillLayer(body, left);
+      finished &&= below.finished;
+      residual = Math.min(residual, below.residual);
+    }
+    if (!finished) return UNFINISHED;
+    const unspent = takeWhole(layer, (item) => item.lowPriority, residual);
+    return unspent === null ? UNFINISHED : { finished: true, residual: unspent };
+  };
+  fillLayer(model, threshold);
+  return selected.sort((a, b) => a - b);
 }
 
 // lib/file-valuation.js
-var WORTHLESS = Object.freeze({ R: 0, S: 0, A: 0 });
-function runsOf2(keys, total) {
-  const usable = [...new Set(keys)].filter((key) => key >= 1 && key <= total).sort((a, b) => a - b);
-  const runs = [];
-  for (const key of usable) {
-    if (runs.length > 0 && runs.at(-1).at(-1) === key - 1) runs.at(-1).push(key);
-    else runs.push([key]);
-  }
-  return runs;
-}
-var spanOf = (instance) => instance.endLine - instance.startLine;
-function groupsOf(keys, instances) {
-  const owner = /* @__PURE__ */ new Map();
-  for (const key of keys) {
-    let tightest = null;
-    for (const instance of instances) {
-      if (instance.startLine > key || key > instance.endLine) continue;
-      if (tightest === null || spanOf(instance) < spanOf(tightest) || spanOf(instance) === spanOf(tightest) && instance.depth > tightest.depth) tightest = instance;
-    }
-    if (tightest !== null) owner.set(key, tightest);
-  }
-  const groups = [...new Set(owner.values())];
-  return { owner, groups };
-}
-function positioned(numbers, claimed, all) {
-  let passed = 0;
-  return numbers.map((number) => {
-    while (passed < claimed.length && claimed[passed] < number) passed++;
-    return { number, position: number - passed, text: all[number - 1] };
-  });
-}
-function groupRows({ instance, keys, owner, all }, { budget, tokensOf: tokensOf2 }) {
-  const mine = keys.filter((key) => owner.get(key) === instance);
-  const claimed = keys.filter((key) => key >= instance.startLine && key <= instance.endLine && owner.get(key) !== instance);
-  const head = [];
-  for (let number = instance.startLine; number <= instance.headEnd; number++) {
-    if (owner.get(number) === void 0 || owner.get(number) === instance) head.push(number);
-  }
-  return clipLines(positioned(mine, claimed, all), { budget, tokensOf: tokensOf2, lead: positioned(head, claimed, all) });
-}
-function evidenceOf({ resourceKey, text, lines, ctp }, { budgets }) {
+var FILLED_TIERS = ["R", "S", "B"];
+var WORTHLESS = Object.freeze({ R: 0, S: 0, B: 0, A: 0 });
+var DIAGNOSTIC_SCOPE2 = "file-valuation";
+var messageOf = (error) => error instanceof Error ? error.message : String(error);
+var diagnostic3 = (code, subject, error) => ({ scope: DIAGNOSTIC_SCOPE2, code, message: `${subject}: ${messageOf(error)}` });
+function evidenceOf({ resourceKey, text, lines }) {
   const all = splitLines(text);
-  const runs = runsOf2(lines, all.length).map((run) => ({ lines: run.map((number) => ({ number, text: all[number - 1] })) }));
-  if (runs.length === 0) return null;
-  const keys = runs.flatMap((run) => run.lines.map((line) => line.number));
-  const tokensOf2 = (value) => charsToTokens(value, ctp);
-  const A = { tokens: tokensOf2(renderFileEvidence(resourceKey, { totalLines: all.length, runs }).text), shown: keys };
-  const header = headerOf(resourceKey, all.length);
-  const clipped = clipLines(runs.flatMap((run) => run.lines), { budget: budgets.R, tokensOf: tokensOf2 });
-  const R = { tokens: tokensOf2([header, ...clipped.rows].join("\n")), shown: clipped.shown };
-  return { resourceKey, text, all, keys, tokensOf: tokensOf2, header, A, R };
+  const usable = [...new Set(lines)].filter((key) => key >= 1 && key <= all.length).sort((a, b) => a - b);
+  if (usable.length === 0) return null;
+  return { resourceKey, text, all, usable };
 }
-function symbolTierOf({ resourceKey, text, all, keys, tokensOf: tokensOf2, header, R }, { symbols, budgets }) {
-  const ext = extname(resourceKey);
-  if (!symbols?.supports(ext)) return R;
-  const { owner, groups } = groupsOf(keys, symbols.extract(text, ext));
-  if (groups.length === 0) return R;
-  const parts = [];
-  const shown = /* @__PURE__ */ new Set();
-  for (const instance of groups) {
-    const clip = groupRows({ instance, keys, owner, all }, { budget: budgets.S, tokensOf: tokensOf2 });
-    parts.push(`${instance.name} (lines ${instance.startLine}\u2013${instance.endLine})`, ...clip.rows);
-    for (const number of clip.shown) shown.add(number);
+function tokensOf2({ resourceKey, all }, numbers, ctp) {
+  const runs = [];
+  for (const number of numbers) {
+    const line = { number, text: all[number - 1] };
+    if (runs.length > 0 && runs.at(-1).lines.at(-1).number === number - 1) runs.at(-1).lines.push(line);
+    else runs.push({ lines: [line] });
   }
-  return { tokens: tokensOf2([header, ...parts].join("\n")), shown: [...shown].sort((a, b) => a - b) };
+  return charsToTokens(renderFileEvidence(resourceKey, { totalLines: all.length, runs }).text, ctp);
 }
-function createFileValuation({ tree, symbols, limits, budgets }) {
-  const deps = { symbols, budgets };
+function modelOf({ resourceKey, text, usable }, { symbols, onDiagnostic }) {
+  const ext = extname(resourceKey);
+  if (symbols?.supports(ext) && symbols.eligible?.(text) !== false) {
+    try {
+      const model = symbols.extract(text, ext);
+      if (model != null) return model;
+      throw new Error("the port gave no structure model");
+    } catch (error) {
+      onDiagnostic(diagnostic3("tree_unavailable", resourceKey, error));
+    }
+  }
+  return usable.map((line) => ({ lines: [line], lowPriority: false, head: false, bodies: [] }));
+}
+function filled({ all, usable }, model, threshold) {
+  const costOf = (lines) => lines.map((number) => rowOf({ number, text: all[number - 1] })).join("\n").length;
+  return fillStructure(model, new Set(usable), threshold, costOf);
+}
+function createFileValuation({ tree, symbols, limits, thresholds, onDiagnostic }) {
+  if (symbols != null && typeof onDiagnostic !== "function") throw new Error("file valuation invariant: a symbol port needs an onDiagnostic callback");
+  const deps = { symbols, onDiagnostic };
+  function valueOfEvidence(evidence, ctp) {
+    const model = modelOf(evidence, deps);
+    const value = { A: tokensOf2(evidence, evidence.usable, ctp) };
+    for (const tier of FILLED_TIERS) value[tier] = tokensOf2(evidence, filled(evidence, model, thresholds[tier]), ctp);
+    return { R: value.R, S: value.S, B: value.B, A: value.A };
+  }
   function capture({ resourceKey, lines, ctp }) {
     const worthless = { needs: null, value: () => WORTHLESS };
     const stat = tree.stat(resourceKey);
     if (stat === null || !stat.isFile) return worthless;
     const judged = readableText(tree, resourceKey, stat, limits);
     if (judged.status !== "readable") return worthless;
-    const evidence = evidenceOf({ resourceKey, text: judged.text, lines: [...lines], ctp }, deps);
+    const evidence = evidenceOf({ resourceKey, text: judged.text, lines: [...lines] });
     if (evidence === null) return worthless;
     const ext = extname(resourceKey);
     const outlined = symbols?.supports(ext) === true && symbols.eligible?.(judged.text) !== false;
     return {
       needs: outlined && symbols.loaded?.(ext) === false ? ext : null,
-      value: () => ({ R: evidence.R.tokens, S: (outlined ? symbolTierOf(evidence, deps) : evidence.R).tokens, A: evidence.A.tokens })
+      value: () => valueOfEvidence(evidence, ctp)
     };
   }
   return {
     /**
      * `lines` are the line keys the scratch holds of `resourceKey`; those outside `1..total` of the file as the disk has
      * it are dropped. A file that is missing, is not a file or cannot be read, or has no usable line, is worth zero.
-     * @returns {{ R: number, S: number, A: number }}
+     * @returns {{ R: number, S: number, B: number, A: number }}
      */
     valueOf: (request) => capture(request).value(),
     /**
-     * What `valueOf` answers, split where it first needs the grammar: the text, the lines and the policy are taken here, and `value()` prices S from them alone,
-     * the file and the caller's lines read no more. `needs` is the extension of the grammar the port supports and has not loaded when a line is usable and the text is one the port outlines (`eligible`), else null; a text it never outlines is priced at S as at R;
-     * `value()` with that grammar missing goes out with the port's own fault.
-     * @returns {{ needs: ?string, value: () => { R: number, S: number, A: number } }}
+     * What `valueOf` answers, split where it first needs the grammar: the text, the lines and the policy are taken here, and `value()` prices from them alone,
+     * the file and the caller's lines read no more. `needs` is the extension of the grammar the port supports and has not loaded when a line is usable and the text is one the port outlines (`eligible`), else null;
+     * `value()` with that grammar still missing prices R, S and B as a file with no tree and reports the tree it could not have.
+     * @returns {{ needs: ?string, value: () => { R: number, S: number, B: number, A: number } }}
      */
     capture,
     /**
-     * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read: none
-     * at N, and at A, R and S the lines the rows of that tier's estimate are made of, the head lines S supplies among them.
-     * A and R stand on no symbol, so they need no grammar. Nothing is read here, and none is stored.
-     * @returns {number[]}
+     * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read, which are the lines
+     * of the rendering its value prices: none at N, every usable attributed line at A, and the fill's at R, S and B, an empty list where
+     * the fill takes none. Null where the file has no usable attributed line, whatever the tier. A needs no tree, and R, S and B wait for
+     * none: with the tree not to be had now they select as a file with no tree. Nothing is read here, and none is stored.
+     * @returns {?number[]}
      */
-    selectedLinesOf({ resourceKey, text, lines, tier, ctp }) {
+    selectedLinesOf({ resourceKey, text, lines, tier }) {
+      const evidence = evidenceOf({ resourceKey, text, lines });
+      if (evidence === null) return null;
       if (tier === "N") return [];
-      const evidence = evidenceOf({ resourceKey, text, lines, ctp }, deps);
-      if (evidence === null) return [];
-      const shown = tier === "S" ? symbolTierOf(evidence, deps).shown : evidence[tier].shown;
-      return [...shown].sort((a, b) => a - b);
+      if (tier === "A") return evidence.usable;
+      return filled(evidence, modelOf(evidence, deps), thresholds[tier]);
     }
   };
 }
-function createFileValues({ interpreter, tree, symbols, limits }) {
-  const valuation = createFileValuation({ tree, symbols, limits, budgets: FILE_SCORE_BUDGETS });
+function createFileValues({ interpreter, tree, symbols, limits, onDiagnostic }) {
+  const valuation = createFileValuation({ tree, symbols, limits, thresholds: FILE_FILL_THRESHOLDS, onDiagnostic });
   function captureAll({ scratch, resourceKeys, ctp }) {
     const captured = [];
     for (const resourceKey of resourceKeys) {
@@ -17157,15 +17152,17 @@ function createFileValues({ interpreter, tree, symbols, limits }) {
       });
     },
     /**
-     * `valueFiles` taken in two steps: the files are read and captured now, `wait` is null when no grammar is needed, else a function that starts the loads of the grammars the files with a usable line need and answers the promise that settles once they are loaded,
-     * and `settle()` prices the entries from what was captured.
-     * @returns {{ wait: ?(() => Promise<void>), settle: () => { resourceKey: string, R: number, S: number, A: number }[] }}
+     * `valueFiles` taken in two steps: the files are read and captured now, `wait` is null when no grammar is needed, else a function that starts the loads of the grammars the files with a usable line need and answers the promise that resolves once each load has ended,
+     * a load that fails reported under its extension and cause and kept no further, and `settle()` prices the entries from what was captured, a file whose grammar did not load as one with no tree.
+     * @returns {{ wait: ?(() => Promise<void>), settle: () => { resourceKey: string, R: number, S: number, B: number, A: number }[] }}
      */
     prepare(request) {
       const captured = captureAll(request);
       const needed = [...new Set(captured.map(({ needs }) => needs).filter((ext) => ext !== null))];
       return {
-        wait: needed.length === 0 ? null : () => Promise.all(needed.map((ext) => symbols.load(ext))).then(() => {
+        wait: needed.length === 0 ? null : () => Promise.all(needed.map((ext) => symbols.load(ext).catch((error) => {
+          onDiagnostic(diagnostic3("grammar_load_failed", ext, error));
+        }))).then(() => {
         }),
         settle: () => captured.map(({ resourceKey, value }) => ({ resourceKey, ...value() }))
       };
@@ -17173,13 +17170,13 @@ function createFileValues({ interpreter, tree, symbols, limits }) {
   } : null;
   return {
     /**
-     * An entry `{ resourceKey, R, S, A }` for each of `resourceKeys` the scratch has an entry of, in the order of the keys,
+     * An entry `{ resourceKey, R, S, B, A }` for each of `resourceKeys` the scratch has an entry of, in the order of the keys,
      * the shape of a `file-values` record's `values`; a key with no entry is left out, and one whose held set has no line
-     * is worth zero. A fault of the symbol port goes out as it is.
-     * @returns {{ resourceKey: string, R: number, S: number, A: number }[]}
+     * is worth zero.
+     * @returns {{ resourceKey: string, R: number, S: number, B: number, A: number }[]}
      */
     valueFiles: (request) => captureAll(request).map(({ resourceKey, value }) => ({ resourceKey, ...value() })),
-    /** `selectedLinesOf` of the valuation `valueFiles` prices by, the same budgets and port. */
+    /** `selectedLinesOf` of the valuation `valueFiles` prices by, the same thresholds and port. */
     selectedLinesOf: valuation.selectedLinesOf,
     /** `{ warm, prepare }` over a port that loads its grammars on demand (`load` and `loaded` beside `supports` and `extract`), else null. */
     lazy
@@ -17264,7 +17261,7 @@ function createMeasurementProjection({
   function invariant7(ok, message) {
     if (!ok) throw new Error(`${invariantPrefix}: ${message}`);
   }
-  function diagnostic3(code, message) {
+  function diagnostic4(code, message) {
     return { scope, code, message };
   }
   invariant7(valueFiles === void 0 || typeof valueFiles === "function", "valueFiles must be a function");
@@ -17321,7 +17318,7 @@ function createMeasurementProjection({
     if (typeof telemetry.loadToken === "string" && telemetry.loadToken.length > 0) {
       if (facts.loadToken === null) facts.loadToken = telemetry.loadToken;
       else if (facts.loadToken !== telemetry.loadToken) {
-        diagnostics.push(diagnostic3(
+        diagnostics.push(diagnostic4(
           "multiple_load_tokens",
           `step ${stepId} keeps its first load token`
         ));
@@ -17497,7 +17494,7 @@ function createMeasurementProjection({
     try {
       payload = joinFacts(closing, closedSegment);
     } catch (error) {
-      diagnostics.push(diagnostic3("segment_telemetry_join_failed", `telemetry join failed: ${error.message}`));
+      diagnostics.push(diagnostic4("segment_telemetry_join_failed", `telemetry join failed: ${error.message}`));
       return { artifact: null, diagnostics };
     }
     return {
@@ -17773,7 +17770,7 @@ function nodeWorkingTree() {
   });
   return sharedWorkingTree;
 }
-function interpretersFor({ workingTree, cwd, symbols }) {
+function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
   const tree = workingTree ?? nodeWorkingTree();
   const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
   const interpreter = createToolEvidenceInterpreter({
@@ -17781,7 +17778,7 @@ function interpretersFor({ workingTree, cwd, symbols }) {
     profile: dshToolEvidenceProfile,
     limits: ATTRIBUTION_LIMITS
   });
-  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
   return {
     valueFiles,
     lazyValues: lazy,
@@ -17801,14 +17798,15 @@ function composeWatcher({
   cacheTtl,
   workingTree,
   symbols = null,
+  onDiagnostic,
   persistResourceScores = false
 }) {
   const dialogueSource = createDshDialogueSource({ readSession });
   const dialogueProjection = createDshDialogueProjection();
-  const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols });
+  const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   const scratchView = createScratchView();
   const policyFor = (modelId) => {
-    const policy = modelPolicyFor(modelId, cacheTtl() ?? DEFAULT_CACHE_TTL);
+    const policy = modelPolicyFor(modelId, cacheTtl());
     const saved = loadPricingOverride(modelId);
     if (saved) policy.cRatio = saved.ratio;
     return policy;
@@ -18103,7 +18101,7 @@ function innerQuote({ n, estimate, cRatio, preset, summaryReadCost }) {
 }
 var isObject7 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isSeq4 = (value) => Number.isSafeInteger(value) && value >= 0;
-var orNull = (holds) => (value) => value === null || holds(value);
+var orNull = (holds2) => (value) => value === null || holds2(value);
 var QUOTE_QUANTITIES = ["lA", "bEst", "cEst", "sEst", "cRatio", "nRef", "N", "jRef", "q"];
 function isQuote(value) {
   return isObject7(value) && isSeq4(value.n) && QUOTE_QUANTITIES.every((key) => orNull(Number.isFinite)(value[key])) && Number.isFinite(value.fee) && Number.isFinite(value.kappa) && [null, "left", "right"].includes(value.arm) && value.trigger === "quote";
@@ -18531,8 +18529,8 @@ function persistLedger(sessionId, ledger, { force = false } = {}) {
   _counters.diskWrites++;
 }
 function reanchorLedger(persisted, { currentKey, frameTailSeq, frameTurnSeq }) {
-  const matches = persisted && persisted.stateKey === currentKey;
-  const base = matches ? { ...persisted } : freshLedger(currentKey);
+  const matches2 = persisted && persisted.stateKey === currentKey;
+  const base = matches2 ? { ...persisted } : freshLedger(currentKey);
   return {
     ...base,
     stateKey: currentKey,
@@ -18681,8 +18679,8 @@ function writeDiagnostic(sessionId, { scope, code, message }) {
   const line = `[${scope}] ${code}: ${message}`;
   console.error(sessionId == null ? line : `${sessionId} ${line}`);
 }
-var messageOf = (error) => error instanceof Error ? error.message : String(error);
-var hostDiagnostic = (code, error) => ({ scope: HOST_SCOPE, code, message: messageOf(error) });
+var messageOf2 = (error) => error instanceof Error ? error.message : String(error);
+var hostDiagnostic = (code, error) => ({ scope: HOST_SCOPE, code, message: messageOf2(error) });
 function handlerFailed(error) {
   return hostDiagnostic("handler_failed", error);
 }
@@ -18720,7 +18718,7 @@ function createWatcherTable({
     }
   }
   function writeAll(sessionId, diagnostics) {
-    for (const diagnostic3 of diagnostics) writeDiagnostic(sessionId, diagnostic3);
+    for (const diagnostic4 of diagnostics) writeDiagnostic(sessionId, diagnostic4);
   }
   function noteRoute(entry, event) {
     if (event.type === "assistant/message") entry.routeTtl = cacheTtlFor(event.data?.message?.source?.provider);
@@ -18729,19 +18727,19 @@ function createWatcherTable({
     const { watcher, dialogueSource, dialogueProjection, cacheTtl, cwd } = entry;
     return { state: "live", watcher, dialogueSource, dialogueProjection, cacheTtl, cwd };
   }
-  function settleWaiters(entry, settle) {
+  function settleWaiters(entry, settle2) {
     for (const waiter of entry.waiters) {
       waiter.release();
-      settle(waiter);
+      settle2(waiter);
     }
     entry.waiters.clear();
   }
-  function fail(entry, diagnostic3) {
+  function fail(entry, diagnostic4) {
     entry.state = "failed";
-    entry.diagnostic = diagnostic3;
-    writeDiagnostic(entry.sessionId, diagnostic3);
+    entry.diagnostic = diagnostic4;
+    writeDiagnostic(entry.sessionId, diagnostic4);
     releaseSession(entry.sessionId);
-    settleWaiters(entry, (waiter) => waiter.reject(new Error(diagnostic3.message)));
+    settleWaiters(entry, (waiter) => waiter.reject(new Error(diagnostic4.message)));
     notify(entry.sessionId);
   }
   function remove(entry) {
@@ -18768,7 +18766,7 @@ function createWatcherTable({
     entry.committedProgress = progress;
     if (announce) notify(entry.sessionId);
   }
-  async function finish(entry, prepared, progress, announce, ttl) {
+  async function finish2(entry, prepared, progress, announce, ttl) {
     try {
       if (prepared.wait !== null) await prepared.wait;
       if (current(entry)) landed(entry, landing(entry, prepared, ttl), progress, announce);
@@ -18787,7 +18785,7 @@ function createWatcherTable({
         return;
       }
       entry.inflight = 1;
-      entry.tail = finish(entry, prepared, progress, announce, ttl);
+      entry.tail = finish2(entry, prepared, progress, announce, ttl);
       return;
     }
     entry.inflight += 1;
@@ -18804,7 +18802,7 @@ function createWatcherTable({
         fail(entry, hostDiagnostic("frame_application_failed", error));
         return void 0;
       }
-      return finish(entry, prepared, progress, announce, ttl);
+      return finish2(entry, prepared, progress, announce, ttl);
     });
   }
   function onFramePath(entry, run) {
@@ -19138,14 +19136,14 @@ function lineageHeadlines({ store, lineage }) {
 }
 
 // lib/lineage-headlines.js
-var positionOf2 = (entry) => Number(entry.label.slice(1));
+var positionOf = (entry) => Number(entry.label.slice(1));
 var runOf2 = (from, to) => ({ label: from === to ? `S${from}` : `S${from}-S${to}`, omitted: true });
 function collapseRuns(entries) {
   const runs = [];
   let from = null;
   let to = null;
   for (const entry of entries) {
-    const n = positionOf2(entry);
+    const n = positionOf(entry);
     if (to !== null && n === to + 1) {
       to = n;
       continue;
@@ -19174,7 +19172,7 @@ function parseLineagePositions(text) {
   return ranges.some(([from, to]) => from > to) ? null : ranges;
 }
 function selectLineagePositions(entries, ranges) {
-  const positions = entries.map(positionOf2);
+  const positions = entries.map(positionOf);
   const inside = ([from, to], n) => n >= from && n <= to;
   const covered = ranges.every((range) => {
     const [from, to] = range;
@@ -19319,14 +19317,16 @@ function bucketSummaryText(bucketData, sessionId, places) {
 }
 function scoreCandidatesText(candidates, places) {
   const { files, skills } = renderResourceList(candidates.map(({ key, tier }) => ({ key, column: tier })), places);
-  return [...files, ...skills].join("\n") || "none";
+  const lines = [...files, ...skills];
+  if (lines.length === 0) return "none";
+  return [FILE_TIERS, SKILL_TIERS, "", "Held now, one per line: its key, then in brackets the tier it counts at now:", ...lines].join("\n");
 }
 var quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator);
 var INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`;
 var APPLY_SCORES_WORDS = {
-  tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill counts at N or A, and an R or S for it counts as N.",
+  tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it; get_score_candidates lists the resources and the tiers.",
   scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
-  others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out; omit to leave them unchanged`
+  others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out, a skill left out under any of them but A; omit to leave them unchanged`
 };
 function isScoreMap(scores) {
   return Boolean(scores) && typeof scores === "object" && !Array.isArray(scores);
@@ -19544,10 +19544,10 @@ async function streamSessionCall({ llm, session, index, selection, tailText, pur
     usage: callUsageOf(kit.lastAssistantStreamChunk(stream, "usage")?.usage)
   };
 }
-function streamFailureOf({ thrown, finish, blocks }) {
+function streamFailureOf({ thrown, finish: finish2, blocks }) {
   if (thrown !== void 0) return `the stream threw: ${thrown.message}`;
-  if (finish === void 0) return "the stream ended without a finish chunk";
-  if (finish.reason.kind !== "stop") return `the stream finished with ${finish.reason.kind}`;
+  if (finish2 === void 0) return "the stream ended without a finish chunk";
+  if (finish2.reason.kind !== "stop") return `the stream finished with ${finish2.reason.kind}`;
   return blocks.some((block) => block.type === "tool-call") ? "the stream made a tool call" : null;
 }
 var callRecordOfAnswer = (purpose, { chosen, input, stream, endedAt, carrierCache, thrown }, extra) => callRecordOf({
@@ -19569,7 +19569,7 @@ function closeCall({ session, recording, purpose, answer, outcome, reason = "", 
   recording.end({ outcome, reason, change });
 }
 function createSessionCall({ llm, kit, monitor, carrier }) {
-  return async function sessionCall({ session, index, selection, tailText, purpose, signal, claimedMessages = [], start = {} }, settle) {
+  return async function sessionCall({ session, index, selection, tailText, purpose, signal, claimedMessages = [], start = {} }, settle2) {
     signal.throwIfAborted();
     const recording = monitor.begin(session, start);
     const settlement = claimedMessages.length === 0 ? new AbortController() : null;
@@ -19586,7 +19586,7 @@ function createSessionCall({ llm, kit, monitor, carrier }) {
         throw error;
       }
       recording.responded({ endedAt: answer.endedAt });
-      if (settle !== void 0) return await settle({ ...answer, recording }, callSignal);
+      if (settle2 !== void 0) return await settle2({ ...answer, recording }, callSignal);
       const ended = callSignal.aborted ? { outcome: "cancelled", reason: cancelCauseText(callSignal.reason, kit.errorChain) } : answer.thrown !== void 0 ? { outcome: "failed", reason: answer.thrown.message } : { outcome: "completed" };
       closeCall({ session, recording, purpose, answer, ...ended });
       return { ...answer, recording };
@@ -19602,13 +19602,9 @@ var TAIL_TEMPLATE = `Scoring checkpoint. Do not continue the work and call no to
 
 When this conversation is compacted, each resource listed below stays in the compacted context at the tier you give it. Give each resource the tier that holds what the user's line of work will read of it in any of its remaining steps, its later stages included, not only the step at hand; a brief, plan or spec in this conversation names what those stages will open. N is for a resource that line of work will not open again. That line of work is the one the user's requests are on: a request reported done stays part of it until the user turns to other work, since the user's check, correction or next stage of it reads what it read. Waiting for a report, running a verification or any other passing step is part of it, never a goal of its own.
 
-${FILE_TIERS}
-${SKILL_TIERS}
-
-Held now, one per line: its key, then in brackets the tier it counts at now:
 {candidates}
 
-Reply with one JSON object, as plain text and nothing else, with no code fence, whose keys are "scores" and, optionally, "others", and no other. "scores" gives the tier of each resource you set under its key as written there, each at most once and no other key. "others" is one of ${SCORE_TIERS.join(", ")}: every listed resource "scores" leaves out is set to it, and a resource "scores" names keeps the tier you gave it; without "others", the resources "scores" leaves out keep the tier they count at now. A skill counts at N or A, so an R or S for it, named or taken from "others", leaves it at N. To keep one file at S and one skill whole while every other resource is set to N, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "others": "N"}; to move those two alone, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}}. When you cannot tell which resources the line of work needs, reply the JSON value null and nothing is changed.`;
+Reply with one JSON object, as plain text and nothing else, with no code fence, whose keys are "scores" and, optionally, "others", and no other. "scores" gives the tier of each resource you set under its key as written there, each at most once and no other key. "others" is one of ${SCORE_TIERS.join(", ")}: every listed resource "scores" leaves out is set to it, and a resource "scores" names keeps the tier you gave it; without "others", the resources "scores" leaves out keep the tier they count at now. A skill is kept whole or not at all: any tier but A, named or taken from "others", leaves it out. To keep one file at S and one skill whole while every other resource is set to N, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "others": "N"}; to move those two alone, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}}. When you cannot tell which resources the line of work needs, reply the JSON value null and nothing is changed.`;
 var scoreTailOf = (candidates, cwd) => TAIL_TEMPLATE.replace("{candidates}", () => scoreCandidatesText(candidates, { cwd }));
 function scoreReplyOf(text) {
   let parsed;
@@ -19778,14 +19774,14 @@ function createRpcHandler({
     return pricingResponse({
       model,
       saved: loadPricingOverride(model),
-      policy: modelPolicyFor(model, cacheTtl ?? DEFAULT_CACHE_TTL),
+      policy: modelPolicyFor(model, cacheTtl),
       cliRatio: null
     });
   }
   function refreshLive() {
     for (const { sessionId, watcher } of table.live()) {
       const { changed: changed2, diagnostics } = watcher.refreshReadPolicies();
-      for (const diagnostic3 of diagnostics) writeDiagnostic(sessionId, diagnostic3);
+      for (const diagnostic4 of diagnostics) writeDiagnostic(sessionId, diagnostic4);
       if (changed2) publish(sessionId);
     }
   }
@@ -19860,9 +19856,9 @@ function createRpcHandler({
         const state = await innerMode()?.display(sessionId);
         return state === void 0 ? MODE_UNAVAILABLE : { ok: true, value: { mode: state.mode, locked: state.locked } };
       } catch (error) {
-        const diagnostic3 = hostDiagnostic("inner_mode_read_failed", error);
-        writeDiagnostic(sessionId, diagnostic3);
-        return failure(diagnostic3.code, diagnostic3.message);
+        const diagnostic4 = hostDiagnostic("inner_mode_read_failed", error);
+        writeDiagnostic(sessionId, diagnostic4);
+        return failure(diagnostic4.code, diagnostic4.message);
       }
     },
     "inner-mode/select": ({ sessionId, enabled }) => {
@@ -19901,9 +19897,9 @@ function createRpcHandler({
       if (value === void 0) return MONITOR_UNAVAILABLE;
       return Object.hasOwn(closed, value.kind) ? closed[value.kind] : { ok: true, value };
     } catch (error) {
-      const diagnostic3 = hostDiagnostic("inner_monitor_read_failed", error);
-      writeDiagnostic(body.sessionId, diagnostic3);
-      return failure(diagnostic3.code, diagnostic3.message);
+      const diagnostic4 = hostDiagnostic("inner_monitor_read_failed", error);
+      writeDiagnostic(body.sessionId, diagnostic4);
+      return failure(diagnostic4.code, diagnostic4.message);
     }
   }
   const carrierEndpoints = {
@@ -19919,9 +19915,9 @@ function createRpcHandler({
     try {
       return { ok: true, value: await carrierEndpoints[endpoint](access, body) };
     } catch (error) {
-      const diagnostic3 = hostDiagnostic("carrier_cache_failed", error);
-      writeDiagnostic(null, diagnostic3);
-      return failure(diagnostic3.code, diagnostic3.message);
+      const diagnostic4 = hostDiagnostic("carrier_cache_failed", error);
+      writeDiagnostic(null, diagnostic4);
+      return failure(diagnostic4.code, diagnostic4.message);
     }
   }
   async function answerGrammar(endpoint, payload, peer) {
@@ -19957,9 +19953,9 @@ function createRpcHandler({
       try {
         await resolvePersisted(body.sessionId);
       } catch (error) {
-        const diagnostic3 = handlerFailed(error);
-        writeDiagnostic(body.sessionId, diagnostic3);
-        return failure(diagnostic3.code, diagnostic3.message);
+        const diagnostic4 = handlerFailed(error);
+        writeDiagnostic(body.sessionId, diagnostic4);
+        return failure(diagnostic4.code, diagnostic4.message);
       }
       entry = table.get(body.sessionId);
     }
@@ -19969,8 +19965,17 @@ function createRpcHandler({
 }
 
 // dsh/src/pi-ai-integration.js
+import { isDeepStrictEqual } from "node:util";
 var PI_AI_SERVICE = "sessionWatcherPiAi";
-var ORIGINAL_ROW = "include:llm-pi-ai";
+var NATIVE_PACKAGE = "@deepseek-ai/dsh-llm-pi-ai";
+var hasJsNode = (value) => value instanceof Object && ("__jsExpr" in value || Object.values(value).some(hasJsNode));
+var CONTEXT_OPTIONS = ["inject", "intercept", "isolate"];
+var sharesContext = (row, own) => CONTEXT_OPTIONS.every((key) => isDeepStrictEqual(row.options[key] ?? void 0, own.options[key] ?? void 0)) && !Object.values(row.options.isolate ?? {}).includes(true);
+function findNativeRow(loader, scope) {
+  const rows = [...loader.entries()].filter((entry) => entry.options?.name === NATIVE_PACKAGE && !entry.options.group && (scope === void 0 || entry.parent === scope));
+  if (rows.length === 0) return { cause: "source-missing" };
+  return rows.length === 1 ? { row: rows[0] } : { cause: "source-ambiguous" };
+}
 var CARRIER_EVIDENCE_SERVICE = "sessionWatcherCarrierEvidence";
 var CARRIER_PREFIX_SERVICE = "sessionWatcherCarrierPrefix";
 var CARRIER_SETTINGS_SERVICE = "sessionWatcherCarrierSettings";
@@ -20015,26 +20020,54 @@ var OFFICIAL_CARRIER_BUNDLE = "@nomadop/session-watcher-dsh-carrier-cache";
 var FIBER_ACTIVE = 2;
 var REASONS = { applied: "not-confirmed", "restart-required": "restart-required" };
 var BUNDLES = [LOCAL_CARRIER_BUNDLE, OFFICIAL_CARRIER_BUNDLE];
+var STOCK_ROW_ID = "llm-pi-ai";
+var CANONICAL_ENTRY_ID = "llm-pi-ai-carrier-cache";
+var BOOTSTRAP_INCLUDE_ID = "include";
+var INCLUDE_PLUGIN = "cordis:include";
+var LAYOUT_UNSUPPORTED = "layout-unsupported";
+function stockRow(loader) {
+  const found = findNativeRow(loader);
+  if (found.cause !== void 0) return found;
+  const include = loader.resolve(BOOTSTRAP_INCLUDE_ID);
+  const atRoot = include.options?.name === INCLUDE_PLUGIN && include.parent === loader.root && include.subtree?.root === found.row.parent;
+  return atRoot && found.row.options.id === STOCK_ROW_ID ? found : { cause: LAYOUT_UNSUPPORTED };
+}
+function routeKeys(config) {
+  const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value) && !("__jsExpr" in value);
+  if (config === void 0) return [];
+  if (!record(config)) return null;
+  if (config.providers === void 0) return [];
+  return record(config.providers) ? Object.keys(config.providers) : null;
+}
 var sameRoutes = (left, right) => left.length === right.length && left.every((route) => right.includes(route));
 function carrierCacheDepsOf(ctx, { installTarget = () => null } = {}) {
   return {
     installTarget,
     manager: () => ctx.get("pluginManager"),
     replacement: () => ctx.get(PI_AI_SERVICE),
-    native() {
-      let row;
+    layoutCause() {
       try {
-        row = ctx.get("loader")?.resolve(ORIGINAL_ROW);
+        const loader = ctx.get("loader");
+        const found = stockRow(loader);
+        if (found.cause !== void 0) return found.cause;
+        const { row } = found;
+        const inherits = !hasJsNode(row.options.disabled) && !hasJsNode(row.options.config) && sharesContext(row, { options: {} });
+        const taken = [...loader.entries()].some((entry) => entry.options?.id === CANONICAL_ENTRY_ID);
+        return inherits && !taken && ctx.get(PI_AI_SERVICE) === void 0 ? null : LAYOUT_UNSUPPORTED;
+      } catch {
+        return LAYOUT_UNSUPPORTED;
+      }
+    },
+    native(source, scope) {
+      try {
+        const loader = ctx.get("loader");
+        const row = source === void 0 ? stockRow(loader).row : findNativeRow(loader, scope).row === source ? source : void 0;
+        const routes = row === void 0 ? null : routeKeys(row.options?.config);
+        if (routes === null) return null;
+        return { disabled: row.options?.disabled === true, mounted: row.fiber?.state === FIBER_ACTIVE, routes };
       } catch {
         return null;
       }
-      if (row === void 0) return null;
-      const providers = row.options?.config?.providers;
-      return {
-        disabled: row.disabled === true,
-        mounted: row.fiber?.state === FIBER_ACTIVE,
-        routes: providers !== null && typeof providers === "object" ? Object.keys(providers) : []
-      };
     },
     served() {
       try {
@@ -20045,7 +20078,7 @@ function carrierCacheDepsOf(ctx, { installTarget = () => null } = {}) {
     }
   };
 }
-function createCarrierCacheSwitch({ manager, replacement, native, served, installTarget = () => null }) {
+function createCarrierCacheSwitch({ manager, replacement, native, served, installTarget = () => null, layoutCause }) {
   let busy = false;
   async function inventory() {
     const held = manager();
@@ -20061,22 +20094,27 @@ function createCarrierCacheSwitch({ manager, replacement, native, served, instal
     const [bundle] = found;
     return bundle.availability === "missing" || bundle.error !== void 0 ? { kind: "damaged" } : { kind: "ready", manager: held, bundle };
   }
+  function ownOfficial(bundle) {
+    const target = installTarget();
+    return target !== null && bundle.name === OFFICIAL_CARRIER_BUNDLE && bundle.version === target.version && bundle.source === target.spec;
+  }
   function takeoverConfirmed() {
     const service = replacement();
-    const row = native();
+    const row = native(service?.source, service?.scope);
     const routes = service?.failure === null ? service.routes?.() : void 0;
     return Array.isArray(routes) && routes.length > 0 && row !== null && row.disabled && !row.mounted && sameRoutes(routes, row.routes);
   }
-  function nativeRestored() {
-    const row = native();
+  function nativeRestored(source, scope) {
+    const row = native(source, scope);
     const listed = served();
     return row !== null && !row.disabled && row.mounted && listed !== null && row.routes.every((route) => listed.includes(route));
   }
   async function select(held, name2, enabled) {
     try {
-      return (await held.setBundleEnabled(name2, enabled)).application;
+      const { application, changed: changed2 } = await held.setBundleEnabled(name2, enabled);
+      return { application, changed: changed2 };
     } catch {
-      return "failed";
+      return { application: "failed" };
     }
   }
   const savedOff = async (name2) => {
@@ -20084,15 +20122,26 @@ function createCarrierCacheSwitch({ manager, replacement, native, served, instal
     return found.kind === "ready" && found.bundle.name === name2 && found.bundle.enabled === false;
   };
   async function rollBack(held, name2) {
+    const { source, scope } = replacement() ?? {};
     await select(held, name2, false);
     if (!await savedOff(name2) || replacement() !== void 0) return { outcome: "rollback-failed" };
-    return { outcome: nativeRestored() ? "rolled-back" : "withdrawn" };
+    return { outcome: nativeRestored(source, scope) ? "rolled-back" : "withdrawn" };
+  }
+  function observed() {
+    if (takeoverConfirmed()) return { outcome: "enabled" };
+    const cause = replacement()?.failure?.cause;
+    return { outcome: "failed", ...cause === void 0 ? {} : { cause } };
   }
   async function enable(held, name2) {
-    const application = await select(held, name2, true);
+    const { application, changed: changed2 } = await select(held, name2, true);
     if (application === "applied" && takeoverConfirmed()) return { outcome: "enabled" };
     const cause = replacement()?.failure?.cause;
-    return { ...await rollBack(held, name2), reason: REASONS[application] ?? "apply-failed", ...cause === void 0 ? {} : { cause } };
+    const tail = { reason: REASONS[application] ?? "apply-failed", ...cause === void 0 ? {} : { cause } };
+    return changed2 === true ? { ...await rollBack(held, name2), ...tail } : { outcome: "failed", ...tail };
+  }
+  async function selectChecked(held, name2) {
+    const cause = layoutCause();
+    return cause === null ? await enable(held, name2) : { outcome: "unavailable", cause };
   }
   async function installAndEnable(held, target) {
     let result;
@@ -20106,13 +20155,14 @@ function createCarrierCacheSwitch({ manager, replacement, native, served, instal
     }
     const found = await inventory();
     const { bundle } = found;
-    if (found.kind !== "ready" || bundle.name !== OFFICIAL_CARRIER_BUNDLE || bundle.enabled !== false || bundle.version !== target.version) return { outcome: "install-unconfirmed" };
-    return { ...await enable(found.manager, OFFICIAL_CARRIER_BUNDLE), installed: true };
+    if (found.kind !== "ready" || bundle.enabled !== false || !ownOfficial(bundle)) return { outcome: "install-unconfirmed" };
+    return { ...await selectChecked(found.manager, OFFICIAL_CARRIER_BUNDLE), installed: true };
   }
   async function disable(held, name2) {
-    const application = await select(held, name2, false);
+    const { source, scope } = replacement() ?? {};
+    const { application } = await select(held, name2, false);
     if (application === "restart-required") return { outcome: "restart-required" };
-    if (application === "applied" && await savedOff(name2) && replacement() === void 0) return { outcome: "disabled", native: nativeRestored() ? "restored" : "unconfirmed" };
+    if (application === "applied" && await savedOff(name2) && replacement() === void 0) return { outcome: "disabled", native: nativeRestored(source, scope) ? "restored" : "unconfirmed" };
     return { outcome: "failed" };
   }
   return {
@@ -20134,11 +20184,17 @@ function createCarrierCacheSwitch({ manager, replacement, native, served, instal
       busy = true;
       try {
         const found = await inventory();
-        if (found.kind === "ready") return await (enabled ? enable(found.manager, found.bundle.name) : disable(found.manager, found.bundle.name));
+        if (found.kind === "ready") {
+          if (!enabled) return await disable(found.manager, found.bundle.name);
+          if (found.bundle.enabled) return observed();
+          if (!ownOfficial(found.bundle)) return { outcome: "unavailable" };
+          return await selectChecked(found.manager, found.bundle.name);
+        }
         const target = found.kind === "missing" && enabled ? installTarget() : null;
         if (target === null) return { outcome: "unavailable" };
-        if (confirmInstall !== true) return { outcome: "install-confirmation-required" };
-        return await installAndEnable(found.manager, target);
+        const cause = layoutCause();
+        if (cause !== null) return { outcome: "unavailable", cause };
+        return confirmInstall === true ? await installAndEnable(found.manager, target) : { outcome: "install-confirmation-required" };
       } finally {
         busy = false;
       }
@@ -20302,16 +20358,18 @@ function createSignalHub() {
 // lib/reuse-table.js
 var REUSE_SHARES = [["25%", 0.25], ["50%", 0.5], ["75%", 0.75], ["100%", 1]];
 var REUSE_WARMUP_CALLS = 15;
-function reuseTable({ L, g, cRatio, dead, rows }) {
+function reuseTable({ L, g, cRatio, dead, rows, cacheTtl }) {
   if (![L, g, cRatio, dead].every(Number.isFinite) || L <= 0 || dead < 0 || L < dead || g <= 0 || cRatio <= 0) return null;
   const bucketTokens = rows.reduce((sum, row) => sum + Math.round(row.tokens), 0);
   if (!(bucketTokens > 0)) return null;
+  const coldPremium = cacheTtl === "expired" ? Math.max(0, rebuildPremiumOf(L, cRatio)) : 0;
+  const incumbentEoqPremium = coldPremium > 0 ? Math.sqrt(2 * g * coldPremium) : 0;
   const continueAtShare = {};
   for (const [label, share] of REUSE_SHARES) {
     const B_r = Math.min(dead + share * bucketTokens, L);
     const warmupRent = REUSE_WARMUP_CALLS * (dead + B_r) / 2;
     const setupCost = cRatio * B_r + warmupRent;
-    continueAtShare[label] = L - B_r < Math.sqrt(2 * g * setupCost);
+    continueAtShare[label] = L - B_r + incumbentEoqPremium < Math.sqrt(2 * g * setupCost);
   }
   return { bucketTokens, continueAtShare };
 }
@@ -20504,11 +20562,11 @@ async function searchTranscripts({
   const readSource = createHistoryReader({ dialogueSource, dialogueProjection });
   const needle = foldAscii(String(q));
   const wire = (ranges, truncated2) => ({ found: true, ranges, truncated: truncated2 });
-  const groupsOf2 = (matches) => {
+  const groupsOf = (matches2) => {
     const out = [];
     let index = null;
     let byTurn = /* @__PURE__ */ new Map();
-    for (const m of matches) {
+    for (const m of matches2) {
       if (m.index !== index) {
         index = m.index;
         byTurn = /* @__PURE__ */ new Map();
@@ -20541,7 +20599,7 @@ async function searchTranscripts({
       matches: inner
     }));
   };
-  const wireOf = (matches) => wire(groupsOf2([...matches].reverse()), false);
+  const wireOf = (matches2) => wire(groupsOf([...matches2].reverse()), false);
   const retained = [];
   let truncated = false;
   scan:
@@ -20581,7 +20639,7 @@ async function searchTranscripts({
       }
     }
   if (retained.length === 0 && !truncated) return { found: false };
-  return wire(groupsOf2([...retained].reverse()), truncated);
+  return wire(groupsOf([...retained].reverse()), truncated);
 }
 var locateUnavailable = (cause) => Object.assign(
   new Error("locate_unavailable", cause === void 0 ? void 0 : { cause }),
@@ -20842,9 +20900,9 @@ function createTools({
         const status = watcher.getStatus();
         const reading = statusDigest(statusWireWithLedger(status, getLiveLedger(target)));
         const { dead, paths, skills } = watcher.getBucketData();
-        const { L, g, cRatio } = status;
-        const reuse = reuseTable({ L, g, cRatio, dead, rows: [...paths, ...skills] });
-        return lossless({ running: true, sessionId: target, reading, reuse });
+        const { L, g, cRatio, cacheTtl } = status;
+        const reuse = reuseTable({ L, g, cRatio, cacheTtl, dead, rows: [...paths, ...skills] });
+        return lossless({ running: true, sessionId: target, reading, cacheTtl, reuse });
       }
     }),
     defineTool2({
@@ -20989,7 +21047,7 @@ import { randomUUID } from "node:crypto";
 import { statSync as statSync4 } from "node:fs";
 import { isAbsolute as isAbsolute2, resolve as resolve2 } from "node:path";
 var NO_ROUTE = "No model route is known for this session yet.";
-var messageOf2 = (error) => error instanceof Error ? error.message : String(error);
+var messageOf3 = (error) => error instanceof Error ? error.message : String(error);
 function locate(path, cwd, projectDir) {
   const candidates = isAbsolute2(path) ? [path] : [resolve2(cwd, path), ...projectDir ? [resolve2(projectDir, path)] : []];
   return candidates.find((candidate) => statSync4(candidate, { throwIfNoEntry: false })?.isFile()) ?? null;
@@ -21034,7 +21092,7 @@ async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cw
   try {
     payload = await deliver({ agent, signal, args });
   } catch (error) {
-    return failed(`Loading failed: ${messageOf2(error)}`);
+    return failed(`Loading failed: ${messageOf3(error)}`);
   }
   const refusal = refusalOf(payload, token);
   if (refusal !== null) return failed(refusal);
@@ -21094,7 +21152,7 @@ async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cw
       messages.push(kit.createUserMessage(loadMessageInput({ route, calls: readCalls, paths })));
     }
   } catch (error) {
-    return failed(`Loading did not finish: ${messageOf2(error)}`);
+    return failed(`Loading did not finish: ${messageOf3(error)}`);
   }
   return {
     loaded: {
@@ -21189,7 +21247,7 @@ var NOT_SAVED = "Clearing finished, but the session could not be saved.";
 var NOTHING_TO_CLEAR = "No history to clear.";
 var clearedText = ({ count, shadowedTokenCount }, token) => `Cleared ${count} history items (~${shadowedTokenCount} tokens); loaded handoff ${token}.`;
 var notLoadedText = (reason, token) => `Context cleared, but the handoff was not loaded: ${reason}. Run /sw-load ${token}.`;
-var messageOf3 = (error) => error instanceof Error ? error.message : String(error);
+var messageOf4 = (error) => error instanceof Error ? error.message : String(error);
 function nodesAfterHead(session, meter) {
   const { nodes } = meter.measure(session);
   const first = nodes.length > 0 && session.eventAt(nodes[0].seq).type === "system/message" ? 1 : 0;
@@ -21197,7 +21255,7 @@ function nodesAfterHead(session, meter) {
 }
 function closeWithError(session, lifecycle, cause) {
   try {
-    session.append("compaction/end", { ...lifecycle, error: messageOf3(cause) });
+    session.append("compaction/end", { ...lifecycle, error: messageOf4(cause) });
   } catch {
   }
 }
@@ -21216,7 +21274,7 @@ function clearSurface({ session, meter, kit, commandId, token, turn = null }) {
     checkpoint = kit.createUserMessage({ content, source: kit.compactCheckpointSource(compactionId, commandId) });
     startEvent = session.append("compaction/start", lifecycle);
   } catch (cause) {
-    throw new ClearError("start", `clearing could not start: ${messageOf3(cause)}`, { cause });
+    throw new ClearError("start", `clearing could not start: ${messageOf4(cause)}`, { cause });
   }
   const shadowedSeqs = range.map((node) => node.seq);
   const shadowedRange = { start: shadowedSeqs[0], end: shadowedSeqs.at(-1) };
@@ -21239,12 +21297,12 @@ function clearSurface({ session, meter, kit, commandId, token, turn = null }) {
     });
   } catch (cause) {
     closeWithError(session, lifecycle, cause);
-    throw new ClearError("commit", `clearing did not finish: ${messageOf3(cause)}`, { cause });
+    throw new ClearError("commit", `clearing did not finish: ${messageOf4(cause)}`, { cause });
   }
   try {
     session.append("compaction/end", lifecycle);
   } catch (cause) {
-    throw new ClearError("commit", `clearing did not close: ${messageOf3(cause)}`, { cause });
+    throw new ClearError("commit", `clearing did not close: ${messageOf4(cause)}`, { cause });
   }
   return { count: shadowedSeqs.length, shadowedTokenCount };
 }
@@ -21439,7 +21497,7 @@ function foldMode(state, input) {
 // dsh/src/inner-mode.js
 var MODE_RECORD_TYPE = pluginRecordType("inner-mode");
 var MODE_PROJECTION_KEY = "session-watcher/inner-mode";
-var messageOf4 = (error) => error instanceof Error ? error.message : String(error);
+var messageOf5 = (error) => error instanceof Error ? error.message : String(error);
 var isModeInput = (event) => event.type === "turn/start" || event.type === MODE_RECORD_TYPE;
 var stateSchema = {
   parse(value) {
@@ -21478,7 +21536,7 @@ function createModeInheritance({ sessionOf, readMode, readSettings, readSession,
     try {
       [first] = (await readSession(session.id)).events;
     } catch (error) {
-      refuse(`the first event of the subagent could not be read (${messageOf4(error)}), so it is not known whether the subagent is new; this subagent stays off`);
+      refuse(`the first event of the subagent could not be read (${messageOf5(error)}), so it is not known whether the subagent is new; this subagent stays off`);
       return;
     }
     if (first?.type === "session/end-seed") return;
@@ -21677,20 +21735,20 @@ function slotFactsOf(slot, messages) {
 
 // lib/harness/dsh/slot-labels.js
 var { labels } = CARRIER_WORDING;
-var messageOf5 = (event) => event.data?.message ?? event.data;
+var messageOf6 = (event) => event.data?.message ?? event.data;
 function callNamesOf(bySeq) {
   const names = /* @__PURE__ */ new Map();
   for (const event of bySeq.values()) {
     if (event.type !== "assistant/message") continue;
-    const content = messageOf5(event)?.content;
+    const content = messageOf6(event)?.content;
     for (const block of Array.isArray(content) ? content : []) if (block?.type === "tool-call") names.set(callIdOf(event.data?.turn, event.data?.step, block.id), block.name);
   }
   return names;
 }
 function labelOf(event, names) {
-  if (event.type === "user/message") return messageOf5(event)?.source?.kind === "user" ? labels.user : labels.harness;
+  if (event.type === "user/message") return messageOf6(event)?.source?.kind === "user" ? labels.user : labels.harness;
   if (event.type === "assistant/message") return labels.assistant;
-  if (event.type === "tool/result") return names.get(callIdOf(event.data?.turn, event.data?.step, messageOf5(event)?.toolCallId)) ?? labels.harness;
+  if (event.type === "tool/result") return names.get(callIdOf(event.data?.turn, event.data?.step, messageOf6(event)?.toolCallId)) ?? labels.harness;
   return labels.harness;
 }
 function labelSlots(slots, bySeq) {
@@ -21770,7 +21828,7 @@ function actionCueOf(facts) {
   const text = facts.kind === "step" ? facts.assistantText : facts.text;
   return text === "" ? "" : cueText(text);
 }
-function rowsOf2(slotFacts, verbatim) {
+function rowsOf(slotFacts, verbatim) {
   let number = 0;
   return slotFacts.map((facts, at) => {
     if (verbatim[at] !== null) return `user, no note: ${cueText(facts.text)}`;
@@ -21830,7 +21888,7 @@ function planSummary(slotFacts, held, cwd) {
   const verbatim = slotFacts.map(verbatimNoteOf);
   const userSlots = slotFacts.flatMap((facts, at) => facts.own && facts.text !== "" ? [at] : []);
   const askedCount = verbatim.filter((note) => note === null).length;
-  const values = { rows: rowsOf2(slotFacts, verbatim), N: String(askedCount), held: heldSectionOf(held, cwd) };
+  const values = { rows: rowsOf(slotFacts, verbatim), N: String(askedCount), held: heldSectionOf(held, cwd) };
   const askedCues = slotFacts.filter((_, at) => verbatim[at] === null).map(actionCueOf);
   return { tailText: TAIL_TEMPLATE2.replace(/\{(rows|N|held)\}/gu, (_, key) => values[key]), verbatim, askedCues, userSlots, askedCount };
 }
@@ -21890,22 +21948,22 @@ function slotMessagesOf({ slots, session, events, range }) {
   const selected = new Set(range);
   return slots.map((slot) => slot.seqs.filter((seq) => selected.has(seq)).map((seq) => session.deriveEventMessage(bySeq.get(seq))).filter((message) => message != null));
 }
-async function summarizeSlots({ sessionCall, session, index, events, selection, slots, range, held, signal, kit, ctp = null, quote }, settle = (summary) => summary) {
+async function summarizeSlots({ sessionCall, session, index, events, selection, slots, range, held, signal, kit, ctp = null, quote }, settle2 = (summary) => summary) {
   const perSlot = slotMessagesOf({ slots, session, events, range });
   const { tailText, verbatim, askedCues, userSlots, askedCount } = planSummary(slots.map((slot, at) => slotFactsOf(slot, perSlot[at])), held, session.header.cwd);
   return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, start: { range, quote } }, (answer, callSignal) => {
-    const { blocks, text, thrown, finish } = answer;
+    const { blocks, text, thrown, finish: finish2 } = answer;
     const callOf = (scores) => callRecordOfAnswer(SUMMARY_PURPOSE, answer, { range, scores });
     const call = callOf();
     const read = () => {
       if (callSignal.aborted) return { ok: false, reason: "cancelled", call };
       if (thrown !== void 0) return { ok: false, reason: `the summary stream threw: ${thrown.message}`, call };
-      if (finish === void 0) return { ok: false, reason: "the summary stream ended without a finish chunk", call };
-      if (finish.reason.kind !== "stop") {
-        const detail = finish.reason.failure === void 0 ? "" : `: ${finish.reason.failure.message}`;
-        const reason = `the summary stream finished with ${finish.reason.kind}${detail}`;
-        const filtered = finish.reason.kind === "error" && String(finish.reason.failure?.message).includes(FILTER_TEXT);
-        const failure5 = filtered ? FILTER_FAILURE : finish.reason.kind === "tool-calls" ? FORMAT_FAILURE : void 0;
+      if (finish2 === void 0) return { ok: false, reason: "the summary stream ended without a finish chunk", call };
+      if (finish2.reason.kind !== "stop") {
+        const detail = finish2.reason.failure === void 0 ? "" : `: ${finish2.reason.failure.message}`;
+        const reason = `the summary stream finished with ${finish2.reason.kind}${detail}`;
+        const filtered = finish2.reason.kind === "error" && String(finish2.reason.failure?.message).includes(FILTER_TEXT);
+        const failure5 = filtered ? FILTER_FAILURE : finish2.reason.kind === "tool-calls" ? FORMAT_FAILURE : void 0;
         return { ok: false, ...failure5 === void 0 ? {} : { failure: failure5 }, reason, call };
       }
       if (blocks.some((block) => block.type === "tool-call")) return { ok: false, failure: FORMAT_FAILURE, reason: "the summary stream made a tool call", call };
@@ -21916,12 +21974,16 @@ async function summarizeSlots({ sessionCall, session, index, events, selection, 
       const sourceTokens = ctp === null ? void 0 : perSlot.map((messages) => messages.reduce((sum, message) => sum + charsToTokens(requestTextOf(message), ctp), 0));
       return { ok: true, summaries: mergeNotes(verbatim, parsed.notes, askedCues), verbatimSeqs: userSlots.map((at) => slots[at].seqs[0]), sourceTokens, call: callOf(parsed.scores === void 0 ? void 0 : resolveScoreKeys(parsed.scores, heldKeysOf(held), { cwd: session.header.cwd }).scores) };
     };
-    return settle({ ...read(), recording: answer.recording }, callSignal);
+    return settle2({ ...read(), recording: answer.recording }, callSignal);
   });
 }
 
 // dsh/src/handoff-gate.js
-var GATE_TAIL = `Handoff checkpoint. Do not continue the work and call no tool. Reply DO NOT HANDOFF if the end of the line of work the user's requests ask of this conversation is in view: the stage at hand is its last, as the user, a plan or a brief says, and only its closing steps are left, such as a verification, a result still awaited or the final report. Otherwise reply DO HANDOFF, and nothing else.`;
+var LINE = "the line of work the user's requests ask of this conversation";
+var tailOf = (condition) => `Handoff checkpoint. Do not continue the work and call no tool. Reply DO NOT HANDOFF if ${condition} Otherwise reply DO HANDOFF, and nothing else.`;
+var GATE_TAIL = tailOf(`the end of ${LINE} is in view: the stage at hand is its last, as the user, a plan or a brief says, and only its closing steps are left, such as a verification, a result still awaited or the final report.`);
+var GATE_TAIL_STRICT = tailOf(`${LINE} is done: all that is left is to report what it has established. Work whose verification, review or other result is still awaited is not done.`);
+var STRICT_ZONES = /* @__PURE__ */ new Set(["amber", "red"]);
 var REPLY_DECISIONS = /* @__PURE__ */ new Map([["DO NOT HANDOFF", "CONTINUE"], ["DO HANDOFF", "HANDOFF"]]);
 function gateReplyOf(text) {
   return REPLY_DECISIONS.get(text?.trim());
@@ -21972,11 +22034,12 @@ function createHandoffGate({ enabled, eventFacts, sessionCall, kit }) {
     if (advanceOf(index, session.surface.nodes) !== null) return null;
     const pending = pendingAlertOf(index);
     if (pending === null) return null;
+    const { lamp } = index.get(pending.alertSeq).walletAlert;
     return sessionCall({
       session,
       index,
       selection: modelSelection,
-      tailText: GATE_TAIL,
+      tailText: STRICT_ZONES.has(lamp) ? GATE_TAIL_STRICT : GATE_TAIL,
       purpose: GATE_PURPOSE,
       signal,
       claimedMessages
@@ -22019,7 +22082,7 @@ function createHandoffGate({ enabled, eventFacts, sessionCall, kit }) {
 var INNER_CALL_RECORD_TYPE = pluginRecordType(CALL_RECORD_NAME);
 var INNER_ATTEMPT_RECORD_TYPE = pluginRecordType(ATTEMPT_RECORD_NAME);
 var INNER_END_RECORD_TYPE = pluginRecordType(END_RECORD_NAME);
-var messageOf6 = (error) => error instanceof Error ? error.message : String(error);
+var messageOf7 = (error) => error instanceof Error ? error.message : String(error);
 var USAGE_FIELDS = ["inputTokens", "cacheReadTokens", "cacheWriteTokens"];
 function diagnose({ session, recordSeq, call, range, kit }) {
   const usage = kit.lastAssistantStreamChunk(call.stream, "usage")?.usage;
@@ -22133,7 +22196,7 @@ function stateAt(session, readState, earlier, git) {
       stateItems: CARRIER_TABLE.stateItems,
       tools,
       earlier,
-      failed: (item, error) => writeDiagnostic(session.id, hostDiagnostic("inner_state_failed", `${item.key}: ${messageOf6(error)}`))
+      failed: (item, error) => writeDiagnostic(session.id, hostDiagnostic("inner_state_failed", `${item.key}: ${messageOf7(error)}`))
     });
   } catch (error) {
     writeDiagnostic(session.id, hostDiagnostic("inner_state_failed", error));
@@ -22182,7 +22245,7 @@ async function requestSummary({ sessionCall, session, range, quote, ctp, index, 
         const attempt = summary.recording;
         let recordSeq;
         let recorded = false;
-        const settle = () => {
+        const settle2 = () => {
           if (recorded) return recordSeq;
           recordSeq = attempt.recordCall(summary.call);
           recorded = true;
@@ -22191,15 +22254,15 @@ async function requestSummary({ sessionCall, session, range, quote, ctp, index, 
         };
         const failed2 = (reason) => {
           try {
-            settle();
+            settle2();
           } catch (error) {
             if (callSignal.aborted) return callSignal.reason;
-            return new Error(`inner seal of session ${session.id} failed: ${reason}; its call record could not be appended: ${messageOf6(error)}`, { cause: error });
+            return new Error(`inner seal of session ${session.id} failed: ${reason}; its call record could not be appended: ${messageOf7(error)}`, { cause: error });
           }
           return callSignal.aborted ? callSignal.reason : new Error(`inner seal of session ${session.id} failed: ${reason}`);
         };
         try {
-          if (summary.ok) return await commit({ attempt, summary, settle, failed: failed2, signal: callSignal });
+          if (summary.ok) return await commit({ attempt, summary, settle: settle2, failed: failed2, signal: callSignal });
           const error = failed2(summary.reason);
           if (recorded) retry = summary.failure;
           throw error;
@@ -22317,7 +22380,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, heldView, readFile
       held: touchedOf(held, replaced),
       signal,
       kit
-    }, async ({ attempt, summary, settle, failed: failed2, signal: callSignal }) => {
+    }, async ({ attempt, summary, settle: settle2, failed: failed2, signal: callSignal }) => {
       const startSeq = range[0];
       const endSeq = range.at(-1);
       const checkRange = () => {
@@ -22327,7 +22390,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, heldView, readFile
         if (at < 0 || range.some((seq, offset) => surface[at + offset] !== seq)) throw failed2("the range's surface nodes changed while it was summarized");
       };
       if (summarizeOnly) {
-        settle();
+        settle2();
         checkRange();
         const ended = attempt.end({
           outcome: SUMMARIZED_OUTCOME,
@@ -22347,7 +22410,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, heldView, readFile
         current = await currentOf(held, readFile, agent, callSignal);
         git = await gitAhead(readGit, session, callSignal);
       } catch (error) {
-        throw failed2(messageOf6(error));
+        throw failed2(messageOf7(error));
       }
       const checkSeal = () => {
         checkRange();
@@ -22372,9 +22435,9 @@ function createInnerSeal({ readMode, eventFacts, readSession, heldView, readFile
         message = kit.createUserMessage({ content: renderCarrier(source2, CARRIER_TABLE), source: source2 });
         shadowedTokenCount = meter.measure(session).nodes.filter((node) => shadowed.has(node.seq)).reduce((sum, node) => sum + node.heuristicTokens, 0);
       } catch (error) {
-        throw failed2(messageOf6(error));
+        throw failed2(messageOf7(error));
       }
-      const recordSeq = settle();
+      const recordSeq = settle2();
       checkSeal();
       const prune = session.append("compaction/prune", {
         shadowedRange: { start: startSeq, end: endSeq },
@@ -22563,7 +22626,7 @@ function createReadGuard({ readMode, heldScratch, eventFacts, recallRecord, work
 }
 
 // dsh/src/inner-monitor.js
-var reasonOf = (error, { cancelled, cancelReason }) => cancelled ? cancelCauseText(cancelReason, () => messageOf6(error)) : messageOf6(error);
+var reasonOf = (error, { cancelled, cancelReason }) => cancelled ? cancelCauseText(cancelReason, () => messageOf7(error)) : messageOf7(error);
 function createInnerMonitor({ appendPluginRecord: appendPluginRecord2, publish }) {
   const active = /* @__PURE__ */ new Set();
   return {
@@ -22899,7 +22962,7 @@ function slotToolsOf({ events, range, log, kinds, dispatches }) {
   const lone = results.filter(({ seq }) => !paired.has(seq)).map(({ id, seq, error, empty }) => ({ id, name: null, input: null, result: { seq, error, empty }, pruned: prunedOf({ seq }), warnings: [] }));
   const all = [...cards, ...lone];
   const unplaced = /* @__PURE__ */ new Set();
-  const settle = (kind, card, warning) => {
+  const settle2 = (kind, card, warning) => {
     if (card === null) unplaced.add(kind);
     else warn(card, warning);
   };
@@ -22909,7 +22972,7 @@ function slotToolsOf({ events, range, log, kinds, dispatches }) {
     const holders = cards.filter((card) => card.id === id);
     const [holder] = holders;
     const exact = holders.length === 1 && holder.name === dispatched.data.name && holder.input === dispatched.data.arguments;
-    settle(kind, exact ? holder : null, { kind });
+    settle2(kind, exact ? holder : null, { kind });
   }
   const warnings = kinds.filter((kind) => STEP_LEVEL.includes(kind) || unplaced.has(kind));
   return { warnings, calls: all };
@@ -22936,7 +22999,7 @@ var isObject12 = (value) => value !== null && typeof value === "object" && !Arra
 var isSeq6 = (value) => Number.isSafeInteger(value) && value >= 0;
 var isText7 = (value) => typeof value === "string";
 var isMessage = (value) => isObject12(value) && Array.isArray(value.content);
-var orNull2 = (holds) => (value) => value === null || holds(value);
+var orNull2 = (holds2) => (value) => value === null || holds2(value);
 var isCarrierShape = (event) => Array.isArray(event.sourceEventSeqs) && isSeq6(callSeqOf(event.sourceEventSeqs)) && Array.isArray(event.data.source.slots);
 var bounded = (text) => text.length > PREVIEW_SOURCE_CHARS ? text.slice(0, PREVIEW_SOURCE_CHARS) : text;
 var messageTextOf = (message) => bounded(message.content.filter((block) => block.type === "text").map((block) => block.text).join(""));
@@ -23129,10 +23192,10 @@ function foldToolCall(state, event) {
   const seen = { ...postSeal, request: { ...request, calls: [...request.calls, { callId: event.data.callId, seq: event.seq }] } };
   return { ...state, postSeal: warning === void 0 ? seen : withDispatch(seen, request, { kind: warning, seq: event.seq }) };
 }
-function foldReadRecord(state, record, holds, kind) {
+function foldReadRecord(state, record, holds2, kind) {
   const { postSeal } = state;
   const request = postSeal?.request;
-  if (!holds(record?.data) || !request || request.turn !== record.data.turn || request.step !== record.data.step) return state;
+  if (!holds2(record?.data) || !request || request.turn !== record.data.turn || request.step !== record.data.step) return state;
   const dispatched = request.calls.find(({ callId }) => callId === record.data.callId);
   return dispatched === void 0 ? state : { ...state, postSeal: withDispatch(postSeal, request, { kind, seq: dispatched.seq }) };
 }
@@ -23146,12 +23209,12 @@ function payloadOf(message) {
   return isObject12(payload) && isText7(payload.load_token) ? payload : null;
 }
 var LABEL_POSITION = /^S(\d+)(?:-S(\d+))?$/;
-var positionOf3 = (entry) => {
+var positionOf2 = (entry) => {
   const match = isText7(entry?.label) ? LABEL_POSITION.exec(entry.label) : null;
   return match === null ? [] : [Number(match[2] ?? match[1])].filter(isSeq6);
 };
 function lineageNumberOf(lineage) {
-  const positions = Array.isArray(lineage) ? lineage.flatMap(positionOf3) : [];
+  const positions = Array.isArray(lineage) ? lineage.flatMap(positionOf2) : [];
   return positions.length === 0 ? null : Math.max(...positions) + 1;
 }
 function foldPayload(state, { seq, time, data }) {
@@ -23279,11 +23342,11 @@ function callRowOf({ call, input }, entry, kit) {
     };
   }
   if (entry === void 0) return { state: "absent", endedAt: null, finish: null, thrown: null, input, output: null, outputDisplay: null, usage: null };
-  const { output, outputDisplay, finish, usage } = streamSummaryOf(entry.stream(), kit);
+  const { output, outputDisplay, finish: finish2, usage } = streamSummaryOf(entry.stream(), kit);
   return {
-    state: entry.phase === "generating" ? "generating" : finish === null ? "error" : "received",
+    state: entry.phase === "generating" ? "generating" : finish2 === null ? "error" : "received",
     endedAt: entry.endedAt,
-    finish,
+    finish: finish2,
     thrown: null,
     input,
     output,
@@ -23314,7 +23377,7 @@ function rowOf2(attempt, entry, kit) {
     epoch: attempt.epoch
   };
 }
-function rowsOf3(state, live2, kit) {
+function rowsOf2(state, live2, kit) {
   return state.attempts.map((attempt) => {
     const row = rowOf2(withAfter(state, attempt), live2.find((entry) => entry.attempt === attempt.id), kit);
     if (row.status === "committed" && attempt.estimatedBefore !== void 0) row.estimatedBefore = attempt.estimatedBefore;
@@ -23417,7 +23480,7 @@ function responseOf(stream, kit, live2) {
   try {
     blocks = kit.assembleAssistantStream(stream).blocks();
   } catch (thrown) {
-    error = messageOf6(thrown);
+    error = messageOf7(thrown);
   }
   const first = stream.length === 0 ? null : timeOfRecord(stream[0]);
   return { live: live2, blocks, error, stream, finish: kit.lastAssistantStreamChunk(stream, "finish") ?? null, firstAt: Number.isFinite(first) ? first : null };
@@ -23543,7 +23606,7 @@ var atCut = (attempt, cut) => ({
   end: attempt.end !== null && attempt.end.seq <= cut ? attempt.end : null,
   carrier: attempt.carrier !== null && attempt.carrier.seq <= cut ? attempt.carrier : null
 });
-var pricingOf = (state, segment, kit, cut) => rowsOf3({
+var pricingOf = (state, segment, kit, cut) => rowsOf2({
   ...state,
   attempts: state.attempts.filter((attempt) => attempt.epoch === segment && attempt.id <= cut).map((attempt) => atCut(attempt, cut))
 }, [], kit).map(({ id, status, epoch, contextChange, estimatedBefore, call, stepN, cRatio }) => ({ id, status, epoch, contextChange, estimatedBefore, call: { usage: call.usage }, stepN, cRatio }));
@@ -23650,7 +23713,7 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
     async rows(sessionId) {
       const facts = await factsOf(sessionId);
       return facts === void 0 ? void 0 : {
-        attempts: rowsOf3(facts.state, facts.entries, kit),
+        attempts: rowsOf2(facts.state, facts.entries, kit),
         handoffs: handoffRowsOf(facts.state, nextTaskOf),
         scores: scoreRowsOf(facts.state, facts.entries, kit),
         gates: gateRowsOf(facts.state, facts.entries, kit),
@@ -23699,10 +23762,10 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
       const { slots, range } = committedOf(attempt, log, kit);
       return {
         slots: slots.map((slot) => {
-          const { events, seqs, ...place } = placeOf2(slot, log);
+          const { events, seqs, ...place2 } = placeOf2(slot, log);
           const seen = events.filter((event) => range.has(event.seq));
           const joined = (texts) => texts.filter((text) => text !== "").join("\n");
-          return { ...place, input: bounded(joined(seen.map(eventPreviewText))), inputDisplay: bounded(joined(seen.map(eventDisplayText))), output: slot.text };
+          return { ...place2, input: bounded(joined(seen.map(eventPreviewText))), inputDisplay: bounded(joined(seen.map(eventDisplayText))), output: slot.text };
         })
       };
     },
@@ -23716,7 +23779,7 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
       const at = slots.findIndex((each) => each.seqs[0] === key);
       if (at < 0) throw new Error(`the carrier of attempt ${id} holds no slot ${key}`);
       const slot = slots[at];
-      const { events, ...place } = placeOf2(slot, log);
+      const { events, ...place2 } = placeOf2(slot, log);
       const tools = slotToolsOf({
         events,
         range,
@@ -23725,7 +23788,7 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
         dispatches: attempt.slotDispatches?.[key] ?? []
       });
       return {
-        ...place,
+        ...place2,
         number: at + 1,
         c: slot.text,
         events: events.map((event) => sourceEventView(event, { visible: range.has(event.seq) })),
@@ -23789,7 +23852,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     // The mode the child's projection answers, the one authority of whether a session's budget counts the qualified prefix; a host without the child has no mode to read.
     innerModeOn: (sessionId) => modeAccess?.read(sessionId)?.mode === "on",
     cacheTtlFor: (route) => cacheTtlForRetention(readCacheRetention(route)),
-    // A host that passes neither `symbols` nor `grammars` has no port, so S reads as R and no entry waits.
+    // A host that passes neither `symbols` nor `grammars` has no port, so every file is valued as one with no tree and no entry waits.
     compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
       sessionId,
       cwd,
@@ -23799,6 +23862,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
       readSession,
       workingTree,
       symbols: grammars2?.port ?? symbols,
+      onDiagnostic: (diagnostic4) => writeDiagnostic(sessionId, diagnostic4),
       persistResourceScores: true
     })
   });
@@ -24246,6 +24310,265 @@ import { join as join5, dirname as dirname2 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync as readFileSync5, existsSync as existsSync2 } from "node:fs";
 import nodeModule from "node:module";
+
+// lib/structure-model.js
+var JS_FUNCTIONS = [
+  "function_declaration",
+  "function_expression",
+  "generator_function_declaration",
+  "generator_function",
+  "arrow_function",
+  "method_definition"
+];
+var JAVASCRIPT = {
+  bodyNodes: [
+    { type: "statement_block", parents: JS_FUNCTIONS },
+    { type: "class_body" },
+    { type: "object" },
+    { type: "array" }
+  ],
+  controlBlocks: [{ type: "statement_block" }, { type: "switch_body" }],
+  // The JavaScript grammars give a first-line hashbang a node of its own; Python's `#!` line is an ordinary `comment`.
+  comments: ["comment", "html_comment", "hash_bang_line"],
+  imports: [{ type: "import_statement" }],
+  // Nodes the tree hangs before the item they decorate rather than inside it.
+  leading: []
+};
+var TYPESCRIPT = {
+  ...JAVASCRIPT,
+  bodyNodes: [
+    ...JAVASCRIPT.bodyNodes,
+    { type: "statement_block", parents: ["internal_module", "module", "ambient_declaration"] },
+    { type: "interface_body" },
+    { type: "object_type" },
+    { type: "enum_body" }
+  ],
+  imports: [
+    ...JAVASCRIPT.imports,
+    { type: "import_alias" },
+    { type: "export_statement", fields: { declaration: ["import_alias"] } }
+  ],
+  leading: [{ type: "decorator", parents: ["class_body"] }]
+};
+var PYTHON = {
+  bodyNodes: [
+    { type: "block", parents: ["function_definition", "class_definition"] },
+    { type: "dictionary" },
+    { type: "list" },
+    { type: "set" },
+    { type: "tuple" }
+  ],
+  controlBlocks: [{ type: "block" }],
+  comments: ["comment"],
+  imports: [{ type: "import_statement" }, { type: "import_from_statement" }, { type: "future_import_statement" }],
+  leading: []
+};
+var DECLARATIONS = { javascript: JAVASCRIPT, typescript: TYPESCRIPT, python: PYTHON };
+var OPENERS = /* @__PURE__ */ new Set(["{", "[", "("]);
+var CLOSERS = /* @__PURE__ */ new Set(["}", "]", ")"]);
+var matches = (entries, node, parent) => entries.some(({ type, parents, fields }) => node.type === type && (!parents || parent !== null && parents.includes(parent.type)) && (!fields || Object.entries(fields).every(([name2, types]) => types.includes(node.childForFieldName(name2)?.type))));
+var rowOf3 = (position) => position.row + 1;
+var startRow = (node) => rowOf3(node.startPosition);
+var endRow = (node) => {
+  const end = node.endPosition;
+  return rowOf3(end) - (end.column === 0 && end.row > node.startPosition.row ? 1 : 0);
+};
+function namedChildren(node) {
+  const children = [];
+  for (let i = 0; i < node.namedChildCount; i++) children.push(node.namedChild(i));
+  return children;
+}
+function codeRowsOf(text, comments) {
+  let masked = "";
+  let at = 0;
+  for (const { startIndex, endIndex } of comments) {
+    masked += text.slice(at, startIndex) + text.slice(startIndex, endIndex).replace(/[^\n]/g, " ");
+    at = endIndex;
+  }
+  masked += text.slice(at);
+  const rows = /* @__PURE__ */ new Set();
+  masked.split("\n").forEach((line, index) => {
+    if (line.trim() !== "") rows.add(index + 1);
+  });
+  return rows;
+}
+function structureOfTree(root, text, language) {
+  const table = DECLARATIONS[language];
+  const comments = [];
+  const collect = (node) => {
+    if (table.comments.includes(node.type)) comments.push(node);
+    else namedChildren(node).forEach(collect);
+  };
+  collect(root);
+  comments.sort((a, b) => a.startIndex - b.startIndex);
+  const codeRows = codeRowsOf(text, comments);
+  const reserved = /* @__PURE__ */ new Set();
+  const standalone = [];
+  for (const node of comments) {
+    const start = startRow(node);
+    const end = endRow(node);
+    const rows = rangeOf(start, end);
+    if (rows.some((row) => codeRows.has(row))) continue;
+    standalone.push({ at: node.startIndex, start, end, lines: rows.filter((row) => !reserved.has(row)) });
+    rows.forEach((row) => reserved.add(row));
+  }
+  const claimed = /* @__PURE__ */ new Set();
+  const claim = (from, to, bodies, withComments) => {
+    const lines = [];
+    let body = 0;
+    for (let row = from; row <= to; row++) {
+      while (body < bodies.length && bodies[body].to < row) body++;
+      if (body < bodies.length && bodies[body].from <= row) {
+        row = bodies[body].to;
+        continue;
+      }
+      if (claimed.has(row) || !withComments && reserved.has(row)) continue;
+      claimed.add(row);
+      lines.push(row);
+    }
+    return lines;
+  };
+  const roleOf = (node, parent) => {
+    if (matches(table.bodyNodes, node, parent)) return "body";
+    if (matches(table.controlBlocks, node, parent)) return "control";
+    return null;
+  };
+  const bodiesFrom = (node, parent, found) => {
+    const role = roleOf(node, parent);
+    const interior = role === null ? null : interiorOf(node);
+    if (interior !== null && interior.from <= interior.to) {
+      found.push({ node, role, ...interior });
+      return found;
+    }
+    for (const child of namedChildren(node)) bodiesFrom(child, node, found);
+    return found;
+  };
+  const layerOf = (container) => {
+    const groups = [];
+    let pending = [];
+    for (const child of namedChildren(container)) {
+      if (table.comments.includes(child.type)) continue;
+      pending.push(child);
+      if (!matches(table.leading, child, container)) {
+        groups.push(pending);
+        pending = [];
+      }
+    }
+    if (pending.length) groups.push(pending);
+    return { items: groups.map((nodes) => itemOf(nodes, container)), comments: [], next: 0 };
+  };
+  const itemOf = (nodes, container) => {
+    const start = startRow(nodes[0]);
+    const end = endRow(nodes.at(-1));
+    const at = nodes[0].startIndex;
+    if (nodes.length === 1 && matches(table.imports, nodes[0], container)) {
+      return { at, start, end, lines: claim(start, end, [], true), lowPriority: true, head: false, bodies: [] };
+    }
+    const bodies = nodes.flatMap((node) => bodiesFrom(node, container, []));
+    const lines = claim(start, end, bodies, false);
+    return {
+      at,
+      start,
+      end,
+      lines,
+      lowPriority: false,
+      head: bodies.some(({ role }) => role === "body"),
+      next: 0,
+      bodies: bodies.map(({ node, role, from, to }) => ({ start: startRow(node), from, to, role, layer: layerOf(node) }))
+    };
+  };
+  const model = layerOf(root);
+  for (const comment of standalone) place(model, comment);
+  return finish(model);
+}
+function interiorOf(node) {
+  const first = node.child(0);
+  const last = node.child(node.childCount - 1);
+  if (first && last && first !== last && OPENERS.has(first.type) && CLOSERS.has(last.type)) {
+    return { from: endRow(first) + 1, to: startRow(last) - 1 };
+  }
+  const before = node.previousSibling;
+  return { from: startRow(node) + (before && endRow(before) === startRow(node) ? 1 : 0), to: endRow(node) };
+}
+var rangeOf = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+var holds = (item, { start, end }) => item.start <= start && end <= item.end;
+function place(layer, comment) {
+  const { items } = layer;
+  while (layer.next < items.length && items[layer.next].end < comment.start) layer.next++;
+  const item = items[layer.next];
+  if (item === void 0 || !holds(item, comment)) {
+    settle(layer, comment);
+    return;
+  }
+  if (item.lowPriority) return;
+  const { bodies } = item;
+  while (item.next < bodies.length && bodies[item.next].to < comment.start) item.next++;
+  const body = bodies[item.next];
+  if (body !== void 0 && body.from <= comment.start && comment.end <= body.to) place(body.layer, comment);
+  else if (body !== void 0 && body.start > comment.end) settle(body.layer, comment);
+  else settle(layer, comment);
+}
+function settle(layer, comment) {
+  const last = layer.comments.at(-1);
+  if (last === void 0 || !holds(last, comment)) layer.comments.push(comment);
+}
+function inOrder({ items, comments }) {
+  const merged = [];
+  let i = 0;
+  let c = 0;
+  while (i < items.length || c < comments.length) {
+    if (c === comments.length || i < items.length && items[i].at < comments[c].at) merged.push(items[i++]);
+    else merged.push({ ...comments[c++], lowPriority: true, head: false, bodies: [] });
+  }
+  return merged;
+}
+var lowItem = ({ lines }) => ({ lines, lowPriority: true, head: false, bodies: [] });
+function finish(layer) {
+  const out = [];
+  let run = [];
+  let runEnd = 0;
+  const keep = () => {
+    for (const low of run) out.push(lowItem(low));
+    run = [];
+  };
+  for (const item of inOrder(layer)) {
+    if (item.lowPriority) {
+      if (run.length > 0 && item.start > runEnd + 1) keep();
+      run.push(item);
+      runEnd = run.length === 1 ? item.end : Math.max(runEnd, item.end);
+      continue;
+    }
+    const bodies = item.bodies.map((body) => finish(body.layer));
+    if (item.head && run.length > 0 && runEnd === item.start - 1) {
+      const first = item.bodies.findIndex(({ role }) => role === "body");
+      bodies[first] = run.map(lowItem).concat(bodies[first]);
+      run = [];
+    }
+    keep();
+    out.push({ lines: item.lines, lowPriority: false, head: item.head, bodies });
+  }
+  keep();
+  return out;
+}
+function structureOfSections(sections, lineCount) {
+  const line = (number) => ({ lines: [number], lowPriority: false, head: false, bodies: [] });
+  let next = 0;
+  const layerOf = (from, to) => {
+    const items = [];
+    let at = from;
+    while (next < sections.length && sections[next].startLine <= to) {
+      const { startLine, endLine } = sections[next++];
+      while (at < startLine) items.push(line(at++));
+      items.push({ lines: [startLine], lowPriority: false, head: true, bodies: [layerOf(startLine + 1, endLine)] });
+      at = endLine + 1;
+    }
+    while (at <= to) items.push(line(at++));
+    return items;
+  };
+  return layerOf(1, lineCount);
+}
+
+// lib/symbol-outline.js
 var __dirname = dirname2(fileURLToPath(import.meta.url));
 var requireFromHere = nodeModule.createRequire(import.meta.url);
 var MAX_SYMBOL_FILE_BYTES = 512 * 1024;
@@ -24317,65 +24640,6 @@ function withTree(code, ext, language, fn) {
     tree.delete();
   }
 }
-var JS_LEVEL0_TYPES = /* @__PURE__ */ new Set([
-  "function_declaration",
-  "generator_function_declaration",
-  "class_declaration"
-]);
-var JS_LEVEL0_VAR_TYPES = /* @__PURE__ */ new Set(["lexical_declaration", "variable_declaration"]);
-var TS_EXTRA_LEVEL0 = /* @__PURE__ */ new Set(["interface_declaration", "type_alias_declaration", "enum_declaration"]);
-function extractName(node) {
-  const nameNode = node.childForFieldName("name");
-  return nameNode ? nameNode.text : null;
-}
-function varDeclName(node) {
-  for (let i = 0; i < node.namedChildCount; i++) {
-    const child = node.namedChild(i);
-    if (child.type === "variable_declarator") {
-      const n = child.childForFieldName("name");
-      return n ? n.text : null;
-    }
-  }
-  return null;
-}
-function nodeSpan(node) {
-  return node.endPosition.row - node.startPosition.row + 1;
-}
-var rowOf3 = (node) => node.startPosition.row + 1;
-function symbolOf(name2, node, depth, headEnd) {
-  return { name: name2, startLine: rowOf3(node), endLine: node.endPosition.row + 1, depth, headEnd };
-}
-function declHeadEnd(node, lang) {
-  if (lang === "python") {
-    for (let i = 0; i < node.childCount; i++) {
-      const child = node.child(i);
-      if (child.type === ":") return rowOf3(child);
-    }
-  } else {
-    const body = node.childForFieldName("body");
-    if (body) return rowOf3(body);
-  }
-  return rowOf3(node);
-}
-var JS_FUNCTION_VALUE_TYPES = /* @__PURE__ */ new Set(["function_expression", "generator_function"]);
-function valueHeadEnd(declNode, valueNode) {
-  if (valueNode?.type === "arrow_function") {
-    for (let i = 0; i < valueNode.childCount; i++) {
-      const child = valueNode.child(i);
-      if (child.type === "=>") return rowOf3(child);
-    }
-  } else if (valueNode && JS_FUNCTION_VALUE_TYPES.has(valueNode.type)) {
-    return declHeadEnd(valueNode, "javascript");
-  }
-  return rowOf3(declNode);
-}
-function varDeclHeadEnd(node) {
-  for (let i = 0; i < node.namedChildCount; i++) {
-    const child = node.namedChild(i);
-    if (child.type === "variable_declarator") return valueHeadEnd(node, child.childForFieldName("value"));
-  }
-  return rowOf3(node);
-}
 var MD_HEADING_RE = /^ {0,3}(#{1,3})\s+(.+?)(?:\s+#+\s*)?$/;
 var MD_FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
 var MD_FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
@@ -24429,149 +24693,31 @@ function _scanMarkdown(sourceLines) {
     const match = line.match(MD_HEADING_RE);
     if (match) {
       const level = match[1].length;
-      const rawName = match[2].trim();
-      if (!rawName) continue;
-      headings.push({ level, rawName, startLine: i + 1 });
+      if (!match[2].trim()) continue;
+      headings.push({ level, startLine: i + 1 });
     }
   }
-  if (headings.length === 0) return [];
-  const totalLines = lines.length;
-  const symbols = [];
-  const stack = [];
-  for (let i = 0; i < headings.length; i++) {
-    const h = headings[i];
-    while (stack.length > 0 && stack[stack.length - 1].level >= h.level) {
-      stack.pop();
-    }
-    const fullName = stack.length > 0 ? `${stack[stack.length - 1].fullName} > ${h.rawName}` : h.rawName;
-    stack.push({ level: h.level, fullName });
-    let endLine = totalLines;
+  return headings.map((heading, i) => {
+    let endLine = lines.length;
     for (let j = i + 1; j < headings.length; j++) {
-      if (headings[j].level <= h.level) {
+      if (headings[j].level <= heading.level) {
         endLine = headings[j].startLine - 1;
         break;
       }
     }
-    symbols.push({ name: fullName, startLine: h.startLine, endLine, depth: stack.length - 1, headEnd: h.startLine });
-  }
-  return symbols;
-}
-function _extractTreeSymbols(code, ext, language) {
-  return withTree(code, ext, language, (tree) => {
-    const lang = EXT_TO_LANG[ext] || "javascript";
-    return _extractFromTree(tree, ext, lang);
-  }) || [];
+    return { startLine: heading.startLine, endLine };
+  });
 }
 function isOutlinable(code) {
   return code.length <= MAX_SYMBOL_FILE_BYTES;
 }
-function extractSymbolInstances(code, ext, language) {
+function extractStructure(code, ext, language) {
   ext = ext.toLowerCase();
-  if (!isOutlinable(code)) return [];
-  if (ext === ".md") return _scanMarkdown(splitLines(code));
-  return _extractTreeSymbols(code, ext, language);
-}
-function _extractFromTree(tree, ext, lang) {
-  const symbols = [];
-  const root = tree.rootNode;
-  for (let i = 0; i < root.namedChildCount; i++) {
-    let node = root.namedChild(i);
-    if (node.type === "export_statement" || node.type === "export_default_declaration") {
-      const decl = node.childForFieldName("declaration") || node.namedChild(0);
-      if (decl && decl.type !== node.type) node = decl;
-      else continue;
-    }
-    if (lang === "python" && node.type === "decorated_definition") {
-      const inner = node.childForFieldName("definition") || node.namedChild(node.namedChildCount - 1);
-      if (inner && (inner.type === "function_definition" || inner.type === "class_definition" || inner.type === "async_function_definition")) {
-        const name2 = extractName(inner);
-        if (name2) {
-          symbols.push(symbolOf(name2, node, 0, declHeadEnd(inner, lang)));
-          if (inner.type === "class_definition") {
-            extractClassMethods(inner, name2, symbols, lang);
-          }
-        }
-      }
-      continue;
-    }
-    if (lang === "python") {
-      if (node.type === "function_definition" || node.type === "async_function_definition" || node.type === "class_definition") {
-        const name2 = extractName(node);
-        if (name2) {
-          symbols.push(symbolOf(name2, node, 0, declHeadEnd(node, lang)));
-          if (node.type === "class_definition") {
-            extractClassMethods(node, name2, symbols, lang);
-          }
-        }
-        continue;
-      }
-      if (node.type === "expression_statement" && nodeSpan(node) >= 3) {
-        const assign = node.namedChild(0);
-        if (assign && assign.type === "assignment") {
-          const left = assign.childForFieldName("left");
-          if (left) {
-            symbols.push(symbolOf(left.text, node, 0, rowOf3(node)));
-          }
-        }
-      }
-      continue;
-    }
-    if (JS_LEVEL0_TYPES.has(node.type) || lang === "typescript" && TS_EXTRA_LEVEL0.has(node.type)) {
-      const name2 = extractName(node);
-      if (!name2) continue;
-      const span = nodeSpan(node);
-      if (lang === "typescript" && TS_EXTRA_LEVEL0.has(node.type) && span < 3) continue;
-      symbols.push(symbolOf(name2, node, 0, declHeadEnd(node, lang)));
-      if (node.type === "class_declaration") {
-        extractClassMethods(node, name2, symbols, lang);
-      }
-      continue;
-    }
-    if (JS_LEVEL0_VAR_TYPES.has(node.type) && nodeSpan(node) >= 3) {
-      const name2 = varDeclName(node);
-      if (name2) {
-        symbols.push(symbolOf(name2, node, 0, varDeclHeadEnd(node)));
-      }
-    }
+  if (ext === ".md") {
+    const lines = splitLines(code);
+    return structureOfSections(_scanMarkdown(lines), lines.length);
   }
-  symbols.sort((a, b) => a.startLine - b.startLine);
-  return symbols;
-}
-function extractClassMethods(classNode, className, symbols, lang) {
-  let body = null;
-  for (let i = 0; i < classNode.namedChildCount; i++) {
-    const child = classNode.namedChild(i);
-    if (child.type === "class_body" || child.type === "block") {
-      body = child;
-      break;
-    }
-  }
-  if (!body) return;
-  for (let i = 0; i < body.namedChildCount; i++) {
-    let node = body.namedChild(i);
-    if (lang === "python" && node.type === "decorated_definition") {
-      const inner = node.childForFieldName("definition") || node.namedChild(node.namedChildCount - 1);
-      if (inner && (inner.type === "function_definition" || inner.type === "async_function_definition")) {
-        const name2 = extractName(inner);
-        if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(inner, lang)));
-      }
-      continue;
-    }
-    if (node.type === "method_definition") {
-      const name2 = extractName(node) || node.childForFieldName("name")?.text;
-      if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(node, lang)));
-      continue;
-    }
-    if (lang === "python" && (node.type === "function_definition" || node.type === "async_function_definition")) {
-      const name2 = extractName(node);
-      if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(node, lang)));
-      continue;
-    }
-    if (lang === "typescript" && node.type === "field_definition" && nodeSpan(node) >= 3) {
-      const nameNode = node.childForFieldName("property") || node.childForFieldName("name");
-      if (nameNode) symbols.push(symbolOf(`${className}.${nameNode.text}`, node, 1, valueHeadEnd(node, node.childForFieldName("value"))));
-    }
-  }
+  return withTree(code, ext, language, (tree) => structureOfTree(tree.rootNode, code, EXT_TO_LANG[ext]));
 }
 
 // dsh/src/symbol-grammars.js
@@ -24623,7 +24769,7 @@ function createSymbolGrammars({ groups }) {
       extract(code, ext) {
         const language = standing.get(ext.toLowerCase());
         if (language === void 0 && !REGEX_EXTS.has(ext.toLowerCase())) throw new Error(`symbol extraction does not support ${ext}`);
-        return extractSymbolInstances(code, ext, language);
+        return extractStructure(code, ext, language);
       }
     },
     mount(ctx) {
@@ -24672,7 +24818,7 @@ var Config = z.object({
 });
 function apply(ctx, config) {
   applyHost(ctx, {
-    // The symbol port is the one over the optional grammar bundles: S is R until a bundle's grammar stands.
+    // The symbol port is the one over the optional grammar bundles: a file of a language is one with no tree until a bundle's grammar of it stands.
     grammars: createSymbolGrammars({ groups: GRAMMAR_GROUPS }),
     defineTool,
     commandKit: { CompactionId, compactCheckpointSource, createUserMessage },

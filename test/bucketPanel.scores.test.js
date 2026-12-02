@@ -7,8 +7,8 @@ import { nextTier, dirTierOf, dirTargetTier, scoresOf, solidShare, readingOf } f
 const file = (label, tier, over = {}) => ({ kind: 'file', label, tier, scorable: true, tokens: 1200, contribution: 380, children: null, ...over });
 const skill = (label, tier) => ({ kind: 'skill', label, tier, scorable: true, tokens: 3000, contribution: 3000, children: null });
 
-test('nextTier: a file goes A, N, R, S and A again; a skill A and N', () => {
-  assert.deepEqual(['A', 'N', 'R', 'S'].map(tier => nextTier('file', tier)), ['N', 'R', 'S', 'A']);
+test('nextTier: a file goes A, N, R, S, B and A again; a skill A and N', () => {
+  assert.deepEqual(['A', 'N', 'R', 'S', 'B'].map(tier => nextTier('file', tier)), ['N', 'R', 'S', 'B', 'A']);
   assert.deepEqual(['A', 'N'].map(tier => nextTier('skill', tier)), ['N', 'A']);
 });
 

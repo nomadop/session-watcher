@@ -11,7 +11,7 @@ test('the auto handoff switch decides the calibration\'s effective value: on, th
   runShippedScenario(t, 'switch-drives-calibration', CHECKOUT, GATE);
 });
 
-test('a pending wallet reminder is judged once by the gate: none while the switch is off, one request at the first pre-step once it is on, with the one tail at every lap and whatever the backlog, and the same reminder is not judged again while a new one is', SHIPPED, (t) => {
+test('a pending wallet reminder is judged once by the gate: none while the switch is off, one request at the first pre-step once it is on, with the tail its lamp zone chooses and whatever the backlog, and the same reminder is not judged again while a new one is', SHIPPED, (t) => {
   runShippedScenario(t, 'gate-judges-each-reminder', CHECKOUT, GATE);
 });
 

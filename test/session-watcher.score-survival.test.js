@@ -16,6 +16,7 @@ import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { createClaudeCodeSourceDriver } from '../lib/harness/claude-code/source-driver.js';
 import { closeStore, openStore } from '../lib/store.js';
 import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
+import { FILE_FILL_THRESHOLDS } from '../lib/constants.js';
 import {
   assistantMessage, compactCheckpoint, sessionLog, stepEnd, stepStart, toolResult as dshToolResult, turnStart,
   userMessage as dshUserMessage,
@@ -31,7 +32,11 @@ import {
 const A = '/repo/vendor/a.js';
 const B = '/repo/vendor/b.js';
 const LINES = ['alpha', 'beta', 'gamma', 'delta'].map((name, index) => `const ${name} = ${index + 1};`);
-const FILES = { [A]: linesText(LINES), [B]: linesText(LINES) };
+// A text the ports give no tree of, whose lines are each wide enough that R, S and A hold different heads of them.
+const NOTES = '/repo/vendor/notes.txt';
+const WIDE = Array.from({ length: 12 }, (_, index) => `${'w'.repeat(100)}${index}`);
+const READ = { [A]: LINES, [B]: LINES, [NOTES]: WIDE };
+const FILES = { [A]: linesText(LINES), [B]: linesText(LINES), [NOTES]: linesText(WIDE) };
 
 let dir;
 let store;
@@ -80,7 +85,7 @@ function dshEvents(segments) {
           toolCalls: [{ id: callId, name: 'read', arguments: JSON.stringify({ file_path: file }) }],
           usage: { inputTokens: 2, outputTokens: 40, cacheReadTokens: stock, cacheWriteTokens: 2_000, totalTokens: stock + 2_042 },
         }),
-        dshToolResult({ step, callId, text: readResultText(file, LINES) }),
+        dshToolResult({ step, callId, text: readResultText(file, READ[file]) }),
         stepEnd({ step }),
       );
     }
@@ -111,7 +116,7 @@ function ccEntries(segments) {
           uuid: `a${step}`, messageId: `m${step}`, toolUseId: `t${step}`, name: 'Read', input: { file_path: file },
           timestamp: ts(step), usage: usage({ cacheRead: 20_000 + step * 1_000, output: 5 }),
         }),
-        ccToolResult({ uuid: `r${step}`, parentUuid: `a${step}`, toolUseId: `t${step}`, content: ccReadResultText(LINES), timestamp: ts(step) }),
+        ccToolResult({ uuid: `r${step}`, parentUuid: `a${step}`, toolUseId: `t${step}`, content: ccReadResultText(READ[file]), timestamp: ts(step) }),
       );
     }
     // A file is valued at the next usage after the call that read it, so each segment ends in a step that reads nothing.
@@ -350,6 +355,28 @@ for (const [host, open] of Object.entries(HOSTS)) {
       assert.deepEqual(byKey(second.watcher.scoreCandidates()), byKey(first.watcher.scoreCandidates()));
       assert.deepEqual([tierOf(second.watcher, A), tierOf(second.watcher, B)], ['N', 'R']);
       assert.equal(second.watcher.getStatus().bDefault, scored, 'the formal reading is the scored one from the first frame');
+    });
+
+    test('a stored S is in force for a fresh watcher at what S means now: the fill at the S threshold, apart from R and A', () => {
+      // With no tree each numbered row is an item in line order, taken while its length fits what the threshold leaves.
+      const headWithin = (threshold) => {
+        let spent = 0;
+        return WIDE.map((_, index) => index + 1).filter(number => (spent += `${number}: ${WIDE[number - 1]}`.length) <= threshold);
+      };
+      const [atR, atS, atA] = [headWithin(FILE_FILL_THRESHOLDS.R), headWithin(FILE_FILL_THRESHOLDS.S), WIDE.map((_, index) => index + 1)];
+      assert.equal(new Set([atR, atS, atA].map(String)).size, 3, 'precondition: R, S and A select apart on this file');
+
+      const lives = lifetimes();
+      const first = open({ store: lives.store, persist: true });
+      first.rebuild([[A, NOTES]]);
+      first.watcher.applyScores({ [NOTES]: 'S' });
+      const scored = first.watcher.getStatus().bDefault;
+
+      const second = open({ store: lives.restart(), persist: true });
+      second.rebuild([[A, NOTES]]);
+      assert.equal(tierOf(second.watcher, NOTES), 'S');
+      assert.equal(second.watcher.getStatus().bDefault, scored);
+      assert.deepEqual(second.watcher.selectHeldLines(NOTES, FILES[NOTES]), atS);
     });
 
     test('a save that fails leaves the live tiers and the readings, and a cold open, where the last write that held put them', () => {

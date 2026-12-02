@@ -14,7 +14,7 @@ const SUBTITLE = 'rebuild cost · click a tier to score';
 
 // What each tier of a resource counts in the rebuild baseline (`CONTEXT.md` Resource Score), for the control's hint.
 const TIER_WORDS = {
-  file: { A: 'every attributed line', N: 'not counted', R: 'the head and tail, clipped', S: 'by symbol' },
+  file: { A: 'all of it', N: 'nothing', R: 'its outline', S: 'its outline with the opening of each part', B: 'its code without the comments' },
   skill: { A: 'its whole text', N: 'not counted' },
 };
 
@@ -391,14 +391,14 @@ export function flattenDirs(tree, out = []) {
 
 // ─── Resource scores ──────────────────────────────────────────────────────────
 
-const FILE_TIER_CYCLE = ['A', 'N', 'R', 'S'];
+const FILE_TIER_CYCLE = ['A', 'N', 'R', 'S', 'B'];
 const SKILL_TIER_CYCLE = ['A', 'N'];
 
 /**
- * The tier a click on the control of a file or a skill scores it at after `tier`: A, N, R, S and A again for a file, A and N
+ * The tier a click on the control of a file or a skill scores it at after `tier`: A, N, R, S, B and A again for a file, A and N
  * for a skill.
  * @param {'file'|'skill'} kind
- * @param {'A'|'N'|'R'|'S'} tier
+ * @param {'A'|'N'|'R'|'S'|'B'} tier
  */
 export function nextTier(kind, tier) {
   const cycle = kind === 'skill' ? SKILL_TIER_CYCLE : FILE_TIER_CYCLE;

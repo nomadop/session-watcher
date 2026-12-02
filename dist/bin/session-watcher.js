@@ -45,9 +45,13 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // lib/constants.js
-var C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_SCORE_BUDGETS, init_constants = __esm({
+var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS, init_constants = __esm({
   "lib/constants.js"() {
-    C_RATIO_TABLE = [
+    PROMPT_CACHE_IDLE_TTL_TABLE = [
+      { match: /deepseek/i, ttlMs: { short: 846e5, long: 846e5 } },
+      { match: /claude|opus|sonnet|haiku|fable/i, ttlMs: { short: 27e4, long: 324e4 } },
+      { match: /gpt|luna|terra|sol|astra/i, ttlMs: { short: 162e4, long: 414e5 } }
+    ], C_RATIO_TABLE = [
       // A keyed row prices its longer lifetime's cache write above its DEFAULT_CACHE_TTL one — equal entries do
       // not express invariance, a scalar row does, and a provider whose price does not move with the lifetime
       // takes one.
@@ -114,7 +118,7 @@ var C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE,
       decodeDepth: 6,
       alignCells: 4e6,
       evidenceFloor: 3
-    }, FILE_SCORE_BUDGETS = { R: 400, S: 150 };
+    }, FILE_FILL_THRESHOLDS = Object.freeze({ R: 72, S: 360, B: 900 });
   }
 });
 
@@ -2105,7 +2109,8 @@ function fittingLines(lines, room, apart) {
 function renderFileEvidence(displayPath, { totalLines, runs }, { maxChars = 1 / 0 } = {}) {
   let header = headerOf(displayPath, totalLines), whole = [header], previous = null;
   for (let { lines } of runs)
-    lines.length !== 0 && (apartFrom(previous, lines[0].number) && whole.push(SEPARATOR), whole.push(...lines.map(rowOf)), previous = { last: lines.at(-1).number, capped: !1 });
+    lines.length !== 0 && (apartFrom(previous, lines[0].number) && whole.push(SEPARATOR), whole.push(lines.map(rowOf).join(`
+`)), previous = { last: lines.at(-1).number, capped: !1 });
   let text = whole.join(`
 `), available = runs.map(({ lines }) => lines.length);
   if (text.length <= maxChars) return { text, shown: available };
@@ -2117,7 +2122,8 @@ function renderFileEvidence(displayPath, { totalLines, runs }, { maxChars = 1 / 
     let apart = apartFrom(previous, lines[0].number), { count, length } = fittingLines(lines, room, apart);
     if (count === 0) return;
     let taken = lines.slice(0, count), capped = count < lines.length;
-    parts.push(...apart ? [SEPARATOR] : [], ...taken.map(rowOf), ...capped ? [noticeOf(taken.at(-1).number)] : []), shown[at] = count, previous = { last: taken.at(-1).number, capped }, room -= length;
+    apart && parts.push(SEPARATOR), parts.push(taken.map(rowOf).join(`
+`)), capped && parts.push(noticeOf(taken.at(-1).number)), shown[at] = count, previous = { last: taken.at(-1).number, capped }, room -= length;
   }), shown.every((count) => count === 0) && available.some((count) => count > 0) ? null : { text: parts.join(`
 `), shown };
 }
@@ -21118,7 +21124,7 @@ var require_express2 = __commonJS({
 // lib/resource-key.js
 var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf, SCORE_TIERS, init_resource_key = __esm({
   "lib/resource-key.js"() {
-    SKILL_RESOURCE_PREFIX = "skill:", isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX), skillKeyOf = (name) => `${SKILL_RESOURCE_PREFIX}${name}`, skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length), defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A", SCORE_TIERS = Object.freeze(["N", "R", "S", "A"]);
+    SKILL_RESOURCE_PREFIX = "skill:", isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX), skillKeyOf = (name) => `${SKILL_RESOURCE_PREFIX}${name}`, skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length), defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A", SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
   }
 });
 
@@ -21411,7 +21417,7 @@ function createHandoffComposition({
         } catch {
         }
       }
-      return entry.hp = hashFile(path), entry.total_line_count = countFileLinesBounded(path), entry.selected_line_count = lines.reduce((n, [a, b]) => n + (b - a + 1), 0), entry;
+      return entry.hp = hashFile(path), entry.total_line_count = countFileLinesBounded(path), entry.selected_line_count = (lines ?? []).reduce((n, [a, b]) => n + (b - a + 1), 0), entry;
     }), bucketSnapshot = JSON.stringify({
       v: 1,
       ctp_version: ctp.version,
@@ -22281,6 +22287,11 @@ function readPolicy(modelPolicyFor2, modelId) {
     if (!(typeof ctp[key] == "number" && Number.isFinite(ctp[key]))) return null;
   return raw;
 }
+function cacheTtlStateOf({ promptCacheIdleTtlMs: ttlMs, latestMeasuredAt, usage }, now) {
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0 || !Number.isFinite(latestMeasuredAt) || !(usage?.cacheRead > 0 || usage?.cacheWrite > 0)) return "unknown";
+  let idleMs = now - latestMeasuredAt;
+  return !Number.isFinite(idleMs) || idleMs < 0 ? "unknown" : idleMs >= ttlMs ? "expired" : "not_expired";
+}
 function lastValidStepTimestamp(closedSegment) {
   for (let i = closedSegment.steps.length - 1; i >= 0; i--) {
     let timestamp = closedSegment.steps[i].timestamp;
@@ -22295,7 +22306,8 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, BUDGET_FIELDS, sameBudgetSample, RESI
     init_turn();
     init_constants();
     DIAGNOSTIC_SCOPE = "session-watcher", RESOURCE_SCORES_KEY = "resource-scores";
-    BUDGET_FIELDS = ["seq", "reliable", "unavailableReason", "deltaW", "mf"], sameBudgetSample = (a, b) => BUDGET_FIELDS.every((field) => a[field] === b[field]), RESIDUAL_FAMILIES = /* @__PURE__ */ new Set(["bash", "mcp", "agent", "tool"]), SessionWatcher = class {
+    BUDGET_FIELDS = ["seq", "reliable", "unavailableReason", "deltaW", "mf"], sameBudgetSample = (a, b) => BUDGET_FIELDS.every((field) => a[field] === b[field]), RESIDUAL_FAMILIES = /* @__PURE__ */ new Set(["bash", "mcp", "agent", "tool"]);
+    SessionWatcher = class {
       constructor({
         sessionId = null,
         sourceLocator = null,
@@ -22349,7 +22361,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, BUDGET_FIELDS, sameBudgetSample, RESI
        *
        * The frame is projected whole now, the Engine and everything a reader sees untouched: the scratch the frame works in is a copy of the epoch's,
        * its Attribution Records, its Segment Telemetry and its other effects outside the Projection wait for the commit, and a Projection or interpreter fault throws from here with nothing applied and no grammar asked for.
-       * `wait` is null when no point of the frame waits for a grammar, and `commit()` may follow at once; else it settles once the grammars are loaded, and rejects with the load's cause, which the caller meets as it meets a frame it cannot apply: the frame is dropped then.
+       * `wait` is null when no point of the frame waits for a grammar, and `commit()` may follow at once; else it settles once the loads of the grammars have ended, and a rejection is met by the caller as it meets a frame it cannot apply: the frame is dropped then.
        * `commit()` values the points that waited from what they took, before any record reaches the Engine, and applies the frame as `applyHarnessFrame` does, synchronously. One frame is prepared at a time, and closing the segment drops the one prepared.
        *
        * @param {object} frame as `applyHarnessFrame` takes it
@@ -22613,7 +22625,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, BUDGET_FIELDS, sameBudgetSample, RESI
         let status = this._engine.getStatus(), rateLamp = status.rateLamp.reliable ? status.rateLamp : {
           ...status.rateLamp,
           unavailableReason: status.apiCalls === 0 && !this._hasObservedSource ? "no_transcript" : "insufficient_data"
-        };
+        }, now = this._now();
         return {
           L: status.L,
           B: status.B,
@@ -22630,9 +22642,10 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, BUDGET_FIELDS, sameBudgetSample, RESI
           // derive comes from the epoch model.
           model: status.latestMeasuredModel ?? "",
           cRatio: this._readCRatio(status.cRatio, status.latestMeasuredModel),
+          cacheTtl: cacheTtlStateOf(status, now),
           segment: status.segment,
           apiCalls: status.apiCalls,
-          uptime: Math.floor((this._now() - this._startMs) / 1e3),
+          uptime: Math.floor((now - this._startMs) / 1e3),
           rateLamp,
           sourceLocator: this._sourceLocator
         };
@@ -22696,24 +22709,14 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, BUDGET_FIELDS, sameBudgetSample, RESI
       getHeldLines(path) {
         return isSkillKey(path) ? null : this._engine.heldLines().get(path) ?? null;
       }
-      // The lines of the file at `path` that its tier selects now, ascending, as `text` is the file: the composition's `selectLines`
-      // projects the held lines at the tier the Engine scores the file, with the declaration head lines S supplies, under the
-      // Epoch Model's policy, never the latest measured step's. `text` is the caller's own read of the Working Tree, so nothing is read here and nothing is kept.
-      // Null for a path the Engine does not hold, a Skill key, a watcher composed with no selection, and a path at S whose grammar is not loaded.
+      // The lines of the file at `path` that its tier selects now, ascending. The composition's `selectLines` takes the held lines and the tier the Engine scores the file at, and returns an empty list where the tier takes none of them. `text` is the caller's own read of the Working Tree, so nothing is read here and nothing is kept.
+      // Null for a path the Engine does not hold, a Skill key, a watcher composed with no selection and a file with no held line `text` has.
       selectHeldLines(path, text) {
         if (this._selectLines === null || isSkillKey(path)) return null;
         let lines = this._engine.heldLines().get(path);
         if (lines === void 0) return null;
         let { tier } = this._engine.scoreCandidates().find(({ key }) => key === path);
-        try {
-          return this._selectLinesAt(path, text, lines, tier);
-        } catch (error) {
-          if (error?.code === "symbol_grammar_not_loaded") return null;
-          throw error;
-        }
-      }
-      _selectLinesAt(path, text, lines, tier) {
-        return this._selectLines({ resourceKey: path, text, lines, tier, ctp: this._resolveModelPolicy(this.getEpochModel()).ctp });
+        return this._selectLines({ resourceKey: path, text, lines, tier });
       }
       // The value host wiring persists unchanged as `profile_snapshot`. `b_total` is the UNCAPPED resident total:
       // the read-time cap belongs to the live dashboard, while persistence needs the belief its own path rows sum
@@ -22785,7 +22788,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, BUDGET_FIELDS, sameBudgetSample, RESI
       }
       // ── Handoff operations ─────────────────────────────────────────────────────
       // What the tiers in force keep, as the next session will read it: each non-N file read once from the Working Tree now, with
-      // the lines its tier selects (`selectHeldLines`'s rule), a file that gives none left out; each skill at A; and
+      // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A; and
       // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
       // moved since that point, so the selection and the contribution can differ.
       _keptByTiers() {
@@ -22796,8 +22799,8 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, BUDGET_FIELDS, sameBudgetSample, RESI
             skills.push(skillNameOf(key));
             continue;
           }
-          let text = this._selectLines === null || this._readText === null ? null : this._readText(key), selected = text === null ? null : this._selectLinesAt(key, text, held.get(key), tier);
-          selected?.length > 0 && files.push({ path: key, lines: selected });
+          let text = this._selectLines === null || this._readText === null ? null : this._readText(key), selected = text === null ? null : this._selectLines({ resourceKey: key, text, lines: held.get(key), tier });
+          selected != null && files.push({ path: key, lines: selected });
         }
         let keptTokens = this._engine.getBucketData().paths.reduce((sum, row) => row.tier === "N" ? sum : sum + (row.bContribution ?? 0), 0);
         return { files, skills, keptTokens };
@@ -23345,8 +23348,8 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
   }
   function readModelPolicy(raw) {
     if (raw === null || typeof raw != "object") return null;
-    let { cRatio, contextCapacity } = raw;
-    return !(typeof cRatio == "number" && Number.isFinite(cRatio) && cRatio > 0) || !(typeof contextCapacity == "number" && Number.isFinite(contextCapacity) && contextCapacity > 0) ? null : { cRatio, contextCapacity };
+    let { cRatio, contextCapacity, promptCacheIdleTtlMs = null } = raw;
+    return !(typeof cRatio == "number" && Number.isFinite(cRatio) && cRatio > 0) || !(typeof contextCapacity == "number" && Number.isFinite(contextCapacity) && contextCapacity > 0) ? null : { cRatio, contextCapacity, promptCacheIdleTtlMs };
   }
   function resolveEpochPolicy(modelId, diagnostics) {
     let raw = null;
@@ -23369,7 +23372,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     }
     return fallback;
   }
-  function policySignature() {
+  function foldPolicySignature() {
     let parts = [epochPolicy ? epochPolicy.cRatio : null, epochPolicy ? epochPolicy.contextCapacity : null];
     for (let [resourceKey, tier] of tiers) parts.push(resourceKey, tier);
     return JSON.stringify(parts);
@@ -23384,7 +23387,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     let fileValues = [];
     for (let [resourceKey, value] of pendingFileValues) {
       let recorded = recordedFileValues.get(resourceKey);
-      recorded !== void 0 && recorded.R === value.R && recorded.S === value.S && recorded.A === value.A || (recordedFileValues.set(resourceKey, value), fileValues.push({ resourceKey, ...value }));
+      recorded !== void 0 && VALUED_TIERS.every((tier) => recorded[tier] === value[tier]) || (recordedFileValues.set(resourceKey, value), fileValues.push({ resourceKey, ...value }));
     }
     pendingFileValues = /* @__PURE__ */ new Map();
     let frame = {
@@ -23480,10 +23483,10 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     invariant3(Array.isArray(record.values), "file-values requires a list of values");
     for (let value of record.values) {
       invariant3(value !== null && typeof value == "object", "a file value must be an object"), invariant3(typeof value.resourceKey == "string" && value.resourceKey.length > 0, "a file value resourceKey must be a non-empty string");
-      for (let tier of ["R", "S", "A"])
+      for (let tier of VALUED_TIERS)
         invariant3(isTokenCount2(value[tier]), `a file value ${tier} must be a non-negative finite number`);
     }
-    for (let { resourceKey, R, S, A } of record.values) pendingFileValues.set(resourceKey, { R, S, A });
+    for (let value of record.values) pendingFileValues.set(value.resourceKey, Object.fromEntries(VALUED_TIERS.map((tier) => [tier, value[tier]])));
   }
   function ingestResidual(record) {
     invariant3(
@@ -23725,7 +23728,8 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       br: scenario ? scenario.br : null,
       xSweet: scenario ? scenario.xSweet : null,
       totalStock: settlementCursor ? settlementCursor.totalStock : 0,
-      usage: lastStep ? { ...lastStep.usage } : null
+      usage: lastStep ? { ...lastStep.usage } : null,
+      latestMeasuredAt: lastStep?.timestamp ?? null
     };
   }
   function getStatus() {
@@ -23749,6 +23753,8 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       apiCalls: segmentSteps.length,
       turnSeq,
       usage: view.usage,
+      latestMeasuredAt: view.latestMeasuredAt,
+      promptCacheIdleTtlMs: epochPolicy?.promptCacheIdleTtlMs ?? null,
       rateLamp: view.rateLamp
     };
   }
@@ -23917,10 +23923,10 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     return [...heldLines().keys()].map((key) => ({ key, kind: isSkillKey(key) ? "skill" : "file", tier: tierIn(tiers, key) }));
   }
   function refreshReadPolicies() {
-    let diagnostics = [], before = policySignature();
+    let diagnostics = [], before = foldPolicySignature(), previousTtl = epochPolicy?.promptCacheIdleTtlMs;
     segmentSteps.length > 0 && (epochPolicy = resolveEpochPolicy(epochModel, diagnostics));
-    let changed2 = policySignature() !== before;
-    return changed2 && restampSegment(), { changed: changed2, diagnostics };
+    let foldChanged = foldPolicySignature() !== before;
+    return foldChanged && restampSegment(), { changed: foldChanged || previousTtl !== epochPolicy?.promptCacheIdleTtlMs, diagnostics };
   }
   function readScenario(scores) {
     let { entries, rejected } = parseScores(scores);
@@ -23953,7 +23959,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     refreshReadPolicies
   };
 }
-var USAGE_KEYS, SKILL_COUNTED_TIERS, effectiveTierOf, SETTLEMENT_EPSILON, init_engine = __esm({
+var USAGE_KEYS, SKILL_COUNTED_TIERS, VALUED_TIERS, effectiveTierOf, SETTLEMENT_EPSILON, init_engine = __esm({
   "lib/measurement/engine.js"() {
     init_constants();
     init_l_measure();
@@ -23965,7 +23971,7 @@ var USAGE_KEYS, SKILL_COUNTED_TIERS, effectiveTierOf, SETTLEMENT_EPSILON, init_e
     init_usage();
     init_frame_scorer();
     init_resource_key();
-    USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"], SKILL_COUNTED_TIERS = /* @__PURE__ */ new Set(["N", "A"]), effectiveTierOf = (resourceKey, tier) => isSkillKey(resourceKey) && !SKILL_COUNTED_TIERS.has(tier) ? defaultTierOf(resourceKey) : tier, SETTLEMENT_EPSILON = 1e-6;
+    USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"], SKILL_COUNTED_TIERS = /* @__PURE__ */ new Set(["N", "A"]), VALUED_TIERS = SCORE_TIERS.filter((tier) => tier !== "N"), effectiveTierOf = (resourceKey, tier) => isSkillKey(resourceKey) && !SKILL_COUNTED_TIERS.has(tier) ? defaultTierOf(resourceKey) : tier, SETTLEMENT_EPSILON = 1e-6;
   }
 });
 
@@ -24018,7 +24024,7 @@ function createMeasurementProjection({
   function invariant7(ok, message) {
     if (!ok) throw new Error(`${invariantPrefix}: ${message}`);
   }
-  function diagnostic3(code, message) {
+  function diagnostic4(code, message) {
     return { scope, code, message };
   }
   invariant7(valueFiles === void 0 || typeof valueFiles == "function", "valueFiles must be a function"), invariant7(
@@ -24048,7 +24054,7 @@ function createMeasurementProjection({
     let stepId = telemetry.issuingStepId;
     if (typeof stepId != "string" || stepId.length === 0) return;
     let facts = factsFor(stepId);
-    telemetry.toolUseId != null && facts.toolUseIds.add(telemetry.toolUseId), typeof telemetry.loadToken == "string" && telemetry.loadToken.length > 0 && (facts.loadToken === null ? facts.loadToken = telemetry.loadToken : facts.loadToken !== telemetry.loadToken && diagnostics.push(diagnostic3(
+    telemetry.toolUseId != null && facts.toolUseIds.add(telemetry.toolUseId), typeof telemetry.loadToken == "string" && telemetry.loadToken.length > 0 && (facts.loadToken === null ? facts.loadToken = telemetry.loadToken : facts.loadToken !== telemetry.loadToken && diagnostics.push(diagnostic4(
       "multiple_load_tokens",
       `step ${stepId} keeps its first load token`
     )));
@@ -24180,7 +24186,7 @@ function createMeasurementProjection({
     try {
       payload = joinFacts(closing, closedSegment);
     } catch (error) {
-      return diagnostics.push(diagnostic3("segment_telemetry_join_failed", `telemetry join failed: ${error.message}`)), { artifact: null, diagnostics };
+      return diagnostics.push(diagnostic4("segment_telemetry_join_failed", `telemetry join failed: ${error.message}`)), { artifact: null, diagnostics };
     }
     return {
       artifact: {
@@ -25232,144 +25238,128 @@ var cjkOf, isFingerprint, RECORD_VERSION, isObject2, isCount, isText, charsHeld,
   }
 });
 
-// lib/line-clip.js
-function trimBlank(lines) {
-  let start = 0, end = lines.length;
-  for (; start < end && isBlank(lines[start]); ) start++;
-  for (; end > start && isBlank(lines[end - 1]); ) end--;
-  return lines.slice(start, end);
-}
-function rowsOf(lines, { at = 0, count = 0 } = {}) {
-  let rows = [];
-  for (let i = 0; i <= lines.length; i++) {
-    let marked = i === at && count > 0;
-    if (marked && rows.push(omittedRow(count)), i === lines.length) break;
-    i > 0 && !marked && positionOf(lines[i]) !== positionOf(lines[i - 1]) + 1 && rows.push("--"), rows.push(`${lines[i].number}: ${lines[i].text}`);
-  }
-  return rows;
-}
-function clipBody(lines, budget, tokensOf2) {
-  let costOf = (rows2) => tokensOf2(rows2.map((row) => `${row}
-`).join("")), all = rowsOf(lines);
-  if (lines.length < 3 || costOf(all) <= budget) return { rows: all, shown: lines };
-  let rowsWith = (head2, tail2) => rowsOf([...lines.slice(0, head2), ...lines.slice(lines.length - tail2)], {
-    at: head2,
-    count: lines.length - head2 - tail2
-  }), head = 1, tail = 1, rows = rowsWith(head, tail);
-  for (let takeHead = !0; costOf(rows) < budget && head + tail < lines.length; takeHead = !takeHead)
-    takeHead ? head++ : tail++, rows = rowsWith(head, tail);
-  return { rows, shown: [...lines.slice(0, head), ...lines.slice(lines.length - tail)] };
-}
-function clipLines(lines, { budget, tokensOf: tokensOf2, lead = [] }) {
-  let body = trimBlank(lines), { rows, shown } = clipBody(body, budget, tokensOf2), shownNumbers = new Set(shown.map((line) => line.number)), missing = lead.filter((line) => !shownNumbers.has(line.number)), head = rowsOf(missing), apart = missing.length > 0 && rows.length > 0 && positionOf(body[0]) !== positionOf(missing[missing.length - 1]) + 1;
-  return {
-    rows: [...head, ...apart ? ["--"] : [], ...rows],
-    shown: [...missing, ...shown].map((line) => line.number)
+// lib/structure-fill.js
+function fillStructure(model, attributed, threshold, costOf) {
+  let selected = [], heldOf = (item) => item.lines.filter((line) => attributed.has(line)), bodiesOf = (layer) => layer.flatMap((item) => item.bodies), take = (lines) => {
+    for (let line of lines) selected.push(line);
+  }, takeHeads = (layer) => {
+    for (let item of layer) item.head && take(heldOf(item));
+  }, headsOnly = (layer) => {
+    takeHeads(layer), bodiesOf(layer).forEach(headsOnly);
+  }, takeWhole = (layer, kind, budget) => {
+    let left = budget;
+    for (let item of layer) {
+      if (!kind(item)) continue;
+      let lines = heldOf(item);
+      if (lines.length === 0) continue;
+      let cost = costOf(lines);
+      if (cost > left) return null;
+      take(lines), left -= cost;
+    }
+    return left;
+  }, fillLayer = (layer, budget) => {
+    takeHeads(layer);
+    let left = takeWhole(layer, (item) => !item.head && !item.lowPriority, budget);
+    if (left === null)
+      return bodiesOf(layer).forEach(headsOnly), UNFINISHED;
+    let finished = !0, residual = left;
+    for (let body of bodiesOf(layer)) {
+      let below = fillLayer(body, left);
+      finished &&= below.finished, residual = Math.min(residual, below.residual);
+    }
+    if (!finished) return UNFINISHED;
+    let unspent = takeWhole(layer, (item) => item.lowPriority, residual);
+    return unspent === null ? UNFINISHED : { finished: !0, residual: unspent };
   };
+  return fillLayer(model, threshold), selected.sort((a, b) => a - b);
 }
-var omittedRow, isBlank, positionOf, init_line_clip = __esm({
-  "lib/line-clip.js"() {
-    omittedRow = (count) => `(\u2026 ${count} lines omitted)`, isBlank = (line) => line.text.trim() === "", positionOf = (line) => line.position ?? line.number;
+var UNFINISHED, init_structure_fill = __esm({
+  "lib/structure-fill.js"() {
+    UNFINISHED = { finished: !1, residual: 0 };
   }
 });
 
 // lib/file-valuation.js
 import { extname } from "node:path";
-function runsOf2(keys, total) {
-  let usable = [...new Set(keys)].filter((key) => key >= 1 && key <= total).sort((a, b) => a - b), runs = [];
-  for (let key of usable)
-    runs.length > 0 && runs.at(-1).at(-1) === key - 1 ? runs.at(-1).push(key) : runs.push([key]);
-  return runs;
+function evidenceOf({ resourceKey, text, lines }) {
+  let all = splitLines(text), usable = [...new Set(lines)].filter((key) => key >= 1 && key <= all.length).sort((a, b) => a - b);
+  return usable.length === 0 ? null : { resourceKey, text, all, usable };
 }
-function groupsOf(keys, instances) {
-  let owner = /* @__PURE__ */ new Map();
-  for (let key of keys) {
-    let tightest = null;
-    for (let instance of instances)
-      instance.startLine > key || key > instance.endLine || (tightest === null || spanOf(instance) < spanOf(tightest) || spanOf(instance) === spanOf(tightest) && instance.depth > tightest.depth) && (tightest = instance);
-    tightest !== null && owner.set(key, tightest);
+function tokensOf2({ resourceKey, all }, numbers, ctp) {
+  let runs = [];
+  for (let number of numbers) {
+    let line = { number, text: all[number - 1] };
+    runs.length > 0 && runs.at(-1).lines.at(-1).number === number - 1 ? runs.at(-1).lines.push(line) : runs.push({ lines: [line] });
   }
-  let groups = [...new Set(owner.values())];
-  return { owner, groups };
+  return charsToTokens(renderFileEvidence(resourceKey, { totalLines: all.length, runs }).text, ctp);
 }
-function positioned(numbers, claimed, all) {
-  let passed = 0;
-  return numbers.map((number) => {
-    for (; passed < claimed.length && claimed[passed] < number; ) passed++;
-    return { number, position: number - passed, text: all[number - 1] };
-  });
-}
-function groupRows({ instance, keys, owner, all }, { budget, tokensOf: tokensOf2 }) {
-  let mine = keys.filter((key) => owner.get(key) === instance), claimed = keys.filter((key) => key >= instance.startLine && key <= instance.endLine && owner.get(key) !== instance), head = [];
-  for (let number = instance.startLine; number <= instance.headEnd; number++)
-    (owner.get(number) === void 0 || owner.get(number) === instance) && head.push(number);
-  return clipLines(positioned(mine, claimed, all), { budget, tokensOf: tokensOf2, lead: positioned(head, claimed, all) });
-}
-function evidenceOf({ resourceKey, text, lines, ctp }, { budgets }) {
-  let all = splitLines(text), runs = runsOf2(lines, all.length).map((run) => ({ lines: run.map((number) => ({ number, text: all[number - 1] })) }));
-  if (runs.length === 0) return null;
-  let keys = runs.flatMap((run) => run.lines.map((line) => line.number)), tokensOf2 = (value) => charsToTokens(value, ctp), A = { tokens: tokensOf2(renderFileEvidence(resourceKey, { totalLines: all.length, runs }).text), shown: keys }, header = headerOf(resourceKey, all.length), clipped = clipLines(runs.flatMap((run) => run.lines), { budget: budgets.R, tokensOf: tokensOf2 }), R = { tokens: tokensOf2([header, ...clipped.rows].join(`
-`)), shown: clipped.shown };
-  return { resourceKey, text, all, keys, tokensOf: tokensOf2, header, A, R };
-}
-function symbolTierOf({ resourceKey, text, all, keys, tokensOf: tokensOf2, header, R }, { symbols, budgets }) {
+function modelOf({ resourceKey, text, usable }, { symbols, onDiagnostic }) {
   let ext = extname(resourceKey);
-  if (!symbols?.supports(ext)) return R;
-  let { owner, groups } = groupsOf(keys, symbols.extract(text, ext));
-  if (groups.length === 0) return R;
-  let parts = [], shown = /* @__PURE__ */ new Set();
-  for (let instance of groups) {
-    let clip = groupRows({ instance, keys, owner, all }, { budget: budgets.S, tokensOf: tokensOf2 });
-    parts.push(`${instance.name} (lines ${instance.startLine}\u2013${instance.endLine})`, ...clip.rows);
-    for (let number of clip.shown) shown.add(number);
-  }
-  return { tokens: tokensOf2([header, ...parts].join(`
-`)), shown: [...shown].sort((a, b) => a - b) };
+  if (symbols?.supports(ext) && symbols.eligible?.(text) !== !1)
+    try {
+      let model = symbols.extract(text, ext);
+      if (model != null) return model;
+      throw new Error("the port gave no structure model");
+    } catch (error) {
+      onDiagnostic(diagnostic3("tree_unavailable", resourceKey, error));
+    }
+  return usable.map((line) => ({ lines: [line], lowPriority: !1, head: !1, bodies: [] }));
 }
-function createFileValuation({ tree, symbols, limits, budgets }) {
-  let deps = { symbols, budgets };
+function filled({ all, usable }, model, threshold) {
+  let costOf = (lines) => lines.map((number) => rowOf({ number, text: all[number - 1] })).join(`
+`).length;
+  return fillStructure(model, new Set(usable), threshold, costOf);
+}
+function createFileValuation({ tree, symbols, limits, thresholds, onDiagnostic }) {
+  if (symbols != null && typeof onDiagnostic != "function") throw new Error("file valuation invariant: a symbol port needs an onDiagnostic callback");
+  let deps = { symbols, onDiagnostic };
+  function valueOfEvidence(evidence, ctp) {
+    let model = modelOf(evidence, deps), value = { A: tokensOf2(evidence, evidence.usable, ctp) };
+    for (let tier of FILLED_TIERS) value[tier] = tokensOf2(evidence, filled(evidence, model, thresholds[tier]), ctp);
+    return { R: value.R, S: value.S, B: value.B, A: value.A };
+  }
   function capture({ resourceKey, lines, ctp }) {
     let worthless = { needs: null, value: () => WORTHLESS }, stat = tree.stat(resourceKey);
     if (stat === null || !stat.isFile) return worthless;
     let judged = readableText(tree, resourceKey, stat, limits);
     if (judged.status !== "readable") return worthless;
-    let evidence = evidenceOf({ resourceKey, text: judged.text, lines: [...lines], ctp }, deps);
+    let evidence = evidenceOf({ resourceKey, text: judged.text, lines: [...lines] });
     if (evidence === null) return worthless;
-    let ext = extname(resourceKey), outlined = symbols?.supports(ext) === !0 && symbols.eligible?.(judged.text) !== !1;
+    let ext = extname(resourceKey);
     return {
-      needs: outlined && symbols.loaded?.(ext) === !1 ? ext : null,
-      value: () => ({ R: evidence.R.tokens, S: (outlined ? symbolTierOf(evidence, deps) : evidence.R).tokens, A: evidence.A.tokens })
+      needs: symbols?.supports(ext) === !0 && symbols.eligible?.(judged.text) !== !1 && symbols.loaded?.(ext) === !1 ? ext : null,
+      value: () => valueOfEvidence(evidence, ctp)
     };
   }
   return {
     /**
      * `lines` are the line keys the scratch holds of `resourceKey`; those outside `1..total` of the file as the disk has
      * it are dropped. A file that is missing, is not a file or cannot be read, or has no usable line, is worth zero.
-     * @returns {{ R: number, S: number, A: number }}
+     * @returns {{ R: number, S: number, B: number, A: number }}
      */
     valueOf: (request) => capture(request).value(),
     /**
-     * What `valueOf` answers, split where it first needs the grammar: the text, the lines and the policy are taken here, and `value()` prices S from them alone,
-     * the file and the caller's lines read no more. `needs` is the extension of the grammar the port supports and has not loaded when a line is usable and the text is one the port outlines (`eligible`), else null; a text it never outlines is priced at S as at R;
-     * `value()` with that grammar missing goes out with the port's own fault.
-     * @returns {{ needs: ?string, value: () => { R: number, S: number, A: number } }}
+     * What `valueOf` answers, split where it first needs the grammar: the text, the lines and the policy are taken here, and `value()` prices from them alone,
+     * the file and the caller's lines read no more. `needs` is the extension of the grammar the port supports and has not loaded when a line is usable and the text is one the port outlines (`eligible`), else null;
+     * `value()` with that grammar still missing prices R, S and B as a file with no tree and reports the tree it could not have.
+     * @returns {{ needs: ?string, value: () => { R: number, S: number, B: number, A: number } }}
      */
     capture,
     /**
-     * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read: none
-     * at N, and at A, R and S the lines the rows of that tier's estimate are made of, the head lines S supplies among them.
-     * A and R stand on no symbol, so they need no grammar. Nothing is read here, and none is stored.
-     * @returns {number[]}
+     * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read, which are the lines
+     * of the rendering its value prices: none at N, every usable attributed line at A, and the fill's at R, S and B, an empty list where
+     * the fill takes none. Null where the file has no usable attributed line, whatever the tier. A needs no tree, and R, S and B wait for
+     * none: with the tree not to be had now they select as a file with no tree. Nothing is read here, and none is stored.
+     * @returns {?number[]}
      */
-    selectedLinesOf({ resourceKey, text, lines, tier, ctp }) {
-      if (tier === "N") return [];
-      let evidence = evidenceOf({ resourceKey, text, lines, ctp }, deps);
-      return evidence === null ? [] : [...tier === "S" ? symbolTierOf(evidence, deps).shown : evidence[tier].shown].sort((a, b) => a - b);
+    selectedLinesOf({ resourceKey, text, lines, tier }) {
+      let evidence = evidenceOf({ resourceKey, text, lines });
+      return evidence === null ? null : tier === "N" ? [] : tier === "A" ? evidence.usable : filled(evidence, modelOf(evidence, deps), thresholds[tier]);
     }
   };
 }
-function createFileValues({ interpreter, tree, symbols, limits }) {
-  let valuation = createFileValuation({ tree, symbols, limits, budgets: FILE_SCORE_BUDGETS });
+function createFileValues({ interpreter, tree, symbols, limits, onDiagnostic }) {
+  let valuation = createFileValuation({ tree, symbols, limits, thresholds: FILE_FILL_THRESHOLDS, onDiagnostic });
   function captureAll({ scratch, resourceKeys, ctp }) {
     let captured = [];
     for (let resourceKey of resourceKeys) {
@@ -25386,14 +25376,16 @@ function createFileValues({ interpreter, tree, symbols, limits }) {
       });
     },
     /**
-     * `valueFiles` taken in two steps: the files are read and captured now, `wait` is null when no grammar is needed, else a function that starts the loads of the grammars the files with a usable line need and answers the promise that settles once they are loaded,
-     * and `settle()` prices the entries from what was captured.
-     * @returns {{ wait: ?(() => Promise<void>), settle: () => { resourceKey: string, R: number, S: number, A: number }[] }}
+     * `valueFiles` taken in two steps: the files are read and captured now, `wait` is null when no grammar is needed, else a function that starts the loads of the grammars the files with a usable line need and answers the promise that resolves once each load has ended,
+     * a load that fails reported under its extension and cause and kept no further, and `settle()` prices the entries from what was captured, a file whose grammar did not load as one with no tree.
+     * @returns {{ wait: ?(() => Promise<void>), settle: () => { resourceKey: string, R: number, S: number, B: number, A: number }[] }}
      */
     prepare(request) {
       let captured = captureAll(request), needed = [...new Set(captured.map(({ needs }) => needs).filter((ext) => ext !== null))];
       return {
-        wait: needed.length === 0 ? null : () => Promise.all(needed.map((ext) => symbols.load(ext))).then(() => {
+        wait: needed.length === 0 ? null : () => Promise.all(needed.map((ext) => symbols.load(ext).catch((error) => {
+          onDiagnostic(diagnostic3("grammar_load_failed", ext, error));
+        }))).then(() => {
         }),
         settle: () => captured.map(({ resourceKey, value }) => ({ resourceKey, ...value() }))
       };
@@ -25401,27 +25393,26 @@ function createFileValues({ interpreter, tree, symbols, limits }) {
   } : null;
   return {
     /**
-     * An entry `{ resourceKey, R, S, A }` for each of `resourceKeys` the scratch has an entry of, in the order of the keys,
+     * An entry `{ resourceKey, R, S, B, A }` for each of `resourceKeys` the scratch has an entry of, in the order of the keys,
      * the shape of a `file-values` record's `values`; a key with no entry is left out, and one whose held set has no line
-     * is worth zero. A fault of the symbol port goes out as it is.
-     * @returns {{ resourceKey: string, R: number, S: number, A: number }[]}
+     * is worth zero.
+     * @returns {{ resourceKey: string, R: number, S: number, B: number, A: number }[]}
      */
     valueFiles: (request) => captureAll(request).map(({ resourceKey, value }) => ({ resourceKey, ...value() })),
-    /** `selectedLinesOf` of the valuation `valueFiles` prices by, the same budgets and port. */
+    /** `selectedLinesOf` of the valuation `valueFiles` prices by, the same thresholds and port. */
     selectedLinesOf: valuation.selectedLinesOf,
     /** `{ warm, prepare }` over a port that loads its grammars on demand (`load` and `loaded` beside `supports` and `extract`), else null. */
     lazy
   };
 }
-var WORTHLESS, spanOf, init_file_valuation = __esm({
+var FILLED_TIERS, WORTHLESS, DIAGNOSTIC_SCOPE2, messageOf, diagnostic3, init_file_valuation = __esm({
   "lib/file-valuation.js"() {
     init_constants();
     init_line_align();
-    init_line_clip();
+    init_structure_fill();
     init_token_estimate();
     init_working_tree_text();
-    WORTHLESS = Object.freeze({ R: 0, S: 0, A: 0 });
-    spanOf = (instance) => instance.endLine - instance.startLine;
+    FILLED_TIERS = ["R", "S", "B"], WORTHLESS = Object.freeze({ R: 0, S: 0, B: 0, A: 0 }), DIAGNOSTIC_SCOPE2 = "file-valuation", messageOf = (error) => error instanceof Error ? error.message : String(error), diagnostic3 = (code, subject, error) => ({ scope: DIAGNOSTIC_SCOPE2, code, message: `${subject}: ${messageOf(error)}` });
   }
 });
 
@@ -25657,7 +25648,7 @@ var ROOT_HEADLINE_JOIN, init_turn_browse = __esm({
 function collapseRuns(entries) {
   let runs = [], from = null, to = null;
   for (let entry of entries) {
-    let n = positionOf2(entry);
+    let n = positionOf(entry);
     if (to !== null && n === to + 1) {
       to = n;
       continue;
@@ -25681,17 +25672,17 @@ function parseLineagePositions(text) {
   return ranges.some(([from, to]) => from > to) ? null : ranges;
 }
 function selectLineagePositions(entries, ranges) {
-  let positions = entries.map(positionOf2), inside = ([from, to], n) => n >= from && n <= to;
+  let positions = entries.map(positionOf), inside = ([from, to], n) => n >= from && n <= to;
   return ranges.every((range) => {
     let [from, to] = range;
     return positions.filter((n) => inside(range, n)).length === to - from + 1;
   }) ? entries.filter((_, i) => ranges.some((range) => inside(range, positions[i]))) : null;
 }
-var positionOf2, runOf2, ITEM, POSITIONS, init_lineage_headlines = __esm({
+var positionOf, runOf2, ITEM, POSITIONS, init_lineage_headlines = __esm({
   "lib/lineage-headlines.js"() {
     init_constants();
     init_turn_history_budget();
-    positionOf2 = (entry) => Number(entry.label.slice(1)), runOf2 = (from, to) => ({ label: from === to ? `S${from}` : `S${from}-S${to}`, omitted: !0 });
+    positionOf = (entry) => Number(entry.label.slice(1)), runOf2 = (from, to) => ({ label: from === to ? `S${from}` : `S${from}-S${to}`, omitted: !0 });
     ITEM = "[1-9][0-9]*(?:-[1-9][0-9]*)?", POSITIONS = new RegExp(`^${ITEM}(?:,${ITEM})*$`);
   }
 });
@@ -25783,9 +25774,9 @@ var quotedTiers, INVALID_SCORES_MESSAGE, APPLY_SCORES_WORDS, INVALID_BUCKET_FILE
     init_resource_key();
     init_resource_list();
     quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator), INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`, APPLY_SCORES_WORDS = {
-      tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill counts at N or A, and an R or S for it counts as N.",
+      tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it; get_score_candidates lists the resources and the tiers.",
       scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
-      others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out; omit to leave them unchanged`
+      others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out, a skill left out under any of them but A; omit to leave them unchanged`
     };
     INVALID_BUCKET_FILE_MESSAGE = "Body must contain { path: string }", NOT_HELD_MESSAGE = "The path is not held in the current context.";
   }
@@ -25820,6 +25811,12 @@ function cRatioFor(modelId, ttl) {
   let hit = C_RATIO_TABLE.find((r) => r.match.test(modelId));
   return hit ? typeof hit.ratio == "number" ? hit.ratio : Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio["5m"] : DEFAULT_C_RATIO;
 }
+function promptCacheIdleTtlMsFor(modelId, ttl) {
+  let tier = ttl === "5m" ? "short" : ttl === "1h" ? "long" : null;
+  if (tier === null || typeof modelId != "string" || modelId.trim() === "") return null;
+  let windows = PROMPT_CACHE_IDLE_TTL_TABLE.find((row) => modelId.search(row.match) !== -1)?.ttlMs, ms = windows && Object.hasOwn(windows, tier) ? windows[tier] : null;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
 function contextCapacityFor(modelId) {
   let hit = CONTEXT_WINDOW_TABLE.find((r) => r.match.test(modelId));
   return hit ? hit.window : DEFAULT_CONTEXT_WINDOW;
@@ -25837,6 +25834,7 @@ function modelPolicyFor(modelId, ttl) {
     ctp: ctpFor(id),
     cRatio: cRatioFor(id, ttl),
     contextCapacity: contextCapacityFor(id),
+    promptCacheIdleTtlMs: promptCacheIdleTtlMsFor(modelId, ttl),
     get pricing() {
       return pricingFor();
     }
@@ -25992,8 +25990,8 @@ function renderBr(br) {
   return pct > 99 ? "b+99%" : `b+${String(pct).padStart(2, "0")}%`;
 }
 function renderMeterV3(walletPhase) {
-  let phase = Math.min(0.999999, Math.max(0, walletPhase ?? 0)), pct = Math.floor(phase * 100), filled = Math.floor(phase * BAR_WIDTH);
-  return `${"\u2593".repeat(filled) + "\u2591".repeat(BAR_WIDTH - filled)}${(pct + "%").padEnd(3)}`;
+  let phase = Math.min(0.999999, Math.max(0, walletPhase ?? 0)), pct = Math.floor(phase * 100), filled2 = Math.floor(phase * BAR_WIDTH);
+  return `${"\u2593".repeat(filled2) + "\u2591".repeat(BAR_WIDTH - filled2)}${(pct + "%").padEnd(3)}`;
 }
 function renderBackstopProgress(rl) {
   let rm = rl?.rentMeter;
@@ -26080,7 +26078,7 @@ var package_default, init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.12.1",
+      version: "0.12.2",
       description: "Local Claude Code context-cost monitor, transcript replay, buckets, and handoff",
       type: "module",
       license: "MIT",
@@ -26380,7 +26378,7 @@ async function searchTranscripts({
   dialogueSource,
   dialogueProjection
 }) {
-  let sources = labelHistorySources(lineage), readSource = createHistoryReader({ dialogueSource, dialogueProjection }), needle = foldAscii(String(q)), wire = (ranges, truncated2) => ({ found: !0, ranges, truncated: truncated2 }), groupsOf2 = (matches) => {
+  let sources = labelHistorySources(lineage), readSource = createHistoryReader({ dialogueSource, dialogueProjection }), needle = foldAscii(String(q)), wire = (ranges, truncated2) => ({ found: !0, ranges, truncated: truncated2 }), groupsOf = (matches) => {
     let out = [], index = null, byTurn = /* @__PURE__ */ new Map();
     for (let m of matches) {
       m.index !== index && (index = m.index, byTurn = /* @__PURE__ */ new Map());
@@ -26410,7 +26408,7 @@ async function searchTranscripts({
       },
       matches: inner
     }));
-  }, wireOf = (matches) => wire(groupsOf2([...matches].reverse()), !1), retained = [], truncated = !1;
+  }, wireOf = (matches) => wire(groupsOf([...matches].reverse()), !1), retained = [], truncated = !1;
   scan:
     for await (let { entry, folds, turns } of sessionsToScan(sources, scope, readSource)) {
       let membership = null, recordByHead = null, headFolds = null;
@@ -26439,7 +26437,7 @@ async function searchTranscripts({
         retained.push(candidate);
       }
     }
-  return retained.length === 0 && !truncated ? { found: !1 } : wire(groupsOf2([...retained].reverse()), truncated);
+  return retained.length === 0 && !truncated ? { found: !1 } : wire(groupsOf([...retained].reverse()), truncated);
 }
 async function locateRanges({ store, lineage, q, dialogueSource, dialogueProjection }) {
   if (!store.turnFtsAvailable()) throw locateUnavailable();
@@ -26968,12 +26966,12 @@ function nodeWorkingTree() {
     cacheChars: WORKING_TREE_CACHE_CHARS
   }), sharedWorkingTree;
 }
-function interpretersFor({ workingTree, cwd, symbols }) {
+function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
   let tree = workingTree ?? nodeWorkingTree(), attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS }), interpreter = createToolEvidenceInterpreter({
     attribution,
     profile: dshToolEvidenceProfile,
     limits: ATTRIBUTION_LIMITS
-  }), { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  }), { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
   return {
     valueFiles,
     lazyValues: lazy,
@@ -26993,10 +26991,11 @@ function composeWatcher({
   cacheTtl,
   workingTree,
   symbols = null,
+  onDiagnostic,
   persistResourceScores = !1
 }) {
-  let dialogueSource = createDshDialogueSource({ readSession }), dialogueProjection = createDshDialogueProjection(), { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols }), scratchView = createScratchView(), policyFor = (modelId) => {
-    let policy = modelPolicyFor(modelId, cacheTtl() ?? "5m"), saved = loadPricingOverride(modelId);
+  let dialogueSource = createDshDialogueSource({ readSession }), dialogueProjection = createDshDialogueProjection(), { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic }), scratchView = createScratchView(), policyFor = (modelId) => {
+    let policy = modelPolicyFor(modelId, cacheTtl()), saved = loadPricingOverride(modelId);
     return saved && (policy.cRatio = saved.ratio), policy;
   }, watcher = new SessionWatcher({
     sessionId,
@@ -27108,12 +27107,12 @@ function nodeWorkingTree2() {
     cacheChars: WORKING_TREE_CACHE_CHARS
   }), sharedWorkingTree2;
 }
-function interpretersFor2({ workingTree, projectRoot, symbols }) {
+function interpretersFor2({ workingTree, projectRoot, symbols, onDiagnostic }) {
   let tree = workingTree ?? nodeWorkingTree2(), attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS }), interpreter = createToolEvidenceInterpreter({
     attribution,
     profile: claudeCodeToolEvidenceProfile,
     limits: ATTRIBUTION_LIMITS
-  }), { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  }), { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
   return {
     valueFiles,
     lazyValues: lazy,
@@ -27141,6 +27140,7 @@ function createWatcherComposition({
   now = () => Date.now(),
   workingTree,
   symbols = null,
+  onDiagnostic,
   persistResourceScores = !1
 } = {}) {
   let {
@@ -27153,7 +27153,7 @@ function createWatcherComposition({
     lazyValues,
     selectLines,
     readText
-  } = interpretersFor2({ workingTree, projectRoot, symbols });
+  } = interpretersFor2({ workingTree, projectRoot, symbols, onDiagnostic });
   return new SessionWatcher({
     sessionId,
     sourceLocator,
@@ -27194,7 +27194,22 @@ function createWatcherComposition({
     now
   });
 }
-function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join6(__dirname, "public"), store = null, disableTelemetrySweep = !1, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId }) {
+function createDiagnosticsOutlet() {
+  let reportedDiagnosticCodes = /* @__PURE__ */ new Set();
+  return function(diagnostics) {
+    for (let entry of diagnostics ?? []) {
+      let code = entry?.code ?? "unknown";
+      if (!(reportedDiagnosticCodes.has(code) && !process.env.SW_DEBUG)) {
+        if (reportedDiagnosticCodes.add(code), code === "multiple_load_tokens") {
+          console.error("[telemetry] multiple load_handoff tokens in one step; keeping first");
+          continue;
+        }
+        console.error(`[${entry?.scope ?? "diagnostic"}] ${code}: ${entry?.message ?? ""}`);
+      }
+    }
+  };
+}
+function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join6(__dirname, "public"), store = null, disableTelemetrySweep = !1, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId, recordDiagnostics = createDiagnosticsOutlet() }) {
   let app = (0, import_express.default)(), startMs = Date.now(), sseClients = /* @__PURE__ */ new Set(), server = createHttpServer(app), resolveStore = () => store || getStore(), dialogueSource = injectedDialogueSource || createClaudeCodeDialogueSource(), dialogueProjection = createClaudeCodeDialogueProjection(), history = { dialogueSource, dialogueProjection, notice: TURN_NOTICE }, formatLoadedHandoff = (core) => loadedHandoffPayload(core, {
     store: resolveStore(),
     turnPageBuilder: injectedTurnPageBuilder,
@@ -27226,19 +27241,6 @@ function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId 
   let ownerFatalNotified = !1;
   function failOwner(error) {
     ownerFatalNotified || (ownerFatalNotified = !0, pollTimer && (clearInterval(pollTimer), pollTimer = null), onOwnerFatal && onOwnerFatal(error));
-  }
-  let reportedDiagnosticCodes = /* @__PURE__ */ new Set();
-  function recordDiagnostics(diagnostics) {
-    for (let entry of diagnostics ?? []) {
-      let code = entry?.code ?? "unknown";
-      if (!(reportedDiagnosticCodes.has(code) && !process.env.SW_DEBUG)) {
-        if (reportedDiagnosticCodes.add(code), code === "multiple_load_tokens") {
-          console.error("[telemetry] multiple load_handoff tokens in one step; keeping first");
-          continue;
-        }
-        console.error(`[${entry?.scope ?? "diagnostic"}] ${code}: ${entry?.message ?? ""}`);
-      }
-    }
   }
   let inflight = null;
   function track(promise) {
@@ -28120,7 +28122,7 @@ function parseCliArgs(argv) {
 }
 
 // bin/session-watcher.js
-var VERSION = "0.12.1", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
+var VERSION = "0.12.2", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
 if (isMain) {
   let args = parseCliArgs(process.argv.slice(2));
   args.command === "help" && (console.log(`Usage: session-watcher <command> [options]

@@ -1,11 +1,10 @@
-// The Claude Code owner's symbol grammars over its own host (`createServer`) and the real Claude Code composition: the owner loads a grammar when a point of its Source needs one, and a frame that waits for it is applied whole once it is loaded, with nothing of the frame in sight before. The first frame lands before anything is published, a tick that finds a frame waiting is dropped, not queued, a rotation takes its place behind the frame, and an owner that has stopped applies nothing.
+// The Claude Code owner's symbol grammars over its own host (`createServer`) and the real Claude Code composition: the owner loads a grammar when a point of its Source needs one, and a frame that waits for it is applied whole once it is loaded, with nothing of the frame in sight before. The first frame lands before anything is published, a tick that finds a frame waiting is dropped, not queued, a rotation takes its place behind the frame, a grammar that cannot be loaded leaves the frame applied, the file valued as one with no tree and the owner going on, and an owner that has stopped applies nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { _setServerTestClock } from '../server.js';
 import { composeForTranscript } from './helpers/server-boot.js';
 import { gatedPort } from './helpers/gated-port.js';
 import { CLAUDE_ASCII_PER_TOKEN, claudeCodeGrammarSource, FIRST_STOCK, grammarCounts } from './helpers/grammar-fixture.js';
@@ -36,7 +35,7 @@ function baselineAt(watcher, file, tier) {
   return watcher.getHistory()[1].bDefault;
 }
 
-test('the first frame that holds a file of a grammar not loaded lands before the owner publishes anything, and its point reads S and R apart', async (t) => {
+test('the first frame that holds a file of a grammar not loaded lands before the owner publishes anything, and its point reads R by the tree', async (t) => {
   const box = sandbox(t, 'sid-start');
   writeFileSync(box.transcriptPath, box.call + box.result + box.point);
   const port = gatedPort();
@@ -51,22 +50,29 @@ test('the first frame that holds a file of a grammar not loaded lands before the
   assert.equal(watcher.getHistory().length, 2, 'the whole Source landed');
   const counts = grammarCounts(box.file, CLAUDE_ASCII_PER_TOKEN, '\t');
   const atR = baselineAt(watcher, box.file, 'R');
-  const atS = baselineAt(watcher, box.file, 'S');
-  assert.ok(Math.abs(atR - (FIRST_STOCK + counts.R)) < 1e-6, `R: ${atR}`);
-  assert.ok(Math.abs(atS - (FIRST_STOCK + counts.S)) < 1e-6, `S: ${atS}`);
-  assert.notEqual(atS, atR);
+  assert.ok(Math.abs(atR - (FIRST_STOCK + counts.treeR)) < 1e-6, `R: ${atR}`);
+  assert.ok(Math.abs(baselineAt(watcher, box.file, 'A') - (FIRST_STOCK + counts.A)) < 1e-6, 'A');
 });
 
-test('a grammar that cannot be loaded for the first frame rejects `started` with the cause and applies nothing', async (t) => {
+test('a grammar that cannot be loaded for the first frame resolves `started` with the frame applied, values the file as one with no tree and reports the load and the tree', async (t) => {
   const box = sandbox(t, 'sid-start-failed');
   writeFileSync(box.transcriptPath, box.call + box.result + box.point);
   const port = gatedPort();
-  const { handle, watcher } = boot(t, box, 'sid-start-failed', { symbols: port });
-  const cause = new Error('symbol grammars not loaded: tree-sitter-javascript.wasm');
-  port.fail(cause);
-  await assert.rejects(handle.started, { message: cause.message });
-  assert.deepEqual(watcher.getHistory(), []);
-  assert.deepEqual(handle.publishedDiscoveryPaths(), []);
+  const reported = [];
+  const fatals = [];
+  const { handle, watcher } = boot(t, box, 'sid-start-failed', { symbols: port, onDiagnostic: entry => reported.push(entry), onOwnerFatal: error => fatals.push(error.message) });
+  const cause = 'symbol grammars not loaded: tree-sitter-javascript.wasm';
+  port.fail(new Error(cause));
+  await handle.started;
+  assert.deepEqual(fatals, []);
+  assert.equal(watcher.getHistory().length, 2, 'the whole Source landed');
+  assert.deepEqual(reported, [
+    { scope: 'file-valuation', code: 'grammar_load_failed', message: `.js: ${cause}` },
+    { scope: 'file-valuation', code: 'tree_unavailable', message: `${box.file}: symbol grammar for .js is not loaded` },
+  ]);
+  const counts = grammarCounts(box.file, CLAUDE_ASCII_PER_TOKEN, '\t');
+  const atR = baselineAt(watcher, box.file, 'R');
+  assert.ok(Math.abs(atR - (FIRST_STOCK + counts.truncatedR)) < 1e-6, `R is the head of the lines: ${atR}`);
 });
 
 test('a live frame that waits for a grammar is applied whole when it is loaded, and the tick behind it is dropped, its rows read by the next one', async (t) => {
@@ -121,21 +127,28 @@ test('a rotation requested while a frame waits for a grammar is applied behind t
   assert.deepEqual(held, [box.file], 'and it holds the file of the frame that landed ahead of the rotation');
 });
 
-test('a grammar that cannot be loaded for a live frame is owner-fatal once, and an owner that has stopped applies nothing of a frame that waited', async (t) => {
-  const box = sandbox(t, 'sid-fatal');
+test('a grammar that cannot be loaded for a live frame is no owner fatal: the frame is applied, the file valued as one with no tree and the load reported, and an owner that has stopped applies nothing of a frame that waited', async (t) => {
+  const box = sandbox(t, 'sid-unloadable');
   writeFileSync(box.transcriptPath, box.call);
   const fatals = [];
+  const reported = [];
   const port = gatedPort();
-  const { handle, watcher } = boot(t, box, 'sid-fatal', { symbols: port, pollIntervalMs: 10, onOwnerFatal: error => fatals.push(error.message) });
+  const { handle, watcher, pump } = boot(t, box, 'sid-unloadable', { symbols: port, onOwnerFatal: error => fatals.push(error.message), onDiagnostic: entry => reported.push(entry) });
   await handle.started;
   appendFileSync(box.transcriptPath, box.result + box.point);
-  port.fail(new Error('symbol grammars not loaded: tree-sitter-javascript.wasm'));
-  _setServerTestClock(performance.now() + 1e9);
-  handle.startPolling();
-  while (fatals.length === 0) await settled();
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.deepEqual(fatals, ['symbol grammars not loaded: tree-sitter-javascript.wasm'], 'the owner is told once');
-  assert.equal(watcher.getHistory().length, 1);
+  const waiting = pump();
+  assert.ok(waiting instanceof Promise);
+  const cause = 'symbol grammars not loaded: tree-sitter-javascript.wasm';
+  port.fail(new Error(cause));
+  await waiting;
+  assert.deepEqual(fatals, []);
+  assert.equal(watcher.getHistory().length, 2, 'the frame landed');
+  assert.deepEqual(reported.map(({ code }) => code), ['grammar_load_failed', 'tree_unavailable']);
+  assert.ok(Math.abs(baselineAt(watcher, box.file, 'R') - (FIRST_STOCK + grammarCounts(box.file, CLAUDE_ASCII_PER_TOKEN, '\t').truncatedR)) < 1e-6, 'R is the head of the lines');
+  const later = `${JSON.stringify({ ...JSON.parse(box.point), uuid: 'a3', parentUuid: 'a2', message: { ...JSON.parse(box.point).message, id: 'm3' } })}\n`;
+  appendFileSync(box.transcriptPath, later);
+  await pump();
+  assert.equal(watcher.getHistory().length, 3, 'polling goes on');
 
   const box2 = sandbox(t, 'sid-stopped');
   writeFileSync(box2.transcriptPath, box2.call);

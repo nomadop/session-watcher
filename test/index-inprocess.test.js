@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+import { CLAUDE_ASCII_PER_TOKEN, GRAMMAR_FILE_LINES, GRAMMAR_FILE_TEXT, grammarCounts } from './helpers/grammar-fixture.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const INDEX_JS = join(__dirname, '..', 'index.js');
@@ -353,7 +355,7 @@ test('[delta] an unclassified application exception is owner-fatal instead of di
   }
 });
 
-// A step whose call reads `file` whole, chained onto `parent`: the point it states values the file at S, which reaches the symbol port.
+// A step whose call reads `file`, whose text is `GRAMMAR_FILE_TEXT`, whole, chained onto `parent`: the point after it values the file at R, which reaches the symbol port.
 function readStep(parent, file, cacheRead) {
   const tag = `ix${++stepSeq}`;   // `leafOf` names the result row by this tag
   return [
@@ -368,7 +370,7 @@ function readStep(parent, file, cacheRead) {
     }),
     JSON.stringify({
       type: 'user', uuid: `r-${tag}`, parentUuid: `u-${tag}`, isSidechain: false,
-      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t-${tag}`, content: '1\texport function f() {}\n2\texport const x = 1;' }] },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t-${tag}`, content: GRAMMAR_FILE_LINES.map((line, at) => `${at + 1}\t${line}`).join('\n') }] },
     }),
   ].map(line => line + '\n').join('');
 }
@@ -376,56 +378,80 @@ function readStep(parent, file, cacheRead) {
 const SYMBOL_FAULT = join(__dirname, 'helpers', 'fail-symbol-extract.js');
 
 // The loaded grammars fail to parse while a point is valued: the symbol port is the real one with a throwing `extract`, so the fault is the parser's own, not a bad grammar file or a bad text.
-test('[delta] a symbol extraction fault while the Source is rebuilt at startup is an owner startup failure: nonzero exit and no discovery record', async () => {
+const TREE_FAULT_LINE = /\[file-valuation\] tree_unavailable: .*sym\.js: injected symbol extraction fault/;
+
+// The resource key of the held file `sym.js`.
+const symKeyOf = async port => (await (await fetch(`http://127.0.0.1:${port}/api/score-candidates`)).json()).candidates.find(candidate => candidate.key.endsWith('sym.js')).key;
+
+// The baseline the owner's `at`-th point states with the held file `sym.js` scored `tier`.
+async function baselineOfSymAt(port, at, tier) {
+  const key = await symKeyOf(port);
+  const scored = await fetch(`http://127.0.0.1:${port}/api/user-overrides`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scores: { [key]: tier } }),
+  });
+  assert.equal(scored.status, 200, await scored.text());
+  return (await (await fetch(`http://127.0.0.1:${port}/api/history`)).json())[at].bDefault;
+}
+
+// What R of `sym.js` counts at the owner's `at`-th point, read as how far under A's count it stands: the point's other stock is the same at either tier.
+async function rOfSymAt(port, at) {
+  const { A } = grammarCounts(await symKeyOf(port), CLAUDE_ASCII_PER_TOKEN, '\t');
+  return A - (await baselineOfSymAt(port, at, 'A') - await baselineOfSymAt(port, at, 'R'));
+}
+const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-6, `${what}: ${actual} is not ${expected}`);
+
+test('[delta] a symbol extraction fault while the Source is rebuilt at startup values the file as one with no tree: the owner starts, serves every point and writes the tree it could not have', async () => {
   const box = sandbox('symfault-start');
   const file = join(box.dir, 'sym.js');
-  writeFileSync(file, 'export function f() {}\nexport const x = 1;\n');
+  writeFileSync(file, GRAMMAR_FILE_TEXT);
   const marker = join(box.dir, 'fault');
   writeFileSync(marker, '');
   writeFileSync(box.transcriptPath, measuredStep(null, 20000) + readStep(leafOf(), file, 25000) + measuredStep(leafOf(), 30000));
   const child = spawnMcp({ ...box.env, SW_TEST_SYMBOL_FAULT: marker }, { preload: SYMBOL_FAULT });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk; });
-  const exit = new Promise(resolve => child.on('exit', code => resolve(code)));
   try {
-    const code = await Promise.race([exit, sleep(10000).then(() => 'timeout')]);
-    assert.equal(code, 1, `the owner exits 1 rather than serving a Source it could not value\n${stderr}`);
-    assert.match(stderr, /fatal: owner startup failed — .*injected symbol extraction fault/);
-    assert.equal(existsSync(box.stateFile), false, 'the owner never published a record');
+    assert.ok(await waitFor(() => existsSync(box.stateFile)), `the owner started\n${stderr}`);
+    const { port } = JSON.parse(readFileSync(box.stateFile, 'utf8'));
+    assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/history`)).json()).length, 3, 'every point of the Source is served');
+    assert.match(stderr, TREE_FAULT_LINE);
+    near(await rOfSymAt(port, 2), grammarCounts(await symKeyOf(port), CLAUDE_ASCII_PER_TOKEN, '\t').truncatedR, 'R is the head of the lines');
+    assert.equal(child.exitCode, null, 'the owner keeps running');
   } finally { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
 });
 
-test('[delta] a symbol extraction fault on a later frame is owner-fatal: nonzero exit, and the open segment is not archived', async () => {
+test('[delta] a symbol extraction fault on a later frame values the file as one with no tree: the frame is applied, the tree it could not have is written, polling goes on and the next point of the file takes its tree', async () => {
   const box = sandbox('symfault-poll');
   const file = join(box.dir, 'sym.js');
-  writeFileSync(file, 'export function f() {}\nexport const x = 1;\n');
+  writeFileSync(file, GRAMMAR_FILE_TEXT);
   const marker = join(box.dir, 'fault');
-  // A closed epoch first, so there is archived history the failure must leave as it is, then an open segment the file is read in.
-  writeFileSync(box.transcriptPath,
-    measuredStep(null, 20000)
-    + JSON.stringify({ type: 'user', uuid: 'c-sf', parentUuid: null, isSidechain: false,
-      isCompactSummary: true, timestamp: '2026-07-01T00:00:05Z',
-      message: { role: 'user', content: 'summary' } }) + '\n'
-    + readStep('c-sf', file, 25000));
+  writeFileSync(box.transcriptPath, measuredStep(null, 20000) + readStep(leafOf(), file, 25000));
   const child = spawnMcp({ ...box.env, SW_TEST_SYMBOL_FAULT: marker }, { preload: SYMBOL_FAULT });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk; });
-  const exit = new Promise(resolve => child.on('exit', code => resolve(code)));
   let watcher = null;
   try {
     assert.ok(await waitFor(() => existsSync(box.stateFile)), `the owner started with the grammars standing: the startup rebuild valued the file\n${stderr}`);
-    const closedBefore = await profilesOf(box.dir, box.sessionId);
-    assert.ok(closedBefore.length >= 1, 'precondition: an epoch archived during bootstrap');
-
+    const { port } = JSON.parse(readFileSync(box.stateFile, 'utf8'));
+    assert.doesNotMatch(stderr, TREE_FAULT_LINE, 'precondition: the startup frames had their trees');
     watcher = await attachSseClient(box.stateFile);
+    const apiCalls = async () => (await (await fetch(`http://127.0.0.1:${port}/api/status`)).json()).apiCalls;
+    const before = await apiCalls();
     writeFileSync(marker, '');
+    // The point of this step is the first to value the file the step before it read, so it meets the fault.
     appendFileSync(box.transcriptPath, readStep(leafOf(), file, 30000));
-    const code = await Promise.race([exit, sleep(8000).then(() => 'timeout')]);
-    assert.equal(code, 1, `the owner exits 1 on the frame it could not value\n${stderr}`);
-    assert.match(stderr, /\[session-watcher\] fatal: .*injected symbol extraction fault/);
-    assert.doesNotMatch(stderr, /owner startup failed/, 'the fault is the polling one, not a startup one');
-    const closedAfter = await profilesOf(box.dir, box.sessionId);
-    assert.deepEqual(closedAfter.map(p => p.segment), closedBefore.map(p => p.segment), 'the open segment did not archive');
+    assert.ok(await waitFor(async () => (await apiCalls()) > before), `the frame of the fault is applied\n${stderr}`);
+    assert.ok(await waitFor(() => TREE_FAULT_LINE.test(stderr)), stderr);
+    const counts = grammarCounts(await symKeyOf(port), CLAUDE_ASCII_PER_TOKEN, '\t');
+    near(await rOfSymAt(port, 2), counts.truncatedR, 'R is the head of the lines');
+    // The step of the fault read the file again, so the next point values it anew, with the parser standing again.
+    rmSync(marker);
+    const after = await apiCalls();
+    appendFileSync(box.transcriptPath, measuredStep(leafOf(), 35000));
+    assert.ok(await waitFor(async () => (await apiCalls()) > after), 'polling goes on');
+    near(await rOfSymAt(port, 3), counts.treeR, 'the next point of the file takes its tree');
+    near(await rOfSymAt(port, 2), counts.truncatedR, 'and the point of the fault keeps its reading');
+    assert.equal(child.exitCode, null);
   } finally {
     if (watcher) watcher.abort();
     try { child.kill('SIGKILL'); } catch { /* already gone */ }

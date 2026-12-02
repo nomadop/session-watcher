@@ -63,8 +63,9 @@ const SESSION_NOT_FOUND = 'SESSION_QUERY_SESSION_NOT_FOUND';
  * The host provides `CARRIER_EVIDENCE_SERVICE` (`carrier-evidence.js`), which the opt-in pi-ai entry's wrapped payload hook reports each serialization's closed result to, `CARRIER_SETTINGS_SERVICE`, which the entry asks whether the owner's Responses breakpoint switch is on, and `CARRIER_PREFIX_SERVICE`, which it asks at each call of the hook what a carrier opens with (`carrierPrefixOf` over the DSH wording table); the seal takes a scope of the evidence service around each summary request's stream, and the request's call record keeps what the scope held. The channel's `carrier-cache/status` and `carrier-cache/set` answer the owner alone from the one switch (`carrier-cache-switch.js`) the host builds over the `pluginManager`, `loader` and `llm` services and the pi-ai entry's service, each read at the call.
  * `carrierInstallTarget()` is the install target of the official carrier cache bundle (`carrier-cache-switch.js`), `{ spec, version }` or null; the plugin face gives the bundle's name at the version of its own `package.json`, and a composition that passes none leaves a profile without the bundle with no switch.
  * `turnNotesRoot` is the Turn Notes root.
- * `symbols` is a symbol port every watcher values files at S through, or absent: a port that loads the grammar a file's point needs when the point needs it (`load` and `loaded`) makes an entry whose frame waits for one apply once it is loaded and fail with `frame_application_failed` when it cannot be. Absent, no watcher has a port, so S reads as R, and no entry waits.
- * `grammars` is the DSH symbol grammars (`createSymbolGrammars` of `symbol-grammars.js`) and takes the place of `symbols`: the port every watcher values S through is the one it answers, synchronous and without a wait, which supports a format only while the optional grammar bundle that carries it stands validated, and the host mounts each group's provider injection on `ctx` and gives the owner's switch of the bundles to the channel's `grammar/status` and `grammar/set` over the `pluginManager` service, read at each call. A caller that passes none has neither.
+ * `symbols` is a symbol port every watcher takes the structure model of a file from, or absent: a port that loads the grammar a file's point needs when the point needs it (`load` and `loaded`) makes an entry whose frame waits for one apply once the load has ended. Absent, no watcher has a port, so every file is valued as one with no tree, and no entry waits.
+ * A file whose tree the port cannot give when a watcher values or selects it, its grammar not loaded or failing to load or its extraction throwing, is valued and selected as a file with no tree, and each time is one stderr line of the session (`writeDiagnostic`); the entry goes on.
+ * `grammars` is the DSH symbol grammars (`createSymbolGrammars` of `symbol-grammars.js`) and takes the place of `symbols`: the port every watcher takes the structure model of a file from is the one it answers, synchronous and without a wait, which supports a format only while the optional grammar bundle that carries it stands validated, and the host mounts each group's provider injection on `ctx` and gives the owner's switch of the bundles to the channel's `grammar/status` and `grammar/set` over the `pluginManager` service, read at each call. A caller that passes none has neither.
  * No handler or disposer throws into the host: a failure is a watcher's diagnostic or a stderr line.
  *
  * @returns {{ table: ReturnType<typeof createWatcherTable> }}
@@ -120,9 +121,10 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
     // The mode the child's projection answers, the one authority of whether a session's budget counts the qualified prefix; a host without the child has no mode to read.
     innerModeOn: sessionId => modeAccess?.read(sessionId)?.mode === 'on',
     cacheTtlFor: route => cacheTtlForRetention(readCacheRetention(route)),
-    // A host that passes neither `symbols` nor `grammars` has no port, so S reads as R and no entry waits.
+    // A host that passes neither `symbols` nor `grammars` has no port, so every file is valued as one with no tree and no entry waits.
     compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
-      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot, readSession, workingTree, symbols: grammars?.port ?? symbols, persistResourceScores: true,
+      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot, readSession, workingTree, symbols: grammars?.port ?? symbols,
+      onDiagnostic: diagnostic => writeDiagnostic(sessionId, diagnostic), persistResourceScores: true,
     }),
   });
   // The optional grammar bundles stand as their providers appear and leave; the port the watchers value through answers for what stands at each call.

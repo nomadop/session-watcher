@@ -139,6 +139,16 @@ describe('renderFileEvidence', () => {
     assert.ok(renderFileEvidence(PATH, { totalLines: 1, runs: [{ offset: 1, lines: [{ number: 1, text }] }] }).text.endsWith(`\n1: ${text}`));
   });
 
+  test('a run holds more lines than a call takes as arguments, shown whole or ended under a cap', () => {
+    const count = 1 << 18;
+    const run = { offset: 1, lines: Array.from({ length: count }, (_, index) => ({ number: index + 1, text: 'x' })) };
+    const whole = renderFileEvidence(PATH, { totalLines: count, runs: [run] });
+    assert.deepEqual(whole.shown, [count]);
+    const maxChars = Math.floor(whole.text.length / 2);
+    const capped = renderFileEvidence(PATH, { totalLines: count, runs: [run] }, { maxChars });
+    assert.ok(capped.shown[0] > 0 && capped.shown[0] < count && capped.text.length <= maxChars);
+  });
+
   describe('under a cap', () => {
     // Six lines of equal length, so a cap lands on a line boundary.
     const ROW = 'r'.repeat(40);

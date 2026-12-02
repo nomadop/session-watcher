@@ -24,8 +24,7 @@
 //   * no tool's input schema declares a `sessionId` (`rotate_session`'s `session_id` is its own parameter), and
 //     the probe log, which the child writes under SW_PROBE, records each `mcp` event without a
 //     `session_id_arg` key;
-//   * watcher_status answers `{ running, url, sessionId, reading }`, `reading` being `statusDigest` of the
-//     `GET /api/status` body and `sessionId` the server handle's current id, which `rotate_session` changes.
+//   * `watcher_status` reads `reading` and `cacheTtl` from `GET /api/status`, and `rotate_session` changes the id it reports.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -38,7 +37,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { userMessage, assistantObservation, usage, ts } from './helpers/transcript-fixtures.js';
 import { ccCallLog, ccReadResultText } from './helpers/attribution-fixtures.js';
-import { statusDigest } from '../lib/wire.js';
+import { scoreCandidatesText, statusDigest } from '../lib/wire.js';
 import { partsOfLine, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
 
 const INDEX_JS = join(dirname(fileURLToPath(import.meta.url)), '..', 'index.js');
@@ -298,11 +297,11 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     assert.ok(wrapped.recovery.length > 0);
   });
 
-  // The reply's `reading` against the digest of the status body the server answers straight after.
   const readingMatchesStatus = async (reply) => {
     const { status, body } = await childRequest('/api/status');
     assert.equal(status, 200);
     assert.deepEqual(reply.reading, JSON.parse(JSON.stringify(statusDigest(body))));
+    assert.equal(reply.cacheTtl, body.cacheTtl);
   };
 
   test('no tool declares a sessionId parameter, and rotate_session keeps its own session_id', async () => {
@@ -316,7 +315,7 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
 
   test('watcher_status answers its url, the session id and the digest of /api/status', async () => {
     const reply = await call('watcher_status', {});
-    assert.deepEqual(Object.keys(reply).sort(), ['reading', 'running', 'sessionId', 'url']);
+    assert.deepEqual(Object.keys(reply).sort(), ['cacheTtl', 'reading', 'running', 'sessionId', 'url']);
     assert.equal(reply.running, true);
     assert.equal(reply.url, `http://127.0.0.1:${port}`);
     assert.equal(reply.sessionId, sessionId);
@@ -339,11 +338,13 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
       userMessage({ uuid: 'u-rot-1', parentUuid: null, text: 'after the rotation', timestamp: ts(10) }),
       assistantObservation({
         uuid: 'a-rot-1', parentUuid: 'u-rot-1', messageId: 'm-rot-1', timestamp: ts(11),
+        model: 'test-mcp-unconfigured-cache-window',
         blocks: [{ type: 'text', text: 'answered again' }], usage: usage({ input: 3, output: 40, cacheWrite: 9600 }),
       }),
       userMessage({ uuid: 'u-rot-2', parentUuid: 'a-rot-1', text: 'and once more', timestamp: ts(12) }),
       assistantObservation({
         uuid: 'a-rot-2', parentUuid: 'u-rot-2', messageId: 'm-rot-2', timestamp: ts(13),
+        model: 'test-mcp-unconfigured-cache-window',
         blocks: [{ type: 'text', text: 'answered once more' }],
         usage: usage({ input: 3, output: 40, cacheRead: 9600, cacheWrite: 400 }),
       }),
@@ -354,6 +355,7 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     assert.equal(reply.sessionId, rotatedId);
     assert.equal(reply.url, `http://127.0.0.1:${port}`);
     assert.equal(reply.reading.reliable, true, 'a metered session, so the equality below cannot pass on an all-null digest');
+    assert.equal(reply.cacheTtl, 'unknown', 'the measured model has no configured idle window');
     await readingMatchesStatus(reply);
   });
 });
@@ -445,7 +447,10 @@ describe('the scoring tools, over a real MCP stdio session that holds resources'
   });
 
   test('get_score_candidates answers every held key one line each with its tier as a bracketed column: a file under the working directory written from it, one under home from ~/, a skill by its key', async () => {
-    assert.equal(await textOf('get_score_candidates', {}), ['a.js  [A]', '~/b.js  [A]', `${SKILL}  [N]`].join('\n'));
+    const held = [{ key: files.a, kind: 'file', tier: 'A' }, { key: files.b, kind: 'file', tier: 'A' }, { key: SKILL, kind: 'skill', tier: 'N' }];
+    const text = await textOf('get_score_candidates', {});
+    assert.equal(text, scoreCandidatesText(held, { cwd: join(dir, 'work'), home: dir }), 'the text is the one function over the held keys and the places this host writes them by');
+    assert.deepEqual(text.split('\n').slice(-3), ['a.js  [A]', '~/b.js  [A]', `${SKILL}  [N]`]);
     const { tools } = await client.listTools(undefined, { timeout: REQUEST_TIMEOUT_MS });
     assert.equal(tools.find(({ name }) => name === 'get_score_candidates').annotations.readOnlyHint, true);
     assert.equal(tools.find(({ name }) => name === 'apply_scores').annotations.readOnlyHint, false);
@@ -551,10 +556,10 @@ describe('the scoring tools, over a real MCP stdio session that holds resources'
     assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'N' }), { changed: true });
     assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'N', [SKILL]: 'N' });
     assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'A' }), { changed: true });
-    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'A', [SKILL]: 'A' }, 'N, R and S resources the batch left out are all taken to A, a skill included');
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'A', [SKILL]: 'A' }, 'resources the batch left out are all taken to A, a skill included');
     assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'A' }), { changed: false });
 
-    // R and S are the defaults a file may be given; a skill left out at R or S counts at its default N, as an A skill does when it is named.
+    // R, S and B are tiers a file may be given; a skill left out at R, S or B counts at its default N, as an A skill does when it is named.
     assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'N' }, others: 'S' }), { changed: true });
     assert.deepEqual(await tiers(), { [files.a]: 'N', [files.b]: 'S', [SKILL]: 'N' }, 'an explicit N wins over others, a file takes S and the A skill is reset');
     await call('apply_scores', { scores: { [SKILL]: 'A' } });
@@ -563,6 +568,9 @@ describe('the scoring tools, over a real MCP stdio session that holds resources'
     await call('apply_scores', { scores: { [SKILL]: 'A' } });
     assert.deepEqual(await call('apply_scores', { scores: { [SKILL]: 'S' } }), { changed: true });
     assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'A', [SKILL]: 'N' }, 'an S named for an A skill resets it to N');
+    await call('apply_scores', { scores: { [SKILL]: 'A' } });
+    assert.deepEqual(await call('apply_scores', { scores: { [files.a]: 'R' }, others: 'B' }), { changed: true });
+    assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'B', [SKILL]: 'N' }, 'a file takes B and the A skill is reset');
 
     assert.deepEqual(await call('apply_scores', { scores: { [files.b]: 'N' } }), { changed: true });
     assert.deepEqual(await tiers(), { [files.a]: 'R', [files.b]: 'N', [SKILL]: 'N' }, 'without others the keys scores leaves out keep their tier, a file at R among them');
@@ -584,7 +592,7 @@ describe('the scoring tools, over a real MCP stdio session that holds resources'
       [{ [SKILL]: 'include' }, [{ code: 'invalid_tier', key: SKILL, value: 'include' }]],
       [{ [SKILL]: 'R', '/work/nope.js': 'A' }, [{ code: 'unknown_resource', key: '/work/nope.js', value: 'A' }]],
     ]) {
-      for (const others of ['N', 'R', 'S', 'A']) {
+      for (const others of ['N', 'R', 'S', 'B', 'A']) {
         const reply = await call('apply_scores', { scores, others });
         assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
         assert.deepEqual(reply.rejected, rejected);

@@ -238,7 +238,7 @@ test('the plugin loads on a real context, measures an appended session, serves i
   assert.deepEqual(Object.keys(scoring.properties), ['scores', 'others']);
   assert.equal(scoring.properties.scores.type, 'object');
   assert.equal(scoring.properties.scores.additionalProperties, true);
-  assert.deepEqual(scoring.properties.others.enum, ['N', 'R', 'S', 'A'], 'others takes every tier of the vocabulary');
+  assert.deepEqual(scoring.properties.others.enum, ['N', 'R', 'S', 'B', 'A'], 'others takes every tier of the vocabulary');
   assert.deepEqual(scoring.required, ['scores'], 'others is optional');
   assert.deepEqual(Object.keys(ctx.tools.schemas().find(schema => schema.name === 'get_score_candidates').parameters.properties ?? {}), []);
   assert.deepEqual((await ctx.skills.list()).map(skill => skill.name).sort(), EXPECTED_SKILLS);

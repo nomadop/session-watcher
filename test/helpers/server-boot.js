@@ -19,7 +19,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, isAbsolute } from 'node:path';
 import { openStore, closeStore } from '../../lib/store.js';
-import { createServer, createWatcherComposition, _setServerTestClock } from '../../server.js';
+import { createDiagnosticsOutlet, createServer, createWatcherComposition, _setServerTestClock } from '../../server.js';
 import { IDLE_HEARTBEAT_MS, DEFAULT_CACHE_TTL } from '../../lib/constants.js';
 import { SNAPSHOT_THROTTLE_MS } from '../../server.js';
 import {
@@ -186,7 +186,7 @@ export function writeMeasuredTranscript(spec = {}) {
 export function composeForTranscript({
   transcriptPath, sessionId = 'test-session', projectId = null, projectRoot = null,
   pollIntervalMs = 0, projectsRoot = null, ratioOverride = null, disableTelemetrySweep = true,
-  guard = true, cacheTtl = HARNESS_CACHE_TTL, workingTree, persistResourceScores, symbols, ...rest
+  guard = true, cacheTtl = HARNESS_CACHE_TTL, workingTree, persistResourceScores, symbols, onDiagnostic, ...rest
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sw-compose-'));
   const stateDir = join(dir, 'state');
@@ -195,15 +195,17 @@ export function composeForTranscript({
   // One lifetime on BOTH sides — the measured composition and the host reporting its price — so a case that
   // wants another one names it once and the pair cannot drift apart. `workingTree` is the composition's own
   // argument: left out, the tree is the process's Node tree.
+  // One outlet for the composition and the host, as the MCP owner wires them; a case that hears the valuation itself passes `onDiagnostic`.
+  const recordDiagnostics = createDiagnosticsOutlet();
   const watcher = createWatcherComposition({
     sessionId, sourceLocator: transcriptPath, projectId, projectRoot, stateDir, store,
-    cacheTtl, workingTree, persistResourceScores, symbols,
+    cacheTtl, workingTree, persistResourceScores, symbols, onDiagnostic: onDiagnostic ?? (diagnostic => recordDiagnostics([diagnostic])),
   });
   const handle = createServer({
     watcher: guard ? strictWatcherFacade(watcher) : watcher,
     pollIntervalMs, sessionId, sourceLocator: transcriptPath,
     projectsRoot: projectsRoot ?? dirname(transcriptPath),
-    projectRoot, projectId, stateDir, store, ratioOverride, cacheTtl, disableTelemetrySweep, ...rest,
+    projectRoot, projectId, stateDir, store, ratioOverride, cacheTtl, disableTelemetrySweep, recordDiagnostics, ...rest,
   });
   return {
     handle, watcher, store, dir, stateDir, transcriptPath,
@@ -244,6 +246,8 @@ export async function bootTestServer(opts = {}) {
     workingTree,
     // The symbol port the composition values and selects files at S through, as `createWatcherComposition` takes it. A boot that names none has none, which leaves S the R of the file.
     symbols,
+    // What the composition's valuation reports through beside the port; a boot that names none writes it to the host's outlet.
+    onDiagnostic,
   } = opts;
 
   const dir = mkdtempSync(join(tmpdir(), 'sw-boot-'));
@@ -259,6 +263,7 @@ export async function bootTestServer(opts = {}) {
   const transcriptPath = join(projectsRoot, `${sessionId}.jsonl`);
 
   const store = openStore(dbPath);
+  const recordDiagnostics = createDiagnosticsOutlet();
 
   let rowSeq = 0;
   const nextUuid = (label) => `${label}-${++rowSeq}`;
@@ -298,6 +303,7 @@ export async function bootTestServer(opts = {}) {
     cacheTtl: HARNESS_CACHE_TTL,
     workingTree,
     symbols,
+    onDiagnostic: onDiagnostic ?? (diagnostic => recordDiagnostics([diagnostic])),
     ...(dialogueSource ? { dialogueSource } : {}),
   });
 
@@ -308,6 +314,7 @@ export async function bootTestServer(opts = {}) {
   // one, every test that boots through here would redden on that read.
   const handle = createServer({
     watcher: strictWatcherFacade(watcher),
+    recordDiagnostics,
     pollIntervalMs: 0,
     sessionId,
     projectsRoot,

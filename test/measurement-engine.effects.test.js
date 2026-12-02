@@ -79,11 +79,11 @@ test('the file values a case states of a point are its resident totals, which tw
   engine.ingest([effect([lines('r1', [[2, 200], [9, 5]])], { spentTokens: 205 })]);
   const total = row(engine, 'r1').tokens;
   assert.equal(total, 215, 'the total of the two effects, neither effect\'s own tokens');
-  assert.deepEqual(fileValuesAt({ r1: total }).values, [{ resourceKey: 'r1', R: 215, S: 215, A: 215 }]);
+  assert.deepEqual(fileValuesAt({ r1: total }).values, [{ resourceKey: 'r1', R: 215, S: 215, B: 215, A: 215 }]);
 
   engine.ingest([effect([adjust('r1', -total)], { access: 'write' })]);
   assert.equal(row(engine, 'r1'), undefined, 'the file has left the ledger');
-  assert.deepEqual(fileValuesAt({ r1: 0 }).values, [{ resourceKey: 'r1', R: 0, S: 0, A: 0 }]);
+  assert.deepEqual(fileValuesAt({ r1: 0 }).values, [{ resourceKey: 'r1', R: 0, S: 0, B: 0, A: 0 }]);
   const before = engine.getStatus();
   engine.ingest([fileValuesAt({ r1: total }), fileValuesAt({ r1: 0 }), stock('m2', 1100)]);
   assert.equal(engine.getStatus().apiCalls, before.apiCalls + 1);

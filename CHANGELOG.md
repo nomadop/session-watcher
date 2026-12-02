@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.2 (2026-12-02) — Files counted by their structure with a new tier B, a stricter handoff check in the amber and red zones, and a cache point that leaves the caller's request alone
+
+### DSH plugin and Claude Code
+
+- **A file scored R, S or B is filled by its syntax structure, and B is a new tier** — a file counts the lines the session holds of it, the heads of functions, types and multi-line literals first and then code layer by layer, up to a threshold that grows from R to B (`FILE_FILL_THRESHOLDS`), so each tier takes every line the one before does and A takes all of them. Where the host cannot read a file's structure, the fill takes its held lines in order from the first, and Markdown has its sections by heading. A skill still counts at N or A: an R, S or B for it counts as N. `apply_scores` and its `others` take `B` too, the bucket panel's control cycles through it, and `get_score_candidates` and the scoring requests list what each tier holds. [Syntax outlines](https://nomadop.github.io/session-watcher/docs/dsh/#syntax-outlines) describes the DSH grammar bundles it reads. Rows of a Tree-sitter grammar are now read as half-open, so the line a node ends before no longer counts into it.
+
+### DSH plugin
+
+- **`watcher_status` reports whether the prompt cache has expired** — its reply carries `cacheTtl`, `expired`, `not_expired` or `unknown`, read from the idle time since the latest measured step against the idle window configured for the model and the declared retention (`PROMPT_CACHE_IDLE_TTL_TABLE`); `unknown` where the model has no window, the retention is not declared or the step read no cache. For an expired cache, `reuse` prices the old session's next call with the cold write it would pay, so a subagent's continuation is no longer judged against a warm read.
+- **The handoff check is stricter in the amber and red zones** — the tail of the check follows the lamp zone the pending reminder was reached in, stamped in the reminder's record when it is written. White and green keep the tail they had: continue when the stage at hand is the last of the line and only its closing steps are left. Amber and red continue only when the line of work is done and only reporting is left; work still awaiting verification, review or another result is not done. [The check](https://nomadop.github.io/session-watcher/docs/dsh/#the-check) describes it.
+- **The carrier cache point leaves the caller's request alone** — the adapter runs the caller's own payload hook first and returns its replacement as it is, with no point, and gives the serializer's payload the point only as a copy, so a request that gets none is sent exactly as it was; a sink or observer that throws changes no request. The adapter finds the original row by its package `@deepseek-ai/dsh-llm-pi-ai` in its own Loader group, not by the id `llm-pi-ai`, and inherits its configuration only where that row says `disabled: true` itself and shares the context options of its own row; the Compaction cache point switch selects the official bundle only for the standard layout and the exact package this host installs, and its Settings row reports the rest without changing it. The carrier-cache bundle is 0.3.1. The DSH page describes the layouts and what the row shows.
+
 ## 0.12.1 (2026-11-30) — Syntax outlines on DSH come from optional bundles, and one score command for every writer
 
 ### DSH plugin

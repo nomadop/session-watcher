@@ -1,4 +1,4 @@
-// The DSH host's symbol grammars over a fake Cordis context: the `symbols` port the plugin face injects values files at S for every watcher and loads a grammar when a point of an entry needs it, so a frame that waits for one is applied whole once it is loaded and the entry's later events wait behind it, a grammar that cannot be loaded or a fault of the parser fails the entry that needed it and no other, and a host that injects none values S as R and waits for nothing.
+// The DSH host's symbol grammars over a fake Cordis context: a `symbols` port injected into `applyHost` gives every watcher the trees its files are valued by, and one that loads a grammar when a point of an entry needs it, which only a test injects (the plugin face passes the synchronous port of `createSymbolGrammars`), makes a frame that waits for one apply whole once the load has ended, with the entry's later events behind it; a grammar that cannot be loaded or a fault of the parser leaves the entry live, its file valued as one with no tree and the tree it could not have written, and a host that injects none values every file as one with no tree and waits for nothing.
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -10,6 +10,7 @@ import { applyHost } from '../dsh/src/host.js';
 import { openStore, closeStore } from '../lib/store.js';
 import { closeStoreGlobal, getStore } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
+import { FILE_FILL_THRESHOLDS } from '../lib/constants.js';
 import { prepareSymbolGrammars, symbolPort } from '../lib/symbol-outline.js';
 import { reusedCallIdAcrossSteps, FIRST_STEP_END } from './helpers/dsh-events.js';
 import { gatedPort } from './helpers/gated-port.js';
@@ -26,11 +27,24 @@ const PLAIN = {
   'src/a.js': ['export function a() { return 1; }'],
   'src/b.js': ['export function b() { return 2; }', 'export default b;'],
 };
-// A file whose function is its fifth line, under four comment lines no symbol holds.
-const HEADED = { ...PLAIN, 'src/a.js': [...Array.from({ length: 4 }, () => `// ${'c'.repeat(97)}`), 'export function a() { return 1; }'] };
-// A file whose rows are too many for the R budget: R clips them, so its estimate is under the rows held, and S with no port is that R.
-const LONG = { ...PLAIN, 'src/a.js': Array.from({ length: 60 }, (_, index) => `export const row${index + 1} = '${'x'.repeat(30)}';`) };
-const FAULTY = { ...PLAIN, 'src/a.js': [`export function a() { return 1; } // ${FAULT}`] };
+// A file whose function, written on one line, is its fifth line, under four comment lines. With a tree the function is the one code item, which R holds, and the comments are low-priority items above it that R's remainder does not hold; with no tree the lines are items in line order, of which R holds the first.
+const HEADED = { ...PLAIN, 'src/a.js': [...Array.from({ length: 4 }, () => `// ${'c'.repeat(44)}`), 'export function a() { return 1; }'] };
+// A file whose rows are too many for the R threshold: with no tree R takes the first two of them, whose rows sum to the threshold exactly, so its estimate is under the rows held.
+const LONG = { ...PLAIN, 'src/a.js': Array.from({ length: 60 }, (_, index) => `export const row${index + 1} = '${'x'.repeat(10)}';`) };
+// `HEADED` with the marker of the injected fault in its first comment.
+const FAULTY = { ...PLAIN, 'src/a.js': [`// ${FAULT} ${'c'.repeat(43 - FAULT.length)}`, ...HEADED['src/a.js'].slice(1)] };
+
+const rowsOf = lines => lines.map((line, index) => `${index + 1}: ${line}`);
+const costOf = row => row.length / ASCII_PER_TOKEN;
+/** What R values the five lines `lines` (`HEADED`'s or `FAULTY`'s) at under `path`: the header over the function's row with a tree, over the first line's with none. Each stands under the rows held, which is what a file counts at most. */
+function rText(path, lines, tree) {
+  const rows = rowsOf(lines);
+  assert.ok(rows[4].length <= FILE_FILL_THRESHOLDS.R && rows[4].length + rows[0].length > FILE_FILL_THRESHOLDS.R, 'with a tree R holds the function and no comment');
+  assert.ok(rows[0].length <= FILE_FILL_THRESHOLDS.R && rows[0].length + rows[1].length > FILE_FILL_THRESHOLDS.R, 'with no tree R holds the first line alone');
+  const text = `${path} (total lines: 5)\n${rows[tree ? 4 : 0]}`;
+  assert.ok(text.length < rows.join('').length, 'R stands under the rows held');
+  return text;
+}
 
 let dir;
 beforeEach(() => {
@@ -94,20 +108,22 @@ function baselineUnder(table, id, tier) {
   return watcher.getHistory()[1].bDefault;
 }
 
-test('a host with no symbols injected is live after it reads a supported file and values S as R, and the port beside it values S apart', async () => {
+test('a host with no symbols injected is live after it reads a supported file and values it as one with no tree, and the port beside it values R by the tree', async () => {
   await prepareSymbolGrammars();
   const bare = sessionOver('s-bare', LONG);
   const ported = sessionOver('s-ported', HEADED);
   const bareHost = mountHost({ sessions: [bare], snapshots: { 's-bare': reusedCallIdAcrossSteps({ files: LONG }) } });
   await settled();
   assert.equal(bareHost.table.get('s-bare').state, 'live');
-  const atR = baselineUnder(bareHost.table, 's-bare', 'R');
-  assert.equal(baselineUnder(bareHost.table, 's-bare', 'S'), atR, 'with no port S is R');
-  // The rows held are the 60 rows of the call's result; R's clip of them is under that, and A, with its header over every row, is over it.
+  // The rows held are the 60 rows of the call's result; R is the header over the first two rows, which fill its threshold in UTF-16 code units with nothing between items, and stands under them, and A, with its header over every row, stands over them.
   const bareStock = bareHost.table.get('s-bare').watcher.getHistory()[0].bDefault;
-  const bareHeld = LONG['src/a.js'].map((line, index) => `${index + 1}: ${line}`).join('').length / ASCII_PER_TOKEN;
-  assert.ok(atR < bareStock + bareHeld, 'R is clipped under the rows held');
-  assert.ok(Math.abs(baselineUnder(bareHost.table, 's-bare', 'A') - (bareStock + bareHeld)) < 1e-9, 'A counts the rows held');
+  const bareRows = rowsOf(LONG['src/a.js']);
+  const bareHeld = costOf(bareRows.join(''));
+  const head = bareRows.slice(0, 2);
+  assert.equal(head.join('').length, FILE_FILL_THRESHOLDS.R, 'precondition: two rows fill R');
+  assert.ok(head.join('').length + bareRows[2].length > FILE_FILL_THRESHOLDS.R, 'precondition: a third does not fit');
+  near(baselineUnder(bareHost.table, 's-bare', 'R'), bareStock + costOf([`${join(dir, 's-bare', 'src', 'a.js')} (total lines: 60)`, ...head].join('\n')));
+  near(baselineUnder(bareHost.table, 's-bare', 'A'), bareStock + bareHeld);
   bareHost.ctx.dispose();
   _resetRateLampManagerForTest();
   closeStoreGlobal();
@@ -117,19 +133,11 @@ test('a host with no symbols injected is live after it reads a supported file an
   });
   await settled();
   assert.equal(portedHost.table.get('s-ported').state, 'live');
-  // The first call reads `src/a.js`, five lines of which the function is the fifth: R is the header and the five rows, S the
-  // header, the name line and the row of the function, as the four lines above it are in no symbol. A file counts the
-  // smaller of its estimate and the rows it holds, the rows being 448 characters: 4 * (3 + 100) + (3 + 33).
+  // The first call reads `src/a.js`, five lines of which the function is the fifth: R is the header and the row of the function. A file counts the smaller of its estimate and the rows it holds.
   const path = join(dir, 's-ported', 'src', 'a.js');
-  const rows = HEADED['src/a.js'].map((line, index) => `${index + 1}: ${line}`);
-  const R = [`${path} (total lines: 5)`, ...rows].join('\n');
-  const S = `${path} (total lines: 5)\na (lines 5–5)\n${rows[4]}`;
-  const held = rows.join('');
-  assert.equal(held.length, 448);
-  assert.ok(S.length < held.length && held.length < R.length, 'the estimate of S is below the rows held and that of R above them');
   const stock = portedHost.table.get('s-ported').watcher.getHistory()[0].bDefault;
-  near(baselineUnder(portedHost.table, 's-ported', 'R'), stock + held.length / ASCII_PER_TOKEN);
-  near(baselineUnder(portedHost.table, 's-ported', 'S'), stock + S.length / ASCII_PER_TOKEN);
+  near(baselineUnder(portedHost.table, 's-ported', 'R'), stock + costOf(rText(path, HEADED['src/a.js'], true)));
+  near(baselineUnder(portedHost.table, 's-ported', 'A'), stock + costOf(rowsOf(HEADED['src/a.js']).join('')));
   portedHost.ctx.dispose();
 });
 
@@ -168,10 +176,7 @@ test('a frame whose point needs a grammar that is not loaded is applied whole on
   const stock = watcher.getHistory()[0].bDefault;
   assert.deepEqual({ points: watcher.getHistory().length, calls: table.epochProgress('s-gated').calls, files: table.heldScratch('s-gated').size }, { points: 2, calls: 2, files: 2 }, 'the point and the result behind it landed');
   assert.ok(changes.length >= 2 && changes.every(id => id === 's-gated'), 'each applied frame is announced when it lands');
-  const rows = HEADED['src/a.js'].map((line, index) => `${index + 1}: ${line}`);
-  const S = `${path} (total lines: 5)\na (lines 5–5)\n${rows[4]}`;
-  near(baselineUnder(table, 's-gated', 'S'), stock + S.length / ASCII_PER_TOKEN);
-  assert.notEqual(baselineUnder(table, 's-gated', 'S'), baselineUnder(table, 's-gated', 'R'));
+  near(baselineUnder(table, 's-gated', 'R'), stock + costOf(rText(path, HEADED['src/a.js'], true)));
   ctx.dispose();
 });
 
@@ -189,7 +194,7 @@ test('a session that reads no file of a format with a grammar waits for none, wh
   ctx.dispose();
 });
 
-test('a grammar that cannot be loaded fails the entry that needed it as frame_application_failed with the cause, applies nothing of the frame, and another entry goes on', async (t) => {
+test('a grammar that cannot be loaded leaves the entry that needed it live with the frame applied and the file valued as one with no tree, writes the load and the tree it could not have, and another entry goes on', async (t) => {
   const lines = captureStderr(t);
   const port = gatedPort();
   const session = sessionOver('s-failing', HEADED);
@@ -204,15 +209,16 @@ test('a grammar that cannot be loaded fails the entry that needed it as frame_ap
   await settled();
   const cause = 'symbol grammars not loaded: tree-sitter-javascript.wasm';
   emitLog(ctx, session, log.slice(SNAPSHOT_END));
-  const failing = table.get('s-failing');
-  assert.equal(failing.state, 'live');
-  const pending = failing.watcher;
   port.fail(new Error(cause));
   await settled();
-  assert.deepEqual(table.get('s-failing'), { state: 'failed', diagnostic: { scope: 'dsh-host', code: 'frame_application_failed', message: cause } });
-  assert.ok(lines.includes(`s-failing [dsh-host] frame_application_failed: ${cause}`));
-  assert.equal(pending.getHistory().length, 1, 'no point of the failed frame was applied');
-  assert.equal(table.heldScratch('s-failing'), null);
+  const failing = table.get('s-failing');
+  assert.equal(failing.state, 'live');
+  assert.deepEqual({ points: failing.watcher.getHistory().length, calls: table.epochProgress('s-failing').calls }, { points: 2, calls: 2 }, 'the frame and the events behind it landed');
+  const path = join(dir, 's-failing', 'src', 'a.js');
+  assert.ok(lines.includes(`s-failing [file-valuation] grammar_load_failed: .js: ${cause}`), lines.join('\n'));
+  assert.ok(lines.includes(`s-failing [file-valuation] tree_unavailable: ${path}: symbol grammar for .js is not loaded`), lines.join('\n'));
+  assert.equal(lines.some(line => line.includes('frame_application_failed')), false);
+  near(baselineUnder(table, 's-failing', 'R'), failing.watcher.getHistory()[0].bDefault + costOf(rText(path, HEADED['src/a.js'], false)));
   assert.equal(table.get('s-other').state, 'live');
   ctx.dispose();
 });
@@ -246,7 +252,7 @@ test('a disposal during the wait archives the entry after the frame it waited fo
   assert.deepEqual(lines, [], 'the frame that waited for a grammar is dropped, and nothing reports a write to the closed store');
 });
 
-test('a parser fault while the snapshot installs fails that entry as frame_application_failed, rejects its pending waitLive, and another entry of the host goes on', async (t) => {
+test('a parser fault while the snapshot installs leaves that entry live with its whole snapshot measured and the file valued as one with no tree, writes the tree it could not have, and another entry of the host goes on', async (t) => {
   const lines = captureStderr(t);
   await prepareSymbolGrammars();
   const broken = sessionOver('s-broken', FAULTY);
@@ -256,17 +262,18 @@ test('a parser fault while the snapshot installs fails that entry as frame_appli
   const { ctx, table } = mountHost({
     sessions: [broken, other], snapshots: { 's-broken': brokenLog, 's-other': log }, symbols: faultingPort,
   });
-  const waiting = assert.rejects(table.waitLive('s-broken', new AbortController().signal), { message: 'injected symbol extraction fault' });
-  await waiting;
+  assert.equal((await table.waitLive('s-broken', new AbortController().signal)).state, 'live');
   await settled();
-  assert.deepEqual(table.get('s-broken'), { state: 'failed', diagnostic: { scope: 'dsh-host', code: 'frame_application_failed', message: 'injected symbol extraction fault' } });
-  assert.ok(lines.includes('s-broken [dsh-host] frame_application_failed: injected symbol extraction fault'));
+  assert.equal(table.get('s-broken').watcher.getHistory().length, 2, 'the entry measured its whole snapshot');
+  const path = join(dir, 's-broken', 'src', 'a.js');
+  assert.ok(lines.includes(`s-broken [file-valuation] tree_unavailable: ${path}: injected symbol extraction fault`), lines.join('\n'));
+  near(baselineUnder(table, 's-broken', 'R'), table.get('s-broken').watcher.getHistory()[0].bDefault + costOf(rText(path, FAULTY['src/a.js'], false)));
   assert.equal(table.get('s-other').state, 'live');
   assert.equal(table.get('s-other').watcher.getHistory().length, 2, 'the other entry measured its whole snapshot');
   ctx.dispose();
 });
 
-test('a parser fault on a frame after the install fails that entry as frame_application_failed, rejects a new waitLive, and another entry of the host goes on', async (t) => {
+test('a parser fault on a frame after the install leaves that entry live, the events after it land, the tree it could not have is written, and another entry of the host goes on', async (t) => {
   const lines = captureStderr(t);
   await prepareSymbolGrammars();
   const broken = sessionOver('s-broken', FAULTY);
@@ -279,13 +286,14 @@ test('a parser fault on a frame after the install fails that entry as frame_appl
   });
   await settled();
   assert.deepEqual([table.get('s-broken').state, table.get('s-other').state], ['live', 'live'], 'the first call values no file, so the install passes');
-  assert.equal((await table.waitLive('s-broken', new AbortController().signal)).state, 'live');
 
   emitLog(ctx, broken, brokenLog.slice(FIRST_STEP_END + 1));
   emitLog(ctx, other, log.slice(FIRST_STEP_END + 1));
-  assert.deepEqual(table.get('s-broken'), { state: 'failed', diagnostic: { scope: 'dsh-host', code: 'frame_application_failed', message: 'injected symbol extraction fault' } });
-  assert.ok(lines.includes('s-broken [dsh-host] frame_application_failed: injected symbol extraction fault'));
-  await assert.rejects(table.waitLive('s-broken', new AbortController().signal), { message: 'injected symbol extraction fault' });
+  assert.equal(table.get('s-broken').state, 'live');
+  assert.deepEqual({ points: table.get('s-broken').watcher.getHistory().length, calls: table.epochProgress('s-broken').calls }, { points: 2, calls: 2 }, 'the events after the fault landed');
+  const path = join(dir, 's-broken', 'src', 'a.js');
+  assert.ok(lines.includes(`s-broken [file-valuation] tree_unavailable: ${path}: injected symbol extraction fault`), lines.join('\n'));
+  assert.equal((await table.waitLive('s-broken', new AbortController().signal)).state, 'live');
   assert.equal(table.get('s-other').state, 'live');
   assert.equal(table.get('s-other').watcher.getHistory().length, 2, 'the other entry went on to its second call');
   ctx.dispose();

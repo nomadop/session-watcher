@@ -20,9 +20,9 @@ import { initStore } from '../../lib/store.js';
 import { createFakeContext, fakeSession } from './dsh-fake-context.js';
 import { reusedCallIdAcrossSteps } from './dsh-events.js';
 
-import { channelOn, CHECKOUT, DSH_HOME, fromCheckout, INNER_CALL_RECORD_TYPE, loaderOf, loaderWith, mountShippedLoop, ORIGINAL_ROW, REPLY_PADDING, SEAL_STEPS, SLOT_COUNT, slotNotes, turnOf } from './dsh-shipped-loop.js';
+import { channelOn, CHECKOUT, DSH_HOME, fromCheckout, INNER_CALL_RECORD_TYPE, loaderOf, loaderWith, mountShippedLoop, NATIVE_PACKAGE, ORIGINAL_ROW, REPLY_PADDING, SEAL_STEPS, SLOT_COUNT, slotNotes, turnOf } from './dsh-shipped-loop.js';
 import {
-  activation, BUNDLE_PACKAGE, CARRIER_TABLE, carriedNote, carrierOf, carrierPrefixOf, COMPANION_SPECIFIER, conversationOf, endpoints, joinedText, KEY_REF, mountComposition, mountPiAi, OAUTH_REF, offlinePnpm, packBundleFixture, packOffline, REPLACEMENT_ID, send, STATE_WORDING, SW_PACKAGE, waitFor,
+  activation, BUNDLE_PACKAGE, CARRIER_TABLE, carriedNote, carrierOf, carrierPrefixOf, COMPANION_SPECIFIER, conversationOf, endpoints, joinedText, KEY_REF, mountComposition, mountPiAi, OAUTH_REF, offlinePnpm, packBundleFixture, packOffline, REPLACEMENT_ID, REPLACEMENT_SPECIFIER, send, STATE_WORDING, SW_PACKAGE, waitFor,
 } from './dsh-pi-ai-fixture.js';
 
 const [scenario] = process.argv.slice(2);
@@ -136,13 +136,15 @@ async function ratiosOf(real, routes) {
 // ── The switch over the real Loader, plugin manager and Connection ─────────────
 const OWNER_PEER = { principal: { kind: 'owner' } };
 
-// The isolated profile of the activation composition with the local carrier bundle installed and not selected, the real plugin manager over it, the real Connection on a loopback port and the switch's channel on it, the handler built from the source modules over the services of this one context. `wrap(manager)` answers the manager the switch is handed, a spy or a double around the real one; `started` has the profile start with the bundle selected, as after a restart that applied it; `installed: false` leaves the profile without the local bundle, and with it without any Session Watcher package: the local bundle's row names the Session Watcher package a local activation holds, and a profile that has only the official bundle holds nothing the bundle does not bring.
-// `target` is the fixed install target the switch is injected with, none by default; the manager's pnpm then runs offline (`offlinePnpm`), whichever it is.
-async function managedRig({ providers, hmr = true, wrap = manager => manager, manager = true, installed = true, started = false, target }) {
-  const { bundleLayer, layer } = activation({ providers });
-  const mounted = await mountComposition({ layer, installed: installed ? [{ name: LOCAL_CARRIER_BUNDLE, patch: bundleLayer }] : [], selected: started ? [LOCAL_CARRIER_BUNDLE] : [], manager, hmr, connection: true, packageManager: offlinePnpm, linkSoftware: installed });
+// The isolated profile of the activation composition with a carrier bundle installed and not selected, the real plugin manager over it, the real Connection on a loopback port and the switch's channel on it, the handler built from the source modules over the services of this one context. `wrap(manager)` answers the manager the switch is handed, a spy or a double around the real one; `started` has the profile start with the bundle selected, as after a restart that applied it; `installed: false` leaves the profile without any bundle and so without any Session Watcher package: the bundle's row names the Session Watcher package a local activation holds, and a profile that has only the official bundle holds nothing the bundle does not bring.
+// `bundle` is the name the installed bundle goes by: the official one by default, `OFFICIAL_CARRIER_BUNDLE` for the owner-managed local one. The fixture is a `link:` dependency whose manager-reported `source` is `link:<its directory>`, so the install target the switch is injected with defaults to exactly that spec at version `1.0.0`, which is what a package installed from a registry (`name@version`) would be to a registry target; `target` is the fixed install target otherwise, none for a bundle that is not installed. The manager's pnpm runs offline (`offlinePnpm`) whichever it is.
+// `nativeId` is the id of the original adapter row of the profile's base bundle, and `compose(layers)` answers the `{ bundleLayer, layer }` the profile holds in place of the standard activation's.
+async function managedRig({ providers, hmr = true, wrap = manager => manager, manager = true, installed = true, started = false, target, bundle = OFFICIAL_CARRIER_BUNDLE, nativeId = 'llm-pi-ai', compose = layers => layers }) {
+  const { bundleLayer, layer } = compose(activation({ providers, nativeId }));
+  const mounted = await mountComposition({ layer, nativeId, installed: installed ? [{ name: bundle, patch: bundleLayer }] : [], selected: started ? [bundle] : [], manager, hmr, connection: true, packageManager: offlinePnpm, linkSoftware: installed });
   const { ctx } = mounted;
-  const carrier = createCarrierCacheSwitch({ ...carrierCacheDepsOf(ctx, { installTarget: () => target ?? null }), manager: () => (ctx.get('pluginManager') === undefined ? undefined : wrap(ctx.get('pluginManager'))) });
+  const fixed = target !== undefined ? target : installed ? { spec: `link:${join(mounted.home, 'packages', ...bundle.split('/'))}`, version: '1.0.0' } : null;
+  const carrier = createCarrierCacheSwitch({ ...carrierCacheDepsOf(ctx, { installTarget: () => fixed }), manager: () => (ctx.get('pluginManager') === undefined ? undefined : wrap(ctx.get('pluginManager'))) });
   const handler = createRpcHandler({ table: { get: () => ({ state: 'unobserved' }), live: () => [] }, store: {}, carrierCache: () => carrier });
   ctx.inject(['connection', 'webServer'], (child) => { child.extend({ webServer: child.webServer }).connection.rpc.handle('/session-watcher', handler); });
   await new Promise(resolve => setImmediate(resolve));
@@ -150,9 +152,15 @@ async function managedRig({ providers, hmr = true, wrap = manager => manager, ma
   const manifest = () => JSON.parse(readFileSync(join(mounted.profileDir, 'package.json'), 'utf8'));
   const resave = () => {
     const saved = manifest();
-    writeFileSync(join(mounted.profileDir, 'package.json'), `${JSON.stringify({ ...saved, dsh: { ...saved.dsh, profile: { ...saved.dsh.profile, bundles: [...new Set([...saved.dsh.profile.bundles, LOCAL_CARRIER_BUNDLE])] } } }, undefined, 2)}\n`);
+    writeFileSync(join(mounted.profileDir, 'package.json'), `${JSON.stringify({ ...saved, dsh: { ...saved.dsh, profile: { ...saved.dsh.profile, bundles: [...new Set([...saved.dsh.profile.bundles, bundle])] } } }, undefined, 2)}\n`);
   };
-  return { ...mounted, call: channel.call, handler, carrier, resave, selected: (name = LOCAL_CARRIER_BUNDLE) => manifest().dsh.profile.bundles.includes(name), manifest };
+  return { ...mounted, call: channel.call, handler, carrier, resave, selected: (name = bundle) => manifest().dsh.profile.bundles.includes(name), manifest, target: fixed };
+}
+
+// The official package the tests install: `pnpm pack` of the companion bundle, whose install spec is the `file:` form the manager reports back as `source` for a package installed from the tarball, the tarball standing in for the registry spec `name@version` of a publication.
+function packedOfficial() {
+  const packed = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+  return { ...packed, spec: `file:${packed.spec}` };
 }
 
 // The manager the switch is handed, as a spy: each selection and install is recorded in `calls` as `['select', name, enabled]` and `['install', spec, options]` and, but for the answers `over` replaces, done by the real manager; the inventory is read through `over.listBundles` when given, and not recorded.
@@ -275,10 +283,16 @@ const SCENARIOS = {
     const served = await endpoints();
     const route = anthropicRoute(served.origin);
     const yamlRoute = ['- id: llm-pi-ai', "  name: '@deepseek-ai/dsh-llm-pi-ai'", '  config:', '    providers:', '      sw-anthropic:', '        api: anthropic-messages', '        apiKeyEnv: SW_FIXTURE_PI_AI_KEY', '        baseURL: !!js \'http://127.0.0.1:1\'', ''].join('\n');
+    // A node the profile schema would take for a value of its own: a dictionary of strings, which the expression's node is.
+    const yamlHeaders = ['- id: llm-pi-ai', "  name: '@deepseek-ai/dsh-llm-pi-ai'", '  config:', '    providers:', '      sw-anthropic:', '        api: anthropic-messages', '        apiKeyEnv: SW_FIXTURE_PI_AI_KEY', `        baseURL: ${JSON.stringify(served.origin)}`, '        models: [{"id":"fixture-claude","contextWindow":200000,"maxTokens":4096,"input":["text"],"reasoningEfforts":false}]', '        headers: !!js \'({ "X-Token": "x" })\'', ''].join('\n');
+    // A switch-off the Loader computes for a running row: the literal dictionary beside it is faithful, but a row that is off by an expression is one the entry cannot tell is off, since a turned-off row is never evaluated.
+    const yamlDisabled = ['- insert:', '    - id: models-native', `      name: '${NATIVE_PACKAGE}'`, '      disabled: !!js "true"', `      config: ${JSON.stringify({ providers: { 'sw-anthropic': route } })}`, `    - id: ${REPLACEMENT_ID}`, `      name: '${REPLACEMENT_SPECIFIER}'`, ''].join('\n');
     const compositions = {
       'the schema refuses a value': activation({ providers: { 'sw-anthropic': { ...route, headers: { Authorization: `Bearer ${secret}` }, streamIdleTimeoutMs: secret } } }),
       'the resolution refuses a value': activation({ providers: { 'sw-anthropic': { ...route, headers: { 'X-Token': secret }, baseURL: '' } } }),
       'a !!js node stands for a value': { ...activation({ providers: {} }), layer: yamlRoute },
+      'a !!js node stands for a dictionary': { ...activation({ providers: {} }), layer: yamlHeaders },
+      'the row is switched off by a !!js expression': { bundleLayer: yamlDisabled, layer: '[]\n', nativeId: null },
     };
     for (const [why, composition] of Object.entries(compositions)) {
       const { ctx } = await mountComposition(composition);
@@ -303,10 +317,122 @@ const SCENARIOS = {
     assert.deepEqual(ctx.llm.listProviders(), []);
     assert.deepEqual(ctx.llm.listConfigurableProviders(), []);
     assert.equal(ctx.logger.buffer.filter(entry => entry.type === 'error').length, 1);
+    // A group is no row of the adapter, whatever package its entry names.
+    const grouped = await mountPiAi({ entry: 'replacement', config: {}, loader: loaderOf({ [ORIGINAL_ROW]: { group: true } }) });
+    assert.deepEqual(grouped.ctx.get(PI_AI_SERVICE).failure, { cause: 'source-missing' });
     // The row with no configuration at all is the dormant original: no failure, and nothing to serve.
     const dormant = await mountPiAi({ entry: 'replacement', config: {}, loader: loaderOf({ [ORIGINAL_ROW]: {} }) });
     assert.equal(dormant.ctx.get(PI_AI_SERVICE).failure, null);
     assert.deepEqual(dormant.ctx.llm.listProviders(), []);
+  },
+
+  // The original adapter's row under an id of its own, as a profile that renamed it holds it: the entry is mounted beside it in the same group, finds the row by the package it names and inherits what the original adapter serves from it, so a request through either carries the same URL, headers and body but for the carrier point, whatever the protocol of the route.
+  async 'loader-renamed-source'() {
+    const served = await endpoints();
+    const providers = {
+      'sw-anthropic': anthropicRoute(served.origin, { cacheRetention: 'long', headers: { 'x-fixture-route': 'anthropic' } }),
+      'sw-completions': completionsRoute(served.origin, { headers: { 'x-fixture-route': 'chat' } }),
+    };
+    const nativeId = 'models-native';
+    const wire = (request) => ({ route: request.route, url: request.url, body: request.body, headers: Object.fromEntries(['x-api-key', 'authorization', 'x-fixture-route'].map(name => [name, request.headers[name]])) });
+    const seen = {};
+    for (const entry of ['original', 'replacement']) {
+      const composition = activation({ providers, nativeId });
+      const { ctx, llm } = await mountComposition({ ...composition, ...entry === 'original' ? { bundleLayer: '[]\n' } : {}, nativeId });
+      assert.ok(await waitFor(() => ctx.llm.listProviders().length === 2), `${entry}: both routes are served`);
+      if (entry === 'replacement') assert.equal(ctx.get(PI_AI_SERVICE).failure, null, 'the replacement found its source');
+      const requests = [];
+      for (const route of [ANTHROPIC, COMPLETIONS]) {
+        const finish = await send(ctx, { ...route, messages: conversationOf(llm, route, { carriers: 0, tail: 2 }) });
+        assert.equal(finish?.kind, 'stop', `${entry} ${route.provider}: ${JSON.stringify(finish)}`);
+        requests.push(wire(served.requests.at(-1)));
+      }
+      seen[entry] = { providers: ctx.llm.listProviders().map(provider => JSON.stringify(provider)).sort(), requests, ctx, llm };
+    }
+    assert.deepEqual(seen.replacement.providers, seen.original.providers, 'the same routes with the same models');
+    assert.deepEqual(seen.replacement.requests.map(request => request.route), ['anthropic', 'completions'], 'each route keeps its protocol');
+    assert.deepEqual(seen.replacement.requests, seen.original.requests, 'the requests are the original adapter\'s');
+    assert.equal(seen.replacement.requests[0].headers['x-api-key'], 'sw-fixture-placeholder-key', 'the credential reference the row names');
+    const { ctx, llm } = seen.replacement;
+    const finish = await send(ctx, { ...ANTHROPIC, messages: conversationOf(llm, ANTHROPIC, { carriers: 2, tail: 2 }) });
+    assert.equal(finish?.kind, 'stop');
+    const { body } = served.requests.at(-1);
+    assert.deepEqual(body.messages[carrierAt(body.messages, message => joinedText(message.content)).at(-1)].content.at(-1).cache_control, { type: 'ephemeral', ttl: '1h' }, 'the carrier gets its point under the lifetime the row declares for the route');
+    for (const entry of Object.values(seen)) await entry.ctx.fiber.dispose();
+    await served.close();
+  },
+
+  // What the entry takes for its source is the one row of the original adapter's package in its own group. A second row of the package there is no source, on or off, and the entry chooses none of them; the only row of another group is none either, so nothing is copied across groups, while a row of the group the entry shares is the source, a nested group included. None of these writes a value of the configuration, the secrets placed in it included.
+  async 'loader-source-scope'() {
+    const secret = 'SECRET-CANARY-8842';
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin, { headers: { 'X-Token': secret } }) };
+    const other = { 'sw-other': anthropicRoute(served.origin, { headers: { 'X-Token': secret } }) };
+    const nativeRow = (id, config, extra = {}) => ({ id, name: NATIVE_PACKAGE, disabled: true, ...config === undefined ? {} : { config: { providers: config } }, ...extra });
+    const replacementRow = { id: REPLACEMENT_ID, name: REPLACEMENT_SPECIFIER };
+    const group = (id, config) => ({ id, name: 'cordis:group', group: true, config });
+    const layers = (...patches) => ({ bundleLayer: `${JSON.stringify(patches)}\n`, layer: '[]\n', nativeId: null });
+    const compositions = {
+      'a second row of the package, on, beside the turned-off one': { composition: layers({ insert: [nativeRow('models-native', providers), nativeRow('models-spare', undefined, { disabled: false }), replacementRow] }), failure: { cause: 'source-ambiguous' } },
+      'a second row of the package, turned off too': { composition: layers({ insert: [nativeRow('models-native', providers), nativeRow('models-spare'), replacementRow] }), failure: { cause: 'source-ambiguous' } },
+      'the only row of the package is in another group': { composition: layers({ insert: [group('models', [nativeRow('models-native', providers)]), replacementRow] }), failure: { cause: 'source-missing' } },
+      'the only row of the package is on': { composition: layers({ insert: [nativeRow('models-native', providers, { disabled: false }), replacementRow] }), failure: { cause: 'source-enabled' } },
+    };
+    for (const [why, { composition, failure }] of Object.entries(compositions)) {
+      const { ctx } = await mountComposition(composition);
+      assert.ok(await waitFor(() => ctx.get(PI_AI_SERVICE) !== undefined), `${why}: the replacement settles`);
+      assert.deepEqual(ctx.get(PI_AI_SERVICE).failure, failure, why);
+      assert.equal(ctx.get(PI_AI_SERVICE).routes, undefined, `${why}: it serves no route`);
+      assert.deepEqual(ctx.llm.listConfigurableProviders().filter(entry => entry.settingsNs === REPLACEMENT_ID), [], `${why}: no directory entry is declared`);
+      const ours = ctx.logger.buffer.flatMap(entry => entry.args.map(String)).filter(line => line.startsWith('llm-pi-ai carrier cache'));
+      assert.equal(ours.length, 1, `${why}: one line names the cause`);
+      assert.ok(!ours[0].includes(secret) && !ours[0].includes('X-Token'), `${why}: it holds no value of the configuration`);
+      await ctx.fiber.dispose();
+    }
+
+    // The row of the entry's own group is the source, whichever other group holds a row of the package and whatever it holds.
+    const inherited = {
+      'a row of the entry\'s own group, the only row of the Loader': layers({ insert: [nativeRow('models-native', providers), replacementRow] }),
+      'a row of the entry\'s own group, with another group\'s row beside it': layers({ insert: [nativeRow('models-native', providers), group('models', [nativeRow('models-other', other)]), replacementRow] }),
+      'a row of a nested group the entry shares': layers({ insert: [group('models', [nativeRow('models-native', providers), replacementRow])] }),
+    };
+    for (const [why, composition] of Object.entries(inherited)) {
+      const { ctx } = await mountComposition(composition);
+      assert.ok(await waitFor(() => ctx.llm.listProviders().some(provider => provider.id === 'sw-anthropic')), `${why}: the dictionary's route is served`);
+      assert.equal(ctx.get(PI_AI_SERVICE).failure, null, why);
+      assert.deepEqual(ctx.get(PI_AI_SERVICE).routes(), ['sw-anthropic'], `${why}: the dictionary of the row of the entry's group alone`);
+      assert.ok(!ctx.llm.listProviders().some(provider => provider.id === 'sw-other'), `${why}: nothing is served from the other group`);
+      await ctx.fiber.dispose();
+    }
+    await served.close();
+  },
+
+  // The row is read in the context its own `inject`, `intercept` and `isolate` give it, and the entry's own are the ones the dictionary would be read in: a row whose options differ from the entry's is no source, since the dictionary's references would then resolve elsewhere (a credential among them), and one whose options are the entry's is.
+  async 'loader-source-context'() {
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
+    const layersOf = (onNative, onReplacement = {}) => ({
+      bundleLayer: `${JSON.stringify([{ insert: [{ id: 'models-native', name: NATIVE_PACKAGE, disabled: true, ...onNative, config: { providers } }, { id: REPLACEMENT_ID, name: REPLACEMENT_SPECIFIER, ...onReplacement }] }])}\n`,
+      layer: '[]\n', nativeId: null,
+    });
+    const compositions = {
+      'the row isolates a service the entry does not': [layersOf({ isolate: { credentials: 'sw-isolated' } }), { cause: 'source-invalid' }],
+      'the row injects a service the entry does not': [layersOf({ inject: ['credentials'] }), { cause: 'source-invalid' }],
+      'the row intercepts a service the entry does not': [layersOf({ intercept: { credentials: { fixture: true } } }), { cause: 'source-invalid' }],
+      'the entry injects a service the row does not': [layersOf({}, { inject: ['credentials'] }), { cause: 'source-invalid' }],
+      'the row and the entry inject the same service': [layersOf({ inject: ['credentials'] }, { inject: ['credentials'] }), null],
+      // `true` isolates a service in a realm private to the entry that says it, so two rows that both say it share no realm.
+      'the row and the entry each isolate a service in a realm of their own': [layersOf({ isolate: { 'sw-fixture-service': true } }, { isolate: { 'sw-fixture-service': true } }), { cause: 'source-invalid' }],
+      'the row and the entry isolate a service in the same named realm': [layersOf({ isolate: { 'sw-fixture-service': 'sw-fixture-realm' } }, { isolate: { 'sw-fixture-service': 'sw-fixture-realm' } }), null],
+    };
+    for (const [why, [composition, failure]] of Object.entries(compositions)) {
+      const { ctx } = await mountComposition(composition);
+      assert.ok(await waitFor(() => ctx.get(PI_AI_SERVICE) !== undefined), `${why}: the replacement settles`);
+      assert.deepEqual(ctx.get(PI_AI_SERVICE).failure, failure, why);
+      assert.equal(ctx.llm.listProviders().some(provider => provider.id === 'sw-anthropic'), failure === null, `${why}: the route is served exactly when the row is inherited`);
+      await ctx.fiber.dispose();
+    }
+    await served.close();
   },
 
   // The status over the real RPC channel of the real Connection with the host and the entry as siblings in one context: no failure while no entry is mounted or the entry serves its routes, and the entry's cause, with no session, while it serves none.
@@ -1056,6 +1182,11 @@ const SCENARIOS = {
     assert.deepEqual(await call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
     assert.equal(await requestMarks(rig, served, ANTHROPIC), native + 1, 'the replacement serves the route: the last carrier takes one more point');
     assert.deepEqual(rig.ctx.get(PI_AI_SERVICE).routes(), ['sw-anthropic']);
+    assert.equal(rig.ctx.get(PI_AI_SERVICE).source, rig.ctx.loader.resolve('include:llm-pi-ai'), 'the entry reports the Loader entry it read');
+    assert.equal(rig.ctx.get(PI_AI_SERVICE).scope, rig.ctx.get(PI_AI_SERVICE).source.parent, 'and the group it read it in');
+    // An entry of an older release reports neither: the stock row, where the Loader holds it, is then the row the takeover is confirmed against.
+    const older = createCarrierCacheSwitch({ ...carrierCacheDepsOf({ get: name => (name === PI_AI_SERVICE ? { ...rig.ctx.get(PI_AI_SERVICE), source: undefined, scope: undefined } : rig.ctx.get(name)), llm: rig.ctx.llm }), manager: () => rig.ctx.get('pluginManager') });
+    assert.deepEqual(await older.status(), { state: 'on' });
 
     assert.deepEqual(await call('carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'disabled', native: 'restored' } });
     assert.equal(rig.selected(), false);
@@ -1093,7 +1224,7 @@ const SCENARIOS = {
       });
       native = await requestMarks(rig, served, ANTHROPIC);
       assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'rolled-back', reason: 'apply-failed' } });
-      assert.deepEqual(calls, [[LOCAL_CARRIER_BUNDLE, true], [LOCAL_CARRIER_BUNDLE, false]]);
+      assert.deepEqual(calls, [[OFFICIAL_CARRIER_BUNDLE, true], [OFFICIAL_CARRIER_BUNDLE, false]]);
       await still(rig, false);
       assert.equal(await requestMarks(rig, served, ANTHROPIC), native, 'the native adapter serves the route again');
       await rig.ctx.fiber.dispose();
@@ -1198,7 +1329,7 @@ const SCENARIOS = {
       const rig = await managedRig({ providers: { 'sw-anthropic': route }, hmr: false, wrap: spy(calls) });
       const native = await requestMarks(rig, served, ANTHROPIC);
       assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'rolled-back', reason: 'restart-required' } });
-      assert.deepEqual(calls, [[LOCAL_CARRIER_BUNDLE, true], [LOCAL_CARRIER_BUNDLE, false]], 'the selection was saved, then withdrawn');
+      assert.deepEqual(calls, [[OFFICIAL_CARRIER_BUNDLE, true], [OFFICIAL_CARRIER_BUNDLE, false]], 'the selection was saved, then withdrawn');
       assert.equal(rig.selected(), false, 'no selection is left for the next start');
       assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined, 'nothing mounted');
       assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'off' } });
@@ -1227,7 +1358,7 @@ const SCENARIOS = {
     await served.close();
   },
 
-  // A profile that started with the bundle selected and cannot apply a change: the replacement keeps running after a deselection, so the status never says off while it is mounted, the host does not believe an applied answer that left it mounted, and a request to switch on a selection that is not confirmed withdraws the selection with the replacement still mounted, which is a failed rollback and not a withdrawn replacement. The page's store reads exactly what the host answers.
+  // A profile that started with the bundle selected and cannot apply a change: the replacement keeps running after a deselection, so the status never says off while it is mounted, the host does not believe an applied answer that left it mounted, and a request to switch on a bundle that is selected already is only an observation: it answers `enabled` where the takeover is confirmed and `failed` where it is not, and writes nothing in either case, the saved selection and the mounted replacement included. The page's store reads exactly what the host answers.
   async 'carrier-switch-started-selected'() {
     const served = await endpoints();
     const route = anthropicRoute(served.origin);
@@ -1238,11 +1369,15 @@ const SCENARIOS = {
       return marks;
     })();
     {
-      const rig = await managedRig({ providers: { 'sw-anthropic': route }, hmr: false, started: true });
+      const calls = [];
+      const rig = await managedRig({ providers: { 'sw-anthropic': route }, hmr: false, started: true, wrap: spied(calls) });
       const store = createCarrierCacheStore({ call: rig.call });
       await store.load();
       assert.deepEqual(store.getSnapshot(), { state: 'on', busy: false, outcome: null });
       assert.equal(await requestMarks(rig, served, ANTHROPIC), native + 1, 'the replacement serves the route');
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'enabled' } }, 'a confirmed takeover is observed as enabled');
+      assert.deepEqual(calls, [], 'and nothing was selected or installed');
+      assert.equal(rig.selected(), true);
       await store.set(false);
       assert.deepEqual(store.getSnapshot(), { state: 'pending', busy: false, outcome: { outcome: 'restart-required' } }, 'the page is told the replacement is still in place');
       assert.equal(rig.selected(), false, 'the deselection is saved');
@@ -1263,13 +1398,41 @@ const SCENARIOS = {
       assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'pending' } });
       await rig.ctx.fiber.dispose();
     }
+    // A selection that is saved and not confirmed is no request of the owner's to withdraw: the answer is `failed`, with the entry's cause where it names one, and the saved selection, the mounted replacement and the status are as they were.
+    for (const [why, providers, cause] of [['the replacement mounted with no route', {}, undefined], ['the replacement failed', { 'sw-anthropic': { ...route, streamIdleTimeoutMs: 'not-a-number' } }, 'source-invalid']]) {
+      const calls = [];
+      const rig = await managedRig({ providers, hmr: false, started: true, wrap: spied(calls) });
+      const pending = { ok: true, value: { state: 'pending', ...cause === undefined ? {} : { cause } } };
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), pending, `${why} is no takeover`);
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'failed', ...cause === undefined ? {} : { cause } } }, why);
+      assert.deepEqual(calls, [], `${why}: nothing was selected or installed`);
+      assert.equal(rig.selected(), true, `${why}: the saved selection stands`);
+      assert.notEqual(rig.ctx.get(PI_AI_SERVICE), undefined, `${why}: the replacement stays mounted`);
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), pending, why);
+      await rig.ctx.fiber.dispose();
+    }
+    // The owner's own bundle, a local one the switch would never select on its own, is read, observed and deselected as any selection is: the status is `on`, a request to switch on writes nothing, and the deselection proves the original serving again.
     {
-      const rig = await managedRig({ providers: {}, hmr: false, started: true });
-      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'pending' } }, 'the replacement mounted with no route is no takeover');
-      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'rollback-failed', reason: 'restart-required' } });
-      assert.equal(rig.selected(), false, 'the selection is withdrawn');
-      assert.notEqual(rig.ctx.get(PI_AI_SERVICE), undefined, 'the replacement stays mounted until a restart');
+      const calls = [];
+      const rig = await managedRig({ providers: { 'sw-anthropic': route }, started: true, bundle: LOCAL_CARRIER_BUNDLE, target: { spec: `${OFFICIAL_CARRIER_BUNDLE}@1.0.0`, version: '1.0.0' }, wrap: spied(calls) });
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'enabled' } });
+      assert.deepEqual(calls, [], 'nothing was written');
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'disabled', native: 'restored' } });
+      assert.deepEqual(calls, [['select', LOCAL_CARRIER_BUNDLE, false]]);
+      assert.equal(rig.selected(LOCAL_CARRIER_BUNDLE), false);
+      assert.equal(await requestMarks(rig, served, ANTHROPIC), native, 'the native adapter serves the route again');
+      await rig.ctx.fiber.dispose();
+    }
+    // A selection saved on a startup-only profile, with no replacement mounted yet, is the same: the owner's saved selection waits for the restart.
+    {
+      const calls = [];
+      const rig = await managedRig({ providers: { 'sw-anthropic': route }, hmr: false, wrap: spied(calls) });
+      rig.resave();
       assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'pending' } });
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'failed' } });
+      assert.deepEqual(calls, [], 'nothing was selected or installed');
+      assert.equal(rig.selected(), true, 'the saved selection stands');
       await rig.ctx.fiber.dispose();
     }
     await served.close();
@@ -1323,6 +1486,342 @@ const SCENARIOS = {
     await served.close();
   },
 
+  // The takeover is confirmed against the very row the entry took its configuration from, not against whichever row of the package the group holds later: where that row is gone and another with the same routes has taken its place the entry still serves from what it read at its start, which says nothing of the new row, so the status is pending and no claim of a takeover is made.
+  async 'carrier-switch-source-drift'() {
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
+    const bundle = `- id: models-a\n  name: '${NATIVE_PACKAGE}'\n  disabled: true\n- insert:\n    - id: ${REPLACEMENT_ID}\n      name: '${REPLACEMENT_SPECIFIER}'\n`;
+    const layerOf = id => `- insert:\n    - ${JSON.stringify({ id, name: NATIVE_PACKAGE, disabled: true, config: { providers } })}\n`;
+    const rig = await managedRig({ providers, nativeId: null, started: true, compose: () => ({ bundleLayer: bundle, layer: layerOf('models-a') }) });
+    assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
+    const { source } = rig.ctx.get(PI_AI_SERVICE);
+    assert.equal(source.options.id, 'models-a');
+    await rig.rewrite(layerOf('models-b'));
+    const ids = () => [...rig.ctx.loader.entries()].filter(entry => entry.options.name === NATIVE_PACKAGE).map(entry => entry.options.id);
+    assert.ok(await waitFor(() => ids().join() === 'models-b'), 'the Loader holds the other row alone');
+    assert.equal(carrierCacheDepsOf(rig.ctx).native(), null, 'with no entry to name a row, the stock row is the only one taken, and the Loader holds another');
+    assert.equal(rig.ctx.get(PI_AI_SERVICE).source, source, 'the entry serves from the row it read at its start');
+    assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'pending' } });
+    await rig.ctx.fiber.dispose();
+    await served.close();
+  },
+
+  // What the switch changes on its own is the stock layout alone: the original adapter's row under its stock id at the root of the profile, which the official bundle's static patch is written for. A profile that renamed the row has the selection refused before anything is selected or installed; a profile that started with a bundle that turns the renamed row off, a manual orchestration, is read as it is: the takeover is confirmed against that row and the deselection proves it serving again.
+  async 'carrier-switch-renamed-source'() {
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
+    {
+      const calls = [];
+      const rig = await managedRig({ providers, nativeId: 'models-native', wrap: spied(calls) });
+      const native = await requestMarks(rig, served, ANTHROPIC);
+      const layer = readFileSync(rig.patchPath, 'utf8');
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'unavailable', cause: 'layout-unsupported' } });
+      assert.deepEqual(calls, [], 'nothing was selected or installed');
+      assert.equal(rig.selected(), false);
+      assert.equal(readFileSync(rig.patchPath, 'utf8'), layer, 'the profile\'s patch layer is as it was');
+      assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined);
+      assert.equal(await requestMarks(rig, served, ANTHROPIC), native, 'the native adapter serves the route');
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'off' } });
+      await rig.ctx.fiber.dispose();
+    }
+    {
+      const calls = [];
+      const rig = await managedRig({ providers, nativeId: 'models-native', started: true, wrap: spied(calls) });
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
+      const { source, scope } = rig.ctx.get(PI_AI_SERVICE);
+      assert.deepEqual(carrierCacheDepsOf(rig.ctx).native(source, scope), { disabled: true, mounted: false, routes: ['sw-anthropic'] }, 'the row the switch checks is the renamed one');
+      // An entry that names no source has no authority over a row that is not the stock one.
+      const older = createCarrierCacheSwitch({ ...carrierCacheDepsOf({ get: name => (name === PI_AI_SERVICE ? { ...rig.ctx.get(PI_AI_SERVICE), source: undefined, scope: undefined } : rig.ctx.get(name)), llm: rig.ctx.llm }), manager: () => rig.ctx.get('pluginManager') });
+      assert.deepEqual(await older.status(), { state: 'pending' });
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'disabled', native: 'restored' } });
+      assert.deepEqual(calls, [['select', OFFICIAL_CARRIER_BUNDLE, false]]);
+      assert.equal(rig.ctx.loader.resolve('include:models-native').fiber?.state, FIBER_ACTIVE, 'the renamed row serves again');
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'unavailable', cause: 'layout-unsupported' } }, 'switching it on again is the profile\'s own patch to make');
+      assert.deepEqual(calls, [['select', OFFICIAL_CARRIER_BUNDLE, false]]);
+      await rig.ctx.fiber.dispose();
+    }
+    await served.close();
+  },
+
+  // The packed official bundle's patch is by id, whatever the group of the row that carries it: over a profile that holds the original `llm-pi-ai` in a nested group the patch would turn that row off and the entry would be inserted at the root, beside no row to read. The Loader's own layout is what refuses, for the package not yet installed (so nothing is installed) and for the one installed already (so nothing is selected), with the profile's files, the selection and the native adapter's serving as they were.
+  async 'carrier-switch-nested-official'() {
+    const served = await endpoints();
+    const route = anthropicRoute(served.origin);
+    const official = packedOfficial();
+    const target = { spec: official.spec, version: official.version };
+    const nested = { providers: { 'sw-anthropic': route }, nativeId: null, installed: false, target, compose: () => ({ bundleLayer: '[]\n', layer: `- insert:\n    - ${JSON.stringify({ id: 'models', name: 'cordis:group', group: true, config: [{ id: 'llm-pi-ai', name: NATIVE_PACKAGE, config: { providers: { 'sw-anthropic': route } } }] })}\n` }) };
+    const profileState = rig => ({ manifest: readFileSync(join(rig.profileDir, 'package.json'), 'utf8'), layer: readFileSync(rig.patchPath, 'utf8'), lock: existsSync(join(rig.profileDir, 'pnpm-lock.yaml')), logs: existsSync(join(rig.profileDir, '.plugin-manager')) });
+    for (const installedBefore of [false, true]) {
+      const calls = [];
+      const rig = await managedRig({ ...nested, wrap: spied(calls) });
+      if (installedBefore) assert.equal((await rig.ctx.get('pluginManager').installBundle(official.spec, { enabled: false })).bundle, OFFICIAL_CARRIER_BUNDLE);
+      const row = rig.ctx.loader.resolve('include:llm-pi-ai');
+      assert.equal(row.fiber?.state, FIBER_ACTIVE, 'the nested original serves the route');
+      const native = await requestMarks(rig, served, ANTHROPIC);
+      const before = profileState(rig);
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'unavailable', cause: 'layout-unsupported' } }, `installed before: ${installedBefore}`);
+      assert.deepEqual(calls, [], 'nothing was installed or selected');
+      assert.deepEqual(profileState(rig), before, 'the profile is as it was');
+      assert.equal(rig.selected(OFFICIAL_CARRIER_BUNDLE), false);
+      assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined);
+      assert.equal(row.disabled, false, 'the nested row is not turned off');
+      assert.equal(row.fiber?.state, FIBER_ACTIVE, 'and still mounted');
+      assert.equal(await requestMarks(rig, served, ANTHROPIC), native, 'the route is served by the native adapter throughout');
+      await rig.ctx.fiber.dispose();
+    }
+    await served.close();
+  },
+
+  // The stock layout is proven against the app boot's own Include: a row of the original adapter's package in another top-level group, a sibling of the Include at the root of the Loader, is not the stock row, whatever its id. The selection is refused with nothing selected or installed, and the row stays as it was.
+  async 'carrier-switch-other-root'() {
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
+    const calls = [];
+    const rig = await managedRig({ providers, nativeId: null, compose: () => ({ bundleLayer: activation({ providers }).bundleLayer, layer: '[]\n' }), wrap: spied(calls) });
+    await rig.ctx.loader.create({ id: 'elsewhere', name: 'cordis:group', group: true, config: [{ id: 'llm-pi-ai', name: NATIVE_PACKAGE, config: { providers } }] });
+    const row = rig.ctx.loader.resolve('llm-pi-ai');
+    assert.ok(row.parent.ctx.fiber.entry.parent === rig.ctx.loader.root, 'the row sits in a group at the root of the Loader');
+    assert.equal(row.disabled, false);
+    assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'unavailable', cause: 'layout-unsupported' } });
+    assert.deepEqual(calls, [], 'nothing was selected or installed');
+    assert.equal(rig.selected(), false);
+    assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined);
+    assert.equal(row.disabled, false, 'the row is not turned off');
+    await rig.ctx.fiber.dispose();
+    await served.close();
+  },
+
+  // What a replacement with no configuration and no context options of its own can inherit is checked before anything is written: a stock row whose `inject`, `intercept` or `isolate` is set, or whose switch-off or configuration is a `!!js` node, is refused with the selection, the profile and the first install as they were. The canonical id the recipe adds is checked for a collision with the profile's rows as well, for the official bundle before it is installed too.
+  async 'carrier-switch-row-inherit'() {
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
+    const official = packedOfficial();
+    const target = { spec: official.spec, version: official.version };
+    const row = extra => ['- id: llm-pi-ai', `  name: '${NATIVE_PACKAGE}'`, ...extra, `  config: ${JSON.stringify({ providers })}`, ''].join('\n');
+    const layers = {
+      'the row isolates a service the entry does not': row(['  isolate: {"credentials": "sw-isolated"}']),
+      'the row injects a service the entry does not': row(['  inject: ["credentials"]']),
+      'the row intercepts a service the entry does not': row(['  intercept: {"credentials": {"fixture": true}}']),
+      'the row\'s switch-off is a !!js node': row(['  disabled: !!js "false"']),
+      'the row\'s configuration is a !!js node': ['- id: llm-pi-ai', `  name: '${NATIVE_PACKAGE}'`, "  config: !!js '({ providers: {} })'", ''].join('\n'),
+      'a row of the profile already holds the canonical id': `${activation({ providers }).layer}- insert:\n    - ${JSON.stringify({ id: REPLACEMENT_ID, name: '@x/other', disabled: true })}\n`,
+    };
+    for (const [why, layer] of Object.entries(layers)) {
+      for (const [how, options] of [['the installed official bundle', {}], ['the official bundle not installed yet', { installed: false, target }]]) {
+        const calls = [];
+        const rig = await managedRig({ providers, ...options, compose: composed => ({ ...composed, layer }), wrap: spied(calls) });
+        const before = rig.manifest();
+        assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'unavailable', cause: 'layout-unsupported' } }, `${why}, ${how}`);
+        assert.deepEqual(calls, [], `${why}, ${how}: nothing was selected or installed`);
+        assert.deepEqual(rig.manifest(), before, `${why}, ${how}: the profile is as it was`);
+        assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined, `${why}, ${how}`);
+        await rig.ctx.fiber.dispose();
+      }
+    }
+    await served.close();
+  },
+
+  // The entry reports the group it read its source in, and the switch claims a takeover or a restoration only where the Loader still holds that very Entry in that group: the same Entry moved to another group is no row of the entry's group any more, so the status is not `on` and the deselection proves no restoration. A row whose route dictionary is no record, here the whole configuration a `!!js` node, is unreadable and proves neither.
+  async 'carrier-switch-source-identity'() {
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
+    {
+      const compose = layers => ({ ...layers, layer: `${layers.layer}- insert:\n    - ${JSON.stringify({ id: 'models', name: 'cordis:group', group: true, config: [] })}\n` });
+      const rig = await managedRig({ providers, started: true, compose });
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
+      const { source, scope } = rig.ctx.get(PI_AI_SERVICE);
+      assert.ok(scope !== undefined && source.parent === scope, 'the entry reports the group it read its source in');
+      await rig.ctx.loader.update('include:llm-pi-ai', {}, 'include:models');
+      assert.ok(rig.ctx.loader.resolve('include:llm-pi-ai') === source, 'the Loader holds the same Entry');
+      assert.ok(source.parent !== scope, 'in another group');
+      assert.ok(rig.ctx.get(PI_AI_SERVICE).scope === scope, 'and the entry still reports the group it read it in');
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'pending' } }, 'no takeover is claimed over a row that is not in the entry\'s group');
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'disabled', native: 'unconfirmed' } }, 'nor a restoration');
+      await rig.ctx.fiber.dispose();
+    }
+    {
+      const rig = await managedRig({ providers, started: true });
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
+      await rig.rewrite(['- id: llm-pi-ai', `  name: '${NATIVE_PACKAGE}'`, "  config: !!js '({ providers: {} })'", ''].join('\n'));
+      assert.ok(await waitFor(() => rig.ctx.loader.resolve('include:llm-pi-ai').options.config?.__jsExpr !== undefined), 'the Loader composed the expression');
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'pending' } }, 'a dictionary that cannot be read proves no takeover');
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'disabled', native: 'unconfirmed' } }, 'and no restoration');
+      await rig.ctx.fiber.dispose();
+    }
+    // The switch-off the switch confirms is the literal `true` the row's own options hold, the one the opt-in's activation requires, not what the Loader evaluates it to: the same original row edited to an expression that evaluates to true stays effectively off and the replacement goes on serving its snapshot, and the status is pending, not a confirmed switch-off.
+    {
+      const rig = await managedRig({ providers, started: true });
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
+      const row = rig.ctx.loader.resolve('include:llm-pi-ai');
+      assert.equal(row.options.disabled, true, 'the bundle\'s patch turns the row off with the literal true');
+      await rig.rewrite(['- id: llm-pi-ai', `  name: '${NATIVE_PACKAGE}'`, "  disabled: !!js 'true'", `  config: ${JSON.stringify({ providers })}`, ''].join('\n'));
+      assert.ok(await waitFor(() => rig.ctx.loader.resolve('include:llm-pi-ai').options.disabled?.__jsExpr !== undefined), 'the Loader composed the expression');
+      const edited = rig.ctx.loader.resolve('include:llm-pi-ai');
+      assert.equal(edited.disabled, true, 'the row is still effectively off');
+      assert.notEqual(rig.ctx.get(PI_AI_SERVICE), undefined, 'and the replacement still serves');
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'pending' } }, 'an off that is no literal is no confirmed switch-off');
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'failed' } }, 'a request to switch on only reports it');
+      await rig.ctx.fiber.dispose();
+    }
+    await served.close();
+  },
+
+  // An entry already mounted by a manual orchestration, serving or failed, is no authority for a new selection: a bundle that is installed and not selected is refused before it is selected, though its patch is the standard one and its entry sits under an id the manual one does not hold, and the entry the profile holds goes on as it was.
+  async 'carrier-switch-manual-entry'() {
+    const served = await endpoints();
+    const route = anthropicRoute(served.origin);
+    const manual = layers => ({ ...layers, layer: `${layers.layer}- id: llm-pi-ai\n  name: '${NATIVE_PACKAGE}'\n  disabled: true\n- insert:\n    - id: manual-entry\n      name: '${REPLACEMENT_SPECIFIER}'\n` });
+    const variants = {
+      'an entry that serves': [{ 'sw-anthropic': route }, null],
+      'an entry that failed': [{ 'sw-anthropic': { ...route, streamIdleTimeoutMs: 'not-a-number' } }, { cause: 'source-invalid' }],
+    };
+    for (const [why, [providers, failure]] of Object.entries(variants)) {
+      const calls = [];
+      const rig = await managedRig({ providers, compose: layers => manual(layers), wrap: spied(calls) });
+      assert.ok(await waitFor(() => rig.ctx.get(PI_AI_SERVICE) !== undefined), `${why}: the manual entry settles`);
+      const service = rig.ctx.get(PI_AI_SERVICE);
+      assert.deepEqual(service.failure, failure, why);
+      const before = failure === null ? await requestMarks(rig, served, ANTHROPIC) : undefined;
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'unavailable', cause: 'layout-unsupported' } }, why);
+      assert.deepEqual(calls, [], `${why}: nothing was selected or installed`);
+      assert.equal(rig.selected(), false, why);
+      assert.equal(rig.ctx.get(PI_AI_SERVICE), service, `${why}: the manual entry is the one that stands`);
+      if (failure === null) assert.equal(await requestMarks(rig, served, ANTHROPIC), before, `${why}: it serves as it did`);
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'pending', ...failure === null ? {} : failure } }, why);
+      await rig.ctx.fiber.dispose();
+    }
+    await served.close();
+  },
+
+  // The check of the Loader is the one synchronous step after the manager's inventory read, so what it reads is the Loader at that moment and not as the request began: a row that takes the canonical id while the inventory is being read refuses the selection of an installed bundle and the first install alike, and nothing is selected or installed.
+  async 'carrier-switch-fresh-preflight'() {
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
+    const official = packedOfficial();
+    const target = { spec: official.spec, version: official.version };
+    const taken = rig => rig.ctx.loader.create({ id: REPLACEMENT_ID, name: 'cordis:group', group: true, config: [] });
+    for (const [how, options, payload] of [['the installed bundle', {}, { enabled: true }], ['the official bundle not installed yet', { installed: false, target }, { enabled: true, confirmInstall: true }]]) {
+      const calls = [];
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      let reached;
+      const inside = new Promise((resolve) => { reached = resolve; });
+      let held = false;
+      // The request's own inventory read is held until the Loader has changed: something other than the switch does it.
+      const rig = await managedRig({ providers, ...options, wrap: spied(calls, { listBundles: async () => { if (held) { reached(); await gate; } return rig.ctx.get('pluginManager').listBundles(); } }) });
+      const before = rig.manifest();
+      held = true;
+      const request = rig.call('carrier-cache/set', payload);
+      await inside;
+      held = false;
+      await taken(rig);
+      release();
+      assert.deepEqual(await request, { ok: true, value: { outcome: 'unavailable', cause: 'layout-unsupported' } }, how);
+      assert.deepEqual(calls, [], `${how}: the Loader gained the canonical id while the inventory was read, and nothing was selected or installed`);
+      assert.deepEqual(rig.manifest(), before, how);
+      assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined, how);
+      await rig.ctx.fiber.dispose();
+    }
+    // The first install is a long wait of its own: a row that takes the canonical id while the manager installs refuses the selection that follows, the package stays installed and disabled, and nothing selects it.
+    {
+      const calls = [];
+      const rig = await managedRig({
+        providers, installed: false, target,
+        wrap: spied(calls, { installBundle: async (spec, options) => { const result = await rig.ctx.get('pluginManager').installBundle(spec, options); await taken(rig); return result; } }),
+      });
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'unavailable', cause: 'layout-unsupported', installed: true } });
+      assert.deepEqual(calls.map(([kind]) => kind), ['install'], 'the package was installed and never selected');
+      assert.equal(rig.selected(OFFICIAL_CARRIER_BUNDLE), false);
+      assert.ok(Object.hasOwn(rig.manifest().dependencies ?? {}, OFFICIAL_CARRIER_BUNDLE), 'it stays installed');
+      assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined);
+      await rig.ctx.fiber.dispose();
+    }
+    await served.close();
+  },
+
+  // A selection is withdrawn only where the manager says this request saved it: `ChangeResult.changed` is the manager's own measure of what its call wrote, so a call that answers `changed: false` or does not say leaves a saved selection as it found it and ends as a failure that names what the manager answered, with no claim of a rollback; a call that did write and ends unverified is still rolled back.
+  async 'carrier-switch-change-evidence'() {
+    const served = await endpoints();
+    const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
+    const reply = async rig => (await rig.call('carrier-cache/set', { enabled: true })).value;
+    // The selection is saved by another entry point between the check and the request's own call, so the manager's real no-op answers it.
+    {
+      const calls = [];
+      const seen = [];
+      const rig = await managedRig({
+        providers, hmr: false,
+        wrap: spied(calls, {
+          async setBundleEnabled(name, enabled) {
+            const held = rig.ctx.get('pluginManager');
+            if (enabled) await held.setBundleEnabled(name, true);
+            const result = await held.setBundleEnabled(name, enabled);
+            seen.push(result);
+            return result;
+          },
+        }),
+      });
+      assert.deepEqual(await reply(rig), { outcome: 'failed', reason: 'restart-required' });
+      assert.equal(seen[0].changed, false, 'the manager itself answers that its call wrote nothing');
+      assert.deepEqual(calls, [['select', OFFICIAL_CARRIER_BUNDLE, true]], 'no deselection');
+      assert.equal(rig.selected(), true, 'the saved selection stays');
+      await rig.ctx.fiber.dispose();
+    }
+    // A manager that answers failure and no change, and one that answers no evidence either way or throws: nothing is claimed rolled back, and nothing is deselected.
+    for (const [why, result, expected] of [
+      ['changed: false', () => Promise.resolve({ application: 'failed', changed: false }), 'apply-failed'],
+      ['an unapplied change that says nothing of what it wrote', () => Promise.resolve({ application: 'restart-required' }), 'restart-required'],
+      ['a call that throws', () => Promise.reject(new Error('the profile lock timed out')), 'apply-failed'],
+    ]) {
+      const calls = [];
+      const rig = await managedRig({ providers, wrap: spied(calls, { setBundleEnabled: result }) });
+      assert.deepEqual(await reply(rig), { outcome: 'failed', reason: expected }, why);
+      assert.deepEqual(calls, [['select', OFFICIAL_CARRIER_BUNDLE, true]], `${why}: no deselection`);
+      await rig.ctx.fiber.dispose();
+    }
+    // The same applied answer with the takeover confirmed is still `enabled`, whatever `changed` says.
+    {
+      const rig = await managedRig({ providers, wrap: spied([], { setBundleEnabled: async (name, enabled) => ({ ...await rig.ctx.get('pluginManager').setBundleEnabled(name, enabled), changed: false }) }) });
+      assert.deepEqual(await reply(rig), { outcome: 'enabled' });
+      await rig.ctx.fiber.dispose();
+    }
+    await served.close();
+  },
+
+  // Where the Loader holds no one row of the original adapter, which row the bundle's patch turns off and which the entry inherits is no one's to say: the switch refuses before anything is selected or installed, the selection stays as it was and the answer names the cause. Where the entry already serves, a manual orchestration the profile started with, it is the entry's own group that counts, so a row of another group beside it leaves the status on and the deselection working.
+  async 'carrier-switch-source-unclear'() {
+    const served = await endpoints();
+    const route = anthropicRoute(served.origin);
+    const spare = { id: 'models-spare', name: NATIVE_PACKAGE, disabled: true };
+    const replacementPatch = `- insert:\n    - id: ${REPLACEMENT_ID}\n      name: '${REPLACEMENT_SPECIFIER}'\n`;
+    const refused = {
+      'a second row of the package': [{ providers: { 'sw-anthropic': route }, compose: layers => ({ ...layers, layer: `${layers.layer}- insert:\n    - ${JSON.stringify(spare)}\n` }) }, 'source-ambiguous'],
+      'no row of the package': [{ providers: {}, nativeId: null, compose: () => ({ bundleLayer: replacementPatch, layer: '[]\n' }) }, 'source-missing'],
+    };
+    for (const [why, [options, cause]] of Object.entries(refused)) {
+      const calls = [];
+      const rig = await managedRig({ ...options, wrap: spied(calls) });
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'unavailable', cause } }, why);
+      assert.deepEqual(calls, [], `${why}: nothing was selected or installed`);
+      assert.equal(rig.selected(), false, `${why}: the selection is as it was`);
+      assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined, `${why}: no entry was mounted`);
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'off' } }, why);
+      await rig.ctx.fiber.dispose();
+    }
+
+    const rig = await managedRig({
+      providers: { 'sw-anthropic': route }, started: true,
+      compose: layers => ({ ...layers, layer: `${layers.layer}- insert:\n    - ${JSON.stringify({ id: 'models', name: 'cordis:group', group: true, config: [spare] })}\n` }),
+    });
+    assert.deepEqual([...rig.ctx.loader.entries()].filter(entry => entry.options.name === NATIVE_PACKAGE).map(entry => entry.options.id).sort(), ['llm-pi-ai', 'models-spare'], 'the Loader holds two rows of the package');
+    assert.deepEqual(rig.ctx.get(PI_AI_SERVICE).routes(), ['sw-anthropic'], 'the entry serves from the row of its own group');
+    assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
+    // The restoration is proven for the row the entry took, the one it captured before it was withdrawn, not for what the Loader holds of the package: the second row of the other group is no part of it.
+    assert.deepEqual(await rig.call('carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'disabled', native: 'restored' } });
+    assert.equal(rig.ctx.loader.resolve('include:llm-pi-ai').fiber?.state, FIBER_ACTIVE);
+    await rig.ctx.fiber.dispose();
+    await served.close();
+  },
+
   // The management is the owner's: the channel's handler is given the peer the connection layer admitted, and a peer whose principal is another kind, or none at all, reaches no manager call and no status read. The target is the switch's own, whatever the body names.
   async 'carrier-switch-auth'() {
     const served = await endpoints();
@@ -1350,7 +1849,7 @@ const SCENARIOS = {
     assert.deepEqual(await rig.handler('carrier-cache/set', { enabled: 'yes' }, signal, rig.ctx.connection.browserPeer), { ok: false, error: { code: 'invalid_body', message: 'Body must contain { enabled: boolean }', details: {} } });
     const reply = await rig.handler('carrier-cache/set', { enabled: true, name: '@other/bundle', bundle: '@other/bundle', target: 'llm' }, signal, rig.ctx.connection.browserPeer);
     assert.deepEqual(reply, { ok: true, value: { outcome: 'enabled' } });
-    assert.deepEqual(calls.filter(call => Array.isArray(call)), [[LOCAL_CARRIER_BUNDLE, true]]);
+    assert.deepEqual(calls.filter(call => Array.isArray(call)), [[OFFICIAL_CARRIER_BUNDLE, true]]);
 
     // Over the wire a request with no session cookie never reaches the handler.
     const response = await fetch(`http://127.0.0.1:${rig.ctx.webServer.port}/session-watcher/carrier-cache/set`, {
@@ -1379,7 +1878,7 @@ const SCENARIOS = {
     });
     const outcomes = (await Promise.all([rig.call('carrier-cache/set', { enabled: true }), rig.call('carrier-cache/set', { enabled: true })])).map(reply => reply.value.outcome);
     assert.deepEqual([...outcomes].sort(), ['busy', 'enabled']);
-    assert.deepEqual(calls, [[LOCAL_CARRIER_BUNDLE, true]], 'one request reached the manager');
+    assert.deepEqual(calls, [[OFFICIAL_CARRIER_BUNDLE, true]], 'one request reached the manager');
     // A request that ends in a failure releases the guard, and one that follows is taken.
     fail = true;
     assert.deepEqual(await rig.call('carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'failed' } });
@@ -1408,7 +1907,7 @@ const SCENARIOS = {
   // A bundle that is installed nowhere, with an install source the host was given, is offered and never installed unasked: the status names what would be installed, a request without the owner's confirmation (anything but the literal `true`) is answered with the need for it and leaves the profile and the manager as they were. With no install source the switch is as unavailable as it was before the install existed, a confirmation or not.
   async 'carrier-install-gate'() {
     const served = await endpoints();
-    const target = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const target = packedOfficial();
     const touched = [];
     const profileState = rig => ({ manifest: readFileSync(join(rig.profileDir, 'package.json'), 'utf8'), lock: existsSync(join(rig.profileDir, 'pnpm-lock.yaml')), logs: existsSync(join(rig.profileDir, '.plugin-manager')) });
 
@@ -1426,7 +1925,7 @@ const SCENARIOS = {
     }
     // A request cannot name what to install: no member of the body but the two booleans is read.
     assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true, spec: '@other/bundle', target: '/tmp/other.tgz', name: '@other/bundle', registry: 'http://example.invalid' }), { ok: true, value: { outcome: 'install-confirmation-required' } });
-    assert.deepEqual(touched, [], 'the manager was not asked to do anything');
+    assert.deepEqual(touched, [], 'nothing was installed or selected');
     assert.deepEqual(profileState(rig), before, 'the profile is as it was');
     // Switching off what is not installed has nothing to switch.
     assert.deepEqual(await rig.call('carrier-cache/set', { enabled: false, confirmInstall: true }), { ok: true, value: { outcome: 'unavailable' } });
@@ -1438,7 +1937,7 @@ const SCENARIOS = {
   // The whole first install over the real isolated profile and the offline pnpm: the confirmed request installs the packed official bundle disabled, reads its identity back, selects it through the manager and shows the replacement serving the route; the package is what a publication would carry, two rows and no configuration, and switching off leaves it installed, so the next switching on installs nothing.
   async 'carrier-install-flow'() {
     const served = await endpoints();
-    const target = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const target = packedOfficial();
     const calls = [];
     const rig = await managedRig({ providers: { 'sw-anthropic': anthropicRoute(served.origin) }, installed: false, target: { spec: target.spec, version: target.version }, wrap: spied(calls) });
     const native = await requestMarks(rig, served, ANTHROPIC);
@@ -1455,7 +1954,7 @@ const SCENARIOS = {
     assert.deepEqual(bundle.overrides, ['llm-pi-ai'], 'and changes the original row only');
     assert.match(rig.manifest().dependencies[OFFICIAL_CARRIER_BUNDLE], /^file:.*\.tgz$/);
     assert.equal(rig.selected(OFFICIAL_CARRIER_BUNDLE), true);
-    assert.equal(rig.selected(), false, 'the local bundle is not in the profile and not selected');
+    assert.equal(rig.selected(LOCAL_CARRIER_BUNDLE), false, 'the local bundle is not in the profile and not selected');
 
     // The composition: the original row off and unmounted, the replacement mounted with no configuration of its own and serving the route.
     const original = rig.ctx.loader.resolve('include:llm-pi-ai');
@@ -1483,28 +1982,28 @@ const SCENARIOS = {
     await served.close();
   },
 
-  // The local bundle and the official one are each reused as they are, whatever the install source: with one of them installed the switch selects that one and installs nothing, asks for no confirmation, and answers as it always did. An official bundle at another version than the install source names is reused too: the version is checked when the switch installs and not when it reuses, so nothing is installed over it or upgraded.
-  async 'carrier-install-reuse'() {
+  // A new selection is the official package the host ships and nothing else: the one the manager reports under the fixed name, at the install target's exact version and from the install target's own spec, as a managed package installed with `saveExact` is. That package is selected as it is, installing nothing and asking for no confirmation; the owner's local bundle, an official name at another version, the same version from another source (a linked or substituted artifact, or the registry spec of a target the package was not installed from) and a host with no install target are each refused with nothing installed or selected and the profile as it was.
+  async 'carrier-install-identity'() {
     const served = await endpoints();
-    const target = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const official = packedOfficial();
+    const exact = { spec: official.spec, version: official.version };
     const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
-    {
-      const calls = [];
-      const rig = await managedRig({ providers, installed: true, target: { spec: target.spec, version: target.version }, wrap: spied(calls) });
-      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'off' } });
-      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'enabled' } });
-      assert.deepEqual(calls, [['select', LOCAL_CARRIER_BUNDLE, true]]);
-      assert.equal(rig.selected(LOCAL_CARRIER_BUNDLE), true);
-      assert.equal(Object.hasOwn(rig.manifest().dependencies, OFFICIAL_CARRIER_BUNDLE), false);
-      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'disabled', native: 'restored' } });
+    const installedBy = async rig => { assert.equal((await rig.ctx.get('pluginManager').installBundle(official.spec, { enabled: false, saveExact: true })).bundle, OFFICIAL_CARRIER_BUNDLE); };
+    const refused = async (label, rig, calls) => {
+      const before = rig.manifest();
+      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'unavailable' } }, label);
+      assert.deepEqual(calls, [], `${label}: nothing was installed or selected`);
+      assert.deepEqual(rig.manifest(), before, `${label}: the profile is as it was`);
+      assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined, label);
+      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'off' } }, label);
       await rig.ctx.fiber.dispose();
-    }
+    };
     {
       const calls = [];
-      const rig = await managedRig({ providers, installed: false, wrap: spied(calls) });
-      const done = await rig.ctx.get('pluginManager').installBundle(target.spec, { enabled: false });
-      assert.equal(done.bundle, OFFICIAL_CARRIER_BUNDLE, 'a bundle installed by a manager of its own');
-      assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'off' } }, 'no install source of its own is needed');
+      const rig = await managedRig({ providers, installed: false, target: exact, wrap: spied(calls) });
+      await installedBy(rig);
+      const [listed] = (await rig.ctx.get('pluginManager').listBundles()).filter(each => each.name === OFFICIAL_CARRIER_BUNDLE);
+      assert.deepEqual([listed.version, listed.source], [official.version, official.spec], 'the manager reports the version and the spec the package was installed from');
       assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'enabled' } });
       assert.deepEqual(calls, [['select', OFFICIAL_CARRIER_BUNDLE, true]]);
       assert.equal(rig.selected(OFFICIAL_CARRIER_BUNDLE), true);
@@ -1513,13 +2012,21 @@ const SCENARIOS = {
     }
     {
       const calls = [];
-      const rig = await managedRig({ providers, installed: false, target: { spec: join(process.env.TMPDIR, 'other-version.tgz'), version: '999.0.0' }, wrap: spied(calls) });
-      await rig.ctx.get('pluginManager').installBundle(target.spec, { enabled: false });
-      assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'enabled' } });
-      assert.deepEqual(calls, [['select', OFFICIAL_CARRIER_BUNDLE, true]], 'the install source is not asked for');
-      const [bundle] = (await rig.ctx.get('pluginManager').listBundles()).filter(each => each.name === OFFICIAL_CARRIER_BUNDLE);
-      assert.equal(bundle.version, target.version, 'the installed version stays');
-      await rig.ctx.fiber.dispose();
+      await refused('the owner\'s local bundle', await managedRig({ providers, bundle: LOCAL_CARRIER_BUNDLE, target: exact, wrap: spied(calls) }), calls);
+    }
+    {
+      const calls = [];
+      await refused('a linked artifact at the target\'s version', await managedRig({ providers, target: { spec: `${OFFICIAL_CARRIER_BUNDLE}@1.0.0`, version: '1.0.0' }, wrap: spied(calls) }), calls);
+    }
+    for (const [label, target] of [
+      ['an official bundle at another version than the target names', { spec: official.spec, version: '999.0.0' }],
+      ['the target\'s version installed from another source than its spec', { spec: `${OFFICIAL_CARRIER_BUNDLE}@${official.version}`, version: official.version }],
+      ['a host with no install target', null],
+    ]) {
+      const calls = [];
+      const rig = await managedRig({ providers, installed: false, target, wrap: spied(calls) });
+      await installedBy(rig);
+      await refused(label, rig, calls);
     }
     await served.close();
   },
@@ -1527,7 +2034,7 @@ const SCENARIOS = {
   // Nothing is installed over what is not a missing bundle: both bundles at once, a bundle the manager lists but cannot read (either one, or a selection with no package behind it) and an inventory the manager cannot read each leave the switch unavailable with the reason, and a confirmed request reaches neither the install nor the selection.
   async 'carrier-install-refuses'() {
     const served = await endpoints();
-    const target = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const target = packedOfficial();
     const fixed = { spec: target.spec, version: target.version };
     const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
     const refused = async (label, rig, calls, reason) => {
@@ -1541,7 +2048,7 @@ const SCENARIOS = {
     const officialInstalled = async (rig) => { assert.equal((await rig.ctx.get('pluginManager').installBundle(target.spec, { enabled: false })).bundle, OFFICIAL_CARRIER_BUNDLE); };
 
     let calls = [];
-    let rig = await managedRig({ providers, installed: true, target: fixed, wrap: spied(calls) });
+    let rig = await managedRig({ providers, bundle: LOCAL_CARRIER_BUNDLE, target: fixed, wrap: spied(calls) });
     await officialInstalled(rig);
     await refused('both bundles', rig, calls, 'conflict');
 
@@ -1559,7 +2066,7 @@ const SCENARIOS = {
     await refused('an official bundle the manager refuses for a version of the Harness it needs', rig, calls, 'damaged');
 
     calls = [];
-    rig = await managedRig({ providers, installed: true, target: fixed, wrap: spied(calls) });
+    rig = await managedRig({ providers, bundle: LOCAL_CARRIER_BUNDLE, target: fixed, wrap: spied(calls) });
     rmSync(join(rig.profileDir, 'node_modules', ...LOCAL_CARRIER_BUNDLE.split('/')), { recursive: true });
     await refused('a local bundle whose files are gone', rig, calls, 'damaged');
 
@@ -1575,11 +2082,11 @@ const SCENARIOS = {
     await served.close();
   },
 
-  // A first install that does not end in a confirmed package selects nothing and says which way it failed: the manager's failure and a throw (nothing was installed), a package with a script (never approved here: the script has not run and nothing is saved, so the install fails), a package that is not the fixed identity and one whose version is not the target's (installed, disabled and kept).
+  // A first install that does not end in a confirmed package selects nothing and says which way it failed: the manager's failure and a throw (nothing was installed), a package with a script (never approved here: the script has not run and nothing is saved, so the install fails), a package that is not the fixed identity and one whose version or source is not the target's (installed, disabled and kept).
   async 'carrier-install-failures'() {
     const served = await endpoints();
     const root = process.env.TMPDIR;
-    const official = packOffline(BUNDLE_PACKAGE, join(root, 'pack'));
+    const official = packedOfficial();
     const providers = { 'sw-anthropic': anthropicRoute(served.origin) };
     const INSTALL = { enabled: false, saveExact: true };
     const rigFor = async (target, over) => {
@@ -1637,6 +2144,17 @@ const SCENARIOS = {
       assert.equal(rig.ctx.get(PI_AI_SERVICE), undefined);
       await rig.ctx.fiber.dispose();
     }
+    // The right name and version that did not come from the target's spec (here the packed tarball where the target names a registry package): installed and disabled, not selected, and not accepted.
+    {
+      const registry = `${OFFICIAL_CARRIER_BUNDLE}@${official.version}`;
+      const { rig, calls } = await rigFor({ spec: registry, version: official.version }, { installBundle: (_spec, options) => rig.ctx.get('pluginManager').installBundle(official.spec, options) });
+      assert.deepEqual(await confirmed(rig), { ok: true, value: { outcome: 'install-unconfirmed' } });
+      assert.deepEqual(calls, [['install', registry, INSTALL]], 'nothing was selected');
+      assert.equal(rig.selected(OFFICIAL_CARRIER_BUNDLE), false);
+      const listed = (await rig.ctx.get('pluginManager').listBundles()).find(each => each.name === OFFICIAL_CARRIER_BUNDLE);
+      assert.deepEqual([listed.installed, listed.enabled, listed.version], [true, false, official.version], 'the disabled package stays');
+      await rig.ctx.fiber.dispose();
+    }
     // A package of another name: it is the target's doing, and it is kept disabled, but the official bundle is still missing and nothing is selected.
     {
       const foreign = packBundleFixture(join(root, 'foreign'), { name: '@x/other-bundle' });
@@ -1683,7 +2201,7 @@ const SCENARIOS = {
   // A selection that fails after the install is the switch's own rollback and compensation over a package that stays installed, disabled and kept: the answer says the package was installed, tells the withdrawn replacement from the one whose original adapter is proven serving again, and names a restart the manager asked for; no case uninstalls.
   async 'carrier-install-enable-failures'() {
     const served = await endpoints();
-    const official = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const official = packedOfficial();
     const target = { spec: official.spec, version: official.version };
     const route = anthropicRoute(served.origin);
     const kept = async (label, rig) => {
@@ -1734,7 +2252,7 @@ const SCENARIOS = {
   // One change at a time over the install as well: a second confirmed request while the install runs is answered busy and reaches no manager, and the guard is released once the first has ended.
   async 'carrier-install-guard'() {
     const served = await endpoints();
-    const official = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const official = packedOfficial();
     const calls = [];
     const rig = await managedRig({ providers: { 'sw-anthropic': anthropicRoute(served.origin) }, installed: false, target: { spec: official.spec, version: official.version }, wrap: spied(calls) });
     const outcomes = (await Promise.all([rig.call('carrier-cache/set', { enabled: true, confirmInstall: true }), rig.call('carrier-cache/set', { enabled: true, confirmInstall: true })])).map(reply => reply.value.outcome);
@@ -1748,7 +2266,7 @@ const SCENARIOS = {
   // The install is the owner's alone: a guest peer or none, with the confirmation, reaches neither the install nor the selection; the owner's peer installs, and a request with no session cookie never reaches the handler.
   async 'carrier-install-auth'() {
     const served = await endpoints();
-    const official = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const official = packedOfficial();
     const calls = [];
     const rig = await managedRig({ providers: { 'sw-anthropic': anthropicRoute(served.origin) }, installed: false, target: { spec: official.spec, version: official.version }, wrap: spied(calls) });
     const guest = rig.ctx.connection.createPeer({ principal: { kind: 'guest' } });
@@ -1760,7 +2278,7 @@ const SCENARIOS = {
         assert.deepEqual([reply.ok, reply.error.code], [false, 'forbidden'], label);
       }
     }
-    assert.deepEqual(calls, [], 'the manager was not touched');
+    assert.deepEqual(calls, [], 'nothing was installed or selected');
     assert.deepEqual(rig.manifest(), before);
     const response = await fetch(`http://127.0.0.1:${rig.ctx.webServer.port}/session-watcher/carrier-cache/set`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId: 'r-1', method: 'carrier-cache/set', payload: { enabled: true, confirmInstall: true } }),
@@ -1776,7 +2294,7 @@ const SCENARIOS = {
   // An external manager that installs the same package between the switch's read and its install: no deduplication against it is promised, and the profile stays coherent. The manager refuses the second install, the answer is a failure that names no manager code, nothing is selected, and the package the other manager installed is what the next request finds and reuses.
   async 'carrier-install-race'() {
     const served = await endpoints();
-    const official = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const official = packedOfficial();
     const calls = [];
     let other;
     const rig = await managedRig({
@@ -1797,7 +2315,7 @@ const SCENARIOS = {
   // The package the manager installed carries the adapter its replacement row names: the profile holds no Session Watcher package and no copy of a host package, the bundle depends on nothing and asks the host for the packages its entry imports, and the specifier the row names resolves from the bundle's directory, from the profile as the Loader's own resolver anchors it and from the runtime table the running profile publishes to the bundle's own file, which is the pi-ai plugin and serves the route.
   async 'carrier-install-resolution'() {
     const served = await endpoints();
-    const official = packOffline(BUNDLE_PACKAGE, join(process.env.TMPDIR, 'pack'));
+    const official = packedOfficial();
     const rig = await managedRig({ providers: { 'sw-anthropic': anthropicRoute(served.origin) }, installed: false, target: { spec: official.spec, version: official.version } });
     assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'enabled', installed: true } });
 

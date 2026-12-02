@@ -190,14 +190,15 @@ function nodeWorkingTree() {
 // interpreter over a matcher that reads `workingTree`, the process's Node tree when none is handed over; the matcher
 // and the interpreter take the same limits. `projectRoot`, as given, is the base of both ends: with none, a relative
 // path under no row `cwd` is attributed to nothing and has no key at capture, and neither the transcript's directory
-// nor the process's is a rung. The per-point file estimates read the same tree, grouping S by `symbols` when a port is given.
-function interpretersFor({ workingTree, projectRoot, symbols }) {
+// nor the process's is a rung. The per-point file estimates read the same tree and take their structure model from `symbols` when a port is given
+// (`createFileValues`), beside which `onDiagnostic` takes each tree the port could not give.
+function interpretersFor({ workingTree, projectRoot, symbols, onDiagnostic }) {
   const tree = workingTree ?? nodeWorkingTree();
   const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
   const interpreter = createToolEvidenceInterpreter({
     attribution, profile: claudeCodeToolEvidenceProfile, limits: ATTRIBUTION_LIMITS,
   });
-  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
   return {
     valueFiles,
     lazyValues: lazy,
@@ -223,6 +224,10 @@ function interpretersFor({ workingTree, projectRoot, symbols }) {
 //
 // `persistResourceScores` makes the Store keep the user's resource scores of the session's open epoch and restore them
 // (`CONTEXT.md` Resource Score): the MCP owner passes it, and no other caller, a telemetry backfill included.
+//
+// `symbols` is the port the file estimates take their structure model from (`createFileValues`), and `onDiagnostic` the callback a composition given one must pass beside it: the
+// valuation reports through it each tree the port could not give, as a measurement point and as a reader's selection alike, and the MCP owner
+// binds it to the outlet of its own owner (`createDiagnosticsOutlet`).
 export function createWatcherComposition({
   sessionId = null,
   sourceLocator = null,
@@ -238,11 +243,12 @@ export function createWatcherComposition({
   now = () => Date.now(),
   workingTree,
   symbols = null,
+  onDiagnostic,
   persistResourceScores = false,
 } = {}) {
   const {
     interpretToolUse, completeToolResult, interpretSkillPayload, interpretTaskNotification, resourceKeysOf, valueFiles, lazyValues, selectLines, readText,
-  } = interpretersFor({ workingTree, projectRoot, symbols });
+  } = interpretersFor({ workingTree, projectRoot, symbols, onDiagnostic });
   return new SessionWatcher({
     sessionId,
     sourceLocator,
@@ -276,12 +282,37 @@ export function createWatcherComposition({
   });
 }
 
+// The one stderr sink of an owner for the application results of its own watcher — live frames and the terminal close —, of the
+// carry reconstruction and of the trees its file valuation could not give. The Projection cannot print, because reading process-global
+// env is what its layering forbids, so it emits a diagnostic and this host wiring writes the line. Every code is a failure or an unusual
+// input, so a code's first occurrence in this outlet is written unconditionally — a retryable telemetry write is noticed without a
+// database query — and its repeats wait for SW_DEBUG. Diagnostics never reach a response. An owner builds one and hands it to the
+// composition it measures through as well as to `createServer`, which builds its own when given none.
+export function createDiagnosticsOutlet() {
+  const reportedDiagnosticCodes = new Set();
+  return function recordDiagnostics(diagnostics) {
+    for (const entry of diagnostics ?? []) {
+      const code = entry?.code ?? 'unknown';
+      if (reportedDiagnosticCodes.has(code) && !process.env.SW_DEBUG) continue;
+      reportedDiagnosticCodes.add(code);
+      // The one line the baseline printed, restored verbatim — its own tag, its own wording, and no extra
+      // argument.
+      if (code === 'multiple_load_tokens') {
+        console.error('[telemetry] multiple load_handoff tokens in one step; keeping first');
+        continue;
+      }
+      // Every other code, tagged by the diagnostic's own scope.
+      console.error(`[${entry?.scope ?? 'diagnostic'}] ${code}: ${entry?.message ?? ''}`);
+    }
+  };
+}
+
 // Factory: build an http.Server around an existing watcher (used by tests and CLI).
 // Returns { app, server, sseClients, startPolling, stopTimers, turnService, turnReadService }. `server`
 // is a real node:http.Server so callers do server.listen(0)/server.address()/server.close().
 // `turnService` and `turnReadService` are exposed for in-process MCP reuse — index.js cannot reach a
 // closure, and the turn tools deliberately have no HTTP route to fetch.
-export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join(__dirname, 'public'), store = null, disableTelemetrySweep = false, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId }) {
+export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join(__dirname, 'public'), store = null, disableTelemetrySweep = false, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId, recordDiagnostics = createDiagnosticsOutlet() }) {
   const app = express();
   const startMs = Date.now();
   const sseClients = new Set();
@@ -401,29 +432,6 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     ownerFatalNotified = true;
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (onOwnerFatal) onOwnerFatal(error);
-  }
-
-  // The one stderr sink for the application results of this owner's own watcher — live frames and the
-  // terminal close — and of the carry reconstruction. The Projection cannot print, because reading
-  // process-global env is what its layering forbids, so it emits a diagnostic and this host wiring writes
-  // the line. Every code is a failure or an unusual input, so a code's first occurrence in this owner is
-  // written unconditionally — a retryable telemetry write is noticed without a database query — and its
-  // repeats wait for SW_DEBUG. Diagnostics never reach a response.
-  const reportedDiagnosticCodes = new Set();
-  function recordDiagnostics(diagnostics) {
-    for (const entry of diagnostics ?? []) {
-      const code = entry?.code ?? 'unknown';
-      if (reportedDiagnosticCodes.has(code) && !process.env.SW_DEBUG) continue;
-      reportedDiagnosticCodes.add(code);
-      // The one line the baseline printed, restored verbatim — its own tag, its own wording, and no extra
-      // argument.
-      if (code === 'multiple_load_tokens') {
-        console.error('[telemetry] multiple load_handoff tokens in one step; keeping first');
-        continue;
-      }
-      // Every other code, tagged by the diagnostic's own scope.
-      console.error(`[${entry?.scope ?? 'diagnostic'}] ${code}: ${entry?.message ?? ''}`);
-    }
   }
 
   // One application at a time. `inflight` is the promise of the tick or rotation whose frame waits for a symbol grammar: a poll tick that finds

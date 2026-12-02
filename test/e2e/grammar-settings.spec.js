@@ -76,19 +76,19 @@ async function open(page, options, prepare = async () => {}, lang = 'en') {
   return asked;
 }
 
-// What each group's row says in each language, written here and not read from the locale entries under test: the name its row and its switch carry, and the files its in-use reading speaks of, its own and no other group's.
+// What each group's row says in each language, written here and not read from the locale entries under test: the name its row and its switch carry, and the reading a running group shows, which is the same for every group.
 const GROUP_TEXT = {
   javascript: {
-    en: { title: 'JavaScript and JSX syntax', ready: 'In use. JavaScript and JSX files at the S tier are valued by symbol.' },
-    zh: { title: 'JavaScript 和 JSX 语法', ready: '使用中。按 S 档估算的 JavaScript 和 JSX 文件按符号估算。' },
+    en: { title: 'JavaScript and JSX', ready: 'Active.' },
+    zh: { title: 'JavaScript 和 JSX', ready: '已生效。' },
   },
   typescript: {
-    en: { title: 'TypeScript and TSX syntax', ready: 'In use. TypeScript and TSX files at the S tier are valued by symbol.' },
-    zh: { title: 'TypeScript 和 TSX 语法', ready: '使用中。按 S 档估算的 TypeScript 和 TSX 文件按符号估算。' },
+    en: { title: 'TypeScript and TSX', ready: 'Active.' },
+    zh: { title: 'TypeScript 和 TSX', ready: '已生效。' },
   },
   python: {
-    en: { title: 'Python syntax', ready: 'In use. Python files at the S tier are valued by symbol.' },
-    zh: { title: 'Python 语法', ready: '使用中。按 S 档估算的 Python 文件按符号估算。' },
+    en: { title: 'Python', ready: 'Active.' },
+    zh: { title: 'Python', ready: '已生效。' },
   },
 };
 const TITLE = GROUP_TEXT.javascript.en.title;
@@ -157,7 +157,7 @@ test('a selection whose plugin the Loader holds enabled and failed is told as a 
   const asked = await open(page, { listed: installed(true, { rows }), mounts: false, plugins: () => entries });
   await expect(control(page)).toHaveAttribute('aria-checked', 'true');
   await expect(reading(page, 'plugin-failed')).toHaveText(en['settings.grammar.pluginFailed']);
-  await expect(page.getByText(/restart/i)).toHaveCount(0);
+  await expect(rowOf(page, 'javascript', 'en').getByText(/restart/i)).toHaveCount(0);
   await expect(page.getByText(/private/)).toHaveCount(0);
 
   await control(page).click();
@@ -166,10 +166,10 @@ test('a selection whose plugin the Loader holds enabled and failed is told as a 
   expect(sets(asked)).toEqual([{ group: 'javascript', enabled: false }]);
 });
 
-// Every group has its own row in the page: the name it and its switch carry and the files its in-use reading names are its own in both languages, a group that is not installed offers its own package whatever runs beside it, and each row's switch asks for its own group alone.
+// Every group has its own row in the page: the name it and its switch carry is its own in both languages, only the groups that run show the active reading, a group that is not installed offers its own package whatever runs beside it, and each row's switch asks for its own group alone.
 const rowOf = (page, group, lang) => page.getByRole('group', { name: GROUP_TEXT[group][lang].title });
 for (const lang of ['en', 'zh']) {
-  test(`each syntax group is named by its own title and, running, speaks of its own files alone, beside groups that run and groups that are not installed (${lang})`, async ({ page }) => {
+  test(`each syntax group is named by its own title and shows the active reading only while it runs, beside groups that run and groups that are not installed (${lang})`, async ({ page }) => {
     const running = ['typescript', 'python'];
     const listed = GRAMMAR_GROUPS.filter(group => running.includes(group.id)).map(group => ({ name: group.bundle, version: group.version, availability: 'profile', enabled: true, installed: true, rows: [], overrides: [] }));
     const asked = await open(page, { listed }, async ({ ctx, grammars }) => {
@@ -188,7 +188,6 @@ for (const lang of ['en', 'zh']) {
     const idle = rowOf(page, 'javascript', lang);
     await expect(idle.getByRole('switch', { name: GROUP_TEXT.javascript[lang].title })).toHaveAttribute('aria-checked', 'false');
     await expect(idle.locator('[data-sw-grammar-reading]')).toHaveCount(0);
-    await expect(page.getByText(GROUP_TEXT.javascript[lang].ready)).toHaveCount(0);
     expect(asked).toEqual([['grammar/status', {}]]);
 
     await rowOf(page, 'python', lang).getByRole('switch').click();
@@ -200,13 +199,13 @@ for (const lang of ['en', 'zh']) {
   });
 }
 
-// What the reading says is checked against wording written here, not against the locale entry under test: a selection with an active entry and no provider is a state of known facts only, saved on and its syntax not available now, so the page may not claim that the plugin is stopped or that a restart is needed.
+// What the reading says is checked against wording written here, not against the locale entry under test: a selection with an active entry and no provider is a state of known facts only, on and not active yet, so the page may not claim that the plugin is stopped, did not start or failed; it points to the Plugins page.
 const PENDING_READING = {
-  en: { facts: [/saved as on/i, /\bR\b/, /Plugins page/], claims: /running|stopped|restart|didn't start|failed/i },
-  zh: { facts: [/已保存为开启/, /\bR\b/, /插件页/], claims: /运行|停止|重启|没有启动|失败/ },
+  en: { facts: [/^On, but not active yet/, /Plugins page/], claims: /stopped|didn't start|failed|isn't running/i },
+  zh: { facts: [/^已开启，尚未生效/, /插件页/], claims: /停止|没有启动|启动失败|失败|没有运行/ },
 };
 for (const lang of ['en', 'zh']) {
-  test(`a selection whose plugin entry is active and offers no provider is shown on and valued as R, and says nothing of a plugin that stopped or a restart to wait for (${lang})`, async ({ page }) => {
+  test(`a selection whose plugin entry is active and offers no provider is shown on and not active yet, and says nothing of a plugin that stopped or failed (${lang})`, async ({ page }) => {
     const entries = [{ entryId: 'entry-javascript', moduleName: JAVASCRIPT.bundle, enabled: true, fiberPhase: 'active' }];
     const rows = [{ rowId: 'session-watcher-grammar-javascript', moduleName: JAVASCRIPT.bundle, entryId: 'entry-javascript' }];
     const asked = await open(page, { listed: installed(true, { rows }), mounts: false, plugins: () => entries }, async () => {}, lang);
@@ -235,7 +234,7 @@ test('a profile that applies changes only at its next start shows a switching on
 
 });
 
-test('saved off while the grammar still runs is shown off and in use now, never as stopped, and the explicit no-HMR outcome alone says the change waits for a restart, and its switch asks for it to be on again', async ({ page }) => {
+test('saved off while the grammar still runs is shown off and still running, never as stopped, and the explicit no-HMR outcome says the change takes effect after a restart, and its switch asks for it to be on again', async ({ page }) => {
   const asked = await open(page, { listed: installed(true), hmr: false }, async ({ ctx, grammars }) => {
     ctx.provide(JAVASCRIPT.service, GOOD());
     await grammars.settled('javascript');
@@ -245,9 +244,8 @@ test('saved off while the grammar still runs is shown off and in use now, never 
 
   await control(page).click();
   await expect(control(page)).toHaveAttribute('aria-checked', 'false');
-  await expect(reading(page, 'off-running')).toContainText(/saved as off/i);
-  await expect(reading(page, 'off-running')).toContainText(/in use/);
-  await expect(reading(page, 'off-running')).not.toContainText(/restart|until|stopped/i);
+  await expect(reading(page, 'off-running')).toHaveText(/^Off\. Stops after the host restarts\.$/);
+  await expect(reading(page, 'off-running')).not.toContainText(/stopped|not running/i);
   await expect(reading(page, 'ready')).toHaveCount(0);
   await expect(page.locator('[data-sw-grammar-outcome="restart-required"]')).toContainText(/restart/i);
   expect(sets(asked)).toEqual([{ group: 'javascript', enabled: false }]);
@@ -260,19 +258,19 @@ test('saved off while the grammar still runs is shown off and in use now, never 
   expect(sets(asked)).toEqual([{ group: 'javascript', enabled: false }, { group: 'javascript', enabled: true }]);
 });
 
-// What a switching off that the host applied but the running composition still shows is told as, and what a saved off that still runs says, written here and not read from the locale entries under test: the reading tells the saved choice and the present running state only, the outcome neither says the change was saved nor that the plugin is not running, and only the explicit `restart-required` outcome speaks of a restart.
+// What a switching off that the host applied but the running composition still shows is told as, and what an off that still runs says, written here and not read from the locale entries under test: the reading tells the off choice and that it stops after a restart, never that it already stopped or is not running, and the outcome neither says the change was saved nor that the plugin is not running, nor that a restart is due.
 const SAVED_OFF_RUNNING = {
   en: {
-    reading: [/saved as off/i, /in use/], claims: /restart|until|stopped|not running/i,
+    reading: [/^Off\./], claims: /stopped|not running|isn't running/i,
     outcome: { facts: [/confirm/i, /Plugins page/], claims: /saved|restart|isn't running|not running|not yet/i },
   },
   zh: {
-    reading: [/已保存为关闭/, /使用/], claims: /重启|直到|停止|没有运行|尚未运行/,
+    reading: [/^已关闭/], claims: /已停用|已停止|没有运行|尚未运行/,
     outcome: { facts: [/确认/, /插件页/], claims: /已保存|重启|没有运行|尚未运行/ },
   },
 };
 for (const lang of ['en', 'zh']) {
-  test(`a switching off that the plugin manager applied while the grammar still runs is shown off and in use now, and its outcome is not confirmed without saying it was saved, that the plugin is not running or that a restart is due (${lang})`, async ({ page }) => {
+  test(`a switching off that the plugin manager applied while the grammar still runs is shown off and still running, and its outcome is not confirmed without saying it was saved, that the plugin is not running or that a restart is due (${lang})`, async ({ page }) => {
     const asked = await open(page, { listed: installed(true), mounts: false }, async ({ ctx, grammars }) => {
       ctx.provide(JAVASCRIPT.service, GOOD());
       await grammars.settled('javascript');
@@ -298,7 +296,7 @@ for (const lang of ['en', 'zh']) {
     expect(host.grammars.port.supports('.js'), 'what runs is unchanged').toBe(true);
   });
 
-  test(`a saved off whose still running grammar is not in use is shown off and valued as R, with no claim that it lasts until a restart (${lang})`, async ({ page }) => {
+  test(`an off whose still running grammar cannot be used is shown off with the reason, and does not say it stops after a restart (${lang})`, async ({ page }) => {
     await open(page, { listed: installed(true), mounts: false, provider: BAD }, async ({ ctx, grammars }) => {
       const error = console.error;
       console.error = () => {};
@@ -315,8 +313,7 @@ for (const lang of ['en', 'zh']) {
     const shown = reading(page, 'off-running');
     await expect(shown).toBeVisible();
     const text = await shown.innerText();
-    expect(text).toMatch(lang === 'en' ? /saved as off/i : /已保存为关闭/);
-    expect(text).toMatch(/\bR\b/);
+    expect(text).toMatch(lang === 'en' ? /^Off\. This file isn't compatible with this version: / : /^已关闭。 插件文件与当前版本不兼容：/);
     expect(text).not.toMatch(lang === 'en' ? /restart|until/i : /重启|直到/);
   });
 }

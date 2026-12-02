@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { modelPolicyFor } from '../lib/model-policy.js';
-import { MODEL_PRICING_PRESETS, DEFAULT_CACHE_TTL, DEFAULT_C_RATIO } from '../lib/constants.js';
+import { MODEL_PRICING_PRESETS, DEFAULT_CACHE_TTL, DEFAULT_C_RATIO, PROMPT_CACHE_IDLE_TTL_TABLE } from '../lib/constants.js';
 
 const CLAUDE_CTP = { ascii: 2.45, cjk: 0.59, version: 2 };
 const DEEPSEEK_CTP = { ascii: 3.24, cjk: 0.94, version: 2 };
@@ -25,6 +25,7 @@ test('modelPolicyFor: claude prefix resolves the calibrated CTP, ratio, and capa
   assert.deepEqual(withoutRatio('claude-opus-4-8'), {
     ctp: CLAUDE_CTP,
     contextCapacity: 1_000_000,
+    promptCacheIdleTtlMs: null,
     pricing: pricing(),
   });
 });
@@ -40,7 +41,7 @@ test('modelPolicyFor: every calibrated and fallback model prefix', () => {
     ['test-short-window', FALLBACK_CTP, 200_000],
   ];
   for (const [modelId, ctp, contextCapacity] of cases) {
-    assert.deepEqual(withoutRatio(modelId), { ctp, contextCapacity, pricing: pricing() }, modelId);
+    assert.deepEqual(withoutRatio(modelId), { ctp, contextCapacity, promptCacheIdleTtlMs: null, pricing: pricing() }, modelId);
   }
 });
 
@@ -61,6 +62,7 @@ test('modelPolicyFor: absent model identity resolves the fallback policy', () =>
     assert.deepEqual(withoutRatio(modelId), {
       ctp: FALLBACK_CTP,
       contextCapacity: 1_000_000,
+      promptCacheIdleTtlMs: null,
       pricing: pricing(),
     }, String(modelId));
   }
@@ -92,6 +94,7 @@ test('modelPolicyFor: returned policies are detached — a mutated result never 
   assert.deepEqual(rest, {
     ctp: CLAUDE_CTP,
     contextCapacity: 1_000_000,
+    promptCacheIdleTtlMs: null,
     pricing: pricing(),
   });
   assert.equal(cRatio, ratioBefore, 'the mutated ratio did not reach the next policy');
@@ -108,7 +111,57 @@ test('modelPolicyFor: default policy values carry no runtime override', () => {
   const policy = modelPolicyFor('claude-opus-4-8');
   assert.equal(policy.pricing.readPrice, null);
   assert.equal(policy.pricing.writePrice, null);
-  assert.deepEqual(Object.keys(policy).sort(), ['cRatio', 'contextCapacity', 'ctp', 'pricing']);
+  assert.deepEqual(Object.keys(policy).sort(), ['cRatio', 'contextCapacity', 'ctp', 'pricing', 'promptCacheIdleTtlMs']);
+});
+
+test('modelPolicyFor selects only the declared idle window from the first matching model rule', (t) => {
+  const rows = [
+    { match: /test-cache-family-specific/i, ttlMs: { long: 4_000 } },
+    { match: /test-cache-family/i, ttlMs: { short: 1_000, long: 3_000 } },
+    { match: /test-cache-invalid/i, ttlMs: { short: 0, long: Infinity } },
+  ];
+  PROMPT_CACHE_IDLE_TTL_TABLE.unshift(...rows);
+  t.after(() => PROMPT_CACHE_IDLE_TTL_TABLE.splice(0, rows.length));
+
+  const windowOf = (model, declaration) => modelPolicyFor(model, declaration).promptCacheIdleTtlMs;
+  const family = 'provider/TEST-cache-family-v2';
+  assert.equal(windowOf(family, '5m'), 1_000);
+  assert.equal(windowOf(family, '1h'), 3_000);
+  for (const declaration of [undefined, null, '', 'none', '10m']) {
+    assert.equal(windowOf(family, declaration), null, String(declaration));
+    assert.equal(modelPolicyFor(family, declaration).cRatio, modelPolicyFor(family, '5m').cRatio);
+  }
+  assert.equal(windowOf('test-cache-family-specific', '1h'), 4_000);
+  assert.equal(windowOf('test-cache-family-specific', '5m'), null, 'the first rule has no short window');
+  assert.equal(windowOf('test-cache-invalid', '5m'), null);
+  assert.equal(windowOf('test-cache-invalid', '1h'), null);
+  assert.equal(windowOf('test-cache-unmatched', '1h'), null);
+});
+
+test('modelPolicyFor leaves the idle window unknown without a non-blank model identity', (t) => {
+  PROMPT_CACHE_IDLE_TTL_TABLE.unshift({ match: /./, ttlMs: { short: 1_000 } });
+  t.after(() => PROMPT_CACHE_IDLE_TTL_TABLE.shift());
+
+  const windowOf = model => modelPolicyFor(model, '5m').promptCacheIdleTtlMs;
+  assert.equal(windowOf('test-cache-model'), 1_000);
+  for (const model of ['  ', '', null, undefined, 42]) {
+    assert.equal(windowOf(model), null, JSON.stringify(model));
+  }
+});
+
+test('modelPolicyFor keeps the first matching idle window across repeated lookups', (t) => {
+  const rows = [
+    { match: /^test-cache-global$/g, ttlMs: { long: 3_000 } },
+    { match: /^test-cache-sticky$/y, ttlMs: { long: 3_000 } },
+    { match: /^test-cache-(global|sticky)$/, ttlMs: { short: 1_000, long: 5_000 } },
+  ];
+  PROMPT_CACHE_IDLE_TTL_TABLE.unshift(...rows);
+  t.after(() => PROMPT_CACHE_IDLE_TTL_TABLE.splice(0, rows.length));
+
+  for (const model of ['test-cache-global', 'test-cache-sticky']) {
+    assert.deepEqual(['5m', '5m', '1h', '1h'].map(ttl => modelPolicyFor(model, ttl).promptCacheIdleTtlMs),
+      [null, null, 3_000, 3_000], model);
+  }
 });
 
 // ── Cache TTL ────────────────────────────────────────────────────────────────

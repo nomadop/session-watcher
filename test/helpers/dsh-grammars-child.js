@@ -93,7 +93,7 @@ function resolutionEvidence(ctx) {
   };
 }
 
-// The first entry the cold host makes, rebuilt from `stored`, whose points measure at `STOCK` and then at the stock plus what the file counts at the tier it is scored: the baselines of S and R once the entry is live.
+// The first entry the cold host makes, rebuilt from `stored`, whose points measure at `STOCK` and then at the stock plus what the file counts at the tier it is scored: the baselines of R and A once the entry is live.
 async function tiers(call, stored) {
   await call('status', { sessionId: stored.id });
   assert.equal((await settled(call, 'status', stored.id)).state, 'live');
@@ -110,11 +110,11 @@ async function tiers(call, stored) {
     return points[1].bDefault;
   };
   const counts = grammarCounts(stored.file, ASCII_PER_TOKEN, ': ');
-  return { atR: await atTier('R'), atS: await atTier('S'), expected: { R: STOCK + counts.R, S: STOCK + counts.S } };
+  return { atR: await atTier('R'), atA: await atTier('A'), expected: { treeR: STOCK + counts.treeR, truncatedR: STOCK + counts.truncatedR, A: STOCK + counts.A } };
 }
 
 const SCENARIOS = {
-  // The first entry rebuilds a stored Source that reads a JavaScript file, the grammar bundle's provider mounted and validated before it: the first point that holds the file reads each tier at the baseline its text prices, S apart from R, and nothing arrives after the rebuild.
+  // The first entry rebuilds a stored Source that reads a JavaScript file, the grammar bundle's provider mounted and validated before it: the first point that holds the file reads R at the baseline the text of its tree prices and A at the rows held, and nothing arrives after the rebuild.
   async 'cold-bundle'() {
     const stored = persisted('s-cold');
     const rig = await coldHost([stored], { pluginManager: managerWithBundle(), [JAVASCRIPT.service]: fixtureProvider({ [JS_ASSET]: fixtureBytes(JS_ASSET) }) });
@@ -122,25 +122,23 @@ const SCENARIOS = {
     const ready = async () => (await call('grammar/status', {})).value.groups.find(group => group.id === 'javascript').state;
     for (let waited = 0; waited < 15_000 && await ready() !== 'ready'; waited += 25) await new Promise(resolve => setTimeout(resolve, 25));
     assert.equal(await ready(), 'ready', 'the grammar validated before the first entry');
-    const { atR, atS, expected } = await tiers(call, stored);
-    assert.ok(Math.abs(atR - expected.R) < 1e-6, `R: ${atR} is not ${expected.R}`);
-    assert.ok(Math.abs(atS - expected.S) < 1e-6, `S: ${atS} is not ${expected.S}`);
-    assert.notEqual(atS, atR, 'S is not R once the grammar stands');
-    console.log(JSON.stringify({ atR, atS, resolution: resolutionEvidence(rig.ctx) }));
+    const { atR, atA, expected } = await tiers(call, stored);
+    assert.ok(Math.abs(atR - expected.treeR) < 1e-6, `R: ${atR} is not the tree's ${expected.treeR}`);
+    assert.ok(Math.abs(atA - expected.A) < 1e-6, `A: ${atA} is not ${expected.A}`);
+    console.log(JSON.stringify({ atR, atA, resolution: resolutionEvidence(rig.ctx) }));
     await rig.finish();
   },
 
-  // The package holds no grammar and no bundle is mounted: the first entry is live with S as R, as the second persisted session's is, and nothing fails for want of a grammar.
+  // The package holds no grammar and no bundle is mounted: the first entry is live with the file valued as one with no tree, as the second persisted session's is, and nothing fails for want of a grammar.
   async 'cold-no-bundle'() {
     const first = persisted('s-cold-first');
     const second = persisted('s-cold-second');
     const rig = await coldHost([first, second]);
     const { call } = rig;
     const one = await tiers(call, first);
-    assert.ok(Math.abs(one.atR - one.expected.R) < 1e-6, `R: ${one.atR} is not ${one.expected.R}`);
-    assert.equal(one.atS, one.atR, 'S is R with no grammar');
+    assert.ok(Math.abs(one.atR - one.expected.truncatedR) < 1e-6, `R: ${one.atR} is not the head of the lines, ${one.expected.truncatedR}`);
     const two = await tiers(call, second);
-    assert.equal(two.atS, two.atR);
+    assert.ok(Math.abs(two.atR - two.expected.truncatedR) < 1e-6, `R: ${two.atR} is not the head of the lines, ${two.expected.truncatedR}`);
     assert.deepEqual(await call('grammar/status', {}), { ok: true, value: { groups: ['javascript', 'typescript', 'python'].map(id => ({ id, state: 'unavailable' })) } }, 'a profile with no plugin manager offers nothing to install, whichever group');
     assert.deepEqual(await call('pi-ai/status', {}), { ok: true, value: { failure: null } });
     assert.deepEqual(await call('status', { sessionId: 's-nobody' }), { ok: true, value: { state: 'unobserved' } }, 'the channel answers for a session it does not hold');

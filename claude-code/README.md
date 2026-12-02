@@ -57,7 +57,7 @@ One compact line:
 
 ## Context Buckets
 
-The bucket panel shows exactly which files, skills, and tools are consuming your context budget. Each file shows what the restart baseline counts of it beside what the session attributes to it, and its control cycles the tier it would count at (all lines, none, first and last lines, or by symbol); a skill is counted or not. The changes you make form a draft that the U-curve ghost line previews as you go, and nothing is scored until you apply it. A file row also opens a drawer of the lines the session holds of it, marking those the tier in force counts, read from the working tree when it opens.
+The bucket panel shows exactly which files, skills, and tools are consuming your context budget. Each file shows what the restart baseline counts of it beside what the session attributes to it, and its control cycles the tier it would count at (all of it, nothing, its outline, its outline with the opening of each part, or its code without the comments); a skill is counted or not. The changes you make form a draft that the U-curve ghost line previews as you go, and nothing is scored until you apply it. A file row also opens a drawer of the lines the session holds of it, marking those the tier in force counts, read from the working tree when it opens.
 
 <img src="../assets/preview_u.gif" alt="Context bucket selection preview" width="820">
 

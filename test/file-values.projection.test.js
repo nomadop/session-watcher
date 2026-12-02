@@ -6,7 +6,7 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createDshMeasurementProjection } from '../lib/harness/dsh/measurement-projection.js';
-import { FILE_SCORE_BUDGETS } from '../lib/constants.js';
+import { FILE_FILL_THRESHOLDS } from '../lib/constants.js';
 import {
   MODEL, OTHER_MODEL, dshObservations, dshRig, editableTree, makeEngine, readResultText, resolveModelPolicy, watchedTree,
 } from './helpers/attribution-fixtures.js';
@@ -18,9 +18,10 @@ const text = lines => `${lines.join('\n')}\n`;
 
 // A Projection with the valuation over the tree a test edits, and the calls it makes: `read` completes a whole or
 // partial read of a file and `edit` an edit of one, `usage` closes a step and answers the records the Projection states
-// for it. `frameCtx` is what every observation is projected under, where a test keeps or recalls Attribution Records.
-function sessionOf(files, { symbols = null, tree = editableTree(files), frameCtx, readings } = {}) {
-  const rig = dshRig({ workingTree: tree.workingTree, symbols });
+// for it. `frameCtx` is what every observation is projected under, where a test keeps or recalls Attribution Records; `onDiagnostic`
+// takes what the valuation reports beside `symbols`.
+function sessionOf(files, { symbols = null, onDiagnostic, tree = editableTree(files), frameCtx, readings } = {}) {
+  const rig = dshRig({ workingTree: tree.workingTree, symbols, onDiagnostic });
   const projection = createDshMeasurementProjection({
     cwd: '/repo', resolveModelPolicy, ...rig.interpreters, valueFiles: rig.valueFiles, readings,
   });
@@ -65,7 +66,10 @@ function sessionOf(files, { symbols = null, tree = editableTree(files), frameCtx
   };
 }
 
-const valuesOf = (resourceKey, R, S = R, A = R) => ({ resourceKey, R, S, A });
+const valuesOf = (resourceKey, R, S = R, B = S, A = B) => ({ resourceKey, R, S, B, A });
+// A structure model's items, as a port hands them out.
+const code = (lines, ...bodies) => ({ lines, lowPriority: false, head: false, bodies });
+const head = (lines, ...bodies) => ({ lines, lowPriority: false, head: true, bodies });
 
 // The cache ratio `makeEngine` prices with, and the reads of its Engine a test compares with what it works out itself.
 const CACHE_RATIO = 10;
@@ -156,25 +160,18 @@ describe('the values a point states of the files its effects touched', () => {
     assert.deepEqual(session.usage('u2'), [valuesOf(F, 41 / 4 + 4 / 2)]);
   });
 
-  test('the file read after another symbol of it is valued by each symbol and A holds every attributed line, and each tier\'s baseline takes the rows the point holds of it', () => {
+  test('the file read after another function of it is valued by the fill of its structure over the lines held, which takes each function whole here, and each tier\'s baseline takes the rows the point holds of it', () => {
     const lines = ['function x() {', '  return 1;', '}', '', 'function y() {', '  return 2;', '}'];
-    const symbols = {
-      supports: ext => ext === '.js',
-      extract: () => [
-        { name: 'x', startLine: 1, endLine: 3, depth: 0, headEnd: 1 },
-        { name: 'y', startLine: 5, endLine: 7, depth: 0, headEnd: 5 },
-      ],
-    };
+    const symbols = { supports: ext => ext === '.js', extract: () => [head([1, 3], [code([2])]), head([5, 7], [code([6])])] };
+    assert.ok('2:   return 1;'.length <= FILE_FILL_THRESHOLDS.R, 'a body\'s one statement fits R');
     const session = sessionOf({ [S]: text(lines) }, { symbols });
     session.read(S, lines, { from: 1, to: 3 });
-    // R and A: '/repo/src/s.js (total lines: 7)' and the rows 1 to 3 are 31 + 17 + 14 + 4 + 3 = 69 characters; S adds the
-    // line 'x (lines 1–3)', 13 characters and a newline, for 83.
-    assert.deepEqual(session.usage('u1', { stock: 1000 }), [valuesOf(S, 69 / 4, 83 / 4, 69 / 4)]);
+    // Every tier: '/repo/src/s.js (total lines: 7)' and the rows 1 to 3 are 31 + 17 + 14 + 4 + 3 = 69 characters.
+    assert.deepEqual(session.usage('u1', { stock: 1000 }), [valuesOf(S, 69 / 4)]);
 
     session.read(S, lines, { from: 5, to: 7 });
-    // Rows 1 to 3, '--' and rows 5 to 7 are 31 + 72 + 7 = 110 characters; the two symbols are 31 + 13 + 17 + 14 + 4 + 13 +
-    // 17 + 14 + 4 + 8 = 135.
-    assert.deepEqual(session.usage('u2', { stock: 1500 }), [valuesOf(S, 110 / 4, 135 / 4, 110 / 4)]);
+    // Rows 1 to 3, '--' and rows 5 to 7 are 31 + 72 + 7 = 110 characters; the blank line 4 is not held.
+    assert.deepEqual(session.usage('u2', { stock: 1500 }), [valuesOf(S, 110 / 4)]);
     assert.equal(session.usage('u3', { stock: 2000 }), null);
 
     const engine = makeEngine();
@@ -183,10 +180,10 @@ describe('the values a point states of the files its effects touched', () => {
     const dead = 1000 - 35 / 4;
     assert.equal(engine.getBucketData().dead, dead);
     // Rows 1 to 3 are 35 characters and the rows 5 to 7 the same 35 more, so the file holds 70 characters of rows after the
-    // second read, 17.5 tokens; the estimates of every tier above stand over them, the header and the symbol lines
-    // included, so each tier counts the rows held.
+    // second read, 17.5 tokens; the estimates of every tier above stand over them, the header included, so each tier counts
+    // the rows held.
     assert.equal(residentOf(engine, S), 70 / 4);
-    for (const tier of ['R', 'S', 'A']) {
+    for (const tier of ['R', 'S', 'B', 'A']) {
       engine.applyScores({ [S]: tier });
       assert.deepEqual(bDefaultsOf(engine), [dead + 35 / 4, dead + 70 / 4, dead + 70 / 4], tier);
       // The interval into the second point grew by 500 less the 35 / 4 more rows counted; the third point is priced at the
@@ -198,48 +195,95 @@ describe('the values a point states of the files its effects touched', () => {
   });
 });
 
-describe('a file read in two places under the budget the composition runs with', () => {
-  // Rows are told apart by a number in them and sized by width. With MODEL's 4 characters to the token and the R budget
-  // of 400 tokens, the body of R may take 1600 characters, every row counted with its newline.
-  const payloadOf = (number, width) => `v${number}`.padEnd(width, 'x');
-  const lineOf = (number) => {
-    if (number < 10) return 'p';
-    if (number < 50) return payloadOf(number, 61);
-    if (number < 70) return `q${number}`;
-    return payloadOf(number, 34);
+describe('a file whose tree could not be had at its point', () => {
+  // R fits the function or the first comment, not both. The tree takes the function first; without it, the first comment comes first.
+  const LINES = [...Array.from({ length: 4 }, () => `// ${'c'.repeat(40)}`), 'function a() { return 1; }'];
+  const MODEL_OF_LINES = [...[1, 2, 3, 4].map(line => ({ lines: [line], lowPriority: true, head: false, bodies: [] })), code([5])];
+  const rows = LINES.map((line, index) => `${index + 1}: ${line}`);
+  const rendered = (path, numbers) => {
+    const parts = [`${path} (total lines: 5)`];
+    numbers.forEach((number, index) => {
+      if (index > 0 && numbers[index - 1] !== number - 1) parts.push('--');
+      parts.push(rows[number - 1]);
+    });
+    return parts.join('\n').length / 4;
   };
-  const LINES = Array.from({ length: 99 }, (_, index) => lineOf(index + 1));
+  const held = rows.join('').length / 4;
+  // The port faults on the first tree it is asked for and gives every later one.
+  const flakyPort = () => {
+    let asked = 0;
+    return {
+      supports: ext => ext === '.js',
+      extract() {
+        asked += 1;
+        if (asked === 1) throw new Error('injected symbol extraction fault');
+        return MODEL_OF_LINES;
+      },
+    };
+  };
+
+  test('is valued as a file with no tree with a report, the next point that touches it asks for the tree again and values R by it, and a point that does not touch it keeps the reading', () => {
+    const truncated = [1];
+    const byTree = [5];
+    assert.ok(rendered(F, truncated) < held && rendered(F, byTree) < held, 'precondition: both stand under the rows held');
+    const reported = [];
+    const session = sessionOf({ [F]: text(LINES), [G]: text(LINES) }, { symbols: flakyPort(), onDiagnostic: entry => reported.push(entry) });
+    session.read(F, LINES);
+    const [first] = session.usage('u1', { stock: 1000 });
+    assert.equal(first.resourceKey, F);
+    assert.equal(first.R, rendered(F, truncated), 'the point of the fault values F as a file with no tree');
+    assert.deepEqual(reported, [{ scope: 'file-valuation', code: 'tree_unavailable', message: `${F}: injected symbol extraction fault` }]);
+
+    session.read(G, LINES);
+    const [second] = session.usage('u2', { stock: 1500 });
+    assert.equal(second.resourceKey, G, 'F is not touched, so the point states G alone');
+    assert.equal(second.R, rendered(G, byTree), 'G has its tree');
+
+    session.read(F, LINES, { from: 5, to: 5 });
+    const [third] = session.usage('u3', { stock: 2000 });
+    assert.equal(third.resourceKey, F);
+    assert.equal(third.R, rendered(F, byTree), 'touched again, F is valued through the tree');
+    assert.equal(reported.length, 1);
+
+    const engine = makeEngine();
+    engine.ingest(session.records);
+    const at = (tier) => {
+      engine.applyScores({ [F]: tier });
+      return bDefaultsOf(engine);
+    };
+    // A counts the rows held, which A's estimate stands over, so what R counts at a point is the rows held less its distance from A there.
+    const [asR, asA] = [at('R'), at('A')];
+    assert.deepEqual(asA.map((value, index) => held - (value - asR[index])), [first.R, first.R, third.R], 'the points before F was touched again keep the reading of the fault, and the point that took its tree reads by it');
+  });
+});
+
+describe('a file read in two places at the thresholds the composition runs with', () => {
+  // With no tree R fits two of the shorter numbered rows or one longer row.
+  const payloadOf = (number, width) => `v${number}`.padEnd(width, 'x');
+  const LINES = Array.from({ length: 99 }, (_, index) => (index + 1 < 50 ? payloadOf(index + 1, 61) : payloadOf(index + 1, 32)));
   const rowOf = number => `${number}: ${LINES[number - 1]}`;
-  const rowsOf = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => rowOf(from + index));
   const HEADER = '/repo/src/f.js (total lines: 99)';
   const tokens = parts => parts.join('\n').length / 4;
+  const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
 
-  test('R follows the lines held across the two reads: the clip of the union, not the first point\'s and not the sum', () => {
-    assert.equal(FILE_SCORE_BUDGETS.R, 400, 'the rows below are sized for this budget');
+  test('R follows the lines held across the two reads: the head of the union, not the first point\'s and not the sum', () => {
     const session = sessionOf({ [F]: text(LINES) });
-    session.read(F, LINES, { from: 10, to: 49 });
-    const [first] = session.usage('u1');
-    // Forty rows of 66 characters do not fit. Both ends are kept, then rows alternately from the head while the rows are under
-    // the 1600: lines 10 to 21 and 39 to 49 with the marker take 1539, and the row taken next, the tail's line 38, brings them
-    // to 1605 and stays whole: 21 + 24 * 66.
-    const shownFirst = [...rowsOf(10, 21), '(… 16 lines omitted)', ...rowsOf(38, 49)];
-    assert.equal(first.R, tokens([HEADER, ...shownFirst]));
-    assert.equal(first.A, tokens([HEADER, ...rowsOf(10, 49)]));
-
     session.read(F, LINES, { from: 70, to: 99 });
+    const [first] = session.usage('u1');
+    assert.equal(first.R, tokens([HEADER, rowOf(70), rowOf(71)]));
+    assert.equal(first.A, tokens([HEADER, ...range(70, 99).map(rowOf)]));
+
+    session.read(F, LINES, { from: 10, to: 49 });
     const [second] = session.usage('u2');
-    // Seventy rows are held, the later thirty 39 characters a row: lines 10 to 24 and 85 to 99 with the marker take 1596,
-    // under the 1600, so the next row, line 25, is taken in whole and the 66 it adds, 1662, end the clip.
-    const shownSecond = [...rowsOf(10, 25), '(… 39 lines omitted)', ...rowsOf(85, 99)];
-    assert.equal(second.R, tokens([HEADER, ...shownSecond]));
-    assert.equal(second.A, tokens([HEADER, ...rowsOf(10, 49), '--', ...rowsOf(70, 99)]));
+    assert.equal(second.R, tokens([HEADER, rowOf(10)]));
+    assert.equal(second.A, tokens([HEADER, ...range(10, 49).map(rowOf), '--', ...range(70, 99).map(rowOf)]));
 
     const only = sessionOf({ [F]: text(LINES) });
-    only.read(F, LINES, { from: 70, to: 99 });
-    const [later] = only.usage('u1');
-    assert.equal(later.R, tokens([HEADER, ...rowsOf(70, 99)]), 'the later lines alone fit whole');
+    only.read(F, LINES, { from: 10, to: 49 });
+    const [earlier] = only.usage('u1');
+    assert.equal(second.R, earlier.R, 'the earlier lines are the head whatever was read before them');
     assert.notEqual(second.R, first.R);
-    assert.notEqual(second.R, first.R + later.R);
+    assert.notEqual(second.R, first.R + earlier.R);
     assert.ok(first.R < first.A && second.R < second.A);
   });
 });
@@ -412,43 +456,37 @@ describe('the readings a rebuild takes again', () => {
 });
 
 describe('the baseline the Engine scores from the points a Projection states', () => {
-  // Every row of a file is 40 characters, `L<line>` padded with dots after the number. With MODEL's pair a token is four of
-  // them and with OTHER_MODEL's two. The budget of R is 400 tokens, 1600 characters of body with each row counted with its
-  // newline, and that of S is 150, 600 characters for each symbol's rows.
+  // Each numbered row has the same length for selection. MODEL and OTHER_MODEL price those rows at different token rates.
   const lineOf = number => `L${number}`.padEnd(40 - `${number}: `.length, '.');
   const LINES = Array.from({ length: 60 }, (_, index) => lineOf(index + 1));
   const rowAt = number => `${number}: ${LINES[number - 1]}`;
-  const rowsOf = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => rowAt(from + index));
   const tokens = parts => parts.join('\n').length / 4;
-  // Two symbols split the file, and the port knows them as the real one would.
+  const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+  // Two functions split the file, each a head on its first and last lines over a body of one statement a line, and the port knows them as the real one would.
   const SYMBOLS = {
     supports: ext => ext === '.js',
-    extract: () => [
-      { name: 'alpha', startLine: 1, endLine: 30, depth: 0, headEnd: 1 },
-      { name: 'beta', startLine: 31, endLine: 60, depth: 0, headEnd: 31 },
-    ],
+    extract: () => [head([1, 30], range(2, 29).map(line => code([line]))), head([31, 60], range(32, 59).map(line => code([line])))],
+  };
+  // The rendering of the lines `numbers`, ascending: the header, their rows, and a gap marker between runs.
+  const rendered = (path, numbers) => {
+    const parts = [`${path} (total lines: 60)`];
+    numbers.forEach((number, index) => {
+      if (index > 0 && numbers[index - 1] !== number - 1) parts.push('--');
+      parts.push(rowAt(number));
+    });
+    return tokens(parts);
   };
 
-  // What the whole file is worth at MODEL's pair, worked out from the rows. R keeps both ends and then rows alternately from
-  // the head and the tail while the rows and the marker are under the budget: 38 rows of 41 with a 21-character marker take
-  // 1579 of the 1600, so the head has lines 1 to 19 and the tail 42 to 60, and the next row, line 20, is taken in whole and
-  // takes them to 1620. S clips each symbol's thirty rows the same way: 14 rows of 41 with the marker take 595 of the 600, so
-  // line 8 is taken in whole and alpha shows 1 to 8 and 24 to 30 and beta 31 to 38 and 54 to 60, each under its name line.
+  // What the whole file is worth at MODEL's pair: each tier takes both heads and a prefix of the 40-character rows in each body.
   const estimatesOf = (path) => {
-    const header = `${path} (total lines: 60)`;
-    return {
-      R: tokens([header, ...rowsOf(1, 20), '(… 21 lines omitted)', ...rowsOf(42, 60)]),
-      S: tokens([
-        header,
-        'alpha (lines 1–30)', ...rowsOf(1, 8), '(… 15 lines omitted)', ...rowsOf(24, 30),
-        'beta (lines 31–60)', ...rowsOf(31, 38), '(… 15 lines omitted)', ...rowsOf(54, 60),
-      ]),
-      A: tokens([header, ...rowsOf(1, 60)]),
+    const at = (threshold) => {
+      const taken = Math.min(28, Math.floor(threshold / 40));
+      return rendered(path, [1, ...range(2, 1 + taken), 30, 31, ...range(32, 31 + taken), 60]);
     };
+    return { R: at(FILE_FILL_THRESHOLDS.R), S: at(FILE_FILL_THRESHOLDS.S), B: at(FILE_FILL_THRESHOLDS.B), A: rendered(path, range(1, 60)) };
   };
 
-  test('a clipped R and an S by symbol are valued at the Epoch Model the zero-stock first usage fixed, whichever model read the file or reports the point, and each point and interval follows the tier, the file left alone taking nothing out of the growth', () => {
-    assert.deepEqual(FILE_SCORE_BUDGETS, { R: 400, S: 150 }, 'the rows are sized for these budgets');
+  test('R, S and B by the structure are valued at the Epoch Model the zero-stock first usage fixed, whichever model read the file or reports the point, and each point and interval follows the tier, the file left alone taking nothing out of the growth', () => {
     const session = sessionOf({ [F]: text(LINES), [G]: text(LINES) }, { symbols: SYMBOLS });
     // The first usage has no stock and is MODEL's, which fixes it; every usage after it is OTHER_MODEL's. F is read by MODEL
     // and valued at the first usage with stock, G is read by OTHER_MODEL and valued at the next: both at MODEL's four
@@ -456,11 +494,11 @@ describe('the baseline the Engine scores from the points a Projection states', (
     assert.equal(session.usage('u0', { stock: 0 }), null);
     session.read(F, LINES);
     const f = estimatesOf(F);
-    assert.deepEqual(session.usage('u1', { model: OTHER_MODEL, stock: 5000 }), [valuesOf(F, f.R, f.S, f.A)]);
+    assert.deepEqual(session.usage('u1', { model: OTHER_MODEL, stock: 5000 }), [valuesOf(F, f.R, f.S, f.B, f.A)]);
     session.read(G, LINES, { model: OTHER_MODEL });
     const g = estimatesOf(G);
-    assert.deepEqual(session.usage('u2', { model: OTHER_MODEL, stock: 9000 }), [valuesOf(G, g.R, g.S, g.A)], 'G alone, which F is not touched by');
-    assert.ok(f.S < f.R && f.R < f.A, 'the three tiers read differently');
+    assert.deepEqual(session.usage('u2', { model: OTHER_MODEL, stock: 9000 }), [valuesOf(G, g.R, g.S, g.B, g.A)], 'G alone, which F is not touched by');
+    assert.ok(f.R < f.S && f.S < f.A, 'the tiers read differently');
 
     const engine = makeEngine();
     engine.ingest(session.records);
@@ -471,13 +509,12 @@ describe('the baseline the Engine scores from the points a Projection states', (
     const dead = 5000 - 600;
     assert.equal(engine.getBucketData().dead, dead);
 
-    // A file counts the smaller of its estimate and its resident total. Only the whole of F, header and all, is worth more
-    // than the 600 its rows come to; no other estimate of F or G reaches its resident total.
-    assert.ok(f.A > 600 && f.R < 600 && f.S < 600 && g.A < 1200, 'the estimates sit either side of the resident totals');
+    // A file counts the smaller of its estimate and its resident total. R and S of F stand under the 600 its rows come to, and no estimate of G reaches its 1200.
+    assert.ok(f.R < 600 && f.S < 600 && g.A < 1200, 'the estimates sit either side of the resident totals');
     // F is scored at one tier and G at another, so a tier read for the wrong file or an S that fell back to R is told.
-    for (const [fTier, gTier] of [['A', 'A'], ['R', 'S'], ['S', 'R']]) {
+    for (const [fTier, gTier] of [['A', 'A'], ['R', 'S'], ['S', 'R'], ['B', 'B']]) {
       engine.applyScores({ [F]: fTier, [G]: gTier });
-      const counted = fTier === 'A' ? 600 : f[fTier];
+      const counted = Math.min(f[fTier], 600);
       assert.deepEqual(bDefaultsOf(engine), [null, dead + counted, dead + counted + g[gTier]], `${fTier}, ${gTier}`);
       // The interval grew by 4000 and only G's estimate, which entered it, comes out of it.
       assert.equal(gBarOf(engine), 4000 - g[gTier], `${fTier}, ${gTier}`);

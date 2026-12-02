@@ -11,7 +11,6 @@ import { INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYP
 import { createSessionCall } from '../dsh/src/session-call.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { BUCKET_SCORE_PURPOSE } from '../lib/inner-seal/call-record.js';
-import { FILE_TIERS, SKILL_TIERS } from '../lib/resource-key.js';
 import { scoreCandidatesText } from '../lib/wire.js';
 import { assistantMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
 import { symlinkedDirectory } from './helpers/symlink-alias.js';
@@ -257,17 +256,15 @@ test('a reading around the apply that cannot be taken costs the record\'s change
   }
 });
 
-test('the tail lists every candidate as one line with its tier as the column, its file written from the session\'s working directory, under the tier lines the inner seal words, and asks for the reply the listener reads', { skip }, async () => {
+test('the tail carries the scoring text over the candidates, its file written from the session\'s working directory, and asks for the reply the listener reads', { skip }, async () => {
   const rig = calibration();
   await rig.checkpoint();
   const [request] = rig.requests;
   const tail = request.messages.at(-1);
   assert.deepEqual(tail, { role: 'user', content: [{ type: 'text', text: scoreTailOf(CANDIDATES, '/repo') }] });
   const text = tail.content[0].text;
-  assert.ok(text.includes(scoreCandidatesText(CANDIDATES, { cwd: '/repo' })), 'the tail lists the candidates as the tool lists them');
+  assert.ok(text.includes(scoreCandidatesText(CANDIDATES, { cwd: '/repo' })), 'the tail carries the tier lines and the candidates as the tool answers them');
   assert.equal(text.includes('/repo/a.js'), false, 'a file under the working directory is written from it');
-  assert.ok(text.includes(FILE_TIERS));
-  assert.ok(text.includes(SKILL_TIERS));
   assert.equal(request.purpose, BUCKET_SCORE_PURPOSE);
   assert.deepEqual([request.provider, request.model, request.reasoningEffort], [SELECTION.provider, SELECTION.model, SELECTION.reasoningEffort]);
 });

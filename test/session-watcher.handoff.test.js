@@ -2,7 +2,7 @@
 // oracle: every assertion is either a field of the retained wire shape or a row the Store does or does not
 // hold afterwards. The measurement side is a fake Engine — a handoff's contract is about the payload it
 // carries and the delivery binding it writes, not about how B was computed. What a handoff keeps is what the
-// tiers of the Engine's resources select, through the real File Valuation over a stub symbol port.
+// tiers of the Engine's resources select, through the real File Valuation over a stub port that hands out structure models.
 import test, { describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -22,6 +22,8 @@ let stores;
 // A function whose declaration head spans four lines, read through its body only.
 const RENDER = ['export function render(', '  alpha,', '  beta,', ') {', '  const one = 1;', '  const two = 2;', '  return one + two;', '}', ''].join('\n');
 const LONG = Array.from({ length: 150 }, (_, at) => `export const value${at + 1} = ${at + 1};`).join('\n') + '\n';
+// One line no threshold below its own row holds.
+const WIDE = `export const wide = '${'w'.repeat(200)}';\n`;
 const DOC = ['# Alpha', '', 'alpha body', '', '# Beta', '', 'beta body', ''].join('\n');
 
 // A fixed clock, but one inside the auto-match TTL window: an expired handoff is invisible to auto-match,
@@ -35,6 +37,7 @@ beforeEach(() => {
   writeFileSync(join(project, 'src', 'a.js'), 'const a = 1;\nconst b = 2;\nconst c = 3;\n');
   writeFileSync(join(project, 'src', 'render.js'), RENDER);
   writeFileSync(join(project, 'src', 'long.js'), LONG);
+  writeFileSync(join(project, 'src', 'wide.js'), WIDE);
   writeFileSync(join(project, 'src', 'past-end.js'), 'const only = 1;\n');
   writeFileSync(join(project, 'notes.md'), DOC);
   stores = [];
@@ -66,12 +69,13 @@ function resources(rows) {
   };
 }
 
-// Every tier at once: A whole, S with the declaration head its hits lack, R clipped, N left out, a file the disk lost, a file
-// whose held lines lie past its end, a skill at A and one at N.
+// Every tier at once: A whole, S filled through the function's structure, R the head of the lines of a file with no tree, R
+// selecting no line of a file it holds, N left out, a file the disk lost, a file whose held lines lie past its end, a skill at A and one at N.
 const SCORED = () => resources([
   { key: abs('src/a.js'), tier: 'A', held: [1, 2, 3], bContribution: 400 },
   { key: abs('src/render.js'), tier: 'S', held: [5, 6, 7], bContribution: 150 },
   { key: abs('src/long.js'), tier: 'R', held: Array.from({ length: 150 }, (_, at) => at + 1), bContribution: 80 },
+  { key: abs('src/wide.js'), tier: 'R', held: [1], bContribution: 30 },
   { key: abs('notes.md'), tier: 'N', held: [1, 2, 3], bContribution: 777 },
   { key: abs('src/gone.js'), tier: 'A', held: [9], bContribution: 50 },
   { key: abs('src/past-end.js'), tier: 'A', held: [99], bContribution: 5 },
@@ -80,11 +84,12 @@ const SCORED = () => resources([
 ]);
 
 const stubTree = { stat: () => null, readText: () => null };
-const symbols = {
-  supports: ext => ext === '.js',
-  extract: text => (text === RENDER ? [{ name: 'render', startLine: 1, endLine: 8, depth: 0, headEnd: 4 }] : []),
-};
-const valuation = createFileValuation({ tree: stubTree, symbols, limits: { fileBytes: 1_000_000 }, budgets: { R: 400, S: 150 } });
+// RENDER's structure: the function's head on its signature and closing lines over a body of its three statements; every other text has no tree.
+const code = lines => ({ lines, lowPriority: false, head: false, bodies: [] });
+const RENDER_MODEL = [{ lines: [1, 2, 3, 4, 8], lowPriority: false, head: true, bodies: [[code([5]), code([6]), code([7])]] }];
+const symbols = { supports: ext => ext === '.js', eligible: text => text === RENDER, extract: () => RENDER_MODEL };
+// R and S fit one numbered row of LONG and RENDER's body respectively, while WIDE's row does not fit R.
+const valuation = createFileValuation({ tree: stubTree, symbols, limits: { fileBytes: 1_000_000 }, thresholds: { R: 29, S: 29, B: 100 }, onDiagnostic: () => {} });
 
 let tokenSeq = 0;
 let diskReads = [];
@@ -105,7 +110,7 @@ function compose({ sessionId = 'sid-producer', store, measurement = MEASUREMENT,
     dialogueProjection: {},
     createEngine: () => fake,
     createMeasurementProjection: () => ({ project: () => ({ records: [], diagnostics: [] }), finishSegment: () => ({ artifact: null, diagnostics: [] }) }),
-    selectLines: (request) => valuation.selectedLinesOf(request),
+    selectLines: valuation.selectedLinesOf,
     readText: (path) => {
       diskReads.push(path);
       try { return readFileSync(path, 'utf8'); } catch { return null; }
@@ -169,8 +174,8 @@ describe('prepareHandoff', () => {
     const result = watcher.prepareHandoff({ summary: 'carry the auth refactor over', nextTask: 'finish token refresh' });
     assert.equal(result.status, 'ready');
     assert.deepEqual(Object.keys(result).sort(), ['instruction', 'kept_paths', 'kept_tokens', 'load_token', 'status', 'summary_tokens']);
-    assert.equal(result.kept_paths, 3);
-    assert.equal(result.kept_tokens, 400 + 150 + 80 + 50 + 5 + 120, 'every resource not at N, the one the manifest leaves out included');
+    assert.equal(result.kept_paths, 4);
+    assert.equal(result.kept_tokens, 400 + 150 + 80 + 30 + 50 + 5 + 120, 'every resource not at N, the one the manifest leaves out included');
     assert.ok(result.summary_tokens > 0);
     assert.match(result.instruction, /context reset the host offers/);
     assert.ok(result.instruction.includes(result.load_token));
@@ -211,22 +216,22 @@ describe('prepareHandoff', () => {
     const result = watcher.prepareHandoff({ summary: 'tiers' });
     const { entries, skills } = payloadOf(handoffRow(store, result.load_token));
     assert.deepEqual(skills, ['tdd'], 'the skill at A, and not the one at N');
-    assert.deepEqual(entries.map(entry => entry.path), [abs('src/a.js'), abs('src/render.js'), abs('src/long.js')],
+    assert.deepEqual(entries.map(entry => entry.path), [abs('src/a.js'), abs('src/render.js'), abs('src/long.js'), abs('src/wide.js')],
       'N, a file the disk lost and a file whose held lines lie past its end are not kept');
     const byPath = Object.fromEntries(entries.map(entry => [entry.path, entry]));
 
     assert.deepEqual(byPath[abs('src/a.js')].lines, [[1, 3]], 'A reads the file whole');
-    assert.deepEqual(byPath[abs('src/render.js')].lines, [[1, 7]], 'S brings the declaration head the hits lack');
-    const clipped = byPath[abs('src/long.js')].lines;
-    assert.ok(clipped.length > 1 && clipped.flat().length > 0, 'R keeps the ends and what is taken in from them');
-    const selected = watcher.selectHeldLines(abs('src/long.js'), LONG);
-    assert.deepEqual(clipped, rangesOf(selected), 'the ranges are selectHeldLines of the same text');
-    assert.ok(selected.length < 150, 'precondition: R clips');
+    assert.deepEqual(byPath[abs('src/render.js')].lines, [[5, 5]], 'S keeps the first statement of the body, and none of the head the attribution lacks');
+    assert.deepEqual(byPath[abs('src/long.js')].lines, [[1, 1]], 'R keeps the head of the lines of a file with no tree');
+    assert.deepEqual(rangesOf(watcher.selectHeldLines(abs('src/long.js'), LONG)), byPath[abs('src/long.js')].lines, 'the ranges are selectHeldLines of the same text');
     assert.deepEqual(rangesOf(watcher.selectHeldLines(abs('src/render.js'), RENDER)), byPath[abs('src/render.js')].lines);
+    assert.equal('lines' in byPath[abs('src/wide.js')], false, 'a file whose tier selects none of its lines is kept without ranges');
+    assert.equal(byPath[abs('src/wide.js')].selected_line_count, 0);
+    assert.deepEqual(watcher.selectHeldLines(abs('src/wide.js'), WIDE), []);
 
     const entry = byPath[abs('src/render.js')];
     assert.equal(entry.match_status, 'exact');
-    assert.equal(entry.selected_line_count, 7);
+    assert.equal(entry.selected_line_count, 1);
     assert.equal(entry.total_line_count, 8);
     assert.equal(typeof entry.hp, 'string');
     assert.equal(entry.symbols, undefined);
@@ -238,7 +243,7 @@ describe('prepareHandoff', () => {
     diskReads = [];
     watcher.prepareHandoff({ summary: 'one read each' });
     assert.deepEqual([...diskReads].sort(), [
-      abs('src/a.js'), abs('src/gone.js'), abs('src/long.js'), abs('src/past-end.js'), abs('src/render.js'),
+      abs('src/a.js'), abs('src/gone.js'), abs('src/long.js'), abs('src/past-end.js'), abs('src/render.js'), abs('src/wide.js'),
     ]);
   });
 
@@ -248,7 +253,7 @@ describe('prepareHandoff', () => {
     const result = watcher.prepareHandoff({ summary: 'no selection' });
     assert.deepEqual(payloadOf(handoffRow(store, result.load_token)), { entries: [], skills: ['tdd'] });
     assert.equal(result.kept_paths, 0);
-    assert.equal(result.kept_tokens, 805);
+    assert.equal(result.kept_tokens, 835);
   });
 
   test('before a measurement point has entered the resources the contribution is zero', () => {

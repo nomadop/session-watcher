@@ -160,9 +160,9 @@ export function createTools({
         const status = watcher.getStatus();
         const reading = statusDigest(statusWireWithLedger(status, getLiveLedger(target)));
         const { dead, paths, skills } = watcher.getBucketData();
-        const { L, g, cRatio } = status;
-        const reuse = reuseTable({ L, g, cRatio, dead, rows: [...paths, ...skills] });
-        return lossless({ running: true, sessionId: target, reading, reuse });
+        const { L, g, cRatio, cacheTtl } = status;
+        const reuse = reuseTable({ L, g, cRatio, cacheTtl, dead, rows: [...paths, ...skills] });
+        return lossless({ running: true, sessionId: target, reading, cacheTtl, reuse });
       },
     }),
     defineTool({

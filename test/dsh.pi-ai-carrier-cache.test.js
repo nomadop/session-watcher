@@ -144,12 +144,24 @@ test('both the original llm-pi-ai row and the replacement on, which the activati
   runShippedScenario(t, 'loader-both-rows-on', CHECKOUT, PI_AI);
 });
 
-test('a source configuration the replacement cannot use, over the real Loader: one the schema refuses, one the adapter\'s own resolution refuses and one holding a !!js node each leave it serving no route and declaring no directory entry, naming source-invalid on its service and writing no value of the configuration', SHIPPED, (t) => {
+test('a source configuration the replacement cannot use, over the real Loader: one the schema refuses, one the adapter\'s own resolution refuses, one holding a !!js node and a row switched off by a !!js expression each leave it serving no route and declaring no directory entry, naming source-invalid on its service and writing no value of the configuration', SHIPPED, (t) => {
   runShippedScenario(t, 'loader-source-invalid', CHECKOUT, PI_AI);
 });
 
 test('a source row the Loader cannot resolve leaves the replacement serving no route with source-missing on its service, while a row with no configuration at all is the dormant original and no failure', SHIPPED, (t) => {
   runShippedScenario(t, 'source-missing', CHECKOUT, PI_AI);
+});
+
+test('the original adapter\'s row under an id of its own, the replacement beside it in the same group: the replacement finds the row by its package and serves the same routes and models, protocols, credential references and headers, so a request through either is the same but for the carrier point', SHIPPED, (t) => {
+  runShippedScenario(t, 'loader-renamed-source', CHECKOUT, PI_AI);
+});
+
+test('the replacement reads the one row of the original adapter\'s package in its own group: a second row there on or off, the only row of another group and the only row switched on each leave it serving no route and naming its cause with no value of the configuration, while a row of its own or a nested group it shares is the source whatever another group holds', SHIPPED, (t) => {
+  runShippedScenario(t, 'loader-source-scope', CHECKOUT, PI_AI);
+});
+
+test('a row whose inject, intercept or isolate differs from the replacement\'s is no source because the dictionary would resolve its references elsewhere, two rows that each isolate a service privately are no more the same realm, and rows whose options are the replacement\'s, a named realm included, are', SHIPPED, (t) => {
+  runShippedScenario(t, 'loader-source-context', CHECKOUT, PI_AI);
 });
 
 test('the integration status over the real RPC channel with the host and the replacement as siblings of one context: no failure with no replacement mounted or with one serving, and its cause with none of a session', { ...SHIPPED, timeout: 240_000 }, (t) => {
@@ -180,7 +192,7 @@ test('a selection the plugin manager reports as waiting for a restart is uncheck
   runShippedScenario(t, 'carrier-switch-restart', CHECKOUT, PI_AI);
 });
 
-test('a startup-only profile that started with the carrier bundle selected keeps the replacement mounted after a deselection: the status is pending and never off, an applied answer that left it mounted is a failure, and withdrawing an unconfirmed selection with it still mounted is a failed rollback; the page\'s store reads the same', SHIPPED, (t) => {
+test('a startup-only profile that started with the carrier bundle selected keeps the replacement mounted after a deselection: the status is pending and never off, an applied answer that left it mounted is a failure, and a request to switch on a selection that is saved already only observes it (enabled where confirmed, failed where not) and writes nothing; the page\'s store reads the same', SHIPPED, (t) => {
   runShippedScenario(t, 'carrier-switch-started-selected', CHECKOUT, PI_AI);
 });
 
@@ -196,10 +208,50 @@ test('the carrier bundle is managed by the owner alone: a guest peer or none rea
   runShippedScenario(t, 'carrier-switch-auth', CHECKOUT, PI_AI);
 });
 
-test('one selection of the carrier bundle runs at a time: a second request meanwhile is answered busy and reaches no manager, and the guard is released after a selection that failed', SHIPPED, (t) => {
+test('one selection of the carrier bundle runs at a time: a second request meanwhile is answered busy and selects nothing, and the guard is released after a selection that failed', SHIPPED, (t) => {
   runShippedScenario(t, 'carrier-switch-guard', CHECKOUT, PI_AI);
 });
 
 test('a profile with no plugin manager, or whose manager does not list the carrier bundle, has no switch: status and selection answer unavailable and change nothing', SHIPPED, (t) => {
   runShippedScenario(t, 'carrier-switch-unavailable', CHECKOUT, PI_AI);
+});
+
+test('over a profile that renamed the original adapter\'s row the switch refuses to switch on before it selects or installs anything, and a bundle the profile started with that turns the renamed row off is read as it is: the takeover is confirmed against that row and the deselection proves it serving again', SHIPPED, (t) => {
+  runShippedScenario(t, 'carrier-switch-renamed-source', CHECKOUT, PI_AI);
+});
+
+test('the takeover is confirmed against the very row the entry read: where that row is gone and another row of the package with the same routes has taken its place the status is pending', SHIPPED, (t) => {
+  runShippedScenario(t, 'carrier-switch-source-drift', CHECKOUT, PI_AI);
+});
+
+test('the packaged official bundle over a profile that holds the original llm-pi-ai in a nested group, not yet installed and installed already: the Loader\'s own layout makes the switch refuse before anything is installed or selected, and the nested original keeps serving the route throughout', { ...SHIPPED, timeout: 240_000 }, (t) => {
+  runShippedScenario(t, 'carrier-switch-nested-official', CHECKOUT, { ...PI_AI, timeout: 240_000 });
+});
+
+test('the stock layout is proven against the app boot\'s own Include: the same original adapter row in another top-level group is refused with nothing selected or installed, and the row stays as it was', SHIPPED, (t) => {
+  runShippedScenario(t, 'carrier-switch-other-root', CHECKOUT, PI_AI);
+});
+
+test('a stock row the replacement cannot inherit (context options set, a !!js switch-off or configuration) and a profile row already under the canonical id of the entry the official bundle adds are refused before the selection or the first install writes anything', { ...SHIPPED, timeout: 240_000 }, (t) => {
+  runShippedScenario(t, 'carrier-switch-row-inherit', CHECKOUT, { ...PI_AI, timeout: 240_000 });
+});
+
+test('the takeover and the restoration are claimed only for the very Entry in the group the replacement read it in, over a row whose route keys can be read and whose own switch-off is the literal true: a moved Entry, an expression-valued configuration and a switch-off edited to an expression that still evaluates to true are unconfirmed', SHIPPED, (t) => {
+  runShippedScenario(t, 'carrier-switch-source-identity', CHECKOUT, PI_AI);
+});
+
+test('a replacement entry a manual orchestration mounted, serving or failed, is no authority for a new selection: the standard bundle beside it is refused before it is selected and the entry goes on as it was', SHIPPED, (t) => {
+  runShippedScenario(t, 'carrier-switch-manual-entry', CHECKOUT, PI_AI);
+});
+
+test('the Loader is checked in the one synchronous step after the manager\'s inventory read: a row that took the canonical id while the inventory was read refuses the selection of an installed bundle and the first install alike, and one that took it while the install ran refuses the selection that follows, nothing being selected and the package staying installed', { ...SHIPPED, timeout: 240_000 }, (t) => {
+  runShippedScenario(t, 'carrier-switch-fresh-preflight', CHECKOUT, { ...PI_AI, timeout: 240_000 });
+});
+
+test('a selection is withdrawn only where the manager\'s ChangeResult says the request wrote it: a no-op or evidence-less answer ends failed with the saved selection kept, and an applied answer with the takeover confirmed is enabled whatever changed says', SHIPPED, (t) => {
+  runShippedScenario(t, 'carrier-switch-change-evidence', CHECKOUT, PI_AI);
+});
+
+test('the switch refuses to switch on, before anything is selected or installed, where the Loader holds no one row of the original adapter, and a replacement that started selected keeps its status where another group holds a second row, its deselection proving the row it took serving again', SHIPPED, (t) => {
+  runShippedScenario(t, 'carrier-switch-source-unclear', CHECKOUT, PI_AI);
 });

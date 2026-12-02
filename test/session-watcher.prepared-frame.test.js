@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { composeWatcher } from '../dsh/src/composition.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { openStore, closeStore } from '../lib/store.js';
+import { FILE_FILL_THRESHOLDS } from '../lib/constants.js';
 import { prepareSymbolGrammars, symbolPort } from '../lib/symbol-outline.js';
 import { dshCallLog, editableTree, readResultText, toolUseIdOf } from './helpers/attribution-fixtures.js';
 import { gatedPort } from './helpers/gated-port.js';
@@ -18,8 +19,18 @@ const SESSION = 's-prepared';
 const ASCII_PER_TOKEN = 3.24;
 const A = '/repo/src/a.js';
 const B = '/repo/src/b.js';
-// A file whose function is its fifth line, under four comment lines no symbol holds.
-const A_LINES = [...Array.from({ length: 4 }, () => `// ${'c'.repeat(97)}`), 'export function a() { return 1; }'];
+// A file whose function is its fifth line, under four comment lines.
+// Four comment lines over a function written on one line. With a tree the function is the one code item, which R holds, and the comments are low-priority items above it that R's remainder does not hold; with no tree the lines are items in line order, of which R holds the first.
+const A_LINES = [...Array.from({ length: 4 }, () => `// ${'c'.repeat(44)}`), 'export function a() { return 1; }'];
+const A_ROWS = A_LINES.map((line, index) => `${index + 1}: ${line}`);
+const costOf = row => row.length / ASCII_PER_TOKEN;
+const A_HEADER = `${A} (total lines: 5)`;
+/** What R values a.js at: the header over the function's row with a tree, over the first comment's with none. */
+const R_TEXT = { tree: `${A_HEADER}\n${A_ROWS[4]}`, none: `${A_HEADER}\n${A_ROWS[0]}` };
+const rHoldsAsWritten = () => {
+  assert.ok(A_ROWS[4].length + A_ROWS[0].length > FILE_FILL_THRESHOLDS.R && A_ROWS[4].length <= FILE_FILL_THRESHOLDS.R, 'with a tree R holds the function and no comment');
+  assert.ok(A_ROWS[0].length <= FILE_FILL_THRESHOLDS.R && A_ROWS[0].length + A_ROWS[1].length > FILE_FILL_THRESHOLDS.R, 'with no tree R holds the first line alone');
+};
 const B_LINES = ['export function b() { return 2; }'];
 const NOTES = ['# Notes', '', 'Some text.'];
 const FILES = { [A]: `${A_LINES.join('\n')}\n`, [B]: `${B_LINES.join('\n')}\n`, '/repo/notes.md': `${NOTES.join('\n')}\n`, '/repo/plain.txt': 'plain\n' };
@@ -46,11 +57,13 @@ function composed(t, { symbols }) {
   const { store, spy, remembered, archived } = spiedStore();
   t.after(() => closeStore(store));
   const tree = editableTree(FILES);
+  const reported = [];
   const composition = composeWatcher({
     sessionId: SESSION, cwd: '/repo', store: spy, turnNotesRoot: join(tmpdir(), 'sw-prepared-notes'),
     readSession: async () => ({ events: [] }), cacheTtl: () => null, workingTree: tree.workingTree, symbols,
+    onDiagnostic: diagnostic => reported.push(diagnostic),
   });
-  return { ...composition, tree, remembered, archived };
+  return { ...composition, store, tree, remembered, archived, reported };
 }
 
 // The frames the driver makes of `events` fed one by one to a session that began empty, in order.
@@ -123,10 +136,8 @@ test('a frame whose point needs a grammar that is not loaded stays out of sight 
     return waiting.watcher.getHistory()[1].bDefault;
   };
   const stock = waiting.watcher.getHistory()[0].bDefault;
-  const rows = A_LINES.map((line, index) => `${index + 1}: ${line}`);
-  const S = `${A} (total lines: 5)\na (lines 5–5)\n${rows[4]}`;
-  assert.ok(Math.abs(baselineAt('S') - (stock + S.length / ASCII_PER_TOKEN)) < 1e-9, 'a.js is valued at S through the grammar that arrived');
-  assert.notEqual(baselineAt('S'), baselineAt('R'));
+  rHoldsAsWritten();
+  assert.ok(Math.abs(baselineAt('R') - (stock + costOf(R_TEXT.tree))) < 1e-9, 'a.js is valued at R through the grammar that arrived');
 });
 
 test('a frame that needs no grammar commits at once, whatever the port has not loaded', (t) => {
@@ -147,16 +158,61 @@ test('a frame that needs no grammar commits at once, whatever the port has not l
   assert.ok(last.wait instanceof Promise, 'the file of the grammar does wait');
 });
 
-test('a grammar that cannot be loaded rejects the wait of the frame that needs it and leaves the watcher as it was', async (t) => {
+test('a grammar that cannot be loaded ends the wait of the frame that needs it, the commit applies the frame, and the file is valued as one with no tree with the load and the tree reported', async (t) => {
   await prepareSymbolGrammars();
   const port = gatedPort();
-  const { watcher, heldScratch, remembered } = composed(t, { symbols: port });
+  const { watcher, heldScratch, reported } = composed(t, { symbols: port });
+  const twin = composed(t, { symbols: symbolPort });
+  for (const frame of framesOfReads.slice(0, VALUING)) {
+    watcher.applyHarnessFrame(frame);
+    twin.watcher.applyHarnessFrame(frame);
+  }
+  const frame = merged(framesOfReads.slice(VALUING, VALUING + 2));
+  const prepared = watcher.prepareHarnessFrame(frame);
+  const cause = 'symbol grammars not loaded: tree-sitter-javascript.wasm';
+  port.fail(new Error(cause));
+  assert.equal(await prepared.wait, undefined, 'the wait resolves');
+  assert.equal(prepared.commit().changed, true);
+  twin.watcher.applyHarnessFrame(frame);
+  assert.deepEqual(scratchOf(heldScratch()).map(([key]) => key), [A, B], 'the frame is applied');
+  assert.equal(watcher.getHistory().length, twin.watcher.getHistory().length);
+  assert.deepEqual(reported, [
+    { scope: 'file-valuation', code: 'grammar_load_failed', message: `.js: ${cause}` },
+    { scope: 'file-valuation', code: 'tree_unavailable', message: `${A}: symbol grammar for .js is not loaded` },
+  ]);
+  const baselineAt = (subject, tier) => {
+    subject.applyScores({ [A]: tier });
+    return subject.getHistory()[1].bDefault;
+  };
+  rHoldsAsWritten();
+  const stock = watcher.getHistory()[0].bDefault;
+  assert.ok(Math.abs(baselineAt(watcher, 'R') - (stock + costOf(R_TEXT.none))) < 1e-9, 'R is the head of the lines');
+  assert.ok(Math.abs(baselineAt(twin.watcher, 'R') - (stock + costOf(R_TEXT.tree))) < 1e-9, 'where the tree is had, R is by the tree');
+});
+
+test('the line view and the handoff select as for a file with no tree while the grammar is held back, reporting each tree they could not have, and select by the tree once it is in', async (t) => {
+  await prepareSymbolGrammars();
+  const port = gatedPort();
+  const { watcher, reported, store } = composed(t, { symbols: port });
+  // The first point holds a.js, so no frame waits.
   for (const frame of framesOfReads.slice(0, VALUING)) watcher.applyHarnessFrame(frame);
-  const was = { ...shapeOf(watcher), scratch: scratchOf(heldScratch()), remembered: remembered.length };
-  const prepared = watcher.prepareHarnessFrame(merged(framesOfReads.slice(VALUING, VALUING + 2)));
-  port.fail(new Error('symbol grammars not loaded: tree-sitter-javascript.wasm'));
-  await assert.rejects(prepared.wait, { message: 'symbol grammars not loaded: tree-sitter-javascript.wasm' });
-  assert.deepEqual({ ...shapeOf(watcher), scratch: scratchOf(heldScratch()), remembered: remembered.length }, was);
+  const text = FILES[A];
+  rHoldsAsWritten();
+  watcher.applyScores({ [A]: 'R' });
+  assert.deepEqual(watcher.selectHeldLines(A, text), [1], 'the head of the lines');
+  const kept = () => {
+    const { load_token: token } = watcher.prepareHandoff({ summary: 'carry a.js over' });
+    // No skill is held, so the payload is the plain array of kept files.
+    return JSON.parse(store.getHandoffByToken(token).pathsToKeep).find(entry => entry.path === A).lines;
+  };
+  assert.deepEqual(kept(), [[1, 1]]);
+  const unavailable = { scope: 'file-valuation', code: 'tree_unavailable', message: `${A}: symbol grammar for .js is not loaded` };
+  assert.deepEqual(reported, [unavailable, unavailable], 'each reader reports the tree it could not have');
+
+  port.release();
+  assert.deepEqual(watcher.selectHeldLines(A, text), [5], 'the function, the comments above it left to a remainder that does not hold them');
+  assert.deepEqual(kept(), [[5, 5]]);
+  assert.equal(reported.length, 2);
 });
 
 test('a frame prepared whole equals the frame applied at once across a boundary of its epoch: the segment it closes archives with its own facts', async (t) => {

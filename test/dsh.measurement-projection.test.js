@@ -122,7 +122,7 @@ describe('DSH Measurement Projection', () => {
       assert.deepEqual(records.map(record => record.type), ['effect', 'residual', 'effect', 'file-values', 'step']);
       const { values } = records.find(record => record.type === 'file-values');
       // '/repo/src/a.js (total lines: 3)\n1: one\n2: two\n3: three' is 54 characters, at MODEL's 4 to the token.
-      assert.deepEqual(values, [{ resourceKey: '/repo/src/a.js', R: 54 / 4, S: 54 / 4, A: 54 / 4 }]);
+      assert.deepEqual(values, [{ resourceKey: '/repo/src/a.js', R: 54 / 4, S: 54 / 4, B: 54 / 4, A: 54 / 4 }]);
     });
   });
 });

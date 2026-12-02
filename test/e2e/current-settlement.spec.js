@@ -237,12 +237,16 @@ test('current file tiers only read on open, mark attributed lines in place and r
     if (endpoint === 'score-candidates') return live({ candidates: [{ kind: 'file', key: path, tier }] });
     if (endpoint === 'bucket/file') return live({ path, total: 3,
       runs: [{ offset: 2, lines: [{ number: 2, text: 'attributed line' }, { number: 3, text: 'unselected line' }] }],
-      selectedLines: tier === 'N' ? [] : [1, 2],
+      selectedLines: tier === 'N' ? [] : [2],
     });
     throw new Error(`Unexpected read: ${endpoint}`);
   });
   await page.addStyleTag({ content: `
-    :root { --dsw-font-xxs-12: 12px/16px Arial; --dsw-alias-file-diff-added-marker: green; }
+    :root {
+      --dsw-font-xxs-12: 12px/16px Arial; --dsw-alias-file-diff-added-marker: rgb(0, 128, 0);
+      --dsw-alias-state-success-tertiary: rgb(200, 240, 200); --dsw-alias-state-warn-primary: rgb(162, 96, 0);
+      --dsw-alias-state-business-primary: rgb(0, 80, 200); --dsw-alias-label-tertiary: rgb(98, 102, 108);
+    }
     html, body, #root { height: 100%; margin: 0; }
     ${MONITOR_CSS}
   ` });
@@ -280,6 +284,21 @@ test('current file tiers only read on open, mark attributed lines in place and r
   await expect(counted.getByText('2', { exact: true })).toHaveCSS('box-shadow', /rgb\(0, 128, 0\).* inset/);
   await expect(drawer.getByText('unselected line', { exact: true })).toBeVisible();
   expect(reads).toEqual([...oneOpen, ...oneOpen]);
+  // S keeps its own outline colour.
+  await expect(file.getByText('S', { exact: true })).toHaveCSS('border-top-color', 'rgb(0, 80, 200)');
+
+  // B is the badge's fifth look: the outline of A without A's fill, in none of the other tiers' colours.
+  tier = 'B';
+  await drawer.getByRole('button', { name: zh['monitor.drawer.close'] }).click();
+  await button.click();
+  const badge = file.getByText('B', { exact: true });
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveCSS('border-top-color', 'rgb(0, 128, 0)');
+  await expect(badge).toHaveCSS('border-top-style', 'solid');
+  await expect(badge).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await file.click();
+  await expect(drawer.locator('[data-counted]')).toHaveText('2attributed line');
+  await expect(drawer.getByText('unselected line', { exact: true })).toBeVisible();
 });
 
 test('switching sessions closes current file tiers and does not show the previous read', async ({ page }) => {

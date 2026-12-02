@@ -23,8 +23,14 @@ import { homedir } from "node:os";
 import { performance } from "node:perf_hooks";
 
 // lib/constants.js
-var DEFAULT_CACHE_TTL = "5m";
+var SHORT_CACHE_TTL = "5m";
 var LONG_CACHE_TTL = "1h";
+var DEFAULT_CACHE_TTL = SHORT_CACHE_TTL;
+var PROMPT_CACHE_IDLE_TTL_TABLE = [
+  { match: /deepseek/i, ttlMs: { short: 23.5 * 60 * 6e4, long: 23.5 * 60 * 6e4 } },
+  { match: /claude|opus|sonnet|haiku|fable/i, ttlMs: { short: 4.5 * 6e4, long: 54 * 6e4 } },
+  { match: /gpt|luna|terra|sol|astra/i, ttlMs: { short: 27 * 6e4, long: 11.5 * 60 * 6e4 } }
+];
 var C_RATIO_TABLE = [
   // A keyed row prices its longer lifetime's cache write above its DEFAULT_CACHE_TTL one — equal entries do
   // not express invariance, a scalar row does, and a provider whose price does not move with the lifetime
@@ -47,6 +53,7 @@ var HANDOFF_HOOK_MAX_DISPLAY = 3;
 var HANDOFF_HOOK_QUERY_LIMIT = HANDOFF_HOOK_MAX_DISPLAY + 1;
 var HANDOFF_HOOK_TASK_PREVIEW_CHARS = 200;
 var HANDOFF_HOOK_SOURCES = ["startup", "clear"];
+var FILE_FILL_THRESHOLDS = Object.freeze({ R: 72, S: 360, B: 900 });
 
 // lib/store.js
 function defaultDbPath() {

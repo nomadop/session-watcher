@@ -80,8 +80,8 @@ const SCENARIOS = {
     await turn(`tool:skill ${JSON.stringify({ name: SKILL })}`);
     await turn('a plain turn, whose usage values the files the calls before it read');
 
-    // The candidates the model reads through the loop are the keys it then scores: one line each, the files written from the working directory the agent was created in.
-    assert.equal(listedOf(await turn('tool:get_score_candidates {}')), ['a.txt  [A]', 'b.txt  [A]', `${SKILL_KEY}  [N]`].join('\n'), 'no symbol, line range or reading beside the key');
+    // The candidates the model reads through the loop are the keys it then scores: one line each under the tier lines, the files written from the working directory the agent was created in.
+    assert.deepEqual(listedOf(await turn('tool:get_score_candidates {}')).split('\n').slice(-3), ['a.txt  [A]', 'b.txt  [A]', `${SKILL_KEY}  [N]`], 'no symbol, line range or reading beside the key');
 
     const base = (await buckets()).bDefault;
     assert.ok(base > 0, 'the session has a baseline to move');
@@ -174,7 +174,7 @@ const SCENARIOS = {
       assert.ok(refusedOthers.text.includes('others'), refusedOthers.text);
     }
     for (const scores of [{ [a]: 'A', '/work/nope.js': 'A' }, { [a]: 'include' }, { [SKILL_KEY]: 'include' }, { [SKILL_KEY]: 'R', '/work/nope.js': 'A' }]) {
-      for (const others of ['N', 'R', 'S', 'A']) {
+      for (const others of ['N', 'R', 'S', 'B', 'A']) {
         const reply = await applied({ scores, others });
         assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
         assert.equal('changed' in reply, false);

@@ -42,8 +42,8 @@ test('the packaged CLI replays a Source that reads a supported file with no gram
   }
   assert.equal(points.length, 2, `the playback measured both calls\n${stderr}`);
   assert.equal(points[0].bDefault, FIRST_STOCK);
-  // The file's default tier is A; its text, which is R's whole, shows every line, and it counts the rows held, which that text stands over.
-  assert.ok(Math.abs(points[1].bDefault - (FIRST_STOCK + grammarCounts(file, CLAUDE_ASCII_PER_TOKEN, '\t').R)) < 1e-6, `the second point's baseline: ${points[1].bDefault}`);
+  // The file's default tier is A; its text shows every line, and it counts the rows held, which that text stands over.
+  assert.ok(Math.abs(points[1].bDefault - (FIRST_STOCK + grammarCounts(file, CLAUDE_ASCII_PER_TOKEN, '\t').A)) < 1e-6, `the second point's baseline: ${points[1].bDefault}`);
 
   const refused = await fetch(`${base}/api/user-overrides`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scores: { [file]: 'S' } }) });
   assert.equal(refused.status, 409);

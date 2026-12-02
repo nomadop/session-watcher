@@ -20,7 +20,7 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 本包自带 `sw_event_read` 工具，把调用方所在目录下某个会话的一个事件中的消息、工具调用与工具结果按原文读回；无需另外挂载。原始事件记录仍由 DSH 可选的原生 `session_event_read` 读取。
 
-可选的 pi-ai 适配器入口 `@nomadop/session-watcher-dsh/pi-ai` 会为 provider 的 prompt cache 标记最后一个 inner compaction carrier 的末尾。只有 profile 用它替换 Harness 的 `llm-pi-ai` 插件时才生效。它没有自己的配置：启动时读取一次已关闭的 `llm-pi-ai` 行经 Loader 组合后的 provider 字典，字典因此只维护在一处，修改在下次启动时生效；无法使用该行时，Session Watcher 的设置页会给出提示。挂载期间，模型页既不能提交对其路由的修改，也不能声明自定义 provider；应使用的 patch 层和届时如何管理路由见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/)，`vendor/dsh-llm-pi-ai/UPSTREAM.md` 记录了它 vendor 了什么以及如何移除。若 profile 已把这一激活作为已安装的 bundle 持有，即官方的 `@nomadop/session-watcher-dsh-carrier-cache`（仓库中的 `carrier-cache/`）或本地的 `@local/sw-carrier-cache-web`，就可以在 Session Watcher 设置中切换（仅限 owner）。官方 bundle 自带同一个适配器入口，行里指向它自己的包；本地 bundle 的行指向本包的入口。两者都未安装时，首次开启会在确认后安装官方 bundle；已安装的旧版官方 bundle 不会随本包自动更新，须先于本包在插件页更新。该开关之下另有一个 OpenAI Responses 缓存断点开关，开启前保持关闭，端点也可能拒绝它。SW事件（monitor）的调用概览会记录该入口对每次摘要请求做了什么。这两点同样见上述文档。
+可选的 pi-ai 适配器入口 `@nomadop/session-watcher-dsh/pi-ai` 会为 provider 的 prompt cache 标记最后一个 inner compaction carrier 的末尾。只有 profile 用它替换 Harness 的 `llm-pi-ai` 插件时才生效。它没有自己的配置：启动时读取一次已关闭的原适配器行经 Loader 组合后的 provider 字典，字典因此只维护在一处，修改在下次启动时生效；该行按包名 `@deepseek-ai/dsh-llm-pi-ai` 而非行 id 查找，须是替换入口所在 Loader 分组内唯一的一行，且自己写明 `disabled: true`（`!!js` 表达式算不上），无法使用该行时，Session Watcher 的设置页会给出提示。挂载期间，模型页既不能提交对其路由的修改，也不能声明自定义 provider；应使用的 patch 层和届时如何管理路由见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/)，`vendor/dsh-llm-pi-ai/UPSTREAM.md` 记录了它 vendor 了什么以及如何移除。若 profile 已把这一激活作为已安装的 bundle 持有，即官方的 `@nomadop/session-watcher-dsh-carrier-cache`（仓库中的 `carrier-cache/`）或本地的 `@local/sw-carrier-cache-web`，就可以在 Session Watcher 设置中切换（仅限 owner）；设置中的开关只自动选用本主机自带的官方包（管理器报告的名称、精确版本与本主机安装它所用的 spec 都相符），且仅限标准布局（原行是 profile 根层的 `llm-pi-ai`）；本地、旧版、链接或被替换的 bundle，以及其他布局（改过 id、嵌套在分组里或已手工挂载入口的），须自己写 patch 并手动选用。设置页仍显示状态；已确认接管的可在此关闭，待确认的选择请到插件页撤回。官方 bundle 自带同一个适配器入口，行里指向它自己的包；本地 bundle 的行指向本包的入口。两者都未安装时，首次开启会在确认后安装官方 bundle；已安装的旧版官方 bundle 不会随本包自动更新，须先于本包在插件页更新。该开关之下另有一个 OpenAI Responses 缓存断点开关，开启前保持关闭，端点也可能拒绝它。SW事件（monitor）的调用概览会记录该入口对每次摘要请求做了什么。这两点同样见上述文档。
 
 ## 思路
 
@@ -76,7 +76,7 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 ## 语法轮廓
 
-按 S 档估算的文件按符号计量，这需要对应语言的语法，而插件本身不带语法。它们以可选 bundle 提供，JavaScript 与 JSX、TypeScript 与 TSX、Python 各一个；在 设置 → Session Watcher → 语法轮廓 里，经 owner 确认后按精确版本安装，并可开关。运行中的主机尚无某种语言的已验证语法（需其 bundle 已安装、开启并通过检查，仅保存了开关不算）时，它的文件按 S 档估算与按 R 档相同；你选的 S 档保持不变，Markdown 仍按标题分组。升级也不会替你安装任何东西。涉及的包、该行显示的内容和语法文件未通过检查时的处理见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/#syntax-outlines)。
+按 R、S、B 档估算的文件按语法结构填充，这需要对应语言的语法，而插件本身不带语法。它们以可选 bundle 提供，JavaScript 与 JSX、TypeScript 与 TSX、Python 各一个；在 设置 → Session Watcher → 语法轮廓 里，经 owner 确认后按精确版本安装，并可开关。运行中的主机尚无某种语言的已验证语法（需其 bundle 已安装、开启并通过检查，仅保存了开关不算）时，R、S、B 从会话持有的该文件各行中按行序、从其中第一行取；你选的档位保持不变，Markdown 仍按标题分章节。升级也不会替你安装任何东西。涉及的包、该行显示的内容和语法文件未通过检查时的处理见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/#syntax-outlines)。
 
 ## 数据与限制
 

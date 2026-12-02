@@ -12,8 +12,10 @@ import { createHandoffDelivery, createTools } from '../dsh/src/tools.js';
 import { createWatcherTable } from '../dsh/src/watcher-table.js';
 import { initStore, getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
+import { scoreTailOf } from '../dsh/src/bucket-score.js';
 import { bucketSummaryPayload, bucketSummaryText, loadedHandoffPayload, scoreCandidatesText, scoreRejection, statusDigest, statusWireWithLedger } from '../lib/wire.js';
 import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
+import { PROMPT_CACHE_IDLE_TTL_TABLE, SHORT_CACHE_TTL } from '../lib/constants.js';
 import { buildTurnPage } from '../lib/turn-page.js';
 import { createTurnReadService } from '../lib/turn-read-service.js';
 import { UNUSABLE_POSITIONS_MESSAGE, withLoadRecovery } from '../lib/turn-tool-recovery.js';
@@ -25,7 +27,7 @@ import {
   turnEnd, stepStart, stepEnd, userMessage, assistantMessage, header,
 } from './helpers/dsh-events.js';
 import { createFakeContext, fakeSession, fakeSessionLogs, fakeSessionTitle } from './helpers/dsh-fake-context.js';
-import { rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
+import { candidateRowsOfText, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
 import { dshCallLog, filesUnder, readResultText, watchedTree, writeFilesUnder } from './helpers/attribution-fixtures.js';
 import { symlinkedDirectory } from './helpers/symlink-alias.js';
 
@@ -181,18 +183,21 @@ function countingReader(snapshots = {}) {
   return { reads, readSession };
 }
 
-test('watcher_status replies { running: true, sessionId, reading, reuse } with the digest of the RPC status payload', async () => {
+test('watcher_status returns the reading and cache TTL of the RPC status payload', async () => {
   const { ctx, table, tool } = mountHost({
     sessions: [fakeSession({ id: 's-live' }), fakeSession({ id: 's-empty' })], snapshots: { 's-live': reusedCallIdAcrossSteps() },
   });
   await settled();
   const reply = await run(tool('watcher_status'), {}, 's-live');
   assert.equal(reply.reading.reliable, true, 'a metered session reads reliable, so the case cannot pass on an all-null digest');
-  assert.deepEqual(reply, { running: true, sessionId: 's-live', reading: readingOf(table, 's-live'), reuse: null }, 'no file or skill is attributed, so the bucket is empty');
+  assert.deepEqual(reply, {
+    running: true, sessionId: 's-live', reading: readingOf(table, 's-live'),
+    cacheTtl: table.get('s-live').watcher.getStatus().cacheTtl, reuse: null,
+  }, 'no file or skill is attributed, so the bucket is empty');
 
   const empty = await run(tool('watcher_status'), {}, 's-empty');
   assert.equal(empty.reading.reliable, false);
-  assert.deepEqual(empty, { running: true, sessionId: 's-empty', reading: readingOf(table, 's-empty'), reuse: null });
+  assert.deepEqual(empty, { running: true, sessionId: 's-empty', reading: readingOf(table, 's-empty'), cacheTtl: 'unknown', reuse: null });
   ctx.dispose();
 });
 
@@ -217,6 +222,44 @@ test('watcher_status prices reuse over all bucket rows even when applying scores
     assert.ok(after.reading.B < before.reading.B);
     assert.notEqual(after.reading.u, before.reading.u);
     assert.deepEqual(after.reuse, before.reuse);
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('watcher_status updates the reuse quote when the target session goes past its configured cache window', async (t) => {
+  const id = 's-scored';
+  const model = 'test-reuse-cache-ttl';
+  const events = scoredEvents();
+  const calls = events.filter(event => event.type === 'assistant/message');
+  for (const call of calls) call.data.message.source.model = model;
+  const lastCall = calls.at(-1);
+  // Unattributed prompt growth makes rebuilding the bucket cheaper after expiry but not while warm.
+  const growth = 16_000;
+  const previousUsage = calls.at(-2).data.usage;
+  previousUsage.cacheWriteTokens += growth;
+  previousUsage.totalTokens += growth;
+  lastCall.data.usage.cacheReadTokens += growth;
+  lastCall.data.usage.totalTokens += growth;
+  const ttlMs = 1_000;
+  PROMPT_CACHE_IDLE_TTL_TABLE.unshift({ match: /^test-reuse-cache-ttl$/, ttlMs: { short: ttlMs } });
+  t.after(() => PROMPT_CACHE_IDLE_TTL_TABLE.shift());
+  let now = lastCall.time + ttlMs - 1;
+  t.mock.method(Date, 'now', () => now);
+  const { table, tool } = mountAttributedTable({
+    snapshots: { [id]: events }, workingTree: watchedTree(filesUnder('/repo', SCORED_FILES)).workingTree,
+    cacheTtlFor: () => SHORT_CACHE_TTL,
+  });
+  try {
+    const read = () => run(tool('watcher_status'), { sessionId: id }, 's-caller');
+    const before = await read();
+    assert.equal(before.cacheTtl, 'not_expired');
+    assert.equal(before.reuse.continueAtShare['100%'], true);
+    now += 1;
+    const after = await read();
+    assert.equal(after.cacheTtl, 'expired');
+    assert.equal(after.reuse.continueAtShare['100%'], false);
+    assert.deepEqual(after.reading, before.reading);
   } finally {
     table.disposeAll();
   }
@@ -281,7 +324,10 @@ test('watcher_status named at a persisted session the table lacks reads it once,
   assert.equal(table.get('s-stored').state, 'live');
   for (const reply of replies) {
     assert.equal(reply.reading.reliable, true);
-    assert.deepEqual(reply, { running: true, sessionId: 's-stored', reading: readingOf(table, 's-stored'), reuse: null });
+    assert.deepEqual(reply, {
+      running: true, sessionId: 's-stored', reading: readingOf(table, 's-stored'),
+      cacheTtl: table.get('s-stored').watcher.getStatus().cacheTtl, reuse: null,
+    });
   }
   ctx.dispose();
 });
@@ -641,11 +687,11 @@ const READ_FILES = filesUnder('/repo', REUSED_CALL_ID_FILES);
 
 // The tools over a watcher table composed over `workingTree`. A `compose` of the production composition is all
 // `applyHost` adds, and it hands the composition no tree: the process's own reads the real files.
-function mountAttributedTable({ snapshots, workingTree, publish, cwd = '/repo' }) {
+function mountAttributedTable({ snapshots, workingTree, publish, cacheTtlFor, cwd = '/repo' }) {
   initStore(join(dir, 'store.sqlite'));
   const readSession = async sessionId => ({ session: {}, inheritedEventCount: 0, events: snapshots[sessionId] ?? [] });
   const table = createWatcherTable({
-    readSession,
+    readSession, cacheTtlFor,
     compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
       sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession,
       workingTree,
@@ -730,11 +776,13 @@ test('scoring tools follow the current setting without needing a watcher when ca
   }
 });
 
-test('get_score_candidates answers the keys the session holds one line each with the tier as its column, a file written from the session\'s working directory, and nothing else', async () => {
+test('get_score_candidates answers the one text the checkpoint embeds over the keys the session holds, a file written from the session\'s working directory', async () => {
   const { table, tool, tiers } = await scoredTools();
   try {
     const reply = await run(tool('get_score_candidates'), {}, 's-scored');
-    assert.equal(reply, scoreCandidatesText(table.get('s-scored').watcher.scoreCandidates(), { cwd: '/repo' }));
+    const held = table.get('s-scored').watcher.scoreCandidates();
+    assert.equal(reply, scoreCandidatesText(held, { cwd: '/repo' }));
+    assert.ok(scoreTailOf(held, '/repo').includes(reply), 'the checkpoint of the same working directory carries it whole');
     assert.deepEqual(await tiers(), { [SCORED_A]: 'A', [SCORED_B]: 'A', [SCORED_SKILL]: 'N' });
     assert.equal(reply.includes('/repo/'), false, 'a file under the working directory is written from it');
   } finally {
@@ -891,11 +939,14 @@ test('apply_scores with others sets every candidate scores leaves out, as one ba
     assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_SKILL]: 'A' } }, 's-scored'), { changed: true });
     assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' }, others: 'R' }, 's-scored'), { changed: true });
     assert.deepEqual(await tiers(), { [SCORED_A]: 'N', [SCORED_B]: 'R', [SCORED_SKILL]: 'N' }, 'others R likewise');
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_SKILL]: 'A' } }, 's-scored'), { changed: true });
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' }, others: 'B' }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'N', [SCORED_B]: 'B', [SCORED_SKILL]: 'N' }, 'others B likewise');
     assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_SKILL]: 'A', [SCORED_B]: 'N' } }, 's-scored'), { changed: true });
 
     const before = { tiers: await tiers(), status: status(), history: table.get('s-scored').watcher.getHistory(), published: [...published] };
     for (const scores of [{ [SCORED_A]: 'A', '/repo/nope.js': 'A' }, { [SCORED_A]: 'include' }, { [SCORED_SKILL]: 'include' }, JSON.parse(`{"__proto__":"N","${SCORED_A}":"A"}`)]) {
-      for (const others of ['N', 'R', 'S', 'A']) {
+      for (const others of ['N', 'R', 'S', 'B', 'A']) {
         const reply = await run(tool('apply_scores'), { scores, others }, 's-scored');
         assert.equal(reply.error, 'invalid_scores', JSON.stringify(scores));
         assert.equal('changed' in reply, false);
@@ -917,7 +968,7 @@ test('the scoring tools answer no reading: apply_scores a verdict alone and get_
     assert.deepEqual(Object.keys(valid), ['changed']);
     const candidates = await run(tool('get_score_candidates'), {}, 's-scored');
     assert.equal(typeof candidates, 'string');
-    for (const row of rowsOfText(candidates)) assert.deepEqual(Object.keys(row).sort(), ['column', 'key']);
+    for (const row of candidateRowsOfText(candidates)) assert.deepEqual(Object.keys(row).sort(), ['column', 'key']);
   } finally {
     table.disposeAll();
   }

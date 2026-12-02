@@ -17,7 +17,8 @@ import { hasDshFixture, readDshFixture, expectationsOf } from './helpers/dsh-fix
 import * as E from './helpers/dsh-events.js';
 import { writeFilesUnder } from './helpers/attribution-fixtures.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
-import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL } from '../lib/constants.js';
+import { DEFAULT_CACHE_TTL, FILE_FILL_THRESHOLDS, LONG_CACHE_TTL, PROMPT_CACHE_IDLE_TTL_TABLE } from '../lib/constants.js';
+import { charsToTokens } from '../lib/token-estimate.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Use the smallest available real fixture for testing
@@ -135,8 +136,8 @@ test('a complete non-usage row after the final indexed row is submitted by the f
   } finally { fx.controller.stop(); closeStore(fx.store); rmSync(fx.dir, { recursive: true, force: true }); }
 });
 
-// Playback composes its watcher with no symbol port, so a file the Source read and the disk still holds values S as R whatever its format. The file is long enough that R clips it while A shows every line, so A is the control that the held file moves the baseline at all.
-test('Transcript Playback over the real controller values a held supported file at S as at R, with A reading apart', () => {
+// Playback composes its watcher with no symbol port, so a file the Source read and the disk still holds is valued as one with no tree whatever its format: R and S are the head of its lines up to each threshold. A file counts the smaller of its estimate and the rows it holds, and both texts stand under the rows held here, so each tier's distance from A is what its text falls short of them.
+test('Transcript Playback over the real controller values a held supported file as one with no tree, R and S the head of its lines', () => {
   const lines = Array.from({ length: 60 }, (_, index) => `export function f${index + 1}() { return ${index + 1}; }`);
   const fileDir = mkdtempSync(join(tmpdir(), 'sw-replay-file-'));
   const file = join(fileDir, 'big.js');
@@ -166,8 +167,20 @@ test('Transcript Playback over the real controller values a held supported file 
     const atR = baselineAt('R');
     const atS = baselineAt('S');
     const atA = baselineAt('A');
-    assert.equal(atS, atR, 'with no port S is R');
-    assert.ok(atA > atR, `A shows every line where R clips them: ${atA} against ${atR}`);
+    const ctp = modelPolicyFor('claude-opus-4-8', DEFAULT_CACHE_TTL).ctp;
+    const rows = lines.map((line, index) => `${index + 1}: ${line}`);
+    const held = charsToTokens(lines.map((line, index) => `${index + 1}\t${line}`).join(''), ctp);
+    const textAt = (threshold) => {
+      let spent = 0;
+      const taken = rows.filter(row => (spent += row.length) <= threshold);
+      return [`${file} (total lines: ${lines.length})`, ...taken].join('\n');
+    };
+    for (const [tier, at] of [['R', atR], ['S', atS]]) {
+      const text = textAt(FILE_FILL_THRESHOLDS[tier]);
+      assert.ok(charsToTokens(text, ctp) < held, `${tier}: precondition, the text stands under the rows held`);
+      assert.ok(Math.abs((atA - at) - (held - charsToTokens(text, ctp))) < 1e-6, `${tier}: ${at} against A ${atA}`);
+    }
+    assert.ok(atR < atS && atS < atA, 'the tiers read apart');
   } finally { fx.controller.stop(); closeStore(fx.store); rmSync(fx.dir, { recursive: true, force: true }); rmSync(fileDir, { recursive: true, force: true }); }
 });
 
@@ -458,9 +471,7 @@ test('a dsh replay\'s pricing answers the log\'s model and its model default', a
   }
 });
 
-// One process has one declared cache lifetime: the replayed DSH application measures at the lifetime the route
-// reports its price under, which only a model priced apart per lifetime can show.
-test('a dsh replay under a declared cache lifetime measures at the ratio its pricing reports', async () => {
+test('a dsh replay uses the process declaration for both pricing and expiry, keeping the logged time', async (t) => {
   const model = 'claude-opus-4-8';
   const declared = LONG_CACHE_TTL;
   const atDeclared = modelPolicyFor(model, declared).cRatio;
@@ -475,6 +486,11 @@ test('a dsh replay under a declared cache lifetime measures at the ratio its pri
       E.stepEnd({ step: 1 }), E.turnEnd(),
     ]),
   });
+  PROMPT_CACHE_IDLE_TTL_TABLE.unshift({ match: /^claude-opus-4-8$/, ttlMs: { short: 1_000, long: 3_000 } });
+  t.after(() => PROMPT_CACHE_IDLE_TTL_TABLE.shift());
+  const measuredAt = log.events.find(event => event.type === 'assistant/message').time;
+  let now = measuredAt + 2_000;
+  t.mock.method(Date, 'now', () => now);
   const savedDeclaration = process.env.CLAUDE_CODE_PROMPT_CACHE_TTL;
   process.env.CLAUDE_CODE_PROMPT_CACHE_TTL = declared;
   let instance;
@@ -486,6 +502,10 @@ test('a dsh replay under a declared cache lifetime measures at the ratio its pri
     assert.equal(status.model, model);
     assert.equal(pricing.effective.ratio, atDeclared);
     assert.equal(status.cRatio, pricing.effective.ratio, 'the replay charges the ratio the route reports');
+    assert.equal(status.cacheTtl, 'not_expired', 'the short window has passed but the declared long one has not');
+    now = measuredAt + 3_000;
+    const later = await (await fetch(`${instance.url}/api/status`)).json();
+    assert.equal(later.cacheTtl, 'expired', 'playback did not renew the source timestamp');
   } finally {
     await instance?.stop();
     if (savedDeclaration === undefined) delete process.env.CLAUDE_CODE_PROMPT_CACHE_TTL;

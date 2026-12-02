@@ -127,7 +127,7 @@ test('one-shot current settlement reads distinguish an unavailable session, tran
 test('current files read the held file tiers separately from the attributed bodies, only on request', async () => {
   const a = '/repo/src/a.js';
   const b = '/repo/src/b.js';
-  const file = { path: a, total: 6, runs: [{ offset: 4, lines: [{ number: 4, text: 'let a;' }] }], selectedLines: [1, 4] };
+  const file = { path: a, total: 6, runs: [{ offset: 4, lines: [{ number: 4, text: 'let a;' }] }], selectedLines: [4] };
   const host = channel((endpoint, { path }) => {
     const live = payload => ok({ state: 'live', payload });
     if (endpoint === 'score-candidates') return live({ candidates: [

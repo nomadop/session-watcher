@@ -2,7 +2,7 @@
 // It knows no Cordis and imports no DSH package: the stream values reach it by parameter, and the watcher and the services by the host.
 import { BUCKET_SCORE_PURPOSE } from '../../lib/inner-seal/call-record.js';
 import { realPathOf } from '../../lib/real-path.js';
-import { FILE_TIERS, SCORE_TIERS, SKILL_TIERS } from '../../lib/resource-key.js';
+import { SCORE_TIERS } from '../../lib/resource-key.js';
 import { isScoreMap, scoreBatchOf, scoreCandidatesText } from '../../lib/wire.js';
 import { cancelCauseText, closeCall, streamFailureOf } from './session-call.js';
 import { hostDiagnostic, writeDiagnostic } from './watcher-table.js';
@@ -10,18 +10,14 @@ import { hostDiagnostic, writeDiagnostic } from './watcher-table.js';
 /** How many main calls of the open Context Epoch a session adds between two calibration attempts. */
 export const BUCKET_SCORE_INTERVAL_CALLS = 20;
 
-// The tiers are worded as the inner seal's summary call words them, the resources are listed as `get_score_candidates` lists them, and the batch is the one `apply_scores` takes.
+// The tiers and the resources are what `get_score_candidates` answers (`scoreCandidatesText`), and the batch is the one `apply_scores` takes.
 const TAIL_TEMPLATE = `Scoring checkpoint. Do not continue the work and call no tool: decide from this conversation which tier each resource listed below needs.
 
 When this conversation is compacted, each resource listed below stays in the compacted context at the tier you give it. Give each resource the tier that holds what the user's line of work will read of it in any of its remaining steps, its later stages included, not only the step at hand; a brief, plan or spec in this conversation names what those stages will open. N is for a resource that line of work will not open again. That line of work is the one the user's requests are on: a request reported done stays part of it until the user turns to other work, since the user's check, correction or next stage of it reads what it read. Waiting for a report, running a verification or any other passing step is part of it, never a goal of its own.
 
-${FILE_TIERS}
-${SKILL_TIERS}
-
-Held now, one per line: its key, then in brackets the tier it counts at now:
 {candidates}
 
-Reply with one JSON object, as plain text and nothing else, with no code fence, whose keys are "scores" and, optionally, "others", and no other. "scores" gives the tier of each resource you set under its key as written there, each at most once and no other key. "others" is one of ${SCORE_TIERS.join(', ')}: every listed resource "scores" leaves out is set to it, and a resource "scores" names keeps the tier you gave it; without "others", the resources "scores" leaves out keep the tier they count at now. A skill counts at N or A, so an R or S for it, named or taken from "others", leaves it at N. To keep one file at S and one skill whole while every other resource is set to N, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "others": "N"}; to move those two alone, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}}. When you cannot tell which resources the line of work needs, reply the JSON value null and nothing is changed.`;
+Reply with one JSON object, as plain text and nothing else, with no code fence, whose keys are "scores" and, optionally, "others", and no other. "scores" gives the tier of each resource you set under its key as written there, each at most once and no other key. "others" is one of ${SCORE_TIERS.join(', ')}: every listed resource "scores" leaves out is set to it, and a resource "scores" names keeps the tier you gave it; without "others", the resources "scores" leaves out keep the tier they count at now. A skill is kept whole or not at all: any tier but A, named or taken from "others", leaves it out. To keep one file at S and one skill whole while every other resource is set to N, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "others": "N"}; to move those two alone, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}}. When you cannot tell which resources the line of work needs, reply the JSON value null and nothing is changed.`;
 
 /** The tail message of the call over `candidates`, as `scoreCandidates` lists them, each file written from `cwd`, the session's working directory. DSH reads `~` as a directory's name, so no home directory shortens a path here. */
 export const scoreTailOf = (candidates, cwd) => TAIL_TEMPLATE.replace('{candidates}', () => scoreCandidatesText(candidates, { cwd }));

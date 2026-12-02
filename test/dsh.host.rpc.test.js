@@ -26,14 +26,14 @@ import { forLoadedHandoff } from '../lib/lineage.js';
 import { loadPricingOverride } from '../lib/pricing-store.js';
 import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
-import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL, ATTRIBUTION_LIMITS, CTP_TABLE } from '../lib/constants.js';
+import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL, ATTRIBUTION_LIMITS, CTP_TABLE, FILE_FILL_THRESHOLDS, PROMPT_CACHE_IDLE_TTL_TABLE } from '../lib/constants.js';
 import { charsToTokens } from '../lib/token-estimate.js';
 import {
   reusedCallIdAcrossSteps, REUSED_CALL_ID_FILES, header,
   assistantMessage, compactionPrune, continueCheckpoint, ignorableEvent, innerAttempt, innerCall, innerEnd, innerSealCarrier, loadFollowUp, loadPayload, loadReads, sessionLog,
   systemMessage, toolCall, turnEnd, turnStart, userMessage,
 } from './helpers/dsh-events.js';
-import { createFakeContext, fakeSession, fakeSessionLogs, fakeTokenMeter, fakeFs } from './helpers/dsh-fake-context.js';
+import { createFakeContext, fakeSession, fakeSessionLogs, fakeTokenMeter, fakeFs, stockLayout } from './helpers/dsh-fake-context.js';
 import { dshCallLog, linesText, readResultText, writeFilesUnder } from './helpers/attribution-fixtures.js';
 import { innerModeProjection, createModeSelection, createModeAccess, MODE_RECORD_TYPE, MODE_PROJECTION_KEY } from '../dsh/src/inner-mode.js';
 import { MONITOR_PROJECTION_KEY } from '../dsh/src/inner-monitor-read.js';
@@ -399,7 +399,7 @@ test('an unlisted endpoint, a payload without sessionId, a malformed score map a
     sessions: [fakeSession({ id: sessionId })], snapshots: { [sessionId]: reusedCallIdAcrossSteps() },
   });
   await settled();
-  const scoresMessage = 'Body must contain { scores: { key: "N"|"R"|"S"|"A" } }';
+  const scoresMessage = 'Body must contain { scores: { key: "N"|"R"|"S"|"B"|"A" } }';
   assert.equal(INVALID_SCORES_MESSAGE, scoresMessage, 'the message is the one the express route answers');
 
   assert.deepEqual(await call(handler, 'stream', { sessionId }), failure('unknown_endpoint', 'unknown endpoint stream'));
@@ -613,7 +613,7 @@ test('user-overrides and preview score the files and the skill of a live session
   ctx.dispose();
 });
 
-// A file whose attributed lines do not fit the R budget whole, read by a call of its own, and a short one after it, so the long
+// A file whose attributed lines do not fit the R threshold whole, read by a call of its own, and a short one after it, so the long
 // file is in a point the baseline was read at.
 const LONG_LINES = Array.from({ length: 150 }, (_, at) => `export const value${at + 1} = ${at + 1};`);
 function longSession(cwd) {
@@ -654,10 +654,8 @@ test('bucket/file selects the held lines of the tier the file is at, and the row
   assert.equal(state(), before, 'the drawer read moves no formal reading');
 
   assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [long]: 'R' } })).ok, true);
-  const clipped = (await selected()).selectedLines;
-  assert.equal(clipped[0], 1);
-  assert.equal(clipped.at(-1), 150);
-  assert.ok(clipped.length > 2 && clipped.length < held.length);
+  // With no tree the first two numbered rows fit R, but the third does not.
+  assert.deepEqual((await selected()).selectedLines, [1, 2]);
   const asR = await buckets();
   reconciled(asR);
   assert.deepEqual([rowOf(asR).tokens, rowOf(asR).lineNumbers, rowOf(asR).tier], [rowOf(asA).tokens, rowOf(asA).lineNumbers, 'R']);
@@ -672,7 +670,7 @@ test('bucket/file selects the held lines of the tier the file is at, and the row
 // A function whose declaration head spans four lines, of which a call read only the body: the head is no held line.
 const RENDER_LINES = ['export function render(', '  alpha,', '  beta,', ') {', '  const one = 1;', '  const two = 2;', '  return one + two;', '}'];
 
-test('bucket/file at S selects the declaration head lines the held lines lack, which its runs do not hold, and at R and A none of them', async () => {
+test('bucket/file selects no line the session does not hold: a body read without its head selects the body alone at every tier, by the tree, and none of the head', async () => {
   const sessionId = 's-head';
   const cwd = join(dir, 'repo');
   writeFilesUnder(cwd, { 'src/render.js': RENDER_LINES });
@@ -695,9 +693,10 @@ test('bucket/file at S selects the declaration head lines the held lines lack, w
   };
   const asS = await at('S');
   assert.deepEqual(asS.runs.flatMap(run => run.lines.map(({ number }) => number)), [5, 6, 7], 'the lines the call showed are the lines held');
-  assert.deepEqual(asS.selectedLines, [1, 2, 3, 4, 5, 6, 7], 'S supplies the head the held lines lack');
-  assert.deepEqual((await at('R')).selectedLines, [5, 6, 7]);
-  assert.deepEqual((await at('A')).selectedLines, [5, 6, 7]);
+  // The body's three statements together cost less than the R threshold, so every tier takes them whole.
+  assert.ok([5, 6, 7].reduce((sum, number) => sum + `${number}: ${RENDER_LINES[number - 1]}`.length, 0) <= FILE_FILL_THRESHOLDS.R, 'precondition');
+  assert.deepEqual(asS.selectedLines, [5, 6, 7]);
+  for (const tier of ['R', 'B', 'A']) assert.deepEqual((await at(tier)).selectedLines, [5, 6, 7], tier);
   ctx.dispose();
 });
 
@@ -2126,22 +2125,95 @@ test('a session is priced under the retention the mounted pi-ai entry declares f
   ctx.dispose();
 });
 
+test('DSH status selects the idle window from the same route declaration as the price', async (t) => {
+  const route = 'route-cache-window';
+  const events = logUnder({ model: CLAUDE_MODEL, route });
+  const lastMeasuredAt = events.findLast(event => event.type === 'assistant/message').time;
+  const rule = { match: /^claude-opus-5-5$/, ttlMs: { short: 1_000, long: 3_000 } };
+  PROMPT_CACHE_IDLE_TTL_TABLE.unshift(rule);
+  t.after(() => PROMPT_CACHE_IDLE_TTL_TABLE.shift());
+  t.mock.method(Date, 'now', () => lastMeasuredAt + 2_000);
+
+  const cases = [
+    ['short', 'expired', DEFAULT_CACHE_TTL],
+    ['long', 'not_expired', LONG_CACHE_TTL],
+    ['none', 'unknown', DEFAULT_CACHE_TTL],
+    [null, 'unknown', DEFAULT_CACHE_TTL],
+  ];
+  const sessions = cases.map((_, i) => fakeSession({ id: `s-cache-window-${i}` }));
+  const { provided, sibling } = piAiContext();
+  const { ctx, handler } = mountHost({ sessions, ...declaredLifetime(route, 'long'), sibling });
+  try {
+    await settled();
+    for (const [index, [retention, expected, priceKey]] of cases.entries()) {
+      const session = sessions[index];
+      provided.service = retention === 'long' ? undefined : { failure: null, cacheRetention: () => retention };
+      for (const event of events) ctx.emit('session/event', session, event);
+      const { value } = await call(handler, 'status', { sessionId: session.id });
+      assert.equal(value.state, 'live');
+      assert.equal(value.payload.cRatio, modelPolicyFor(CLAUDE_MODEL, priceKey).cRatio);
+      assert.equal(value.payload.cacheTtl, expected, `retention: ${retention}`);
+    }
+  } finally {
+    ctx.dispose();
+  }
+});
+
+test('DSH refreshes the Epoch cache window with the landed route even when the price is unchanged', async (t) => {
+  const route = 'route-cache-refresh';
+  const session = fakeSession({ id: 's-cache-refresh' });
+  const events = logUnder({ model: PRO_MODEL, route });
+  const secondCall = events.findLastIndex(event => event.type === 'assistant/message');
+  const rule = { match: /^deepseek-v4-pro$/, ttlMs: { short: 1_000, long: 60_000 } };
+  PROMPT_CACHE_IDLE_TTL_TABLE.unshift(rule);
+  t.after(() => PROMPT_CACHE_IDLE_TTL_TABLE.shift());
+  t.mock.method(Date, 'now', () => events[secondCall].time + 2_000);
+
+  const { provided, sibling } = piAiContext();
+  const { ctx, handler } = mountHost({ sessions: [session], ...declaredLifetime(route, 'long'), sibling });
+  const params = { sessionId: session.id };
+  const feed = batch => { for (const event of batch) ctx.emit('session/event', session, event); };
+  const read = async () => (await call(handler, 'status', params)).value.payload;
+  try {
+    await settled();
+    provided.service = { failure: null, cacheRetention: () => 'short' };
+    feed(events.slice(0, secondCall));
+    const initial = await read();
+    assert.equal(initial.cacheTtl, 'expired');
+
+    provided.service = undefined;
+    feed(events.slice(secondCall));
+    const appended = await read();
+    assert.ok(appended.apiCalls > initial.apiCalls);
+    assert.equal(appended.cacheTtl, 'expired', 'a later call does not re-resolve Epoch policy');
+    assert.equal(appended.cRatio, initial.cRatio);
+
+    const refreshed = await call(handler, 'pricing/delete', params);
+    assert.equal(refreshed.ok, true);
+    const after = await read();
+    assert.equal(after.cacheTtl, 'not_expired', 'the existing pricing refresh takes the landed declaration');
+    assert.equal(after.cRatio, initial.cRatio, 'the model prices either declaration at the same ratio');
+  } finally {
+    ctx.dispose();
+  }
+});
+
 const OWNER = { principal: { kind: 'owner' } };
 const askedAs = (handler, peer, endpoint, payload) => handler(endpoint, payload, new AbortController().signal, peer);
 
-test('the host installs the carrier cache bundle only from the install source its composition was given and only for the owner who confirms: the status offers the package the source names, the request that is not the owner\'s or does not carry the literal confirmation touches no manager, and the request cannot name what to install', async () => {
+test('the host installs the carrier cache bundle only from the install source its composition was given and only for the owner who confirms: the status offers the package the source names, the request that is not the owner\'s or does not carry the literal confirmation installs and selects nothing, and the request cannot name what to install', async () => {
   const listed = [];
   const touched = [];
   const pluginManager = {
     async listBundles() { return listed.map(each => ({ ...each })); },
     async installBundle(spec, options) {
       touched.push(['install', spec, options]);
-      listed.push({ name: OFFICIAL_CARRIER_BUNDLE, availability: 'profile', enabled: false, installed: true, version: '9.9.9', rows: [], overrides: [] });
-      return { application: 'applied', bundle: OFFICIAL_CARRIER_BUNDLE, version: '9.9.9' };
+      listed.push({ name: OFFICIAL_CARRIER_BUNDLE, availability: 'profile', enabled: false, installed: true, version: '9.9.9', source: spec, rows: [], overrides: [] });
+      return { application: 'applied', changed: true, bundle: OFFICIAL_CARRIER_BUNDLE, version: '9.9.9' };
     },
-    async setBundleEnabled(name, enabled) { touched.push(['select', name, enabled]); listed[0].enabled = enabled; return { application: 'restart-required' }; },
+    async setBundleEnabled(name, enabled) { touched.push(['select', name, enabled]); listed[0].enabled = enabled; return { application: 'restart-required', changed: true }; },
   };
-  const { ctx, handler } = mountHost({ pluginManager, carrierInstallTarget: () => ({ spec: '/fixed/official.tgz', version: '9.9.9' }) });
+  const { ctx, handler } = mountHost({ pluginManager, ...stockLayout(), carrierInstallTarget: () => ({ spec: 'file:/fixed/official.tgz', version: '9.9.9' }) });
   for (const peer of [{ principal: { kind: 'guest' } }, undefined]) {
     assert.deepEqual(await askedAs(handler, peer, 'carrier-cache/set', { enabled: true, confirmInstall: true }), failure('forbidden', 'Only the owner of this host can manage the carrier cache.'));
   }
@@ -2149,10 +2221,10 @@ test('the host installs the carrier cache bundle only from the install source it
   for (const payload of [{ enabled: true }, { enabled: true, confirmInstall: false }, { enabled: true, confirmInstall: 'true' }, { enabled: true, confirmInstall: 1 }]) {
     assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', payload), { ok: true, value: { outcome: 'install-confirmation-required' } }, JSON.stringify(payload));
   }
-  assert.deepEqual(touched, [], 'the manager was not touched');
+  assert.deepEqual(touched, [], 'nothing was installed or selected');
   const reply = await askedAs(handler, OWNER, 'carrier-cache/set', { enabled: true, confirmInstall: true, spec: '/other/package.tgz', name: '@other/bundle', registry: 'http://example.invalid', approvedBuilds: ['x'] });
   assert.deepEqual(reply, { ok: true, value: { outcome: 'withdrawn', reason: 'restart-required', installed: true } });
-  assert.deepEqual(touched, [['install', '/fixed/official.tgz', { enabled: false, saveExact: true }], ['select', OFFICIAL_CARRIER_BUNDLE, true], ['select', OFFICIAL_CARRIER_BUNDLE, false]]);
+  assert.deepEqual(touched, [['install', 'file:/fixed/official.tgz', { enabled: false, saveExact: true }], ['select', OFFICIAL_CARRIER_BUNDLE, true], ['select', OFFICIAL_CARRIER_BUNDLE, false]]);
   ctx.dispose();
 
   // A composition that gives no install source offers nothing to install.
@@ -2163,13 +2235,13 @@ test('the host installs the carrier cache bundle only from the install source it
 });
 
 test('the host answers the carrier cache switch from the services of its context at each call and for the owner alone: the plugin manager it names the one fixed bundle on, a peer of another kind or none refused before any manager call, and no manager is an unavailable switch', async () => {
-  const listed = { name: LOCAL_CARRIER_BUNDLE, availability: 'profile', enabled: false, installed: true, rows: [], overrides: [] };
+  const listed = { name: OFFICIAL_CARRIER_BUNDLE, availability: 'profile', enabled: false, installed: true, version: '9.9.9', source: 'file:/fixed/official.tgz', rows: [], overrides: [] };
   const touched = [];
   const pluginManager = {
     async listBundles() { touched.push('list'); return [listed]; },
-    async setBundleEnabled(name, enabled) { touched.push([name, enabled]); listed.enabled = enabled; return { application: 'restart-required' }; },
+    async setBundleEnabled(name, enabled) { touched.push([name, enabled]); listed.enabled = enabled; return { application: 'restart-required', changed: true }; },
   };
-  const { ctx, handler } = mountHost({ pluginManager });
+  const { ctx, handler } = mountHost({ pluginManager, ...stockLayout(), carrierInstallTarget: () => ({ spec: 'file:/fixed/official.tgz', version: '9.9.9' }) });
   for (const peer of [{ principal: { kind: 'guest' } }, { kind: 'owner' }, undefined]) {
     assert.deepEqual(await askedAs(handler, peer, 'carrier-cache/status', {}), failure('forbidden', 'Only the owner of this host can manage the carrier cache.'));
     assert.deepEqual(await askedAs(handler, peer, 'carrier-cache/set', { enabled: true }), failure('forbidden', 'Only the owner of this host can manage the carrier cache.'));
@@ -2177,7 +2249,7 @@ test('the host answers the carrier cache switch from the services of its context
   assert.deepEqual(touched, [], 'the manager was not touched');
   assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/status', undefined), { ok: true, value: { state: 'off' } });
   assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', { enabled: true, name: '@other/bundle' }), { ok: true, value: { outcome: 'withdrawn', reason: 'restart-required' } });
-  assert.deepEqual(touched.filter(each => Array.isArray(each)), [[LOCAL_CARRIER_BUNDLE, true], [LOCAL_CARRIER_BUNDLE, false]], 'the target is the switch\'s own, and a selection the manager left for a restart is withdrawn');
+  assert.deepEqual(touched.filter(each => Array.isArray(each)), [[OFFICIAL_CARRIER_BUNDLE, true], [OFFICIAL_CARRIER_BUNDLE, false]], 'the target is the switch\'s own, and a selection the manager left for a restart is withdrawn');
   assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/status', {}), { ok: true, value: { state: 'off' } });
   assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', {}), failure('invalid_body', 'Body must contain { enabled: boolean }'));
   ctx.dispose();
@@ -2186,4 +2258,49 @@ test('the host answers the carrier cache switch from the services of its context
   assert.deepEqual(await askedAs(bare.handler, OWNER, 'carrier-cache/status', {}), { ok: true, value: { state: 'unavailable' } });
   assert.deepEqual(await askedAs(bare.handler, OWNER, 'carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'unavailable' } });
   bare.ctx.dispose();
+});
+
+test('the host selects a bundle on its own only where the manager reports the official package at the install target\'s exact version and spec: the owner\'s local bundle, another version and another source are refused with nothing selected, while a selection the owner holds is observed and deselected as before', async () => {
+  const target = { spec: `${OFFICIAL_CARRIER_BUNDLE}@9.9.9`, version: '9.9.9' };
+  const official = { name: OFFICIAL_CARRIER_BUNDLE, availability: 'profile', enabled: false, installed: true, version: '9.9.9', source: target.spec, rows: [], overrides: [] };
+  const mountOver = (listed) => {
+    const touched = [];
+    const pluginManager = {
+      async listBundles() { return [listed]; },
+      async setBundleEnabled(name, enabled) { touched.push([name, enabled]); listed.enabled = enabled; return { application: 'restart-required', changed: true }; },
+    };
+    return { touched, ...mountHost({ pluginManager, ...stockLayout(), carrierInstallTarget: () => target }) };
+  };
+  const refused = { ok: true, value: { outcome: 'unavailable' } };
+
+  for (const [why, listed] of [
+    ['the owner\'s local bundle', { ...official, name: LOCAL_CARRIER_BUNDLE, source: 'link:/owner/bundle' }],
+    ['an official bundle at another version', { ...official, version: '9.9.8', source: `${OFFICIAL_CARRIER_BUNDLE}@9.9.8` }],
+    ['the same version from a linked artifact', { ...official, source: 'link:/owner/bundle' }],
+    ['the same version with no source reported', { ...official, source: undefined }],
+  ]) {
+    const { ctx, handler, touched } = mountOver({ ...listed });
+    assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', { enabled: true }), refused, why);
+    assert.deepEqual(touched, [], `${why}: nothing was selected`);
+    ctx.dispose();
+  }
+
+  // A host with no install target has no bundle to take as its own.
+  {
+    const touched = [];
+    const { ctx, handler } = mountHost({ pluginManager: { listBundles: async () => [{ ...official }], setBundleEnabled: async (...args) => { touched.push(args); return { application: 'applied', changed: true }; } }, ...stockLayout() });
+    assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', { enabled: true }), refused);
+    assert.deepEqual(touched, []);
+    ctx.dispose();
+  }
+
+  // The owner's own selection, a local bundle included, is read as it is and deselected: the identity is asked only of a new selection.
+  {
+    const { ctx, handler, touched } = mountOver({ ...official, name: LOCAL_CARRIER_BUNDLE, source: 'link:/owner/bundle', enabled: true });
+    assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'failed' } }, 'observed: no replacement confirms it');
+    assert.deepEqual(touched, [], 'and nothing was written');
+    assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', { enabled: false }), { ok: true, value: { outcome: 'restart-required' } });
+    assert.deepEqual(touched, [[LOCAL_CARRIER_BUNDLE, false]]);
+    ctx.dispose();
+  }
 });

@@ -1007,7 +1007,7 @@ body {
   cursor: default;
 }
 
-/* A file or a skill shows its tier: A solid, N dashed, R amber, S sky. */
+/* A file or a skill shows its tier: A solid, N dashed, R amber, S sky, B the outline of A without its fill. */
 #sw-buckets .bucket-tier[data-tier="A"] {
   background: var(--mint);
   border-color: var(--mint);
@@ -1027,6 +1027,11 @@ body {
 #sw-buckets .bucket-tier[data-tier="S"] {
   border-color: var(--sky);
   color: var(--sky);
+}
+
+#sw-buckets .bucket-tier[data-tier="B"] {
+  border-color: var(--mint);
+  color: var(--mint);
 }
 
 /* A directory shows its files together: solid at all A, hollow at all N, a triangle between. */

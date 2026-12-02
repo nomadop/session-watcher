@@ -1,8 +1,8 @@
 // dsh/src/symbol-grammars.js — the symbol port of the DSH host over the optional grammar bundles (`grammar-groups.js`), and the lifecycle that decides what the port answers for.
-// A bundle provides a service that hands out its WASM files as bytes; the host reads and validates them as the service appears and withdraws them with it. A group stands only once every asset of it has loaded and passed the parser's ABI check (`loadGrammarBytes`); until then, and after the provider leaves or when a file fails, the port does not support the group's extensions and S is valued as R. Markdown needs no grammar and is always supported.
+// A bundle provides a service that hands out its WASM files as bytes; the host reads and validates them as the service appears and withdraws them with it. A group stands only once every asset of it has loaded and passed the parser's ABI check (`loadGrammarBytes`); until then, and after the provider leaves or when a file fails, the port does not support the group's extensions and their files are valued as files with no tree (`CONTEXT.md` File Valuation). Markdown needs no grammar and is always supported.
 // The port is synchronous and has no `load` or `loaded`, so no frame ever waits for a grammar: a watcher values whatever stands when its point is taken, and a grammar that appears later reaches only the points taken after it. Withdrawing a group only hides it; the language stays in the WASM runtime, and the same bytes are reused when a provider offers them again.
 import { createHash } from 'node:crypto';
-import { REGEX_EXTS, extractSymbolInstances, grammarExtensions, isOutlinable, loadGrammarBytes } from '../../lib/symbol-outline.js';
+import { REGEX_EXTS, extractStructure, grammarExtensions, isOutlinable, loadGrammarBytes } from '../../lib/symbol-outline.js';
 import { hostDiagnostic, writeDiagnostic } from './watcher-table.js';
 
 // The validated language of each distinct asset the process has loaded, by the digest of its bytes.
@@ -39,7 +39,7 @@ async function validate(group, provider) {
 
 /**
  * The symbol grammars of one host over `groups`.
- * `port` is the symbol port every watcher values files at S through: `supports`, `eligible` and `extract` of `lib/symbol-outline.js`, with `extract` over the grammars that stand and refusing an extension no standing group serves.
+ * `port` is the symbol port every watcher takes the structure model of a file from: `supports`, `eligible` and `extract` of `lib/symbol-outline.js`, with `extract` over the grammars that stand and refusing an extension no standing group serves.
  * `mount(ctx)` injects each group's service in a child of its own: the child begins loading the group's assets, publishes the group once all of them validate if its provider is still the current one, and withdraws it when it is disposed, so a load that finishes after the provider left or was replaced publishes nothing.
  * `state(id)` is `{ phase, reason?, asset? }`: `absent` (no provider), `loading`, `ready`, or `failed` with the reason above and the asset that failed. `settled(id)` is a promise, never rejected, of the load in flight having ended.
  * A failed validation writes one stderr line and fails nothing else: the watchers, the other groups and Markdown go on.
@@ -70,7 +70,7 @@ export function createSymbolGrammars({ groups }) {
       extract(code, ext) {
         const language = standing.get(ext.toLowerCase());
         if (language === undefined && !REGEX_EXTS.has(ext.toLowerCase())) throw new Error(`symbol extraction does not support ${ext}`);
-        return extractSymbolInstances(code, ext, language);
+        return extractStructure(code, ext, language);
       },
     },
     mount(ctx) {

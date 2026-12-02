@@ -241,33 +241,33 @@ export const COMPANION_SPECIFIER = '@nomadop/session-watcher-dsh-carrier-cache/p
 const yamlOf = value => JSON.stringify(value);
 
 /**
- * The activation composition of `dsh/README.md` as two patch layers: the bundle's, the original `llm-pi-ai` row off and the replacement entry inserted under its own id with no configuration, and the profile's own, the profile dictionary `providers` on the original row, where the host's configuration has always lived.
- * `keepOriginalOn` leaves the original row on beside the replacement, which the composition must never do.
+ * The activation composition of `dsh/README.md` as two patch layers: the bundle's, the original adapter's row off and the replacement entry inserted under its own id with no configuration, and the profile's own, the profile dictionary `providers` on the original row, where the host's configuration has always lived.
+ * `nativeId` is the id of the original row, `llm-pi-ai` in the standard layout, which `mountComposition` holds under the same id; `keepOriginalOn` leaves the original row on beside the replacement, which the composition must never do.
  * Answers `{ bundleLayer, layer }`, the arguments of `mountComposition`.
  */
-export function activation({ providers, keepOriginalOn = false }) {
+export function activation({ providers, keepOriginalOn = false, nativeId = 'llm-pi-ai' }) {
   return {
     bundleLayer: [
-      ...(keepOriginalOn ? [] : ['- id: llm-pi-ai', "  name: '@deepseek-ai/dsh-llm-pi-ai'", '  disabled: true']),
+      ...(keepOriginalOn ? [] : [`- id: ${nativeId}`, "  name: '@deepseek-ai/dsh-llm-pi-ai'", '  disabled: true']),
       '- insert:',
       `    - id: ${REPLACEMENT_ID}`,
       `      name: '${REPLACEMENT_SPECIFIER}'`,
       '',
     ].join('\n'),
-    layer: providers === undefined ? '[]\n' : ['- id: llm-pi-ai', "  name: '@deepseek-ai/dsh-llm-pi-ai'", `  config: ${yamlOf({ providers })}`, ''].join('\n'),
+    layer: providers === undefined ? '[]\n' : [`- id: ${nativeId}`, "  name: '@deepseek-ai/dsh-llm-pi-ai'", `  config: ${yamlOf({ providers })}`, ''].join('\n'),
   };
 }
 
 /**
  * The real Loader mounting a profile of its own, booted as the Harness boots one: the profile's files on disk, the runtime resolution computed from that profile over the checkout's installation, the Loader's own module import with no stand-in for it, and the real Settings service, the config editor, the timer and HMR reloading the Loader when the patch layer's file changes.
- * The profile's base bundle holds the llm service and the original dormant `llm-pi-ai` row under the checkout's own package names, its second bundle's patch layer is `bundleLayer` and its own patch layer is `layer`; every module a row names resolves from this profile or from the installation, so a specifier names a package the profile has to hold.
+ * The profile's base bundle holds the llm service and the original dormant adapter row under the checkout's own package names, the row's id `nativeId` (`llm-pi-ai` as the shipped base bundle holds it) and no row at all for `null`, its second bundle's patch layer is `bundleLayer` and its own patch layer is `layer`; every module a row names resolves from this profile or from the installation, so a specifier names a package the profile has to hold.
  * `installed` are bundles `{ name, patch }` the profile depends on and holds on disk without selecting them, except the names `selected` lists, which the profile started with; each is a `link:` dependency, as a local bundle is in a real profile, so pnpm can run in the profile without a registry. The packages they name come from the profile: `linkSoftware` links this repository's Session Watcher package into it, the one a local bundle's row names (`REPLACEMENT_SPECIFIER`), and a profile that must hold no Session Watcher says `false`.
  * `services(ctx)` mounts the services the profile's rows inject before the Loader reads the profile, the llm service among them: the base bundle then holds no `llm` row of its own.
  * `carrierPrefix` is what the Session Watcher host's carrier prefix service answers the replacement, provided by a stand-in before the Loader reads the profile; `null` provides none, for a profile whose own host row or no host answers.
  * With `manager` the real plugin manager mounts over the profile under `managerConfig`, which `ctx.pluginManager` then is; with `hmr: false` the profile is startup-only; with `connection` the real WebServer and Connection mount on a loopback port; `packageManager(home)` answers the package manager invocation the manager runs pnpm with, `offlinePnpm(home)` for a profile that must install without a network, and `prepare({ dir, home })` runs once the profile's files are on disk and before its composition mounts, for a package the profile must already hold.
  * Answers the context, the llm package, the layer's file, the profile directory and `rewrite(text)`, which replaces the layer's text, the Loader reloading from it.
  */
-export async function mountComposition({ bundleLayer = '[]\n', layer, installed = [], selected = [], manager = false, managerConfig = {}, hmr: withHmr = true, connection = false, packageManager, prepare, linkSoftware = true, services, carrierPrefix = carrierPrefixOf(CARRIER_TABLE) }) {
+export async function mountComposition({ bundleLayer = '[]\n', layer, installed = [], selected = [], manager = false, managerConfig = {}, hmr: withHmr = true, connection = false, packageManager, prepare, linkSoftware = true, services, nativeId = 'llm-pi-ai', carrierPrefix = carrierPrefixOf(CARRIER_TABLE) }) {
   const [{ Context }, loaderModule, appBoot, llm, settingsModule, configEditor, timer, hmr, fsPromises, osModule, managerModule] = await Promise.all([
     fromCheckout('vendor/cordis/lib/index.js'), fromCheckout('vendor/loader/lib/index.js'),
     fromCheckout('packages/boot/app-boot/lib/index.js'), fromCheckout('packages/llm/llm/lib/index.js'),
@@ -287,7 +287,7 @@ export async function mountComposition({ bundleLayer = '[]\n', layer, installed 
   await fsPromises.writeFile(join(bundle, 'package.json'), JSON.stringify({ name: 'sw-fixture-base-bundle', version: '1.0.0', dsh: { bundle: { patch: 'cordis.patch.yml' } } }));
   // The base layer, as the shipped base bundle holds them: the llm service and the original adapter's dormant row.
   await fsPromises.writeFile(join(bundle, 'cordis.patch.yml'), [
-    '- insert:', ...services === undefined ? ['    - id: llm', "      name: '@deepseek-ai/dsh-llm'"] : [], '    - id: llm-pi-ai', "      name: '@deepseek-ai/dsh-llm-pi-ai'", '',
+    '- insert:', ...services === undefined ? ['    - id: llm', "      name: '@deepseek-ai/dsh-llm'"] : [], ...nativeId === null ? [] : [`    - id: ${nativeId}`, "      name: '@deepseek-ai/dsh-llm-pi-ai'"], '',
   ].join('\n'));
   const activationBundle = join(dir, 'node_modules', 'sw-fixture-activation-bundle');
   await fsPromises.mkdir(activationBundle, { recursive: true });

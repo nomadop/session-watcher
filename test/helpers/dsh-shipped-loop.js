@@ -52,19 +52,31 @@ export const slotNotes = (count, label = 'summary') => JSON.stringify({ scores: 
 
 export const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
 
-/** The Loader path of the original `llm-pi-ai` row, the one source of the opt-in pi-ai entry's configuration. */
+/** The Loader path of the original adapter's row in the standard layout, which the fixtures that read the row back resolve it by; the entry itself finds the row by its package. */
 export const ORIGINAL_ROW = 'include:llm-pi-ai';
 
+/** The package of the Harness's own pi-ai adapter, which the Loader's `name` of every row of it holds whatever the row's id. */
+export const NATIVE_PACKAGE = '@deepseek-ai/dsh-llm-pi-ai';
+
 /**
- * The part of the Loader service the opt-in pi-ai entry reads, for the scenarios that mount it on a bare context: `resolve(path)` answers the entry `rows` holds under that path, `{ disabled, options }` where `options` carries the row's composed `config` when `rows` gives one, and throws as the real Loader does for a path it holds no entry under.
- * `rows` maps a path to `{ config, disabled }`, `disabled` true unless given. The real Loader's composition is the business of the scenarios that mount it (`dsh-pi-ai-fixture.js` `mountComposition`).
+ * The part of the Loader service the opt-in pi-ai entry reads, for the scenarios that mount it on a bare context, as the official Loader gives it: `entries()` yields every entry, each `{ id, options, disabled, fiber, parent }` with `parent` the entry group of its tree, `locate()` answers the id of the entry that owns the calling fiber, and `resolve(path)` answers the entry held under that path and throws as the real Loader does for a path it holds none under.
+ * `rows` maps a path to `{ config, disabled, name, group }`: a row of the original adapter's package unless `name` says another, `disabled` true unless given, a group when `group` says so, `options.config` the row's composed `config` when given. The row and the entry that reads them, the replacement under `include:llm-pi-ai-carrier-cache`, share one group. The real Loader's composition is the business of the scenarios that mount it (`dsh-pi-ai-fixture.js` `mountComposition`).
  */
 export function loaderOf(rows = {}) {
+  const parent = {};
+  const entryOf = (path, name, { config, disabled = false, group = false } = {}) => ({
+    id: path, parent, disabled, fiber: undefined,
+    options: { id: path.split(':').at(-1), name, ...disabled ? { disabled: true } : {}, ...group ? { group: true } : {}, ...config === undefined ? {} : { config } },
+  });
+  const own = entryOf('include:llm-pi-ai-carrier-cache', '@nomadop/session-watcher-dsh/pi-ai');
+  const held = [...Object.entries(rows).map(([path, { name = NATIVE_PACKAGE, disabled = true, config, group }]) => entryOf(path, name, { config, disabled, group })), own];
   return {
+    * entries() { yield* held; },
+    locate: () => own.id,
     resolve(path) {
-      if (!Object.hasOwn(rows, path)) throw new Error(`cannot resolve entry ${path}`);
-      const { config, disabled = true } = rows[path];
-      return { disabled, options: { id: path.split(':').at(-1), name: '@deepseek-ai/dsh-llm-pi-ai', ...config === undefined ? {} : { config } } };
+      const entry = held.find(each => each.id === path);
+      if (entry === undefined) throw new Error(`cannot resolve entry ${path}`);
+      return entry;
     },
   };
 }

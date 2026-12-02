@@ -6,11 +6,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { initStore, closeStoreGlobal, openStore, closeStore } from '../lib/store.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
-import { DEFAULT_CACHE_TTL } from '../lib/constants.js';
+import { DEFAULT_CACHE_TTL, PROMPT_CACHE_IDLE_TTL_TABLE } from '../lib/constants.js';
 import { createWatcherComposition } from '../server.js';
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { createClaudeCodeSourceDriver } from '../lib/harness/claude-code/source-driver.js';
 import { writeMeasuredTranscript } from './helpers/server-boot.js';
+import { ts } from './helpers/transcript-fixtures.js';
 
 let tmpDir;
 beforeEach(() => {
@@ -68,29 +69,36 @@ test('GET /api/pricing — the declared prompt-cache TTL prices measurement and 
   });
 });
 
-// Where the lifetime comes from when nobody injects one: the composition root reads the host's declaration
-// and binds it, so the measured ratio follows the environment the harness actually runs under. Every case
-// above hands the composition a lifetime, so this is the only one that fails if that binding is deleted —
-// and without it a declared lifetime is decoration and every priced reading quietly charges the default.
-test('createWatcherComposition — an uninjected cache lifetime is the host declaration', () => {
+test('createWatcherComposition — the host declaration sets the price and expiry of a measured Claude Code session', (t) => {
   const model = 'claude-opus-4-8';
   const declared = '1h';
   const atDeclared = modelPolicyFor(model, declared).cRatio;
   assert.notEqual(atDeclared, modelPolicyFor(model, DEFAULT_CACHE_TTL).cRatio,
     'this model must be priced apart on the two lifetimes, or the case discriminates nothing');
 
+  PROMPT_CACHE_IDLE_TTL_TABLE.unshift({ match: /^claude-opus-4-8$/, ttlMs: { short: 1_000, long: 3_000 } });
+  t.after(() => PROMPT_CACHE_IDLE_TTL_TABLE.shift());
+  t.mock.method(Date, 'now', () => Date.parse(ts(2)) + 2_000);
   const transcriptPath = writeMeasuredTranscript({ steps: 2, model });
   const store = openStore(join(tmpDir, 'env-ttl.sqlite'));
   const savedDeclaration = process.env.CLAUDE_CODE_PROMPT_CACHE_TTL;
   try {
-    process.env.CLAUDE_CODE_PROMPT_CACHE_TTL = declared;
-    const watcher = createWatcherComposition({
-      sessionId: 'env-ttl', sourceLocator: transcriptPath, projectId: null, projectRoot: tmpDir,
-      stateDir: join(tmpDir, 'state'), store,
-    });
-    watcher.applyHarnessFrame(createClaudeCodeSourceDriver({ sourceLocator: transcriptPath }).advance());
-    assert.equal(watcher.getStatus().cRatio, atDeclared,
-      'the composition resolved the ratio at the lifetime the host declared');
+    for (const [declaration, cacheTtl, cRatio] of [
+      [declared, 'not_expired', atDeclared],
+      ['5m', 'expired', modelPolicyFor(model, DEFAULT_CACHE_TTL).cRatio],
+      [undefined, 'unknown', modelPolicyFor(model, DEFAULT_CACHE_TTL).cRatio],
+    ]) {
+      if (declaration === undefined) delete process.env.CLAUDE_CODE_PROMPT_CACHE_TTL;
+      else process.env.CLAUDE_CODE_PROMPT_CACHE_TTL = declaration;
+      const watcher = createWatcherComposition({
+        sessionId: 'env-ttl', sourceLocator: transcriptPath, projectId: null, projectRoot: tmpDir,
+        stateDir: join(tmpDir, 'state'), store,
+      });
+      watcher.applyHarnessFrame(createClaudeCodeSourceDriver({ sourceLocator: transcriptPath }).advance());
+      const status = watcher.getStatus();
+      assert.equal(status.cRatio, cRatio, String(declaration));
+      assert.equal(status.cacheTtl, cacheTtl, String(declaration));
+    }
   } finally {
     closeStore(store);
     if (savedDeclaration === undefined) delete process.env.CLAUDE_CODE_PROMPT_CACHE_TTL;

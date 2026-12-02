@@ -54,7 +54,7 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.12.1",
+      version: "0.12.2",
       description: "Local Claude Code context-cost monitor, transcript replay, buckets, and handoff",
       type: "module",
       license: "MIT",
@@ -372,13 +372,19 @@ var init_dialogue_fold = __esm({
 });
 
 // lib/constants.js
-var RECENT_STOP_EVENTS_LIMIT, RECENT_PROCESSED_HOOK_IDS_LIMIT, DEFAULT_CACHE_TTL, LONG_CACHE_TTL, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_SCORE_BUDGETS;
+var RECENT_STOP_EVENTS_LIMIT, RECENT_PROCESSED_HOOK_IDS_LIMIT, SHORT_CACHE_TTL, LONG_CACHE_TTL, DEFAULT_CACHE_TTL, PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS;
 var init_constants = __esm({
   "lib/constants.js"() {
     RECENT_STOP_EVENTS_LIMIT = 32;
     RECENT_PROCESSED_HOOK_IDS_LIMIT = 128;
-    DEFAULT_CACHE_TTL = "5m";
+    SHORT_CACHE_TTL = "5m";
     LONG_CACHE_TTL = "1h";
+    DEFAULT_CACHE_TTL = SHORT_CACHE_TTL;
+    PROMPT_CACHE_IDLE_TTL_TABLE = [
+      { match: /deepseek/i, ttlMs: { short: 23.5 * 60 * 6e4, long: 23.5 * 60 * 6e4 } },
+      { match: /claude|opus|sonnet|haiku|fable/i, ttlMs: { short: 4.5 * 6e4, long: 54 * 6e4 } },
+      { match: /gpt|luna|terra|sol|astra/i, ttlMs: { short: 27 * 6e4, long: 11.5 * 60 * 6e4 } }
+    ];
     C_RATIO_TABLE = [
       // A keyed row prices its longer lifetime's cache write above its DEFAULT_CACHE_TTL one — equal entries do
       // not express invariance, a scalar row does, and a provider whose price does not move with the lifetime
@@ -481,7 +487,7 @@ var init_constants = __esm({
       alignCells: 4e6,
       evidenceFloor: 3
     };
-    FILE_SCORE_BUDGETS = { R: 400, S: 150 };
+    FILE_FILL_THRESHOLDS = Object.freeze({ R: 72, S: 360, B: 900 });
   }
 });
 
@@ -666,7 +672,7 @@ function createHandoffComposition({
       }
       entry.hp = hashFile(path);
       entry.total_line_count = countFileLinesBounded(path);
-      entry.selected_line_count = lines.reduce((n, [a, b]) => n + (b - a + 1), 0);
+      entry.selected_line_count = (lines ?? []).reduce((n, [a, b]) => n + (b - a + 1), 0);
       return entry;
     });
     const bucketSnapshot = JSON.stringify({
@@ -3316,8 +3322,8 @@ function persistLedger(sessionId, ledger, { force = false } = {}) {
   _counters.diskWrites++;
 }
 function reanchorLedger(persisted, { currentKey, frameTailSeq, frameTurnSeq }) {
-  const matches = persisted && persisted.stateKey === currentKey;
-  const base = matches ? { ...persisted } : freshLedger(currentKey);
+  const matches2 = persisted && persisted.stateKey === currentKey;
+  const base = matches2 ? { ...persisted } : freshLedger(currentKey);
   return {
     ...base,
     stateKey: currentKey,
@@ -3738,7 +3744,7 @@ function renderFileEvidence(displayPath, { totalLines, runs }, { maxChars = Infi
   for (const { lines } of runs) {
     if (lines.length === 0) continue;
     if (apartFrom(previous, lines[0].number)) whole.push(SEPARATOR);
-    whole.push(...lines.map(rowOf));
+    whole.push(lines.map(rowOf).join("\n"));
     previous = { last: lines.at(-1).number, capped: false };
   }
   const text = whole.join("\n");
@@ -3756,7 +3762,9 @@ function renderFileEvidence(displayPath, { totalLines, runs }, { maxChars = Infi
     if (count === 0) return;
     const taken = lines.slice(0, count);
     const capped = count < lines.length;
-    parts2.push(...apart ? [SEPARATOR] : [], ...taken.map(rowOf), ...capped ? [noticeOf(taken.at(-1).number)] : []);
+    if (apart) parts2.push(SEPARATOR);
+    parts2.push(taken.map(rowOf).join("\n"));
+    if (capped) parts2.push(noticeOf(taken.at(-1).number));
     shown[at] = count;
     previous = { last: taken.at(-1).number, capped };
     room -= length;
@@ -3793,7 +3801,7 @@ var init_carried_evidence = __esm({
 });
 
 // lib/resource-key.js
-var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf, SCORE_TIERS;
+var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf, SCORE_TIERS, FILE_TIERS, SKILL_TIERS;
 var init_resource_key = __esm({
   "lib/resource-key.js"() {
     SKILL_RESOURCE_PREFIX = "skill:";
@@ -3801,7 +3809,9 @@ var init_resource_key = __esm({
     skillKeyOf = (name2) => `${SKILL_RESOURCE_PREFIX}${name2}`;
     skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length);
     defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
-    SCORE_TIERS = Object.freeze(["N", "R", "S", "A"]);
+    SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
+    FILE_TIERS = "- a file, as far as it was read: N nothing; R its outline; S its outline with the opening of each part; B its code without the comments; A all of it.";
+    SKILL_TIERS = "- a skill: N none of it; A its text.";
   }
 });
 
@@ -3946,7 +3956,9 @@ function bucketSummaryText(bucketData, sessionId, places) {
 }
 function scoreCandidatesText(candidates, places) {
   const { files, skills } = renderResourceList(candidates.map(({ key, tier }) => ({ key, column: tier })), places);
-  return [...files, ...skills].join("\n") || "none";
+  const lines = [...files, ...skills];
+  if (lines.length === 0) return "none";
+  return [FILE_TIERS, SKILL_TIERS, "", "Held now, one per line: its key, then in brackets the tier it counts at now:", ...lines].join("\n");
 }
 function isScoreMap(scores) {
   return Boolean(scores) && typeof scores === "object" && !Array.isArray(scores);
@@ -4041,9 +4053,9 @@ var init_wire = __esm({
     quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator);
     INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`;
     APPLY_SCORES_WORDS = {
-      tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it: N nothing, R its attributed lines clipped to a head and tail, S the symbols they fall in, A all of them. A skill counts at N or A, and an R or S for it counts as N.",
+      tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it; get_score_candidates lists the resources and the tiers.",
       scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
-      others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out; omit to leave them unchanged`
+      others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out, a skill left out under any of them but A; omit to leave them unchanged`
     };
     INVALID_BUCKET_FILE_MESSAGE = "Body must contain { path: string }";
     NOT_HELD_MESSAGE = "The path is not held in the current context.";
@@ -20004,11 +20016,11 @@ var require_validate = __commonJS({
         jsonPointer = $data;
         data = names_1.default.rootData;
       } else {
-        const matches = RELATIVE_JSON_POINTER.exec($data);
-        if (!matches)
+        const matches2 = RELATIVE_JSON_POINTER.exec($data);
+        if (!matches2)
           throw new Error(`Invalid JSON-pointer: ${$data}`);
-        const up = +matches[1];
-        jsonPointer = matches[2];
+        const up = +matches2[1];
+        jsonPointer = matches2[2];
         if (jsonPointer === "#") {
           if (up >= dataLevel)
             throw new Error(errorMsg("property/index", up));
@@ -20705,11 +20717,11 @@ var require_schemes = __commonJS({
         urnComponent.error = "URN can not be parsed";
         return urnComponent;
       }
-      const matches = urnComponent.path.match(URN_REG);
-      if (matches) {
+      const matches2 = urnComponent.path.match(URN_REG);
+      if (matches2) {
         const scheme = options.scheme || urnComponent.scheme || "urn";
-        urnComponent.nid = matches[1].toLowerCase();
-        urnComponent.nss = matches[2];
+        urnComponent.nid = matches2[1].toLowerCase();
+        urnComponent.nss = matches2[2];
         const urnScheme = `${scheme}:${options.nid || urnComponent.nid}`;
         const schemeHandler = getSchemeHandler(urnScheme);
         urnComponent.path = void 0;
@@ -20979,8 +20991,8 @@ var require_fast_uri = __commonJS({
       return uriTokens.join("");
     }
     var URI_PARSE = /^(?:([^#/:?]+):)?(?:\/\/((?:([^#/?@]*)@)?(\[[^#/?\]]+\]|[^#/:?]*)(?::(\d*))?))?([^#?]*)(?:\?([^#]*))?(?:#((?:.|[\n\r])*))?/u;
-    function getParseError(parsed, matches) {
-      if (matches[2] !== void 0 && parsed.path && parsed.path[0] !== "/") {
+    function getParseError(parsed, matches2) {
+      if (matches2[2] !== void 0 && parsed.path && parsed.path[0] !== "/") {
         return 'URI path must start with "/" when authority is present.';
       }
       if (typeof parsed.port === "number" && (parsed.port < 0 || parsed.port > 65535)) {
@@ -21008,19 +21020,19 @@ var require_fast_uri = __commonJS({
           uri = "//" + uri;
         }
       }
-      const matches = uri.match(URI_PARSE);
-      if (matches) {
-        parsed.scheme = matches[1];
-        parsed.userinfo = matches[3];
-        parsed.host = matches[4];
-        parsed.port = parseInt(matches[5], 10);
-        parsed.path = matches[6] || "";
-        parsed.query = matches[7];
-        parsed.fragment = matches[8];
+      const matches2 = uri.match(URI_PARSE);
+      if (matches2) {
+        parsed.scheme = matches2[1];
+        parsed.userinfo = matches2[3];
+        parsed.host = matches2[4];
+        parsed.port = parseInt(matches2[5], 10);
+        parsed.path = matches2[6] || "";
+        parsed.query = matches2[7];
+        parsed.fragment = matches2[8];
         if (isNaN(parsed.port)) {
-          parsed.port = matches[5];
+          parsed.port = matches2[5];
         }
-        const parseError = getParseError(parsed, matches);
+        const parseError = getParseError(parsed, matches2);
         if (parseError !== void 0) {
           parsed.error = parsed.error || parseError;
           malformedAuthorityOrPort = true;
@@ -23860,12 +23872,12 @@ var require_formats = __commonJS({
     var DATE = /^(\d\d\d\d)-(\d\d)-(\d\d)$/;
     var DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     function date3(str) {
-      const matches = DATE.exec(str);
-      if (!matches)
+      const matches2 = DATE.exec(str);
+      if (!matches2)
         return false;
-      const year = +matches[1];
-      const month = +matches[2];
-      const day = +matches[3];
+      const year = +matches2[1];
+      const month = +matches2[2];
+      const day = +matches2[3];
       return month >= 1 && month <= 12 && day >= 1 && day <= (month === 2 && isLeapYear(year) ? 29 : DAYS[month]);
     }
     function compareDate(d1, d2) {
@@ -23880,16 +23892,16 @@ var require_formats = __commonJS({
     var TIME = /^(\d\d):(\d\d):(\d\d(?:\.\d+)?)(z|([+-])(\d\d)(?::?(\d\d))?)?$/i;
     function getTime(strictTimeZone) {
       return function time3(str) {
-        const matches = TIME.exec(str);
-        if (!matches)
+        const matches2 = TIME.exec(str);
+        if (!matches2)
           return false;
-        const hr = +matches[1];
-        const min = +matches[2];
-        const sec = +matches[3];
-        const tz = matches[4];
-        const tzSign = matches[5] === "-" ? -1 : 1;
-        const tzH = +(matches[6] || 0);
-        const tzM = +(matches[7] || 0);
+        const hr = +matches2[1];
+        const min = +matches2[2];
+        const sec = +matches2[3];
+        const tz = matches2[4];
+        const tzSign = matches2[5] === "-" ? -1 : 1;
+        const tzH = +(matches2[6] || 0);
+        const tzM = +(matches2[7] || 0);
         if (tzH > 23 || tzM > 59 || strictTimeZone && !tz)
           return false;
         if (hr <= 23 && min <= 59 && sec < 60)
@@ -45018,9 +45030,9 @@ var require_fresh = __commonJS({
           return false;
         }
         var etagStale = true;
-        var matches = parseTokenList(noneMatch);
-        for (var i2 = 0; i2 < matches.length; i2++) {
-          var match = matches[i2];
+        var matches2 = parseTokenList(noneMatch);
+        for (var i2 = 0; i2 < matches2.length; i2++) {
+          var match = matches2[i2];
           if (match === etag || match === "W/" + etag || "W/" + match === etag) {
             etagStale = false;
             break;
@@ -48933,6 +48945,12 @@ function readPolicy(modelPolicyFor2, modelId) {
   }
   return raw;
 }
+function cacheTtlStateOf({ promptCacheIdleTtlMs: ttlMs, latestMeasuredAt, usage }, now) {
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0 || !Number.isFinite(latestMeasuredAt) || !(usage?.cacheRead > 0 || usage?.cacheWrite > 0)) return "unknown";
+  const idleMs = now - latestMeasuredAt;
+  if (!Number.isFinite(idleMs) || idleMs < 0) return "unknown";
+  return idleMs >= ttlMs ? "expired" : "not_expired";
+}
 function lastValidStepTimestamp(closedSegment) {
   for (let i2 = closedSegment.steps.length - 1; i2 >= 0; i2--) {
     const timestamp = closedSegment.steps[i2].timestamp;
@@ -49054,7 +49072,7 @@ var init_session_watcher = __esm({
        *
        * The frame is projected whole now, the Engine and everything a reader sees untouched: the scratch the frame works in is a copy of the epoch's,
        * its Attribution Records, its Segment Telemetry and its other effects outside the Projection wait for the commit, and a Projection or interpreter fault throws from here with nothing applied and no grammar asked for.
-       * `wait` is null when no point of the frame waits for a grammar, and `commit()` may follow at once; else it settles once the grammars are loaded, and rejects with the load's cause, which the caller meets as it meets a frame it cannot apply: the frame is dropped then.
+       * `wait` is null when no point of the frame waits for a grammar, and `commit()` may follow at once; else it settles once the loads of the grammars have ended, and a rejection is met by the caller as it meets a frame it cannot apply: the frame is dropped then.
        * `commit()` values the points that waited from what they took, before any record reaches the Engine, and applies the frame as `applyHarnessFrame` does, synchronously. One frame is prepared at a time, and closing the segment drops the one prepared.
        *
        * @param {object} frame as `applyHarnessFrame` takes it
@@ -49120,7 +49138,7 @@ var init_session_watcher = __esm({
         invariant(this._prepared === plan, "this is not the frame prepared");
         invariant(plan.wait === null || plan.settled === true, "the wait of the prepared frame has not settled");
         this._prepared = null;
-        for (const { settle } of plan.deferrals) settle();
+        for (const { settle: settle2 } of plan.deferrals) settle2();
         return this._apply(plan.frame, plan);
       }
       // The one application of a frame behind both entries: `plan` is null for a frame applied at once, whose observations are projected as the
@@ -49414,6 +49432,7 @@ var init_session_watcher = __esm({
           ...status.rateLamp,
           unavailableReason: status.apiCalls === 0 && !this._hasObservedSource ? "no_transcript" : "insufficient_data"
         };
+        const now = this._now();
         return {
           L: status.L,
           B: status.B,
@@ -49430,9 +49449,10 @@ var init_session_watcher = __esm({
           // derive comes from the epoch model.
           model: status.latestMeasuredModel ?? "",
           cRatio: this._readCRatio(status.cRatio, status.latestMeasuredModel),
+          cacheTtl: cacheTtlStateOf(status, now),
           segment: status.segment,
           apiCalls: status.apiCalls,
-          uptime: Math.floor((this._now() - this._startMs) / 1e3),
+          uptime: Math.floor((now - this._startMs) / 1e3),
           rateLamp,
           sourceLocator: this._sourceLocator
         };
@@ -49500,24 +49520,14 @@ var init_session_watcher = __esm({
         if (isSkillKey(path)) return null;
         return this._engine.heldLines().get(path) ?? null;
       }
-      // The lines of the file at `path` that its tier selects now, ascending, as `text` is the file: the composition's `selectLines`
-      // projects the held lines at the tier the Engine scores the file, with the declaration head lines S supplies, under the
-      // Epoch Model's policy, never the latest measured step's. `text` is the caller's own read of the Working Tree, so nothing is read here and nothing is kept.
-      // Null for a path the Engine does not hold, a Skill key, a watcher composed with no selection, and a path at S whose grammar is not loaded.
+      // The lines of the file at `path` that its tier selects now, ascending. The composition's `selectLines` takes the held lines and the tier the Engine scores the file at, and returns an empty list where the tier takes none of them. `text` is the caller's own read of the Working Tree, so nothing is read here and nothing is kept.
+      // Null for a path the Engine does not hold, a Skill key, a watcher composed with no selection and a file with no held line `text` has.
       selectHeldLines(path, text) {
         if (this._selectLines === null || isSkillKey(path)) return null;
         const lines = this._engine.heldLines().get(path);
         if (lines === void 0) return null;
         const { tier } = this._engine.scoreCandidates().find(({ key }) => key === path);
-        try {
-          return this._selectLinesAt(path, text, lines, tier);
-        } catch (error2) {
-          if (error2?.code === "symbol_grammar_not_loaded") return null;
-          throw error2;
-        }
-      }
-      _selectLinesAt(path, text, lines, tier) {
-        return this._selectLines({ resourceKey: path, text, lines, tier, ctp: this._resolveModelPolicy(this.getEpochModel()).ctp });
+        return this._selectLines({ resourceKey: path, text, lines, tier });
       }
       // The value host wiring persists unchanged as `profile_snapshot`. `b_total` is the UNCAPPED resident total:
       // the read-time cap belongs to the live dashboard, while persistence needs the belief its own path rows sum
@@ -49594,7 +49604,7 @@ var init_session_watcher = __esm({
       }
       // ── Handoff operations ─────────────────────────────────────────────────────
       // What the tiers in force keep, as the next session will read it: each non-N file read once from the Working Tree now, with
-      // the lines its tier selects (`selectHeldLines`'s rule), a file that gives none left out; each skill at A; and
+      // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A; and
       // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
       // moved since that point, so the selection and the contribution can differ.
       _keptByTiers() {
@@ -49608,8 +49618,8 @@ var init_session_watcher = __esm({
             continue;
           }
           const text = this._selectLines === null || this._readText === null ? null : this._readText(key);
-          const selected = text === null ? null : this._selectLinesAt(key, text, held.get(key), tier);
-          if (selected?.length > 0) files.push({ path: key, lines: selected });
+          const selected = text === null ? null : this._selectLines({ resourceKey: key, text, lines: held.get(key), tier });
+          if (selected != null) files.push({ path: key, lines: selected });
         }
         const keptTokens = this._engine.getBucketData().paths.reduce((sum, row) => row.tier === "N" ? sum : sum + (row.bContribution ?? 0), 0);
         return { files, skills, keptTokens };
@@ -50381,10 +50391,10 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
   }
   function readModelPolicy(raw) {
     if (raw === null || typeof raw !== "object") return null;
-    const { cRatio, contextCapacity } = raw;
+    const { cRatio, contextCapacity, promptCacheIdleTtlMs = null } = raw;
     if (!(typeof cRatio === "number" && Number.isFinite(cRatio) && cRatio > 0)) return null;
     if (!(typeof contextCapacity === "number" && Number.isFinite(contextCapacity) && contextCapacity > 0)) return null;
-    return { cRatio, contextCapacity };
+    return { cRatio, contextCapacity, promptCacheIdleTtlMs };
   }
   function resolveEpochPolicy(modelId, diagnostics) {
     let raw = null;
@@ -50407,7 +50417,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     }
     return fallback;
   }
-  function policySignature() {
+  function foldPolicySignature() {
     const parts2 = [epochPolicy ? epochPolicy.cRatio : null, epochPolicy ? epochPolicy.contextCapacity : null];
     for (const [resourceKey, tier] of tiers) parts2.push(resourceKey, tier);
     return JSON.stringify(parts2);
@@ -50431,7 +50441,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     const fileValues = [];
     for (const [resourceKey, value] of pendingFileValues) {
       const recorded = recordedFileValues.get(resourceKey);
-      if (recorded !== void 0 && recorded.R === value.R && recorded.S === value.S && recorded.A === value.A) continue;
+      if (recorded !== void 0 && VALUED_TIERS.every((tier) => recorded[tier] === value[tier])) continue;
       recordedFileValues.set(resourceKey, value);
       fileValues.push({ resourceKey, ...value });
     }
@@ -50545,11 +50555,11 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     for (const value of record2.values) {
       invariant3(value !== null && typeof value === "object", "a file value must be an object");
       invariant3(typeof value.resourceKey === "string" && value.resourceKey.length > 0, "a file value resourceKey must be a non-empty string");
-      for (const tier of ["R", "S", "A"]) {
+      for (const tier of VALUED_TIERS) {
         invariant3(isTokenCount2(value[tier]), `a file value ${tier} must be a non-negative finite number`);
       }
     }
-    for (const { resourceKey, R, S, A } of record2.values) pendingFileValues.set(resourceKey, { R, S, A });
+    for (const value of record2.values) pendingFileValues.set(value.resourceKey, Object.fromEntries(VALUED_TIERS.map((tier) => [tier, value[tier]])));
   }
   function ingestResidual(record2) {
     invariant3(
@@ -50596,7 +50606,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     if (Number.isFinite(timestamp)) segmentLastTs = timestamp;
     result.revisedCalls += 1;
   }
-  function settle({ L, totalStock, residentTotal, totals }) {
+  function settle2({ L, totalStock, residentTotal, totals }) {
     const cursor = settlementCursor;
     const deltaResident = residentTotal - cursor.residentTotal;
     const resourceDeltas = /* @__PURE__ */ new Map();
@@ -50676,7 +50686,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     const L = miss ? totalStock : usage.cacheRead;
     let growth = null;
     if (settlementCursor !== null) {
-      growth = settle({ L, totalStock, residentTotal, totals });
+      growth = settle2({ L, totalStock, residentTotal, totals });
     } else {
       if (gEma === null) gEma = G_FLOOR;
       resourceGrowth = /* @__PURE__ */ new Map();
@@ -50901,7 +50911,8 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       br: scenario ? scenario.br : null,
       xSweet: scenario ? scenario.xSweet : null,
       totalStock: settlementCursor ? settlementCursor.totalStock : 0,
-      usage: lastStep ? { ...lastStep.usage } : null
+      usage: lastStep ? { ...lastStep.usage } : null,
+      latestMeasuredAt: lastStep?.timestamp ?? null
     };
   }
   function getStatus() {
@@ -50925,6 +50936,8 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       apiCalls: segmentSteps.length,
       turnSeq,
       usage: view.usage,
+      latestMeasuredAt: view.latestMeasuredAt,
+      promptCacheIdleTtlMs: epochPolicy?.promptCacheIdleTtlMs ?? null,
       rateLamp: view.rateLamp
     };
   }
@@ -51127,11 +51140,12 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
   }
   function refreshReadPolicies() {
     const diagnostics = [];
-    const before = policySignature();
+    const before = foldPolicySignature();
+    const previousTtl = epochPolicy?.promptCacheIdleTtlMs;
     if (segmentSteps.length > 0) epochPolicy = resolveEpochPolicy(epochModel, diagnostics);
-    const changed2 = policySignature() !== before;
-    if (changed2) restampSegment();
-    return { changed: changed2, diagnostics };
+    const foldChanged = foldPolicySignature() !== before;
+    if (foldChanged) restampSegment();
+    return { changed: foldChanged || previousTtl !== epochPolicy?.promptCacheIdleTtlMs, diagnostics };
   }
   function readScenario(scores) {
     const { entries, rejected } = parseScores(scores);
@@ -51164,7 +51178,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     refreshReadPolicies
   };
 }
-var USAGE_KEYS, SKILL_COUNTED_TIERS, effectiveTierOf, SETTLEMENT_EPSILON;
+var USAGE_KEYS, SKILL_COUNTED_TIERS, VALUED_TIERS, effectiveTierOf, SETTLEMENT_EPSILON;
 var init_engine = __esm({
   "lib/measurement/engine.js"() {
     init_constants();
@@ -51179,6 +51193,7 @@ var init_engine = __esm({
     init_resource_key();
     USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite"];
     SKILL_COUNTED_TIERS = /* @__PURE__ */ new Set(["N", "A"]);
+    VALUED_TIERS = SCORE_TIERS.filter((tier) => tier !== "N");
     effectiveTierOf = (resourceKey, tier) => isSkillKey(resourceKey) && !SKILL_COUNTED_TIERS.has(tier) ? defaultTierOf(resourceKey) : tier;
     SETTLEMENT_EPSILON = 1e-6;
   }
@@ -51669,7 +51684,7 @@ function createMeasurementProjection({
   function invariant7(ok, message) {
     if (!ok) throw new Error(`${invariantPrefix}: ${message}`);
   }
-  function diagnostic3(code, message) {
+  function diagnostic4(code, message) {
     return { scope, code, message };
   }
   invariant7(valueFiles === void 0 || typeof valueFiles === "function", "valueFiles must be a function");
@@ -51726,7 +51741,7 @@ function createMeasurementProjection({
     if (typeof telemetry.loadToken === "string" && telemetry.loadToken.length > 0) {
       if (facts.loadToken === null) facts.loadToken = telemetry.loadToken;
       else if (facts.loadToken !== telemetry.loadToken) {
-        diagnostics.push(diagnostic3(
+        diagnostics.push(diagnostic4(
           "multiple_load_tokens",
           `step ${stepId} keeps its first load token`
         ));
@@ -51902,7 +51917,7 @@ function createMeasurementProjection({
     try {
       payload = joinFacts(closing, closedSegment);
     } catch (error2) {
-      diagnostics.push(diagnostic3("segment_telemetry_join_failed", `telemetry join failed: ${error2.message}`));
+      diagnostics.push(diagnostic4("segment_telemetry_join_failed", `telemetry join failed: ${error2.message}`));
       return { artifact: null, diagnostics };
     }
     return {
@@ -52515,7 +52530,7 @@ function followCommand(lines, base, workingTree, visit) {
   let directory = base;
   let began = base;
   let words = [];
-  const settle = () => {
+  const settle2 = () => {
     const statement = words;
     words = [];
     if (statement[0] === "cd") {
@@ -52531,12 +52546,12 @@ function followCommand(lines, base, workingTree, visit) {
   for (const line of lines) {
     for (const token of tokensOf(line.raw, true)) {
       if (token === STATEMENT_END) {
-        settle();
+        settle2();
       } else if (token === SUBSHELL_OPEN) {
-        settle();
+        settle2();
         outer.push(directory);
       } else if (token === SUBSHELL_CLOSE) {
-        settle();
+        settle2();
         if (outer.length > 0) directory = outer.pop();
       } else {
         began = directory;
@@ -52545,7 +52560,7 @@ function followCommand(lines, base, workingTree, visit) {
         if (word !== null && PATH_SHAPE.test(word)) visit(directory, word, line);
       }
     }
-    settle();
+    settle2();
   }
   return began;
 }
@@ -53089,9 +53104,9 @@ function relocated(impact, moved) {
   for (const entry of impact.entries) entries.set(entry.key, entry);
   return { ...impact, entries: [...entries.values()] };
 }
-function residentPart(matches, effects, scratch, unjudged, ctp) {
+function residentPart(matches2, effects, scratch, unjudged, ctp) {
   const matched = /* @__PURE__ */ new Map();
-  for (const { resourceKey, lines } of matches) {
+  for (const { resourceKey, lines } of matches2) {
     let chars = matched.get(resourceKey) ?? 0;
     for (const { text } of lines) chars += text.length;
     matched.set(resourceKey, chars);
@@ -53125,7 +53140,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
   const readsSkillPayload = typeof profile.interpretSkillPayload === "function";
   const bound = { maxCells: limits.alignCells, minTrim: limits.evidenceFloor };
   function partition(pending, observation, scratch) {
-    const { matches, files, unmatched } = attribution.attribute({
+    const { matches: matches2, files, unmatched } = attribution.attribute({
       base: pending.base,
       input: pending.input,
       output: observation.content
@@ -53134,7 +53149,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
     const unjudged = /* @__PURE__ */ new Set();
     const effects = [];
     for (const access of ["write", "read"]) {
-      const impacts = matches.filter((match) => match.side === "input" === (access === "write")).map((match) => {
+      const impacts = matches2.filter((match) => match.side === "input" === (access === "write")).map((match) => {
         const impact = impactFor(match, files);
         const later = handled.has(match.resourceKey);
         handled.add(match.resourceKey);
@@ -53145,7 +53160,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
       });
       if (impacts.length > 0) effects.push({ access, impacts });
     }
-    const weight = unmatched.input + unmatched.output + residentPart(matches, effects, scratch, unjudged, pending.issuingPolicy.ctp);
+    const weight = unmatched.input + unmatched.output + residentPart(matches2, effects, scratch, unjudged, pending.issuingPolicy.ctp);
     const { groupKey, kind, detail } = pending.residual;
     return {
       v: RECORD_VERSION,
@@ -53264,180 +53279,152 @@ var init_tool_evidence = __esm({
   }
 });
 
-// lib/line-clip.js
-function trimBlank(lines) {
-  let start2 = 0;
-  let end = lines.length;
-  while (start2 < end && isBlank(lines[start2])) start2++;
-  while (end > start2 && isBlank(lines[end - 1])) end--;
-  return lines.slice(start2, end);
-}
-function rowsOf(lines, { at = 0, count = 0 } = {}) {
-  const rows = [];
-  for (let i2 = 0; i2 <= lines.length; i2++) {
-    const marked = i2 === at && count > 0;
-    if (marked) rows.push(omittedRow(count));
-    if (i2 === lines.length) break;
-    if (i2 > 0 && !marked && positionOf2(lines[i2]) !== positionOf2(lines[i2 - 1]) + 1) rows.push(GAP_ROW);
-    rows.push(`${lines[i2].number}: ${lines[i2].text}`);
-  }
-  return rows;
-}
-function clipBody(lines, budget, tokensOf2) {
-  const costOf = (rows2) => tokensOf2(rows2.map((row) => `${row}
-`).join(""));
-  const all = rowsOf(lines);
-  if (lines.length < 3 || costOf(all) <= budget) return { rows: all, shown: lines };
-  const rowsWith = (head2, tail2) => rowsOf([...lines.slice(0, head2), ...lines.slice(lines.length - tail2)], {
-    at: head2,
-    count: lines.length - head2 - tail2
-  });
-  let head = 1;
-  let tail = 1;
-  let rows = rowsWith(head, tail);
-  for (let takeHead = true; costOf(rows) < budget && head + tail < lines.length; takeHead = !takeHead) {
-    if (takeHead) head++;
-    else tail++;
-    rows = rowsWith(head, tail);
-  }
-  return { rows, shown: [...lines.slice(0, head), ...lines.slice(lines.length - tail)] };
-}
-function clipLines(lines, { budget, tokensOf: tokensOf2, lead = [] }) {
-  const body2 = trimBlank(lines);
-  const { rows, shown } = clipBody(body2, budget, tokensOf2);
-  const shownNumbers = new Set(shown.map((line) => line.number));
-  const missing = lead.filter((line) => !shownNumbers.has(line.number));
-  const head = rowsOf(missing);
-  const apart = missing.length > 0 && rows.length > 0 && positionOf2(body2[0]) !== positionOf2(missing[missing.length - 1]) + 1;
-  return {
-    rows: [...head, ...apart ? [GAP_ROW] : [], ...rows],
-    shown: [...missing, ...shown].map((line) => line.number)
+// lib/structure-fill.js
+function fillStructure(model, attributed, threshold, costOf) {
+  const selected = [];
+  const heldOf = (item) => item.lines.filter((line) => attributed.has(line));
+  const bodiesOf = (layer) => layer.flatMap((item) => item.bodies);
+  const take = (lines) => {
+    for (const line of lines) selected.push(line);
   };
+  const takeHeads = (layer) => {
+    for (const item of layer) if (item.head) take(heldOf(item));
+  };
+  const headsOnly = (layer) => {
+    takeHeads(layer);
+    bodiesOf(layer).forEach(headsOnly);
+  };
+  const takeWhole = (layer, kind, budget) => {
+    let left = budget;
+    for (const item of layer) {
+      if (!kind(item)) continue;
+      const lines = heldOf(item);
+      if (lines.length === 0) continue;
+      const cost = costOf(lines);
+      if (cost > left) return null;
+      take(lines);
+      left -= cost;
+    }
+    return left;
+  };
+  const fillLayer = (layer, budget) => {
+    takeHeads(layer);
+    const left = takeWhole(layer, (item) => !item.head && !item.lowPriority, budget);
+    if (left === null) {
+      bodiesOf(layer).forEach(headsOnly);
+      return UNFINISHED;
+    }
+    let finished = true;
+    let residual = left;
+    for (const body2 of bodiesOf(layer)) {
+      const below = fillLayer(body2, left);
+      finished &&= below.finished;
+      residual = Math.min(residual, below.residual);
+    }
+    if (!finished) return UNFINISHED;
+    const unspent = takeWhole(layer, (item) => item.lowPriority, residual);
+    return unspent === null ? UNFINISHED : { finished: true, residual: unspent };
+  };
+  fillLayer(model, threshold);
+  return selected.sort((a, b) => a - b);
 }
-var GAP_ROW, omittedRow, isBlank, positionOf2;
-var init_line_clip = __esm({
-  "lib/line-clip.js"() {
-    GAP_ROW = "--";
-    omittedRow = (count) => `(\u2026 ${count} lines omitted)`;
-    isBlank = (line) => line.text.trim() === "";
-    positionOf2 = (line) => line.position ?? line.number;
+var UNFINISHED;
+var init_structure_fill = __esm({
+  "lib/structure-fill.js"() {
+    UNFINISHED = { finished: false, residual: 0 };
   }
 });
 
 // lib/file-valuation.js
 import { extname } from "node:path";
-function runsOf2(keys, total) {
-  const usable = [...new Set(keys)].filter((key) => key >= 1 && key <= total).sort((a, b) => a - b);
-  const runs = [];
-  for (const key of usable) {
-    if (runs.length > 0 && runs.at(-1).at(-1) === key - 1) runs.at(-1).push(key);
-    else runs.push([key]);
-  }
-  return runs;
-}
-function groupsOf(keys, instances) {
-  const owner = /* @__PURE__ */ new Map();
-  for (const key of keys) {
-    let tightest = null;
-    for (const instance2 of instances) {
-      if (instance2.startLine > key || key > instance2.endLine) continue;
-      if (tightest === null || spanOf(instance2) < spanOf(tightest) || spanOf(instance2) === spanOf(tightest) && instance2.depth > tightest.depth) tightest = instance2;
-    }
-    if (tightest !== null) owner.set(key, tightest);
-  }
-  const groups = [...new Set(owner.values())];
-  return { owner, groups };
-}
-function positioned(numbers, claimed, all) {
-  let passed = 0;
-  return numbers.map((number3) => {
-    while (passed < claimed.length && claimed[passed] < number3) passed++;
-    return { number: number3, position: number3 - passed, text: all[number3 - 1] };
-  });
-}
-function groupRows({ instance: instance2, keys, owner, all }, { budget, tokensOf: tokensOf2 }) {
-  const mine = keys.filter((key) => owner.get(key) === instance2);
-  const claimed = keys.filter((key) => key >= instance2.startLine && key <= instance2.endLine && owner.get(key) !== instance2);
-  const head = [];
-  for (let number3 = instance2.startLine; number3 <= instance2.headEnd; number3++) {
-    if (owner.get(number3) === void 0 || owner.get(number3) === instance2) head.push(number3);
-  }
-  return clipLines(positioned(mine, claimed, all), { budget, tokensOf: tokensOf2, lead: positioned(head, claimed, all) });
-}
-function evidenceOf({ resourceKey, text, lines, ctp }, { budgets }) {
+function evidenceOf({ resourceKey, text, lines }) {
   const all = splitLines(text);
-  const runs = runsOf2(lines, all.length).map((run2) => ({ lines: run2.map((number3) => ({ number: number3, text: all[number3 - 1] })) }));
-  if (runs.length === 0) return null;
-  const keys = runs.flatMap((run2) => run2.lines.map((line) => line.number));
-  const tokensOf2 = (value) => charsToTokens(value, ctp);
-  const A = { tokens: tokensOf2(renderFileEvidence(resourceKey, { totalLines: all.length, runs }).text), shown: keys };
-  const header = headerOf(resourceKey, all.length);
-  const clipped = clipLines(runs.flatMap((run2) => run2.lines), { budget: budgets.R, tokensOf: tokensOf2 });
-  const R = { tokens: tokensOf2([header, ...clipped.rows].join("\n")), shown: clipped.shown };
-  return { resourceKey, text, all, keys, tokensOf: tokensOf2, header, A, R };
+  const usable = [...new Set(lines)].filter((key) => key >= 1 && key <= all.length).sort((a, b) => a - b);
+  if (usable.length === 0) return null;
+  return { resourceKey, text, all, usable };
 }
-function symbolTierOf({ resourceKey, text, all, keys, tokensOf: tokensOf2, header, R }, { symbols, budgets }) {
-  const ext = extname(resourceKey);
-  if (!symbols?.supports(ext)) return R;
-  const { owner, groups } = groupsOf(keys, symbols.extract(text, ext));
-  if (groups.length === 0) return R;
-  const parts2 = [];
-  const shown = /* @__PURE__ */ new Set();
-  for (const instance2 of groups) {
-    const clip = groupRows({ instance: instance2, keys, owner, all }, { budget: budgets.S, tokensOf: tokensOf2 });
-    parts2.push(`${instance2.name} (lines ${instance2.startLine}\u2013${instance2.endLine})`, ...clip.rows);
-    for (const number3 of clip.shown) shown.add(number3);
+function tokensOf2({ resourceKey, all }, numbers, ctp) {
+  const runs = [];
+  for (const number3 of numbers) {
+    const line = { number: number3, text: all[number3 - 1] };
+    if (runs.length > 0 && runs.at(-1).lines.at(-1).number === number3 - 1) runs.at(-1).lines.push(line);
+    else runs.push({ lines: [line] });
   }
-  return { tokens: tokensOf2([header, ...parts2].join("\n")), shown: [...shown].sort((a, b) => a - b) };
+  return charsToTokens(renderFileEvidence(resourceKey, { totalLines: all.length, runs }).text, ctp);
 }
-function createFileValuation({ tree, symbols, limits, budgets }) {
-  const deps = { symbols, budgets };
+function modelOf({ resourceKey, text, usable }, { symbols, onDiagnostic }) {
+  const ext = extname(resourceKey);
+  if (symbols?.supports(ext) && symbols.eligible?.(text) !== false) {
+    try {
+      const model = symbols.extract(text, ext);
+      if (model != null) return model;
+      throw new Error("the port gave no structure model");
+    } catch (error2) {
+      onDiagnostic(diagnostic3("tree_unavailable", resourceKey, error2));
+    }
+  }
+  return usable.map((line) => ({ lines: [line], lowPriority: false, head: false, bodies: [] }));
+}
+function filled({ all, usable }, model, threshold) {
+  const costOf = (lines) => lines.map((number3) => rowOf({ number: number3, text: all[number3 - 1] })).join("\n").length;
+  return fillStructure(model, new Set(usable), threshold, costOf);
+}
+function createFileValuation({ tree, symbols, limits, thresholds, onDiagnostic }) {
+  if (symbols != null && typeof onDiagnostic !== "function") throw new Error("file valuation invariant: a symbol port needs an onDiagnostic callback");
+  const deps = { symbols, onDiagnostic };
+  function valueOfEvidence(evidence, ctp) {
+    const model = modelOf(evidence, deps);
+    const value = { A: tokensOf2(evidence, evidence.usable, ctp) };
+    for (const tier of FILLED_TIERS) value[tier] = tokensOf2(evidence, filled(evidence, model, thresholds[tier]), ctp);
+    return { R: value.R, S: value.S, B: value.B, A: value.A };
+  }
   function capture({ resourceKey, lines, ctp }) {
     const worthless = { needs: null, value: () => WORTHLESS };
     const stat = tree.stat(resourceKey);
     if (stat === null || !stat.isFile) return worthless;
     const judged = readableText(tree, resourceKey, stat, limits);
     if (judged.status !== "readable") return worthless;
-    const evidence = evidenceOf({ resourceKey, text: judged.text, lines: [...lines], ctp }, deps);
+    const evidence = evidenceOf({ resourceKey, text: judged.text, lines: [...lines] });
     if (evidence === null) return worthless;
     const ext = extname(resourceKey);
     const outlined = symbols?.supports(ext) === true && symbols.eligible?.(judged.text) !== false;
     return {
       needs: outlined && symbols.loaded?.(ext) === false ? ext : null,
-      value: () => ({ R: evidence.R.tokens, S: (outlined ? symbolTierOf(evidence, deps) : evidence.R).tokens, A: evidence.A.tokens })
+      value: () => valueOfEvidence(evidence, ctp)
     };
   }
   return {
     /**
      * `lines` are the line keys the scratch holds of `resourceKey`; those outside `1..total` of the file as the disk has
      * it are dropped. A file that is missing, is not a file or cannot be read, or has no usable line, is worth zero.
-     * @returns {{ R: number, S: number, A: number }}
+     * @returns {{ R: number, S: number, B: number, A: number }}
      */
     valueOf: (request) => capture(request).value(),
     /**
-     * What `valueOf` answers, split where it first needs the grammar: the text, the lines and the policy are taken here, and `value()` prices S from them alone,
-     * the file and the caller's lines read no more. `needs` is the extension of the grammar the port supports and has not loaded when a line is usable and the text is one the port outlines (`eligible`), else null; a text it never outlines is priced at S as at R;
-     * `value()` with that grammar missing goes out with the port's own fault.
-     * @returns {{ needs: ?string, value: () => { R: number, S: number, A: number } }}
+     * What `valueOf` answers, split where it first needs the grammar: the text, the lines and the policy are taken here, and `value()` prices from them alone,
+     * the file and the caller's lines read no more. `needs` is the extension of the grammar the port supports and has not loaded when a line is usable and the text is one the port outlines (`eligible`), else null;
+     * `value()` with that grammar still missing prices R, S and B as a file with no tree and reports the tree it could not have.
+     * @returns {{ needs: ?string, value: () => { R: number, S: number, B: number, A: number } }}
      */
     capture,
     /**
-     * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read: none
-     * at N, and at A, R and S the lines the rows of that tier's estimate are made of, the head lines S supplies among them.
-     * A and R stand on no symbol, so they need no grammar. Nothing is read here, and none is stored.
-     * @returns {number[]}
+     * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read, which are the lines
+     * of the rendering its value prices: none at N, every usable attributed line at A, and the fill's at R, S and B, an empty list where
+     * the fill takes none. Null where the file has no usable attributed line, whatever the tier. A needs no tree, and R, S and B wait for
+     * none: with the tree not to be had now they select as a file with no tree. Nothing is read here, and none is stored.
+     * @returns {?number[]}
      */
-    selectedLinesOf({ resourceKey, text, lines, tier, ctp }) {
+    selectedLinesOf({ resourceKey, text, lines, tier }) {
+      const evidence = evidenceOf({ resourceKey, text, lines });
+      if (evidence === null) return null;
       if (tier === "N") return [];
-      const evidence = evidenceOf({ resourceKey, text, lines, ctp }, deps);
-      if (evidence === null) return [];
-      const shown = tier === "S" ? symbolTierOf(evidence, deps).shown : evidence[tier].shown;
-      return [...shown].sort((a, b) => a - b);
+      if (tier === "A") return evidence.usable;
+      return filled(evidence, modelOf(evidence, deps), thresholds[tier]);
     }
   };
 }
-function createFileValues({ interpreter, tree, symbols, limits }) {
-  const valuation = createFileValuation({ tree, symbols, limits, budgets: FILE_SCORE_BUDGETS });
+function createFileValues({ interpreter, tree, symbols, limits, onDiagnostic }) {
+  const valuation = createFileValuation({ tree, symbols, limits, thresholds: FILE_FILL_THRESHOLDS, onDiagnostic });
   function captureAll({ scratch, resourceKeys, ctp }) {
     const captured = [];
     for (const resourceKey of resourceKeys) {
@@ -53454,15 +53441,17 @@ function createFileValues({ interpreter, tree, symbols, limits }) {
       });
     },
     /**
-     * `valueFiles` taken in two steps: the files are read and captured now, `wait` is null when no grammar is needed, else a function that starts the loads of the grammars the files with a usable line need and answers the promise that settles once they are loaded,
-     * and `settle()` prices the entries from what was captured.
-     * @returns {{ wait: ?(() => Promise<void>), settle: () => { resourceKey: string, R: number, S: number, A: number }[] }}
+     * `valueFiles` taken in two steps: the files are read and captured now, `wait` is null when no grammar is needed, else a function that starts the loads of the grammars the files with a usable line need and answers the promise that resolves once each load has ended,
+     * a load that fails reported under its extension and cause and kept no further, and `settle()` prices the entries from what was captured, a file whose grammar did not load as one with no tree.
+     * @returns {{ wait: ?(() => Promise<void>), settle: () => { resourceKey: string, R: number, S: number, B: number, A: number }[] }}
      */
     prepare(request) {
       const captured = captureAll(request);
       const needed = [...new Set(captured.map(({ needs }) => needs).filter((ext) => ext !== null))];
       return {
-        wait: needed.length === 0 ? null : () => Promise.all(needed.map((ext) => symbols.load(ext))).then(() => {
+        wait: needed.length === 0 ? null : () => Promise.all(needed.map((ext) => symbols.load(ext).catch((error2) => {
+          onDiagnostic(diagnostic3("grammar_load_failed", ext, error2));
+        }))).then(() => {
         }),
         settle: () => captured.map(({ resourceKey, value }) => ({ resourceKey, ...value() }))
       };
@@ -53470,28 +53459,31 @@ function createFileValues({ interpreter, tree, symbols, limits }) {
   } : null;
   return {
     /**
-     * An entry `{ resourceKey, R, S, A }` for each of `resourceKeys` the scratch has an entry of, in the order of the keys,
+     * An entry `{ resourceKey, R, S, B, A }` for each of `resourceKeys` the scratch has an entry of, in the order of the keys,
      * the shape of a `file-values` record's `values`; a key with no entry is left out, and one whose held set has no line
-     * is worth zero. A fault of the symbol port goes out as it is.
-     * @returns {{ resourceKey: string, R: number, S: number, A: number }[]}
+     * is worth zero.
+     * @returns {{ resourceKey: string, R: number, S: number, B: number, A: number }[]}
      */
     valueFiles: (request) => captureAll(request).map(({ resourceKey, value }) => ({ resourceKey, ...value() })),
-    /** `selectedLinesOf` of the valuation `valueFiles` prices by, the same budgets and port. */
+    /** `selectedLinesOf` of the valuation `valueFiles` prices by, the same thresholds and port. */
     selectedLinesOf: valuation.selectedLinesOf,
     /** `{ warm, prepare }` over a port that loads its grammars on demand (`load` and `loaded` beside `supports` and `extract`), else null. */
     lazy
   };
 }
-var WORTHLESS, spanOf;
+var FILLED_TIERS, WORTHLESS, DIAGNOSTIC_SCOPE2, messageOf, diagnostic3;
 var init_file_valuation = __esm({
   "lib/file-valuation.js"() {
     init_constants();
     init_line_align();
-    init_line_clip();
+    init_structure_fill();
     init_token_estimate();
     init_working_tree_text();
-    WORTHLESS = Object.freeze({ R: 0, S: 0, A: 0 });
-    spanOf = (instance2) => instance2.endLine - instance2.startLine;
+    FILLED_TIERS = ["R", "S", "B"];
+    WORTHLESS = Object.freeze({ R: 0, S: 0, B: 0, A: 0 });
+    DIAGNOSTIC_SCOPE2 = "file-valuation";
+    messageOf = (error2) => error2 instanceof Error ? error2.message : String(error2);
+    diagnostic3 = (code, subject, error2) => ({ scope: DIAGNOSTIC_SCOPE2, code, message: `${subject}: ${messageOf(error2)}` });
   }
 });
 
@@ -53545,6 +53537,13 @@ function cRatioFor(modelId, ttl) {
   if (typeof hit.ratio === "number") return hit.ratio;
   return Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio[DEFAULT_CACHE_TTL];
 }
+function promptCacheIdleTtlMsFor(modelId, ttl) {
+  const tier = ttl === SHORT_CACHE_TTL ? "short" : ttl === LONG_CACHE_TTL ? "long" : null;
+  if (tier === null || typeof modelId !== "string" || modelId.trim() === "") return null;
+  const windows = PROMPT_CACHE_IDLE_TTL_TABLE.find((row) => modelId.search(row.match) !== -1)?.ttlMs;
+  const ms = windows && Object.hasOwn(windows, tier) ? windows[tier] : null;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
 function contextCapacityFor(modelId) {
   const hit = CONTEXT_WINDOW_TABLE.find((r) => r.match.test(modelId));
   return hit ? hit.window : DEFAULT_CONTEXT_WINDOW;
@@ -53562,6 +53561,7 @@ function modelPolicyFor(modelId, ttl) {
     ctp: ctpFor(id),
     cRatio: cRatioFor(id, ttl),
     contextCapacity: contextCapacityFor(id),
+    promptCacheIdleTtlMs: promptCacheIdleTtlMsFor(modelId, ttl),
     get pricing() {
       return pricingFor();
     }
@@ -53741,8 +53741,8 @@ function renderBr(br) {
 function renderMeterV3(walletPhase) {
   const phase = Math.min(0.999999, Math.max(0, walletPhase ?? 0));
   const pct = Math.floor(phase * 100);
-  const filled = Math.floor(phase * BAR_WIDTH);
-  const bar = "\u2593".repeat(filled) + "\u2591".repeat(BAR_WIDTH - filled);
+  const filled2 = Math.floor(phase * BAR_WIDTH);
+  const bar = "\u2593".repeat(filled2) + "\u2591".repeat(BAR_WIDTH - filled2);
   return `${bar}${(pct + "%").padEnd(3)}`;
 }
 function renderBackstopProgress(rl) {
@@ -54110,11 +54110,11 @@ async function searchTranscripts({
   const readSource = createHistoryReader({ dialogueSource, dialogueProjection });
   const needle = foldAscii(String(q));
   const wire = (ranges, truncated2) => ({ found: true, ranges, truncated: truncated2 });
-  const groupsOf2 = (matches) => {
+  const groupsOf = (matches2) => {
     const out2 = [];
     let index = null;
     let byTurn = /* @__PURE__ */ new Map();
-    for (const m of matches) {
+    for (const m of matches2) {
       if (m.index !== index) {
         index = m.index;
         byTurn = /* @__PURE__ */ new Map();
@@ -54147,7 +54147,7 @@ async function searchTranscripts({
       matches: inner
     }));
   };
-  const wireOf = (matches) => wire(groupsOf2([...matches].reverse()), false);
+  const wireOf = (matches2) => wire(groupsOf([...matches2].reverse()), false);
   const retained = [];
   let truncated = false;
   scan:
@@ -54187,7 +54187,7 @@ async function searchTranscripts({
       }
     }
   if (retained.length === 0 && !truncated) return { found: false };
-  return wire(groupsOf2([...retained].reverse()), truncated);
+  return wire(groupsOf([...retained].reverse()), truncated);
 }
 async function locateRanges({ store, lineage, q, dialogueSource, dialogueProjection }) {
   if (!store.turnFtsAvailable()) throw locateUnavailable();
@@ -54902,7 +54902,7 @@ function violation(event, field) {
   };
 }
 function faultOf(checks) {
-  return checks.find(([, holds]) => !holds)?.[0] ?? null;
+  return checks.find(([, holds2]) => !holds2)?.[0] ?? null;
 }
 function envelopeChecks(event) {
   return [["seq", isIndex2(event.seq)], ["time", Number.isFinite(event.time)]];
@@ -55537,7 +55537,7 @@ function nodeWorkingTree() {
   });
   return sharedWorkingTree;
 }
-function interpretersFor({ workingTree, cwd, symbols }) {
+function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
   const tree = workingTree ?? nodeWorkingTree();
   const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
   const interpreter = createToolEvidenceInterpreter({
@@ -55545,7 +55545,7 @@ function interpretersFor({ workingTree, cwd, symbols }) {
     profile: dshToolEvidenceProfile,
     limits: ATTRIBUTION_LIMITS
   });
-  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
   return {
     valueFiles,
     lazyValues: lazy,
@@ -55565,14 +55565,15 @@ function composeWatcher({
   cacheTtl,
   workingTree,
   symbols = null,
+  onDiagnostic,
   persistResourceScores = false
 }) {
   const dialogueSource = createDshDialogueSource({ readSession });
   const dialogueProjection = createDshDialogueProjection();
-  const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols });
+  const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   const scratchView = createScratchView();
   const policyFor = (modelId) => {
-    const policy = modelPolicyFor(modelId, cacheTtl() ?? DEFAULT_CACHE_TTL);
+    const policy = modelPolicyFor(modelId, cacheTtl());
     const saved = loadPricingOverride(modelId);
     if (saved) policy.cRatio = saved.ratio;
     return policy;
@@ -55662,6 +55663,7 @@ __export(server_exports, {
   SNAPSHOT_THROTTLE_MS: () => SNAPSHOT_THROTTLE_MS,
   _inspectSseClientsForTest: () => _inspectSseClientsForTest,
   _setServerTestClock: () => _setServerTestClock,
+  createDiagnosticsOutlet: () => createDiagnosticsOutlet,
   createServer: () => createServer,
   createWatcherComposition: () => createWatcherComposition,
   formatLine: () => formatLine,
@@ -55756,7 +55758,7 @@ function nodeWorkingTree2() {
   });
   return sharedWorkingTree2;
 }
-function interpretersFor2({ workingTree, projectRoot, symbols }) {
+function interpretersFor2({ workingTree, projectRoot, symbols, onDiagnostic }) {
   const tree = workingTree ?? nodeWorkingTree2();
   const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
   const interpreter = createToolEvidenceInterpreter({
@@ -55764,7 +55766,7 @@ function interpretersFor2({ workingTree, projectRoot, symbols }) {
     profile: claudeCodeToolEvidenceProfile,
     limits: ATTRIBUTION_LIMITS
   });
-  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
   return {
     valueFiles,
     lazyValues: lazy,
@@ -55792,6 +55794,7 @@ function createWatcherComposition({
   now = () => Date.now(),
   workingTree,
   symbols = null,
+  onDiagnostic,
   persistResourceScores = false
 } = {}) {
   const {
@@ -55804,7 +55807,7 @@ function createWatcherComposition({
     lazyValues,
     selectLines,
     readText
-  } = interpretersFor2({ workingTree, projectRoot, symbols });
+  } = interpretersFor2({ workingTree, projectRoot, symbols, onDiagnostic });
   return new SessionWatcher({
     sessionId,
     sourceLocator,
@@ -55845,7 +55848,22 @@ function createWatcherComposition({
     now
   });
 }
-function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join8(__dirname, "public"), store = null, disableTelemetrySweep = false, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId }) {
+function createDiagnosticsOutlet() {
+  const reportedDiagnosticCodes = /* @__PURE__ */ new Set();
+  return function recordDiagnostics(diagnostics) {
+    for (const entry of diagnostics ?? []) {
+      const code = entry?.code ?? "unknown";
+      if (reportedDiagnosticCodes.has(code) && !process.env.SW_DEBUG) continue;
+      reportedDiagnosticCodes.add(code);
+      if (code === "multiple_load_tokens") {
+        console.error("[telemetry] multiple load_handoff tokens in one step; keeping first");
+        continue;
+      }
+      console.error(`[${entry?.scope ?? "diagnostic"}] ${code}: ${entry?.message ?? ""}`);
+    }
+  };
+}
+function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join8(__dirname, "public"), store = null, disableTelemetrySweep = false, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId, recordDiagnostics = createDiagnosticsOutlet() }) {
   const app = (0, import_express.default)();
   const startMs = Date.now();
   const sseClients = /* @__PURE__ */ new Set();
@@ -55912,19 +55930,6 @@ function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId 
       pollTimer = null;
     }
     if (onOwnerFatal) onOwnerFatal(error2);
-  }
-  const reportedDiagnosticCodes = /* @__PURE__ */ new Set();
-  function recordDiagnostics(diagnostics) {
-    for (const entry of diagnostics ?? []) {
-      const code = entry?.code ?? "unknown";
-      if (reportedDiagnosticCodes.has(code) && !process.env.SW_DEBUG) continue;
-      reportedDiagnosticCodes.add(code);
-      if (code === "multiple_load_tokens") {
-        console.error("[telemetry] multiple load_handoff tokens in one step; keeping first");
-        continue;
-      }
-      console.error(`[${entry?.scope ?? "diagnostic"}] ${code}: ${entry?.message ?? ""}`);
-    }
   }
   let inflight = null;
   function track(promise) {
@@ -58646,14 +58651,14 @@ function parseAnyPredicate(steps, index, operator, textPredicates) {
   } else {
     const captureName = steps[1].name;
     const stringValue = steps[2].value;
-    const matches = /* @__PURE__ */ __name((n) => n.text === stringValue, "matches");
+    const matches2 = /* @__PURE__ */ __name((n) => n.text === stringValue, "matches");
     const doesNotMatch = /* @__PURE__ */ __name((n) => n.text !== stringValue, "doesNotMatch");
     textPredicates[index].push((captures) => {
       const nodes = [];
       for (const c of captures) {
         if (c.name === captureName) nodes.push(c.node);
       }
-      const test = isPositive ? matches : doesNotMatch;
+      const test = isPositive ? matches2 : doesNotMatch;
       return matchAll ? nodes.every(test) : nodes.some(test);
     });
   }
@@ -60831,12 +60836,274 @@ ${JSON.stringify(symbolNames, null, 2)}`);
   }
 });
 
+// lib/structure-model.js
+function namedChildren(node) {
+  const children = [];
+  for (let i2 = 0; i2 < node.namedChildCount; i2++) children.push(node.namedChild(i2));
+  return children;
+}
+function codeRowsOf(text, comments) {
+  let masked = "";
+  let at = 0;
+  for (const { startIndex, endIndex } of comments) {
+    masked += text.slice(at, startIndex) + text.slice(startIndex, endIndex).replace(/[^\n]/g, " ");
+    at = endIndex;
+  }
+  masked += text.slice(at);
+  const rows = /* @__PURE__ */ new Set();
+  masked.split("\n").forEach((line, index) => {
+    if (line.trim() !== "") rows.add(index + 1);
+  });
+  return rows;
+}
+function structureOfTree(root, text, language) {
+  const table = DECLARATIONS[language];
+  const comments = [];
+  const collect = (node) => {
+    if (table.comments.includes(node.type)) comments.push(node);
+    else namedChildren(node).forEach(collect);
+  };
+  collect(root);
+  comments.sort((a, b) => a.startIndex - b.startIndex);
+  const codeRows = codeRowsOf(text, comments);
+  const reserved = /* @__PURE__ */ new Set();
+  const standalone = [];
+  for (const node of comments) {
+    const start2 = startRow(node);
+    const end = endRow(node);
+    const rows = rangeOf(start2, end);
+    if (rows.some((row) => codeRows.has(row))) continue;
+    standalone.push({ at: node.startIndex, start: start2, end, lines: rows.filter((row) => !reserved.has(row)) });
+    rows.forEach((row) => reserved.add(row));
+  }
+  const claimed = /* @__PURE__ */ new Set();
+  const claim = (from, to, bodies, withComments) => {
+    const lines = [];
+    let body2 = 0;
+    for (let row = from; row <= to; row++) {
+      while (body2 < bodies.length && bodies[body2].to < row) body2++;
+      if (body2 < bodies.length && bodies[body2].from <= row) {
+        row = bodies[body2].to;
+        continue;
+      }
+      if (claimed.has(row) || !withComments && reserved.has(row)) continue;
+      claimed.add(row);
+      lines.push(row);
+    }
+    return lines;
+  };
+  const roleOf = (node, parent) => {
+    if (matches(table.bodyNodes, node, parent)) return "body";
+    if (matches(table.controlBlocks, node, parent)) return "control";
+    return null;
+  };
+  const bodiesFrom = (node, parent, found) => {
+    const role = roleOf(node, parent);
+    const interior = role === null ? null : interiorOf(node);
+    if (interior !== null && interior.from <= interior.to) {
+      found.push({ node, role, ...interior });
+      return found;
+    }
+    for (const child of namedChildren(node)) bodiesFrom(child, node, found);
+    return found;
+  };
+  const layerOf = (container) => {
+    const groups = [];
+    let pending = [];
+    for (const child of namedChildren(container)) {
+      if (table.comments.includes(child.type)) continue;
+      pending.push(child);
+      if (!matches(table.leading, child, container)) {
+        groups.push(pending);
+        pending = [];
+      }
+    }
+    if (pending.length) groups.push(pending);
+    return { items: groups.map((nodes) => itemOf(nodes, container)), comments: [], next: 0 };
+  };
+  const itemOf = (nodes, container) => {
+    const start2 = startRow(nodes[0]);
+    const end = endRow(nodes.at(-1));
+    const at = nodes[0].startIndex;
+    if (nodes.length === 1 && matches(table.imports, nodes[0], container)) {
+      return { at, start: start2, end, lines: claim(start2, end, [], true), lowPriority: true, head: false, bodies: [] };
+    }
+    const bodies = nodes.flatMap((node) => bodiesFrom(node, container, []));
+    const lines = claim(start2, end, bodies, false);
+    return {
+      at,
+      start: start2,
+      end,
+      lines,
+      lowPriority: false,
+      head: bodies.some(({ role }) => role === "body"),
+      next: 0,
+      bodies: bodies.map(({ node, role, from, to }) => ({ start: startRow(node), from, to, role, layer: layerOf(node) }))
+    };
+  };
+  const model = layerOf(root);
+  for (const comment of standalone) place(model, comment);
+  return finish(model);
+}
+function interiorOf(node) {
+  const first = node.child(0);
+  const last = node.child(node.childCount - 1);
+  if (first && last && first !== last && OPENERS.has(first.type) && CLOSERS.has(last.type)) {
+    return { from: endRow(first) + 1, to: startRow(last) - 1 };
+  }
+  const before = node.previousSibling;
+  return { from: startRow(node) + (before && endRow(before) === startRow(node) ? 1 : 0), to: endRow(node) };
+}
+function place(layer, comment) {
+  const { items } = layer;
+  while (layer.next < items.length && items[layer.next].end < comment.start) layer.next++;
+  const item = items[layer.next];
+  if (item === void 0 || !holds(item, comment)) {
+    settle(layer, comment);
+    return;
+  }
+  if (item.lowPriority) return;
+  const { bodies } = item;
+  while (item.next < bodies.length && bodies[item.next].to < comment.start) item.next++;
+  const body2 = bodies[item.next];
+  if (body2 !== void 0 && body2.from <= comment.start && comment.end <= body2.to) place(body2.layer, comment);
+  else if (body2 !== void 0 && body2.start > comment.end) settle(body2.layer, comment);
+  else settle(layer, comment);
+}
+function settle(layer, comment) {
+  const last = layer.comments.at(-1);
+  if (last === void 0 || !holds(last, comment)) layer.comments.push(comment);
+}
+function inOrder({ items, comments }) {
+  const merged = [];
+  let i2 = 0;
+  let c = 0;
+  while (i2 < items.length || c < comments.length) {
+    if (c === comments.length || i2 < items.length && items[i2].at < comments[c].at) merged.push(items[i2++]);
+    else merged.push({ ...comments[c++], lowPriority: true, head: false, bodies: [] });
+  }
+  return merged;
+}
+function finish(layer) {
+  const out2 = [];
+  let run2 = [];
+  let runEnd = 0;
+  const keep = () => {
+    for (const low of run2) out2.push(lowItem(low));
+    run2 = [];
+  };
+  for (const item of inOrder(layer)) {
+    if (item.lowPriority) {
+      if (run2.length > 0 && item.start > runEnd + 1) keep();
+      run2.push(item);
+      runEnd = run2.length === 1 ? item.end : Math.max(runEnd, item.end);
+      continue;
+    }
+    const bodies = item.bodies.map((body2) => finish(body2.layer));
+    if (item.head && run2.length > 0 && runEnd === item.start - 1) {
+      const first = item.bodies.findIndex(({ role }) => role === "body");
+      bodies[first] = run2.map(lowItem).concat(bodies[first]);
+      run2 = [];
+    }
+    keep();
+    out2.push({ lines: item.lines, lowPriority: false, head: item.head, bodies });
+  }
+  keep();
+  return out2;
+}
+function structureOfSections(sections, lineCount) {
+  const line = (number3) => ({ lines: [number3], lowPriority: false, head: false, bodies: [] });
+  let next = 0;
+  const layerOf = (from, to) => {
+    const items = [];
+    let at = from;
+    while (next < sections.length && sections[next].startLine <= to) {
+      const { startLine, endLine } = sections[next++];
+      while (at < startLine) items.push(line(at++));
+      items.push({ lines: [startLine], lowPriority: false, head: true, bodies: [layerOf(startLine + 1, endLine)] });
+      at = endLine + 1;
+    }
+    while (at <= to) items.push(line(at++));
+    return items;
+  };
+  return layerOf(1, lineCount);
+}
+var JS_FUNCTIONS, JAVASCRIPT, TYPESCRIPT, PYTHON, DECLARATIONS, OPENERS, CLOSERS, matches, rowOf2, startRow, endRow, rangeOf, holds, lowItem;
+var init_structure_model = __esm({
+  "lib/structure-model.js"() {
+    JS_FUNCTIONS = [
+      "function_declaration",
+      "function_expression",
+      "generator_function_declaration",
+      "generator_function",
+      "arrow_function",
+      "method_definition"
+    ];
+    JAVASCRIPT = {
+      bodyNodes: [
+        { type: "statement_block", parents: JS_FUNCTIONS },
+        { type: "class_body" },
+        { type: "object" },
+        { type: "array" }
+      ],
+      controlBlocks: [{ type: "statement_block" }, { type: "switch_body" }],
+      // The JavaScript grammars give a first-line hashbang a node of its own; Python's `#!` line is an ordinary `comment`.
+      comments: ["comment", "html_comment", "hash_bang_line"],
+      imports: [{ type: "import_statement" }],
+      // Nodes the tree hangs before the item they decorate rather than inside it.
+      leading: []
+    };
+    TYPESCRIPT = {
+      ...JAVASCRIPT,
+      bodyNodes: [
+        ...JAVASCRIPT.bodyNodes,
+        { type: "statement_block", parents: ["internal_module", "module", "ambient_declaration"] },
+        { type: "interface_body" },
+        { type: "object_type" },
+        { type: "enum_body" }
+      ],
+      imports: [
+        ...JAVASCRIPT.imports,
+        { type: "import_alias" },
+        { type: "export_statement", fields: { declaration: ["import_alias"] } }
+      ],
+      leading: [{ type: "decorator", parents: ["class_body"] }]
+    };
+    PYTHON = {
+      bodyNodes: [
+        { type: "block", parents: ["function_definition", "class_definition"] },
+        { type: "dictionary" },
+        { type: "list" },
+        { type: "set" },
+        { type: "tuple" }
+      ],
+      controlBlocks: [{ type: "block" }],
+      comments: ["comment"],
+      imports: [{ type: "import_statement" }, { type: "import_from_statement" }, { type: "future_import_statement" }],
+      leading: []
+    };
+    DECLARATIONS = { javascript: JAVASCRIPT, typescript: TYPESCRIPT, python: PYTHON };
+    OPENERS = /* @__PURE__ */ new Set(["{", "[", "("]);
+    CLOSERS = /* @__PURE__ */ new Set(["}", "]", ")"]);
+    matches = (entries, node, parent) => entries.some(({ type, parents, fields }) => node.type === type && (!parents || parent !== null && parents.includes(parent.type)) && (!fields || Object.entries(fields).every(([name2, types]) => types.includes(node.childForFieldName(name2)?.type))));
+    rowOf2 = (position) => position.row + 1;
+    startRow = (node) => rowOf2(node.startPosition);
+    endRow = (node) => {
+      const end = node.endPosition;
+      return rowOf2(end) - (end.column === 0 && end.row > node.startPosition.row ? 1 : 0);
+    };
+    rangeOf = (from, to) => Array.from({ length: to - from + 1 }, (_, i2) => from + i2);
+    holds = (item, { start: start2, end }) => item.start <= start2 && end <= item.end;
+    lowItem = ({ lines }) => ({ lines, lowPriority: true, head: false, bodies: [] });
+  }
+});
+
 // lib/symbol-outline.js
 var symbol_outline_exports = {};
 __export(symbol_outline_exports, {
   REGEX_EXTS: () => REGEX_EXTS,
   canExtract: () => canExtract,
-  extractSymbolInstances: () => extractSymbolInstances,
+  extractStructure: () => extractStructure,
   grammarExtensions: () => grammarExtensions,
   initParser: () => initParser,
   isGrammarLoaded: () => isGrammarLoaded,
@@ -60989,56 +61256,6 @@ function withTree(code, ext, language, fn) {
     tree.delete();
   }
 }
-function extractName(node) {
-  const nameNode = node.childForFieldName("name");
-  return nameNode ? nameNode.text : null;
-}
-function varDeclName(node) {
-  for (let i2 = 0; i2 < node.namedChildCount; i2++) {
-    const child = node.namedChild(i2);
-    if (child.type === "variable_declarator") {
-      const n = child.childForFieldName("name");
-      return n ? n.text : null;
-    }
-  }
-  return null;
-}
-function nodeSpan(node) {
-  return node.endPosition.row - node.startPosition.row + 1;
-}
-function symbolOf(name2, node, depth, headEnd) {
-  return { name: name2, startLine: rowOf2(node), endLine: node.endPosition.row + 1, depth, headEnd };
-}
-function declHeadEnd(node, lang) {
-  if (lang === "python") {
-    for (let i2 = 0; i2 < node.childCount; i2++) {
-      const child = node.child(i2);
-      if (child.type === ":") return rowOf2(child);
-    }
-  } else {
-    const body2 = node.childForFieldName("body");
-    if (body2) return rowOf2(body2);
-  }
-  return rowOf2(node);
-}
-function valueHeadEnd(declNode, valueNode) {
-  if (valueNode?.type === "arrow_function") {
-    for (let i2 = 0; i2 < valueNode.childCount; i2++) {
-      const child = valueNode.child(i2);
-      if (child.type === "=>") return rowOf2(child);
-    }
-  } else if (valueNode && JS_FUNCTION_VALUE_TYPES.has(valueNode.type)) {
-    return declHeadEnd(valueNode, "javascript");
-  }
-  return rowOf2(declNode);
-}
-function varDeclHeadEnd(node) {
-  for (let i2 = 0; i2 < node.namedChildCount; i2++) {
-    const child = node.namedChild(i2);
-    if (child.type === "variable_declarator") return valueHeadEnd(node, child.childForFieldName("value"));
-  }
-  return rowOf2(node);
-}
 function _scanMarkdown(sourceLines) {
   const lines = sourceLines.length ? [sourceLines[0].replace(/^\uFEFF/, ""), ...sourceLines.slice(1)] : sourceLines;
   const headings = [];
@@ -61089,155 +61306,38 @@ function _scanMarkdown(sourceLines) {
     const match = line.match(MD_HEADING_RE);
     if (match) {
       const level = match[1].length;
-      const rawName = match[2].trim();
-      if (!rawName) continue;
-      headings.push({ level, rawName, startLine: i2 + 1 });
+      if (!match[2].trim()) continue;
+      headings.push({ level, startLine: i2 + 1 });
     }
   }
-  if (headings.length === 0) return [];
-  const totalLines = lines.length;
-  const symbols = [];
-  const stack = [];
-  for (let i2 = 0; i2 < headings.length; i2++) {
-    const h = headings[i2];
-    while (stack.length > 0 && stack[stack.length - 1].level >= h.level) {
-      stack.pop();
-    }
-    const fullName = stack.length > 0 ? `${stack[stack.length - 1].fullName} > ${h.rawName}` : h.rawName;
-    stack.push({ level: h.level, fullName });
-    let endLine = totalLines;
+  return headings.map((heading, i2) => {
+    let endLine = lines.length;
     for (let j = i2 + 1; j < headings.length; j++) {
-      if (headings[j].level <= h.level) {
+      if (headings[j].level <= heading.level) {
         endLine = headings[j].startLine - 1;
         break;
       }
     }
-    symbols.push({ name: fullName, startLine: h.startLine, endLine, depth: stack.length - 1, headEnd: h.startLine });
-  }
-  return symbols;
-}
-function _extractTreeSymbols(code, ext, language) {
-  return withTree(code, ext, language, (tree) => {
-    const lang = EXT_TO_LANG[ext] || "javascript";
-    return _extractFromTree(tree, ext, lang);
-  }) || [];
+    return { startLine: heading.startLine, endLine };
+  });
 }
 function isOutlinable(code) {
   return code.length <= MAX_SYMBOL_FILE_BYTES;
 }
-function extractSymbolInstances(code, ext, language) {
+function extractStructure(code, ext, language) {
   ext = ext.toLowerCase();
-  if (!isOutlinable(code)) return [];
-  if (ext === ".md") return _scanMarkdown(splitLines(code));
-  return _extractTreeSymbols(code, ext, language);
-}
-function _extractFromTree(tree, ext, lang) {
-  const symbols = [];
-  const root = tree.rootNode;
-  for (let i2 = 0; i2 < root.namedChildCount; i2++) {
-    let node = root.namedChild(i2);
-    if (node.type === "export_statement" || node.type === "export_default_declaration") {
-      const decl = node.childForFieldName("declaration") || node.namedChild(0);
-      if (decl && decl.type !== node.type) node = decl;
-      else continue;
-    }
-    if (lang === "python" && node.type === "decorated_definition") {
-      const inner = node.childForFieldName("definition") || node.namedChild(node.namedChildCount - 1);
-      if (inner && (inner.type === "function_definition" || inner.type === "class_definition" || inner.type === "async_function_definition")) {
-        const name2 = extractName(inner);
-        if (name2) {
-          symbols.push(symbolOf(name2, node, 0, declHeadEnd(inner, lang)));
-          if (inner.type === "class_definition") {
-            extractClassMethods(inner, name2, symbols, lang);
-          }
-        }
-      }
-      continue;
-    }
-    if (lang === "python") {
-      if (node.type === "function_definition" || node.type === "async_function_definition" || node.type === "class_definition") {
-        const name2 = extractName(node);
-        if (name2) {
-          symbols.push(symbolOf(name2, node, 0, declHeadEnd(node, lang)));
-          if (node.type === "class_definition") {
-            extractClassMethods(node, name2, symbols, lang);
-          }
-        }
-        continue;
-      }
-      if (node.type === "expression_statement" && nodeSpan(node) >= 3) {
-        const assign = node.namedChild(0);
-        if (assign && assign.type === "assignment") {
-          const left = assign.childForFieldName("left");
-          if (left) {
-            symbols.push(symbolOf(left.text, node, 0, rowOf2(node)));
-          }
-        }
-      }
-      continue;
-    }
-    if (JS_LEVEL0_TYPES.has(node.type) || lang === "typescript" && TS_EXTRA_LEVEL0.has(node.type)) {
-      const name2 = extractName(node);
-      if (!name2) continue;
-      const span = nodeSpan(node);
-      if (lang === "typescript" && TS_EXTRA_LEVEL0.has(node.type) && span < 3) continue;
-      symbols.push(symbolOf(name2, node, 0, declHeadEnd(node, lang)));
-      if (node.type === "class_declaration") {
-        extractClassMethods(node, name2, symbols, lang);
-      }
-      continue;
-    }
-    if (JS_LEVEL0_VAR_TYPES.has(node.type) && nodeSpan(node) >= 3) {
-      const name2 = varDeclName(node);
-      if (name2) {
-        symbols.push(symbolOf(name2, node, 0, varDeclHeadEnd(node)));
-      }
-    }
+  if (ext === ".md") {
+    const lines = splitLines(code);
+    return structureOfSections(_scanMarkdown(lines), lines.length);
   }
-  symbols.sort((a, b) => a.startLine - b.startLine);
-  return symbols;
+  return withTree(code, ext, language, (tree) => structureOfTree(tree.rootNode, code, EXT_TO_LANG[ext]));
 }
-function extractClassMethods(classNode, className, symbols, lang) {
-  let body2 = null;
-  for (let i2 = 0; i2 < classNode.namedChildCount; i2++) {
-    const child = classNode.namedChild(i2);
-    if (child.type === "class_body" || child.type === "block") {
-      body2 = child;
-      break;
-    }
-  }
-  if (!body2) return;
-  for (let i2 = 0; i2 < body2.namedChildCount; i2++) {
-    let node = body2.namedChild(i2);
-    if (lang === "python" && node.type === "decorated_definition") {
-      const inner = node.childForFieldName("definition") || node.namedChild(node.namedChildCount - 1);
-      if (inner && (inner.type === "function_definition" || inner.type === "async_function_definition")) {
-        const name2 = extractName(inner);
-        if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(inner, lang)));
-      }
-      continue;
-    }
-    if (node.type === "method_definition") {
-      const name2 = extractName(node) || node.childForFieldName("name")?.text;
-      if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(node, lang)));
-      continue;
-    }
-    if (lang === "python" && (node.type === "function_definition" || node.type === "async_function_definition")) {
-      const name2 = extractName(node);
-      if (name2) symbols.push(symbolOf(`${className}.${name2}`, node, 1, declHeadEnd(node, lang)));
-      continue;
-    }
-    if (lang === "typescript" && node.type === "field_definition" && nodeSpan(node) >= 3) {
-      const nameNode = node.childForFieldName("property") || node.childForFieldName("name");
-      if (nameNode) symbols.push(symbolOf(`${className}.${nameNode.text}`, node, 1, valueHeadEnd(node, node.childForFieldName("value"))));
-    }
-  }
-}
-var __dirname2, requireFromHere, MAX_SYMBOL_FILE_BYTES, EXT_TO_GRAMMAR, EXT_TO_LANG, parser, parserReady, initPromise, grammarPromises, grammars, REGEX_EXTS, _wasmDir, CORE_WASM, GRAMMAR_PACKAGE, walks, GRAMMAR_EXT, JS_LEVEL0_TYPES, JS_LEVEL0_VAR_TYPES, TS_EXTRA_LEVEL0, rowOf2, JS_FUNCTION_VALUE_TYPES, MD_HEADING_RE, MD_FENCE_OPEN_RE, MD_FENCE_CLOSE_RE, symbolPort;
+var __dirname2, requireFromHere, MAX_SYMBOL_FILE_BYTES, EXT_TO_GRAMMAR, EXT_TO_LANG, parser, parserReady, initPromise, grammarPromises, grammars, REGEX_EXTS, _wasmDir, CORE_WASM, GRAMMAR_PACKAGE, walks, GRAMMAR_EXT, MD_HEADING_RE, MD_FENCE_OPEN_RE, MD_FENCE_CLOSE_RE, symbolPort;
 var init_symbol_outline = __esm({
   "lib/symbol-outline.js"() {
     init_web_tree_sitter();
     init_line_align();
+    init_structure_model();
     __dirname2 = dirname3(fileURLToPath2(import.meta.url));
     requireFromHere = nodeModule.createRequire(import.meta.url);
     MAX_SYMBOL_FILE_BYTES = 512 * 1024;
@@ -61277,15 +61377,6 @@ var init_symbol_outline = __esm({
     };
     walks = /* @__PURE__ */ new Map();
     GRAMMAR_EXT = Object.fromEntries(Object.entries(EXT_TO_GRAMMAR).reverse().map(([ext, file]) => [file, ext]));
-    JS_LEVEL0_TYPES = /* @__PURE__ */ new Set([
-      "function_declaration",
-      "generator_function_declaration",
-      "class_declaration"
-    ]);
-    JS_LEVEL0_VAR_TYPES = /* @__PURE__ */ new Set(["lexical_declaration", "variable_declaration"]);
-    TS_EXTRA_LEVEL0 = /* @__PURE__ */ new Set(["interface_declaration", "type_alias_declaration", "enum_declaration"]);
-    rowOf2 = (node) => node.startPosition.row + 1;
-    JS_FUNCTION_VALUE_TYPES = /* @__PURE__ */ new Set(["function_expression", "generator_function"]);
     MD_HEADING_RE = /^ {0,3}(#{1,3})\s+(.+?)(?:\s+#+\s*)?$/;
     MD_FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/;
     MD_FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
@@ -61296,8 +61387,8 @@ var init_symbol_outline = __esm({
       eligible: isOutlinable,
       extract(code, ext) {
         if (!isSupported(ext)) throw new Error(`symbol extraction does not support ${ext}`);
-        if (!canExtract(ext)) throw Object.assign(new Error(`symbol grammar for ${ext} is not loaded`), { code: "symbol_grammar_not_loaded" });
-        return extractSymbolInstances(code, ext);
+        if (!canExtract(ext)) throw new Error(`symbol grammar for ${ext} is not loaded`);
+        return extractStructure(code, ext);
       }
     };
   }
@@ -61538,7 +61629,7 @@ if (__selfReal === __argvReal) {
   const { z } = await Promise.resolve().then(() => (init_zod(), zod_exports));
   const { withLoadRecovery: withLoadRecovery2 } = await Promise.resolve().then(() => (init_turn_tool_recovery(), turn_tool_recovery_exports));
   {
-    const { createServer: createServer2, createWatcherComposition: createWatcherComposition2, resolveBySessionId: resolveBySessionId2, PORT_DIR: PORT_DIR3 } = await Promise.resolve().then(() => (init_server3(), server_exports));
+    const { createServer: createServer2, createWatcherComposition: createWatcherComposition2, createDiagnosticsOutlet: createDiagnosticsOutlet2, resolveBySessionId: resolveBySessionId2, PORT_DIR: PORT_DIR3 } = await Promise.resolve().then(() => (init_server3(), server_exports));
     const { initStore: initStore2, closeStoreGlobal: closeStoreGlobal2, getStore: getStore2 } = await Promise.resolve().then(() => (init_store(), store_exports));
     const { flushAll: flushAll2 } = await Promise.resolve().then(() => (init_rate_lamp_manager(), rate_lamp_manager_exports));
     const { resolveProjectKey: resolveProjectKey2 } = await Promise.resolve().then(() => (init_project_key(), project_key_exports));
@@ -61557,6 +61648,7 @@ if (__selfReal === __argvReal) {
     }
     const { symbolPort: symbolPort2 } = await Promise.resolve().then(() => (init_symbol_outline(), symbol_outline_exports));
     const cacheTtl = resolveClaudeCodeCacheTtl2();
+    const recordDiagnostics = createDiagnosticsOutlet2();
     const watcher = createWatcherComposition2({
       sessionId,
       sourceLocator: transcriptPath,
@@ -61566,6 +61658,7 @@ if (__selfReal === __argvReal) {
       store: getStore2(),
       cacheTtl,
       symbols: symbolPort2,
+      onDiagnostic: (diagnostic4) => recordDiagnostics([diagnostic4]),
       persistResourceScores: true
     });
     let cleanup;
@@ -61589,7 +61682,8 @@ if (__selfReal === __argvReal) {
         sourceLocator: transcriptPath,
         stateDir: process.env.SW_STATE_DIR || null,
         cacheTtl,
-        onOwnerFatal: failOwner
+        onOwnerFatal: failOwner,
+        recordDiagnostics
       });
       await handle2.started;
     } catch (error2) {
@@ -61709,8 +61803,9 @@ if (__selfReal === __argvReal) {
       probeCall("watcher_status");
       const port = server.address()?.port;
       if (!port) return reply({ running: false });
-      const reading = statusDigest(await inprocFetch("/api/status"));
-      return reply({ running: true, url: `http://127.0.0.1:${port}`, sessionId: currentSessionId(), reading });
+      const status = await inprocFetch("/api/status");
+      const reading = statusDigest(status);
+      return reply({ running: true, url: `http://127.0.0.1:${port}`, sessionId: currentSessionId(), reading, cacheTtl: status.cacheTtl });
     });
     mcpServer.registerTool("get_bucket_summary", {
       description: "List what the session's current context holds: each file and skill with its token size, beside the session id and the segment.",

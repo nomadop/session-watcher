@@ -1,6 +1,8 @@
 // test/helpers/dsh-fake-context.js — the Cordis context `applyHost` is handed, faked for `node:test`.
 // It exposes what the host calls: the session store's `list` and `flush`, the persisted listing, the snapshot read, event subscription, effects, optional injection, `get`, and the tool, skill, llm, RPC, settings, session-title, token-meter, commands, working-directory and fs services.
 // A test drives it with `emit`, `dispose` and `unprovide`.
+import { NATIVE_PACKAGE } from '../../dsh/src/pi-ai-integration.js';
+
 /** A live session as the store lists it, its header carrying `origin` and `parentSession` when given; its `append` throws, so a host that appends fails loudly. */
 export function fakeSession({ id, cwd = '/repo', origin, parentSession }) {
   return {
@@ -318,4 +320,21 @@ export function createFakeContext({
     Object.defineProperty(ctx, name, { get() { throw new Error(`cannot get property "${name}" without inject`); } });
   }
   return ctx;
+}
+
+/**
+ * What the carrier cache switch reads of a profile in the stock layout, for the tests that mount the host on a fake context: the Loader's one row of the original adapter's package, `llm-pi-ai`, in the root group of the app boot's Include (`cordis:include`, id `include`, at the Loader's root).
+ * The real Loader's layouts are the business of the scenarios that mount it (`dsh-pi-ai-child.js`).
+ */
+export function stockLayout() {
+  const root = {};
+  const group = {};
+  const include = { options: { id: 'include', name: 'cordis:include' }, parent: root, subtree: { root: group } };
+  const row = { id: 'include:llm-pi-ai', parent: group, disabled: false, fiber: undefined, options: { id: 'llm-pi-ai', name: NATIVE_PACKAGE } };
+  return {
+    loader: {
+      root, * entries() { yield include; yield row; },
+      resolve(id) { if (id !== 'include') throw new Error(`cannot resolve entry ${id}`); return include; },
+    },
+  };
 }

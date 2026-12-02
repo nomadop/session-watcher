@@ -1,4 +1,4 @@
-// The Claude Code plugin as built, copied outside the repository and started cold (no preload): its owner loads the packaged grammar the first measured point that holds a file needs, a package that lacks the Python grammar file included, so a file valued at S reads differently from R; a package that lacks the JavaScript grammar file stops the owner before any point is served, naming the grammar.
+// The Claude Code plugin as built, copied outside the repository and started cold (no preload): its owner loads the packaged grammar the first measured point that holds a file needs, a package that lacks the Python grammar file included, so a file valued at R reads by its tree; a package that lacks the JavaScript grammar file serves its owner with that file valued as one with no tree, naming the grammar in its diagnostic.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { openStore, closeStore } from '../lib/store.js';
 import { copyColdPackage, JS_GRAMMAR, PYTHON_GRAMMAR } from './helpers/cold-package.js';
 import { CLAUDE_ASCII_PER_TOKEN, claudeCodeGrammarSource, FIRST_STOCK, grammarCounts } from './helpers/grammar-fixture.js';
 
@@ -48,7 +47,7 @@ function startOwner(box, copy) {
   return { child, output, exit };
 }
 
-test('the packaged owner starts cold without a Python grammar: the first point that holds the file reads S and R at the baselines their texts price, and they differ', async (t) => {
+test('the packaged owner starts cold without a Python grammar: the first point that holds the file reads R at the baseline the text of its tree prices, and A at the rows held', async (t) => {
   const copy = copyColdPackage(t, [{ from: 'dist', to: 'dist' }], { omit: [PYTHON_GRAMMAR] });
   assert.equal(existsSync(join(copy, 'dist', PYTHON_GRAMMAR)), false, 'the copy holds no Python grammar');
   const box = sandbox();
@@ -71,15 +70,13 @@ test('the packaged owner starts cold without a Python grammar: the first point t
   };
 
   const counts = grammarCounts(box.file, CLAUDE_ASCII_PER_TOKEN, '\t');
-  const expected = tier => FIRST_STOCK + counts[tier];
   const atR = await bDefaultAt('R');
-  const atS = await bDefaultAt('S');
-  assert.ok(Math.abs(atR - expected('R')) < 1e-6, `R: ${atR} is not ${expected('R')}`);
-  assert.ok(Math.abs(atS - expected('S')) < 1e-6, `S: ${atS} is not ${expected('S')}`);
-  assert.notEqual(atS, atR, 'S is not R once the grammars are loaded');
+  const atA = await bDefaultAt('A');
+  assert.ok(Math.abs(atR - (FIRST_STOCK + counts.treeR)) < 1e-6, `R: ${atR} is not ${FIRST_STOCK + counts.treeR}`);
+  assert.ok(Math.abs(atA - (FIRST_STOCK + counts.A)) < 1e-6, `A: ${atA} is not ${FIRST_STOCK + counts.A}`);
 });
 
-test('a package without the JavaScript grammar file stops the owner at the first frame that needs it, before any point is served, and reports the grammar that did not load', async (t) => {
+test('a package without the JavaScript grammar file serves its owner with the file valued as one with no tree, and reports the grammar that did not load', async (t) => {
   const copy = copyColdPackage(t, [{ from: 'dist', to: 'dist' }], { omit: [JS_GRAMMAR] });
   assert.equal(existsSync(join(copy, 'dist', JS_GRAMMAR)), false, 'the copy holds no JavaScript grammar');
   assert.equal(existsSync(join(copy, 'dist', PYTHON_GRAMMAR)), true, 'the other grammars stay, so the grammar named is the one left out');
@@ -87,13 +84,21 @@ test('a package without the JavaScript grammar file stops the owner at the first
   const owner = startOwner(box, copy);
   t.after(() => { try { owner.child.kill('SIGKILL'); } catch { /* gone */ } });
 
-  const code = await Promise.race([owner.exit, sleep(15_000).then(() => 'timeout')]);
-  assert.notEqual(code, 'timeout', `the owner kept running without the grammar\n${owner.output.stderr}`);
-  assert.equal(code, 1, `the owner exits nonzero\n${owner.output.stderr}`);
-  assert.match(owner.output.stderr, /fatal: owner startup failed — symbol grammars not loaded: tree-sitter-javascript\.wasm/);
-  assert.equal(existsSync(box.stateFile), false, 'no discovery record: no point was ever served');
-  const store = openStore(join(box.dir, '.session-watcher', 'store.sqlite'));
-  try {
-    assert.equal(store._db.prepare('SELECT COUNT(*) AS n FROM state WHERE session_id = ?').get(box.sessionId).n, 0, 'the Store holds no state of the session');
-  } finally { closeStore(store); }
+  const port = await waitFor(() => existsSync(box.stateFile) && JSON.parse(readFileSync(box.stateFile, 'utf8')).port);
+  assert.ok(port, `the owner published no port\n${owner.output.stderr}`);
+  const base = `http://127.0.0.1:${port}`;
+  const bDefaultAt = async (tier) => {
+    const scored = await fetch(`${base}/api/user-overrides`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scores: { [box.file]: tier } }),
+    });
+    assert.equal(scored.status, 200, await scored.text());
+    const points = await (await fetch(`${base}/api/history`)).json();
+    assert.equal(points.length, 2, 'one point per call of the Source');
+    return points[1].bDefault;
+  };
+  const counts = grammarCounts(box.file, CLAUDE_ASCII_PER_TOKEN, '\t');
+  const atR = await bDefaultAt('R');
+  assert.ok(Math.abs(atR - (FIRST_STOCK + counts.truncatedR)) < 1e-6, `R: ${atR} is not the head of the lines, ${FIRST_STOCK + counts.truncatedR}`);
+  assert.match(owner.output.stderr, /\[file-valuation\] grammar_load_failed: \.js: .*tree-sitter-javascript\.wasm/);
+  assert.equal(owner.child.exitCode, null, 'the owner keeps running');
 });

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { BUCKET_SCORE_INTERVAL_CALLS } from '../../dsh/src/bucket-score.js';
 import { clearSurface } from '../../dsh/src/continue.js';
-import { GATE_TAIL } from '../../dsh/src/handoff-gate.js';
+import { GATE_TAIL, GATE_TAIL_STRICT } from '../../dsh/src/handoff-gate.js';
 import {
   CARRIER_KIND, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_TURNS, settled, slotNotes, sleep, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
@@ -94,12 +94,13 @@ const SCENARIOS = {
     await untilLive(rig.call, sessionId);
     const drive = driveOf({ rig, agent });
     const judged = [];
-    // The turn after which the gate must have asked exactly once, with the one tail whatever the newest reminder's lap.
-    const judgedTurn = async (label) => {
-      const [{ lap, id }] = (await drive.alerts()).slice(-1);
+    // The turn after which the gate must have asked exactly once, with the `tail` of the zone the newest reminder was reached in (`lamp`), whatever its lap.
+    const judgedTurn = async (label, lamp, tail) => {
+      const [{ lap, id, lamp: stamped }] = (await drive.alerts()).slice(-1);
+      assert.equal(stamped, lamp, `${label}: the newest reminder was reached in the ${lamp} zone`);
       const made = await drive.turn();
       assert.equal(made.length, 1, `${label}: exactly one gate request at the first pre-step`);
-      assert.equal(tailOf(made[0]), GATE_TAIL, `${label}: the tail at lap ${lap} is the gate's one`);
+      assert.equal(tailOf(made[0]), tail, `${label}: the tail at lap ${lap} in the ${lamp} zone`);
       assert.deepEqual([made[0].sessionId, made[0].provider, made[0].model], [sessionId, ROUTE.provider, ROUTE.model], `${label}: the step's own route`);
       judged.push({ lap, id });
     };
@@ -109,9 +110,9 @@ const SCENARIOS = {
     assert.deepEqual([await drive.turn(), await drive.turn()], [[], []], 'a switch that is off makes no gate request');
     // On: the first pre-step asks, and a reminder that has been judged is not judged again.
     await rig.save({ autoHandoff: true });
-    await judgedTurn('lap one');
+    await judgedTurn('lap one', 'green', GATE_TAIL);
     assert.equal((await drive.alerts()).length, 2, 'the step that was judged raised the next reminder');
-    await judgedTurn('lap two');
+    await judgedTurn('lap two', 'green', GATE_TAIL);
     assert.deepEqual(await drive.turn(), [], 'a judged reminder is not judged again');
     // Off again: two reminders rise and nothing is asked; on, they are one judgement.
     await rig.save({ autoHandoff: false });
@@ -120,8 +121,8 @@ const SCENARIOS = {
     const backlog = (await drive.alerts()).slice(2);
     assert.equal(backlog.length, 2, 'two reminders are pending');
     await rig.save({ autoHandoff: true });
-    await judgedTurn('backlog');
-    await judgedTurn('the reminder the judged step raised');
+    await judgedTurn('backlog', 'amber', GATE_TAIL_STRICT);
+    await judgedTurn('the reminder the judged step raised', 'amber', GATE_TAIL_STRICT);
 
     // Every judgement is a CONTINUE verdict on the reminder it judged, in the log; the turns went on to their own answers.
     const verdicts = gateRecordsOf(agent.session).map(event => event.data.gateVerdict);
@@ -537,9 +538,11 @@ const SCENARIOS = {
     assert.deepEqual(verdicts().at(-1), { alertSeq: own.id, decision: 'CONTINUE' });
     assert.equal(verdicts().length, 2, 'the late reminder was never judged');
 
-    // A second reminder of epoch 1 is left pending, and a session read cold from the log as saved asks about it once: the gate adds no flush, so the store is flushed here for the log that is read to be the saved one.
+    // A second reminder of epoch 1 is left pending, and a newer one reached in the red zone follows it: a session read cold from the log as saved asks about the newest once, with the strict tail, and none of the older one. The gate adds no flush, so the store is flushed here for the log that is read to be the saved one.
     assert.deepEqual(await drive.untilAlerts(2, 1), []);
+    const red = appendPluginRecord(session, WALLET_RECORD, { v: 1, epoch: 1, lap: 3, lamp: 'red', L: 1, bDefault: 1, u: 1, br: 1 });
     const pending = (await drive.alerts()).filter(alert => alert.epoch === 1).at(-1);
+    assert.deepEqual([pending.id, pending.lamp], [red, 'red'], 'the newest reminder of epoch 1 is the red one');
     await rig.ctx.sessions.flush(session);
     await rig.ctx.fiber.dispose();
     const judgedOf = target => gateRecordsOf(target).filter(event => event.data.gateVerdict !== undefined).map(event => event.data.gateVerdict.alertSeq);
@@ -552,6 +555,7 @@ const SCENARIOS = {
       const before = judgedOf(resumed.session).length;
       const made = await drive.turn();
       assert.equal(made.length, expected.length, `${label}: cold, the first pre-step asks ${expected.length} time(s)`);
+      if (made.length === 1) assert.equal(tailOf(made[0]), GATE_TAIL_STRICT, `${label}: the pending reminder was reached in the red zone`);
       assert.deepEqual(judgedOf(resumed.session).slice(before), expected, label);
       await rig.ctx.sessions.flush(resumed.session);
       await rig.ctx.fiber.dispose();
@@ -635,13 +639,16 @@ const SCENARIOS = {
     assert.deepEqual(live.map(row => [row.call.state, row.call.output, row.epoch]), [['received', 'maybe', 0], ['received', 'DO NOT HANDOFF', 0], ['received', 'DO HANDOFF', 0]]);
     assert.deepEqual(live.map(row => row.endedAt !== null), [true, false, false], 'only a failure has an end record');
     const details = await Promise.all(live.map(row => detailOf(rig.call, row.id)));
+    // The reminders the rows asked about: the failed gate left the first one pending, so the next gate judged it, and the third reminder's gate is the last; the first was reached in the green zone and the third in the amber one.
+    assert.deepEqual([alerts[0], alerts[0], alerts[2]].map(({ lamp }) => lamp), ['green', 'green', 'amber']);
+    const tails = [GATE_TAIL, GATE_TAIL, GATE_TAIL_STRICT];
     for (const [at, detail] of details.entries()) {
       const { row, ids, request, response, usage, timing } = detail;
       assert.equal(ids.start, live[at].id);
       assert.equal(ids.call, gateRecordsOf(session).find(event => event.data.attempt === ids.start).seq);
       assert.deepEqual(row.verdict, live[at].verdict);
       assert.equal(row.reason, live[at].reason);
-      assert.equal(textsIn(request.messages.tail), GATE_TAIL);
+      assert.equal(textsIn(request.messages.tail), tails[at]);
       assert.equal(response.live, false);
       assert.equal(response.blocks.map(block => block.text).join(''), live[at].call.output);
       assert.deepEqual(response.finish.reason, { kind: 'stop' });

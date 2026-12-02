@@ -1307,31 +1307,36 @@ var MAX_CONTROL_POINTS = 4;
 var ADDED = Object.freeze({ result: "added" });
 var NATIVE = Object.freeze({ result: "native" });
 var skipped = (reason) => Object.freeze({ result: "skipped", reason });
+var kept = (evidence) => ({ evidence });
+var added = (body) => ({ evidence: ADDED, body });
 var NO_CARRIER = skipped("no-carrier");
 var NO_NATIVE_POINT = skipped("no-native-point");
 var POINTS_FULL = skipped("points-full");
 var RESPONSES_OFF = skipped("responses-off");
 var UNSUPPORTED = skipped("unsupported");
+var UNPREPARED = kept(UNSUPPORTED);
 var LONG_RETENTION = "24h";
 var LONG_OPTIONS = Object.freeze({ ttl: "30m" });
+var replacing = (items, at, item) => items.map((each, index) => index === at ? item : each);
 var textOfBlocks = (blocks) => blocks.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("");
 var lastCarrier = (prefix, messages, textOf) => messages.findLastIndex((message) => message?.role === "user" && textOf(message).startsWith(prefix));
 function createCarrierPointWriter({ report, responsesBreakpoint }) {
   const blocksText = (content) => typeof content === "string" ? content : Array.isArray(content) ? textOfBlocks(content) : "";
   const controlText = (message) => blocksText(message.content);
   const controlled = (parts) => parts.filter((part) => part?.cache_control !== void 0);
-  function controlPoint({ message, marked, pick, model }) {
-    if (marked.length === 0) return NO_NATIVE_POINT;
+  function controlPoint({ payload, at, marked, pick, model }) {
+    if (marked.length === 0) return kept(NO_NATIVE_POINT);
+    const message = payload.messages[at];
     const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
     const last = pick(blocks);
-    if (last.cache_control !== void 0) return NATIVE;
+    if (blocks[last] === null || typeof blocks[last] !== "object") return UNPREPARED;
+    if (blocks[last].cache_control !== void 0) return kept(NATIVE);
     if (marked.length >= MAX_CONTROL_POINTS) {
       report(`carrier cache: route "${model.provider}/${model.id}" (${model.api}) already sends ${marked.length} cache points, so the last carrier is given none`);
-      return POINTS_FULL;
+      return kept(POINTS_FULL);
     }
-    last.cache_control = { ...marked[0].cache_control };
-    if (typeof message.content === "string") message.content = blocks;
-    return ADDED;
+    const content = replacing(blocks, last, { ...blocks[last], cache_control: { ...marked[0].cache_control } });
+    return added({ ...payload, messages: replacing(payload.messages, at, { ...message, content }) });
   }
   const anthropicMarked = (payload) => controlled([
     ...Array.isArray(payload.system) ? payload.system : [],
@@ -1339,36 +1344,35 @@ function createCarrierPointWriter({ report, responsesBreakpoint }) {
     ...(Array.isArray(payload.messages) ? payload.messages : []).flatMap((message) => Array.isArray(message.content) ? message.content : [])
   ]);
   function anthropic({ prefix, payload, model }) {
-    if (!Array.isArray(payload.messages)) return UNSUPPORTED;
+    if (!Array.isArray(payload.messages)) return UNPREPARED;
     const at = lastCarrier(prefix, payload.messages, controlText);
-    if (at < 0) return NO_CARRIER;
-    return controlPoint({ message: payload.messages[at], marked: anthropicMarked(payload), pick: (blocks) => blocks.at(-1), model });
+    if (at < 0) return kept(NO_CARRIER);
+    return controlPoint({ payload, at, marked: anthropicMarked(payload), pick: (blocks) => blocks.length - 1, model });
   }
   function completions({ prefix, payload, model }) {
-    if (!Array.isArray(payload.messages)) return UNSUPPORTED;
+    if (!Array.isArray(payload.messages)) return UNPREPARED;
     const at = lastCarrier(prefix, payload.messages, controlText);
-    if (at < 0) return NO_CARRIER;
+    if (at < 0) return kept(NO_CARRIER);
     const marked = controlled([
       ...Array.isArray(payload.tools) ? payload.tools : [],
       ...payload.messages.flatMap((message) => Array.isArray(message.content) ? message.content : [])
     ]);
-    return controlPoint({ message: payload.messages[at], marked, pick: (parts) => parts.findLast((part) => part?.type === "text"), model });
+    return controlPoint({ payload, at, marked, pick: (parts) => parts.findLastIndex((part) => part?.type === "text"), model });
   }
   const bedrockText = (message) => Array.isArray(message.content) ? message.content.filter((block) => typeof block?.text === "string").map((block) => block.text).join("") : "";
   function bedrock({ prefix, payload }) {
-    if (!Array.isArray(payload.messages)) return UNSUPPORTED;
+    if (!Array.isArray(payload.messages)) return UNPREPARED;
     const at = lastCarrier(prefix, payload.messages, bedrockText);
-    if (at < 0) return NO_CARRIER;
-    const blocks = [...Array.isArray(payload.system) ? payload.system : [], ...payload.messages.flatMap((message) => Array.isArray(message.content) ? message.content : [])];
+    if (at < 0) return kept(NO_CARRIER);
+    const blocks = [...Array.isArray(payload.system) ? payload.system : [], ...payload.messages.flatMap((message2) => Array.isArray(message2.content) ? message2.content : [])];
     const point = blocks.find((block) => block?.cachePoint !== void 0);
-    if (point === void 0) return NO_NATIVE_POINT;
-    const { content } = payload.messages[at];
-    if (content.at(-1)?.cachePoint !== void 0) return NATIVE;
-    content.push({ cachePoint: { ...point.cachePoint } });
-    return ADDED;
+    if (point === void 0) return kept(NO_NATIVE_POINT);
+    const message = payload.messages[at];
+    if (message.content.at(-1)?.cachePoint !== void 0) return kept(NATIVE);
+    return added({ ...payload, messages: replacing(payload.messages, at, { ...message, content: [...message.content, { cachePoint: { ...point.cachePoint } }] }) });
   }
   const responsesText = (item) => item?.role === "user" && Array.isArray(item.content) ? item.content.filter((part) => part?.type === "input_text" && typeof part.text === "string").map((part) => part.text).join("") : "";
-  const chatGptSignIn = (model, apiKey) => model.provider === "openai" && model.baseUrl === "https://api.openai.com/v1" && apiKey !== void 0 && !apiKey.startsWith("sk-");
+  const chatGptSignIn = (model, apiKey) => model.baseUrl === "https://api.openai.com/v1" && apiKey !== void 0 && !apiKey.startsWith("sk-");
   const switchedOn = () => {
     try {
       return responsesBreakpoint() === true;
@@ -1377,36 +1381,53 @@ function createCarrierPointWriter({ report, responsesBreakpoint }) {
       return false;
     }
   };
-  const explicitOptions = (payload) => {
-    if (payload.prompt_cache_retention !== LONG_RETENTION) return;
-    delete payload.prompt_cache_retention;
-    payload.prompt_cache_options = { ...LONG_OPTIONS };
+  const withExplicitOptions = (payload, body) => {
+    if (payload.prompt_cache_retention !== LONG_RETENTION) return body;
+    delete body.prompt_cache_retention;
+    body.prompt_cache_options = { ...LONG_OPTIONS };
+    return body;
   };
   function responses({ prefix, payload, model, options }) {
-    if (!switchedOn()) return RESPONSES_OFF;
-    if (!Array.isArray(payload.input) || chatGptSignIn(model, options?.apiKey)) return UNSUPPORTED;
-    if (options?.cacheRetention === "none") return NO_NATIVE_POINT;
+    if (!switchedOn()) return kept(RESPONSES_OFF);
+    if (!Array.isArray(payload.input) || chatGptSignIn(model, options?.apiKey)) return UNPREPARED;
+    if (options?.cacheRetention === "none") return kept(NO_NATIVE_POINT);
     const at = lastCarrier(prefix, payload.input, responsesText);
-    if (at < 0) return NO_CARRIER;
-    if (at === payload.input.length - 1) return NATIVE;
-    const block = payload.input[at].content.findLast((part) => part?.type === "input_text");
-    block.prompt_cache_breakpoint = { mode: "explicit" };
-    explicitOptions(payload);
-    return ADDED;
+    if (at < 0) return kept(NO_CARRIER);
+    if (at === payload.input.length - 1) return kept(NATIVE);
+    const item = payload.input[at];
+    const block = item.content.findLastIndex((part) => part?.type === "input_text");
+    const content = replacing(item.content, block, { ...item.content[block], prompt_cache_breakpoint: { mode: "explicit" } });
+    return added(withExplicitOptions(payload, { ...payload, input: replacing(payload.input, at, { ...item, content }) }));
   }
   const WRITERS = { "anthropic-messages": anthropic, "bedrock-converse-stream": bedrock, "openai-responses": responses, "openai-completions": completions };
+  const prepared = (request) => {
+    try {
+      const writer = Object.hasOwn(WRITERS, request.model.api) ? WRITERS[request.model.api] : void 0;
+      return writer === void 0 ? UNPREPARED : writer(request);
+    } catch {
+      report("carrier cache: the cache point of a request could not be prepared, so the request is sent without it");
+      return UNPREPARED;
+    }
+  };
   return function writeCarrierPoint({ prefix, payload, model, options }) {
-    if (prefix === void 0) return UNSUPPORTED;
+    if (prefix === void 0) return UNPREPARED;
     if (typeof prefix !== "string" || prefix === "") {
       report("carrier cache: the prefix to tell a carrier by is no text, so the request is sent without a cache point");
-      return UNSUPPORTED;
+      return UNPREPARED;
     }
-    return WRITERS[model.api]?.({ prefix, payload, model, options }) ?? UNSUPPORTED;
+    return prepared({ prefix, payload, model, options });
   };
 }
 
 // dsh/src/carrier-cache.js
-function createCarrierCache({ carrierPrefix, report, observe, responsesBreakpoint }) {
+var UNSUPPORTED2 = Object.freeze({ result: "skipped", reason: "unsupported" });
+function createCarrierCache({ carrierPrefix, report: sink, observe, responsesBreakpoint }) {
+  const report = (message) => {
+    try {
+      sink(message);
+    } catch {
+    }
+  };
   const writeCarrierPoint = createCarrierPointWriter({ report, responsesBreakpoint });
   const observed = (outcome) => {
     try {
@@ -1425,10 +1446,13 @@ function createCarrierCache({ carrierPrefix, report, observe, responsesBreakpoin
   };
   const hookOf = (earlier, options) => async (payload, model) => {
     const replaced = await earlier?.(payload, model);
-    const body = replaced ?? payload;
-    const outcome = writeCarrierPoint({ prefix: prefixNow(), payload: body, model, options });
-    observed(outcome);
-    return outcome.result === "added" ? body : replaced;
+    if (replaced !== void 0) {
+      observed(UNSUPPORTED2);
+      return replaced;
+    }
+    const { evidence, body } = writeCarrierPoint({ prefix: prefixNow(), payload, model, options });
+    observed(evidence);
+    return body;
   };
   const wrapProvider = (provider) => Object.create(provider, {
     streamSimple: {
@@ -1448,8 +1472,17 @@ function createCarrierCache({ carrierPrefix, report, observe, responsesBreakpoin
 }
 
 // dsh/src/pi-ai-integration.js
+import { isDeepStrictEqual } from "node:util";
 var PI_AI_SERVICE = "sessionWatcherPiAi";
-var ORIGINAL_ROW = "include:llm-pi-ai";
+var NATIVE_PACKAGE = "@deepseek-ai/dsh-llm-pi-ai";
+var hasJsNode = (value) => value instanceof Object && ("__jsExpr" in value || Object.values(value).some(hasJsNode));
+var CONTEXT_OPTIONS = ["inject", "intercept", "isolate"];
+var sharesContext = (row, own) => CONTEXT_OPTIONS.every((key) => isDeepStrictEqual(row.options[key] ?? void 0, own.options[key] ?? void 0)) && !Object.values(row.options.isolate ?? {}).includes(true);
+function findNativeRow(loader, scope) {
+  const rows = [...loader.entries()].filter((entry) => entry.options?.name === NATIVE_PACKAGE && !entry.options.group && (scope === void 0 || entry.parent === scope));
+  if (rows.length === 0) return { cause: "source-missing" };
+  return rows.length === 1 ? { row: rows[0] } : { cause: "source-ambiguous" };
+}
 var CARRIER_EVIDENCE_SERVICE = "sessionWatcherCarrierEvidence";
 var CARRIER_PREFIX_SERVICE = "sessionWatcherCarrierPrefix";
 var CARRIER_SETTINGS_SERVICE = "sessionWatcherCarrierSettings";
@@ -1457,24 +1490,29 @@ var CARRIER_SETTINGS_SERVICE = "sessionWatcherCarrierSettings";
 // dsh/src/pi-ai-index.js
 var inject = ["llm", "loader"];
 var FAILURE_LOGS = {
-  "source-missing": `llm-pi-ai carrier cache: the Loader has no readable row ${ORIGINAL_ROW}, so no route is served`,
-  "source-enabled": `llm-pi-ai carrier cache: the row ${ORIGINAL_ROW} is not switched off, so the original adapter serves and this entry serves no route`,
-  "source-invalid": `llm-pi-ai carrier cache: the configuration of the row ${ORIGINAL_ROW} is not a usable profile dictionary, so no route is served`
+  "source-missing": `llm-pi-ai carrier cache: the entry's group holds no readable row of ${NATIVE_PACKAGE}, so no route is served`,
+  "source-ambiguous": `llm-pi-ai carrier cache: the entry's group holds more than one row of ${NATIVE_PACKAGE}, so none is chosen and no route is served`,
+  "source-enabled": `llm-pi-ai carrier cache: the row of ${NATIVE_PACKAGE} in the entry's group is not switched off, so the original adapter serves and this entry serves no route`,
+  "source-invalid": `llm-pi-ai carrier cache: the configuration of the row of ${NATIVE_PACKAGE} in the entry's group is not a profile dictionary this entry can inherit, so no route is served`
 };
 function readSource(ctx) {
-  let row;
-  let disabled;
+  let own;
+  let found;
   try {
-    row = ctx.loader.resolve(ORIGINAL_ROW);
-    ({ disabled } = row);
+    own = ctx.loader.resolve(ctx.loader.locate());
+    found = findNativeRow(ctx.loader, own.parent);
   } catch {
     return { cause: "source-missing" };
   }
-  if (disabled !== true) return { cause: "source-enabled" };
+  if (found.cause !== void 0) return { cause: found.cause };
+  const { row } = found;
+  if (hasJsNode(row.options.disabled)) return { cause: "source-invalid" };
+  if (row.options.disabled !== true) return { cause: "source-enabled" };
   try {
+    if (!sharesContext(row, own) || hasJsNode(row.options.config)) return { cause: "source-invalid" };
     const config = Config(structuredClone(row.options.config ?? {}));
     resolveProfiles(structuredClone(config.providers.get()), "deferred");
-    return { config };
+    return { config, source: row, scope: row.parent };
   } catch {
     return { cause: "source-invalid" };
   }
@@ -1496,7 +1534,9 @@ function apply(ctx) {
   ctx.provide(PI_AI_SERVICE, {
     failure: null,
     cacheRetention: (route) => source.config.providers.get()[route]?.cacheRetention ?? null,
-    routes: () => registration.registeredRoutes()
+    routes: () => registration.registeredRoutes(),
+    source: source.source,
+    scope: source.scope
   });
 }
 export {

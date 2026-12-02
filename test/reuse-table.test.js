@@ -26,6 +26,32 @@ test('reuseTable charges the overhead floor and returns false at the exact EOQ b
   assert.equal(reuseTable({ ...quote, L: 115_000 }).continueAtShare['25%'], false);
 });
 
+test('only an expired cache makes the incumbent pay the full-stock cold-write premium', () => {
+  const quote = { ...base, L: 60_000 };
+  const warm = reuseTable(quote);
+  assert.deepEqual(reuseTable({ ...quote, cacheTtl: 'not_expired' }), warm);
+  assert.deepEqual(reuseTable({ ...quote, cacheTtl: 'unknown' }), warm);
+  assert.deepEqual(reuseTable({ ...quote, cacheTtl: 'expired' }), {
+    bucketTokens: 40_000, continueAtShare: { '25%': false, '50%': false, '75%': false, '100%': true },
+  });
+});
+
+test('an expired incumbent must strictly beat the fresh quote', () => {
+  const quote = { L: 2, g: 1, cRatio: 5, dead: 0, rows: [{ tokens: 1 }], cacheTtl: 'expired' };
+  assert.equal(reuseTable(quote).continueAtShare['100%'], false);
+  assert.equal(reuseTable({ ...quote, g: 4 }).continueAtShare['100%'], true);
+});
+
+test('an expired incumbent can win even when the full quotes round to the same number', () => {
+  const quote = { ...base, L: 60_000, g: 869.2684016530642, cacheTtl: 'expired' };
+  assert.equal(reuseTable(quote).continueAtShare['100%'], true);
+});
+
+test('an expired cache never credits the incumbent a discount', () => {
+  const quote = { L: 3, g: 1, cRatio: 0.5, dead: 0, rows: [{ tokens: 1 }] };
+  assert.deepEqual(reuseTable({ ...quote, cacheTtl: 'expired' }), reuseTable(quote));
+});
+
 test('reuseTable is null without usable stock, pricing inputs or a bucket', () => {
   assert.equal(reuseTable({ ...base, L: 9_999 }), null, 'stock below the overhead floor cannot price a warm reuse');
   assert.equal(reuseTable({ ...base, g: Number.NaN }), null);

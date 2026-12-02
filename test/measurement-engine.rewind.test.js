@@ -17,7 +17,7 @@ const effect = (resourceKey, tokens) => ({
   impacts: [{ resourceKey, mutation: { kind: 'replace-fragments', fragments: [{ key: 1, tokens }] } }],
 });
 const residual = (groupKey, weight) => ({ type: 'residual', groupKey, weight, hadError: false, meta: { kind: 'tool', detail: '' } });
-const values = (resourceKey, A) => ({ type: 'file-values', values: [{ resourceKey, R: A / 2, S: A / 2, A }] });
+const values = (resourceKey, A) => ({ type: 'file-values', values: [{ resourceKey, R: A / 2, S: A / 2, B: A / 2, A }] });
 
 // A first epoch that ends on a turn boundary no step has consumed, and the epoch the boundary opens.
 const CLOSED = [

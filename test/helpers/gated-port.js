@@ -24,7 +24,7 @@ export function gatedPort() {
       return held(ext) ? gate.then(() => symbolPort.load(ext)) : symbolPort.load(ext);
     },
     extract(code, ext) {
-      if (held(ext)) throw Object.assign(new Error(`symbol grammar for ${ext} is not loaded`), { code: 'symbol_grammar_not_loaded' });
+      if (held(ext)) throw new Error(`symbol grammar for ${ext} is not loaded`);
       return symbolPort.extract(code, ext);
     },
   };

@@ -16,8 +16,8 @@ test('a confirmed first install over the isolated profile and offline pnpm insta
   runShippedScenario(t, 'carrier-install-flow', CHECKOUT, CHILD);
 });
 
-test('the local bundle and the official one are each reused as they are whatever the install source: with one installed the switch selects it, installs nothing and asks for no confirmation, an official bundle at another version than the install source names included', SHIPPED, (t) => {
-  runShippedScenario(t, 'carrier-install-reuse', CHECKOUT, CHILD);
+test('a new selection is the official package the manager reports at the install target\'s exact version and from its spec: that package is selected as it is with nothing installed and no confirmation asked, while the owner\'s local bundle, another version, another source of the same version and a host with no install target are each refused with nothing installed or selected', SHIPPED, (t) => {
+  runShippedScenario(t, 'carrier-install-identity', CHECKOUT, CHILD);
 });
 
 test('nothing is installed over what is not a missing bundle: both bundles, either one with its files gone, a selection with no package and an inventory that cannot be read each leave the switch unavailable with the reason, and a confirmed request reaches neither the install nor the selection', SHIPPED, (t) => {

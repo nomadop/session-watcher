@@ -7,10 +7,11 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { GRAMMAR_GROUPS } from '../../dsh/src/grammar-groups.js';
-import { DEFAULT_CACHE_TTL, FILE_SCORE_BUDGETS } from '../../lib/constants.js';
+import { DEFAULT_CACHE_TTL, FILE_FILL_THRESHOLDS } from '../../lib/constants.js';
 import { createFileValuation } from '../../lib/file-valuation.js';
 import { modelPolicyFor } from '../../lib/model-policy.js';
-import { extractSymbolInstances, loadGrammarBytes, prepareSymbolGrammars, symbolPort } from '../../lib/symbol-outline.js';
+import { extractStructure, loadGrammarBytes, prepareSymbolGrammars, symbolPort } from '../../lib/symbol-outline.js';
+import { charsToTokens } from '../../lib/token-estimate.js';
 import { dshCallLog, readResultText } from './attribution-fixtures.js';
 import { mountComposition, waitFor } from './dsh-pi-ai-fixture.js';
 import { activeRow, addFromRegistry, bundlesOf, hostActive, manifestOfProfile, packageDir } from './dsh-release-profile.js';
@@ -27,7 +28,7 @@ const JAVASCRIPT = GRAMMAR_GROUPS.find(group => group.id === 'javascript');
 const SW_TEST_VERSION = '0.12.1-grammar-test.0';
 const JS_ASSET = 'tree-sitter-javascript.wasm';
 const PY_ASSET = 'tree-sitter-python.wasm';
-/** The characters-to-tokens pair of the model the session's log names, which what S selects is bounded by. */
+/** The characters-to-tokens pair of the model the session's log names, which the rendered evidence of a tier is priced at; selecting its lines uses none. */
 const CTP = modelPolicyFor('deepseek-v4-pro', DEFAULT_CACHE_TTL).ctp;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -88,14 +89,14 @@ const grammarStatus = async call => (await call('grammar/status', {})).value.gro
 const bundleOf = async rig => (await rig.manager.listBundles()).find(each => each.name === JAVASCRIPT.bundle);
 
 // ── A real session ──────────────────────────────────────────────────────────
-// A file whose one declaration is its fifth line, under four comment lines no symbol holds: at S the declaration alone is held, at R the five rows.
-const headed = (declaration, comment = '//') => [...Array.from({ length: 4 }, () => `${comment} ${'c'.repeat(97)}`), declaration];
+// R fits a comment or the declaration, but not both even for the shortest declaration. With a tree the declaration comes first; without one the first comment does (`rLinesOf`).
+const headed = (declaration, comment = '//') => [...Array.from({ length: 4 }, () => `${comment} ${'c'.repeat(52)}`), declaration];
 const FILES = {
   'src/a.js': headed('export function alpha() { return 1; }'),
   'src/b.js': headed('export function beta() { return 2; }'),
   'src/c.js': headed('export function gamma() { return 3; }'),
-  // Markdown groups by its headings whatever grammar stands.
-  'notes.md': [...Array.from({ length: 4 }, () => 'n'.repeat(100)), '# Notes', 'Some text.'],
+  // Markdown has its sections whatever grammar stands: the four lines above the heading are items of the root and the heading a head.
+  'notes.md': [...Array.from({ length: 4 }, () => 'n'.repeat(60)), '# Notes', 'Some text.'],
 };
 
 /**
@@ -115,7 +116,7 @@ function sessionOver(ctx, id, files) {
     for (const event of events.slice(appended, until)) session.append(event.type, event.data, event.surfaceOp === undefined ? undefined : { surfaceOp: event.surfaceOp });
     appended = Math.max(appended, until);
   };
-  return { id, cwd, path: name => join(cwd, name), read: name => appendUntil(cuts[names.indexOf(name)]), end: () => appendUntil(events.length) };
+  return { id, cwd, path: name => join(cwd, name), lines: name => files[name], read: name => appendUntil(cuts[names.indexOf(name)]), end: () => appendUntil(events.length) };
 }
 
 /** The reply of `endpoint` for the session once its entry has left `bootstrapping` and `settle` holds of it. */
@@ -137,19 +138,60 @@ async function baselineAt(call, id, path, tier, point) {
   assert.equal((await call('user-overrides', { sessionId: id, scores: { [key]: tier } })).ok, true);
   return (await call('history', { sessionId: id })).value.payload[point].bDefault;
 }
-/** Whether S and R of `path` value apart at `point`; the user's choice is left at S. */
-async function apart(call, id, path, point) {
-  const atS = await baselineAt(call, id, path, 'S', point);
-  const atR = await baselineAt(call, id, path, 'R', point);
-  await baselineAt(call, id, path, 'S', point);
-  return atS !== atR;
+const costOf = text => charsToTokens(text, CTP);
+const rowsOf = lines => lines.map((line, index) => `${index + 1}: ${line}`);
+/**
+ * The lines R selects of the probe file `name` whose lines are `lines`, written out for its shape, each row spent as its UTF-16 code units with nothing between items: with no tree the first line alone, its row fitting the R threshold and the next not; with a tree the declaration alone, which leaves the comment above it no room. Of the notes, whatever the grammar, the first line of the root, which the second does not fit beside, and the heading, a head.
+ */
+function rLinesOf(name, lines, tree) {
+  const [first, second, , , fifth] = rowsOf(lines).map(row => row.length);
+  const { R } = FILE_FILL_THRESHOLDS;
+  if (name.endsWith('.md')) {
+    assert.ok(first <= R && first + second > R, 'the notes\' root holds its first line alone at R');
+    return [1, 5];
+  }
+  if (tree) assert.ok(fifth <= R && fifth + first > R, 'with a tree R holds the declaration and no comment');
+  else assert.ok(first <= R && first + second > R, 'with no tree R holds the first line alone');
+  return tree ? [5] : [1];
 }
+/** What R values the file at `path`, whose lines are `lines`, when it selects `numbers`: the header, their rows and a gap marker between runs, which stands under the rows held. */
+function rValueOf(path, lines, numbers) {
+  const rows = rowsOf(lines);
+  const parts = [`${path} (total lines: ${rows.length})`];
+  numbers.forEach((number, index) => {
+    if (index > 0 && numbers[index - 1] !== number - 1) parts.push('--');
+    parts.push(rows[number - 1]);
+  });
+  const text = parts.join('\n');
+  assert.ok(text.length < rows.join('').length, `${path}: R stands under the rows held`);
+  return costOf(text);
+}
+/** What R of `name` counts at `point` of the session `live`, read as how far under A's count it stands, A counting the rows held; the user's choice is left at S. */
+async function rAt(call, live, name, point) {
+  const atR = await baselineAt(call, live.id, name, 'R', point);
+  const atA = await baselineAt(call, live.id, name, 'A', point);
+  await baselineAt(call, live.id, name, 'S', point);
+  return costOf(rowsOf(live.lines(name)).join('')) - (atA - atR);
+}
+/** That R of `name` counts at `point` what its text by the tree, or with none, prices. */
+async function assertR(call, live, name, point, tree, what) {
+  const actual = await rAt(call, live, name, point);
+  const expected = rValueOf(live.path(name), live.lines(name), rLinesOf(name, live.lines(name), tree));
+  assert.ok(Math.abs(actual - expected) < 1e-6, `${what}: ${actual} is not ${expected}`);
+}
+/** The lines R selects of `name` now, as the drawer marks them; the user's choice is left at S. */
+async function rSelected(call, live, name) {
+  await baselineAt(call, live.id, name, 'R', 0);
+  const { selectedLines } = await fileOf(call, live.id, live.path(name));
+  await baselineAt(call, live.id, name, 'S', 0);
+  return selectedLines;
+}
+const expectedR = (live, name, tree) => rLinesOf(name, live.lines(name), tree);
 const tierOf = async (call, id, path) => (await call('score-candidates', { sessionId: id })).value.payload.candidates.find(candidate => candidate.key.endsWith(path)).tier;
 const fileOf = async (call, id, path) => (await call('bucket/file', { sessionId: id, path })).value.payload;
-const ALL = [1, 2, 3, 4, 5];
 
 const SCENARIOS = {
-  // A profile that has the packed host and no grammar bundle: S is R, and the Settings channel offers the exact package. A request that is not the owner's confirmation of it installs nothing, and the confirmation installs that package alone from the registry, the bundle having no dependency, unselected, then selects it: the same watcher's next point and its selection are by symbol, the one grammar loaded once; switched off, the next point is R again with the user's S and Markdown unchanged.
+  // A profile that has the packed host and no grammar bundle: its files are valued as with no tree, and the Settings channel offers the exact package. A request that is not the owner's confirmation of it installs nothing, and the confirmation installs that package alone from the registry, the bundle having no dependency, unselected, then selects it: the same watcher's next point and its selection are by the tree, the one grammar loaded once; switched off, the next point is as with no tree again with the user's S and Markdown unchanged.
   async lifecycle() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
@@ -172,8 +214,8 @@ const SCENARIOS = {
     await pointsAfter(call, live.id, 1);
     live.read('src/b.js');
     await pointsAfter(call, live.id, 2);
-    assert.equal(await apart(call, live.id, 'src/a.js', 1), false, 'with no grammar S is R');
-    assert.deepEqual((await fileOf(call, live.id, live.path('src/a.js'))).selectedLines, ALL);
+    await assertR(call, live, 'src/a.js', 1, false, 'with no grammar R is the head of the lines');
+    assert.deepEqual(await rSelected(call, live, 'src/a.js'), expectedR(live, 'src/a.js', false));
 
     // The status offers the package the host names, and nothing before the owner's confirmation reaches the registry for it.
     assert.deepEqual(await grammarStatus(call), { id: 'javascript', state: 'not-installed', install: { name: JAVASCRIPT.bundle, version: JAVASCRIPT.version } });
@@ -208,26 +250,26 @@ const SCENARIOS = {
     assert.deepEqual(await grammarStatus(call), { id: 'javascript', selected: true, state: 'ready' });
     assert.equal(loads, 1, 'the one grammar was loaded');
 
-    // The same watcher: the next point values b.js by symbol, a stored point keeps its value, the selection is by symbol, Markdown and the user's choice are what they were.
+    // The same watcher: the next point values b.js by the tree, a stored point keeps its value, the selection is by the tree, Markdown and the user's choice are what they were.
     live.read('src/c.js');
     await pointsAfter(call, live.id, 3);
-    assert.equal(await apart(call, live.id, 'src/b.js', 2), true, 'the file valued once the grammar stands is valued by symbol');
-    assert.equal(await apart(call, live.id, 'src/a.js', 1), false, 'a stored point is not recomputed');
-    assert.deepEqual((await fileOf(call, live.id, live.path('src/b.js'))).selectedLines, [5]);
+    await assertR(call, live, 'src/b.js', 2, true, 'the file valued once the grammar stands is valued by the tree');
+    await assertR(call, live, 'src/a.js', 1, false, 'a stored point is not recomputed');
+    assert.deepEqual(await rSelected(call, live, 'src/b.js'), expectedR(live, 'src/b.js', true));
 
-    // Switched off: nothing is uninstalled, the grammar is hidden, the next point is R.
+    // Switched off: nothing is uninstalled, the grammar is hidden, the next point is as with no tree.
     assert.deepEqual(await call('grammar/set', { group: 'javascript', enabled: false }), { ok: true, value: { outcome: 'disabled' } });
     assert.deepEqual(await grammarStatus(call), { id: 'javascript', selected: false, state: 'disabled' });
     assert.equal((await bundleOf(rig)).installed, true, 'the package stays installed');
     live.read('notes.md');
     await pointsAfter(call, live.id, 4);
-    assert.equal(await apart(call, live.id, 'src/c.js', 3), false, 'with the grammar off S is R again');
+    await assertR(call, live, 'src/c.js', 3, false, 'with the grammar off R is the head of the lines again');
     assert.equal(await tierOf(call, live.id, 'src/b.js'), 'S', 'the user\'s choice is kept');
-    assert.deepEqual((await fileOf(call, live.id, live.path('src/b.js'))).selectedLines, ALL);
+    assert.deepEqual(await rSelected(call, live, 'src/b.js'), expectedR(live, 'src/b.js', false));
     live.end();
     await pointsAfter(call, live.id, 5);
-    assert.equal(await apart(call, live.id, 'notes.md', 4), true, 'Markdown groups by section with no grammar');
-    assert.equal(await apart(call, live.id, 'src/b.js', 2), true, 'the point valued while the grammar stood keeps its symbols');
+    await assertR(call, live, 'notes.md', 4, true, 'Markdown has its sections with no grammar');
+    await assertR(call, live, 'src/b.js', 2, true, 'the point valued while the grammar stood keeps its tree\'s value');
     assert.equal((await until(call, 'status', live.id, () => true, 'status')).state, 'live');
 
     // Switched on again: no install, the grammar already validated is not loaded again.
@@ -235,13 +277,13 @@ const SCENARIOS = {
     assert.deepEqual(await call('grammar/set', { group: 'javascript', enabled: true }), { ok: true, value: { outcome: 'enabled' } });
     assert.equal(operations.filter(([method]) => method === 'installBundle').length, installs, 'nothing is installed');
     assert.equal(loads, 1, 'the validated grammar is reused');
-    assert.deepEqual((await fileOf(call, live.id, live.path('src/b.js'))).selectedLines, [5]);
+    assert.deepEqual(await rSelected(call, live, 'src/b.js'), expectedR(live, 'src/b.js', true));
     console.log(JSON.stringify({ provenance: published.provenance }));
     await ctx.fiber.dispose();
     await registry.close();
   },
 
-  // The grammar the installed package hands the host, and the host's selection by it, against the baseline's on the same inputs: the same symbols (names, declaration heads, ranges, depths) from the same text, and the same lines selected at S of each held file, JSX included. Whether the grammar bytes are upstream's is the provenance this scenario prints.
+  // The grammar the installed package hands the host, and the host's selection by it, against the baseline's on the same inputs: the same structure model from the same text, and the same lines selected at R, S and B of each held file, JSX included. Whether the grammar bytes are upstream's is the provenance this scenario prints.
   async equivalence() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
@@ -252,41 +294,16 @@ const SCENARIOS = {
     assert.deepEqual(await call('grammar/set', SET), { ok: true, value: { outcome: 'enabled', installed: true } });
 
     const entries = CORPUS.map(([ext, lines], index) => [`corpus/${index}${ext}`, lines]).filter(([, lines]) => lines.length > 0);
-    const live = sessionOver(ctx, 's-corpus', Object.fromEntries(entries));
-    for (const [name] of entries) live.read(name);
-    live.end();
-    await pointsAfter(call, live.id, entries.length + 1);
-    const { candidates } = (await call('score-candidates', { sessionId: live.id })).value.payload;
-    assert.equal((await call('user-overrides', { sessionId: live.id, scores: Object.fromEntries(candidates.map(({ key }) => [key, 'S'])) })).ok, true);
-
     // The grammar file as the package gives it, loaded by the baseline's own parser.
     await prepareSymbolGrammars();
-    const bytes = await ctx.get(JAVASCRIPT.service).asset(JS_ASSET);
-    const language = await loadGrammarBytes(bytes);
-    const baseline = createFileValuation({ tree: null, symbols: symbolPort, limits: { fileBytes: 10_000 }, budgets: FILE_SCORE_BUDGETS });
-    let outlined = 0;
-    let selected = 0;
-    for (const [name, lines] of entries) {
-      const path = live.path(name);
-      const text = readFileSync(path, 'utf8');
-      const ext = name.slice(name.lastIndexOf('.'));
-      const expected = extractSymbolInstances(text, ext);
-      assert.deepEqual(extractSymbolInstances(text, ext, language), expected, `${name}: symbols`);
-      outlined += expected.length;
-      const held = await fileOf(call, live.id, path);
-      const request = { resourceKey: path, text, lines: held.runs.flatMap(run => run.lines.map(line => line.number)), tier: 'S', ctp: CTP };
-      assert.equal(request.lines.length, text.split('\n').length - 1, `${name}: the whole file is held`);
-      assert.deepEqual(held.selectedLines, baseline.selectedLinesOf(request) ?? undefined, `${name}: lines selected at S`);
-      if (held.selectedLines !== undefined && held.selectedLines.length < request.lines.length) selected += 1;
-    }
-    assert.ok(outlined > 0, 'the corpus holds symbols');
-    assert.ok(selected > 0, 'some file is selected by symbol, not held whole');
-    console.log(JSON.stringify({ provenance: published.provenance, files: entries.length, symbols: outlined, selectedByS: selected }));
+    const language = await loadGrammarBytes(await ctx.get(JAVASCRIPT.service).asset(JS_ASSET));
+    const compared = await compareSessionWithBaseline(rig, 's-corpus', entries, () => language);
+    console.log(JSON.stringify({ provenance: published.provenance, ...compared }));
     await ctx.fiber.dispose();
     await registry.close();
   },
 
-  // A first install that does not end in an installed package: the registry lacks the bundle. It is not told as enabled, nothing is selected, S stays R, and once the registry has the bundle the same confirmation installs and enables.
+  // A first install that does not end in an installed package: the registry lacks the bundle. It is not told as enabled, nothing is selected, the files are valued as with no tree, and once the registry has the bundle the same confirmation installs and enables.
   async 'install-failure'() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
@@ -308,20 +325,20 @@ const SCENARIOS = {
     assert.equal(Object.hasOwn(manifestOfProfile(rig).dependencies ?? {}, JAVASCRIPT.bundle), false, 'no dependency was saved');
     assert.equal(bundlesOf(rig).includes(JAVASCRIPT.bundle), false, 'nothing is selected');
     assert.equal(operations.some(([method]) => method === 'setBundleEnabled'), false, 'nothing was selected through the manager');
-    assert.equal(await apart(call, live.id, 'src/b.js', 2), false, 'S is R');
+    await assertR(call, live, 'src/b.js', 2, false, 'valued as with no tree');
 
     registry.publish(published.bundle);
     assert.deepEqual(await call('grammar/set', SET), { ok: true, value: { outcome: 'enabled', installed: true } });
     assert.deepEqual(await grammarStatus(call), { id: 'javascript', selected: true, state: 'ready' });
     live.read('notes.md');
     await pointsAfter(call, live.id, 4);
-    assert.equal(await apart(call, live.id, 'src/c.js', 3), true, 'the point after the grammar stands is by symbol');
+    await assertR(call, live, 'src/c.js', 3, true, 'the point after the grammar stands is by the tree');
     console.log(JSON.stringify({ provenance: published.provenance }));
     await ctx.fiber.dispose();
     await registry.close();
   },
 
-  // A bundle that mounts and whose grammar file is no grammar: the host tells the reason and the file, writes one line, and leaves the watcher live with S as R; the selection stays saved and the owner can switch the bundle off.
+  // A bundle that mounts and whose grammar file is no grammar: the host tells the reason and the file, writes one line, and leaves the watcher live with the files valued as with no tree; the selection stays saved and the owner can switch the bundle off.
   async 'invalid-grammar'() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
@@ -340,8 +357,8 @@ const SCENARIOS = {
     assert.equal(activeRow(ctx, 'session-watcher-grammar-javascript'), true, 'the bundle itself is mounted');
     live.read('src/c.js');
     await pointsAfter(call, live.id, 3);
-    assert.equal(await apart(call, live.id, 'src/b.js', 2), false, 'S is R');
-    assert.deepEqual((await fileOf(call, live.id, live.path('src/b.js'))).selectedLines, ALL);
+    await assertR(call, live, 'src/b.js', 2, false, 'valued as with no tree');
+    assert.deepEqual(await rSelected(call, live, 'src/b.js'), expectedR(live, 'src/b.js', false));
     assert.equal((await until(call, 'status', live.id, () => true, 'status')).state, 'live', 'the watcher stays live');
     assert.equal((await call('grammar/status', {})).ok, true, 'the host answers on');
 
@@ -352,7 +369,7 @@ const SCENARIOS = {
     await registry.close();
   },
 
-  // The handoff a session prepares and a session loads it from, over the real HMR lifecycle: the same watcher keeps S for the files, and the ranges a prepared handoff keeps, as the next session reads them delivered by `/sw-load`, are the whole files while no grammar stands, the declarations alone once the grammar the owner confirmed is validated, and the whole files again once it is switched off, the user's S untouched. Which lines S keeps is the selection the baseline makes of the file now (`selectedLinesOf`); the tokens the handoff states are read at the last point, which this does not compare.
+  // The handoff a session prepares and a session loads it from, over the real HMR lifecycle: the same watcher keeps R for the files, and the ranges a prepared handoff keeps, as the next session reads them delivered by `/sw-load`, are the head of the lines while no grammar stands, the declarations once the grammar the owner confirmed is validated, and the head of the lines again once it is switched off, the user's R untouched. Which lines R keeps is written out from the fill's rule (`rLinesOf`); the tokens the handoff states are read at the last point, which this does not compare.
   async handoff() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
@@ -391,13 +408,13 @@ const SCENARIOS = {
       return agent;
     };
 
-    // The author reads the two JavaScript files and Markdown, and chooses S for the JavaScript ones.
+    // The author reads the two JavaScript files and Markdown, and chooses R for the JavaScript ones.
     const author = await created('s-handoff-author');
     const sessionId = author.session.id;
     for (const name of ['src/a.js', 'src/b.js', 'notes.md']) await turnOf(author, llm, `tool:read ${JSON.stringify({ file_path: join(cwd, name) })}`);
     const { candidates } = (await call('score-candidates', { sessionId })).value.payload;
     const keyOf = name => candidates.find(candidate => candidate.key.endsWith(name)).key;
-    assert.equal((await call('user-overrides', { sessionId, scores: { [keyOf('src/a.js')]: 'S', [keyOf('src/b.js')]: 'S' } })).ok, true);
+    assert.equal((await call('user-overrides', { sessionId, scores: { [keyOf('src/a.js')]: 'R', [keyOf('src/b.js')]: 'R' } })).ok, true);
 
     // What `prepare_handoff` keeps, as the real tool runtime answers it, and what `/sw-load` hands a fresh session of it: the payload's entries and the ranges of the reads that follow it.
     let loads = 0;
@@ -423,36 +440,38 @@ const SCENARIOS = {
         notes: [entry('notes.md')?.lines, rangesOf('notes.md')],
       };
     };
-    const WHOLE = [[1, 5]];
-    const DECLARATIONS = [[5, 5]];
+    const rangesOfLines = numbers => numbers.map(number => [number, number]);
+    const TRUNCATED = rangesOfLines(rLinesOf('src/a.js', FILES['src/a.js'], false));
+    const DECLARATIONS = rangesOfLines(rLinesOf('src/a.js', FILES['src/a.js'], true));
+    assert.notDeepEqual(TRUNCATED, DECLARATIONS, 'precondition: R tells the tree apart on these files');
 
-    // No grammar: S is R for the JavaScript files, so the whole files are kept.
+    // No grammar: R keeps the head of the lines of the JavaScript files.
     const before = await handoffNow();
-    assert.deepEqual(before.js, [[WHOLE, WHOLE], [WHOLE, WHOLE]], 'with no grammar S keeps the whole file');
+    assert.deepEqual(before.js, [[TRUNCATED, TRUNCATED], [TRUNCATED, TRUNCATED]], 'with no grammar R keeps the head of the lines');
     assert.deepEqual(before.notes[0], before.notes[1]);
     assert.ok(before.notes[0].length > 0, 'Markdown is kept');
 
     // The owner's confirmation installs, selects and validates the grammar: the next handoff keeps the declarations.
     assert.deepEqual(await call('grammar/set', SET), { ok: true, value: { outcome: 'enabled', installed: true } });
     const during = await handoffNow();
-    assert.deepEqual(during.js, [[DECLARATIONS, DECLARATIONS], [DECLARATIONS, DECLARATIONS]], 'with the grammar standing S keeps the declaration');
+    assert.deepEqual(during.js, [[DECLARATIONS, DECLARATIONS], [DECLARATIONS, DECLARATIONS]], 'with the grammar standing R keeps the declaration');
     assert.deepEqual(during.notes, before.notes, 'Markdown is kept as it was');
     assert.equal(during.kept, before.kept, 'the same files are kept');
-    assert.equal((await tierOf(call, sessionId, 'src/a.js')), 'S', 'the user\'s choice');
+    assert.equal((await tierOf(call, sessionId, 'src/a.js')), 'R', 'the user\'s choice');
 
-    // Switched off, the handoff is R again with the user's S unchanged.
+    // Switched off, the handoff keeps the head of the lines again with the user's R unchanged.
     assert.deepEqual(await call('grammar/set', { group: 'javascript', enabled: false }), { ok: true, value: { outcome: 'disabled' } });
     const after = await handoffNow();
-    assert.deepEqual(after.js, before.js, 'switched off S keeps the whole file again');
+    assert.deepEqual(after.js, before.js, 'switched off R keeps the head of the lines again');
     assert.deepEqual(after.notes, before.notes);
-    assert.equal((await tierOf(call, sessionId, 'src/a.js')), 'S', 'the user\'s choice is kept');
+    assert.equal((await tierOf(call, sessionId, 'src/a.js')), 'R', 'the user\'s choice is kept');
     assert.notEqual(new Set([before.token, during.token, after.token]).size, 1);
     console.log(JSON.stringify({ provenance: published.provenance, ranges: { before: before.js[0], during: during.js[0], after: after.js[0] }, markdown: before.notes }));
     await ctx.fiber.dispose();
     await registry.close();
   },
 
-  // A grammar file the installed parser core loads as a language and refuses to set, as its ABI is outside the range the core takes: the host's answer is the invalid grammar's, one line and no path, and the watcher stays live with S as R. The file is shown to be that against the installed core itself, with no host code.
+  // A grammar file the installed parser core loads as a language and refuses to set, as its ABI is outside the range the core takes: the host's answer is the invalid grammar's, one line and no path, and the watcher stays live with the files valued as with no tree. The file is shown to be that against the installed core itself, with no host code.
   async 'abi-rejected'() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
@@ -476,8 +495,8 @@ const SCENARIOS = {
 
     live.read('src/c.js');
     await pointsAfter(call, live.id, 3);
-    assert.equal(await apart(call, live.id, 'src/b.js', 2), false, 'S is R');
-    assert.deepEqual((await fileOf(call, live.id, live.path('src/b.js'))).selectedLines, ALL);
+    await assertR(call, live, 'src/b.js', 2, false, 'valued as with no tree');
+    assert.deepEqual(await rSelected(call, live, 'src/b.js'), expectedR(live, 'src/b.js', false));
     assert.equal((await until(call, 'status', live.id, () => true, 'status')).state, 'live', 'the watcher stays live');
     assert.deepEqual(await call('grammar/set', { group: 'javascript', enabled: false }), { ok: true, value: { outcome: 'disabled' } });
     console.log(JSON.stringify({ provenance: published.provenance, abi: language.abiVersion, supported: core.LANGUAGE_VERSION }));
@@ -485,7 +504,7 @@ const SCENARIOS = {
     await registry.close();
   },
 
-  // A bundle that mounts and whose grammar file is not in its package at all: the host tells it as a file the bundle could not give, apart from a file that is no grammar, with the file named and no path, writes one line, and leaves the watcher live with S as R; the selection stays saved and the owner can switch the bundle off.
+  // A bundle that mounts and whose grammar file is not in its package at all: the host tells it as a file the bundle could not give, apart from a file that is no grammar, with the file named and no path, writes one line, and leaves the watcher live with the files valued as with no tree; the selection stays saved and the owner can switch the bundle off.
   async 'missing-asset'() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
@@ -505,8 +524,8 @@ const SCENARIOS = {
     assert.equal(activeRow(ctx, 'session-watcher-grammar-javascript'), true, 'the bundle itself is mounted');
     live.read('src/c.js');
     await pointsAfter(call, live.id, 3);
-    assert.equal(await apart(call, live.id, 'src/b.js', 2), false, 'S is R');
-    assert.deepEqual((await fileOf(call, live.id, live.path('src/b.js'))).selectedLines, ALL);
+    await assertR(call, live, 'src/b.js', 2, false, 'valued as with no tree');
+    assert.deepEqual(await rSelected(call, live, 'src/b.js'), expectedR(live, 'src/b.js', false));
     assert.equal((await until(call, 'status', live.id, () => true, 'status')).state, 'live', 'the watcher stays live');
 
     assert.deepEqual(await call('grammar/set', { group: 'javascript', enabled: false }), { ok: true, value: { outcome: 'disabled' } });
@@ -553,7 +572,7 @@ const SCENARIOS = {
     console.log(JSON.stringify({ kinds: ['import', 'mount'] }));
   },
 
-  // A profile that applies changes only at its next start: the confirmation installs the package and saves the selection, answers restart-required, and the status says what is saved apart from what runs, S staying R; a profile started with that saved state has the grammar standing, and a switch off there is saved while the grammar keeps standing until the next start.
+  // A profile that applies changes only at its next start: the confirmation installs the package and saves the selection, answers restart-required, and the status says what is saved apart from what runs, the files valued as with no tree; a profile started with that saved state has the grammar standing, and a switch off there is saved while the grammar keeps standing until the next start.
   async 'no-hmr'() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
@@ -576,7 +595,7 @@ const SCENARIOS = {
     assert.equal(activeRow(before.ctx, 'session-watcher-grammar-javascript'), false, 'the bundle is not mounted');
     live.read('src/c.js');
     await pointsAfter(before.call, live.id, 3);
-    assert.equal(await apart(before.call, live.id, 'src/b.js', 2), false, 'S is R until the start');
+    await assertR(before.call, live, 'src/b.js', 2, false, 'valued as with no tree until the start');
     await before.ctx.fiber.dispose();
 
     // The next start: the profile as the first one saved it.
@@ -589,12 +608,12 @@ const SCENARIOS = {
     again.read('src/b.js');
     again.read('src/c.js');
     await pointsAfter(after.call, again.id, 3);
-    assert.equal(await apart(after.call, again.id, 'src/b.js', 2), true, 'S is by symbol');
+    await assertR(after.call, again, 'src/b.js', 2, true, 'valued by the tree');
     assert.deepEqual(await after.call('grammar/set', { group: 'javascript', enabled: false }), { ok: true, value: { outcome: 'restart-required' } });
     assert.deepEqual(await grammarStatus(after.call), { id: 'javascript', selected: false, state: 'ready' }, 'saved off and the grammar still standing until the next start');
     again.read('notes.md');
     await pointsAfter(after.call, again.id, 4);
-    assert.equal(await apart(after.call, again.id, 'src/c.js', 3), true, 'what runs is unchanged until the start');
+    await assertR(after.call, again, 'src/c.js', 3, true, 'what runs is unchanged until the start');
     console.log(JSON.stringify({ provenance: published.provenance }));
     await second.ctx.fiber.dispose();
     await registry.close();
@@ -646,40 +665,50 @@ function probeFiles(names) {
 }
 
 /**
- * What the grammar files the bundles of `ids` hand the host give, and the host's selection by them, against the baseline's on the same inputs: for every text of the groups' corpora the same symbols (names, declaration heads, ranges, depths) and the same lines selected at S of the file held whole. The grammar bytes are those the host itself was handed by each provider, loaded by the baseline's own parser.
+ * A session of the host's that reads every text of `entries` whole, against the baseline on the same inputs: for each text the structure model the baseline's own parser gives it with the grammar `languageOf(ext)` the host was handed, the same as the baseline's with its own grammar, and the lines the drawer marks at R, S and B the baseline's `selectedLinesOf` at the thresholds the composition runs with. Answers how many texts have a model with a head and how many selections take fewer lines than are held, so that the comparison is not one of empty structures.
  */
-async function compareWithBaseline(rig, ids) {
+async function compareSessionWithBaseline(rig, id, entries, languageOf) {
   const { ctx, call } = rig;
-  const entries = ids.flatMap(id => GROUP_CORPUS[id].map(([ext, lines], index) => [`corpus/${id}-${index}${ext}`, lines])).filter(([, lines]) => lines.length > 0);
-  const live = sessionOver(ctx, `s-corpus-${ids.join('-')}`, Object.fromEntries(entries));
+  const live = sessionOver(ctx, id, Object.fromEntries(entries));
   for (const [name] of entries) live.read(name);
   live.end();
   await pointsAfter(call, live.id, entries.length + 1);
   const { candidates } = (await call('score-candidates', { sessionId: live.id })).value.payload;
-  assert.equal((await call('user-overrides', { sessionId: live.id, scores: Object.fromEntries(candidates.map(({ key }) => [key, 'S'])) })).ok, true);
-
-  await prepareSymbolGrammars();
-  const languages = {};
-  for (const id of ids) for (const [ext, asset] of Object.entries(ASSET_OF[id])) languages[ext] = await loadGrammarBytes(await ctx.get(groupOf(id).service).asset(asset));
-  const baseline = createFileValuation({ tree: null, symbols: symbolPort, limits: { fileBytes: 10_000 }, budgets: FILE_SCORE_BUDGETS });
+  const baseline = createFileValuation({ tree: null, symbols: symbolPort, limits: { fileBytes: 10_000 }, thresholds: FILE_FILL_THRESHOLDS, onDiagnostic: () => {} });
   let outlined = 0;
-  let selected = 0;
-  for (const [name, lines] of entries) {
+  let narrowed = 0;
+  for (const [name] of entries) {
     const path = live.path(name);
     const text = readFileSync(path, 'utf8');
     const ext = name.slice(name.lastIndexOf('.'));
-    const expected = extractSymbolInstances(text, ext);
-    assert.deepEqual(extractSymbolInstances(text, ext, languages[ext]), expected, `${name}: symbols`);
-    outlined += expected.length;
-    const held = await fileOf(call, live.id, path);
-    const request = { resourceKey: path, text, lines: held.runs.flatMap(run => run.lines.map(line => line.number)), tier: 'S', ctp: CTP };
-    assert.equal(request.lines.length, text.split('\n').length - 1, `${name}: the whole file is held`);
-    assert.deepEqual(held.selectedLines, baseline.selectedLinesOf(request) ?? undefined, `${name}: lines selected at S`);
-    if (held.selectedLines !== undefined && held.selectedLines.length < request.lines.length) selected += 1;
+    const expected = extractStructure(text, ext);
+    assert.deepEqual(extractStructure(text, ext, languageOf(ext)), expected, `${name}: structure`);
+    if (expected.some(item => item.head)) outlined += 1;
+    const key = candidates.find(candidate => candidate.key === path)?.key;
+    assert.ok(key, `${name} is a candidate`);
+    for (const tier of ['R', 'S', 'B']) {
+      assert.equal((await call('user-overrides', { sessionId: live.id, scores: { [key]: tier } })).ok, true);
+      const held = await fileOf(call, live.id, path);
+      const request = { resourceKey: path, text, lines: held.runs.flatMap(run => run.lines.map(line => line.number)), tier };
+      assert.equal(request.lines.length, text.split('\n').length - 1, `${name}: the whole file is held`);
+      assert.deepEqual(held.selectedLines, baseline.selectedLinesOf(request) ?? undefined, `${name}: lines selected at ${tier}`);
+      if (held.selectedLines !== undefined && held.selectedLines.length < request.lines.length) narrowed += 1;
+    }
   }
-  assert.ok(outlined > 0, 'the corpora hold symbols');
-  assert.ok(selected > 0, 'some file is selected by symbol, not held whole');
-  return { files: entries.length, symbols: outlined, selectedByS: selected };
+  assert.ok(outlined > 0, 'the corpus holds texts with a head');
+  assert.ok(narrowed > 0, 'some tier selects fewer lines than are held of some file');
+  return { files: entries.length, outlined, narrowed };
+}
+
+/**
+ * What the grammar files the bundles of `ids` hand the host give, and the host's selection by them, against the baseline's on the same inputs (`compareSessionWithBaseline`), for every text of the groups' corpora. The grammar bytes are those the host itself was handed by each provider, loaded by the baseline's own parser.
+ */
+async function compareWithBaseline(rig, ids) {
+  const entries = ids.flatMap(id => GROUP_CORPUS[id].map(([ext, lines], index) => [`corpus/${id}-${index}${ext}`, lines])).filter(([, lines]) => lines.length > 0);
+  await prepareSymbolGrammars();
+  const languages = {};
+  for (const id of ids) for (const [ext, asset] of Object.entries(ASSET_OF[id])) languages[ext] = await loadGrammarBytes(await rig.ctx.get(groupOf(id).service).asset(asset));
+  return compareSessionWithBaseline(rig, `s-corpus-${ids.join('-')}`, entries, ext => languages[ext]);
 }
 
 /** The installed profile of the groups every scenario below starts from: the registry holds every group's bundle, so a request for one that was not asked to be installed is told by the registry's own record. */
@@ -691,7 +720,7 @@ async function profileOverAllGroups(options = {}) {
   return { ...await profileWithHost(registry), published };
 }
 
-// One group's install through the real manager, Loader and HMR, by the group's own confirmation: nothing is requested for it or any other group before the confirmation, the confirmation requests that group's bundle alone, which carries its grammar files, and the files of its extensions are then valued and selected by symbol, as the baseline does, until it is switched off.
+// One group's install through the real manager, Loader and HMR, by the group's own confirmation: nothing is requested for it or any other group before the confirmation, the confirmation requests that group's bundle alone, which carries its grammar files, and the files of its extensions are then valued and selected by the tree, as the baseline does, until it is switched off.
 async function groupLifecycle(id) {
   const group = groupOf(id);
   const rig = await profileOverAllGroups();
@@ -709,8 +738,8 @@ async function groupLifecycle(id) {
   live.read(a);
   live.read(b);
   await pointsAfter(call, live.id, 2);
-  assert.equal(await apart(call, live.id, a, 1), false, 'with no grammar S is R');
-  assert.deepEqual((await fileOf(call, live.id, live.path(a))).selectedLines, ALL);
+  await assertR(call, live, a, 1, false, 'with no grammar R is the head of the lines');
+  assert.deepEqual(await rSelected(call, live, a), expectedR(live, a, false));
 
   // Every group is offered at its own package and version, and nothing before the owner's confirmation reaches the registry for any of them.
   for (const each of GROUP_IDS) assert.deepEqual(await statusOf(call, each), { id: each, state: 'not-installed', install: { name: groupOf(each).bundle, version: groupOf(each).version } }, each);
@@ -743,28 +772,28 @@ async function groupLifecycle(id) {
   for (const each of GROUP_IDS.filter(other => other !== id)) assert.deepEqual(await statusOf(call, each), { id: each, state: 'not-installed', install: { name: groupOf(each).bundle, version: groupOf(each).version } }, `${each} is untouched`);
   assert.equal(loads, group.assets.length, 'each grammar file of the group was loaded once and no other');
 
-  // The same watcher: the next points value the files of the group by symbol, a stored point keeps its value, and the selection is by symbol.
+  // The same watcher: the next points value the files of the group by the tree, a stored point keeps its value, and the selection is by the tree.
   live.read(c);
   await pointsAfter(call, live.id, 3);
-  assert.equal(await apart(call, live.id, b, 2), true, `${b} is valued by symbol once the grammar stands`);
-  assert.equal(await apart(call, live.id, a, 1), false, 'a stored point is not recomputed');
+  await assertR(call, live, b, 2, true, `${b} is valued by the tree once the grammar stands`);
+  await assertR(call, live, a, 1, false, 'a stored point is not recomputed');
   live.read(notes);
   await pointsAfter(call, live.id, 4);
-  assert.equal(await apart(call, live.id, c, 3), true, `${c} is valued by symbol`);
-  assert.deepEqual((await fileOf(call, live.id, live.path(b))).selectedLines, [5]);
-  assert.deepEqual((await fileOf(call, live.id, live.path(c))).selectedLines, [5]);
+  await assertR(call, live, c, 3, true, `${c} is valued by the tree`);
+  assert.deepEqual(await rSelected(call, live, b), expectedR(live, b, true));
+  assert.deepEqual(await rSelected(call, live, c), expectedR(live, c, true));
   const compared = await compareWithBaseline(rig, [id]);
 
-  // Switched off: the grammar is hidden, nothing is uninstalled, the next point is R, and Markdown and the user's choice are as they were.
+  // Switched off: the grammar is hidden, nothing is uninstalled, the next point is as with no tree, and Markdown and the user's choice are as they were.
   assert.deepEqual(await call('grammar/set', { group: id, enabled: false }), { ok: true, value: { outcome: 'disabled' } });
   assert.deepEqual(await statusOf(call, id), { id, selected: false, state: 'disabled' });
   assert.equal((await rig.manager.listBundles()).find(each => each.name === group.bundle).installed, true, 'the package stays installed');
   live.end();
   await pointsAfter(call, live.id, 5);
   assert.equal(await tierOf(call, live.id, b), 'S', 'the user\'s choice is kept');
-  assert.deepEqual((await fileOf(call, live.id, live.path(b))).selectedLines, ALL);
-  assert.equal(await apart(call, live.id, notes, 4), true, 'Markdown groups by section');
-  assert.equal(await apart(call, live.id, b, 2), true, 'the point valued while the grammar stood keeps its symbols');
+  assert.deepEqual(await rSelected(call, live, b), expectedR(live, b, false));
+  await assertR(call, live, notes, 4, true, 'Markdown has its sections');
+  await assertR(call, live, b, 2, true, 'the point valued while the grammar stood keeps its tree\'s value');
   assert.equal((await until(call, 'status', live.id, () => true, 'status')).state, 'live');
   console.log(JSON.stringify({ group: id, exts, provenance: published.provenance, ...compared }));
   await ctx.fiber.dispose();
@@ -791,32 +820,32 @@ async function mixed() {
   await installOf('python');
   await installOf('typescript');
   assert.deepEqual(await statusOf(call, 'javascript'), { id: 'javascript', state: 'not-installed', install: { name: groupOf('javascript').bundle, version: groupOf('javascript').version } });
-  // TypeScript, TSX and Python values by symbol, JavaScript still as R, Markdown by section.
+  // TypeScript, TSX and Python value by the tree, JavaScript still as with no tree, Markdown by its sections.
   live.read(bJs);
   await pointsAfter(call, live.id, 7);
-  assert.deepEqual(await Promise.all([[aPy, 1], [aTs, 2], [aTsx, 4], [aMts, 5]].map(([name, point]) => apart(call, live.id, name, point))), [true, true, true, true], 'the installed groups value by symbol');
-  assert.equal(await apart(call, live.id, aJs, 3), false, 'JavaScript is not installed: S is R');
-  assert.equal(await apart(call, live.id, notes, 6), true, 'Markdown groups by section');
+  for (const [name, point] of [[aPy, 1], [aTs, 2], [aTsx, 4], [aMts, 5]]) await assertR(call, live, name, point, true, `${name}: the installed groups value by the tree`);
+  await assertR(call, live, aJs, 3, false, 'JavaScript is not installed: valued as with no tree');
+  await assertR(call, live, notes, 6, true, 'Markdown has its sections');
 
   await installOf('javascript');
   const compared = await compareWithBaseline(rig, GROUP_IDS);
   live.read(bTs);
   await pointsAfter(call, live.id, 8);
-  assert.equal(await apart(call, live.id, bJs, 7), true, 'JavaScript is valued by symbol once it is installed');
-  assert.equal(await apart(call, live.id, aJs, 3), false, 'its earlier point is not recomputed');
-  for (const [name, lines] of [[aPy, [5]], [aTs, [5]], [aJs, [5]], [aTsx, [5]], [aMts, [5]]]) assert.deepEqual((await fileOf(call, live.id, live.path(name))).selectedLines, lines, `${name}: selected by symbol now`);
+  await assertR(call, live, bJs, 7, true, 'JavaScript is valued by the tree once it is installed');
+  await assertR(call, live, aJs, 3, false, 'its earlier point is not recomputed');
+  for (const name of [aPy, aTs, aJs, aTsx, aMts]) assert.deepEqual(await rSelected(call, live, name), expectedR(live, name, true), `${name}: selected by the tree now`);
 
   // Switching TypeScript off leaves JavaScript and Python standing.
   assert.deepEqual(await call('grammar/set', { group: 'typescript', enabled: false }), { ok: true, value: { outcome: 'disabled' } });
   live.read(bPy);
   await pointsAfter(call, live.id, 9);
-  assert.equal(await apart(call, live.id, bTs, 8), false, 'TypeScript is off: S is R');
+  await assertR(call, live, bTs, 8, false, 'TypeScript is off: valued as with no tree');
   live.end();
   await pointsAfter(call, live.id, 10);
-  assert.equal(await apart(call, live.id, bPy, 9), true, 'Python is valued by symbol');
-  assert.equal(await apart(call, live.id, aTs, 2), true, 'the point valued while TypeScript stood keeps its symbols');
-  assert.deepEqual((await fileOf(call, live.id, live.path(aTsx))).selectedLines, ALL);
-  assert.deepEqual((await fileOf(call, live.id, live.path(aPy))).selectedLines, [5]);
+  await assertR(call, live, bPy, 9, true, 'Python is valued by the tree');
+  await assertR(call, live, aTs, 2, true, 'the point valued while TypeScript stood keeps its tree\'s value');
+  assert.deepEqual(await rSelected(call, live, aTsx), expectedR(live, aTsx, false));
+  assert.deepEqual(await rSelected(call, live, aPy), expectedR(live, aPy, true));
   assert.deepEqual(await Promise.all(['javascript', 'typescript', 'python'].map(each => statusOf(call, each))), [
     { id: 'javascript', selected: true, state: 'ready' }, { id: 'typescript', selected: false, state: 'disabled' }, { id: 'python', selected: true, state: 'ready' },
   ]);
@@ -842,10 +871,10 @@ async function tsxFailure() {
 
   live.read('pad.md');
   await pointsAfter(call, live.id, names.length);
-  assert.deepEqual(await Promise.all([[aTs, 1], [aTsx, 2]].map(([name, point]) => apart(call, live.id, name, point))), [false, false], 'the group is down whole: S is R for .ts and .tsx alike');
-  assert.deepEqual(await Promise.all([[aJs, 3], [aPy, 4]].map(([name, point]) => apart(call, live.id, name, point))), [true, true], 'the other groups value by symbol');
-  assert.equal(await apart(call, live.id, notes, 5), true, 'Markdown groups by section');
-  for (const [name, lines] of [[aTs, ALL], [aTsx, ALL], [aJs, [5]], [aPy, [5]]]) assert.deepEqual((await fileOf(call, live.id, live.path(name))).selectedLines, lines, name);
+  for (const [name, point] of [[aTs, 1], [aTsx, 2]]) await assertR(call, live, name, point, false, `${name}: the group is down whole, .ts and .tsx alike valued as with no tree`);
+  for (const [name, point] of [[aJs, 3], [aPy, 4]]) await assertR(call, live, name, point, true, `${name}: the other groups value by the tree`);
+  await assertR(call, live, notes, 5, true, 'Markdown has its sections');
+  for (const [name, tree] of [[aTs, false], [aTsx, false], [aJs, true], [aPy, true]]) assert.deepEqual(await rSelected(call, live, name), expectedR(live, name, tree), name);
   assert.equal((await until(call, 'status', live.id, () => true, 'status')).state, 'live', 'the watcher stays live');
   assert.equal((await call('grammar/status', {})).ok, true, 'the host answers on');
 

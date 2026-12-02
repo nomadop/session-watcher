@@ -102,10 +102,10 @@ const discardBtn = page => page.locator('#sw-buckets .bucket-discard-btn');
 const published = page => page.evaluate(() => window.__published);
 const settle = page => page.waitForTimeout(150);
 
-test('文件控件按 A → N → R → S → A 轮换，点击和键盘都能反复操作，转一圈回到正式档就没有草稿', async ({ page }) => {
+test('文件控件按 A → N → R → S → B → A 轮换，点击和键盘都能反复操作，转一圈回到正式档就没有草稿', async ({ page }) => {
   await setupPage(page);
   await expect(controlOf(page, A)).toHaveAttribute('data-tier', 'A');
-  for (const expected of ['N', 'R', 'S', 'A']) {
+  for (const expected of ['N', 'R', 'S', 'B', 'A']) {
     await controlOf(page, A).click();
     await expect(controlOf(page, A)).toHaveAttribute('data-tier', expected);
   }
@@ -115,7 +115,7 @@ test('文件控件按 A → N → R → S → A 轮换，点击和键盘都能�
 
   // The keyboard drives the same cycle from the row, and the focus stays on it across the redraws the draft causes.
   await rowOf(page, A).focus();
-  for (const expected of ['N', 'R', 'S', 'A']) {
+  for (const expected of ['N', 'R', 'S', 'B', 'A']) {
     await page.keyboard.press('Space');
     await expect(controlOf(page, A)).toHaveAttribute('data-tier', expected);
     await expect(rowOf(page, A)).toBeFocused();
@@ -124,9 +124,55 @@ test('文件控件按 A → N → R → S → A 轮换，点击和键盘都能�
   await controlOf(page, B).click();
   await expect(controlOf(page, B)).toHaveAttribute('data-tier', 'S');
   await controlOf(page, B).click();
+  await expect(controlOf(page, B)).toHaveAttribute('data-tier', 'B');
+  await controlOf(page, B).click();
   await expect(controlOf(page, B)).toHaveAttribute('data-tier', 'A');
   await controlOf(page, B).click();
   await expect(controlOf(page, B)).toHaveAttribute('data-tier', 'N');
+});
+
+test('B 档：控件显示 B 并按计算样式与其余四档区分，提示说它保留什么、下一档是 A；预览和 Apply 都带 B', async ({ page }) => {
+  const { applies, previews } = await setupPage(page);
+  const look = key => controlOf(page, key).evaluate(el => {
+    const style = getComputedStyle(el);
+    return { text: el.textContent, borderStyle: style.borderTopStyle, border: style.borderTopColor, color: style.color, background: style.backgroundColor, title: el.title };
+  });
+  const seen = { A: await look(A), N: await look(C), R: await look(B), S: await look(D) };
+  await controlOf(page, D).click();
+  await expect(controlOf(page, D)).toHaveAttribute('data-tier', 'B');
+  const b = await look(D);
+  expect(b.text).toBe('B');
+  expect(b.borderStyle).toBe('solid');
+  expect(b.background).toBe('rgba(0, 0, 0, 0)');
+  expect(b.color).toBe(b.border);
+  // B's outline colour is none of N's, R's or S's, and unlike A's mark it has no fill.
+  for (const other of [seen.N, seen.R, seen.S]) expect(b.border).not.toBe(other.border);
+  expect(b.background).not.toBe(seen.A.background);
+  expect(b.title).toMatch(/^Tier B: .*Click for A\.$/);
+  for (const stale of [/symbol/i, /clipped/i, /head and tail/i]) expect(b.title).not.toMatch(stale);
+  await expect(rowOf(page, D)).toHaveClass(/is-pending/);
+  await expect.poll(() => previews.at(-1)).toEqual({ scores: { [D]: 'B' } });
+  await applyBtn(page).click();
+  await expect.poll(() => applies.length).toBe(1);
+  expect(applies[0]).toEqual({ scores: { [D]: 'B' } });
+});
+
+test('B 档的文件：控件按正式档显示 B，下一档回 A，抽屉标出主机给的所选行，那是已归因行的子集', async ({ page }) => {
+  const atB = { ...BUCKETS, paths: BUCKETS.paths.map(row => (row.path === A ? { ...row, tier: 'B' } : row)) };
+  const { files } = await setupPage(page, { buckets: () => atB });
+  await expect(controlOf(page, A)).toHaveAttribute('data-tier', 'B');
+  await expect(rowOf(page, A)).not.toHaveClass(/is-pending/);
+  await controlOf(page, A).click();
+  await expect(controlOf(page, A)).toHaveAttribute('data-tier', 'A');
+  await controlOf(page, A).click();
+  await expect(controlOf(page, A)).toHaveAttribute('data-tier', 'N');
+  await rowOf(page, A).locator('.bucket-name').click();
+  expect(files).toEqual([{ path: A }]);
+  const drawer = page.locator('.sw-filedrawer');
+  // The lines the stub's host selects are 2 and 6 of the held 2, 3 and 6; line 3 is held and not selected.
+  await expect(drawer.locator('.sw-fl-row[data-counted] .sw-fl-n')).toHaveText(['2', '6']);
+  await expect(drawer.locator('.sw-fl-row:not([data-counted]) .sw-fl-n')).toHaveText(['3']);
+  await expect(drawer.locator('.sw-filedrawer-counted')).toContainText('2 of 3');
 });
 
 test('skill 只在 A 和 N 之间切换，键盘同样', async ({ page }) => {
@@ -239,9 +285,7 @@ test('只有待提交的行有淡底：整行不按正式档染色，N 也不压
   await expect.poll(async () => rowOf(page, B).evaluate(row => getComputedStyle(row).backgroundColor)).not.toBe(await rowOf(page, A).evaluate(row => getComputedStyle(row).backgroundColor));
   // A directory submits no key, so it carries no pending mark of its own.
   await expect(dirRow(page, 'src')).not.toHaveClass(/is-pending/);
-  await controlOf(page, B).click();
-  await controlOf(page, B).click();
-  await controlOf(page, B).click();
+  for (let step = 0; step < 4; step += 1) await controlOf(page, B).click();
   await expect(controlOf(page, B)).toHaveAttribute('data-tier', 'R');
   await expect(rowOf(page, B)).not.toHaveClass(/is-pending/);
 });
@@ -250,10 +294,7 @@ test('只有 Apply 才交付：草稿只发改动的键，不动的键不发，�
   const { applies } = await setupPage(page);
   await controlOf(page, A).click();
   await controlOf(page, TDD).click();
-  await controlOf(page, E).click();
-  await controlOf(page, E).click();
-  await controlOf(page, E).click();
-  await controlOf(page, E).click();
+  for (let step = 0; step < 5; step += 1) await controlOf(page, E).click();
   await settle(page);
   expect(applies).toEqual([]);
   await expect(applyBtn(page)).toBeVisible();

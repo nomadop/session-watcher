@@ -479,7 +479,7 @@ describe('per-point file values', () => {
     const valueFiles = (args) => {
       calls.push(args);
       return answer ? answer(args) : args.resourceKeys.map(resourceKey => ({
-        resourceKey, R: calls.length, S: calls.length, A: calls.length,
+        resourceKey, R: calls.length, S: calls.length, B: calls.length, A: calls.length,
       }));
     };
     return { calls, valueFiles };
@@ -508,7 +508,7 @@ describe('per-point file values', () => {
 
     assert.deepEqual(typesOf(projected), ['file-values', 'step']);
     assert.deepEqual(projected.records[0], {
-      type: 'file-values', values: [{ resourceKey: 'a.js', R: 1, S: 1, A: 1 }, { resourceKey: 'b.js', R: 1, S: 1, A: 1 }],
+      type: 'file-values', values: [{ resourceKey: 'a.js', R: 1, S: 1, B: 1, A: 1 }, { resourceKey: 'b.js', R: 1, S: 1, B: 1, A: 1 }],
     });
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].resourceKeys, ['a.js', 'b.js']);

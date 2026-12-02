@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { advanceOf, createHandoffGate, GATE_TAIL, gateReplyOf, pendingAlertOf } from '../dsh/src/handoff-gate.js';
+import { advanceOf, createHandoffGate, GATE_TAIL, GATE_TAIL_STRICT, gateReplyOf, pendingAlertOf } from '../dsh/src/handoff-gate.js';
 
 const none = { epoch: false, marker: null, summarized: false, scored: false, autoEntry: false, walletAlert: null, gateVerdict: null };
-const alert = (epoch, lap) => ({ ...none, walletAlert: { epoch, lap } });
+const alert = (epoch, lap, lamp = 'green') => ({ ...none, walletAlert: { epoch, lap, lamp } });
 const verdict = (alertSeq, decision = 'CONTINUE') => ({ ...none, gateVerdict: { alertSeq, decision } });
 const handoff = alertSeq => verdict(alertSeq, 'HANDOFF');
 const summarized = { ...none, summarized: true };
@@ -124,8 +124,8 @@ test('a handoff stands while the gate asks nothing for another reminder: the gat
 
 // ── What a call that finished comes to ───────────────────────────────────────────────────────────────────────
 
-// The gate over one pending reminder (seq 1), its call entry a function of the request's signal answering a call that finished with `text`; `recording` keeps what the gate wrote of the attempt, in order.
-function gateOf(call) {
+// The gate over one pending reminder (seq 1, the `lap` and `lamp` its record states), its call entry a function of the request's signal answering a call that finished with `text`; `recording` keeps what the gate wrote of the attempt, in order.
+function gateOf(call, { lap = 1, lamp = 'green' } = {}) {
   const written = [];
   const recording = {
     recordCall: data => { written.push(['call', data]); return 5; },
@@ -139,7 +139,7 @@ function gateOf(call) {
   });
   const gate = createHandoffGate({
     enabled: () => true,
-    eventFacts: () => new Map([[1, { epoch: false, walletAlert: { epoch: 0, lap: 1 }, gateVerdict: null }]]),
+    eventFacts: () => new Map([[1, { epoch: false, walletAlert: { epoch: 0, lap, lamp }, gateVerdict: null }]]),
     sessionCall: async (request, settle) => settle(await call(request, answer), request.signal),
     kit: { errorChain: error => error.message },
   });
@@ -170,4 +170,22 @@ test('the gate passes the step signal and its tail to the shared call entry and 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].signal, host.signal);
   assert.equal(sent[0].tailText, GATE_TAIL);
+});
+
+test('a reminder reached in the white or green zone is asked with the tail it always was, and the strict tail replaces only its condition', () => {
+  assert.equal(GATE_TAIL, `Handoff checkpoint. Do not continue the work and call no tool. Reply DO NOT HANDOFF if the end of the line of work the user's requests ask of this conversation is in view: the stage at hand is its last, as the user, a plan or a brief says, and only its closing steps are left, such as a verification, a result still awaited or the final report. Otherwise reply DO HANDOFF, and nothing else.`);
+  assert.equal(GATE_TAIL_STRICT, `Handoff checkpoint. Do not continue the work and call no tool. Reply DO NOT HANDOFF if the line of work the user's requests ask of this conversation is done: all that is left is to report what it has established. Work whose verification, review or other result is still awaited is not done. Otherwise reply DO HANDOFF, and nothing else.`);
+});
+
+test('the tail follows the lamp zone of the pending reminder, whatever its lap: white and green send the first tail, amber and red the strict one', async () => {
+  const cases = [
+    [{ lap: 1, lamp: 'white' }, GATE_TAIL], [{ lap: 1, lamp: 'green' }, GATE_TAIL], [{ lap: 3, lamp: 'green' }, GATE_TAIL],
+    [{ lap: 1, lamp: 'amber' }, GATE_TAIL_STRICT], [{ lap: 2, lamp: 'amber' }, GATE_TAIL_STRICT], [{ lap: 1, lamp: 'red' }, GATE_TAIL_STRICT], [{ lap: 4, lamp: 'red' }, GATE_TAIL_STRICT],
+  ];
+  for (const [reading, tail] of cases) {
+    const sent = [];
+    const { gate } = gateOf(async (call, answer) => { sent.push(call); return answer('DO NOT HANDOFF'); }, reading);
+    await gate(request(new AbortController().signal));
+    assert.equal(sent[0].tailText, tail, `lap ${reading.lap}, ${reading.lamp}`);
+  }
 });

@@ -88,7 +88,7 @@ if (__selfReal === __argvReal) {
   // ── In-process watcher + Express server ──────────────────────────────────
   // MCP tools delegate to the in-process server via loopback fetch.
   {
-    const { createServer, createWatcherComposition, resolveBySessionId, PORT_DIR } = await import('./server.js');
+    const { createServer, createWatcherComposition, createDiagnosticsOutlet, resolveBySessionId, PORT_DIR } = await import('./server.js');
     const { initStore, closeStoreGlobal, getStore } = await import('./lib/store.js');
     const { flushAll } = await import('./lib/rate-lamp-manager.js');
 
@@ -116,10 +116,12 @@ if (__selfReal === __argvReal) {
     // prompt-cache declaration and reading it here reads the declaration that prices these calls. One read,
     // handed to the composition that measures under it and to the application that reports its price.
     const cacheTtl = resolveClaudeCodeCacheTtl();
+    // The owner's one outlet, so what the file valuation reports reaches the stderr lines the owner's frames write, under the same first-of-a-code rule.
+    const recordDiagnostics = createDiagnosticsOutlet();
     const watcher = createWatcherComposition({
       sessionId, sourceLocator: transcriptPath, projectId, projectRoot: cwd,
       stateDir: effectiveStateDir, store: getStore(),
-      cacheTtl, symbols: symbolPort, persistResourceScores: true,
+      cacheTtl, symbols: symbolPort, onDiagnostic: diagnostic => recordDiagnostics([diagnostic]), persistResourceScores: true,
     });
 
     let cleanup;   // forward-declared: the owner-fatal sink and the signal handlers all call it
@@ -132,9 +134,8 @@ if (__selfReal === __argvReal) {
       process.exit(1);
     };
 
-    // A bootstrap acquisition or application error, a grammar a first frame needs that cannot be loaded included, throws
-    // out of createServer or rejects `started` and prevents owner startup. Startup-failure cleanup also skips
-    // current-segment finalization.
+    // A bootstrap acquisition or application error throws out of createServer or rejects `started` and prevents owner
+    // startup. Startup-failure cleanup also skips current-segment finalization.
     let handle;
     try {
       handle = createServer({
@@ -148,6 +149,7 @@ if (__selfReal === __argvReal) {
         stateDir: process.env.SW_STATE_DIR || null,
         cacheTtl,
         onOwnerFatal: failOwner,
+        recordDiagnostics,
       });
       await handle.started;
     } catch (error) {
@@ -261,8 +263,9 @@ if (__selfReal === __argvReal) {
       if (!port) return reply({ running: false });
       // A failed status read is not caught: the SDK turns the throw into an `isError` result, and a body that is no status payload makes `statusDigest` throw rather than pass for a measuring reading.
       // The session id is read after the status, which carries none, so a rotation between the two can pair a reading with the other id.
-      const reading = statusDigest(await inprocFetch('/api/status'));
-      return reply({ running: true, url: `http://127.0.0.1:${port}`, sessionId: currentSessionId(), reading });
+      const status = await inprocFetch('/api/status');
+      const reading = statusDigest(status);
+      return reply({ running: true, url: `http://127.0.0.1:${port}`, sessionId: currentSessionId(), reading, cacheTtl: status.cacheTtl });
     });
     mcpServer.registerTool('get_bucket_summary', {
       description: "List what the session's current context holds: each file and skill with its token size, beside the session id and the segment.",

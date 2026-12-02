@@ -1611,6 +1611,9 @@ ${lampZoneRules('[data-sw-monitor] .sw-mon-meta-item')}
 [data-sw-monitor] .sw-fl-tier[data-tier="S"] {
   border-color: var(--dsw-alias-state-business-primary);
 }
+[data-sw-monitor] .sw-fl-tier[data-tier="B"] {
+  border-color: var(--sw-fl-count);
+}
 [data-sw-monitor] .sw-fl-cnt {
   display: flex;
   justify-content: flex-end;

@@ -374,11 +374,11 @@ test('return values and named reads are detached', () => {
 // ── file-values ──────────────────────────────────────────────────────────────
 
 const fileValues = (...values) => ({ type: 'file-values', values });
-const valueOf = (resourceKey, R, S, A) => ({ resourceKey, R, S, A });
+const valueOf = (resourceKey, R, S, B, A) => ({ resourceKey, R, S, B, A });
 
 test('a file-values record with a malformed list or entry fails the invariant', () => {
   const engine = makeEngine();
-  const good = valueOf('/repo/a.js', 10, 10, 20);
+  const good = valueOf('/repo/a.js', 10, 10, 10, 20);
   const malformed = [
     { type: 'file-values' },
     { type: 'file-values', values: 'a' },
@@ -387,12 +387,14 @@ test('a file-values record with a malformed list or entry fails the invariant', 
     fileValues({ ...good, resourceKey: 7 }),
     fileValues({ ...good, R: -1 }),
     fileValues({ ...good, S: NaN }),
+    fileValues({ ...good, B: -1 }),
     fileValues({ ...good, A: Infinity }),
     fileValues({ ...good, R: '10' }),
     fileValues({ resourceKey: '/repo/a.js', R: 1, S: 1 }),
+    fileValues({ resourceKey: '/repo/a.js', R: 1, S: 1, A: 1 }),
   ];
   for (const record of malformed) assert.throws(() => engine.ingest([record]), /invariant/, JSON.stringify(record));
-  assert.doesNotThrow(() => engine.ingest([fileValues(good, valueOf('/repo/b.js', 0, 0, 0)), fileValues()]));
+  assert.doesNotThrow(() => engine.ingest([fileValues(good, valueOf('/repo/b.js', 0, 0, 0, 0)), fileValues()]));
 });
 
 // What the Engine does with a statement is read off the baseline each frame stamps and the growth outside it. Resident
@@ -406,12 +408,12 @@ test('a statement is held until the next frame with stock, where a later one of 
     engine.ingest([effect([wholeContent('r1', 300)]), ...statements, step('m1', stock(500))]);
     return engine.getStatus().bDefault;
   };
-  assert.equal(baselineWith(fileValues(valueOf('r1', 5, 5, 9))), 200 + 9);
-  assert.equal(baselineWith(fileValues(valueOf('r1', 5, 5, 9)), fileValues(valueOf('r1', 7, 7, 4))), 200 + 4);
-  assert.equal(baselineWith(fileValues(valueOf('r1', 5, 5, 9)), fileValues(valueOf('r1', 0, 0, 0))), 200);
+  assert.equal(baselineWith(fileValues(valueOf('r1', 5, 5, 5, 9))), 200 + 9);
+  assert.equal(baselineWith(fileValues(valueOf('r1', 5, 5, 5, 9)), fileValues(valueOf('r1', 7, 7, 7, 4))), 200 + 4);
+  assert.equal(baselineWith(fileValues(valueOf('r1', 5, 5, 5, 9)), fileValues(valueOf('r1', 0, 0, 0, 0))), 200);
 
   const held = makeEngine();
-  held.ingest([effect([wholeContent('r1', 300)]), fileValues(valueOf('r1', 5, 5, 9)), step('z', NO_STOCK)]);
+  held.ingest([effect([wholeContent('r1', 300)]), fileValues(valueOf('r1', 5, 5, 5, 9)), step('z', NO_STOCK)]);
   assert.equal(held.getHistory().length, 1);
   assert.equal(held.getStatus().rateLamp.reliable, false, 'a step with no stock records no frame to state it in');
   held.ingest([step('m1', stock(500))]);
@@ -428,17 +430,17 @@ test('a step with no stock fixes the Epoch Model, and the frames that follow pri
 
 test('a statement the frames hold is not recorded again, and one that differs takes its difference out of the growth', () => {
   const engine = makeEngine();
-  engine.ingest([effect([wholeContent('r1', 300)]), fileValues(valueOf('r1', 5, 5, 9)), step('m1', stock(500))]);
-  engine.ingest([fileValues(valueOf('r1', 5, 5, 9)), step('m2', stock(1000))]);
+  engine.ingest([effect([wholeContent('r1', 300)]), fileValues(valueOf('r1', 5, 5, 5, 9)), step('m1', stock(500))]);
+  engine.ingest([fileValues(valueOf('r1', 5, 5, 5, 9)), step('m2', stock(1000))]);
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, 500, 'the same estimate takes nothing out');
-  engine.ingest([fileValues(valueOf('r1', 5, 5, 19)), step('m3', stock(1500))]);
+  engine.ingest([fileValues(valueOf('r1', 5, 5, 5, 19)), step('m3', stock(1500))]);
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, (500 + 490) / 2, 'a rise of 10 comes out of the interval it landed in');
   assert.equal(engine.getStatus().bDefault, 200 + 19);
 });
 
 test('a statement does not outlive its epoch: a held one is dropped and a recorded one is not carried', () => {
   const engine = makeEngine();
-  engine.ingest([effect([wholeContent('r1', 300)]), fileValues(valueOf('r1', 5, 5, 9)), step('m1', stock(500)), fileValues(valueOf('r1', 5, 5, 20))]);
+  engine.ingest([effect([wholeContent('r1', 300)]), fileValues(valueOf('r1', 5, 5, 5, 9)), step('m1', stock(500)), fileValues(valueOf('r1', 5, 5, 5, 20))]);
   engine.ingest([{ type: 'epoch' }, effect([wholeContent('r1', 300)]), step('n1', stock(500)), step('n2', stock(1000))]);
   assert.equal(engine.getStatus().bDefault, 200, 'the file is held again and has no estimate in this epoch');
 });

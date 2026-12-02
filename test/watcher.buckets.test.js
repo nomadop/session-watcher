@@ -37,7 +37,7 @@ const INERT_STORE = {
   upsertTurnNotes: () => {},
 };
 
-function compose({ projectRoot = null } = {}) {
+function compose({ projectRoot = null, policyFor = modelPolicyFor } = {}) {
   return new SessionWatcher({
     sessionId: 'sid-buckets',
     sourceLocator: '/t/session.jsonl',
@@ -54,7 +54,7 @@ function compose({ projectRoot = null } = {}) {
       cwd: projectRoot, projectRoot, resolveModelPolicy, ...interpreters, valueFiles,
     }),
     selectLines: selectedLinesOf,
-    modelPolicyFor,
+    modelPolicyFor: policyFor,
     now: () => 1000,
   });
 }
@@ -93,37 +93,44 @@ function readProjectFilesAndSkill(watcher) {
 // attribution: a change of tier moves them and leaves the attribution as it is.
 describe('a row of a file read at a tier', () => {
   const numberedLong = LONG_LINES.map((text, i) => `${i + 1}\t${text}`).join('\n');
-  // The long file is read under the epoch model, a model of another chars-per-token pair answers the next call, and a third call
-  // reaches the point that takes the file in.
-  function readLongFile(watcher) {
+  function readLongFile(watcher, epochModel = 'claude-opus-4-8') {
     apply(watcher, [
       userMessage({ uuid: 'u0', text: 'go', timestamp: ts(0) }),
-      step('a1', 'm1', { input: 10000, output: 5 }, [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: LONG_PATH } }]),
+      step('a1', 'm1', { input: 10000, output: 5 }, [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: LONG_PATH } }], epochModel),
       toolResult({ uuid: 'r1', parentUuid: 'a1', toolUseId: 't1', content: numberedLong, timestamp: ts(2) }),
       step('a2', 'm2', { cacheRead: 30000, output: 5 }, [], 'deepseek-v4-pro'),
     ]);
   }
   const textOf = linesText(LONG_LINES);
 
-  test('selectHeldLines follows the tier and takes the Epoch Model\'s chars-per-token pair, not the latest model\'s', () => {
-    const watcher = compose({ projectRoot: '/project' });
-    readLongFile(watcher);
-    assert.equal(watcher.getEpochModel(), 'claude-opus-4-8');
-    assert.equal(watcher.getCurrentModel(), 'deepseek-v4-pro');
-    const held = watcher.getHeldLines(LONG_PATH);
-    assert.equal(held.length, 200);
-    assert.deepEqual(watcher.selectHeldLines(LONG_PATH, textOf), held, 'A: every held line');
+  test('line selection uses no model policy while the contribution prices the same rendering under the Epoch Model', () => {
+    const rendered = '/project/src/long.js (total lines: 200)\n1: export const row1 = 1;\n2: export const row2 = 2;';
+    const at = epochModel => {
+      let selecting = false;
+      const watcher = compose({ projectRoot: '/project', policyFor: model => {
+        assert.ok(!selecting, 'reading the selected lines does not consult model policy');
+        return modelPolicyFor(model);
+      } });
+      readLongFile(watcher, epochModel);
+      assert.equal(watcher.getEpochModel(), epochModel);
+      assert.equal(watcher.getCurrentModel(), 'deepseek-v4-pro');
+      const held = watcher.getHeldLines(LONG_PATH);
+      assert.equal(held.length, 200);
+      assert.deepEqual(watcher.selectHeldLines(LONG_PATH, textOf), held, 'A: every held line');
 
-    watcher.applyScores({ [LONG_PATH]: 'R' });
-    const selected = watcher.selectHeldLines(LONG_PATH, textOf);
-    const under = model => selectedLinesOf({ resourceKey: LONG_PATH, text: textOf, lines: held, tier: 'R', ctp: modelPolicyFor(model).ctp });
-    assert.deepEqual(selected, under('claude-opus-4-8'));
-    assert.notDeepEqual(under('claude-opus-4-8'), under('deepseek-v4-pro'), 'precondition: the two pairs select differently');
-    assert.ok(selected.length > 2 && selected.length < held.length);
+      watcher.applyScores({ [LONG_PATH]: 'R' });
+      selecting = true;
+      assert.deepEqual(watcher.selectHeldLines(LONG_PATH, textOf), [1, 2]);
+      selecting = false;
+      const contribution = watcher.getBucketData().paths.find(({ path }) => path === LONG_PATH).bContribution;
+      assert.equal(contribution, rendered.length / modelPolicyFor(epochModel).ctp.ascii);
 
-    watcher.applyScores({ [LONG_PATH]: 'N' });
-    assert.deepEqual(watcher.selectHeldLines(LONG_PATH, textOf), []);
-    assert.equal(watcher.selectHeldLines('/project/never-read.js', textOf), null);
+      watcher.applyScores({ [LONG_PATH]: 'N' });
+      assert.deepEqual(watcher.selectHeldLines(LONG_PATH, textOf), []);
+      assert.equal(watcher.selectHeldLines('/project/never-read.js', textOf), null);
+      return contribution;
+    };
+    assert.notEqual(at('claude-opus-4-8'), at('deepseek-v4-pro'));
   });
 
   test('a change of tier moves the contribution and the selection of the row, and leaves its attribution and every other row', () => {

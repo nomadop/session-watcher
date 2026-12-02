@@ -1,4 +1,4 @@
-// test/helpers/grammar-corpus.js — the inputs an optional grammar group is compared with the baseline's on: declarations of every kind the extraction reads, a text with no symbol and one that does not parse, and for JavaScript and TSX the JSX bodies. Each entry is `[extension, lines]`; `GROUP_CORPUS` names each group's own.
+// test/helpers/grammar-corpus.js — the inputs an optional grammar group is compared with the baseline's on: declarations of every kind the structure model reads, a text with no body and one that does not parse, and for JavaScript and TSX the JSX bodies. Each entry is `[extension, lines]`; `GROUP_CORPUS` names each group's own.
 // The TypeScript group's two grammars read different texts: a type assertion in angle brackets is TypeScript's and not TSX's, and a JSX body is TSX's and not TypeScript's.
 export const CORPUS = [
   ['.js', [

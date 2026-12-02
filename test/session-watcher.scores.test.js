@@ -41,9 +41,9 @@ const resident = (resourceKey, tokens) => ({
 
 // Each point is a frame the Projection hands over: A is read first, B second, A again third, and the rest read nothing.
 const POINTS = [
-  [resident(A, 600), fileValuesAt({ [A]: [100, 150, 300] }), step('s1', 10_000)],
-  [resident(B, 500), fileValuesAt({ [B]: [120, 200, 400] }), step('s2', 10_700)],
-  [resident(A, 900), fileValuesAt({ [A]: [110, 150, 700] }), step('s3', 11_700)],
+  [resident(A, 600), fileValuesAt({ [A]: [100, 150, 250, 300] }), step('s1', 10_000)],
+  [resident(B, 500), fileValuesAt({ [B]: [120, 200, 300, 400] }), step('s2', 10_700)],
+  [resident(A, 900), fileValuesAt({ [A]: [110, 150, 500, 700] }), step('s3', 11_700)],
   [step('s4', 12_400)],
   [step('s5', 13_200)],
 ];
@@ -137,7 +137,7 @@ test('a rebuild of the segment keeps a skill the user scored at A, a file at N, 
   const OTHER = 'skill:other';
   const watcher = newWatcher();
   const points = [
-    [resident(TDD, 100), resident(OTHER, 50), resident(A, 600), fileValuesAt({ [A]: [100, 150, 300] }), step('s1', 10_000)],
+    [resident(TDD, 100), resident(OTHER, 50), resident(A, 600), fileValuesAt({ [A]: [100, 150, 250, 300] }), step('s1', 10_000)],
     [step('s2', 10_700)],
   ];
   const tiersOf = () => Object.fromEntries(watcher.scoreCandidates().map(({ key, tier }) => [key, tier]));

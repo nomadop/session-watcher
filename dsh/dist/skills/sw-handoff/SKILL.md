@@ -21,13 +21,7 @@ The next task is the user's stated next step if the arguments give one, otherwis
    - `invalid_notes`: each `issues` entry names one section of `notes_path` by `t`. Fix those sections and submit again, at most three more times; if the last still rejects, report and stop.
    - Any other error: report it and stop.
 
-4. **Score what the next session keeps.** `get_score_candidates` lists the resources; the handoff keeps from each what its tier selects. Decide each by what the next task will read of it:
-   - **A**: the file the task edits, the test that guards it, the artifact under discussion.
-   - **S**: a code file the task needs only some definitions of.
-   - **R**: a file the task needs only the gist of.
-   - **A** for a skill only when it guides the workflow or the task requires it.
-
-   Submit those with `apply_scores` and every other resource as N by its `others`: what the next task will not open again, the instruction files the host loads itself, such as `CLAUDE.md` and `AGENTS.md`, and the `sw-handoff` and `sw-load` skills. If a corrected batch is still refused, report and stop.
+4. **Score what the next session keeps.** `get_score_candidates` lists the resources and the tiers. Give each the tier that holds what the next task will read of it; N is for one it will not open again, and for the instruction files the host loads itself, such as `CLAUDE.md` and `AGENTS.md`, and the `sw-handoff` and `sw-load` skills. Submit with `apply_scores`, the ones you leave out as N by its `others`. If a corrected batch is still refused, report and stop.
 
 5. **Write the summary** following [`SUMMARY.md`](SUMMARY.md) exactly. Redact secrets as `[REDACTED]`.
 

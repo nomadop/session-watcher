@@ -6,6 +6,8 @@ import {
   statusWire, statusWireWithLedger, statusDigest, bucketsPayload, bucketSummaryPayload, bucketSummaryText, scoreCandidatesText, scoreBatchOf, pricingResponse, turnPageWire, loadedHandoffPayload, isScoreMap, scoreRejection, expandOthers, INVALID_SCORES_MESSAGE, heldFilePayload,
 } from '../lib/wire.js';
 import { createMemoryWorkingTree } from '../lib/working-tree.js';
+import { FILE_TIERS, SKILL_TIERS } from '../lib/resource-key.js';
+import { tiersOfText } from './helpers/resource-list-text.js';
 import { formatLine, renderBr, renderU, renderDelta, renderLB, renderMeterV3, renderBackstopProgress } from '../lib/statusline-format.js';
 import { stateKeyForStatus } from '../lib/rate-lamp-store.js';
 import { lampZone } from '../lib/bill-regret.js';
@@ -125,13 +127,17 @@ test('bucketSummaryText is the session id and the segment, then the files and sk
   assert.equal(bucketSummaryText({ paths: [], skills: [], segment: 0 }, 'sess-2', PLACES), ['session_id: sess-2', 'segment: 0'].join('\n'), 'a context holding nothing is the identity alone');
 });
 
-test('scoreCandidatesText is the candidates one line each with the tier as its bracketed column, and a fixed word where none is held', () => {
+test('scoreCandidatesText is the file and skill tier lines over the candidates one line each with the tier as its bracketed column, and the one word none where none is held', () => {
   const candidates = [
     { key: '/r/lib/a.js', kind: 'file', tier: 'S' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' }, { key: '/r/b.js', kind: 'file', tier: 'A' },
   ];
-  assert.equal(scoreCandidatesText(candidates, PLACES), ['b.js  [A]', 'lib/a.js  [S]', 'skill:tdd  [N]'].join('\n'));
-  assert.equal(scoreCandidatesText(candidates, {}), ['/r/b.js  [A]', '/r/lib/a.js  [S]', 'skill:tdd  [N]'].join('\n'), 'a host with no place writes every key whole');
-  assert.notEqual(scoreCandidatesText([], PLACES), '', 'a tool reply is never an empty text');
+  const text = scoreCandidatesText(candidates, PLACES);
+  const lines = text.split('\n');
+  assert.deepEqual(lines.slice(0, 2), [FILE_TIERS, SKILL_TIERS], 'the tier lines are the shared constants');
+  assert.deepEqual(lines.slice(-3), ['b.js  [A]', 'lib/a.js  [S]', 'skill:tdd  [N]'], 'the candidates close the text');
+  assert.deepEqual(tiersOfText(text, '/r'), { '/r/b.js': 'A', '/r/lib/a.js': 'S', 'skill:tdd': 'N' }, 'no other line reads as a candidate');
+  assert.deepEqual(scoreCandidatesText(candidates, {}).split('\n').slice(-3), ['/r/b.js  [A]', '/r/lib/a.js  [S]', 'skill:tdd  [N]'], 'a host with no place writes every key whole');
+  assert.equal(scoreCandidatesText([], PLACES), 'none', 'where none is held the reply is that word alone');
 });
 
 test('scoreBatchOf lengthens the keys against the candidates before others is laid over them, and the refusal names each key as submitted', () => {
@@ -327,7 +333,7 @@ test('isScoreMap accepts a plain object and rejects arrays, null and primitives'
   for (const value of [[], [['/a.js', 'N']], null, undefined, '', 'scores', 0, 1, true, false]) {
     assert.equal(isScoreMap(value), false, `rejects ${JSON.stringify(value)}`);
   }
-  assert.equal(INVALID_SCORES_MESSAGE, 'Body must contain { scores: { key: "N"|"R"|"S"|"A" } }');
+  assert.equal(INVALID_SCORES_MESSAGE, 'Body must contain { scores: { key: "N"|"R"|"S"|"B"|"A" } }');
 });
 
 // A reliable status the way the hosts hand it to `statusWireWithLedger`: the ledger, keyed to the status's segment, turns the wallet clock on and carries the stop event.

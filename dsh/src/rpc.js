@@ -12,7 +12,7 @@ import {
   loadPricingOverride, savePricingOverride, deletePricingOverride, validatePricingInput, sanitizePresetId, NO_MODEL_MESSAGE,
 } from '../../lib/pricing-store.js';
 import { modelPolicyFor } from '../../lib/model-policy.js';
-import { DEFAULT_CACHE_TTL, ATTRIBUTION_LIMITS, CTP_TABLE } from '../../lib/constants.js';
+import { ATTRIBUTION_LIMITS, CTP_TABLE } from '../../lib/constants.js';
 import { writeDiagnostic, handlerFailed, hostDiagnostic } from './watcher-table.js';
 
 const failure = (code, message) => ({ ok: false, error: { code, message, details: {} } });
@@ -73,7 +73,7 @@ export function createRpcHandler({
   function pricing({ watcher, cacheTtl }) {
     const model = watcher.getEpochModel() ?? '';
     return pricingResponse({
-      model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl ?? DEFAULT_CACHE_TTL), cliRatio: null,
+      model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl), cliRatio: null,
     });
   }
 

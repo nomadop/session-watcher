@@ -5,9 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } fr
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import {
-  prepareSymbolGrammars, extractSymbolInstances, symbolPort,
-} from '../lib/symbol-outline.js';
+import { prepareSymbolGrammars, extractStructure, symbolPort } from '../lib/symbol-outline.js';
 import { splitLines } from '../lib/line-align.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,6 +31,7 @@ function strippedTree(root) {
   mkdirSync(lib, { recursive: true });
   cpSync(join(ROOT, 'lib', 'symbol-outline.js'), join(lib, 'symbol-outline.js'));
   cpSync(join(ROOT, 'lib', 'line-align.js'), join(lib, 'line-align.js'));
+  cpSync(join(ROOT, 'lib', 'structure-model.js'), join(lib, 'structure-model.js'));
   mkdirSync(join(root, 'node_modules'), { recursive: true });
   symlinkSync(join(ROOT, 'node_modules', 'web-tree-sitter'), join(root, 'node_modules', 'web-tree-sitter'));
   return pathToFileURL(join(lib, 'symbol-outline.js')).href;
@@ -42,184 +41,30 @@ before(async () => {
   await prepareSymbolGrammars({});
 });
 
-const head = (code, ext, name) => extractSymbolInstances(code, ext).find(s => s.name === name);
+const code = (lines, ...bodies) => ({ lines, lowPriority: false, head: false, bodies });
+const head = (lines, ...bodies) => ({ lines, lowPriority: false, head: true, bodies });
+// The heading lines of a Markdown text's sections, in line order.
+const headingsOf = md => {
+  const lines = [];
+  const walk = layer => { for (const item of layer) if (item.head) { lines.push(item.lines[0]); item.bodies.forEach(walk); } };
+  walk(extractStructure(md, '.md'));
+  return lines;
+};
 
-// ── headEnd: JS / TS ──
+// ── Markdown lines ──
 
-test('headEnd: a multi-line function signature ends at the line the block body opens', () => {
-  const code = 'function f(\n  a,\n  b,\n) {\n  return 1;\n}\n';
-  assert.deepEqual(extractSymbolInstances(code, '.js'), [
-    { name: 'f', startLine: 1, endLine: 6, depth: 0, headEnd: 4 },
-  ]);
+test('Markdown headings of one name are each a section of their own', () => {
+  assert.deepEqual(extractStructure('# A\n\nbody\n\n# A\n', '.md'), [head([1], [code([2]), code([3]), code([4])]), head([5], [])]);
 });
 
-test('headEnd: a class heading that wraps ends at the line the class body opens', () => {
-  const code = 'class A\n  extends B\n{\n  m() {\n    return 1;\n  }\n}\n';
-  assert.equal(head(code, '.js', 'A').headEnd, 3);
-});
-
-test('headEnd: a class method with a multi-line signature; a decorator the method node does not cover is not added', () => {
-  const code = [
-    'class A {',
-    '  @log()',
-    '  async run(',
-    '    x: number,',
-    '  ): Promise<void> {',
-    '    await x;',
-    '  }',
-    '}',
-  ].join('\n');
-  assert.deepEqual(head(code, '.ts', 'A.run'), { name: 'A.run', startLine: 3, endLine: 7, depth: 1, headEnd: 5 });
-});
-
-test('headEnd: a class decorator covered by the node is inside the head, one above the export is not added', () => {
-  const covered = '@Component({\n  a: 1,\n})\nclass Foo {\n  m() {\n    return 1;\n  }\n}\n';
-  assert.deepEqual(head(covered, '.ts', 'Foo'), { name: 'Foo', startLine: 1, endLine: 8, depth: 0, headEnd: 4 });
-  const outside = '@Component({\n  a: 1,\n})\nexport class Foo {\n  m() {\n    return 1;\n  }\n}\n';
-  assert.deepEqual(head(outside, '.ts', 'Foo'), { name: 'Foo', startLine: 4, endLine: 8, depth: 0, headEnd: 4 });
-});
-
-test('headEnd: a variable arrow function ends at the arrow, so an expression body on its own line is not in the head', () => {
-  const code = 'const f = (\n  a,\n  b\n) =>\n  a + b;\n';
-  assert.deepEqual(extractSymbolInstances(code, '.js'), [
-    { name: 'f', startLine: 1, endLine: 5, depth: 0, headEnd: 4 },
-  ]);
-});
-
-test('headEnd: a variable arrow function with a block body ends at the arrow', () => {
-  const code = 'const g = async (\n  a,\n  b\n) => {\n  return a;\n};\n';
-  assert.equal(head(code, '.js', 'g').headEnd, 4);
-});
-
-test('headEnd: a variable function expression and generator end where their block body opens', () => {
-  const fn = 'const h = function (\n  a,\n  b\n) {\n  return 1;\n};\n';
-  assert.equal(head(fn, '.js', 'h').headEnd, 4);
-  const gen = 'const k = function* (\n  a,\n  b\n) {\n  yield a;\n};\n';
-  assert.equal(head(gen, '.js', 'k').headEnd, 4);
-});
-
-test('headEnd: a variable with no function value starts and ends its head on its first line', () => {
-  const code = 'const cfg = {\n  a: 1,\n  b: 2,\n};\n';
-  assert.deepEqual(extractSymbolInstances(code, '.js'), [
-    { name: 'cfg', startLine: 1, endLine: 4, depth: 0, headEnd: 1 },
-  ]);
-});
-
-test('headEnd: TS interface and enum end at the line their body opens; a type alias has no body', () => {
-  const code = [
-    'interface I',
-    '  extends J {',
-    '  a: number;',
-    '  b: string;',
-    '}',
-    'enum E',
-    '{',
-    '  A,',
-    '  B,',
-    '}',
-    'type T =',
-    '  | A',
-    '  | B;',
-  ].join('\n');
-  assert.equal(head(code, '.ts', 'I').headEnd, 2);
-  assert.equal(head(code, '.ts', 'E').headEnd, 7);
-  assert.equal(head(code, '.ts', 'T').headEnd, 11);
-});
-
-test('headEnd: a TSX function ends at the line its body opens', () => {
-  const code = 'function C(\n  props: P,\n) {\n  return <div />;\n}\n';
-  assert.equal(head(code, '.tsx', 'C').headEnd, 3);
-});
-
-// ── headEnd: Python ──
-
-test('headEnd: a Python def with multi-line parameters and a return annotation ends at its colon line', () => {
-  const code = 'def f(\n    a: int,\n    b: int,\n) -> Dict[str, int]:\n    return {}\n';
-  assert.deepEqual(extractSymbolInstances(code, '.py'), [
-    { name: 'f', startLine: 1, endLine: 5, depth: 0, headEnd: 4 },
-  ]);
-});
-
-test('headEnd: a Python lambda default inside the parameters is not the head colon', () => {
-  const code = 'def f(\n    a=lambda x: x,\n):\n    pass\n';
-  assert.equal(head(code, '.py', 'f').headEnd, 3);
-});
-
-test('headEnd: comment or blank lines between a Python head and its body stay out of the head', () => {
-  const code = 'def g(a):  # note\n    # why\n\n    return a\n';
-  assert.deepEqual(extractSymbolInstances(code, '.py'), [
-    { name: 'g', startLine: 1, endLine: 4, depth: 0, headEnd: 1 },
-  ]);
-});
-
-test('headEnd: a one-line Python def keeps its head on that line', () => {
-  assert.deepEqual(extractSymbolInstances('def h(a): return 1\n', '.py'), [
-    { name: 'h', startLine: 1, endLine: 1, depth: 0, headEnd: 1 },
-  ]);
-});
-
-test('headEnd: a decorated Python definition spans its decorator lines up to its own colon', () => {
-  const code = '@dec(\n    1,\n)\ndef d(\n    x,\n):\n    pass\n';
-  assert.deepEqual(extractSymbolInstances(code, '.py'), [
-    { name: 'd', startLine: 1, endLine: 7, depth: 0, headEnd: 6 },
-  ]);
-});
-
-test('headEnd: a Python class and its methods end at their own colon lines', () => {
-  const code = [
-    'class C(',
-    '    Base,',
-    '):',
-    '    @staticmethod',
-    '    def m(',
-    '        a,',
-    '    ):',
-    '        pass',
-  ].join('\n');
-  assert.deepEqual(extractSymbolInstances(code, '.py'), [
-    { name: 'C', startLine: 1, endLine: 8, depth: 0, headEnd: 3 },
-    { name: 'C.m', startLine: 4, endLine: 8, depth: 1, headEnd: 7 },
-  ]);
-});
-
-// ── Markdown instances ──
-
-test('extractSymbolInstances: Markdown headings of one name are separate instances', () => {
-  const md = '# A\n\nbody\n\n# A\n';
-  assert.deepEqual(extractSymbolInstances(md, '.md'), [
-    { name: 'A', startLine: 1, endLine: 4, depth: 0, headEnd: 1 },
-    { name: 'A', startLine: 5, endLine: 5, depth: 0, headEnd: 5 },
-  ]);
-});
-
-test('extractSymbolInstances: Markdown lines follow splitLines, a bare CR does not open a line', () => {
+test('Markdown lines follow splitLines, a bare CR does not open a line', () => {
   const md = '# One\n\nbody\rmore body\n# Two\n';
-  const two = head(md, '.md', 'Two');
-  assert.equal(two.startLine, 4);
-  assert.equal(splitLines(md)[two.startLine - 1], '# Two');
-  assert.equal(head(md, '.md', 'One').endLine, 3);
+  assert.deepEqual(headingsOf(md), [1, 4]);
+  assert.equal(splitLines(md)[3], '# Two');
 });
 
-test('extractSymbolInstances: a BOM before the first Markdown heading still reads as a heading', () => {
-  const md = `${String.fromCharCode(0xFEFF)}# Title\n\nbody\n`;
-  assert.deepEqual(extractSymbolInstances(md, '.md'), [
-    { name: 'Title', startLine: 1, endLine: 3, depth: 0, headEnd: 1 },
-  ]);
-});
-
-test('extractSymbolInstances: text over the size bound yields nothing for every format, the bound itself is allowed', () => {
-  const bound = 512 * 1024;
-  const pad = (prefix) => prefix + 'a'.repeat(bound - prefix.length);
-  const md = pad('# H\n');
-  const js = pad('function f() {\n}\n//');
-  const py = pad('def f():\n    pass\n#');
-  assert.equal(md.length, bound);
-  assert.equal(extractSymbolInstances(md, '.md').length, 1);
-  assert.equal(extractSymbolInstances(js, '.js').length, 1);
-  assert.equal(extractSymbolInstances(py, '.py').length, 1);
-  assert.deepEqual(extractSymbolInstances(`${md}a`, '.md'), []);
-  assert.deepEqual(extractSymbolInstances(`${js}a`, '.js'), []);
-  assert.deepEqual(extractSymbolInstances(`${py}a`, '.py'), []);
+test('a BOM before the first Markdown heading still reads as a heading', () => {
+  assert.deepEqual(headingsOf(`${String.fromCharCode(0xFEFF)}# Title\n\nbody\n`), [1]);
 });
 
 // ── symbolPort ──
@@ -232,12 +77,11 @@ test('symbolPort: supports every extracted extension and Markdown, case-insensit
   assert.equal(symbolPort.supports(''), false);
 });
 
-test('symbolPort: extract answers extractSymbolInstances once the grammar is loaded', () => {
-  const code = 'function f(\n  a,\n) {\n  return a;\n}\n';
-  assert.deepEqual(symbolPort.extract(code, '.js'), [
-    { name: 'f', startLine: 1, endLine: 5, depth: 0, headEnd: 3 },
-  ]);
-  assert.equal(symbolPort.extract('# A\n\n# A\n', '.md').length, 2);
+test('symbolPort: extract answers the structure model once the grammar is loaded', () => {
+  const text = 'function f(\n  a,\n) {\n  return a;\n}\n';
+  assert.deepEqual(symbolPort.extract(text, '.js'), extractStructure(text, '.js'));
+  assert.deepEqual(symbolPort.extract(text, '.js'), [head([1, 2, 3, 5], [code([4])])]);
+  assert.deepEqual(symbolPort.extract('# A\n\n# A\n', '.md'), [head([1], [code([2])]), head([3], [])]);
 });
 
 // ── cold: grammar readiness ──
@@ -259,19 +103,19 @@ test('symbolPort.extract throws for a supported extension whose grammar is not l
   assert.equal(out.md, 1);
 });
 
-test('symbolPort.extract also throws for an unsupported extension instead of returning an empty list', () => {
+test('symbolPort.extract also throws for an unsupported extension instead of answering no model', () => {
   assert.throws(() => symbolPort.extract('x', '.txt'), /\.txt/);
 });
 
 test('prepareSymbolGrammars: the source layout resolves the core and every grammar through their packages', () => {
   const out = runCold(LIB_URL, `
     await mod.prepareSymbolGrammars();
-    const probes = { '.js': 'function f() {\\n}\\n', '.ts': 'interface I {\\n  a: 1;\\n}\\n', '.tsx': 'function C() {\\n  return <a />;\\n}\\n', '.py': 'def f():\\n    pass\\n' };
+    const probes = { '.js': 'function f() {\\n  go();\\n}\\n', '.ts': 'interface I {\\n  a: 1;\\n}\\n', '.tsx': 'function C() {\\n  return <a />;\\n}\\n', '.py': 'def f():\\n    pass\\n' };
     const r = {};
-    for (const [ext, code] of Object.entries(probes)) r[ext] = mod.symbolPort.extract(code, ext).map(s => s.name);
+    for (const [ext, code] of Object.entries(probes)) r[ext] = mod.symbolPort.extract(code, ext).map(item => item.head);
     console.log(JSON.stringify(r));
   `);
-  assert.deepEqual(out, { '.js': ['f'], '.ts': ['I'], '.tsx': ['C'], '.py': ['f'] });
+  assert.deepEqual(out, { '.js': [true], '.ts': [true], '.tsx': [true], '.py': [true] });
 });
 
 test('prepareSymbolGrammars: the bundle layout loads from the given directory when no package resolves', () => {
@@ -287,9 +131,9 @@ test('prepareSymbolGrammars: the bundle layout loads from the given directory wh
     cpSync(join(ROOT, 'node_modules', 'tree-sitter-python', GRAMMAR_WASMS[3]), join(wasmDir, GRAMMAR_WASMS[3]));
     const out = runCold(libUrl, `
       await mod.prepareSymbolGrammars({ wasmDir: ${JSON.stringify(wasmDir)} });
-      console.log(JSON.stringify(mod.symbolPort.extract('def f():\\n    pass\\n', '.py').map(s => s.name)));
+      console.log(JSON.stringify(mod.symbolPort.extract('def f():\\n    pass\\n', '.py')));
     `);
-    assert.deepEqual(out, ['f']);
+    assert.deepEqual(out, [head([1], [code([2])])]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -367,16 +211,16 @@ test('symbolPort.load loads the one grammar an extension names, its aliases and 
     await first;
     r.afterJs = ['.js', '.mjs', '.ts', '.tsx', '.py', '.md', '.txt'].map(ext => mod.symbolPort.loaded(ext));
     r.noGrammar = (await Promise.all([mod.symbolPort.load('.md'), mod.symbolPort.load('.txt'), mod.symbolPort.load('')])).map(value => value === undefined);
-    r.names = mod.symbolPort.extract('function f() {\\n}\\n', '.mjs').map(s => s.name);
-    try { mod.symbolPort.extract('def f():\\n    pass\\n', '.py'); } catch (e) { r.python = { code: e.code, message: e.message }; }
+    r.model = mod.symbolPort.extract('function f() {\\n  go();\\n}\\n', '.mjs');
+    try { mod.symbolPort.extract('def f():\\n    pass\\n', '.py'); } catch (e) { r.python = e.message; }
     console.log(JSON.stringify(r));
   `);
   assert.equal(out.aliasShared, true, 'the aliases of one WASM file are one in-flight load');
   assert.deepEqual(out.coldBefore, [false, false, false, true, false], 'only Markdown is answerable before any load');
   assert.deepEqual(out.afterJs, [true, true, false, false, false, true, false], 'JavaScript alone is loaded, with Markdown');
   assert.deepEqual(out.noGrammar, [true, true, true], 'a file of no grammar resolves with nothing to wait for');
-  assert.deepEqual(out.names, ['f']);
-  assert.deepEqual(out.python, { code: 'symbol_grammar_not_loaded', message: 'symbol grammar for .py is not loaded' });
+  assert.deepEqual(out.model, [head([1, 3], [code([2])])]);
+  assert.equal(out.python, 'symbol grammar for .py is not loaded');
 });
 
 test('symbolPort.load rejects with the grammar it could not load, leaves the other grammars loadable, and loads again when asked again', () => {
@@ -402,11 +246,10 @@ test('symbolPort.load rejects with the grammar it could not load, leaves the oth
   }
 });
 
-test('the port tells a text the outline never reads from one it may: the same rule extract applies', () => {
-  const small = '# Title\n\ntext\n';
-  const big = `${small}${'filler line\n'.repeat(60_000)}`;
-  assert.equal(symbolPort.eligible(small), true);
-  assert.equal(symbolPort.eligible(big), false);
-  assert.deepEqual(extractSymbolInstances(big, '.md'), [], 'the outline yields nothing for the text the port calls ineligible');
-  assert.equal(extractSymbolInstances(small, '.md').length, 1);
+test('the port tells a text it never reads from one it may by the size bound, the bound itself allowed', () => {
+  const bound = 512 * 1024;
+  const text = '# H\n'.padEnd(bound, 'a');
+  assert.equal(text.length, bound);
+  assert.equal(symbolPort.eligible(text), true);
+  assert.equal(symbolPort.eligible(`${text}a`), false);
 });

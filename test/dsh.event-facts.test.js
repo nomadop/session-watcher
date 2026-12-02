@@ -156,10 +156,10 @@ test('only a call record of the calibration\'s purpose is scored: a call of anot
   assert.equal(eventFactOf({ ...scoring, data: undefined }).scored, false, 'no data');
 });
 
-test('only a wallet-alert record whose data reads as a reminder states its epoch and lap: another record, another event type and malformed readings state none', () => {
+test('only a wallet-alert record whose data reads as a reminder states its epoch, lap and lamp: another record, another event type and malformed readings state none', () => {
   const readings = { v: 1, epoch: 2, lap: 3, lamp: 'amber', L: 1, bDefault: 1, u: 1, br: 1 };
   const alert = ignorableEvent({ type: 'plugin:session-watcher/wallet-alert', data: readings });
-  assert.deepEqual(...factOf(alert, { walletAlert: { epoch: 2, lap: 3 } }));
+  assert.deepEqual(...factOf(alert, { walletAlert: { epoch: 2, lap: 3, lamp: 'amber' } }));
   assert.equal(eventFactOf({ ...alert, type: 'plugin:session-watcher/inner-call' }).walletAlert, null, 'another record');
   assert.equal(eventFactOf({ ...alert, type: 'user/message' }).walletAlert, null, 'a message');
   for (const [label, data] of [['another version', { ...readings, v: 2 }], ['a lap of none', { ...readings, lap: 0 }], ['an epoch that is no index', { ...readings, epoch: -1 }], ['a lamp that is none', { ...readings, lamp: 'blue' }], ['a reading that is no number', { ...readings, br: 'high' }], ['no data', undefined]]) {

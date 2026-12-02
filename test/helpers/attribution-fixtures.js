@@ -180,6 +180,7 @@ export const SILENT_TREE = { resolve: () => null, stat: () => null, readText: ()
  * @param {object} [options.profile] replaces the DSH profile.
  * @param {object} [options.limits] replaces `LIMITS`.
  * @param {object|null} [options.symbols] the port the rig's `valueFiles` groups S by. Default none.
+ * @param {Function} [options.onDiagnostic] what the valuation reports through beside the port. Default none kept.
  * @returns {{ workingTree: object, attribution: object, interpreter: object, interpreters: object, valueFiles: function,
  *   selectedLinesOf: function, projection: object, context: object }} `interpreters` is what a Projection factory takes of them, to spread into
  *   a Projection a test builds itself, `valueFiles` what it takes to state per-point file values, which the rig's own
@@ -187,7 +188,7 @@ export const SILENT_TREE = { resolve: () => null, stat: () => null, readText: ()
  */
 export function dshRig({
   files = {}, workingTree = treeOf(files), cwd = CWD, attribute, profile = dshToolEvidenceProfile, limits = LIMITS,
-  symbols = null,
+  symbols = null, onDiagnostic = () => {},
 } = {}) {
   const attribution = attribute ? { attribute } : createResourceAttribution({ workingTree, limits });
   const interpreter = createToolEvidenceInterpreter({ attribution, profile, limits });
@@ -196,7 +197,7 @@ export function dshRig({
     completeToolResult: interpreter.completeToolResult,
   };
   const projection = createDshMeasurementProjection({ cwd, resolveModelPolicy, ...interpreters });
-  const { valueFiles, selectedLinesOf } = createFileValues({ interpreter, tree: workingTree, symbols, limits });
+  const { valueFiles, selectedLinesOf } = createFileValues({ interpreter, tree: workingTree, symbols, limits, onDiagnostic });
   return {
     workingTree, attribution, interpreter, interpreters, valueFiles, selectedLinesOf, projection,
     context: { sessionCwd: cwd, resolveModelPolicy },
@@ -331,6 +332,7 @@ export function dshCallLog(calls, { question = 'Work on the module.', asking = f
  * @param {object} [options.profile] replaces the Claude Code profile.
  * @param {object} [options.limits] replaces `LIMITS`.
  * @param {object|null} [options.symbols] the port the rig's `valueFiles` groups S by. Default none.
+ * @param {Function} [options.onDiagnostic] what the valuation reports through beside the port. Default none kept.
  * @returns {{ workingTree: object, attribution: object, interpreter: object, interpreters: object, valueFiles: function,
  *   selectedLinesOf: function, projection: object, context: object }} `interpreters` is what a Projection factory takes of them, to spread into
  *   a Projection a test builds itself, `valueFiles` what it takes to state per-point file values, which the rig's own
@@ -338,7 +340,7 @@ export function dshCallLog(calls, { question = 'Work on the module.', asking = f
  */
 export function ccRig({
   files = {}, workingTree = treeOf(files, CC_HOME), cwd = CWD, attribute, profile = claudeCodeToolEvidenceProfile,
-  limits = LIMITS, symbols = null,
+  limits = LIMITS, symbols = null, onDiagnostic = () => {},
 } = {}) {
   const attribution = attribute ? { attribute } : createResourceAttribution({ workingTree, limits });
   const interpreter = createToolEvidenceInterpreter({ attribution, profile, limits });
@@ -351,7 +353,7 @@ export function ccRig({
   const projection = createClaudeCodeMeasurementProjection({
     cwd, projectRoot: cwd, resolveModelPolicy, ...interpreters,
   });
-  const { valueFiles, selectedLinesOf } = createFileValues({ interpreter, tree: workingTree, symbols, limits });
+  const { valueFiles, selectedLinesOf } = createFileValues({ interpreter, tree: workingTree, symbols, limits, onDiagnostic });
   return {
     workingTree, attribution, interpreter, interpreters, valueFiles, selectedLinesOf, projection,
     context: { sessionCwd: cwd, resolveModelPolicy },

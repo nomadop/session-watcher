@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createWatcherTable } from '../dsh/src/watcher-table.js';
+import { createWatcherTable, writeDiagnostic } from '../dsh/src/watcher-table.js';
 import { createModelNames } from '../dsh/src/model-names.js';
 import { composeWatcher } from '../dsh/src/composition.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
@@ -66,6 +66,7 @@ function buildTable({ cacheTtlFor, modelNames, adapt = composition => compositio
     compose: ({ sessionId, cwd, cacheTtl }) => {
       const composition = adapt(composeWatcher({
         sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, symbols, workingTree,
+        onDiagnostic: diagnostic => writeDiagnostic(sessionId, diagnostic),
       }), sessionId);
       composed.set(sessionId, composition);
       return composition;

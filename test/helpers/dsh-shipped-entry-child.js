@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { fakeFs, fakeTokenMeter } from './dsh-fake-context.js';
+import { fakeFs, fakeTokenMeter, stockLayout } from './dsh-fake-context.js';
 import {
   DSH_HOME, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShipped, mountShippedLoop, pinCRatio, readHeld, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
@@ -342,7 +342,7 @@ const SCENARIOS = {
     await configured.finish();
   },
 
-  // The install target the entry gives the host names the official bundle at the version of the bundle's own package, which is not the host package's: the status offers that version, and the confirmed request hands the manager exactly that spec.
+  // The install target the entry gives the host names the official bundle at the version of the bundle's own package, which is not the host package's: the status offers that version, and the confirmed request hands the manager exactly that spec,.
   async 'carrier-install-target'() {
     assert.notEqual(carrierPackage.version, hostPackage.version, 'the two packages version apart');
     const installs = [];
@@ -350,7 +350,7 @@ const SCENARIOS = {
       listBundles: async () => [],
       installBundle: async (spec, options) => { installs.push([spec, options]); throw new Error('no registry in this scenario'); },
     };
-    const rig = await mountShipped({ provided: { pluginManager }, settings: {} });
+    const rig = await mountShipped({ provided: { pluginManager, ...stockLayout() }, settings: {} });
     assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'not-installed', install: { name: OFFICIAL_CARRIER_BUNDLE, version: carrierPackage.version } } });
     assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'install-failed' } });
     assert.deepEqual(installs, [[`${OFFICIAL_CARRIER_BUNDLE}@${carrierPackage.version}`, { enabled: false, saveExact: true }]]);

@@ -11,7 +11,7 @@ import { loadPricingOverride } from '../../lib/pricing-store.js';
 import { resolveProjectKey } from '../../lib/project-key.js';
 import { PLUGIN_VERSION } from '../../lib/version.js';
 import {
-  ATTRIBUTION_LIMITS, DEFAULT_CACHE_TTL, WORKING_TREE_CACHE_CHARS, WORKING_TREE_CACHE_ENTRIES,
+  ATTRIBUTION_LIMITS, WORKING_TREE_CACHE_CHARS, WORKING_TREE_CACHE_ENTRIES,
 } from '../../lib/constants.js';
 import { createNodeWorkingTree } from '../../lib/working-tree.js';
 import { createResourceAttribution } from '../../lib/resource-attribution.js';
@@ -45,15 +45,15 @@ export function nodeWorkingTree() {
 // The interpreters the Measurement Projection is built with and the capture-time keys of Turn History: the one
 // interpreter over a matcher that reads `workingTree`, the process's Node tree when none is handed over; the
 // matcher and the interpreter take the same limits, and the keys at capture resolve a relative path against the
-// session's directory as the interpreter does. The per-point file estimates read the same tree, grouping S by `symbols`
-// when a port is given.
-function interpretersFor({ workingTree, cwd, symbols }) {
+// session's directory as the interpreter does. The per-point file estimates read the same tree and take their structure model from `symbols`
+// when a port is given (`createFileValues`), beside which `onDiagnostic` takes each tree the port could not give.
+function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
   const tree = workingTree ?? nodeWorkingTree();
   const attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS });
   const interpreter = createToolEvidenceInterpreter({
     attribution, profile: dshToolEvidenceProfile, limits: ATTRIBUTION_LIMITS,
   });
-  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
   return {
     valueFiles,
     lazyValues: lazy,
@@ -70,13 +70,14 @@ function interpretersFor({ workingTree, cwd, symbols }) {
  * The session id is its Source locator, and a null id, the replay route's, archives no profile row; `cwd` is the session header's, the project root and the base a relative tool target resolves against, and `projectId` derives from it through `lib/project-key.js`; Turn Notes live under `turnNotesRoot`; `readSession` is the host's snapshot acquisition.
  * The host, `server.js`'s replay route and the tests compose through it.
  * `persistResourceScores` makes the store keep the user's resource scores of the session's open epoch and restore them (`CONTEXT.md` Resource Score); the host passes it for every session it composes, the replay route does not.
- * The model policy prices a model under `cacheTtl()`, the lifetime the route of the session's latest measured call declares, or under `DEFAULT_CACHE_TTL` when it declares none, and takes a saved pricing override's `ratio` as its `cRatio`, read from the store singleton on every resolution.
+ * The model policy takes `cacheTtl()` as the landed route's declaration, and replaces only `cRatio` when the store has a saved pricing override.
  * A call's text is attributed to the lines of the files it holds, matched against `workingTree` (the Node tree of the DSH namespace the process shares, unless one is handed over), and each live call keeps its record.
+ * `symbols` is the port the file estimates take their structure model from (`createFileValues`), and `onDiagnostic` the callback a composition given one must pass beside it: the valuation reports through it each tree the port could not give, as a measurement point and as a reader's selection alike.
  *
  * @param {{ sessionId: string|null, cwd: string|null, store: object, turnNotesRoot: string,
  *   readSession: (sessionId: string) => Promise<{ events: object[] }>,
  *   cacheTtl: () => string|null,
- *   workingTree?: object, symbols?: ?object, persistResourceScores?: boolean }} options
+ *   workingTree?: object, symbols?: ?object, onDiagnostic?: (diagnostic: object) => void, persistResourceScores?: boolean }} options
  * `heldView(events)` answers what a raw event slice holds, apart from the watcher and whatever its state (`lib/held-view.js`): each held file's line keys, each held skill's text, and the event each effect belongs to. The slice is reduced as the Dialogue side reads it (`reduceDshSnapshot`), and projected under a frame context that recalls the session's saved records, none for a null session id, and keeps none.
  * @returns {{ watcher: SessionWatcher, dialogueSource: object, dialogueProjection: object,
  *   heldView: (events: object[]) => { paths: Map<string, number[]>, skills: Map<string, string>,
@@ -85,15 +86,15 @@ function interpretersFor({ workingTree, cwd, symbols }) {
  * `heldScratch()` answers the scratch the watcher's Projection keeps of its open epoch, as the latest call the interpreter took was handed it (`lib/scratch-view.js`), null before the first: the read guard reads it, and nothing writes it.
  */
 export function composeWatcher({
-  sessionId, cwd, store, turnNotesRoot, readSession, cacheTtl, workingTree, symbols = null, persistResourceScores = false,
+  sessionId, cwd, store, turnNotesRoot, readSession, cacheTtl, workingTree, symbols = null, onDiagnostic, persistResourceScores = false,
 }) {
   const dialogueSource = createDshDialogueSource({ readSession });
   const dialogueProjection = createDshDialogueProjection();
-  const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols });
+  const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   // Only the watcher's own Projection is observed: the held view's passes each build a scratch of their own.
   const scratchView = createScratchView();
   const policyFor = (modelId) => {
-    const policy = modelPolicyFor(modelId, cacheTtl() ?? DEFAULT_CACHE_TTL);
+    const policy = modelPolicyFor(modelId, cacheTtl());
     const saved = loadPricingOverride(modelId);
     if (saved) policy.cRatio = saved.ratio;
     return policy;

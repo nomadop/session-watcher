@@ -20,5 +20,11 @@ export function rowsOfText(text, cwd = '/repo', home = undefined) {
   });
 }
 
+/** The candidates a `get_score_candidates` text lists, as `{ key, column }` rows: the lines that end in a bracketed tier, which leaves out the tier lines and the heading above them. @param {string} text @param {string} [cwd] @param {string} [home] */
+export function candidateRowsOfText(text, cwd, home) {
+  const listed = text.split('\n').filter(line => partsOfLine(line).column !== undefined);
+  return listed.length === 0 ? [] : rowsOfText(listed.join('\n'), cwd, home);
+}
+
 /** The tiers a `get_score_candidates` text gives, by key. @param {string} text @param {string} [cwd] @param {string} [home] */
-export const tiersOfText = (text, cwd, home) => Object.fromEntries(rowsOfText(text, cwd, home).map(({ key, column }) => [key, column]));
+export const tiersOfText = (text, cwd, home) => Object.fromEntries(candidateRowsOfText(text, cwd, home).map(({ key, column }) => [key, column]));

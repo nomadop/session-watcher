@@ -34,12 +34,12 @@ const blankLines = resourceKey => ({
   impacts: [{ resourceKey, mutation: { kind: 'merge-fragments', fragments: [{ key: 1, tokens: 0 }, { key: 2, tokens: 0 }] } }],
 });
 
-// Four points: the first holds A (resident 600, estimates R 100, S 150, A 300), the second adds B (resident 500,
-// estimates 120, 200, 400), the third reads A again (resident 900, estimates 110, 150, 700) and the fourth attributes
+// Four points: the first holds A (resident 600, estimates R 100, S 150, B 250, A 300), the second adds B (resident 500,
+// estimates 120, 200, 300, 400), the third reads A again (resident 900, estimates 110, 150, 500, 700) and the fourth attributes
 // nothing. The dead is the first stock less what was resident before it: 10000 − 600.
-const POINT_1 = [resident(A, 600), fileValuesAt({ [A]: [100, 150, 300] }), step('s1', 10_000)];
-const POINT_2 = [resident(B, 500), fileValuesAt({ [B]: [120, 200, 400] }), step('s2', 10_700)];
-const POINT_3 = [resident(A, 900), fileValuesAt({ [A]: [110, 150, 700] }), step('s3', 11_700)];
+const POINT_1 = [resident(A, 600), fileValuesAt({ [A]: [100, 150, 250, 300] }), step('s1', 10_000)];
+const POINT_2 = [resident(B, 500), fileValuesAt({ [B]: [120, 200, 300, 400] }), step('s2', 10_700)];
+const POINT_3 = [resident(A, 900), fileValuesAt({ [A]: [110, 150, 500, 700] }), step('s3', 11_700)];
 const POINT_4 = [step('s4', 12_400)];
 const DEAD = 9_400;
 
@@ -80,7 +80,7 @@ function near(actual, expected, eps = 1e-9) {
 test('a file contributes the estimate of its tier to the baseline, and a change of tier is read at once', () => {
   const engine = ingestAll(makeEngine(), [POINT_1, POINT_2, POINT_3]);
   assert.equal(engine.getStatus().bDefault, DEAD + 700 + 400, 'tier A: the estimate, not the resident 900 + 500');
-  for (const [tier, expected] of [['R', DEAD + 110 + 120], ['S', DEAD + 150 + 200], ['A', DEAD + 700 + 400]]) {
+  for (const [tier, expected] of [['R', DEAD + 110 + 120], ['S', DEAD + 150 + 200], ['B', DEAD + 500 + 300], ['A', DEAD + 700 + 400]]) {
     assert.deepEqual(engine.applyScores({ [A]: tier, [B]: tier }), { changed: true, rejected: [] });
     assert.equal(engine.getStatus().bDefault, expected, tier);
     assert.equal(engine.getStatus().rateLamp.B_default, expected, `${tier}: the lamp reads it too`);
@@ -88,6 +88,29 @@ test('a file contributes the estimate of its tier to the baseline, and a change 
     assert.equal(engine.getBucketData().bDefault, expected, `${tier}: and the bucket data`);
     assert.equal(engine.getHistory().at(-1).bDefault, expected, `${tier}: and the history`);
   }
+});
+
+test('an estimate that changes at B alone from one point to the next is recorded and read at B', () => {
+  const engine = makeEngine();
+  engine.ingest([resident(A, 600), fileValuesAt({ [A]: [100, 150, 250, 300] }), step('s1', 10_000)]);
+  engine.ingest([fileValuesAt({ [A]: [100, 150, 270, 300] }), step('s2', 10_100)]);
+  engine.applyScores({ [A]: 'B' });
+  assert.deepEqual(engine.getHistory().map(point => point.bDefault), [DEAD + 250, DEAD + 270], 'the second point reads its own B');
+  assert.deepEqual(contributionsOf(engine), { [A]: 270 });
+  assert.equal(engine.readScenario({ [A]: 'B' }).bDefault, DEAD + 270, 'and so does a preview at B');
+  engine.applyScores({ [A]: 'S' });
+  assert.deepEqual(engine.getHistory().map(point => point.bDefault), [DEAD + 150, DEAD + 150], 'the other tiers are as the first point stated them');
+});
+
+test('a preview at B while the file is formally at S reads B\'s value and writes nothing', () => {
+  const engine = makeEngine();
+  engine.ingest([resident(A, 600), fileValuesAt({ [A]: [100, 150, 250, 300] }), step('s1', 10_000)]);
+  engine.ingest([fileValuesAt({ [A]: [100, 150, 270, 300] }), step('s2', 10_100)]);
+  engine.applyScores({ [A]: 'S' });
+  const before = reads(engine);
+  assert.equal(engine.readScenario({ [A]: 'B' }).bDefault, DEAD + 270, 'the candidate B, not the formal S');
+  assert.deepEqual(reads(engine), before);
+  assert.equal(engine.getStatus().bDefault, DEAD + 150, 'the formal reading stays at S');
 });
 
 test('the open segment folds again under the tiers, to what a fold of the frames written by hand reads', () => {
@@ -154,7 +177,7 @@ test('a tier on one path leaves another path as it is', () => {
 test('a file at N contributes nothing and stays a candidate and a row, and a skill is at N until scored', () => {
   const engine = makeEngine();
   // 700 are resident before the first stock, so the dead is 10000 − 700.
-  engine.ingest([resident(TDD, 100), blankLines(BLANK), resident(A, 600), fileValuesAt({ [A]: [100, 150, 300] }), step('s1', 10_000)]);
+  engine.ingest([resident(TDD, 100), blankLines(BLANK), resident(A, 600), fileValuesAt({ [A]: [100, 150, 250, 300] }), step('s1', 10_000)]);
   const dead = 10_000 - 700;
   assert.deepEqual(engine.scoreCandidates(), [
     { key: TDD, kind: 'skill', tier: 'N' }, { key: BLANK, kind: 'file', tier: 'A' }, { key: A, kind: 'file', tier: 'A' },
@@ -170,7 +193,7 @@ test('a file at N contributes nothing and stays a candidate and a row, and a ski
   assert.equal(engine.getStatus().bDefault, dead + 100, 'the skill scored at A is the dead and its resident total');
 });
 
-test('a skill counts at N or A: the tiers R and S resolve to its default N, over an A as over an N, and the rows carry the tier', () => {
+test('a skill counts at N or A: the tiers R, S and B resolve to its default N, over an A as over an N, and the rows carry the tier', () => {
   const engine = makeEngine();
   engine.ingest([resident(TDD, 100), ...POINT_1]);
   const dead = 10_000 - 700;
@@ -179,13 +202,14 @@ test('a skill counts at N or A: the tiers R and S resolve to its default N, over
   assert.equal(engine.getStatus().bDefault, dead + 300);
   assert.deepEqual(engine.applyScores({ [TDD]: 'R' }), { changed: false, rejected: [] }, 'an R of an N skill is its default');
   assert.deepEqual(engine.applyScores({ [TDD]: 'S' }), { changed: false, rejected: [] });
+  assert.deepEqual(engine.applyScores({ [TDD]: 'B' }), { changed: false, rejected: [] });
   assert.equal(engine.applyScores({ [TDD]: 'N' }).changed, false, 'N is the default of a skill, so an explicit N of an N is no change');
   assert.equal(engine.applyScores({ [TDD]: 'A' }).changed, true);
   assert.deepEqual(rows(), { [A]: 'A', [TDD]: 'A' });
   assert.equal(engine.getStatus().bDefault, dead + 100 + 300);
   assert.equal(engine.applyScores({ [TDD]: 'A' }).changed, false, 'an explicit A of an A is no change');
-  for (const tier of ['R', 'S']) {
-    assert.deepEqual(engine.applyScores({ [TDD]: tier }), { changed: true, rejected: [] }, `an ${tier} resets an A skill`);
+  for (const tier of ['R', 'S', 'B']) {
+    assert.deepEqual(engine.applyScores({ [TDD]: tier }), { changed: true, rejected: [] }, `a ${tier} resets an A skill`);
     assert.deepEqual(rows(), { [A]: 'A', [TDD]: 'N' }, `${tier}: the row reads the effective tier`);
     assert.deepEqual(engine.scoreCandidates().find(({ key }) => key === TDD), { key: TDD, kind: 'skill', tier: 'N' });
     assert.equal(engine.getStatus().bDefault, dead + 300, `${tier}: back at N, the resident total leaves the baseline again`);
@@ -206,16 +230,17 @@ test('a skill requested at R or S is persisted as its effective tier alone: an A
   assert.deepEqual(persisted.at(-1), { [A]: 'R' });
 });
 
-test('a skill read by a preview at R or S is read as the apply then reads it, and the preview writes nothing', () => {
+test('a skill read by a preview at R, S or B is read as the apply then reads it, and the preview writes nothing', () => {
   const engine = makeEngine();
   engine.ingest([resident(TDD, 100), ...POINT_1, step('s2', 10_300)]);
   engine.applyScores({ [TDD]: 'A' });
   const kept = () => reads(engine);
   const before = kept();
-  const previews = Object.fromEntries(['R', 'S', 'N'].map(tier => [tier, engine.readScenario({ [TDD]: tier })]));
+  const previews = Object.fromEntries(['R', 'S', 'B', 'N'].map(tier => [tier, engine.readScenario({ [TDD]: tier })]));
   assert.deepEqual(kept(), before, 'a preview writes nothing');
   assert.deepEqual(previews.R, previews.N, 'an R previews the default N');
   assert.deepEqual(previews.S, previews.N);
+  assert.deepEqual(previews.B, previews.N);
   assert.notEqual(previews.R.bDefault, before.status.bDefault, 'precondition: the reset moves the reading');
   engine.applyScores({ [TDD]: 'R' });
   assert.equal(previews.R.bDefault, engine.getStatus().bDefault);
@@ -237,6 +262,7 @@ test('a row states what the formal baseline counts of it, at the tier in force a
   for (const [tiers, expected] of [
     [{ [A]: 'R', [B]: 'S' }, { [A]: 110, [B]: 200 }],
     [{ [A]: 'N' }, { [A]: 0, [B]: 200 }],
+    [{ [A]: 'B', [B]: 'B' }, { [A]: 500, [B]: 300 }],
     [{ [A]: 'A', [B]: 'A' }, { [A]: 700, [B]: 400 }],
   ]) {
     engine.applyScores(tiers);
@@ -301,7 +327,7 @@ test('a resource the formal point has not entered contributes zero to it, and is
   engine.ingest([resident(B, 500)]);
   assert.deepEqual(contributionsOf(engine), { [A]: 300, [B]: 0 });
   reconciles(engine);
-  engine.ingest([fileValuesAt({ [B]: [120, 200, 400] }), step('s2', 10_700)]);
+  engine.ingest([fileValuesAt({ [B]: [120, 200, 300, 400] }), step('s2', 10_700)]);
   assert.deepEqual(contributionsOf(engine), { [A]: 300, [B]: 400 });
   reconciles(engine);
 });
@@ -382,7 +408,7 @@ test('a batch with a key the epoch does not hold, a symbol, a line range or a ti
 
 test('a batch is validated before the first point has stock, and a valid one stands to be read at the first point', () => {
   const engine = makeEngine();
-  engine.ingest([resident(A, 600), fileValuesAt({ [A]: [100, 150, 300] })]);
+  engine.ingest([resident(A, 600), fileValuesAt({ [A]: [100, 150, 250, 300] })]);
   assert.deepEqual(engine.readScenario({ [A]: 'maybe' }), { rejected: [{ code: 'invalid_tier', key: A, value: 'maybe' }] });
   assert.equal(engine.applyScores({ [A]: 'N', [B]: 'N' }).rejected.length, 1);
   assert.deepEqual(engine.scoreCandidates(), [{ key: A, kind: 'file', tier: 'A' }]);
@@ -425,10 +451,10 @@ test('a preview lays its batch over the tiers in force, and leaves those in forc
 
 test('two files, one rising and one falling over an interval, are deducted by the sum of their signed differences', () => {
   const engine = makeEngine();
-  engine.ingest([resident(A, 400), resident(B, 600), fileValuesAt({ [A]: [300, 300, 300], [B]: [500, 500, 500] }), step('s1', 10_000)]);
+  engine.ingest([resident(A, 400), resident(B, 600), fileValuesAt({ [A]: [300, 300, 300, 300], [B]: [500, 500, 500, 500] }), step('s1', 10_000)]);
   // A's estimate rises to 500 but it holds 400, so it counts 300 → 400, +100; B falls 500 → 100, −400, while the stock
   // grows by 400: the sum is −300, so 700 grew outside the baseline.
-  engine.ingest([fileValuesAt({ [A]: [500, 500, 500], [B]: [100, 100, 100] }), step('s2', 10_400)]);
+  engine.ingest([fileValuesAt({ [A]: [500, 500, 500, 500], [B]: [100, 100, 100, 100] }), step('s2', 10_400)]);
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, 700, 'a fall adds to the growth outside the baseline');
   engine.ingest([step('s3', 10_900)]);
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, (700 + 500) / 2);
@@ -438,8 +464,8 @@ test('two files, one rising and one falling over an interval, are deducted by th
 
 test('when the files take out more than the stock grew by, nothing grew outside the baseline', () => {
   const engine = makeEngine();
-  engine.ingest([resident(A, 400), fileValuesAt({ [A]: [300, 300, 300] }), step('s1', 10_000)]);
-  engine.ingest([fileValuesAt({ [A]: [900, 900, 900] }), step('s2', 10_100)]);
+  engine.ingest([resident(A, 400), fileValuesAt({ [A]: [300, 300, 300, 300] }), step('s1', 10_000)]);
+  engine.ingest([fileValuesAt({ [A]: [900, 900, 900, 900] }), step('s2', 10_100)]);
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, 0);
   engine.ingest([step('s3', 10_100)]);
   assert.equal(engine.getHistory().at(-1).u, 0);
@@ -447,15 +473,15 @@ test('when the files take out more than the stock grew by, nothing grew outside 
 
 test('an estimate stated again unchanged, and a new attribution of a file at N, take nothing out of the growth', () => {
   const engine = makeEngine();
-  engine.ingest([resident(A, 400), fileValuesAt({ [A]: [300, 300, 300] }), step('s1', 10_000)]);
+  engine.ingest([resident(A, 400), fileValuesAt({ [A]: [300, 300, 300, 300] }), step('s1', 10_000)]);
   // The resident total of A grows by 500 and its estimate is stated unchanged: the growth is whole.
-  engine.ingest([resident(A, 900), fileValuesAt({ [A]: [300, 300, 300] }), step('s2', 10_700)]);
+  engine.ingest([resident(A, 900), fileValuesAt({ [A]: [300, 300, 300, 300] }), step('s2', 10_700)]);
   assert.equal(engine.getHandoffMeasurement().measurement.gBar, 700);
 
   const out = makeEngine();
-  out.ingest([resident(A, 400), fileValuesAt({ [A]: [300, 300, 300] }), step('s1', 10_000)]);
+  out.ingest([resident(A, 400), fileValuesAt({ [A]: [300, 300, 300, 300] }), step('s1', 10_000)]);
   out.applyScores({ [A]: 'N' });
-  out.ingest([resident(A, 900), fileValuesAt({ [A]: [600, 600, 600] }), step('s2', 10_400)]);
+  out.ingest([resident(A, 900), fileValuesAt({ [A]: [600, 600, 600, 600] }), step('s2', 10_400)]);
   assert.equal(out.getHandoffMeasurement().measurement.gBar, 400, 'a file out of the baseline is not taken out of the growth');
   assert.equal(out.getStatus().bDefault, 10_000 - 400);
 });
@@ -464,7 +490,7 @@ test('the segment an epoch closes is not folded again, and the new epoch holds t
   const engine = ingestAll(makeEngine(), [POINT_1, POINT_2]);
   engine.applyScores({ [A]: 'N' });
   const closed = engine.getHistory().map(point => [point.u, point.pp, point.x, point.bDefault]);
-  engine.ingest([{ type: 'epoch' }, resident(A, 600), fileValuesAt({ [A]: [100, 150, 300] }), step('n1', 8_000), step('n2', 8_400)]);
+  engine.ingest([{ type: 'epoch' }, resident(A, 600), fileValuesAt({ [A]: [100, 150, 250, 300] }), step('n1', 8_000), step('n2', 8_400)]);
   assert.deepEqual(engine.scoreCandidates(), [{ key: A, kind: 'file', tier: 'A' }]);
   assert.equal(engine.getStatus().bDefault, 8_000 - 600 + 300);
   engine.applyScores({ [A]: 'R' });
@@ -474,11 +500,11 @@ test('the segment an epoch closes is not folded again, and the new epoch holds t
 test('with every file at A and its estimate above what it holds, the formal baseline is the dead and the resident totals, no more', () => {
   const engine = makeEngine();
   // A holds 600 under an estimate of 1000, B holds 500 under 900; A then holds 900 under 1200. The dead is 10000 − 600.
-  engine.ingest([resident(A, 600), fileValuesAt({ [A]: [800, 900, 1000] }), step('s1', 10_000)]);
+  engine.ingest([resident(A, 600), fileValuesAt({ [A]: [800, 900, 1000, 1000] }), step('s1', 10_000)]);
   assert.equal(engine.getStatus().bDefault, DEAD + 600);
-  engine.ingest([resident(B, 500), fileValuesAt({ [B]: [700, 800, 900] }), step('s2', 10_700)]);
+  engine.ingest([resident(B, 500), fileValuesAt({ [B]: [700, 800, 900, 900] }), step('s2', 10_700)]);
   assert.equal(engine.getStatus().bDefault, DEAD + 600 + 500);
-  engine.ingest([resident(A, 900), fileValuesAt({ [A]: [800, 1000, 1200] }), step('s3', 11_700)]);
+  engine.ingest([resident(A, 900), fileValuesAt({ [A]: [800, 1000, 1200, 1200] }), step('s3', 11_700)]);
   assert.equal(engine.getStatus().bDefault, DEAD + 900 + 500);
   assert.equal(engine.getBucketData().bDefault, DEAD + 900 + 500);
 });

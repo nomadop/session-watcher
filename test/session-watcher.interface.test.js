@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
+import { createMeasurementProjection } from '../lib/measurement-projection.js';
 
 // ── Fakes ────────────────────────────────────────────────────────────────────
 
@@ -49,7 +50,7 @@ function makeEngine(script = {}) {
       return {
         L: 100, B: 80, bDefault: 70, g: 5, x: 1.4, dhat: 0.2, xSweet: 1.2, u: 2, pp: 0.25,
         mf: 0.3, br: 0.11, model: 'epoch-model', latestMeasuredModel: 'latest-model', cRatio: 12.5,
-        segment: 3, apiCalls: 2, turnSeq: 9, usage: null,
+        segment: 3, apiCalls: 2, turnSeq: 9, usage: null, latestMeasuredAt: null,
         rateLamp: { reliable: true, basis: 'fullCarry' },
         ...engine.status,
       };
@@ -682,8 +683,87 @@ describe('named reads', () => {
     assert.equal(status.model, 'latest-model');
     assert.deepEqual(Object.keys(status), [
       'L', 'B', 'bDefault', 'g', 'x', 'dhat', 'xSweet', 'u', 'pp', 'mf', 'br',
-      'model', 'cRatio', 'segment', 'apiCalls', 'uptime', 'rateLamp', 'sourceLocator',
+      'model', 'cRatio', 'cacheTtl', 'segment', 'apiCalls', 'uptime', 'rateLamp', 'sourceLocator',
     ]);
+  });
+
+  describe('cacheTtl', () => {
+    const model = 'test-cache-ttl';
+    const basePolicy = REQUIRED().modelPolicyFor();
+    const meteredWatcher = (now, windows = {}) => build({
+      now,
+      modelPolicyFor: id => ({ ...basePolicy, promptCacheIdleTtlMs: windows[id] }),
+      createEngine: createMeasurementEngine,
+      createMeasurementProjection: () => createMeasurementProjection({ scope: 'test', captureSources: { live: 'fake-live', replay: 'fake-replay' } }),
+    });
+    const usage = (messageId, model, timestamp, cacheRead, cacheWrite) => ({
+      type: 'usage', messageId, model, timestamp, usage: { input: 1, output: 1, cacheRead, cacheWrite },
+    });
+    test('expires at the configured idle window without another call', () => {
+      let now = 1999;
+      const watcher = meteredWatcher(() => now, { [model]: 1000 });
+      watcher.applyHarnessFrame(appendFrame([[usage('m1', model, 1000, 0, 100)]]));
+      const { cacheTtl, uptime, ...reading } = watcher.getStatus();
+      assert.equal(cacheTtl, 'not_expired');
+      now = 2000;
+      assert.deepEqual(watcher.getStatus(), { ...reading, uptime, cacheTtl: 'expired' });
+    });
+
+    test('uses the Epoch Model window and the latest measured point across a reconstruction', () => {
+      const latestModel = 'test-cache-ttl-latest';
+      let now = 2499;
+      const watcher = meteredWatcher(() => now, { [model]: 1000, [latestModel]: 2000 });
+      const batches = [[usage('m1', model, 1000, 0, 100)], [usage('m2', latestModel, 1500, 100, 0)]];
+      watcher.applyHarnessFrame(appendFrame(batches));
+      assert.equal(watcher.getStatus().cacheTtl, 'not_expired', 'the latest cache read anchors the window');
+      now = 2501;
+      assert.equal(watcher.getStatus().cacheTtl, 'expired', 'the shorter Epoch Model window still applies');
+      watcher.applyHarnessFrame(rewindFrame(batches));
+      assert.equal(watcher.getStatus().cacheTtl, 'expired');
+      watcher.applyHarnessFrame(replaceFrame('/t/cache.jsonl', batches));
+      assert.equal(watcher.getStatus().cacheTtl, 'expired');
+      watcher.applyHarnessFrame(appendFrame([[{ type: 'epoch-boundary' }]]));
+      assert.equal(watcher.getStatus().cacheTtl, 'unknown', 'a new epoch cannot inherit the old window');
+    });
+
+    test('takes a new cache window only when the Epoch policy is refreshed or reconstructed', () => {
+      const windows = { [model]: 1_000 };
+      const watcher = meteredWatcher(() => 2_500, windows);
+      const batches = [[usage('m1', model, 1_000, 100, 0)]];
+      watcher.applyHarnessFrame(appendFrame(batches));
+      const before = watcher.getStatus();
+      assert.equal(before.cacheTtl, 'expired');
+
+      windows[model] = 2_000;
+      assert.deepEqual(watcher.getStatus(), before, 'a status read does not resolve policy again');
+      assert.equal(watcher.refreshReadPolicies().changed, true, 'a TTL-only policy change changes the read');
+      assert.deepEqual(watcher.getStatus(), { ...before, cacheTtl: 'not_expired' });
+      assert.equal(watcher.refreshReadPolicies().changed, false);
+
+      windows[model] = 1_000;
+      watcher.applyHarnessFrame(rewindFrame(batches));
+      assert.deepEqual(watcher.getStatus(), before, 'reconstruction takes the new policy and keeps the logged time');
+    });
+
+    test('is unknown for a measured model with no configured window', () => {
+      const watcher = meteredWatcher(() => 600_000);
+      watcher.applyHarnessFrame(appendFrame([[usage('m1', model, 1000, 100, 0)]]));
+      assert.equal(watcher.getStatus().cacheTtl, 'unknown');
+    });
+
+    test('does not borrow cache evidence or time from a previous measured point', () => {
+      for (const [label, latest] of [
+        ['no cache read or write', usage('m2', model, 1500, 0, 0)],
+        ['missing timestamp', usage('m2', model, null, 100, 0)],
+        ['future timestamp', usage('m2', model, 4000, 100, 0)],
+      ]) {
+        const watcher = meteredWatcher(() => 3000, { [model]: 1000 });
+        watcher.applyHarnessFrame(appendFrame([[usage('m1', model, 1000, 0, 100)]]));
+        assert.equal(watcher.getStatus().cacheTtl, 'expired');
+        watcher.applyHarnessFrame(appendFrame([[latest]]));
+        assert.equal(watcher.getStatus().cacheTtl, 'unknown', label);
+      }
+    });
   });
 
   test('getHistory keeps the retained point shape', () => {
@@ -841,18 +921,16 @@ describe('named reads', () => {
     assert.equal(watcher.getHeldLines('skill:tdd'), null, 'a Skill key has no file to show');
   });
 
-  test('selectHeldLines hands the injected selection the held lines of a file at its tier and the Epoch Model\'s chars-per-token pair, and answers null for what it cannot', () => {
+  test('selectHeldLines passes the held lines, text and tier without pricing policy, and answers null for what it cannot select', () => {
     const held = new Map([['/repo/a.js', [1, 2, 5]], ['/repo/b.js', []], ['skill:tdd', [1]]]);
     const candidates = [
       { key: '/repo/a.js', kind: 'file', tier: 'R' }, { key: '/repo/b.js', kind: 'file', tier: 'A' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' },
     ];
     const asked = [];
     const selectLines = request => { asked.push(request); return [1, 5]; };
-    const policy = model => ({ ctp: { ascii: model === 'epoch-model' ? 3 : 7, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 200000, pricing: {} });
-    const watcher = build({ createEngine: () => makeEngine({ held, candidates }), modelPolicyFor: policy, selectLines });
+    const watcher = build({ createEngine: () => makeEngine({ held, candidates }), selectLines });
     assert.deepEqual(watcher.selectHeldLines('/repo/a.js', 'one\ntwo\n'), [1, 5]);
-    assert.deepEqual(asked, [{ resourceKey: '/repo/a.js', text: 'one\ntwo\n', lines: [1, 2, 5], tier: 'R', ctp: { ascii: 3, cjk: 1, version: 1 } }],
-      'the epoch model of the status, not the model of the latest measured step');
+    assert.deepEqual(asked, [{ resourceKey: '/repo/a.js', text: 'one\ntwo\n', lines: [1, 2, 5], tier: 'R' }]);
     assert.deepEqual(watcher.selectHeldLines('/repo/b.js', ''), [1, 5], 'a held file with no line is held');
     assert.equal(asked.at(-1).tier, 'A');
     const before = asked.length;

@@ -44,7 +44,7 @@ export const Config = z.object({
 // Cordis collects `apply`'s return value as an effect and rejects a plain object, so `apply` discards `applyHost`'s table.
 export function apply(ctx, config) {
   applyHost(ctx, {
-    // The symbol port is the one over the optional grammar bundles: S is R until a bundle's grammar stands.
+    // The symbol port is the one over the optional grammar bundles: a file of a language is one with no tree until a bundle's grammar of it stands.
     grammars: createSymbolGrammars({ groups: GRAMMAR_GROUPS }),
     defineTool,
     commandKit: { CompactionId, compactCheckpointSource, createUserMessage },
