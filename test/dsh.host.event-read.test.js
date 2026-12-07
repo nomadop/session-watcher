@@ -43,9 +43,16 @@ class HarnessError extends Error {
 
 const headerOf = (id, cwd = '/repo') => ({ id, cwd });
 
+// The whole-log read of the session query service over `logs`, as the dialogue source takes it.
+const snapshotsOf = logs => async (sessionId) => {
+  const log = logs?.[sessionId];
+  if (log === undefined) throw Object.assign(new Error(`session "${sessionId}" was not found`), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' });
+  return { session: structuredClone(log.header), inheritedEventCount: 0, events: structuredClone(log.events) };
+};
+
 // The host over a fake context whose session query serves `logs`; `caller` lives in `/repo`. The tool the context registered is answered by name.
-function mountHost({ logs, titles, rejectTitle, sessionReads, systemPrompt } = {}) {
-  const ctx = createFakeContext({ sessions: [], systemPrompt, sessionReads: sessionReads ?? fakeSessionLogs(logs, { titles, rejectTitle }) });
+function mountHost({ logs, titles, rejectTitle, sessionReads, systemPrompt, readSession = snapshotsOf(logs) } = {}) {
+  const ctx = createFakeContext({ sessions: [], systemPrompt, readSession, sessionReads: sessionReads ?? fakeSessionLogs(logs, { titles, rejectTitle }) });
   const registered = [];
   ctx.tools.register = (definition) => { registered.push(definition); };
   applyHost(ctx, {
@@ -70,7 +77,7 @@ const THOUGHT = 'secret thoughts';
 const MID_THOUGHT = '  second\tthought\n  ';
 const RESULT_TEXT = '{"meta": {"stream": [1]}, "source": {"kind": "x"}}  ';
 function rich() {
-  const assistant = assistantMessage({ text: 'I will read.\n', toolCalls: [{ id: 'call-1', name: 'read', arguments: RAW_ARGUMENTS }], usage: { inputTokens: 3 } });
+  const assistant = assistantMessage({ text: 'I will read.\n', toolCalls: [{ id: 'call-1', name: 'read', arguments: RAW_ARGUMENTS }], usage: { inputTokens: 3, outputTokens: 1 } });
   const content = assistant.data.message.content;
   content.unshift({ type: 'reasoning', text: THOUGHT });
   content.splice(2, 0, { type: 'reasoning', text: MID_THOUGHT, signature: 'replay-signature', replay: { opaque: 'replay-state' } });
@@ -130,15 +137,86 @@ test('a read answers the verbatim text of known fields and leaves out the stream
           { type: 'reasoning', text: THOUGHT },
           { type: 'text', text: 'I will read.\n' },
           { type: 'reasoning', text: MID_THOUGHT },
-          { type: 'tool-call', id: 'call-1', name: 'read', arguments: RAW_ARGUMENTS },
+          { type: 'tool-call', id: 'call-1', name: 'read', arguments: RAW_ARGUMENTS, resultSeq: 6 },
         ],
       },
     },
   });
-  assert.deepEqual(jsonOf(await read(tool, { seq: 5 })).data, { callId: 'call-1', name: 'read', arguments: RAW_ARGUMENTS });
+  assert.deepEqual(jsonOf(await read(tool, { seq: 5 })).data, { callId: 'call-1', name: 'read', arguments: RAW_ARGUMENTS, resultSeq: 6 });
 
   const result = jsonOf(await read(tool, { seq: 6 }));
   assert.deepEqual(result.data, { message: { toolCallId: 'call-1', isError: true, content: [{ type: 'text', text: RESULT_TEXT }] }, error: { name: 'Boom', code: 'E_BOOM' } });
+  ctx.dispose();
+});
+
+// ── A call points at its result ────────────────────────────────────────────────
+
+// Two calls in one message answered in the reverse order, a call in a later step nothing answers, a text message and a result.
+const PAIRED = sessionLog([
+  requestHeader(), turnStart(), userMessage({ text: 'run both' }), stepStart(),                         // 0 – 3
+  assistantMessage({ text: 'starting', toolCalls: [{ id: 'a', name: 'read', arguments: '{}' }, { id: 'b', name: 'grep', arguments: '{}' }] }), // 4
+  toolCall({ callId: 'a', name: 'read' }),                                                              // 5
+  toolCall({ callId: 'b', name: 'grep' }),                                                              // 6
+  toolResult({ callId: 'b', text: 'grep out' }),                                                        // 7
+  toolResult({ callId: 'a', text: 'read out' }),                                                        // 8
+  stepStart({ step: 2 }),
+  assistantMessage({ step: 2, toolCalls: [{ id: 'a', name: 'read', arguments: '{}' }] }),               // 10  the id `a` again, in another step
+  toolCall({ callId: 'a', name: 'read', step: 2 }),                                                     // 11
+  assistantMessage({ step: 3, text: 'done' }),                                                          // 12
+]);
+const PAIRED_LOGS = { 's-caller': { header: headerOf('s-caller'), events: PAIRED } };
+const resultSeqsIn = event => event.data.message.content.filter(block => block.type === 'tool-call').map(block => block.resultSeq);
+
+test('every tool-call block of a message names the seq of its own result, and an unanswered call names null', async () => {
+  const { ctx, tool } = mountHost({ logs: PAIRED_LOGS });
+  assert.deepEqual(resultSeqsIn(jsonOf(await read(tool, { seq: 4 }))), [8, 7]);
+  assert.deepEqual(resultSeqsIn(jsonOf(await read(tool, { seq: 10 }))), [null]);
+  ctx.dispose();
+});
+
+test('a tool/call target names the seq of the result of its call, null where none answers', async () => {
+  const { ctx, tool } = mountHost({ logs: PAIRED_LOGS });
+  assert.equal(jsonOf(await read(tool, { seq: 5 })).data.resultSeq, 8);
+  assert.equal(jsonOf(await read(tool, { seq: 6 })).data.resultSeq, 7);
+  assert.equal(jsonOf(await read(tool, { seq: 11 })).data.resultSeq, null);
+  ctx.dispose();
+});
+
+test('only a call target reads the whole log: a text message, a result, a user message and a neighbor read none', async () => {
+  const counts = [];
+  const readSession = (sessionId) => { counts.push(sessionId); return snapshotsOf(PAIRED_LOGS)(sessionId); };
+  const { ctx, tool } = mountHost({ logs: PAIRED_LOGS, readSession });
+  for (const seq of [2, 7, 12]) await read(tool, { seq, before: 3, after: 3 });
+  assert.deepEqual(counts, []);
+  await read(tool, { seq: 4 });
+  await read(tool, { seq: 5 });
+  assert.deepEqual(counts, ['s-caller', 's-caller']);
+  ctx.dispose();
+});
+
+test('a log read that fails leaves the field out, reads the event as it is and writes one stderr line', async (t) => {
+  const lines = [];
+  t.mock.method(console, 'error', line => lines.push(line));
+  const diagnostic = 'ENOENT /Users/someone/.dsh/sessions/s-caller.jsonl';
+  for (const readSession of [
+    async () => { throw new Error(diagnostic); },
+    async () => ({ session: headerOf('s-caller'), inheritedEventCount: 0 }),
+  ]) {
+    const { ctx, tool } = mountHost({ logs: PAIRED_LOGS, readSession });
+    lines.length = 0;
+    const message = jsonOf(await read(tool, { seq: 4 }));
+    assert.equal(message.seq, 4);
+    assert.deepEqual(message.data.message.content.filter(block => block.type === 'tool-call').map(block => Object.hasOwn(block, 'resultSeq')), [false, false]);
+    assert.equal(Object.hasOwn(jsonOf(await read(tool, { seq: 5 })).data, 'resultSeq'), false);
+    assert.equal(lines.length, 2);
+    ctx.dispose();
+  }
+});
+
+test('a cross-session call target reads the log of the session it reads', async () => {
+  const logs = { 's-caller': { header: headerOf('s-caller'), events: RICH }, 's-peer': { header: headerOf('s-peer'), events: PAIRED } };
+  const { ctx, tool } = mountHost({ logs });
+  assert.deepEqual(resultSeqsIn(jsonOf(await read(tool, { session_id: 's-peer', seq: 4 }))), [8, 7]);
   ctx.dispose();
 });
 
@@ -307,11 +385,19 @@ test('a carrier read as the target keeps its verbatim body', async () => {
   ctx.dispose();
 });
 
-test('an event of the caller\'s own session held in its context is refused, with or without a window, before any read', async () => {
+test('an event of the caller\'s own session held in its context is refused, with or without a window, before any read', async (t) => {
+  const lines = [];
+  t.mock.method(console, 'error', line => lines.push(line));
   const reads = fakeSessionLogs(LOGS);
   const calls = [];
+  const logReads = [];
   const asked = [];
-  const ctx = { sessionQuery: { ...reads, async readEvent(...args) { calls.push(args[0]); return reads.readEvent(...args); } } };
+  const snapshots = snapshotsOf(LOGS);
+  const ctx = { sessionQuery: {
+    ...reads,
+    async readEvent(...args) { calls.push(args[0]); return reads.readEvent(...args); },
+    async readSession(sessionId) { logReads.push(sessionId); return snapshots(sessionId); },
+  } };
   const tool = createEventReadTool({
     defineTool: definition => definition, ctx, extractSessionEventText, HarnessError,
     heldInContext: (sessionId, seq) => { asked.push([sessionId, seq]); return seq === 2; },
@@ -319,10 +405,11 @@ test('an event of the caller\'s own session held in its context is refused, with
   for (const args of [{ seq: 2 }, { seq: 2, before: 1, after: 1 }, { session_id: 's-caller', seq: 2 }]) {
     await assert.rejects(read(tool, args), { code: 'SW_EVENT_CARRIED', message: 'Event seq 2 is already in your context word for word; reading it gives the same text. Use it.' }, JSON.stringify(args));
   }
-  assert.deepEqual(calls, [], 'a refused read reaches no service');
+  assert.deepEqual([calls, logReads], [[], []], 'a refused read reaches no service');
   assert.match(await read(tool, { seq: 4 }), /^Session s-caller — /, 'an event not held reads');
   assert.match(await read(tool, { session_id: 's-peer', seq: 2 }), /^Session s-peer — /, 'another session is never held');
   assert.deepEqual(asked, [['s-caller', 2], ['s-caller', 2], ['s-caller', 2], ['s-caller', 4]]);
+  assert.deepEqual(lines, [], 'the read of a call target is a success, with no diagnostic');
 });
 
 test('a held check that throws reads the event as not held, its failure one stderr line', async (t) => {

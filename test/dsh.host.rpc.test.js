@@ -16,7 +16,7 @@ import { prepareSymbolGrammars, symbolPort } from '../lib/symbol-outline.js';
 import { getStore, openStore, closeStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
 import { statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, scoreRejection, loadedHandoffPayload, INVALID_SCORES_MESSAGE } from '../lib/wire.js';
-import { buildTurnPage } from '../lib/turn-page.js';
+import { buildLoadPage } from '../lib/history-notes.js';
 import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
 import { createDshTurnRecovery } from '../lib/harness/dsh/turn-recovery.js';
@@ -47,6 +47,8 @@ import {
   modeKit, monitorKit, compactStreamOf, newSession, fakeAgents, forkSeedOf, sessionQueryError, sessionHeader,
   INHERITING_SETTINGS,
 } from './helpers/dsh-mode-kit.js';
+import { loadedTokenOf } from '../dsh/src/handoff-text.js';
+const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
 // The projections the inner child registers, in the order it registers them.
@@ -217,7 +219,7 @@ test('every listed endpoint answers a live session with the value its express ro
 
   const lineage = forLoadedHandoff({ store, sessionId });
   assert.deepEqual(lineage.map(source => source.sessionId), ['s-prior'], 'the session loaded the prior one');
-  const { sections } = buildTurnBrowse({ store, lineage });
+  const { sections } = buildTurnBrowse({ dialogueProjection, store, lineage });
   assert.ok(sections.length > 0, 'the lineage has turn notes to browse');
   assert.deepEqual(await call(handler, 'turn/browse', { sessionId }), live({ sections }));
 
@@ -1236,7 +1238,7 @@ const CALL_PAYLOAD = {
 const SLOTS_PAYLOAD = { slots: [{ key: 3, turn: null, step: null, input: 'the source', output: 'the summary' }] };
 const SLOT_PAYLOAD = { key: 3, seqs: [3], turn: null, step: null, c: 'the summary', events: [] };
 const HANDOFF_PAYLOAD = {
-  row: { id: 21, type: 'load', token: 'amber-falcon' }, summary: 'the summary', files: [], lineage: null, turnPage: null, turns: [], followUp: null,
+  row: { id: 21, type: 'load', token: 'amber-falcon' }, summary: 'the summary', files: [], lineage: null, historyNotes: null, turns: [], followUp: null,
 };
 const SETTLEMENT_PAYLOAD = { calls: [{ seq: 4, stock: 440, post: false }, { seq: 9, stock: null, post: true }] };
 const DETAIL_PAYLOADS = { call: CALL_PAYLOAD, slots: SLOTS_PAYLOAD, slot: SLOT_PAYLOAD, handoff: HANDOFF_PAYLOAD, settlement: SETTLEMENT_PAYLOAD };
@@ -1681,7 +1683,7 @@ test('a session the host stores answers its handoffs and their detail over the c
   }]);
   // The payload the load would have sent: the production payload over the same store and the same logs the host reads.
   const sent = await loadedHandoffPayload({ found: true, handoff_id: handoffId, load_token: 'amber-falcon', created_at: priorEvents.at(-1).time, summary: 'the summary as sent', paths_to_keep: ['/repo/src/a.js'] }, {
-    store: getStore(), turnPageBuilder: buildTurnPage, dialogueSource: createDshDialogueSource({ readSession }), dialogueProjection: createDshDialogueProjection(),
+    store: getStore(), historyNotesBuilder: buildLoadPage, dialogueSource: createDshDialogueSource({ readSession }), dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
     notice: createDshTurnRecovery().notice,
   });
   const ask = userMessage({ text: 'please work' });
@@ -1709,8 +1711,8 @@ test('a session the host stores answers its handoffs and their detail over the c
   assert.deepEqual(detail.value.row, rows.value.handoffs[0]);
   assert.deepEqual([detail.value.summary, detail.value.followUp.startsWith('Handoff "amber-falcon" is loaded.')], ['the summary as sent', true]);
   assert.deepEqual(detail.value.files, [{ path: '/repo/src/a.js', total: 1, runs: [{ offset: 1, lines: [{ number: 1, text: 'a' }] }] }]);
-  assert.equal(detail.value.turnPage, sent.turn_page);
-  assert.deepEqual(detail.value.turns, [{ address: 'S1:1', user: 'ask', note: 'note', rows: [{ text: 'seq 2: answered', user: false }] }]);
+  assert.equal(detail.value.historyNotes, sent.history_notes);
+  assert.deepEqual(detail.value.turns, [{ address: 'S1:1-2', users: ['ask'], note: 'note' }]);
 
   assert.deepEqual(await call(handler, 'inner-monitor/handoff', { sessionId: 's-stored-handoff', handoff: 9999 }), failure('inner_monitor_read_failed', 'the inner monitor holds no handoff 9999'));
   assert.deepEqual(lines, ['s-stored-handoff [dsh-host] inner_monitor_read_failed: the inner monitor holds no handoff 9999']);

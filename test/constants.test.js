@@ -5,7 +5,7 @@ import {
   C_RATIO_TABLE, DEFAULT_CACHE_TTL,
   CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, ASCII_EXTS, ALPHA_EMA, G_DELTA_CAP, G_FLOOR,
   CHURN_ELEVATED_THRESHOLD, CHURN_STRUGGLING_THRESHOLD,
-  CHURN_STRUGGLING_REREADS, WASTE_FLOOR,
+  CHURN_STRUGGLING_REREADS, WASTE_FLOOR, HISTORY_ROW_TOKENS, U_TEXT_TOKENS,
 } from '../lib/constants.js';
 
 // The ratio lookup reads two row shapes and no third: a scalar, where one cache-write price covers every
@@ -63,4 +63,9 @@ test('v3: measurement/notify constants', () => {
   assert.equal(G_DELTA_CAP, 250);
   assert.equal(G_FLOOR, 100);
   assert.ok(ASCII_EXTS.includes('.js') && ASCII_EXTS.includes('.json'));
+});
+
+// One cap serves a stored user text and a printed log row, so a stored text is never cut by the interface that prints it.
+test('the printed row cap is the stored user text cap, by reference', () => {
+  assert.equal(HISTORY_ROW_TOKENS, U_TEXT_TOKENS);
 });

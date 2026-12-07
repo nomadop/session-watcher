@@ -31,7 +31,7 @@ test('a new Context Epoch the stock compaction wrote behind the ready handoff en
   runShippedScenario(t, 'continue-new-epoch', CHECKOUT, CONTINUE);
 });
 
-test('under the inner mode the ready handoff is continued as well: the gate and the one summary are the step the quote hands off in, and the turn that prepared it goes on with the new epoch and its tail, with nothing sealed', SHIPPED, (t) => {
+test('under the inner mode the ready handoff is continued as well: the gate and the entry are the step the quote hands off in, the pause behind its skeleton call takes the one summary, and the turn that prepared it goes on with the new epoch and its tail, with nothing sealed', SHIPPED, (t) => {
   runShippedScenario(t, 'continue-inner', CHECKOUT, CONTINUE);
 });
 

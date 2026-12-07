@@ -8,14 +8,16 @@ import { unknownPrepareParameters, unknownPrepareReply } from '../../lib/handoff
 import { realPathOf } from '../../lib/real-path.js';
 import { getLiveLedger } from '../../lib/rate-lamp-manager.js';
 import { reuseTable } from '../../lib/reuse-table.js';
-import { buildTurnPage } from '../../lib/turn-page.js';
 import { createTurnReadService } from '../../lib/turn-read-service.js';
-import { UNUSABLE_POSITIONS_MESSAGE, withLoadRecovery } from '../../lib/turn-tool-recovery.js';
+import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, UNUSABLE_POSITIONS_MESSAGE, withLoadRecovery } from '../../lib/turn-tool-recovery.js';
 import { parseLineagePositions } from '../../lib/lineage-headlines.js';
-import { TURN_ADDRESS_RE, TURN_PAGE_BOUNDARY_RE } from '../../lib/turn.js';
-import { HISTORY_EXCERPT_CHARS } from '../../lib/turn-history-budget.js';
+import { HISTORY_RANGE_WORDS, parseHistoryRange } from '../../lib/history-range.js';
+import { HISTORY_NOTES_WORDS, buildLoadPage } from '../../lib/history-notes.js';
+import { HISTORY_GREP_WORDS, queryLiteralsOf } from '../../lib/history-grep.js';
+import { HISTORY_LOCATE_WORDS } from '../../lib/history-locate.js';
 import { createDshTurnRecovery } from '../../lib/harness/dsh/turn-recovery.js';
 import { autoEntryOf } from '../../lib/harness/dsh/auto-entry.js';
+import { handoffPhaseOf } from './handoff-gate.js';
 import { titleRenameFailed, writeDiagnostic } from './watcher-table.js';
 
 const OUTPUT = {
@@ -30,24 +32,16 @@ const TEXT_OUTPUT = {
 };
 
 // The checks `index.js`'s zod schemas make and a DSH string parameter cannot declare.
-function assertBefore(before) {
-  if (before !== undefined && !TURN_PAGE_BOUNDARY_RE.test(before)) {
-    throw new Error('before must be an S{k} session label or an S{k}:{T} cursor');
-  }
-}
-
-function assertScope(scope) {
-  if (scope !== undefined && !TURN_ADDRESS_RE.test(scope)) throw new Error('scope must be an S{k}:{T} turn address');
+function assertRange(range) {
+  if (range !== undefined && parseHistoryRange(range) === null) throw new Error(INVALID_RANGE_MESSAGE);
 }
 
 function assertPositions(k) {
   if (parseLineagePositions(k) === null) throw new Error(UNUSABLE_POSITIONS_MESSAGE);
 }
 
-function assertQuery(q) {
-  if (typeof q !== 'string' || q.trim() === '' || q.length > HISTORY_EXCERPT_CHARS) {
-    throw new Error(`q must be a non-blank string of at most ${HISTORY_EXCERPT_CHARS} characters`);
-  }
+function assertLiterals(q) {
+  if (queryLiteralsOf(q) === null) throw new Error(HISTORY_QUERY_MESSAGE);
 }
 
 // The registry fails a value that is not lossless JSON, and the Claude Code text drops an `undefined` field and writes a non-finite number as `null`.
@@ -82,7 +76,7 @@ export function createHandoffDelivery({ table, store, sessionTitle = () => undef
     if (!delivered.found) return delivered;
     retitle(session, delivered.handoff_id);
     return loadedHandoffPayload(delivered, {
-      store, turnPageBuilder: buildTurnPage, dialogueSource, dialogueProjection, notice: recovery.notice,
+      store, historyNotesBuilder: buildLoadPage, dialogueSource, dialogueProjection, notice: recovery.notice,
     });
   }
 
@@ -99,16 +93,16 @@ export function createHandoffDelivery({ table, store, sessionTitle = () => undef
  * A `sessionId` the table has not observed goes through `resolvePersisted(sessionId, signal)`, which ensures the persisted record it finds and answers it, or null when the host has no such session, which the tool reports as an error naming the id.
  * `store` is the store the turn reads go through; `publish(sessionId)` signals that a session's readings changed, which `apply_scores` does when a tier changed.
  * `get_turn_skeleton` and `submit_turn_notes` capture the calling session up to the entry its surface owns when an auto handoff is under way (`captureBoundOf`), the conversation before it with the last working turn, and as the manual handoff does otherwise, the turn that asks excluded.
+ * `prepare_handoff` inside a Handoff Pause keeps only what the log held before the pause's start (`handoffPhaseOf`'s `pauseSeq`): the held view of that slice of the log, read once for the call (`heldViewBefore` of the table) and handed to the watcher. A read that fails, or that finds the session's entry gone, fails the call, with no handoff written.
  * When `bucketScoreEnabled()` is true, both scoring tools throw with instructions to skip scoring. Otherwise `apply_scores` answers `{ changed }`, or the shared rejection body of a batch refused whole, as data, its keys as the call submitted them; a call without `scores`, or with an `others` outside `SCORE_TIERS`, fails in the registry's parameter check before the tool runs. `others` sets each candidate `scores` leaves out, in the one batch the watcher judges whole.
  *
- * @param {{ defineTool: Function, table: { get: Function, waitLive: Function, eventFacts: Function }, store: object, publish?: (sessionId: string) => void,
+ * @param {{ defineTool: Function, table: { get: Function, waitLive: Function, eventFacts: Function, heldViewBefore: Function }, store: object, publish?: (sessionId: string) => void,
  *   resolvePersisted?: (sessionId: string, signal: AbortSignal) => Promise<object|null>, bucketScoreEnabled?: () => boolean }} options
  * @returns {object[]}
  */
 export function createTools({
   defineTool, table, store, publish = () => {}, resolvePersisted = async () => null, bucketScoreEnabled = () => false,
 }) {
-  const recovery = createDshTurnRecovery();
   const assertScoringAvailable = () => {
     if (bucketScoreEnabled()) {
       throw new Error('Automatic resource scoring is enabled. Skip this scoring step and do not retry. If preparing a handoff, continue with the current resource tiers.');
@@ -132,6 +126,15 @@ export function createTools({
     return entry?.owned ? entry.seq : undefined;
   };
 
+  // What the calling session held before its pause began, null outside a pause; inside one, a view the table cannot give is an error, not the absence of a pause.
+  const heldBeforePause = async ({ sessionId, session }) => {
+    const { pauseSeq } = handoffPhaseOf(table.eventFacts(sessionId), session.surface.nodes);
+    if (pauseSeq === null) return null;
+    const view = await table.heldViewBefore(sessionId, pauseSeq);
+    if (view === null) throw new Error(`session ${sessionId} has no entry to read what it held before the pause`);
+    return view;
+  };
+
   // The watcher of the session a tool reads: the one `sessionId` names, else the calling session's.
   const targetWatcher = async (sessionId, exec) => {
     const target = sessionId ?? exec.agent.session.id;
@@ -144,7 +147,7 @@ export function createTools({
   };
 
   const turnReads = ({ sessionId, dialogueSource, dialogueProjection }) => createTurnReadService({
-    store: () => store, sessionId: () => sessionId, dialogueSource, dialogueProjection, recovery,
+    store: () => store, sessionId: () => sessionId, dialogueSource, dialogueProjection,
   });
 
   return [
@@ -213,55 +216,62 @@ export function createTools({
         next_task: { type: 'string', description: 'The task the handoff carries on, in one line, such as the user\'s request under way; handoffs are listed and found by it. On a revision "" clears it' },
       },
       // The registry's schema does not bound the names, so a call naming one this tool no longer takes is refused here, as data.
-      run: (args, { watcher }) => {
+      run: async (args, entry) => {
         const unknown = unknownPrepareParameters(args);
         if (unknown) return unknownPrepareReply(unknown);
-        return watcher.prepareHandoff({ summary: args.summary, nextTask: args.next_task, loadToken: args.load_token });
+        return entry.watcher.prepareHandoff({ summary: args.summary, nextTask: args.next_task, loadToken: args.load_token, held: await heldBeforePause(entry) });
       },
     }),
     tool({
       name: 'get_turn_skeleton',
-      description: 'Write the current context epoch to a turn skeleton file and a notes file whose `## NOTE[T]` headings are the slot set, and return both paths, the snapshot id to submit against, and the protocol for filling them.',
+      description: 'Write the current context epoch to a skeleton file and a notes file with one `## NOTE[T]` heading per block to fill, and return both paths, the snapshot id to submit against, and the protocol for filling them.',
       run: (_args, entry) => entry.watcher.getTurnSkeleton({ upTo: captureBoundOf(entry) }),
     }),
     tool({
       name: 'submit_turn_notes',
-      description: 'Commit the notes file the latest get_turn_skeleton wrote. Session Watcher locates that file itself, so no note text crosses the wire. All-or-nothing: every NOTE slot must be covered — by a section in the notes file or by a row the store already holds for that turn — and the snapshot must still be current.',
+      description: 'Commit the notes file the latest get_turn_skeleton wrote. Session Watcher locates that file itself, so no note text crosses the wire. All-or-nothing: every NOTE section must hold a note — in the notes file or stored by an earlier submission — and the snapshot must still be current.',
       parameters: {
         snapshot_id: { type: 'string', required: true, description: 'snapshot_id from get_turn_skeleton' },
       },
       run: ({ snapshot_id }, entry) => entry.watcher.submitTurnNotes({ snapshot_id }, { upTo: captureBoundOf(entry) }),
     }),
     tool({
-      name: 'turn_page',
-      description: 'Read a page of the history turns carried by the handoff loaded into this session, newest first.',
+      name: 'history_notes',
+      description: HISTORY_NOTES_WORDS.tool,
       parameters: {
-        before: { type: 'string', description: 'Where to read back from: an S{k}:{T} cursor from the next_before of the handoff load reply or of a previous page, which ends the page before that turn; or a bare S{k} session label from the load reply\'s lineage, which starts at that session\'s end; a session inside an omitted run is addressed as S{k}, k being its own number. Omit for the newest page.' },
+        range: { type: 'string', description: HISTORY_RANGE_WORDS },
       },
-      check: ({ before }) => assertBefore(before),
-      run: (args, entry) => turnReads(entry).turnPage(args),
+      output: TEXT_OUTPUT,
+      check: ({ range }) => assertRange(range),
+      run: (args, entry) => turnReads(entry).historyNotes(args),
     }),
     tool({
-      name: 'turn_search',
-      description: 'Find a known literal in the transcripts behind the handoff loaded into this session: behaves as grep -F -i -n over them, limited to the active path. Returns one entry per turn the literal landed in, oldest to newest.',
+      name: 'history_grep',
+      description: HISTORY_GREP_WORDS.tool,
       parameters: {
-        q: { type: 'string', required: true, description: 'An exact literal, matched as a case-folded ASCII substring with no tokenization: spacing, punctuation and CJK must match the transcript exactly. A shorter literal reaches more turns, a longer one fewer. Use turn_locate when the wording is uncertain.' },
-        scope: { type: 'string', description: 'An S{k}:{T} from turn_locate or from a search entry, narrowing the search to that one turn. Omit to cover the whole lineage.' },
+        q: { type: 'array', items: { type: 'string' }, required: true, description: HISTORY_GREP_WORDS.q },
+        range: { type: 'string', description: HISTORY_RANGE_WORDS },
       },
-      check: ({ q, scope }) => {
-        assertQuery(q);
-        assertScope(scope);
+      output: TEXT_OUTPUT,
+      check: ({ q, range }) => {
+        assertLiterals(q);
+        assertRange(range);
       },
-      run: (args, entry) => turnReads(entry).turnSearch(args),
+      run: (args, entry) => turnReads(entry).historyGrep(args),
     }),
     tool({
-      name: 'turn_locate',
-      description: 'Find which turns of the loaded handoff mention a remembered term, when the source wording is unknown. Returns entries oldest to newest, each carrying its turn\'s S{k}:{T} scope.',
+      name: 'history_locate',
+      description: HISTORY_LOCATE_WORDS.tool,
       parameters: {
-        q: { type: 'string', required: true, description: 'One distinctive term, a file path, or a note. Resolved through FTS5 — words are ANDed and CJK is split into bigrams, so a longer phrase narrows toward zero matches.' },
+        q: { type: 'array', items: { type: 'string' }, required: true, description: HISTORY_LOCATE_WORDS.q },
+        range: { type: 'string', description: HISTORY_RANGE_WORDS },
       },
-      check: ({ q }) => assertQuery(q),
-      run: (args, entry) => turnReads(entry).turnLocate(args),
+      output: TEXT_OUTPUT,
+      check: ({ q, range }) => {
+        assertLiterals(q);
+        assertRange(range);
+      },
+      run: (args, entry) => turnReads(entry).historyLocate(args),
     }),
     tool({
       name: 'lineage_headlines',

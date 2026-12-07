@@ -16,7 +16,6 @@ import { createClaudeCodeSourceDriver } from '../lib/harness/claude-code/source-
 import { readClaudeCodeRows, reduceClaudeCodeSnapshot } from '../lib/harness/claude-code/transcript-observation.js';
 import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialogue-source.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
-import { LOCATE_HIT_RECOVERY, SEARCH_HIT_RECOVERY, TURN_NOTICE } from '../lib/harness/claude-code/turn-recovery.js';
 import { createTurnReadService } from '../lib/turn-read-service.js';
 import { closeStore, openStore } from '../lib/store.js';
 import { countsToTokens } from '../lib/token-estimate.js';
@@ -647,11 +646,10 @@ describe('search', () => {
       sessionId: () => 's-dst',
       dialogueSource: createClaudeCodeDialogueSource(),
       dialogueProjection: createClaudeCodeDialogueProjection(),
-      recovery: { notice: TURN_NOTICE, searchHit: SEARCH_HIT_RECOVERY, locateHit: LOCATE_HIT_RECOVERY },
     });
 
-    assert.equal((await reads.turnSearch({ q: A_LINES[2] })).found, true, 'only a file read holds the literal');
-    assert.equal((await reads.turnSearch({ q: 'listing-only-literal' })).found, true);
+    assert.ok((await reads.historyGrep({ q: [A_LINES[2]] })).includes(A_LINES[2]), 'only a file read holds the literal');
+    assert.ok((await reads.historyGrep({ q: ['listing-only-literal'] })).includes('listing-only-literal'));
   });
 });
 

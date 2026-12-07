@@ -448,7 +448,7 @@ test('GET /api/handoff/load (no params): expired handoff (beyond TTL) → found:
 
 // Delivery is one transaction: the row read, the first primary binding and the load attempt all commit
 // together, so a failed attempt write publishes no content at all — not a partial response with the
-// summary and the turn page in it.
+// summary and the notes page in it.
 test('delivery write failure: an explicit token and an auto-match both answer a contentless 503', async (t) => {
   const ctx = await bootTestServer({ sessionId: 'sid-deliver-fail', projectId: 'proj-deliver-fail' });
   t.after(() => ctx.teardown());
@@ -464,7 +464,7 @@ test('delivery write failure: an explicit token and an auto-match both answer a 
     for (const url of [`/api/handoff/load?load_token=${loadToken}`, '/api/handoff/load']) {
       const res = await ctx.requestRaw(url);
       assert.equal(res.status, 503, url);
-      // The exact body is the assertion: it proves no content field — summary, paths, turn page —
+      // The exact body is the assertion: it proves no content field — summary, paths, notes page —
       // reached the response.
       assert.deepEqual(await res.json(), { error: 'handoff_delivery_unavailable', retryable: true }, url);
     }

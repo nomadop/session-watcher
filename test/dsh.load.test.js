@@ -285,7 +285,7 @@ test('the payload message holds the delivery alone and the read message each sur
   const cwd = directoryWith(t, { 'a.js': 10, 'b.js': 10 });
   const at = name => join(cwd, name);
   const payload = delivered([{ path: 'a.js', lines: [[2, 3]] }, { path: 'b.js', lines: [[1, 40]] }], {
-    turn_page_error: 'page failed', recovery: 'Call turn_page to obtain the page.',
+    history_notes_error: 'history_notes_unavailable', recovery: 'Call history_notes to obtain the notes.',
   });
   const { outcome, delivery, reads, agent, signal } = await load({
     cwd, payload, selection: ROUTE, reading: { displayPaths: { [at('b.js')]: '/execution/b.js' } },

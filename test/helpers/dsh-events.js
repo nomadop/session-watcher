@@ -247,11 +247,11 @@ export function loadMessage({
 
 /**
  * The payload message of a `/sw-load` or the load a `/sw-continue` makes: a load message holding the one `load_handoff` call, whose text is the delivery's JSON
- * `{ found, handoff_id, load_token, created_at, summary, paths_to_keep, skills_to_keep?, lineage?, turn_page? }`. A `null` `handoffId` and an `undefined` `skills`, `lineage` or `turnPage` leave their field out; `text` replaces the whole JSON.
+ * `{ found, handoff_id, load_token, created_at, summary, paths_to_keep, skills_to_keep?, lineage?, history_notes? }`. A `null` `handoffId` and an `undefined` `skills`, `lineage` or `historyNotes` leave their field out; `text` replaces the whole JSON.
  */
 export function loadPayload({
   token = 'amber-falcon', handoffId = 7, createdAt = T0 - 3 * 3600_000, summary = 'The summary of the prepared handoff.', paths = [],
-  skills, lineage, turnPage, text,
+  skills, lineage, historyNotes, text,
 } = {}) {
   const payload = {
     found: true,
@@ -259,7 +259,7 @@ export function loadPayload({
     load_token: token, created_at: createdAt, summary, paths_to_keep: paths,
     ...(skills === undefined ? {} : { skills_to_keep: skills }),
     ...(lineage === undefined ? {} : { lineage }),
-    ...(turnPage === undefined ? {} : { turn_page: turnPage }),
+    ...(historyNotes === undefined ? {} : { history_notes: historyNotes }),
   };
   return loadMessage({ calls: [{ id: 'sw-load-0000aaaa-0', name: 'load_handoff', arguments: JSON.stringify({ load_token: token }), text: text ?? JSON.stringify(payload) }] });
 }

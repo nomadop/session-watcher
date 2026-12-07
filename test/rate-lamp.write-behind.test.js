@@ -212,6 +212,7 @@ test('C5a-1: /api/debug/rate-lamp/:sid accessible from loopback', async (t) => {
   // A structural fake of exactly what the debug route's owner touches, on the post-cutover surface: the
   // manager reads ONE frame, and the route reads status and history.
   const watcher = {
+    lockWalletCadence: () => ({ scale: 1, diagnostics: [] }),
     readRateLampFrame(sinceFoldedSeq) {
       return {
         status: { reliable: false, unavailableReason: 'insufficient_data' },
@@ -260,6 +261,7 @@ test('C5a-1: /api/debug/rate-lamp/:sid rejects non-loopback without SW_DEBUG', a
   // A structural fake of exactly what the debug route's owner touches, on the post-cutover surface: the
   // manager reads ONE frame, and the route reads status and history.
   const watcher = {
+    lockWalletCadence: () => ({ scale: 1, diagnostics: [] }),
     readRateLampFrame(sinceFoldedSeq) {
       return {
         status: { reliable: false, unavailableReason: 'insufficient_data' },

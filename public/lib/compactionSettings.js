@@ -4,12 +4,16 @@
 /** The compaction policies, from the most aggressive to the most conservative; the host's presets hold the same ids. */
 export const PRESET_IDS = Object.freeze(['E2', 'W2', 'M2', 'S3', 'X3']);
 
+/** The reminder cadences, from the most frequent reminders to the least; `lib/wallet-cadence.js` holds the same ids. */
+export const CADENCE_IDS = Object.freeze(['F200', 'F150', 'F100', 'F075', 'F050']);
+
 const isRoute = value => value !== null && typeof value === 'object' && ['provider', 'model'].every(key => typeof value[key] === 'string' && value[key] !== '');
 
 // What each setting accepts; a setting not here does not exist.
 const VALID = {
   showCompactionOption: value => typeof value === 'boolean',
   compactionPreset: value => PRESET_IDS.includes(value),
+  reminderCadence: value => CADENCE_IDS.includes(value),
   summaryFallbackModel: value => value === null || isRoute(value),
   subagentsInheritCompaction: value => typeof value === 'boolean',
   bucketScoreCalibration: value => typeof value === 'boolean',

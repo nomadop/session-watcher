@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { openStore, closeStore } from '../lib/store.js';
 import { forLoadedHandoff } from '../lib/lineage.js';
 import { buildTurnBrowse, lineageHeadlines } from '../lib/turn-browse.js';
+import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
+const dialogueProjection = createClaudeCodeDialogueProjection();
 
 let dir, store;
 beforeEach(() => {
@@ -55,19 +57,19 @@ function seedContinuedSession({ emptyMiddle = false } = {}) {
 test('续行 session 的每个 handoff 是一个成员：各 section 只含自己窗口里的行，第二个起的 X 的 headline 是前一成员 handoff 的 nextTask', () => {
   seedContinuedSession();
   const lineage = forLoadedHandoff({ store, sessionId: 'sess-X' });
-  const { sections } = buildTurnBrowse({ store, lineage });
+  const { sections } = buildTurnBrowse({ dialogueProjection, store, lineage });
   assert.deepEqual(sections.map(s => [s.label, s.entries.map(e => e.u_text)]), [
     ['S1', ['u y1']], ['S2', ['u x-c1']], ['S3', ['u x-c2']], ['S4', ['u x-c3']],
   ]);
   assert.deepEqual(sections.map(s => s.headline), ['u y1', 'task from Y', 'task from c1', 'task from c2']);
-  assert.deepEqual(lineageHeadlines({ store, lineage }),
+  assert.deepEqual(lineageHeadlines({ dialogueProjection, store, lineage }),
     sections.map(({ label, headline }) => ({ label, headline })));
 });
 
 test('窗口里没有行的成员不出 section，其后成员的 label 与 headline 仍按链位置', () => {
   seedContinuedSession({ emptyMiddle: true });
   const lineage = forLoadedHandoff({ store, sessionId: 'sess-X' });
-  assert.deepEqual(lineageHeadlines({ store, lineage }), [
+  assert.deepEqual(lineageHeadlines({ dialogueProjection, store, lineage }), [
     { label: 'S1', headline: 'u y1' },
     { label: 'S2', headline: 'task from Y' },
     { label: 'S4', headline: 'task from c2' },

@@ -1898,9 +1898,9 @@ const readyHandoff = (row, overrides) => ({ kind: 'ready', value: handoffPayload
 /** A view state with the groups of the handoffs `ids` opened. */
 const openingHandoffs = (...ids) => ids.reduce((state, handoffId) => reduceView(state, { type: 'toggle', handoffId, open: false }), createViewState());
 const rowIds = html => parseRows(html).map(row => row.attributes['data-identity']);
-const TURNS = [{ address: 'S1:1', user: 'first\nline', note: 'a note', rows: [] }, { address: null, user: 'second', note: null, rows: [] }, { address: 'S1:3', user: 'third', note: '', rows: [] }];
-// A turn of carrier rows: no note, an A row and a user's own message.
-const ROW_TURN = { address: 'S1:9', user: 'ship it', note: null, rows: [{ text: 'seq 10, 11: ran the tests', user: false }, { text: 'write the handoff\nnow', user: true }] };
+const TURNS = [{ address: 'S1:1-2', users: ['first\nline'], note: 'a note' }, { address: null, users: [], note: 'second note' }, { address: 'S1:3-4', users: ['third'], note: '' }];
+// A block of two user rows.
+const USERS_TURN = { address: 'S1:9-12', users: ['ship it', 'write the handoff\nnow'], note: 'ran the tests' };
 
 function renderHandoffList(attempts, handoffs, { state = createViewState(), turns = {}, dispatch = () => {} } = {}) {
   return renderToString(React.createElement(MonitorList, { rows: flattenRows(attempts, {}, state, handoffs, turns), selected: state.selected?.identity ?? null, now: NOW, dispatch, t }));
@@ -1964,7 +1964,7 @@ test('a closed handoff previews its next task on the parent, an open one on its 
   assert.equal(withoutTask[1].preview, undefined);
 });
 
-test('an open handoff lists a leaf row per turn of its loaded detail, the user on the left and the note on the right, a missing note and an empty one each reading their neutral marker', () => {
+test('an open handoff lists a leaf row per block of its loaded detail, the user on the left and the note on the right, an empty note reading its neutral marker', () => {
   const rows = parseRows(renderHandoffList([], [handoffRow(5)], { state: openingHandoffs(5), turns: { 5: TURNS } }));
   assert.deepEqual(rows.map(row => row.attributes['data-identity']), ['handoff:5', 'content:5', 'turn:5:0', 'turn:5:1', 'turn:5:2']);
   assert.deepEqual(rows.slice(2).map(row => row.attributes['data-sw-row']), ['turn', 'turn', 'turn']);
@@ -1972,10 +1972,10 @@ test('an open handoff lists a leaf row per turn of its loaded detail, the user o
   assert.deepEqual(rows.slice(2).map(row => row.parts.title), ['monitor.object.handoffTurn(n=1)', 'monitor.object.handoffTurn(n=2)', 'monitor.object.handoffTurn(n=3)']);
   assert.deepEqual(rows.slice(2).map(previewsOf), [
     { input: 'first line', output: 'a note' },
-    { input: 'second', output: 'monitor.handoff.turn.noNote' },
+    { input: '', output: 'second note' },
     { input: 'third', output: 'monitor.slot.empty' },
   ]);
-  assert.deepEqual(rows.slice(2).map(row => row.preview.includes('data-sw-empty')), [false, true, true]);
+  assert.deepEqual(rows.slice(2).map(row => row.preview.includes('data-sw-empty')), [false, false, true]);
   assert.deepEqual(rowIds(renderHandoffList([], [handoffRow(5)], { state: openingHandoffs(5) })), ['handoff:5', 'content:5'], 'no turns before the detail is loaded');
   assert.deepEqual(rowIds(renderHandoffList([], [handoffRow(5)], { turns: { 5: TURNS } })), ['handoff:5'], 'a closed group lists none');
 });
@@ -2196,11 +2196,11 @@ test('the files page over the files the host answers for a load the log holds: a
   assert.deepEqual([...open.matchAll(/<div class="sw-fl-n">(.*?)<\/div><div class="sw-fl-t">(.*?)<\/div>/g)].map(([, number, text]) => [number, text]), [['1', 'a'], ['2', 'b'], ['9', 'i']]);
 });
 
-test('the turns page shows the turn page whole and the not-recorded text where there is none', () => {
-  const page = 'S1:1 U: first\nS1:1 A: <note> & more';
-  const html = pageHtml(HandoffTurnsPage, handoffPayload(handoffRow(5), { turnPage: page }));
+test('the turns page shows the load\'s notes page whole, its notice and its carrier region included, and the not-recorded text where there is none', () => {
+  const page = 'The notice.\n\nS1  locator\n\nS1:1-2\nS1:1 U: first\n| <note> & more\n\nS1  locator\n\n| seq 3: sealed\nS1:4 U: ask';
+  const html = pageHtml(HandoffTurnsPage, handoffPayload(handoffRow(5), { historyNotes: page }));
   assert.equal(textOf(/<pre\b[^>]*>(.*?)<\/pre>/s.exec(html)[1]), page);
-  const none = pageHtml(HandoffTurnsPage, handoffPayload(handoffRow(5), { turnPage: null, turns: [] }));
+  const none = pageHtml(HandoffTurnsPage, handoffPayload(handoffRow(5), { historyNotes: null, turns: [] }));
   assert.equal(none.includes('<pre'), false);
   assert.ok(none.includes('monitor.notRecorded'));
 });
@@ -2214,23 +2214,23 @@ test('in each locale the turn drawer is one page without tabs, titled by its seg
   const resources = { [handoffKey(5)]: readyHandoff(handoffRow(5), { turns: TURNS }) };
   const zhTurn = renderHandoffDrawer(selectHandoff('turn', 5, 0), resources, { dictionary: zh });
   assert.match(zhTurn, /<h2\b[^>]*>分段#2交接的回合<\/h2>/);
-  assert.equal(subtitleOf(zhTurn), 'S1:1');
+  assert.equal(subtitleOf(zhTurn), 'S1:1-2');
   assert.match(zhTurn, /data-kind="turn"/);
   assert.equal(zhTurn.includes('role="tablist"'), false);
   assert.deepEqual(['user', 'note'].map(name => [textOf(/<h3\b[^>]*>(.*?)<\/h3>/.exec(sectionOf(zhTurn, name))[1]), textOf(/<pre\b[^>]*>(.*?)<\/pre>/s.exec(sectionOf(zhTurn, name))[1])]), [['用户', 'first\nline'], ['笔记', 'a note']]);
   const enTurn = renderHandoffDrawer(selectHandoff('turn', 5, 0), resources, { dictionary: en });
   assert.match(enTurn, /<h2\b[^>]*>Turn of segment #2 handoff<\/h2>/);
-  assert.equal(subtitleOf(enTurn), 'S1:1');
+  assert.equal(subtitleOf(enTurn), 'S1:1-2');
   assert.equal(subtitleOf(renderHandoffDrawer(selectHandoff('turn', 5, 1), resources)), undefined, 'a turn with no address has no subtitle');
   assert.equal(subtitleOf(renderHandoffDrawer(selectHandoff('turn', 5, 0))), undefined, 'nor has one whose detail has not arrived');
   assert.ok(renderHandoffDrawer(selectHandoff('turn', 5, 0)).includes('data-sw-monitor-notice="detail-loading"'));
 });
 
-test('the turn drawer reads a missing note and an empty one as their neutral markers', () => {
+test('the turn drawer of a block with no user row has no user section, and reads an empty note as its neutral marker', () => {
   const resources = { [handoffKey(5)]: readyHandoff(handoffRow(5), { turns: TURNS }) };
-  const noNote = sectionOf(renderHandoffDrawer(selectHandoff('turn', 5, 1), resources), 'note');
-  assert.ok(noNote.includes('data-sw-empty') && noNote.includes('monitor.handoff.turn.noNote'));
-  assert.equal(noNote.includes('<pre'), false);
+  const userless = renderHandoffDrawer(selectHandoff('turn', 5, 1), resources);
+  assert.equal(sectionOf(userless, 'user'), undefined);
+  assert.equal(textOf(/<pre\b[^>]*>(.*?)<\/pre>/s.exec(sectionOf(userless, 'note'))[1]), 'second note');
   const emptyNote = sectionOf(renderHandoffDrawer(selectHandoff('turn', 5, 2), resources), 'note');
   assert.ok(emptyNote.includes('data-sw-empty') && emptyNote.includes('monitor.slot.empty'));
 });
@@ -2606,7 +2606,7 @@ test('every locale key the view and its drawer ask for, over the states of the m
     pageHtml(SlotSourcePage, toolsDetail, { opened: { seq: 12 } });
     renderDrawer(slotSelected, { [slotKeyOf(1, 2)]: { kind: 'ready', value: toolsDetail } });
     const handoffs = [handoffRow(5), handoffRow(6, { type: 'continue', createdAt: null, kept: null, read: null, lineage: null, nextTask: null, contextChange: { before: 460, after: 710, delta: 250, miss: 510 } })];
-    const turned = { [handoffKey(5)]: readyHandoff(handoffs[0], { turns: TURNS }), [handoffKey(6)]: readyHandoff(handoffs[1], { turns: TURNS, lineage: null, turnPage: null, followUp: null, files: [] }) };
+    const turned = { [handoffKey(5)]: readyHandoff(handoffs[0], { turns: TURNS }), [handoffKey(6)]: readyHandoff(handoffs[1], { turns: TURNS, lineage: null, historyNotes: null, followUp: null, files: [] }) };
     renderSplit([attemptRow(1)], turned, { handoffs, state: openingHandoffs(5, 6) });
     for (const handoff of handoffs) for (const [kind, turn] of [['content'], ['turn', 0], ['turn', 1], ['turn', 2]]) renderHandoffDrawer(selectHandoff(kind, handoff.id, turn), turned, { handoffs });
     renderHandoffDrawer(selectHandoff('content', 5), {}, { handoffs });
@@ -2789,6 +2789,38 @@ test('the calibration overview shows its outcome and start, changes show moved t
   assert.equal(usage.includes('monitor.usage.context'), false);
 });
 
+test('sweet-zone reminders keep their zone but are not warnings', () => {
+  const alert = { epoch: 0, L: 9000, bDefault: 3000, br: 0.1, u: 1.2 };
+  const zones = ['white', 'green', 'amber', 'red'];
+  const walletAlerts = zones.map((lamp, index) => ({ ...alert, id: index + 4, lap: index + 1, lamp }));
+  const render = state => parseRows(renderToString(React.createElement(MonitorSplit, {
+    attempts: [], handoffs: [], walletAlerts, state, dispatch: () => {}, t: localized(zh),
+  })));
+  const all = render(createViewState());
+  assert.equal(all[1].parts.lamp, '甜点区');
+  assert.deepEqual(all.map(({ titles }) => /data-zone="([^"]+)"/.exec(titles.lamp)?.[1]), zones);
+  assert.deepEqual(all.map(({ attributes }) => attributes['data-sw-attention']), ['', undefined, '', '']);
+  assert.deepEqual(render(filterBy(WARNED)).map(({ parts }) => parts.title), ['分段 #1 提醒 #1', '分段 #1 提醒 #3', '分段 #1 提醒 #4']);
+});
+
+test('the event list shows each recorded step like a calibration, including zero, and leaves old rows unlabelled', () => {
+  const alert = { id: 4, epoch: 0, lap: 1, lamp: 'green', L: 9000, bDefault: 3000, br: 0.1, u: 1.2 };
+  const gate = { id: 5, revision: 6, epoch: 0, status: 'continue', startedAt: 2_000, endedAt: null, reason: null,
+    verdict: { alertSeq: 4, decision: 'CONTINUE' }, call: { state: 'received', endedAt: 3_200 } };
+  for (const [dictionary, step] of [[zh, n => `第 ${n} 步`], [en, n => `Step ${n}`]]) {
+    const rows = parseRows(renderToString(React.createElement(MonitorSplit, {
+      attempts: [], handoffs: [], scores: [scoreRow(3, { calls: 7 })],
+      walletAlerts: [{ ...alert, calls: 9 }, { ...alert, id: 8, lap: 2 }],
+      gates: [{ ...gate, calls: 10 }, { ...gate, id: 9 }, { ...gate, id: 10, epoch: 1, calls: 0 }],
+      state: createViewState(), dispatch: () => {}, t: localized(dictionary),
+    })));
+    assert.deepEqual(rows.map(({ attributes, parts }) => [attributes['data-identity'], parts.calls]), [
+      ['score:3', step(7)], ['wallet-alert:4', step(9)], ['gate:5', step(10)],
+      ['wallet-alert:8', undefined], ['gate:9', undefined], ['gate:10', step(0)],
+    ]);
+  }
+});
+
 test('handoff checks appear in event order and retain their segment numbers under the warning filter; the selected check shares its title with the drawer', async () => {
   const call = { state: 'received', endedAt: 3_200, input: 'Reply CONTINUE or HANDOFF.', output: 'CONTINUE', finish: 'stop', thrown: null, usage: null };
   const first = { id: 5, revision: 6, epoch: 0, status: 'continue', startedAt: 2_000, endedAt: null, reason: null, verdict: { alertSeq: 4, decision: 'CONTINUE' }, call };
@@ -2850,18 +2882,16 @@ test('handoff checks appear in event order and retain their segment numbers unde
   unsubscribeRows();
 });
 
-test('a turn of carrier rows reads its rows where it has no note: the list previews them and the drawer lists each whole, a user\'s own message under the user heading, and a turn of no rows has no such section', () => {
-  const list = parseRows(renderHandoffList([], [handoffRow(5)], { state: openingHandoffs(5), turns: { 5: [ROW_TURN, ...TURNS] } }));
-  assert.deepEqual(previewsOf(list[2]), { input: 'ship it', output: 'seq 10, 11: ran the tests write the handoff now' });
-  assert.equal(list[2].preview.includes('data-sw-empty'), false);
-  const resources = { [handoffKey(5)]: readyHandoff(handoffRow(5), { turns: [ROW_TURN, ...TURNS] }) };
+test('a block of several user rows previews them end to end, and the drawer lists each whole under the user heading and holds no section of carrier rows', () => {
+  const list = parseRows(renderHandoffList([], [handoffRow(5)], { state: openingHandoffs(5), turns: { 5: [USERS_TURN, ...TURNS] } }));
+  assert.deepEqual(previewsOf(list[2]), { input: 'ship it write the handoff now', output: 'ran the tests' });
+  const resources = { [handoffKey(5)]: readyHandoff(handoffRow(5), { turns: [USERS_TURN, ...TURNS] }) };
 
   const html = renderHandoffDrawer(selectHandoff('turn', 5, 0), resources, { dictionary: en });
 
-  const rows = sectionOf(html, 'rows');
-  assert.equal(textOf(/<h3\b[^>]*>(.*?)<\/h3>/.exec(rows)[1]), 'Carrier rows');
-  assert.deepEqual([...rows.matchAll(/<div class="sw-mon-block"[^>]*>(.*?)<\/div>/gs)].map(([, block]) => [
-    /<span class="sw-mon-label">(.*?)<\/span>/.exec(block)?.[1] ?? null, textOf(/<pre\b[^>]*>(.*?)<\/pre>/s.exec(block)[1]),
-  ]), [[null, 'seq 10, 11: ran the tests'], ['User', 'write the handoff\nnow']]);
-  assert.equal(sectionOf(renderHandoffDrawer(selectHandoff('turn', 5, 1), resources), 'rows'), undefined);
+  const users = sectionOf(html, 'user');
+  assert.equal(textOf(/<h3\b[^>]*>(.*?)<\/h3>/.exec(users)[1]), 'User');
+  assert.deepEqual([...users.matchAll(/<div class="sw-mon-block"[^>]*>(.*?)<\/div>/gs)].map(([, block]) => textOf(/<pre\b[^>]*>(.*?)<\/pre>/s.exec(block)[1])),
+    ['ship it', 'write the handoff\nnow']);
+  assert.equal(sectionOf(html, 'rows'), undefined);
 });

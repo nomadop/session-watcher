@@ -4,6 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTurnBrowse, lineageHeadlines } from '../lib/turn-browse.js';
+import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
+const dialogueProjection = createClaudeCodeDialogueProjection();
 
 const rowOf = (turnNoteId, anchorUuid, over = {}) => ({
   turnNoteId, anchorUuid, uText: `u ${anchorUuid}`,
@@ -28,10 +30,10 @@ const handoffs = {
 };
 const listAll = (sid) => rowsBySession[sid] ?? [];
 const store = { listTurnNotes: listAll, getHandoff: (id) => handoffs[id] ?? null };
-const build = () => buildTurnBrowse({ store, lineage });
+const build = () => buildTurnBrowse({ dialogueProjection, store, lineage });
 
 test('三段 lineage 得到三个 section，label 由 lineage 位置派生，自老到新', () => {
-  const { sections } = buildTurnBrowse({
+  const { sections } = buildTurnBrowse({ dialogueProjection,
     store: { listTurnNotes: (sid) => [rowOf(1, sid)], getHandoff: () => null },
     lineage: [
       { sessionId: 'a', sourceLocator: null, sourceLabel: null, handoffId: 91, window: OPEN_WINDOW },
@@ -59,7 +61,7 @@ test('非根段的 headline 是前一段交出的 handoff 的 nextTask，不是�
 });
 
 test('前一段的 handoff 行已不在库里时，headline 为空串而段内行照旧', () => {
-  const { sections } = buildTurnBrowse({
+  const { sections } = buildTurnBrowse({ dialogueProjection,
     store: { listTurnNotes: listAll, getHandoff: () => null },
     lineage,
   });
@@ -68,7 +70,7 @@ test('前一段的 handoff 行已不在库里时，headline 为空串而段内�
 });
 
 test('前一段 handoff 的 nextTask 为 null 时，headline 为空串', () => {
-  const { sections } = buildTurnBrowse({
+  const { sections } = buildTurnBrowse({ dialogueProjection,
     store: {
       listTurnNotes: listAll,
       getHandoff: (id) => ({ handoffId: id, nextTask: null }),
@@ -85,7 +87,7 @@ test('根段 headline 串起开头无 note 的行与第一条有 note 的行；�
     rowOf(3, 'answered', { note: 'A 观察到了' }),
     rowOf(4, 'trailing', { note: null }),
   ];
-  const { sections } = buildTurnBrowse({
+  const { sections } = buildTurnBrowse({ dialogueProjection,
     store: { listTurnNotes: () => rows, getHandoff: () => null },
     lineage: [lineage[0]],
   });
@@ -93,7 +95,7 @@ test('根段 headline 串起开头无 note 的行与第一条有 note 的行；�
 });
 
 test('根段没有任何行带 note 时，headline 是全部行的连接', () => {
-  const { sections } = buildTurnBrowse({
+  const { sections } = buildTurnBrowse({ dialogueProjection,
     store: {
       listTurnNotes: () => [rowOf(1, 'a', { note: null }), rowOf(2, 'b', { note: '' })],
       getHandoff: () => null,
@@ -106,7 +108,7 @@ test('根段没有任何行带 note 时，headline 是全部行的连接', () =>
 // 幸存段的 headline 认的是 lineage 前驱，不是前一个 section：零笔记的 S1 不出 section，但它仍是 S2
 // 拿到任务的那一段。若 headline 改按 section 下标定根，S2 会被当成根而自述开场。
 test('零笔记 session 不产生 section，后继段的 headline 仍是 lineage 前驱交出的任务', () => {
-  const { sections } = buildTurnBrowse({
+  const { sections } = buildTurnBrowse({ dialogueProjection,
     store: {
       listTurnNotes: (sid) => (sid === 'new' ? rowsBySession.new : []),
       getHandoff: (id) => handoffs[id] ?? null,
@@ -118,7 +120,7 @@ test('零笔记 session 不产生 section，后继段的 headline 仍是 lineage
 });
 
 test('段内按 turn_note_id 升序，不认 DB 返回顺序；note 为 NULL 时键 absent', () => {
-  const { sections } = buildTurnBrowse({
+  const { sections } = buildTurnBrowse({ dialogueProjection,
     store: {
       listTurnNotes: () => [rowOf(90, 'late', { note: null }), rowOf(4, 'early')],
       getHandoff: () => null,
@@ -133,7 +135,7 @@ test('段内按 turn_note_id 升序，不认 DB 返回顺序；note 为 NULL 时
 });
 
 test('空 lineage 得到空快照，不抛错', () => {
-  assert.deepEqual(buildTurnBrowse({ store, lineage: [] }), { sections: [] });
+  assert.deepEqual(buildTurnBrowse({ dialogueProjection, store, lineage: [] }), { sections: [] });
 });
 
 test('标签、正文、headline 与各段条目数全部由 Store 行与 lineage 定出', () => {
@@ -146,7 +148,7 @@ test('标签、正文、headline 与各段条目数全部由 Store 行与 lineag
 
 test('lineageHeadlines 与 buildTurnBrowse 同段同序，每项只有 label 与 headline', () => {
   const { sections } = build();
-  const headlines = lineageHeadlines({ store, lineage });
+  const headlines = lineageHeadlines({ dialogueProjection, store, lineage });
   assert.deepEqual(headlines, sections.map(({ label, headline }) => ({ label, headline })));
   for (const entry of headlines) assert.deepEqual(Object.keys(entry).sort(), ['headline', 'label']);
 });
@@ -156,12 +158,12 @@ test('零笔记 session 不产生项，后继项的 label 仍由 lineage 位置�
     listTurnNotes: (sid) => (sid === 'new' ? rowsBySession.new : []),
     getHandoff: (id) => handoffs[id] ?? null,
   };
-  assert.deepEqual(lineageHeadlines({ store: sparse, lineage }),
+  assert.deepEqual(lineageHeadlines({ dialogueProjection, store: sparse, lineage }),
     [{ label: 'S2', headline: handoffs[41].nextTask }]);
 });
 
 test('空 lineage 得到空列表，不抛错', () => {
-  assert.deepEqual(lineageHeadlines({ store, lineage: [] }), []);
+  assert.deepEqual(lineageHeadlines({ dialogueProjection, store, lineage: [] }), []);
 });
 
 // ── Members of one session ─────────────────────────────────────────────────────
@@ -190,7 +192,7 @@ const memberHandoffs = {
 const memberStore = { listTurnNotes: () => memberRows, getHandoff: (id) => memberHandoffs[id] ?? null };
 
 test('同一 session 的三个成员：窗口里没有行的中间成员不出 section，其余各取自己窗口内的行', () => {
-  const { sections } = buildTurnBrowse({ store: memberStore, lineage: memberLineage });
+  const { sections } = buildTurnBrowse({ dialogueProjection, store: memberStore, lineage: memberLineage });
   assert.deepEqual(sections.map(s => s.label), ['S1', 'S3']);
   assert.deepEqual(sections[0].entries.map(e => e.u_text), ['u m-a', 'u m-b']);
   assert.deepEqual(sections[1].entries.map(e => e.u_text), ['u m-c', 'u m-d']);
@@ -198,8 +200,34 @@ test('同一 session 的三个成员：窗口里没有行的中间成员不出 s
 });
 
 test('lineageHeadlines 与成员窗口一致：无行的成员不产生项', () => {
-  assert.deepEqual(lineageHeadlines({ store: memberStore, lineage: memberLineage }), [
+  assert.deepEqual(lineageHeadlines({ dialogueProjection, store: memberStore, lineage: memberLineage }), [
     { label: 'S1', headline: 'u m-a' },
     { label: 'S3', headline: memberHandoffs[52].nextTask },
   ]);
+});
+
+// ── Note slots ─────────────────────────────────────────────────────────────────
+
+// A slot that opens on no user message is held by a record with no user text; a user turn inside a slot has the words
+// and no note.
+const slotHead = (turnNoteId, anchorUuid, note, over = {}) => rowOf(turnNoteId, anchorUuid, {
+  uText: '', uOriginalChars: 0, note, slotEnd: 40, ...over,
+});
+
+test('root 的开场白跳过没有用户原话的记录：它不在 headline 里留下空段，也不在第一条有 note 之后继续', () => {
+  const rows = [rowOf(1, 'r1', { note: null }), slotHead(2, 'r2', 'the slot note'), rowOf(3, 'r3', { note: null })];
+  const [section] = buildTurnBrowse({ dialogueProjection, store: { listTurnNotes: () => rows, getHandoff: () => null }, lineage: [lineage[0]] }).sections;
+  assert.equal(section.headline, 'u r1');
+  assert.equal(
+    buildTurnBrowse({ dialogueProjection, store: { listTurnNotes: () => [slotHead(1, 's1', 'first')], getHandoff: () => null }, lineage: [lineage[0]] })
+      .sections[0].headline,
+    '');
+});
+
+test('无用户原话的槽头记录在快照里仍是 {u_text: \'\', note}：抽屉据此不画它的 U 行，旧读者仍读到一个形状不变的条目', () => {
+  const { sections } = buildTurnBrowse({ dialogueProjection,
+    store: { listTurnNotes: () => [slotHead(1, 's1', 'the slot note'), rowOf(2, 'u2', { note: null })], getHandoff: () => null },
+    lineage: [lineage[0]],
+  });
+  assert.deepEqual(sections[0].entries, [{ u_text: '', note: 'the slot note' }, { u_text: 'u u2' }]);
 });

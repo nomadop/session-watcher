@@ -6,6 +6,8 @@ import {
   heldFilePayload, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE,
 } from '../../lib/wire.js';
 import { buildTurnBrowse } from '../../lib/turn-browse.js';
+import { createDshDialogueProjection } from '../../lib/harness/dsh/history-turn-rules.js';
+import { loadedTokenOf } from './handoff-text.js';
 import { forLoadedHandoff } from '../../lib/lineage.js';
 import { formatAge } from '../../lib/handoff-discovery.js';
 import {
@@ -69,6 +71,8 @@ export function createRpcHandler({
   table, store, workingTree, now = Date.now, publish = () => {}, resolvePersisted = async () => null, innerMode = () => null, innerMonitor = () => null,
   piAiFailure = () => null, carrierCache = () => null, grammarSwitch = () => null,
 }) {
+  // The turn browse shows user texts as the DSH Dialogue Adapter does.
+  const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
   // The policy is the one the watcher meters under, priced at the lifetime its entry declares.
   function pricing({ watcher, cacheTtl }) {
     const model = watcher.getEpochModel() ?? '';
@@ -94,7 +98,7 @@ export function createRpcHandler({
   }
 
   const endpoints = {
-    status: ({ watcher }, { sessionId }) => live(statusWireWithLedger(watcher.getStatus(), getLiveLedger(sessionId))),
+    status: ({ watcher }, { sessionId }) => live(statusWireWithLedger(watcher.getStatus(), getLiveLedger(sessionId), watcher.walletIntervalScale())),
     history: ({ watcher }) => live(watcher.getHistory()),
     buckets: ({ watcher }, { sessionId }) => live(bucketsPayload({
       bucketData: watcher.getBucketData(), status: watcher.getStatus(), sessionId, now: now(),
@@ -107,7 +111,7 @@ export function createRpcHandler({
       return live(heldFilePayload(path, lineNumbers, workingTree, { fileBytes: ATTRIBUTION_LIMITS.fileBytes }, text => watcher.selectHeldLines(path, text)));
     },
     'turn/browse': (_entry, { sessionId }) => {
-      const { sections } = buildTurnBrowse({ store, lineage: forLoadedHandoff({ store, sessionId }) });
+      const { sections } = buildTurnBrowse({ store, lineage: forLoadedHandoff({ store, sessionId }), dialogueProjection });
       return live({ sections });
     },
     // The scores of the session, applied whole or refused whole as `invalid_scores`, whose message names each entry that failed.

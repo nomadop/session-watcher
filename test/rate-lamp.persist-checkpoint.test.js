@@ -35,6 +35,7 @@ const close = (actual, expected, message) => assert.ok(Math.abs(actual - expecte
 // A frame source with the real method's shape: the samples after the cursor it is asked from, `qualified` only when the input qualified the frame. `samples` are the whole prefix and `tail` the seq its last call holds.
 function source({ samples, tail = samples.at(-1)?.seq ?? 0, streamRevision = 1, qualified = false, segment = 0 }) {
   return {
+    lockWalletCadence: () => ({ scale: 1, diagnostics: [] }),
     readRateLampFrame(sinceFoldedSeq) {
       return {
         status: { reliable: true, C_RATIO: 10, mfLocal: MF, B_default: 250_000, bDefault: 250_000 },

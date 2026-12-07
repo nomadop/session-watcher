@@ -1,5 +1,5 @@
 // test/server.turn.test.js — 生产捕获边界：骨架、snapshot 身份、原子提交。
-// 两个入口共用一条确定性捕获路径（Source 读取 → 当前 epoch 后缀 → 分组 → 去掉当前 handoff turn），
+// 两个入口共用一条确定性捕获路径（Source 读取 → 当前 epoch → 槽与 turn → 以最后一个 turn 头为上界），
 // 所以这里的 fixture 全部按物理行号断言，不按数组下标。
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -30,8 +30,8 @@ const currentHandoffLeafUuid = 'u-cur';
 const LONG_HEAD_U = '一二三四五六七八九十'.repeat(25);
 
 // 物理行依次是：头 U、assistant 正文 + 它的工具行、tool_result（不产出对话行）、打断（被吸收）、
-// assistant 正文、`/model` 与 `/clear` 各自的裸命令 turn（皆真 note-less）、当前 handoff turn。捕获
-// 去掉末尾那个 handoff turn 后，剩下的 turn 里只有头 U 那个带 assistant 活动 ⇒ 全篇只有它落 NOTE 槽。
+// assistant 正文、`/model` 与 `/clear` 各自的裸命令 turn、当前 handoff turn。捕获以当前 handoff turn 的头为上界，
+// 上界之前的行落在一个槽里（键为头 U 的行号）：两个裸命令 turn 在这个槽之内，各自落一行无笔记的记录。
 const STORE_JS = 'export const x = 1;';
 const baseEntries = ({ dropTimestamp = false } = {}) => [
   userMessage({ uuid: 'u-one', parentUuid: null, text: LONG_HEAD_U, timestamp: ts(1) }),
@@ -113,6 +113,18 @@ const appendUserMessage = (path, text) => appendTranscriptEntries(path, [
   userMessage({ uuid: 'u-next', parentUuid: currentHandoffLeafUuid, text, timestamp: ts(9) }),
 ]);
 
+// A further ask and enough model calls after it that the segmentation cuts a second slot there: the cut costs
+// more than the run it ends, which only a long enough run repays.
+const growthEntries = (tag, from) => {
+  const entries = [userMessage({ uuid: `u-${tag}`, parentUuid: currentHandoffLeafUuid, text: 'a further ask', timestamp: ts(from) })];
+  for (let i = 0; i < 10; i++) {
+    entries.push(assistantObservation({ uuid: `a-${tag}-${i}`, parentUuid: entries.at(-1).uuid, messageId: `m-${tag}-${i}`,
+      timestamp: ts(from + 1 + i), blocks: [{ type: 'text', text: `answered ${i}` }] }));
+  }
+  entries.push(userMessage({ uuid: `u-cur-${tag}`, parentUuid: entries.at(-1).uuid, text: 'prepare the handoff', timestamp: ts(from + 12) }));
+  return entries;
+};
+
 // 测试侧对捕获路径的独立复算 —— 只用来算「应该有几行/哪个 turn 是 note-less/该填哪些槽」，不参与断言的产物。
 const dialogueSource = createClaudeCodeDialogueSource();
 // The server's composition attributes by the lines a result shows, matched against the files under the session
@@ -124,10 +136,13 @@ const { interpreter } = ccRig({
     path: nodePath, homeDir: homedir(), cacheEntries: WORKING_TREE_CACHE_ENTRIES, cacheChars: WORKING_TREE_CACHE_CHARS,
   }),
 });
-const capture = async (path, cwd) => captureCurrentEpochTurns({
-  observations: (await dialogueSource.read(path)).observations, dialogueProjection,
-  resourceKeysOf: pair => interpreter.resourceKeysOf(pair, { sessionCwd: cwd }),
-}).turns;
+const capture = async (path, cwd, records = store.listTurnNotes(SESSION_ID)) => {
+  const read = await dialogueSource.read(path);
+  return captureCurrentEpochTurns({
+    observations: read.observations, dialogueProjection, records,
+    resourceKeysOf: pair => interpreter.resourceKeysOf(pair, { sessionCwd: cwd }),
+  });
+};
 
 // 服务端预写的空标题清单就是槽清单 —— 测试不从骨架反推槽键，读它写好的那份文件。
 const headingKeysOf = (notesPath) =>
@@ -148,7 +163,7 @@ let uncommittedPath;
 // 共享一份「已填好的文件」会让用例顺序变成隐性依赖。
 const produce = async ({ body } = {}) => {
   const captured = await svc.getTurnSkeleton();
-  const keys = slotKeysOf(await capture(currentSourcePath, ctx.cwd));
+  const keys = slotKeysOf((await capture(currentSourcePath, ctx.cwd)).slots);
   return { ...captured, keys: fillNotes(captured.notes_path, body, keys) };
 };
 
@@ -179,7 +194,7 @@ before(async () => {
   duplicateAnchorPath = writeEntries(join(dir, 'duplicate.jsonl'), duplicateEntries());
   uncommittedPath = writeEntries(join(dir, 'uncommitted.jsonl'), uncommittedEntries());
 
-  turns = await capture(transcriptPath, ctx.cwd);
+  turns = (await capture(transcriptPath, ctx.cwd)).turns;
   headT = turns[0].sourceOrdinal;
 });
 
@@ -204,45 +219,33 @@ test('get_turn_skeleton 成功形状：snapshot_id + 两个路径 + 协议句，
   assert.equal(readFileSync(res.notes_path, 'utf8'), `## NOTE[${headT}]\n`);
 });
 
-test('重取：已写正文原样存活，新出现的槽在末尾补标题', async (t) => {
+test('重取：同键的已写正文带入新文件，新出现的槽补空标题，骨架整份重写', async (t) => {
   t.after(() => writeEntries(transcriptPath, baseEntries()));   // 共享 fixture，失败也要复原
   const first = await produce({ body: () => 'kept body' });
-  appendTranscriptEntries(transcriptPath, [
-    userMessage({ uuid: 'u-grew', parentUuid: currentHandoffLeafUuid, text: 'a further ask', timestamp: ts(20) }),
-    assistantObservation({ uuid: 'a-grew', parentUuid: 'u-grew', messageId: 'm-grew', timestamp: ts(21),
-      blocks: [{ type: 'text', text: 'answered the further ask' }] }),
-    userMessage({ uuid: 'u-cur-b', parentUuid: 'a-grew', text: 'prepare the handoff', timestamp: ts(22) }),
-  ]);
+  appendTranscriptEntries(transcriptPath, growthEntries('grew', 20));
   const again = await svc.getTurnSkeleton();
-  assert.equal(again.notes_path, first.notes_path, 'epoch 键不随 turn 增长改变，所以撞的是同一份文件');
+  assert.equal(again.notes_path, first.notes_path, 'epoch 键不随槽增长改变，所以撞的是同一份文件');
   const grown = readFileSync(again.notes_path, 'utf8');
-  const grownKeys = slotKeysOf(await capture(transcriptPath, ctx.cwd));
-  const { sections } = parseNoteSections(grown, grownKeys);
-  assert.equal(sections.get(String(headT)), 'kept body');
+  const grownKeys = slotKeysOf((await capture(transcriptPath, ctx.cwd)).slots);
+  assert.equal(grownKeys.length, 2, 'fixture 自证：追加的一段把这一个 epoch 切成两个槽');
   const newKey = grownKeys.find(key => key !== String(headT));
-  assert.equal(sections.get(newKey), '', '新槽有标题、无正文');
-  assert.ok(grown.trimEnd().endsWith(`## NOTE[${newKey}]`), '追加在末尾 —— 已有内容不被重排');
-  // 骨架整份重写：它全是服务端产物，落后一版就会让 producer 去给一个骨架里没有的 turn 写 note。
+  assert.equal(grown, `## NOTE[${headT}]\n\nkept body\n## NOTE[${newKey}]\n`, '同键的节原样带入（一字不添），新槽有标题、无正文');
+  // 骨架整份重写：它全是服务端产物，落后一版就会让 producer 去给一个骨架里没有的块写 note。
   const skeleton = readFileSync(again.skeleton_path, 'utf8');
   assert.match(skeleton, new RegExp(`^ +\\| NOTE\\[${newKey}\\]: ____$`, 'm'));
   assert.equal((skeleton.match(/NOTE\[\d+\]: ____/g) || []).length, grownKeys.length);
 });
 
-test('重取：已有文件没有末尾换行时，新标题仍独占一行', async (t) => {
+test('重取：旧文件没有末尾换行时，新文件的标题仍各占一行，键已不是槽的节被丢弃', async (t) => {
   t.after(() => writeEntries(transcriptPath, baseEntries()));
   const { notes_path } = await svc.getTurnSkeleton();
-  writeFileSync(notes_path, `## NOTE[${headT}]\n\nbody without a trailing newline`);
-  appendTranscriptEntries(transcriptPath, [
-    userMessage({ uuid: 'u-nl', parentUuid: currentHandoffLeafUuid, text: 'one more ask', timestamp: ts(30) }),
-    assistantObservation({ uuid: 'a-nl', parentUuid: 'u-nl', messageId: 'm-nl', timestamp: ts(31),
-      blocks: [{ type: 'text', text: 'answered' }] }),
-    userMessage({ uuid: 'u-cur-c', parentUuid: 'a-nl', text: 'prepare the handoff', timestamp: ts(32) }),
-  ]);
-  const grownKeys = slotKeysOf(await capture(transcriptPath, ctx.cwd));
-  const { sections } = parseNoteSections(readFileSync((await svc.getTurnSkeleton()).notes_path, 'utf8'), grownKeys);
+  writeFileSync(notes_path, `## NOTE[${headT}]\n\nbody without a trailing newline\n\n## NOTE[999999]\n\nan orphan`);
+  appendTranscriptEntries(transcriptPath, growthEntries('nl', 30));
+  const grownKeys = slotKeysOf((await capture(transcriptPath, ctx.cwd)).slots);
   const newKey = grownKeys.find(key => key !== String(headT));
-  assert.equal(sections.get(String(headT)), 'body without a trailing newline');
-  assert.equal(sections.get(newKey), '', '标题黏在正文尾部就再也解析不出这个槽');
+  const rewritten = readFileSync((await svc.getTurnSkeleton()).notes_path, 'utf8');
+  assert.equal(rewritten, `## NOTE[${headT}]\n\nbody without a trailing newline\n\n## NOTE[${newKey}]\n`);
+  assert.ok(!rewritten.includes('an orphan'), '孤节不进新文件，也不并入前一节');
 });
 
 test('重取：notes 路径读不出内容（非 ENOENT）→ 报错，绝不当成「还没有文件」把它重写掉', async (t) => {
@@ -274,7 +277,7 @@ test('epoch 键里的 anchor 也过文件名净化：越界 uuid 不把路径带
 test('submit：标题在、正文空 → missing note（预写标题的全部意义所在）', async (t) => {
   useTranscript(uncommittedPath);
   t.after(() => useTranscript(transcriptPath));
-  const [slotKey] = slotKeysOf(await capture(uncommittedPath, ctx.cwd));
+  const [slotKey] = slotKeysOf((await capture(uncommittedPath, ctx.cwd)).slots);
   const { snapshot_id } = await svc.getTurnSkeleton();     // 服务端刚写好空标题清单，没人填
   const res = await svc.submitTurnNotes({ snapshot_id });
   assert.equal(res.error, 'invalid_notes');
@@ -319,12 +322,14 @@ test('submit：捕获里没有的槽号不是分隔符 —— 它留在正文里
   assert.ok(carrier.endsWith('an orphan a rewind left behind'));
 });
 
-// 写路径也只认槽。一个落在 note-less turn 的 T 上的标题不切段,所以那个 turn 的行仍是 null ——
+// 写路径也只认槽。一个落在槽内用户 turn 的 T 上的标题不切段,所以那个 turn 的行仍是 null ——
 // `CONTEXT.md` Turn Record 要的正是「including a truly note-less turn whose note is null」。
-test('submit：note-less turn 的 T 上发明的标题不会给它落一条 note', async () => {
-  const noteless = (await capture(transcriptPath, ctx.cwd)).find(turn => !turn.hasAssistantActivity);
+test('submit：槽内用户 turn 的 T 上发明的标题不会给它落一条 note', async () => {
+  const captured = await capture(transcriptPath, ctx.cwd);
+  const noteless = captured.turns.find(turn => turn.sourceEntryId === 'u-cmd');
+  assert.ok(!slotKeysOf(captured.slots).includes(String(noteless.sourceOrdinal)), 'fixture self-proof: the Turn is inside a slot and heads none');
   const { snapshot_id, notes_path } = await produce({ body: (k) => `real body ${k}` });
-  appendFileSync(notes_path, `\n## NOTE[${noteless.t}]\n\nINVENTED\n`);
+  appendFileSync(notes_path, `\n## NOTE[${noteless.sourceOrdinal}]\n\nINVENTED\n`);
   assert.deepEqual(await svc.submitTurnNotes({ snapshot_id }), { committed: true });
   const row = store.listTurnNotes(sessionId).find(r => r.anchorUuid === noteless.sourceEntryId);
   assert.equal(row.note, null, 'note-less turn 的 note 必须是 null');
@@ -364,7 +369,7 @@ test('零 turn 捕获：目录名用 empty 兜底,提交成功且落零行', asy
 test('submit：notes 文件不存在 → invalid_notes（不是崩溃，也不是成功零 note）', async (t) => {
   useTranscript(uncommittedPath);            // 库里没有这一段的行，缺段才只能是 missing note
   t.after(() => useTranscript(transcriptPath));
-  const [slotKey] = slotKeysOf(await capture(uncommittedPath, ctx.cwd));
+  const [slotKey] = slotKeysOf((await capture(uncommittedPath, ctx.cwd)).slots);
   const { snapshot_id, notes_path } = await svc.getTurnSkeleton();
   rmSync(notes_path);
   const beforeRows = store.listTurnNotes(sessionId);
@@ -377,7 +382,7 @@ test('submit：notes 文件不存在 → invalid_notes（不是崩溃，也不�
 test('submit：分隔符严格是 `## ` —— `###` 写出来的段不算填了那个槽', async (t) => {
   useTranscript(uncommittedPath);
   t.after(() => useTranscript(transcriptPath));
-  const [slotKey] = slotKeysOf(await capture(uncommittedPath, ctx.cwd));
+  const [slotKey] = slotKeysOf((await capture(uncommittedPath, ctx.cwd)).slots);
   const { snapshot_id, notes_path } = await svc.getTurnSkeleton();
   writeFileSync(notes_path, `### NOTE[${slotKey}]\n\na note under the wrong heading level\n`);
   const res = await svc.submitTurnNotes({ snapshot_id });
@@ -467,7 +472,7 @@ test('submit 成功：{committed:true}，note-less turn 也有行，两文件与
   assert.deepEqual(res, { committed: true });
   const rows = store.listTurnNotes(sessionId);
   assert.equal(rows.length, turns.length);
-  const noteLessAnchor = turns.find(turn => !turn.hasAssistantActivity).sourceEntryId;
+  const noteLessAnchor = 'u-cmd';
   assert.equal(rows.find(row => row.anchorUuid === noteLessAnchor).note, null);
   // 骨架是未脱敏的 Turn History Projection，note 落库后它没有第二个读者。
   assert.ok(!existsSync(notes_path) && !existsSync(skeleton_path));
@@ -494,39 +499,12 @@ test('重取已提交的 epoch：新 notes 文件从库里预填已存的 note',
   const again = await svc.getTurnSkeleton();
   assert.equal(again.notes_path, first.notes_path, 'epoch 键不随提交改变，撞的是同一条路径');
   const refetched = readFileSync(again.notes_path, 'utf8');
-  const { sections } = parseNoteSections(refetched, slotKeysOf(await capture(transcriptPath, ctx.cwd)));
+  const { sections } = parseNoteSections(refetched, slotKeysOf((await capture(transcriptPath, ctx.cwd)).slots));
   assert.equal(sections.get(String(headT)), 'prefilled body', '已落库的正文回到它自己的标题下');
   // 预填出来的文档本身可提交：第二份 handoff 不必重写一遍 note。
   assert.deepEqual(await svc.submitTurnNotes({ snapshot_id: again.snapshot_id }), { committed: true });
   const row = store.listTurnNotes(sessionId).find(r => r.anchorUuid === turns[0].sourceEntryId);
   assert.equal(row.note, 'prefilled body');
-});
-
-// 覆盖率判的是「有行」而不是「有正文」。一个真 note-less 的 turn 落的是合法的 null，判正文会让它永远
-// missing —— 一个写 note 也清不掉的 invalid_notes。这里让原本没槽的裸命令 turn 在同一 epoch 里长出
-// assistant 活动：它于是成了一个槽，而库里那一行的 note 是 null。
-test('note-less 的槽由它那一行兜住：不报 missing，null 也不被空正文改写', async (t) => {
-  t.after(() => writeEntries(transcriptPath, baseEntries()));   // 共享 fixture，失败也要复原
-  const noteless = (await capture(transcriptPath, ctx.cwd)).find(turn => !turn.hasAssistantActivity);
-  const { snapshot_id } = await produce({ body: () => 'head body' });
-  assert.deepEqual(await svc.submitTurnNotes({ snapshot_id }), { committed: true });
-  const storedNoteOf = () =>
-    store.listTurnNotes(sessionId).find(r => r.anchorUuid === noteless.sourceEntryId).note;
-  assert.equal(storedNoteOf(), null, '前提：这一行的 note 是合法的 null');
-  // 那个裸命令 turn 长出一条 assistant 回复，新的当前 handoff turn 接在它后面。
-  appendTranscriptEntries(transcriptPath, [
-    assistantObservation({ uuid: 'a-late', parentUuid: noteless.sourceEntryId, messageId: 'm-late',
-      timestamp: ts(40), blocks: [{ type: 'text', text: 'answered the bare command turn' }] }),
-    userMessage({ uuid: 'u-cur-d', parentUuid: 'a-late', text: 'prepare the handoff', timestamp: ts(41) }),
-  ]);
-  const again = await svc.getTurnSkeleton();
-  const grownKeys = slotKeysOf(await capture(transcriptPath, ctx.cwd));
-  assert.ok(grownKeys.includes(String(noteless.sourceOrdinal)), 'fixture 自证：那个 turn 现在真的有槽了');
-  const { sections } = parseNoteSections(readFileSync(again.notes_path, 'utf8'), grownKeys);
-  assert.equal(sections.get(String(noteless.sourceOrdinal)), '', 'null 的 note 没有正文可预填');
-  // 空正文 + 有行 ⇒ 覆盖成立；那一行的 null 也不被这段空正文改写。
-  assert.deepEqual(await svc.submitTurnNotes({ snapshot_id: again.snapshot_id }), { committed: true });
-  assert.equal(storedNoteOf(), null);
 });
 
 test('submit 落库：u_text 过 200-token 反解，search_terms 带解析后的绝对工具路径', async () => {
@@ -585,9 +563,14 @@ test('转录读不到时：骨架抛错，submit 以 invalid_snapshot 拒绝，�
     { committed: false, error: 'invalid_snapshot' });
   // 丢弃读取状态时服务端会自己算出这个 digest（空捕获）。连它都必须被拒 ——
   // 否则一个零槽的空捕获会以 { committed: true } 提交零行，整个 epoch 的 note 静默丢失。
-  assert.deepEqual(await svc.submitTurnNotes({ snapshot_id: snapshotDigest([]) }),
+  assert.deepEqual(await svc.submitTurnNotes({ snapshot_id: snapshotDigest({ turns: [], slots: [], entities: [] }) }),
     { committed: false, error: 'invalid_snapshot' });
   assert.deepEqual(store.listTurnNotes(sessionId), beforeRows);
+  // 读不到的 Source 在读库之前就拒绝：库此刻读不出，答案仍是 invalid_snapshot 而不是 storage_unavailable。
+  const orig = store.listTurnNotes;
+  t.after(() => { store.listTurnNotes = orig; });
+  store.listTurnNotes = () => { throw new Error('disk full'); };
+  assert.deepEqual(await svc.submitTurnNotes({ snapshot_id }), { committed: false, error: 'invalid_snapshot' });
 });
 
 test('NOTE_TOKEN_LIMIT 是收口而非截断点：取整 800 合法，801 整组拒绝', async () => {
@@ -601,9 +584,9 @@ test('NOTE_TOKEN_LIMIT 是收口而非截断点：取整 800 合法，801 整组
   assert.ok(store.listTurnNotes(sessionId).some(r => r.note === atLimit));
 });
 
-// ── Turn page endpoint: shape, parity, 404s, capability isolation ─────────────
+// ── Turn page: load shape, the history tools, capability isolation ─────────────────
 
-describe('Turn page endpoint — 负载形态与 load_handoff 同一性', () => {
+describe('Turn page — load 负载形态与 history_* 工具', () => {
   let ctx, store, loadToken, handoffId, dir, pageTranscriptPath;
   const sessionId = 'sid-tp-norm';
   const projectId = 'proj-boot';
@@ -616,7 +599,7 @@ describe('Turn page endpoint — 负载形态与 load_handoff 同一性', () => 
     store = ctx.store;
     dir = mkdtempSync(join(tmpdir(), 'sw-tp-norm-'));
 
-    // 10 user/assistant pairs — enough to overflow the 5000-token budget, so next_before is produced.
+    // 10 user/assistant pairs — enough to overflow the notes budget, so the page closes on an older line.
     // uText is short and distinct per entry (turn{i}data) so disjointness is assertable by content.
     // note is long (3000 'n' chars) to drive the overflow: 6 entries exceed the budget, 5 fit.
     const indices = Array.from({ length: 10 }, (_, i) => i);
@@ -650,67 +633,90 @@ describe('Turn page endpoint — 负载形态与 load_handoff 同一性', () => 
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test('load 返回 turn_page，且不含任何 turn URL 或 bookmark 字段', async () => {
+  test('load 返回 history_notes，且不含任何 turn URL 或 bookmark 字段', async () => {
     const res = await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {});
     assert.equal(res.found, true);
-    assert.equal(typeof res.turn_page, 'string');
-    for (const key of ['turn_page_url', 'turn_search_url', 'turn_locate_url']) {
-      assert.equal(res[key], undefined, key);
-    }
+    assert.equal(typeof res.history_notes, 'string');
+    assert.equal(res.turn_locate_url, undefined);
     assert.equal(res.bookmarks, undefined);
   });
 
-  test('分页同一性：load 合入的完整 page 投影与缺省-before HTTP 响应相同', async () => {
-    const loaded = await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {});
-    const paged = await ctx.request(`/api/turn/page?lineage_head=${handoffId}`, {});
-    // turn_page is non-empty (notes seeded), so this exercises real content equality, not ""==="".
-    assert.ok(loaded.turn_page.length > 0, 'turn_page is non-empty');
-    assert.deepEqual(paged, {
-      turn_page: loaded.turn_page,
-      ...(loaded.next_before ? { next_before: loaded.next_before } : {}),
-    });
+  // 三条读取路由退役：以存在的 head 与合法的 q 去探，仍答 404 的只可能是路径本身不再被服务。
+  test('/api/turn/page、/search、/locate 不再被服务；browse 与 lineage headlines 照常作答', async () => {
+    for (const url of [
+      `/api/turn/page?lineage_head=${handoffId}`,
+      `/api/turn/search?lineage_head=${handoffId}&q=turn9data`,
+      `/api/turn/locate?lineage_head=${handoffId}&q=turn9data`,
+    ]) {
+      assert.equal((await ctx.requestRaw(url)).status, 404, url);
+    }
+    // browse reads the head delivered into this session, and only a load writes that delivery row.
+    assert.equal((await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {})).found, true);
+    const browse = await ctx.request('/api/turn/browse', {});
+    assert.deepEqual(browse.sections.map(s => [s.label, s.headline]), [['S1', 'turn0data']]);
+    assert.equal(browse.sections[0].entries.length, 10);
+    assert.deepEqual(await ctx.request(`/api/lineage/headlines?lineage_head=${handoffId}&k=1`, {}),
+      { lineage: [{ label: 'S1', headline: 'turn0data' }] });
   });
 
-  test('carrier 区只属于 load 的那一页：load 向 Source 要 carrier 行，缺省 before、裸标签 before 与带 T 的 before 的 HTTP 页都不要', async () => {
+  test('carrier 区只属于 load 的那一页：load 向 Source 要 carrier 行，history_notes 的任何范围都不要', async () => {
     askedCarrierRows.length = 0;
-    const loaded = await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {});
+    await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {});
     assert.equal(askedCarrierRows.includes(true), true, 'load asks for the carrier rows');
 
     askedCarrierRows.length = 0;
-    for (const before of [null, 'S1', loaded.next_before]) {
-      const query = before === null ? '' : `&before=${encodeURIComponent(before)}`;
-      await ctx.request(`/api/turn/page?lineage_head=${handoffId}${query}`, {});
+    for (const range of [undefined, 'S1', 'S1:1-5']) {
+      await ctx.turnReadService.historyNotes({ range });
     }
-    assert.equal(askedCarrierRows.length > 0 && !askedCarrierRows.includes(true), true, 'no page route asks for carrier rows');
+    assert.equal(askedCarrierRows.length > 0 && !askedCarrierRows.includes(true), true, 'no history_notes read asks for carrier rows');
   });
 
-  test('next_before：存在、格式正确、load 与 HTTP 相同、翻页不重叠', async () => {
+  test('load 的页是页首说明加缺省 history_notes 的文本，续读范围在文本末行，载荷不另带续读字段', async () => {
     const loaded = await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {});
-    const paged = await ctx.request(`/api/turn/page?lineage_head=${handoffId}`, {});
 
-    // Budget overflow guarantees next_before is present.
-    assert.ok(loaded.next_before, 'next_before present on load');
-    assert.match(loaded.next_before, /^S\d+:\d+$/, 'next_before is a bare S{k}:{T} cursor');
-
-    // Both call sites produce the same cursor.
-    assert.equal(paged.next_before, loaded.next_before, 'load and HTTP produce identical next_before');
-
-    // Following the cursor returns a page disjoint from page 1.
-    const page2 = await ctx.request(
-      `/api/turn/page?lineage_head=${handoffId}&before=${encodeURIComponent(loaded.next_before)}`, {});
-    assert.ok(page2.turn_page.length > 0, 'page 2 is non-empty');
-
-    // Disjointness: the seeded entries divide across pages by budget; each page covers
-    // a distinct subset of entries. The newest entry (turn9data) is on page 1 and not
-    // on page 2; the entries on page 2 (older) are absent from page 1.
-    assert.ok(loaded.turn_page.includes('turn9data'), 'page 1 has newest entry');
-    assert.ok(!page2.turn_page.includes('turn9data'), 'page 2 has no page-1 entries');
-    // Page 2 has its own entries — turn5data is u-tp-5's, the newest one the budget pushed off page 1.
-    assert.ok(page2.turn_page.includes('turn5data'), 'page 2 has its own entries');
-    assert.ok(!loaded.turn_page.includes('turn5data'), 'page 1 has no page-2 entries');
+    assert.deepEqual(Object.keys(loaded).filter(key => key.includes('before')), []);
+    const head = 'Past work, oldest to newest. A line that opens with an address is a row of that session\'s log, readable at that '
+      + 'address; a line that opens with | is a note written afterwards about the block it closes. history_notes reads more notes '
+      + 'by range, history_locate finds blocks by what you remember, history_grep finds literal text in the log. Each session '
+      + 'header names that session\'s transcript file; a row\'s number is that file\'s line as grep -n numbers it.';
+    assert.equal(loaded.history_notes, `${head}\n\n${await ctx.turnReadService.historyNotes({})}`);
+    assert.match(loaded.history_notes, /\nolder: S1-S1:\d+$/, 'the budget leaves older notes, named by the last line');
+    assert.ok(loaded.history_notes.includes('turn9data'), 'the page has the newest entry');
+    assert.ok(!loaded.history_notes.includes('turn5data'), 'the entry the budget pushed off the page is not on it');
   });
 
-  test('显式跨项目 head 的三条 Turn 路由仍由该 head 自己的 project 重建', async () => {
+  test('history_notes：缺省读最新的块到预算，其 older 范围原样传回读到更旧的块，两次不重叠', async () => {
+    const first = await ctx.turnReadService.historyNotes({});
+    assert.ok(first.includes('turn9data'), 'the newest entry is read');
+    const older = /^older: (.+)$/m.exec(first)?.[1];
+    assert.ok(older, 'the budget leaves older notes, named by a range');
+
+    const second = await ctx.turnReadService.historyNotes({ range: older });
+    const headersOf = text => text.split('\n').filter(line => /^S\d+:\d+-\d+$/.test(line));
+    assert.ok(headersOf(second).length > 0);
+    assert.deepEqual(headersOf(first).filter(line => headersOf(second).includes(line)), []);
+    assert.ok(!second.includes('turn9data'), 'the second read holds none of the first');
+    assert.ok(second.includes('turn5data'), 'the second read holds the entry the first left off');
+  });
+
+  test('history_grep 的命中行是 Source 序号，写在盖住它的块下', async () => {
+    const text = await ctx.turnReadService.historyGrep({ q: ['turn9data'] });
+    const at = (await readHistorySource({ dialogueSource, dialogueProjection },
+      pageTranscriptPath))
+      .folds.find(f => f.sourceEntryId === 'u-tp-9').sourceOrdinal;
+    assert.deepEqual(text.split('\n').filter(line => /^S\d+:\d+ [UHACR]: /.test(line)), [`S1:${at} U: turn9data`]);
+  });
+
+  test('history_locate 的块头与用户行是 Source 序号，只列命中的块、不带邻居，note 不截断', async () => {
+    const text = await ctx.turnReadService.historyLocate({ q: ['turn9data'] });
+    // u-tp-9 的物理行由 fixture 每 turn 两行推出，按 grep -n 编号 —— 地址来自运行时解析，不是数组下标。
+    assert.deepEqual(text.split('\n').filter(line => /^S\d+:\d+ [UHACR]: /.test(line)), ['S1:19 U: turn9data']);
+    assert.equal(text.split('\n').filter(line => /^S\d+:\d+-\d+$/.test(line)).length, 1, '只有命中的那一块');
+    assert.equal(text.includes('truncated'), false, '笔记整条给出');
+  });
+
+  // 最后一个依赖「本 session 最新交付」的用例：它再交付一个 head，之后 history_* 工具读的是那一个。
+  test('显式跨项目 head 由该 head 自己的 project 重建：load 的页与 history_* 工具都读到它', async () => {
     const projectBLoadToken = 'tok-project-b';
     const projectBSource = 'session-project-b-src';
     const projectBTranscript = writeTranscript(dir, [
@@ -718,7 +724,7 @@ describe('Turn page endpoint — 负载形态与 load_handoff 同一性', () => 
       assistantObservation({ uuid: 'a-project-b', parentUuid: 'u-project-b', messageId: 'm-project-b',
         timestamp: ts(11), blocks: [{ type: 'text', text: 'project B evidence' }] }),
     ]);
-    const projectBHandoffId = _seedDeliveredHandoff(ctx.store, {
+    _seedDeliveredHandoff(ctx.store, {
       sessionId,
       sourceSessionId: projectBSource,
       loadToken: projectBLoadToken,
@@ -737,226 +743,19 @@ describe('Turn page endpoint — 负载形态与 load_handoff 同一性', () => 
 
     const loaded = await ctx.request(`/api/handoff/load?load_token=${projectBLoadToken}`, {});
     assert.equal(loaded.found, true);
-    assert.equal(loaded.turn_page_url, undefined);
+    assert.ok(loaded.history_notes.includes('crossprojectneedle'), 'load rebuilds the head by its own project');
 
-    // 显式 head 仍是 HTTP 面的能力：三条路由都把该 head 行自己的 projectId 交给共享 walk。
-    const paged = await ctx.request(`/api/turn/page?lineage_head=${projectBHandoffId}`, {});
-    assert.deepEqual(paged, {
-      turn_page: loaded.turn_page,
-      ...(loaded.next_before ? { next_before: loaded.next_before } : {}),
-    });
+    const searched = await ctx.turnReadService.historyGrep({ q: ['crossprojectneedle'] });
+    assert.ok(searched.includes('S1:1 U: crossprojectneedle'));
 
-    const searched = await ctx.request(
-      `/api/turn/search?lineage_head=${projectBHandoffId}&q=crossprojectneedle`, {});
-    assert.equal(searched.found, true);
-
-    const located = await ctx.request(
-      `/api/turn/locate?lineage_head=${projectBHandoffId}&q=crossprojectneedle`, {});
-    assert.equal(located.found, true);
-    assert.deepEqual(located.ranges.map(e => e.scope), ['S1:1']);
-  });
-
-  test('lineage_head 缺失/越界、before 无法解析 → 404 {error:"not_found"}', async () => {
-    for (const url of ['/api/turn/page',
-                       '/api/turn/page?lineage_head=999999',
-                       `/api/turn/page?lineage_head=${handoffId}&before=nonsense`,
-                       `/api/turn/page?lineage_head=${handoffId}&before=S1:99999`]) {
-      const res = await ctx.requestRaw(url);
-      assert.equal(res.status, 404, url);
-      assert.deepEqual(await res.json(), { error: 'not_found' }, url);
-    }
-  });
-
-  test('lineage 解析失败与 page 构造失败同一降级：可重试 503，不是 500', async (t) => {
-    // load 侧 fromHandoff 在 try 内，失败降级成 turn_page_error；HTTP 侧把同类失败映射为 503。
-    const orig = store.getHandoff;
-    t.after(() => { store.getHandoff = orig; });
-    store.getHandoff = () => { throw new Error('store unavailable'); };   // 仓内惯用的注入法
-    const res = await ctx.requestRaw(`/api/turn/page?lineage_head=${handoffId}`);
-    assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: 'turn_page_unavailable', retryable: true });
-  });
-
-  test('q / scope 校验的错误码与 body 逐字固定', async () => {
-    const h = handoffId;
-    const cases = [
-      [`/api/turn/search?lineage_head=${h}&q=x&scope=nonsense`, 400, 'invalid_scope'],
-      [`/api/turn/search?lineage_head=${h}&q=x&scope=S1:99999`, 404, 'scope_not_found'],
-      [`/api/turn/search?lineage_head=${h}`, 400, 'invalid_query'],
-      [`/api/turn/search?lineage_head=${h}&q=`, 400, 'invalid_query'],
-      [`/api/turn/search?lineage_head=${h}&q=%20%20`, 400, 'invalid_query'],
-      [`/api/turn/search?lineage_head=${h}&q=${'a'.repeat(201)}`, 400, 'invalid_query'],
-    ];
-    for (const [url, status, error] of cases) {
-      const res = await ctx.requestRaw(url);
-      assert.equal(res.status, status, url);
-      assert.deepEqual(await res.json(), { error }, url);
-    }
-  });
-
-  test('search 的 lineage_head 缺失或越界统一 404 not_found', async () => {
-    for (const url of ['/api/turn/search?q=x', '/api/turn/search?lineage_head=999999&q=x']) {
-      const res = await ctx.requestRaw(url);
-      assert.equal(res.status, 404, url);
-      assert.deepEqual(await res.json(), { error: 'not_found' }, url);
-    }
-  });
-
-  test('search 的 lineage 解析失败与 page 同一降级：503，不是 500', async (t) => {
-    const orig = store.getHandoff;
-    t.after(() => { store.getHandoff = orig; });
-    store.getHandoff = () => { throw new Error('store unavailable'); };
-    const res = await ctx.requestRaw(`/api/turn/search?lineage_head=${handoffId}&q=turn9data`);
-    assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: 'search_unavailable' });
-  });
-
-  test('page / search / locate 都不接受预算参数：传入即忽略，不新增错误码', async () => {
-    const plain = await ctx.request(`/api/turn/page?lineage_head=${handoffId}`, {});
-    const withBudget = await ctx.request(`/api/turn/page?lineage_head=${handoffId}&budget=999999`, {});
-    assert.ok(plain.turn_page.length > 0);
-    assert.equal(withBudget.turn_page, plain.turn_page);
-    for (const route of ['search', 'locate']) {
-      const s = await ctx.requestRaw(`/api/turn/${route}?lineage_head=${handoffId}&q=turn9data&budget=999999`);
-      assert.equal(s.status, 200, route);
-      assert.equal((await s.json()).found, true, route);
-    }
-  });
-
-  test('locate 成功形状只有 found/ranges，scope 是运行时地址，命中带上它的前两条邻居', async () => {
-    const res = await ctx.request(`/api/turn/locate?lineage_head=${handoffId}&q=turn9data`, {});
-    assert.deepEqual(Object.keys(res).sort(), ['found', 'ranges']);
-    const hits = res.ranges.filter(e => e.hit);
-    // u-tp-9 的物理行由 fixture 每 turn 两行推出，按 grep -n 编号 —— 地址来自运行时解析，不是数组下标。
-    assert.deepEqual(hits.map(e => e.scope), ['S1:19']);
-    assert.equal(hits[0].u, 'turn9data');
-    // 它是最后一条 turn，所以窗口只往前拿得到两条；note 都是 3000 字符，context 侧因此都是预览。
-    assert.deepEqual(res.ranges.map(e => e.scope), ['S1:15', 'S1:17', 'S1:19']);
-    assert.ok(res.ranges[0].note.endsWith(' [truncated; 3000 chars]'));
-  });
-
-  test('locate 零命中精确返回 {found:false}', async () => {
-    const res = await ctx.request(`/api/turn/locate?lineage_head=${handoffId}&q=nowhere-in-this-fixture`, {});
-    assert.deepEqual(res, { found: false });
-  });
-
-  test('locate 复用 q 校验：缺失、空、纯空白或超 200 字符均 400 invalid_query', async () => {
-    for (const url of [
-      `/api/turn/locate?lineage_head=${handoffId}`,
-      `/api/turn/locate?lineage_head=${handoffId}&q=`,
-      `/api/turn/locate?lineage_head=${handoffId}&q=%20`,
-      `/api/turn/locate?lineage_head=${handoffId}&q=${'a'.repeat(201)}`,
-    ]) {
-      const res = await ctx.requestRaw(url);
-      assert.equal(res.status, 400, url);
-      assert.deepEqual(await res.json(), { error: 'invalid_query' }, url);
-    }
-  });
-
-  test('turn FTS 不可用时 locate 精确返回 503 body', async (t) => {
-    const prior = store._turnFtsAvailable;
-    t.after(() => { store._turnFtsAvailable = prior; });
-    store._turnFtsAvailable = false;
-    const res = await ctx.requestRaw(`/api/turn/locate?lineage_head=${handoffId}&q=turn9data`);
-    assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: 'locate_unavailable' });
-  });
-
-  test('locate 的 lineage_head 缺失或越界统一 404 not_found', async () => {
-    for (const url of ['/api/turn/locate?q=x', '/api/turn/locate?lineage_head=999999&q=x']) {
-      const res = await ctx.requestRaw(url);
-      assert.equal(res.status, 404, url);
-      assert.deepEqual(await res.json(), { error: 'not_found' }, url);
-    }
-  });
-
-  test('locate 的 lineage 解析失败与 FTS 不可用同一降级：503，不是 500', async (t) => {
-    const orig = store.getHandoff;
-    t.after(() => { store.getHandoff = orig; });
-    store.getHandoff = () => { throw new Error('store unavailable'); };
-    const res = await ctx.requestRaw(`/api/turn/locate?lineage_head=${handoffId}&q=turn9data`);
-    assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: 'locate_unavailable' });
-  });
-
-  // 三条路由各自兜住 503 之前，未预期的抛出会走到终端 handler，由它在 SW_DEBUG 下打印 `[route error]`。
-  // 兜住之后必须自己接上同一条门控日志，否则没有任何途径知道某次 503 的成因。
-  test('三条 turn 路由的 503 在 SW_DEBUG 下报出成因；不开则静默，body 两次都不变', async (t) => {
-    const orig = store.getHandoff;
-    const origDebug = process.env.SW_DEBUG;
-    const origError = console.error;
-    t.after(() => {
-      store.getHandoff = orig;
-      console.error = origError;
-      if (origDebug === undefined) delete process.env.SW_DEBUG;
-      else process.env.SW_DEBUG = origDebug;
-    });
-    store.getHandoff = () => { throw new Error('store unavailable: fixture cause'); };
-
-    const q = 'sensitiveneedle';   // 调用方载荷：允许报成因，不允许报它
-    const cases = [
-      ['[turn_page]', `/api/turn/page?lineage_head=${handoffId}`, { error: 'turn_page_unavailable', retryable: true }],
-      ['[turn_search]', `/api/turn/search?lineage_head=${handoffId}&q=${q}`, { error: 'search_unavailable' }],
-      ['[turn_locate]', `/api/turn/locate?lineage_head=${handoffId}&q=${q}`, { error: 'locate_unavailable' }],
-    ];
-    const asLine = (args) => args.map(a => (typeof a === 'string' ? a : inspect(a))).join(' ');
-
-    const drive = async () => {
-      const lines = [];
-      console.error = (...args) => { lines.push(asLine(args)); };
-      try {
-        for (const [, url, body] of cases) {
-          const res = await ctx.requestRaw(url);
-          assert.equal(res.status, 503, url);
-          assert.deepEqual(await res.json(), body, url);
-        }
-      } finally { console.error = origError; }
-      return lines;
-    };
-
-    process.env.SW_DEBUG = '1';
-    const logged = await drive();
-    for (const [tag] of cases) {
-      const hits = logged.filter(l => l.includes(tag));
-      assert.equal(hits.length, 1, `${tag} 应恰好报一次成因`);
-      assert.match(hits[0], /store unavailable: fixture cause/);
-      assert.match(hits[0], /\n\s+at /, `${tag} 的成因带调用栈`);
-    }
-    assert.ok(!logged.some(l => l.includes(q)), '日志只报成因，不带 q 这类调用方载荷');
-
-    // 预期内的 404 不是成因：日志行的出现即表示这一次是 503。
-    store.getHandoff = orig;
-    const notFoundLines = [];
-    console.error = (...args) => { notFoundLines.push(asLine(args)); };
-    const nf = await ctx.requestRaw(`/api/turn/page?lineage_head=${handoffId}&before=nonsense`);
-    console.error = origError;
-    assert.equal(nf.status, 404);
-    assert.deepEqual(notFoundLines.filter(l => l.includes('[turn_page]')), []);
-
-    store.getHandoff = () => { throw new Error('store unavailable: fixture cause'); };
-    delete process.env.SW_DEBUG;
-    const silent = await drive();
-    assert.deepEqual(silent.filter(l => /\[turn_(page|search|locate)\]/.test(l)), []);
-  });
-
-  test('search 成功响应不回显输入', async () => {
-    const res = await ctx.request(`/api/turn/search?lineage_head=${handoffId}&q=turn9data`, {});
-    assert.deepEqual(Object.keys(res).sort(), ['found', 'ranges', 'truncated']);
-    const at = (await readHistorySource({ dialogueSource, dialogueProjection },
-      pageTranscriptPath))
-      .folds.find(f => f.sourceEntryId === 'u-tp-9').sourceOrdinal;
-    assert.deepEqual(res.ranges.flatMap(g => g.matches).map(m => m.line), [at]);
-  });
-
-  test('search 零命中精确返回 {found:false}', async () => {
-    const res = await ctx.request(`/api/turn/search?lineage_head=${handoffId}&q=nowhere-in-this-fixture`, {});
-    assert.deepEqual(res, { found: false });
+    const located = await ctx.turnReadService.historyLocate({ q: ['crossprojectneedle'] });
+    assert.match(located, /\nS1:1-\d+\nS1:1 U: crossprojectneedle\n\| project B evidence$/);
   });
 
   test('load 带 lineage：label 与页里的 session 头同源', async () => {
     const res = await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {});
     assert.deepEqual(res.lineage, [{ label: 'S1', headline: 'turn0data' }]);
-    assert.ok(res.turn_page.includes(`S1  ${pageTranscriptPath}`));
+    assert.ok(res.history_notes.includes(`S1  ${pageTranscriptPath}`));
   });
 
   test('lineage headlines：整条目答 {lineage}，不带 omitted 与恢复文字', async () => {
@@ -1031,12 +830,12 @@ describe('Turn page endpoint — 负载形态与 load_handoff 同一性', () => 
 
 // ── Turn page failure seam ────────────────────────────────────────────────────
 
-describe('Turn page construction failure seam', () => {
+describe('Load page construction failure seam', () => {
   let ctx, store, loadToken, handoffId, dir;
   const sessionId = 'sid-tp-fail';
 
   before(async () => {
-    ctx = await bootTestServer({ sessionId, throwingTurnPage: true });
+    ctx = await bootTestServer({ sessionId, throwingHistoryNotes: true });
     store = ctx.store;
     dir = mkdtempSync(join(tmpdir(), 'sw-tp-fail-'));
     const path = writeTranscript(dir, [
@@ -1053,7 +852,7 @@ describe('Turn page construction failure seam', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test('page 构造失败时 delivery 已提交：核心 handoff + turn_page_error，无 URL', async (t) => {
+  test('page 构造失败时 delivery 已提交：核心 handoff + history_notes_error，无 URL', async (t) => {
     const origDebug = process.env.SW_DEBUG;
     const origError = console.error;
     const lines = [];
@@ -1066,33 +865,17 @@ describe('Turn page construction failure seam', () => {
     console.error = (...args) => { lines.push(args.map(a => (typeof a === 'string' ? a : inspect(a))).join(' ')); };
     const res = await ctx.request(`/api/handoff/load?load_token=${loadToken}`, {});
     console.error = origError;
-    const hits = lines.filter(l => l.includes('[turn_page_load]'));
-    assert.equal(hits.length, 1, `[turn_page_load] 应恰好报一次成因；saw ${JSON.stringify(lines)}`);
-    assert.match(hits[0], /\n\s+at /, '[turn_page_load] 的成因带调用栈');
+    const hits = lines.filter(l => l.includes('[history_notes_load]'));
+    assert.equal(hits.length, 1, `[history_notes_load] 应恰好报一次成因；saw ${JSON.stringify(lines)}`);
+    assert.match(hits[0], /\n\s+at /, '[history_notes_load] 的成因带调用栈');
     assert.equal(res.found, true);
     assert.equal(res.load_token, loadToken);
     assert.equal(typeof res.summary, 'string');
-    assert.equal(res.turn_page_error, 'turn_page_unavailable');
-    assert.equal(res.turn_page, undefined);
-    assert.equal(res.next_before, undefined);
+    assert.equal(res.history_notes_error, 'history_notes_unavailable');
+    assert.equal(res.history_notes, undefined);
     assert.equal(res.lineage, undefined);
-    for (const key of ['turn_page_url', 'turn_search_url', 'turn_locate_url']) {
-      assert.equal(res[key], undefined, key);
-    }
+    assert.equal(res.turn_locate_url, undefined);
     assert.ok(ctx.store._db.prepare('SELECT 1 FROM handoff_load WHERE handoff_id = ?').get(handoffId));
-  });
-
-  test('page HTTP 构造失败精确返回可重试 503', async () => {
-    const res = await ctx.requestRaw(`/api/turn/page?lineage_head=${handoffId}`);
-    assert.equal(res.status, 503);
-    assert.deepEqual(await res.json(), { error: 'turn_page_unavailable', retryable: true });
-  });
-
-  test('page 工具构造失败精确返回可重试 turn_page_unavailable 及其 recovery', async () => {
-    const out = await ctx.turnReadService.turnPage({});
-    assert.equal(out.error, 'turn_page_unavailable');
-    assert.equal(out.retryable, true);
-    assert.equal(typeof out.recovery, 'string');
   });
 });
 
@@ -1117,9 +900,9 @@ describe('/exit 回显 turn — 与 /clear 落库同形', () => {
   // 槽的那半在服务端预写的标题清单上断言 —— 生产者看到的就是那份文件，它没有那个标题就不会为一个
   // 零内容的 turn 写 note。
   test('服务端不给它预写槽，落库仍是一行 note=null', async () => {
-    const exitTurn = (await capture(sourcePath, ctx.cwd)).find(turn => turn.cleanedU === '/exit');
+    const exitTurn = (await capture(sourcePath, ctx.cwd, store.listTurnNotes(sessionId))).turns.find(turn => turn.cleanedU === '/exit');
     const captured = await svc.getTurnSkeleton();
-    assert.deepEqual(headingKeysOf(captured.notes_path), ['1', '7'], '`/exit` 回显自成一块，它不得成为一个槽');
+    assert.deepEqual(headingKeysOf(captured.notes_path), ['1'], '`/exit` 回显不开槽，它在头一个槽的行里');
     fillNotes(captured.notes_path, (k) => `exit-fixture body ${k}`);
     assert.deepEqual(await svc.submitTurnNotes({ snapshot_id: captured.snapshot_id }), { committed: true });
     const rows = store.listTurnNotes(sessionId);

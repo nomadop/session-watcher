@@ -38,9 +38,11 @@ test('push answers each input\'s batch and batches() lists them in log order', (
   const log = S.sourceLog(turn());
   const fold = createSourceFold();
   const pushed = pushAll(fold, log);
+  const steps = { 3: 1, 7: 2 };
   assert.deepEqual(pushed.map(answer => answer.batch), log.map(input => {
-    if (input.mainCall) return [{ type: 'main-call', sourceOrdinal: input.seq }, ...input.observations];
-    return input.observations.length > 0 ? input.observations : null;
+    if (!input.mainCall) return input.observations.length > 0 ? input.observations : null;
+    return [{ type: 'main-call', sourceOrdinal: input.seq }, ...input.observations.map(observation =>
+      observation.type === 'usage' ? { ...observation, epochCalls: steps[input.seq] } : observation)];
   }));
   assert.ok(pushed.every(answer => answer.rewound === false && answer.diagnostics.length === 0));
   assert.deepEqual(fold.batches(), pushed.map(answer => answer.batch).filter(batch => batch !== null));

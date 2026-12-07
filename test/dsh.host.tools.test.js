@@ -16,15 +16,18 @@ import { scoreTailOf } from '../dsh/src/bucket-score.js';
 import { bucketSummaryPayload, bucketSummaryText, loadedHandoffPayload, scoreCandidatesText, scoreRejection, statusDigest, statusWireWithLedger } from '../lib/wire.js';
 import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
 import { PROMPT_CACHE_IDLE_TTL_TABLE, SHORT_CACHE_TTL } from '../lib/constants.js';
-import { buildTurnPage } from '../lib/turn-page.js';
+import { buildLoadPage } from '../lib/history-notes.js';
+import { HISTORY_GREP_WORDS } from '../lib/history-grep.js';
+import { HISTORY_LOCATE_WORDS } from '../lib/history-locate.js';
+import { HISTORY_RANGE_WORDS } from '../lib/history-range.js';
 import { createTurnReadService } from '../lib/turn-read-service.js';
-import { UNUSABLE_POSITIONS_MESSAGE, withLoadRecovery } from '../lib/turn-tool-recovery.js';
+import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, NO_HANDOFF_MESSAGE, UNUSABLE_POSITIONS_MESSAGE, withLoadRecovery } from '../lib/turn-tool-recovery.js';
 import { createDshTurnRecovery } from '../lib/harness/dsh/turn-recovery.js';
 import { initParser, loadGrammar } from '../lib/symbol-outline.js';
-import { HISTORY_EXCERPT_CHARS } from '../lib/turn-history-budget.js';
+import { HISTORY_QUERY_LITERALS } from '../lib/turn-history-budget.js';
 import {
   reusedCallIdAcrossSteps, REUSED_CALL_ID_FILES, REUSED_CALL_ID_SYMBOL_FILES, sessionLog, compactCheckpoint, turnStart,
-  turnEnd, stepStart, stepEnd, userMessage, assistantMessage, header,
+  turnEnd, stepStart, stepEnd, userMessage, assistantMessage, header, toolCall, toolResult,
 } from './helpers/dsh-events.js';
 import { createFakeContext, fakeSession, fakeSessionLogs, fakeSessionTitle } from './helpers/dsh-fake-context.js';
 import { candidateRowsOfText, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
@@ -36,8 +39,8 @@ const NODE_MODULES = fileURLToPath(new URL('../node_modules/', import.meta.url))
 
 // The Claude Code set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
 const EXPECTED_TOOLS = [
-  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'lineage_headlines', 'prepare_handoff',
-  'submit_turn_notes', 'turn_locate', 'turn_page', 'turn_search',
+  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'history_grep', 'history_locate', 'history_notes', 'lineage_headlines', 'prepare_handoff',
+  'submit_turn_notes',
   'watcher_status',
 ];
 
@@ -50,9 +53,9 @@ const MINIMAL_ARGS = {
   prepare_handoff: { summary: 'summary' },
   get_turn_skeleton: {},
   submit_turn_notes: { snapshot_id: 'snapshot' },
-  turn_page: {},
-  turn_search: { q: 'literal' },
-  turn_locate: { q: 'term' },
+  history_notes: {},
+  history_grep: { q: ['literal'] },
+  history_locate: { q: ['term'] },
   lineage_headlines: { k: '1' },
 };
 
@@ -109,16 +112,22 @@ function deferred() {
 
 const handoffRows = () => getStore()._db.prepare('SELECT COUNT(*) AS n FROM handoff').get().n;
 
-// A turn that reads two files, then ten one-step turns, each with its own user text and answer.
+// A turn that reads two files, then ten turns of five steps each, each with its own user text and answers: a log long
+// enough to give several user slot heads.
 function notedLog() {
   return sessionLog([...reusedCallIdAcrossSteps(), ...Array.from({ length: 10 }, (_, index) => {
     const turn = index + 2;
     return [
-      turnStart({ turn }), userMessage({ text: `turn${index}data` }), stepStart({ turn }),
-      assistantMessage({
-        turn, text: `answer${index}`, usage: { inputTokens: 3, outputTokens: 40, totalTokens: 9643, cacheWriteTokens: 9600 },
-      }),
-      stepEnd({ turn }), turnEnd({ turn }),
+      turnStart({ turn }), userMessage({ text: `turn${index}data` }),
+      ...Array.from({ length: 5 }, (_step, step) => [
+        stepStart({ turn, step: step + 1 }),
+        assistantMessage({
+          turn, step: step + 1, text: step === 0 ? `answer${index}` : `work${index}-${step}`,
+          usage: { inputTokens: 3, outputTokens: 40, totalTokens: 9643, cacheWriteTokens: 9600 },
+        }),
+        stepEnd({ turn, step: step + 1 }),
+      ]).flat(),
+      turnEnd({ turn }),
     ];
   }).flat()]);
 }
@@ -578,26 +587,63 @@ test('the turn reads carry the DSH recovery sentences', async () => {
   await settled();
   const token = await prepareNotedHandoff(tool, 's-src');
   assert.equal((await load({ load_token: token }, 's-dst')).found, true);
-  const recovery = createDshTurnRecovery();
 
-  const page = await run(tool('turn_page'), {}, 's-dst');
-  assert.equal(page.turn_page.split('\n')[0], recovery.notice);
-  const locatedReply = await run(tool('turn_locate'), { q: 'turn3data' }, 's-dst');
-  assert.equal(locatedReply.recovery, recovery.locateHit);
-  const searched = await run(tool('turn_search'), { q: 'answer3' }, 's-dst');
-  assert.equal(searched.recovery, recovery.searchHit);
+  const notes = await run(tool('history_notes'), {}, 's-dst');
+  assert.match(notes, /^S1  s-src$/m, 'the member header names the session id its rows are read by');
+  const searched = await run(tool('history_grep'), { q: ['answer3'] }, 's-dst');
 
-  // The addresses the replies carry are read back as the sentences say: a hit's `transcript_path` as `session_id` and its `line` as `seq`.
+  // The addresses the replies carry are read back as the sentences say: a hit's member header names the `session_id` and the row's number is the `seq`.
   const read = args => tool('sw_event_read').execute(args, { agent: { session: { id: 's-dst', header: { cwd: '/repo' } } }, signal: new AbortController().signal });
-  const [{ transcript_path: sourceId, matches: [hit] }] = searched.ranges;
+  const sourceId = /^S1  (.+)$/m.exec(searched)[1];
+  const hit = { line: Number(/^S1:(\d+) A: answer3$/m.exec(searched)[1]) };
   const eventOf = async args => JSON.parse(/```json\n([\s\S]*?)\n```/.exec(await read(args))[1]);
   const event = await eventOf({ session_id: sourceId, seq: hit.line });
   assert.equal(event.seq, hit.line);
   assert.equal(event.data.message.content[0].text, 'answer3', 'the hit\'s own event holds the literal it matched');
-  const located = (await run(tool('turn_locate'), { q: 'turn3data' }, 's-dst')).ranges.find(range => range.hit === true);
-  assert.equal((await eventOf({ session_id: located.transcript_path, seq: Number(/:(\d+)$/.exec(located.scope)[1]) })).data.content[0].text, 'turn3data', 'a located scope\'s T reads the turn\'s first user event');
+  const located = await run(tool('history_locate'), { q: ['turn3data'] }, 's-dst');
+  assert.equal((await eventOf({ session_id: /^S1  (.+)$/m.exec(located)[1], seq: Number(/^S1:(\d+) U: turn3data$/m.exec(located)[1]) })).data.content[0].text, 'turn3data', 'a located user row\'s number reads the turn\'s first user event');
   ctx.dispose();
 });
+
+// What each history read declares to the model: its parameters as the plan words them, and a text output, so what `execute` answers reaches the model as that text and not as JSON around it.
+const HISTORY_TEXT_TOOLS = [
+  { name: 'history_notes', args: {}, parameters: { range: { type: 'string', description: HISTORY_RANGE_WORDS } } },
+  {
+    name: 'history_grep',
+    args: { q: ['answer3'] },
+    parameters: {
+      q: { type: 'array', items: { type: 'string' }, required: true, description: HISTORY_GREP_WORDS.q },
+      range: { type: 'string', description: HISTORY_RANGE_WORDS },
+    },
+  },
+  {
+    name: 'history_locate',
+    args: { q: ['turn3data'] },
+    parameters: {
+      q: { type: 'array', items: { type: 'string' }, required: true, description: HISTORY_LOCATE_WORDS.q },
+      range: { type: 'string', description: HISTORY_RANGE_WORDS },
+    },
+  },
+];
+
+for (const { name, args, parameters } of HISTORY_TEXT_TOOLS) {
+  test(`${name} advertises a text output, so what its execute answers reaches the model as that text and not as JSON around it, and the parameters it takes`, async () => {
+    const { ctx, tool, load } = mountHost({
+      sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' })],
+      snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
+    });
+    await settled();
+    assert.deepEqual(tool(name).output.schema, { type: 'string' });
+    assert.deepEqual(tool(name).parameters, parameters);
+    const token = await prepareNotedHandoff(tool, 's-src');
+    assert.equal((await load({ load_token: token }, 's-dst')).found, true);
+    const value = await run(tool(name), args, 's-dst');
+    assert.equal(typeof value, 'string');
+    assert.ok(value.includes('\n'), 'a text of several lines, which JSON would write as one line with \\n in it');
+    assert.deepEqual(tool(name).output.render(args, value), [{ type: 'text', text: value }]);
+    ctx.dispose();
+  });
+}
 
 test('the handoff delivery, get_bucket_summary and the turn reads answer the values the shared functions answer over the same store', async (t) => {
   // The host attributes by the lines a call shows, so the destination session's directory holds the files its log
@@ -644,41 +690,42 @@ test('the handoff delivery, get_bucket_summary and the turn reads answer the val
   const recovery = createDshTurnRecovery();
   const history = { dialogueSource: dst.dialogueSource, dialogueProjection: dst.dialogueProjection };
   const expectedLoad = withLoadRecovery(await loadedHandoffPayload(await dst.watcher.deliverHandoff({ loadToken: token }), {
-    store, turnPageBuilder: buildTurnPage, ...history, notice: recovery.notice,
+    store, historyNotesBuilder: buildLoadPage, ...history, notice: recovery.notice,
   }));
   assert.deepEqual(await load({ load_token: token }, 's-dst'), expectedLoad);
 
   const unreadable = t.mock.method(store, 'listTurnNotes', () => { throw new Error('turn notes unreadable'); });
   const failedPage = await load({ load_token: token }, 's-dst');
-  assert.equal(failedPage.turn_page_error, 'turn_page_unavailable');
+  assert.equal(failedPage.history_notes_error, 'history_notes_unavailable');
   assert.deepEqual(failedPage, withLoadRecovery(await loadedHandoffPayload(await dst.watcher.deliverHandoff({ loadToken: token }), {
-    store, turnPageBuilder: buildTurnPage, ...history, notice: recovery.notice,
+    store, historyNotesBuilder: buildLoadPage, ...history, notice: recovery.notice,
   })));
   unreadable.mock.restore();
 
   const service = createTurnReadService({ store: () => store, sessionId: () => 's-dst', ...history, recovery });
-  const firstPage = await run(tool('turn_page'), {}, 's-dst');
-  assert.ok(firstPage.next_before, 'the notes overflow one page');
-  assert.deepEqual({ turn_page: loaded.turn_page, next_before: loaded.next_before }, firstPage);
-  const secondPage = await run(tool('turn_page'), { before: firstPage.next_before }, 's-dst');
-  assert.deepEqual(secondPage, await service.turnPage({ before: firstPage.next_before }));
-  assert.notDeepEqual(secondPage, firstPage);
+  const firstRead = await run(tool('history_notes'), {}, 's-dst');
+  assert.equal(firstRead, await service.historyNotes({}));
+  const older = /^older: (.+)$/m.exec(firstRead)?.[1];
+  assert.ok(older, 'the notes overflow one read');
+  const secondRead = await run(tool('history_notes'), { range: older }, 's-dst');
+  assert.equal(secondRead, await service.historyNotes({ range: older }));
+  assert.notEqual(secondRead, firstRead);
 
-  assert.equal((await service.turnSearch({ q: 'export const a' })).found, true, 'only a file read holds the literal');
-  assert.deepEqual(await run(tool('turn_search'), { q: 'export const a' }, 's-dst'),
-    await service.turnSearch({ q: 'export const a' }));
+  assert.ok((await service.historyGrep({ q: ['export const a'] })).includes('export const a'), 'only a file read holds the literal');
+  assert.equal(await run(tool('history_grep'), { q: ['export const a'] }, 's-dst'),
+    await service.historyGrep({ q: ['export const a'] }));
 
   const headlines = await run(tool('lineage_headlines'), { k: '1' }, 's-dst');
   assert.deepEqual(headlines.lineage.map(({ label }) => label), ['S1']);
   assert.deepEqual(headlines, await service.lineageHeadlines({ k: '1' }));
   await assert.rejects(run(tool('lineage_headlines'), { k: '2' }, 's-dst'), { message: UNUSABLE_POSITIONS_MESSAGE });
 
-  const located = await run(tool('turn_locate'), { q: 'turn3data' }, 's-dst');
-  assert.deepEqual(located, await service.turnLocate({ q: 'turn3data' }));
-  const { scope } = located.ranges.find(range => range.transcript_path === 's-src');
-  const searched = await run(tool('turn_search'), { q: 'answer3', scope }, 's-dst');
-  assert.equal(searched.found, true);
-  assert.deepEqual(searched, await service.turnSearch({ q: 'answer3', scope }));
+  const located = await run(tool('history_locate'), { q: ['turn3data'] }, 's-dst');
+  assert.equal(located, await service.historyLocate({ q: ['turn3data'] }));
+  const scope = /^(S1:\d+-\d+)$/m.exec(located)[1];
+  assert.equal(await run(tool('history_locate'), { q: ['turn3data'], range: scope }, 's-dst'), await service.historyLocate({ q: ['turn3data'], range: scope }));
+  const searched = await run(tool('history_grep'), { q: ['answer3'], range: scope }, 's-dst');
+  assert.equal(searched, await service.historyGrep({ q: ['answer3'], range: scope }));
   ctx.dispose();
 });
 
@@ -717,9 +764,9 @@ test('the turn reads and the handoff delivery over a table composed over a worki
 
     const before = { ...tree.calls };
     assert.equal((await load({ load_token: token }, 's-dst')).found, true);
-    assert.ok((await run(tool('turn_page'), {}, 's-dst')).turn_page.length > 0);
-    assert.equal((await run(tool('turn_search'), { q: 'answer3' }, 's-dst')).found, true);
-    assert.ok((await run(tool('turn_locate'), { q: 'turn3data' }, 's-dst')).ranges.length > 0);
+    assert.ok((await run(tool('history_notes'), {}, 's-dst')).length > 0);
+    assert.ok((await run(tool('history_grep'), { q: ['answer3'] }, 's-dst')).includes('answer3'));
+    assert.ok((await run(tool('history_locate'), { q: ['turn3data'] }, 's-dst')).includes('turn3data'));
     assert.equal((await run(tool('lineage_headlines'), { k: '1' }, 's-dst')).lineage.length, 1);
     assert.deepEqual(tree.calls, before);
   } finally {
@@ -1029,14 +1076,186 @@ test('prepare_handoff maps its snake-case input, keeps what the tiers set and re
   ctx.dispose();
 });
 
-test('malformed before, scope, q and k are refused inside execute', async () => {
+// A session that reads a.js by its first two lines and loads a skill, then fetches the turn skeleton, then reads a.js whole, a format document and b.js: the pause begins at the skeleton call, `failed` makes that call fail, which begins none.
+const BOUND_FILES = { 'src/a.js': ['a one', 'a two', 'a three', 'a four'], 'src/b.js': ['b one', 'b two'], 'docs/format.md': ['format one', 'format two'] };
+const BOUND_A = '/repo/src/a.js';
+const BOUND_B = '/repo/src/b.js';
+const BOUND_FORMAT = '/repo/docs/format.md';
+const BOUND_USAGE = step => ({ inputTokens: 2, outputTokens: 40, cacheReadTokens: 50_000 + step * 2_000, cacheWriteTokens: 2_000, totalTokens: 54_042 + step * 2_000 });
+function boundLog({ failed = false } = {}) {
+  const read = (name, file, lines, window) => ({
+    name, args: { file_path: file }, text: readResultText(`/repo/${file}`, lines, window),
+  });
+  const skillText = ['<skill_content name="tdd">', '<skill_instructions>', '# Test-Driven Development', 'Red, then green.', '</skill_instructions>', '</skill_content>'].join('\n');
+  const calls = [
+    read('read', 'src/a.js', BOUND_FILES['src/a.js'], { to: 2 }),
+    { name: 'skill', args: { name: 'tdd' }, text: skillText },
+    { name: 'get_turn_skeleton', args: {}, text: failed ? 'no skeleton' : '{}', isError: failed, logged: true },
+    read('read', 'docs/format.md', BOUND_FILES['docs/format.md']),
+    read('read', 'src/a.js', BOUND_FILES['src/a.js']),
+    read('read', 'src/b.js', BOUND_FILES['src/b.js']),
+  ];
+  const events = [turnStart(), userMessage({ text: 'Hand the work off.' })];
+  calls.forEach(({ name, args, text, isError = false, logged = false }, index) => {
+    const step = index + 1;
+    const callId = `call_${step}`;
+    const call = logged ? toolCall({ callId, name, step, arguments: JSON.stringify(args) }) : null;
+    events.push(
+      stepStart({ step }),
+      assistantMessage({ step, toolCalls: [{ id: callId, name, arguments: JSON.stringify(args) }], usage: BOUND_USAGE(step) }),
+      ...(call === null ? [] : [call]),
+      { ...toolResult({ step, callId, text, isError }), ...(call === null ? {} : { sourceEventSeqs: [call.seq] }) },
+      stepEnd({ step }),
+    );
+  });
+  events.push(stepStart({ step: 7 }), assistantMessage({ step: 7, text: 'Done.', usage: BOUND_USAGE(7) }), stepEnd({ step: 7 }), turnEnd());
+  return sessionLog(events);
+}
+
+// The tools over that log; the log read after the mount is `snapshots`' own, so a case can make it unreadable.
+function boundTools({ failed = false } = {}) {
+  const log = boundLog({ failed });
+  let unreadable = false;
+  let onRead = null;
+  const snapshots = new Proxy({ 's-bound': log }, {
+    get: (target, id) => {
+      if (unreadable) throw new Error('the log cannot be read');
+      onRead?.(id);
+      return target[id];
+    },
+  });
+  const mounted = mountAttributedTable({ snapshots, workingTree: watchedTree(filesUnder('/repo', BOUND_FILES)).workingTree });
+  const prepared = async args => run(mounted.tool('prepare_handoff'), { summary: 'the summary', ...args }, 's-bound');
+  const stored = (token) => {
+    const row = getStore()._db.prepare('SELECT paths_to_keep, kept_tokens FROM handoff WHERE load_token = ?').get(token);
+    const parsed = JSON.parse(row.paths_to_keep);
+    const { paths, skills } = Array.isArray(parsed) ? { paths: parsed, skills: [] } : parsed;
+    return { files: Object.fromEntries(paths.map(entry => [entry.path, entry.lines])), skills, keptTokens: row.kept_tokens };
+  };
+  return {
+    ...mounted, prepared, stored, makeUnreadable: () => { unreadable = true; },
+    // The session's entry goes while the tool reads the log of its pause.
+    disposeDuringRead: () => { onRead = id => mounted.table.dispose(id); },
+  };
+}
+
+// What the baseline counts of the resources `keys` name, from the watcher's own rows.
+function contributionOf(watcher, keys) {
+  const { paths, skills } = watcher.getBucketData();
+  return [...paths, ...skills.map(({ name, ...row }) => ({ path: `skill:${name}`, ...row }))]
+    .filter(({ path }) => keys.includes(path)).reduce((sum, { bContribution }) => sum + bContribution, 0);
+}
+
+test('a handoff prepared in a pause keeps what the context held when its skeleton was called: a file first read after it is neither kept nor counted, one read before and read again keeps the lines it held', async () => {
+  const { table, prepared, stored } = boundTools();
+  try {
+    await settled();
+    table.get('s-bound').watcher.applyScores({ 'skill:tdd': 'A' });
+    const { watcher } = table.get('s-bound');
+    assert.deepEqual(watcher.scoreCandidates().filter(({ kind }) => kind === 'file').map(({ key }) => key).sort(), [BOUND_A, BOUND_FORMAT, BOUND_B].sort(),
+      'precondition: the format document and b.js are attributed resources, readable in the tree');
+    const reply = await prepared();
+    assert.equal(reply.status, 'ready');
+    const kept = stored(reply.load_token);
+    assert.deepEqual(Object.keys(kept.files), [BOUND_A], 'neither the format document nor b.js');
+    assert.deepEqual(kept.files[BOUND_A], [[1, 2]], 'the lines held before the skeleton and no line the whole read adds after it');
+    assert.deepEqual(kept.skills, ['tdd']);
+    assert.equal(reply.kept_paths, 1);
+    const expected = contributionOf(watcher, [BOUND_A, 'skill:tdd']);
+    assert.ok(expected > 0, 'precondition: the baseline counts the two resources');
+    assert.equal(reply.kept_tokens, expected, 'the contribution of the resources held then, as the rows state it');
+    assert.equal(kept.keptTokens, expected);
+    assert.ok(contributionOf(watcher, [BOUND_B, BOUND_FORMAT]) > 0, 'precondition: what the pause leaves out has a contribution to leave out');
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('a handoff prepared by revising its token in the pause is bounded as a new one is', async () => {
+  const { table, prepared, stored } = boundTools();
+  try {
+    await settled();
+    table.get('s-bound').watcher.applyScores({ 'skill:tdd': 'A' });
+    const created = await prepared();
+    const revised = await prepared({ load_token: created.load_token });
+    assert.equal(revised.load_token, created.load_token, 'an undelivered token is revised in place');
+    assert.deepEqual(revised.patched, ['summary', 'paths_to_keep', 'skills_to_keep']);
+    const kept = stored(created.load_token);
+    assert.deepEqual(Object.keys(kept.files), [BOUND_A]);
+    assert.deepEqual(kept.skills, ['tdd']);
+    assert.equal(revised.kept_tokens, created.kept_tokens);
+    assert.equal(kept.keptTokens, created.kept_tokens);
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('a skeleton call that failed begins no pause: the same log keeps every file it holds, whatever was read after the call', async () => {
+  const { table, prepared, stored } = boundTools({ failed: true });
+  try {
+    await settled();
+    table.get('s-bound').watcher.applyScores({ 'skill:tdd': 'A' });
+    const reply = await prepared();
+    const kept = stored(reply.load_token);
+    assert.deepEqual(Object.keys(kept.files).sort(), [BOUND_A, BOUND_B, BOUND_FORMAT].sort());
+    assert.deepEqual(kept.skills, ['tdd']);
+    assert.equal(reply.kept_tokens, contributionOf(table.get('s-bound').watcher, [BOUND_A, BOUND_B, BOUND_FORMAT, 'skill:tdd']));
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('a handoff the log of the pause cannot be read for is no handoff: the tool fails and writes no row', async () => {
+  const { table, prepared, makeUnreadable } = boundTools();
+  try {
+    await settled();
+    makeUnreadable();
+    await assert.rejects(prepared(), /the log cannot be read/);
+    assert.equal(handoffRows(), 0);
+  } finally {
+    table.disposeAll();
+  }
+});
+
+test('a handoff whose pause has no held view to read is no handoff: the entry gone while the log is read fails the tool and writes no row', async () => {
+  const { table, prepared, disposeDuringRead } = boundTools();
+  try {
+    await settled();
+    disposeDuringRead();
+    await assert.rejects(prepared(), /what it held before the pause/);
+    assert.equal(handoffRows(), 0);
+  } finally {
+    table.disposeAll();
+  }
+});
+
+const INVALID_QUERIES = [
+  [], ['   '], ['a', ''], [1], 'literal', Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`), ['x'.repeat(50000)],
+];
+
+for (const name of ['history_grep', 'history_locate']) {
+  test(`${name} checks q before it waits for a watcher or reaches the service: each invalid shape is refused for a session with none, a valid q is not`, async () => {
+    const { ctx, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
+    await settled();
+    for (const q of INVALID_QUERIES) {
+      await assert.rejects(run(tool(name), { q }, 's-unmounted'), { message: HISTORY_QUERY_MESSAGE });
+    }
+    await assert.rejects(run(tool(name), { q: ['literal'] }, 's-unmounted'), error => error.message !== HISTORY_QUERY_MESSAGE);
+    await assert.rejects(run(tool(name), { q: ['literal'] }, 's-live'), { message: NO_HANDOFF_MESSAGE });
+    ctx.dispose();
+  });
+}
+
+test('malformed range, q and k are refused inside execute', async () => {
   const { ctx, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
   await settled();
-  await assert.rejects(run(tool('turn_page'), { before: 'S1:x' }, 's-live'), /before/);
-  await assert.rejects(run(tool('turn_search'), { q: 'literal', scope: 'S1' }, 's-live'), /scope/);
-  await assert.rejects(run(tool('turn_search'), { q: '   ' }, 's-live'), /\bq\b/);
-  await assert.rejects(run(tool('turn_locate'), { q: '' }, 's-live'), /\bq\b/);
-  await assert.rejects(run(tool('turn_locate'), { q: 'x'.repeat(HISTORY_EXCERPT_CHARS + 1) }, 's-live'), /\bq\b/);
+  await assert.rejects(run(tool('history_notes'), { range: 'S1:x' }, 's-live'), { message: INVALID_RANGE_MESSAGE });
+  await assert.rejects(run(tool('history_grep'), { q: ['literal'], range: 'S1:x' }, 's-live'), { message: INVALID_RANGE_MESSAGE });
+  await assert.rejects(run(tool('history_locate'), { q: ['literal'], range: 'S1:x' }, 's-live'), { message: INVALID_RANGE_MESSAGE });
+  for (const q of INVALID_QUERIES) {
+    await assert.rejects(run(tool('history_grep'), { q }, 's-live'), { message: HISTORY_QUERY_MESSAGE });
+    await assert.rejects(run(tool('history_locate'), { q }, 's-live'), { message: HISTORY_QUERY_MESSAGE });
+  }
   // The session delivered no handoff, so a service call would answer no_handoff_loaded: the check refuses first.
   for (const k of ['S1', '', '0', '3-2', '1,,2', '1 - 2']) {
     await assert.rejects(run(tool('lineage_headlines'), { k }, 's-live'), { message: UNUSABLE_POSITIONS_MESSAGE }, k);
@@ -1138,7 +1357,7 @@ test('a failing rename is a stderr line and the load still answers', async (t) =
   t.mock.method(sessionTitle, 'rename', () => { throw new Error('session title must contain visible characters'); });
   const loaded = await load({ load_token: await prepare('next') });
   assert.equal(loaded.found, true);
-  assert.ok(loaded.turn_page !== undefined || loaded.turn_page_error !== undefined, 'the payload is the full load');
+  assert.ok(loaded.history_notes !== undefined || loaded.history_notes_error !== undefined, 'the payload is the full load');
   assert.deepEqual(lines, ['s-dst [dsh-host] title_rename_failed: session title must contain visible characters']);
   ctx.dispose();
 });

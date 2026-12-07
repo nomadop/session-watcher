@@ -26,10 +26,13 @@ const installBatches = events => createDshSourceDriver({ sessionId: SESSION_ID, 
 
 const USAGE = { inputTokens: 3, outputTokens: 20, totalTokens: 9623, cacheWriteTokens: 9600 };
 
-// The batches a played frame holds for `events`: each event's observations, an assistant message's led by its main-call fact.
-const measuredBatches = events => events.flatMap((event) => {
+// The batches of an event slice with at most one main call, whose step in the epoch is given by the fixture.
+const measuredBatches = (events, epochCalls) => events.flatMap((event) => {
   const { observations } = reduceDshEvent(event);
-  const batch = event.type === 'assistant/message' ? [{ type: 'main-call', sourceOrdinal: event.seq }, ...observations] : observations;
+  const batch = event.type === 'assistant/message' ? [
+    { type: 'main-call', sourceOrdinal: event.seq },
+    ...observations.map(observation => observation.type === 'usage' ? { ...observation, epochCalls } : observation),
+  ] : observations;
   return batch.length > 0 ? [batch] : [];
 });
 
@@ -61,7 +64,7 @@ test('the first returned frame replaces and every later one appends, under the c
   const driver = createDshPlaybackDriver({ sessionId: SESSION_ID, events });
 
   assert.deepEqual(driver.advance({ limit: 3 }), {
-    transition: 'replace', sourceLocator: SESSION_ID, batches: measuredBatches(events.slice(0, 4)),
+    transition: 'replace', sourceLocator: SESSION_ID, batches: measuredBatches(events.slice(0, 4), 1),
     sourceObserved: true, captureMode: 'replay',
   });
   assert.deepEqual(driver.advance({ captureMode: 'live', limit: 5 }), {
@@ -69,7 +72,7 @@ test('the first returned frame replaces and every later one appends, under the c
     captureMode: 'live',
   });
   assert.deepEqual(driver.advance({ captureMode: 'replay', limit: 9 }), {
-    transition: 'append', batches: measuredBatches(events.slice(6, 10)), sourceObserved: true,
+    transition: 'append', batches: measuredBatches(events.slice(6, 10), 2), sourceObserved: true,
     captureMode: 'replay',
   });
 });
@@ -83,7 +86,7 @@ test('an advance whose events yield no Observation returns null and the next fra
   assert.equal(driver.advance({ limit: 0 }), null);
   const frame = driver.advance({ limit: 3 });
   assert.equal(frame.transition, 'replace');
-  assert.deepEqual(frame.batches, measuredBatches(events.slice(1, 4)));
+  assert.deepEqual(frame.batches, measuredBatches(events.slice(1, 4), 1));
 });
 
 test('Infinity takes every event left and a later advance returns null', () => {
@@ -93,7 +96,7 @@ test('Infinity takes every event left and a later advance returns null', () => {
   driver.advance({ limit: 4 });
   const rest = driver.advance({ limit: Infinity });
   assert.equal(rest.transition, 'append');
-  assert.deepEqual(rest.batches, measuredBatches(events.slice(5)));
+  assert.deepEqual(rest.batches, measuredBatches(events.slice(5), 2));
   assert.equal(driver.advance({}), null);
   assert.equal(driver.advance({ limit: Infinity }), null);
 });

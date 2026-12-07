@@ -19,7 +19,7 @@ test('read calls readSession once per call and reduces the snapshot', async () =
   const result = await source.read('session-a');
 
   assert.deepEqual(calls, ['session-a']);
-  assert.deepEqual(result, { status: 'ok', observations: reduceDshSnapshot(events).observations });
+  assert.deepEqual(result, { status: 'ok', observations: reduceDshSnapshot(events).observations, sealedSeqs: [] });
 
   await source.read('session-a');
   assert.deepEqual(calls, ['session-a', 'session-a'], 'no cache: a second read calls readSession again');
@@ -189,4 +189,27 @@ test('read lists no row of a summary unless asked', async () => {
   const source = createDshDialogueSource({ readSession: async () => ({ events }) });
 
   assert.equal('carrierRows' in await source.read('session-a'), false);
+});
+
+test('read answers the seqs every inner-seal carrier of the log cites as sealedSeqs, once each in ascending order, whatever a later capture\'s bound lies before', async () => {
+  const events = sessionLog([
+    userMessage({ text: 'Fix the parser' }),
+    assistantMessage({ text: 'Looking at it' }),
+    toolResult({ callId: 'c1', text: 'file text' }),
+    innerSealCarrier({ sourceEventSeqs: [0] }),
+    userMessage({ text: 'Now the lexer' }),
+    innerSealCarrier({ sourceEventSeqs: [0] }),
+  ]);
+  events[3].sourceEventSeqs = [2, 0, 3];
+  events[5].sourceEventSeqs = [2, 4];
+  const source = createDshDialogueSource({ readSession: async () => ({ events }) });
+
+  assert.deepEqual((await source.read('session-a')).sealedSeqs, [0, 2, 3, 4]);
+  assert.deepEqual((await source.read('session-a', { carrierRows: false })).sealedSeqs, [0, 2, 3, 4]);
+});
+
+test('an unreadable read answers no sealedSeqs', async () => {
+  const source = createDshDialogueSource({ readSession: () => Promise.reject(new Error('unreachable')) });
+
+  assert.equal('sealedSeqs' in await source.read('session-a'), false);
 });

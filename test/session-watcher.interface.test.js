@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
 import { createMeasurementProjection } from '../lib/measurement-projection.js';
+import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
+import { assistantObservation, chain, observationsOf, ts, userMessage } from './helpers/transcript-fixtures.js';
 
 // ── Fakes ────────────────────────────────────────────────────────────────────
 
@@ -1107,8 +1109,8 @@ describe('named reads', () => {
     assert.deepEqual([...surface].sort(), [
       'applyHarnessFrame', 'applyScores', 'closeCurrentSegment', 'deliverHandoff', 'getBucketData', 'getCurrentCtp',
       'getCurrentModel', 'getEpochModel', 'getHeldLines', 'getHistory', 'getStatus', 'getTerminalSnapshot', 'getTurnSkeleton',
-      'listHandoffCandidates', 'prepareHandoff', 'prepareHarnessFrame', 'readRateLampFrame', 'readScenario', 'refreshReadPolicies', 'scoreCandidates', 'searchHandoffs',
-      'selectHeldLines', 'setRatioOverride', 'submitTurnNotes',
+      'listHandoffCandidates', 'lockWalletCadence', 'prepareHandoff', 'prepareHarnessFrame', 'readRateLampFrame', 'readScenario', 'refreshReadPolicies', 'scoreCandidates', 'searchHandoffs',
+      'selectHeldLines', 'setRatioOverride', 'submitTurnNotes', 'walletIntervalScale',
     ]);
   });
 });
@@ -1276,21 +1278,17 @@ describe('Turn Note orchestration', () => {
     const { join } = await import('node:path');
     const root = mkdtempSync(join(tmpdir(), 'sw-tn-root-'));
     try {
-      // One captured turn plus the asking turn the capture helper always drops.
-      const line = (ordinal, id, text) => ({
-        kind: 'visible', sourceOrdinal: ordinal, sourceEntryId: id, timestamp: ordinal * 10,
-        message: { role: 'human', text },
-      });
-      const turnOf = (ordinal, id) => ({
-        sourceOrdinal: ordinal, sourceEntryId: id, timestamp: ordinal * 10, cleanedU: `ask ${ordinal}`,
-        classification: 'HEAD', lines: [line(ordinal, id, `ask ${ordinal}`), { kind: 'visible', sourceOrdinal: ordinal + 1, sourceEntryId: `${id}-a`, timestamp: ordinal * 10 + 1, message: { role: 'assistant', text: 'done' } }],
-        hasAssistantActivity: true,
-      });
-      const dialogueProjection = {
-        project: () => ({ folds: [] }),
-        groupTurns: () => [turnOf(4, 'anchor-1'), turnOf(6, 'anchor-2')],
-      };
-      const dialogueSource = { read: async () => ({ status: 'ok', observations: [] }) };
+      // Two asks with an answer each and the message that asks for the handoff, which a manual capture leaves out: one
+      // slot, keyed by the first ask.
+      const observations = observationsOf(chain([
+        userMessage({ uuid: 'anchor-1', text: 'ask 1', timestamp: ts(1) }),
+        assistantObservation({ uuid: 'answer-1', messageId: 'm1', timestamp: ts(2), blocks: [{ type: 'text', text: 'done' }] }),
+        userMessage({ uuid: 'anchor-2', text: 'ask 2', timestamp: ts(3) }),
+        assistantObservation({ uuid: 'answer-2', messageId: 'm2', timestamp: ts(4), blocks: [{ type: 'text', text: 'done' }] }),
+        userMessage({ uuid: 'anchor-3', text: 'prepare the handoff', timestamp: ts(5) }),
+      ]));
+      const dialogueProjection = createClaudeCodeDialogueProjection();
+      const dialogueSource = { read: async () => ({ status: 'ok', observations }) };
       let committed = 0;
       const store = makeStore();
       store.upsertTurnNotes = () => { committed += 1; if (committed === 1) throw new Error('db down'); };
@@ -1306,7 +1304,7 @@ describe('Turn Note orchestration', () => {
       assert.ok(skeleton.notes_path.startsWith(root + '/'), 'notes live under the injected root');
       assert.equal(readdirSync(root).length, 1);
       const { writeFileSync } = await import('node:fs');
-      writeFileSync(skeleton.notes_path, '## NOTE[4]\n\nthe note body\n');
+      writeFileSync(skeleton.notes_path, '## NOTE[1]\n\nthe note body\n');
       const failed = await watcher.submitTurnNotes({ snapshot_id: skeleton.snapshot_id });
       assert.equal(failed.committed, false);
       assert.equal(failed.retryable, true);

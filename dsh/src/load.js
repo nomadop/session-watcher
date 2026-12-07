@@ -164,12 +164,12 @@ export async function loadHandoffInto({ agent, session, deliver, kit, signal, to
   };
 }
 
-const TURN_PAGE_CLAUSE = 'When a step needs a detail the payload leaves out, `turn_page` reads older turns and `lineage_headlines` the headlines of an omitted run.';
+const HISTORY_READ_CLAUSE = 'When a step needs a detail the payload leaves out, `history_notes` reads older notes and `lineage_headlines` the headlines of an omitted run.';
 
 // `invoke` is the sentence that has the kept skills invoked, or the empty text where there are none.
-const presentBody = invoke => `Treat the summary, the kept files and the newest turns in the payload as the established current state of the task.${invoke} Then present it: write the objective, in one line; the working state, as the summary states it; the next task and its entry points; the skipped entries, if any; blockers and risks; the kept paths now in context and the load token. Then stop and wait for the user to confirm or correct it. After that reply, the next task's first act builds on that state without checking or restating it. ${TURN_PAGE_CLAUSE}`;
+const presentBody = invoke => `Treat the summary, the kept files and the history notes in the payload as the established current state of the task.${invoke} Then present it: write the objective, in one line; the working state, as the summary states it; the next task and its entry points; the skipped entries, if any; blockers and risks; the kept paths now in context and the load token. Then stop and wait for the user to confirm or correct it. After that reply, the next task's first act builds on that state without checking or restating it. ${HISTORY_READ_CLAUSE}`;
 
-const resumeBody = invoke => `Treat the summary, the kept files and the newest turns in the payload as the established current state of the task, and build on them without checking or restating them.${invoke} Then continue the task directly from its next step, within what it was already authorized to do; a question, approval or permission it left open is still open: ask it and wait. ${TURN_PAGE_CLAUSE}`;
+const resumeBody = invoke => `Treat the summary, the kept files and the history notes in the payload as the established current state of the task, and build on them without checking or restating them.${invoke} Then continue the task directly from its next step, within what it was already authorized to do; a question, approval or permission it left open is still open: ask it and wait. ${HISTORY_READ_CLAUSE}`;
 
 /**
  * The follow-up that wakes the model on a loaded handoff: what the message before it holds, or the two before it when `reads` is positive, then one paragraph that treats the payload as the task's established state, and the `skipped` and `unread` entries.

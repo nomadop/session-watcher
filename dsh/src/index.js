@@ -14,6 +14,7 @@ import { applyHost, HOST_INJECT } from './host.js';
 import { OFFICIAL_CARRIER_BUNDLE } from './carrier-cache-switch.js';
 import { DSH_TURN_NOTES_ROOT } from './composition.js';
 import { KAPPA_PRESETS } from '../../lib/inner-seal/quote.js';
+import { DEFAULT_WALLET_CADENCE, WALLET_CADENCES } from '../../lib/wallet-cadence.js';
 import { GRAMMAR_GROUPS } from './grammar-groups.js';
 import { createSymbolGrammars } from './symbol-grammars.js';
 
@@ -29,11 +30,13 @@ export const inject = HOST_INJECT;
  * `bucketScoreCalibration` is the global switch of the resource score calibration (`bucket-score.js`), off until saved on and independent of the inner mode.
  * `autoHandoff` is the experimental switch of the automatic handoff, off until saved on: while it is on the calibration counts as on whatever `bucketScoreCalibration` holds, which the save never rewrites, so the saved calibration value stands again once it is off.
  * A route is exactly `{ provider, model }`, null while none is chosen; a policy is one of the presets the quote prices.
+ * `reminderCadence` is one of the cadences of the wallet reminders (`lib/wallet-cadence.js`), balanced until saved otherwise; a save changes the cadence of the Context Epochs that lock one afterwards, and a locked epoch keeps its own.
  * `carrierResponsesBreakpoint` is the owner's switch for the OpenAI Responses breakpoint of the opt-in pi-ai entry (`pi-ai-index.js`), off until saved on; the host hands it to that entry at each request and the Settings page changes it only beside the carrier cache switch.
  */
 export const Config = z.object({
   showCompactionOption: z.boolean().default(false).volatile(),
   compactionPreset: z.union(Object.keys(KAPPA_PRESETS).map(id => z.const(id))).default('M2').volatile(),
+  reminderCadence: z.union(Object.keys(WALLET_CADENCES).map(id => z.const(id))).default(DEFAULT_WALLET_CADENCE).volatile(),
   summaryFallbackModel: z.object({ provider: z.string().min(1).required(), model: z.string().min(1).required() }).default(null).volatile(),
   subagentsInheritCompaction: z.boolean().default(false).volatile(),
   carrierResponsesBreakpoint: z.boolean().default(false).volatile(),
@@ -56,6 +59,7 @@ export function apply(ctx, config) {
     // An unset route reads as undefined: the settings the host reads name no backup model then.
     readSettings: () => ({
       preset: config.compactionPreset.get(),
+      reminderCadence: config.reminderCadence.get(),
       fallbackModel: config.summaryFallbackModel.get() ?? null,
       inheritInSubagents: config.subagentsInheritCompaction.get(),
       carrierResponsesBreakpoint: config.carrierResponsesBreakpoint.get(),

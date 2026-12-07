@@ -41,10 +41,13 @@ test('the retired route methods are 404 too — the paths carry no verb of their
   assert.equal((await ctx.requestRaw('/api/bookmark')).status, 404, 'GET /api/bookmark');
 });
 
-test('the retained turn routes still answer, so the 404s above are removals rather than a dead server', async () => {
+test('the retained read routes still answer, so the 404s above are removals rather than a dead server', async () => {
   // A server that 404'd everything would satisfy the assertions above vacuously.
   assert.equal((await ctx.requestRaw('/api/turn/browse')).status, 200);
-  assert.equal((await ctx.requestRaw('/api/turn/page?lineage_head=0')).status, 404);
+  // The route's own body: an unmatched path would also answer 404, but not { error: 'not_found' }.
+  const absentHead = await ctx.requestRaw('/api/lineage/headlines?lineage_head=999999&k=1');
+  assert.equal(absentHead.status, 404);
+  assert.deepEqual(await absentHead.json(), { error: 'not_found' });
 });
 
 test('the bookmark modules do not resolve and no live namespace exports their Interfaces', async () => {
@@ -57,7 +60,7 @@ test('the bookmark modules do not resolve and no live namespace exports their In
     'parseBookmarkId', 'formatBookmarkId', 'capDetailEntity', 'BOOKMARK_TOKEN_BUDGET',
     'BOOKMARK_PREVIEW_CHARS', 'BOOKMARK_NOTICE', 'DETAIL_NOTICE'];
   for (const path of ['../server.js', '../index.js', '../lib/store.js', '../lib/turn.js',
-    '../lib/turn-page.js', '../lib/turn-query.js', '../lib/turn-history-budget.js',
+    '../lib/history-notes.js', '../lib/history-locate.js', '../lib/turn-history-budget.js',
     '../lib/dialogue-tool.js', '../lib/dialogue-fold.js']) {
     const ns = await import(path);
     for (const symbol of retired) assert.ok(!(symbol in ns), `${path} still exports ${symbol}`);
@@ -70,7 +73,6 @@ test('the two still-live helpers kept their behaviour under their new owners', a
   assert.equal(stableStringify({ b: 1, a: 2 }), '{"a":2,"b":1}');
   assert.deepEqual(serializeResult('x'), { resultStr: 'x', encoding: 'text' });
   const budget = await import('../lib/turn-history-budget.js');
-  assert.equal(budget.HISTORY_EXCERPT_CHARS, 200);
   assert.equal(budget.HISTORY_TOKEN_BUDGET, 5000);
   assert.equal(budget.truncationMarker(842), ' [truncated; 842 chars]');
 });

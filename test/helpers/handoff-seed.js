@@ -1,6 +1,6 @@
 // Seed a handoff whose legacy delivery columns are bound to `sessionId`. Tests that need the append-only
 // delivery fact call the real load route afterward; that route is what writes `handoff_load` atomically.
-// Shared by the turn-page tests and the read-tool tests.
+// Shared by the load-page tests and the read-tool tests.
 
 export function _seedDeliveredHandoff(store, { sessionId, sourceSessionId, loadToken, transcriptPath, projectId = 'proj-boot' }) {
   const { handoffId } = store.insertHandoff({

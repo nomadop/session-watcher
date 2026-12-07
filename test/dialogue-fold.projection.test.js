@@ -462,6 +462,6 @@ describe('the projection reaches nothing outside its argument', () => {
       assert.ok(!(symbol in ns), `dialogue-fold.js still exports ${symbol}`);
     }
     assert.deepEqual(Object.keys(ns).sort(),
-      ['dialogueFoldLines', 'enumerateDialogueLines', 'projectDialogue']);
+      ['dialogueFoldLines', 'enumerateDialogueEntities', 'enumerateDialogueLines', 'projectDialogue']);
   });
 });

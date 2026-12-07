@@ -54,6 +54,13 @@ var HANDOFF_HOOK_QUERY_LIMIT = HANDOFF_HOOK_MAX_DISPLAY + 1;
 var HANDOFF_HOOK_TASK_PREVIEW_CHARS = 200;
 var HANDOFF_HOOK_SOURCES = ["startup", "clear"];
 var FILE_FILL_THRESHOLDS = Object.freeze({ R: 72, S: 360, B: 900 });
+var C_CUE_TEXT_CHARS = 60;
+var SLOT_CUE_CHARS = C_CUE_TEXT_CHARS;
+var SLOT_SEGMENTATION = Object.freeze({
+  naturalLengths: Object.freeze({ user: 6, hostStop: 12, distinct: 18, indistinct: 24 }),
+  lookbackShare: 0.5,
+  cueChars: SLOT_CUE_CHARS
+});
 
 // lib/store.js
 function defaultDbPath() {

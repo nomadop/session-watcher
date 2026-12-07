@@ -13,7 +13,7 @@ import {
 
 // The facts of one event that is none of the kinds a fact names, with `rest` set.
 const F = (rest = {}) => ({
-  system: false, header: false, marker: null, epoch: false, step: null, owner: { turn: 0, step: 0 }, assistant: false, answer: false, skeletonCall: false, summarized: false, walletAlert: null, gateVerdict: null, originals: [], ...rest,
+  system: false, header: false, marker: null, epoch: false, step: null, owner: { turn: 0, step: 0 }, assistant: false, answer: false, summarized: false, walletAlert: null, gateVerdict: null, originals: [], ...rest,
 });
 // A step's completing assistant message and a node it owns.
 const reply = (turn, step, rest = {}) => F({ assistant: true, step: { turn, step }, owner: { turn, step }, ...rest });
@@ -38,8 +38,8 @@ test('headerSeqIn answers the greatest header seq when latest, else the least ab
 test('the initial prefix is the system head and the nodes before the first header, and the range opens behind it', () => {
   const facts = new Map([[0, F({ system: true })], [1, F()], [2, F()], [3, F({ header: true })], [4, reply(1, 1)], [5, owned(1, 1)], [6, reply(1, 2)]]);
 
-  assert.deepEqual(innerSource(facts, [0, 1, 2, 4, 5, 6]), { frontier: null, range: [4, 5, 6], stepN: 2, sealRange: [4, 5, 6], sealStepN: 2, paused: false, summarized: false });
-  assert.deepEqual(innerSource(new Map(), []), { frontier: null, range: [], stepN: 0, sealRange: [], sealStepN: 0, paused: false, summarized: false });
+  assert.deepEqual(innerSource(facts, [0, 1, 2, 4, 5, 6]), { frontier: null, range: [4, 5, 6], stepN: 2, sealRange: [4, 5, 6], sealStepN: 2 });
+  assert.deepEqual(innerSource(new Map(), []), { frontier: null, range: [], stepN: 0, sealRange: [], sealStepN: 0 });
 });
 
 test('a finished answer that ends the range is no part of the seal range or its step count, which `range` and `stepN` keep whole; an answer anywhere else, and a range that ends otherwise, seal whole', () => {
@@ -55,22 +55,12 @@ test('a finished answer that ends the range is no part of the seal range or its 
   assert.deepEqual(shape(innerSource(new Map(), [])), [[], 0, [], 0]);
 });
 
-test('the pause and the summary are read over the whole range, whatever the answer that ends it', () => {
-  const facts = new Map([
-    [0, F({ system: true })], [3, reply(1, 1, { skeletonCall: true })], [4, reply(1, 2, { answer: true })], [5, F({ summarized: true })],
-  ]);
-
-  const source = innerSource(facts, [0, 3, 4]);
-
-  assert.deepEqual([source.paused, source.summarized, source.range, source.sealRange], [true, true, [3, 4], [3]]);
-});
-
 test('the frontier is the marker of greatest seq wherever it stands on the surface, and a payload in the initial prefix is none', () => {
   const kept = new Map([[0, F({ system: true })], [3, F({ marker: 'carrier' })], [4, reply(1, 1)], [5, owned(1, 1)], [9, F({ marker: 'checkpoint' })]]);
-  assert.deepEqual(innerSource(kept, [0, 9, 3, 4, 5]), { frontier: 9, range: [3, 4, 5], stepN: 1, sealRange: [3, 4, 5], sealStepN: 1, paused: false, summarized: false });
+  assert.deepEqual(innerSource(kept, [0, 9, 3, 4, 5]), { frontier: 9, range: [3, 4, 5], stepN: 1, sealRange: [3, 4, 5], sealStepN: 1 });
 
   const loaded = new Map([[0, F({ system: true })], [1, F({ marker: 'payload' })], [2, F({ header: true })], [3, reply(1, 1)], [4, F({ marker: 'payload' })], [5, reply(2, 1)]]);
-  assert.deepEqual(innerSource(loaded, [0, 1, 3, 4, 5]), { frontier: 4, range: [5], stepN: 1, sealRange: [5], sealStepN: 1, paused: false, summarized: false });
+  assert.deepEqual(innerSource(loaded, [0, 1, 3, 4, 5]), { frontier: 4, range: [5], stepN: 1, sealRange: [5], sealStepN: 1 });
 });
 
 test('an epoch-opening checkpoint takes the prefix through itself and the nodes it admits before the epoch\'s first header; an earlier header moves nothing', () => {
@@ -78,46 +68,7 @@ test('an epoch-opening checkpoint takes the prefix through itself and the nodes 
     [0, F({ system: true })], [1, F({ header: true })], [6, F({ marker: 'checkpoint', epoch: true })], [7, F()], [8, F({ header: true })], [9, reply(2, 1)], [10, F()],
   ]);
 
-  assert.deepEqual(innerSource(facts, [0, 6, 7, 9, 10]), { frontier: 6, range: [9, 10], stepN: 1, sealRange: [9, 10], sealStepN: 1, paused: false, summarized: false });
-});
-
-test('a skeleton call pauses the range unless a payload of the range follows it', () => {
-  const facts = new Map([[0, F({ system: true })], [3, reply(1, 1, { skeletonCall: true })], [4, F({ marker: 'payload' })], [9, F({ marker: 'checkpoint' })]]);
-
-  assert.equal(innerSource(facts, [0, 9, 3, 4]).paused, false);
-  assert.equal(innerSource(facts, [0, 9, 4, 3]).paused, true);
-});
-
-test('the range is summarized when an end record of a summary lies after its first node, wherever the record stands among the facts', () => {
-  const summary = F({ summarized: true });
-  const nodes = [0, 3, 4, 5];
-  const base = [[0, F({ system: true })], [3, reply(1, 1, { skeletonCall: true })], [4, owned(1, 1)], [5, reply(1, 2)]];
-
-  assert.equal(innerSource(new Map(base), nodes).summarized, false, 'no record');
-  assert.equal(innerSource(new Map([...base, [7, summary]]), nodes).summarized, true);
-  assert.equal(innerSource(new Map([[7, summary], ...base]), nodes).summarized, true, 'whatever order the Map was filled in');
-  assert.equal(innerSource(new Map([...base, [2, summary]]), nodes).summarized, false, 'a record before the range\'s first node belongs to an earlier range');
-  assert.equal(innerSource(new Map([...base, [7, F({ summarized: false })]]), nodes).summarized, false, 'a record of another kind');
-  assert.equal(innerSource(new Map([[7, summary]]), []).summarized, false, 'an empty range holds none');
-});
-
-test('a summary stays with the range it was taken over: the range a later carrier opens holds none', () => {
-  const facts = new Map([
-    [0, F({ system: true })], [3, reply(1, 1, { skeletonCall: true })], [4, owned(1, 1)], [5, F({ summarized: true })], [6, F({ marker: 'carrier' })], [7, reply(2, 1)], [8, owned(2, 1)],
-  ]);
-
-  assert.deepEqual(innerSource(facts, [0, 3, 4]), { frontier: null, range: [3, 4], stepN: 1, sealRange: [3, 4], sealStepN: 1, paused: true, summarized: true });
-  assert.deepEqual(innerSource(facts, [0, 6, 7, 8]), { frontier: 6, range: [7, 8], stepN: 1, sealRange: [7, 8], sealStepN: 1, paused: false, summarized: false });
-});
-
-test('a summary counts only behind the last payload of the range: the one a stock checkpoint\'s tail keeps beside the payload that answered its pause is no summary of the next pause', () => {
-  const facts = new Map([
-    [0, F({ system: true })], [2, reply(1, 1, { skeletonCall: true })], [3, F({ summarized: true })], [4, F({ marker: 'payload' })], [5, F({ marker: 'checkpoint' })], [6, reply(2, 1, { skeletonCall: true })],
-  ]);
-
-  assert.deepEqual(innerSource(facts, [0, 5, 2, 4, 6]), { frontier: 5, range: [2, 4, 6], stepN: 2, sealRange: [2, 4, 6], sealStepN: 2, paused: true, summarized: false });
-  facts.set(7, F({ summarized: true }));
-  assert.equal(innerSource(facts, [0, 5, 2, 4, 6]).summarized, true, 'the summary of the pause the last call opened');
+  assert.deepEqual(innerSource(facts, [0, 6, 7, 9, 10]), { frontier: 6, range: [9, 10], stepN: 1, sealRange: [9, 10], sealStepN: 1 });
 });
 
 test('a counted step is one slot of the nodes it owns at its first node, an original before the replacement that stands for it; an uncounted node stands alone and an uncounted assistant message makes none', () => {
@@ -206,12 +157,12 @@ test('a session no marker has sealed starts its range after the system head, and
   const { nodes, facts, seqOf } = logOf(events);
 
   assert.deepEqual(innerSource(facts, nodes), {
-    frontier: null, range: [user, read, first.assistant, first.result].map(seqOf), stepN: 1, sealRange: [user, read, first.assistant, first.result].map(seqOf), sealStepN: 1, paused: false, summarized: false,
+    frontier: null, range: [user, read, first.assistant, first.result].map(seqOf), stepN: 1, sealRange: [user, read, first.assistant, first.result].map(seqOf), sealStepN: 1,
   });
   // A surface a stock compaction left without a system head has none to skip, and a blank one has no range.
   const headless = logOf([user, ...first.events]);
   assert.deepEqual(innerSource(headless.facts, headless.nodes).range, [user, first.assistant, first.result].map(headless.seqOf));
-  assert.deepEqual(innerSource(new Map(), []), { frontier: null, range: [], stepN: 0, sealRange: [], sealStepN: 0, paused: false, summarized: false });
+  assert.deepEqual(innerSource(new Map(), []), { frontier: null, range: [], stepN: 0, sealRange: [], sealStepN: 0 });
 });
 
 // The start of a native session as the loop logs it: the step opens, then the system prompt, the user's task and the harness contexts the first request carries are admitted, and only then the request's header is logged.
@@ -471,7 +422,7 @@ test('stepN counts the steps behind a checkpoint that keeps a tail by surface po
 
 const SKELETON = { id: 'call-skeleton', name: 'get_turn_skeleton' };
 
-test('a skeleton call pauses the range until a payload message after it opens a new range, which counts from zero', () => {
+test('a payload message after the steps opens a new range, which counts from zero, a skeleton call among the steps before it', () => {
   const user = userMessage({ text: 'hand this off' });
   const carrier = innerSealCarrier({ sourceEventSeqs: [user.seq] });
   const first = mainStep(1, 1);
@@ -487,76 +438,17 @@ test('a skeleton call pauses the range until a payload message after it opens a 
     return surfaceOf(log);
   };
 
-  assert.deepEqual({ ...innerSource(facts, surface()), range: undefined, sealRange: undefined }, { frontier: 3, range: undefined, sealRange: undefined, stepN: 1, sealStepN: 1, paused: false, summarized: false });
+  assert.deepEqual({ ...innerSource(facts, surface()), range: undefined, sealRange: undefined }, { frontier: 3, range: undefined, sealRange: undefined, stepN: 1, sealStepN: 1 });
   events.push(...handoff.events);
   assert.deepEqual(
-    { ...innerSource(facts, surface()), range: undefined, sealRange: undefined }, { frontier: 3, range: undefined, sealRange: undefined, stepN: 2, sealStepN: 2, paused: true, summarized: false },
-    'the unanswered skeleton call pauses the steps already counted',
+    { ...innerSource(facts, surface()), range: undefined, sealRange: undefined }, { frontier: 3, range: undefined, sealRange: undefined, stepN: 2, sealStepN: 2 },
   );
   events.push(payload, readMessage, ...resumed[0].events);
   const released = innerSource(facts, surface());
   assert.equal(released.frontier, events.indexOf(payload), 'the payload is the new frontier');
-  assert.deepEqual({ ...released, range: undefined, sealRange: undefined }, { frontier: events.indexOf(payload), range: undefined, sealRange: undefined, stepN: 1, sealStepN: 1, paused: false, summarized: false });
+  assert.deepEqual({ ...released, range: undefined, sealRange: undefined }, { frontier: events.indexOf(payload), range: undefined, sealRange: undefined, stepN: 1, sealStepN: 1 });
   events.push(...resumed[1].events);
   assert.equal(innerSource(facts, surface()).stepN, 2, 'counting goes on from the new frontier');
-});
-
-test('the end record of a pause\'s summary makes the range summarized through a refetch of the skeleton, and the payload that releases the pause opens a range with none', () => {
-  const user = userMessage({ text: 'hand this off' });
-  const handoff = mainStep(1, 1, { toolCalls: [SKELETON] });
-  const summary = innerEnd({ attempt: 0, outcome: 'summarized', reason: '', slots: [{ seqs: [1], text: 'a note' }], verbatimSeqs: [] });
-  const failed = innerEnd({ attempt: 0, outcome: 'failed', reason: 'no' });
-  const payload = loadMessage({ calls: [call('load_handoff')] });
-  const resumed = mainStep(2, 1);
-
-  const paused = logOf([systemMessage(), turnStart(), user, ...handoff.events]);
-  assert.equal(innerSource(paused.facts, paused.nodes).paused, true);
-  assert.equal(innerSource(paused.facts, paused.nodes).summarized, false);
-  const failedLog = logOf([systemMessage(), turnStart(), user, ...handoff.events, failed]);
-  assert.equal(innerSource(failedLog.facts, failedLog.nodes).summarized, false, 'a failed end is no summary');
-  const summarizedLog = logOf([systemMessage(), turnStart(), user, ...handoff.events, summary, ...mainStep(1, 2, { toolCalls: [SKELETON] }).events]);
-  assert.deepEqual([innerSource(summarizedLog.facts, summarizedLog.nodes).paused, innerSource(summarizedLog.facts, summarizedLog.nodes).summarized], [true, true], 'a refetch inside the pause is the same pause');
-  const released = logOf([systemMessage(), turnStart(), user, ...handoff.events, summary, payload, ...resumed.events]);
-  assert.deepEqual(
-    [innerSource(released.facts, released.nodes).paused, innerSource(released.facts, released.nodes).summarized], [false, false],
-    'the range after the payload is a new one, and the summary stays behind it',
-  );
-});
-
-// A stock checkpoint over the oldest step that keeps a tail holding a handoff: the skeleton call and the payload message in the order given, with the end of a summary of its pause between them when `summary` is given, then a step of the tail, then a step after the checkpoint, then a new handoff's skeleton call when `again`.
-function keptHandoffSession({ callFirst, summary = [], again = [] }) {
-  const user = userMessage({ text: 'start' });
-  const old = mainStep(1, 1);
-  const handoff = mainStep(1, 2, { toolCalls: [SKELETON] });
-  const payload = loadMessage({ calls: [call('load_handoff')] });
-  const readMessage = loadMessage({ calls: [call('read')] });
-  const kept = mainStep(2, 1);
-  const checkpoint = compactCheckpoint({ startSeq: user.seq, endSeq: old.result.seq });
-  const after = mainStep(3, 1);
-  const delivered = callFirst ? [...handoff.events, ...summary, payload, readMessage] : [payload, readMessage, ...handoff.events];
-  return logOf([systemMessage(), turnStart(), user, ...old.events, ...delivered, ...kept.events, checkpoint, ...after.events, ...again]);
-}
-
-test('a payload after the call in the range releases it though the checkpoint keeps both as ordinary tail source', () => {
-  const { nodes, facts } = keptHandoffSession({ callFirst: true });
-
-  assert.equal(innerSource(facts, nodes).paused, false);
-});
-
-test('a payload before the call in the range does not release it', () => {
-  const { nodes, facts } = keptHandoffSession({ callFirst: false });
-
-  assert.equal(innerSource(facts, nodes).paused, true);
-});
-
-test('the summary of an old pause that the tail of a stock checkpoint keeps with the payload that answered it is no summary of a later pause', () => {
-  const summary = [innerEnd({ attempt: 0, outcome: 'summarized', reason: '', slots: [{ seqs: [1], text: 'a note' }], verbatimSeqs: [] })];
-  const again = mainStep(4, 1, { toolCalls: [SKELETON] }).events;
-
-  const kept = keptHandoffSession({ callFirst: true, summary });
-  assert.deepEqual([innerSource(kept.facts, kept.nodes).paused, innerSource(kept.facts, kept.nodes).summarized], [false, false], 'the payload released the pause the summary was taken over');
-  const renewed = keptHandoffSession({ callFirst: true, summary, again });
-  assert.deepEqual([innerSource(renewed.facts, renewed.nodes).paused, innerSource(renewed.facts, renewed.nodes).summarized], [true, false], 'the new pause has none of its own yet');
 });
 
 test('stepN is computed afresh from the nodes of each call: a seal between two calls drops the steps it replaced', () => {

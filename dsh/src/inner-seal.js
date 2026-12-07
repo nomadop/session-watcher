@@ -1,4 +1,4 @@
-// dsh/src/inner-seal.js — the inner seal: the `agent/pre-step` listener that summarizes the unsealed source before the step and, for a range worth sealing, replaces it with an inner-seal carrier, a finished answer that ends the range staying on the surface behind the carrier for the next seal; a handoff's pause takes one summary of the whole range that replaces nothing and stands in an end record. The same listener, outermost, goes on with an auto handoff the log holds: the verdict's own summary under the mode and, behind the downstream listeners, the handoff's entry.
+// dsh/src/inner-seal.js — the inner seal: the `agent/pre-step` listener that summarizes the unsealed source before the step and, for a range worth sealing, replaces it with an inner-seal carrier, a finished answer that ends the range staying on the surface behind the carrier for the next seal; a handoff's pause takes one summary of the whole range that replaces nothing and stands in an end record. The same listener, outermost, goes on with an auto handoff the log holds: behind the downstream listeners, the handoff's entry.
 // It knows no Cordis and imports no DSH package: the services and the DSH values reach it by parameter.
 import { eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
 import { pluginRecordType } from '../../lib/harness/dsh/plugin-record.js';
@@ -21,7 +21,7 @@ import { END_RECORD_NAME, SUMMARIZED_OUTCOME } from '../../lib/inner-seal/end-re
 import { createRetryLadder } from '../../lib/inner-seal/ladder.js';
 import { summarizeSlots } from './inner-summary.js';
 import { hostDiagnostic, writeDiagnostic } from './watcher-table.js';
-import { advanceOf } from './handoff-gate.js';
+import { handoffPhaseOf } from './handoff-gate.js';
 import { autoEntryInput } from '../../lib/harness/dsh/auto-entry.js';
 
 /** The plugin record the seal appends for each auxiliary call whose stream it consumed: the call record's name under the DSH log's plugin-record namespace. */
@@ -258,10 +258,12 @@ async function requestSummary({ sessionCall, session, range, quote, ctp, index, 
   }
 }
 
-// What a source asks of the pre-step: its pause's one summary (`'summarize'`) while the range holds none, the quote's seal (`'seal'`) from `INNER_QUOTE.minSteps` counted steps of the seal range while it is unpaused, else nothing.
-function askOf({ paused, summarized, sealStepN }) {
-  if (paused) return summarized ? null : 'summarize';
-  return sealStepN < INNER_QUOTE.minSteps ? null : 'seal';
+// Whether an end record of a summary stands in the log after `seq`, whatever order the Map was filled in.
+function summarizedAfter(facts, seq) {
+  for (const [at, fact] of facts) {
+    if (at > seq && fact.summarized) return true;
+  }
+  return false;
 }
 
 /**
@@ -279,54 +281,45 @@ function askOf({ paused, summarized, sealStepN }) {
  *   attachments: object, meter: object, kit: object,
  *   sessionCall: Function,
  *   gate: (request: { session: object, signal: AbortSignal, modelSelection: object, claimedMessages: object[] }) => Promise<({ decision: string }|null)>,
- *   calibrate: (request: { session: object, signal: AbortSignal, modelSelection: object, claimedMessages: object[] }) => Promise<void>,
  *   autoHandoffEnabled: () => boolean,
+ *   recordReminders: (sessionId: string) => void,
  *   autoEntryText: () => string,
  *   readSettings: () => { preset: string, fallbackModel: ({ provider: string, model: string }|null) } }} services `sessionCall` is the host's production entry for auxiliary calls (`createSessionCall`), through which each summary request goes: it takes the carrier cache's scope around the stream and records the request's attempt, `{ range, quote }` with the quote this seal triggered on, or `{ range }` alone for a pause's summary, whose end and whose call record this seal settles
- * An auto handoff the log holds (`advanceOf`: the open epoch's newest verdict is a `HANDOFF` and its entry is neither lost nor over), the switch being on at each action, goes on from the log's facts alone. It first owes one calibration (`calibrate`, the resource score calibration's attempt) while no calibration's call record stands behind the verdict (`owedOf`): it is asked over the messages the step took, after the gate in the step that wrote the verdict and ahead of the summary in a later one, outside the mode once the others have let the step in, and ends as the ordinary calibration does, whatever it comes to, so the step goes on from it unless the host cancelled meanwhile, which ends the turn under the mode, and under the mode the switch is read again when it is back, ahead of the summary: with it off the step takes the path the switch off takes, the verdict and the calibration standing; a bucket with no resource to ask about leaves no record, so a summary that stands is the sign that the step is past, and a handoff whose entry is on the surface is calibrated no more; with no slot to summarize under the mode it waits for the step that can take the summary. Under the mode a step owes the verdict's summary while no summarized end stands behind the verdict: it is taken whatever the source asks, over the range as it stands with no quote and no gate, nothing sealed, and its end record is what makes it done: the append the monitor answers with its seq, and a summary begun for the handoff whose end record was not appended, whatever the switch has become since, ends the turn there, the verdict standing, for the next step to take it; with no slot in the range there is nothing to summarize, and the step goes on with no request and no entry; a step with the summary done and no entry on the surface takes neither a quote nor a seal. Once the downstream listeners have decided (`admitted`), an entered step that is still uncancelled, with the switch still on and the handoff owing its entry in the log as it is then, enters with the entry (`autoEntryText`) after the messages it came with; under the mode the summary has to stand in the log by then, and outside the mode there is no summary to take; a step that is rejected or cancelled, whose downstream wrote a new epoch, or whose surface holds the entry already enters as it was. A handoff the model has prepared (`advanceOf`: its entry is on the surface) owes no entry again, and this listener does not continue it: the host's `agent/turn-stopping` listener does (`createAutoContinuation`), so a step that finds a ready handoff on the surface, left by a load that failed or was cancelled or a switch that was off, enters as it came. The entry opens no turn and pauses nothing: only a skeleton call without a payload behind it does, and the range's own summary (`innerSource`) satisfies it, the verdict's among them while it lies in the range.
- * From `INNER_QUOTE.minSteps` counted steps of the seal range on (`innerSource`: the range less a finished answer that ends it), an unpaused slice is quoted before anything is summarized (`innerQuote`), and a seal replaces the seal range alone. A paused slice (`innerSource`) that holds no end of a summary is summarized once as it stands, over the whole range, whatever its count of steps, with no quote: the pair the slots' estimates are priced under is `ctpOf`'s, none where it reads none, the attempt ends `summarized` carrying the slots and their verbatim seqs, and nothing is pruned, replaced or read again, so the step goes on over the range; the requests, the retries and the failures are the seal's own. `readSettings` is read once when the pre-step asks for a quote or a pause's summary, before its first await, so the compaction policy the quote is priced under and the backup model the ladder ends on are that one read's for the quote, every attempt and every retry, whatever the settings become meanwhile; the backup model is a route with no effort of its own, so the model's default controls apply. The quote prices the request texts of the seal range's messages and the text of the B its carrier would render now (`carriedOf`), its held files read through `readUnobserved`, which records no observation, under the pair `ctpOf` reads for the session and the C ratio `cRatio` reads, and pays the one read of the active history its summary call makes: the `meter`'s request pressure taken beside the settings and the surface cut, at the cache-read price (`historyReadOf`); a meter that throws or answers no finite non-negative total leaves the step quoted as it was priced without the read, the throw with one `inner_quote_failed` line. A quote with no trigger permits the step unsealed; a triggered one is every attempt's of the seal, handed to the call entry as the attempt's `start`. The summary call's tail names the held files and skills the replaced events touched (`touchedOf` over the effects of the held view), where the quote and the carrier read the whole held view. Its requests follow the ladder (`createRetryLadder`) over the session's `modelSelection` and the backup model, each its own attempt, closed as failed before the next begins, its call record naming the selection it took; a failure the ladder does not ask again, a cancel, and every other failure end the turn. The commit reads the held files again through `readFile`, which records the observation, and builds B from that read against the carriers its own surface retains, so the quote's B is the estimate at its decision point. The session state is read at the commit alone, in the synchronous stretch of its checks and appends, and is no term of the quote: `readState` answers the cut and the reads of the items the host can read (`carryState`), the session's tools being those its request header lists; an item that fails is left out with one `inner_state_failed` line naming it, a state that cannot be read as a whole leaves the block out with one such line, and the seal goes on. The git state is the one item whose read takes an await, so `readGit(session, signal)` reads it beside the attachments and the held files, just ahead of that stretch, and `readState`'s items are joined by it as one more read, which stands for no tool of the session: a host with no `readGit`, and a `readGit` answering null for a directory that is no repository, leave it out without a line, and one that rejects fails the item as a read that throws does, while a cancel ends the turn at the check behind it. The carrier's source is assembled from the values taken (`assembleCarrierSource`). Each slot keeps, as metadata for the monitor alone, `sourceTokens`, the estimate of its original text the committing summary call saw, priced under the very pair the quote read (`quoteOf` answers it, so no retry or read asks again) and answered by `summarizeSlots`; it decides nothing of the quote, the trigger, the commit or the prune. Beside the note of each step it holds the questions its slot's frozen events asked the user through `ask_user_question`, each with the user's own answer and the seq of the event that holds it (`questionsOf`): a supplement the summary call is neither asked to leave out nor shown. The prune's `shadowedTokenCount` stays the meter's own heuristic of the seal range's nodes, the unit of the host's protocol, whatever the quote priced.
+ * `recordReminders(sessionId)` is called first at each step, before anything the step asks, and tries to append the wallet reminders of the session still held: a refused append is a diagnostic and the step goes on as it would.
+ * What a step does is read from the phase of the handoff the log holds (`handoffPhaseOf`) before the source. In a pause (`paused` or `ready`), whatever the switch, nothing is quoted or sealed and the gate is not asked; under the mode the pause takes one summary of the range as it stands while no end record of a summary stands behind its skeleton call. A `judged` handoff, the switch on, takes neither a quote nor a seal; with the switch off, and in every other phase, the source decides. Under the mode the gate asks at the step whose quote triggers, ahead of its summary, and asks nothing while a handoff is under way; a `HANDOFF` it writes with the switch still on once it is back leaves the step to go on with no seal and no summary, and with the switch off by then the quote's seal goes on as it was, the verdict standing. Outside the mode the gate asks once the downstream listeners have let the step in. Once the downstream listeners have decided (`admitted`), an entered step that is still uncancelled, with the switch on and the handoff `judged` in the log as it is then, enters with the entry (`autoEntryText`) after the messages it came with; a step that is rejected or cancelled, whose downstream wrote a new epoch, or whose handoff is in any other phase enters as it was. An `entered` handoff holds the seals back no more: a seal that takes its entry off the surface ends it. This listener does not continue a ready handoff: the host's `agent/turn-stopping` listener does (`createAutoContinuation`).
+ * From `INNER_QUOTE.minSteps` counted steps of the seal range on (`innerSource`: the range less a finished answer that ends it), a slice outside a pause is quoted before anything is summarized (`innerQuote`), and a seal replaces the seal range alone. A pause's summary is taken over the whole range, whatever its count of steps, with no quote: the pair the slots' estimates are priced under is `ctpOf`'s, none where it reads none, the attempt ends `summarized` carrying the slots and their verbatim seqs, and nothing is pruned, replaced or read again, so the step goes on over the range; the requests, the retries and the failures are the seal's own. `readSettings` is read once when the pre-step asks for a quote or a pause's summary, before its first await, so the compaction policy the quote is priced under and the backup model the ladder ends on are that one read's for the quote, every attempt and every retry, whatever the settings become meanwhile; the backup model is a route with no effort of its own, so the model's default controls apply. The quote prices the request texts of the seal range's messages and the text of the B its carrier would render now (`carriedOf`), its held files read through `readUnobserved`, which records no observation, under the pair `ctpOf` reads for the session and the C ratio `cRatio` reads, and pays the one read of the active history its summary call makes: the `meter`'s request pressure taken beside the settings and the surface cut, at the cache-read price (`historyReadOf`); a meter that throws or answers no finite non-negative total leaves the step quoted as it was priced without the read, the throw with one `inner_quote_failed` line. A quote with no trigger permits the step unsealed; a triggered one is every attempt's of the seal, handed to the call entry as the attempt's `start`. The summary call's tail names the held files and skills the replaced events touched (`touchedOf` over the effects of the held view), where the quote and the carrier read the whole held view. Its requests follow the ladder (`createRetryLadder`) over the session's `modelSelection` and the backup model, each its own attempt, closed as failed before the next begins, its call record naming the selection it took; a failure the ladder does not ask again, a cancel, and every other failure end the turn. The commit reads the held files again through `readFile`, which records the observation, and builds B from that read against the carriers its own surface retains, so the quote's B is the estimate at its decision point. The session state is read at the commit alone, in the synchronous stretch of its checks and appends, and is no term of the quote: `readState` answers the cut and the reads of the items the host can read (`carryState`), the session's tools being those its request header lists; an item that fails is left out with one `inner_state_failed` line naming it, a state that cannot be read as a whole leaves the block out with one such line, and the seal goes on. The git state is the one item whose read takes an await, so `readGit(session, signal)` reads it beside the attachments and the held files, just ahead of that stretch, and `readState`'s items are joined by it as one more read, which stands for no tool of the session: a host with no `readGit`, and a `readGit` answering null for a directory that is no repository, leave it out without a line, and one that rejects fails the item as a read that throws does, while a cancel ends the turn at the check behind it. The carrier's source is assembled from the values taken (`assembleCarrierSource`). Each slot keeps, as metadata for the monitor alone, `sourceTokens`, the estimate of its original text the committing summary call saw, priced under the very pair the quote read (`quoteOf` answers it, so no retry or read asks again) and answered by `summarizeSlots`; it decides nothing of the quote, the trigger, the commit or the prune. Beside the note of each step it holds the questions its slot's frozen events asked the user through `ask_user_question`, each with the user's own answer and the seq of the event that holds it (`questionsOf`): a supplement the summary call is neither asked to leave out nor shown. The prune's `shadowedTokenCount` stays the meter's own heuristic of the seal range's nodes, the unit of the host's protocol, whatever the quote priced.
  */
-export function createInnerSeal({ readMode, eventFacts, readSession, heldView, readFile, readUnobserved, readState, readGit, cRatio, ctpOf, attachments, meter, kit, sessionCall, readSettings, gate, calibrate, autoHandoffEnabled, autoEntryText }) {
+export function createInnerSeal({ readMode, eventFacts, readSession, heldView, readFile, readUnobserved, readState, readGit, cRatio, ctpOf, attachments, meter, kit, sessionCall, readSettings, gate, autoHandoffEnabled, recordReminders, autoEntryText }) {
   // The ids of the sessions whose invalid mode has been reported: the mode is locked by then, so one line says it for the session while this seal lives; a seal mounted again reports it again.
   const reportedInvalid = new Set();
-  // What the handoff the log has under way, the switch being on, still owes before its entry stands, the first of its steps that is not done: the calibration (`'score'`), the summary (`'summarize'`), taken whatever the source asks, or the entry alone (`'enter'`), with the quote and its seal let alone in all three, the quote that began the handoff being spent; none where no handoff is owed, which leaves the step to the source's own ask. A calibration that found nothing to ask about leaves no record, so a summary that stands is the sign that its step is past.
-  const owedOf = (facts, nodes) => {
-    if (!autoHandoffEnabled()) return null;
-    const advance = advanceOf(facts, nodes);
-    if (advance === null || advance.injected) return null;
-    if (advance.summarized) return 'enter';
-    return advance.scored ? 'summarize' : 'score';
+  // What the step asks of the session under the mode: a pause's one summary (`'summarize'`) while none stands behind its skeleton call, nothing else in a pause; nothing for a judged handoff with the switch on; otherwise the quote's seal (`'seal'`) from `INNER_QUOTE.minSteps` counted steps of the seal range.
+  const askOf = (facts, nodes, source) => {
+    const { phase, pauseSeq } = handoffPhaseOf(facts, nodes);
+    if (pauseSeq !== null) return summarizedAfter(facts, pauseSeq) ? null : 'summarize';
+    if (phase === 'judged' && autoHandoffEnabled()) return null;
+    return (source ?? innerSource(facts, nodes)).sealStepN < INNER_QUOTE.minSteps ? null : 'seal';
   };
-  // The calibration a handoff owes is taken ahead of its summary and entry, over the messages the step took, which the others have not yet put on the surface, as the log stands when the action is decided. It ends as the ordinary calibration does, whatever it comes to, so a step goes on from it unless the host cancelled meanwhile.
-  async function calibrated({ session, signal, modelSelection }, claimedMessages) {
-    const index = eventFacts(session.id);
-    if (index !== null && owedOf(index, session.surface.nodes) === 'score') await calibrate({ session, signal, modelSelection, claimedMessages });
-  }
-  // The last thing a step does is to go on with the handoff the log has under way: the entry is added.
-  // The entry: once the downstream listeners have decided, an entered step that is still uncancelled adds the entry after the messages it enters with when the handoff, as the log stands now, has not entered and the switch is on. Under the mode (`inner`) the verdict's summary has to stand in the log by then, which the step took itself ahead of the downstream listeners (`owedOf`) or the log refused (the step ended there). Outside the mode there is no summary to take. A step that is rejected or cancelled, whose downstream moved the log to another epoch, or whose surface holds the entry already enters as it was.
-  async function admitted(payload, decision, inner) {
+  // The last thing a step does is to go on with the handoff the log has under way: once the downstream listeners have decided, an entered step that is still uncancelled adds the entry after the messages it enters with when the switch is on and the handoff is judged in the log as it stands now.
+  async function admitted(payload, decision) {
     const { agent, signal } = payload;
     if (decision.kind !== 'enter' || signal.aborted || !autoHandoffEnabled()) return decision;
     const index = eventFacts(agent.session.id);
-    const advance = index === null ? null : advanceOf(index, agent.session.surface.nodes);
-    if (advance === null || advance.injected || (inner && !advance.summarized)) return decision;
+    if (index === null || handoffPhaseOf(index, agent.session.surface.nodes).phase !== 'judged') return decision;
     return { ...decision, messages: [...decision.messages, kit.createUserMessage(autoEntryInput(autoEntryText()))] };
   }
   // The step goes on to the downstream listeners and then admits the entry.
-  const onward = async (payload, next) => admitted(payload, await next(), true);
-  // A session that is not under the mode seals nothing, so its gate asks once the other listeners have let the step in: a step that is rejected or cancelled asks nothing, and what the others decided is returned as it is. A handoff under way (`advanceOf`), a ready one among it, leaves the gate nothing to ask.
+  const onward = async (payload, next) => admitted(payload, await next());
+  // A session that is not under the mode seals nothing, so its gate asks once the other listeners have let the step in: a step that is rejected or cancelled asks nothing, and what the others decided is returned as it is.
   async function gatedAfter(payload, next) {
     const decision = await next();
     const { agent, signal, modelSelection, messages } = payload;
-    if (decision.kind === 'enter' && !signal.aborted) {
-      await gate({ session: agent.session, signal, modelSelection, claimedMessages: messages });
-      if (!signal.aborted) await calibrated({ session: agent.session, signal, modelSelection }, messages);
-    }
-    return admitted(payload, decision, false);
+    if (decision.kind === 'enter' && !signal.aborted) await gate({ session: agent.session, signal, modelSelection, claimedMessages: messages });
+    return admitted(payload, decision);
   }
   return async (payload, next) => {
     const { agent, signal, modelSelection } = payload;
     const { session } = agent;
+    recordReminders(session.id);
     const { mode } = readMode(session);
     if (mode === 'invalid' && !reportedInvalid.has(session.id)) {
       reportedInvalid.add(session.id);
@@ -335,8 +328,7 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
     if (mode !== 'on') return gatedAfter(payload, next);
     const index = eventFacts(session.id);
     if (index === null) return next();
-    const owed = owedOf(index, session.surface.nodes);
-    if (owed === null && askOf(innerSource(index, session.surface.nodes)) === null) return onward(payload, next);
+    if (askOf(index, session.surface.nodes) === null) return onward(payload, next);
 
     // One read, ahead of every await of the quote flow: the policy that prices this pre-step's quote and the backup model its retries take are fixed here, and a save that lands later is the next pre-step's.
     const { preset, fallbackModel } = readSettings();
@@ -347,16 +339,7 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
     const { events } = await reading;
     const facts = eventFactsOf(events);
     const source = innerSource(facts, nodes);
-    let owedNow = owedOf(facts, nodes);
-    // The verdict's summary is of the slots the whole range holds: with none it cannot begin, so the step takes no calibration either.
-    if (owedNow === 'enter' || (owedNow !== null && skeletonSlots(facts, nodes, source.range).length === 0)) return onward(payload, next);
-    if (owedNow === 'score') {
-      // Behind the calibration only the switch is read again, not the log: a calibration that left no record still leads to the summary.
-      await calibrated({ session, signal, modelSelection }, payload.messages);
-      if (signal.aborted) throw signal.reason;
-      if (!autoHandoffEnabled()) owedNow = null;
-    }
-    const ask = owedNow === null ? askOf(source) : 'summarize';
+    const ask = askOf(facts, nodes, source);
     if (ask === null) return onward(payload, next);
 
     const bySeq = new Map(events.map(event => [event.seq, event]));
@@ -365,7 +348,6 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
     // A pause's summary is taken over the range as it stands, with no quote; the pair its slots' estimates are priced under is the one `ctpOf` reads, null where it reads none.
     let quote;
     let ctp;
-    let onlySummarize = false;
     if (ask === 'seal') {
       ({ quote, ctp } = await quoteOf({ session, agent, signal, range: source.sealRange, stepN: source.sealStepN, held, bySeq, readUnobserved, ctpOf, cRatio, preset, history }));
       // A cancel during the quote ends the turn as the abort; it is no missing quote to step on from.
@@ -375,17 +357,13 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
       const verdict = await gate({ session, signal, modelSelection, claimedMessages: payload.messages });
       // A cancel that came with the verdict ends the turn before the summary starts; the committed verdict is not taken back.
       if (signal.aborted) throw signal.reason;
-      // Only this step's own `HANDOFF` is calibrated here, an older verdict's calibration being a recovery step's; with the switch off once it is back, the quote's seal goes on as it was.
-      if (verdict?.decision === 'HANDOFF') {
-        await calibrated({ session, signal, modelSelection }, payload.messages);
-        if (signal.aborted) throw signal.reason;
-        onlySummarize = autoHandoffEnabled();
-      }
+      // The switch is read again once the verdict is back: a `HANDOFF` with it on goes on to its entry with nothing sealed or summarized, and with it off the quote's seal goes on as it was, the verdict standing.
+      if (verdict?.decision === 'HANDOFF' && autoHandoffEnabled()) return onward(payload, next);
     } else {
       ctp = ctpOf(session.id);
     }
     // What the step does is known now, and with it the range its slots, originals and tail files are taken over: a seal replaces the seal range, which leaves a finished answer that ends the range on the surface for the next seal, and a summary alone covers the whole range.
-    const summarizeOnly = ask === 'summarize' || onlySummarize;
+    const summarizeOnly = ask === 'summarize';
     const range = summarizeOnly ? source.range : source.sealRange;
     // The labels are built once, here: the carrier's source and a pause's end record both keep the slots as they stand, and no consumer labels them again.
     const slots = labelSlots(skeletonSlots(facts, nodes, range), bySeq);
@@ -407,11 +385,10 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
       if (summarizeOnly) {
         settle();
         checkRange();
-        const ended = attempt.end({
+        attempt.end({
           outcome: SUMMARIZED_OUTCOME, reason: '', verbatimSeqs: summary.verbatimSeqs,
           slots: slots.map(({ seqs, labels }, at) => ({ seqs, labels, text: summary.summaries[at], ...(Number.isFinite(summary.sourceTokens?.[at]) ? { sourceTokens: summary.sourceTokens[at] } : {}) })),
         });
-        if ((owedNow !== null || onlySummarize) && ended === undefined) throw new Error(`inner seal of session ${session.id} failed: the handoff's summary is not in the log`);
         return;
       }
       let slotAttachments;

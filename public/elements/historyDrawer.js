@@ -1,9 +1,10 @@
 // public/elements/historyDrawer.js — the read-only History drawer.
 //
 // One snapshot per open from GET /api/turn/browse, one collapsible section per lineage member
-// carrying the wayfinder headline it shows in place of its rows, one row for a History Turn's
-// stored user text and one for its note — a turn with no note text contributes only the user row —
-// client-side substring search, and no write path at all. There is no transport module: the one
+// carrying the wayfinder headline it shows in place of its rows, one row for a record's stored user
+// text and one for its note — a record with no note text contributes only the user row, and one with no
+// user text (the head of a note slot that opens on none) only the note row; a note slot's last row is
+// not drawn — client-side substring search, and no write path at all. There is no transport module: the one
 // snapshot GET goes through browser fetch directly and is awaited where it is made.
 //
 // Every piece of server-derived text reaches the DOM as textContent. innerHTML is limited to
@@ -106,8 +107,7 @@ export function mount(root, ctx) {
   function createRow(entry, side, key) {
     const isUser = side === 'u';
     const body = isUser ? entry.u_text : (entry.note ?? '');
-    const expandable = body !== '';
-    const expanded = expandable && expandedKey === key;
+    const expanded = expandedKey === key;
 
     const row = document.createElement('article');
     row.className = 'sw-history-row';
@@ -120,18 +120,6 @@ export function mount(root, ctx) {
     glyph.setAttribute('aria-label', isUser ? 'User' : 'Assistant');
     glyph.innerHTML = isUser ? USER_SVG : ASSISTANT_SVG;
     row.appendChild(glyph);
-
-    if (!expandable) {
-      // Only the U side reaches here: renderList builds no A row for an empty note, and the capture
-      // path cannot produce an empty u_text — cleanUserText and cleanAskAnswer open a turn only on a
-      // non-empty cleaned projection. The branch stays anyway because dropping it is worse than
-      // inert: an empty body would then take role="button" and a tab stop, naming nothing and
-      // expanding to nothing. A plain div has no button role, no tab stop and no handler.
-      const empty = document.createElement('div');
-      empty.className = 'sw-history-preview';
-      row.appendChild(empty);
-      return row;
-    }
 
     const main = document.createElement('div');
     main.className = 'sw-history-main';
@@ -253,12 +241,12 @@ export function mount(root, ctx) {
     }
 
     for (const { entry, index } of rows) {
-      section.appendChild(createRow(entry, 'u', rowKey(label, index, 'u')));
-      // A turn with no note text contributes no A row. An absent note means the assistant did
-      // nothing in that turn — submitTurnNotes requires a note for exactly the turns that had
-      // assistant activity — so the absence is informative rather than lossy, and neither an empty
-      // cell nor a marker is owed. A note submitted as an empty string renders the same way: there
-      // is no text to show either way.
+      // A record that holds no user text has no U row: nothing is there to open or to name.
+      if (entry.u_text !== '') section.appendChild(createRow(entry, 'u', rowKey(label, index, 'u')));
+      // A record whose snapshot note is absent or empty contributes no A row, and neither an empty cell
+      // nor a marker is owed. A user turn inside a slot keeps its words in a record of its own with no
+      // note, the slot's note being on the head record; a record stored before slots carries its own note
+      // and draws one.
       if ((entry.note ?? '') !== '') {
         section.appendChild(createRow(entry, 'a', rowKey(label, index, 'a')));
       }

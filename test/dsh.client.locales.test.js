@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { en, zh, resultSignalState } from '../dsh/src/client/locales.js';
 import { KAPPA_PRESETS } from '../lib/inner-seal/quote.js';
+import { WALLET_CADENCES } from '../lib/wallet-cadence.js';
 import { SCORE_OUTCOMES, SUMMARIZED_OUTCOME } from '../lib/inner-seal/end-record.js';
 import { SOURCE_FAILURES } from '../dsh/src/pi-ai-integration.js';
 import { SKIP_REASONS } from '../lib/llm-adapter/carrier-results.js';
@@ -66,6 +67,14 @@ test('the read overlap warning is worded in both locales as a fact of the result
 test('every preset the host prices a quote under has a name in both locales', () => {
   for (const id of Object.keys(KAPPA_PRESETS)) {
     const key = `monitor.quote.preset.${id}`;
+    assert.equal(typeof en[key], 'string', `en ${key}`);
+    assert.equal(typeof zh[key], 'string', `zh ${key}`);
+  }
+});
+
+test('every reminder cadence `lib/` holds has a name in both locales, under keys of the setting\'s own', () => {
+  for (const id of Object.keys(WALLET_CADENCES)) {
+    const key = `settings.cadence.${id}`;
     assert.equal(typeof en[key], 'string', `en ${key}`);
     assert.equal(typeof zh[key], 'string', `zh ${key}`);
   }

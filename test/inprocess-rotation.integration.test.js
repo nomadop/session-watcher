@@ -137,7 +137,7 @@ test('integration: after a rotation the turn read tools resolve the lineage of t
     assert.equal(doRotation(newSessionId, newPath).ok, true);
 
     const loadToken = 'tok-rotated-read';
-    const handoffId = _seedDeliveredHandoff(store, {
+    _seedDeliveredHandoff(store, {
       sessionId: newSessionId, sourceSessionId: 'sess-read-src', loadToken,
       transcriptPath: writeTranscript(dir, [
         userMessage({ uuid: 'u-rot-read', text: 'rotated read evidence', timestamp: ts(1) }),
@@ -155,9 +155,9 @@ test('integration: after a rotation the turn read tools resolve the lineage of t
     // already moved, so the only remaining way to miss this lineage is the read service's session id.
     await fetch(`${base}/api/handoff/load?load_token=${loadToken}`);
 
-    const viaTool = await turnReadService.turnPage({});
-    const viaHttp = await (await fetch(`${base}/api/turn/page?lineage_head=${handoffId}`)).json();
-    assert.deepEqual(viaTool, viaHttp, 'turn_page reads the lineage delivered into the rotated-to session');
+    const viaTool = await turnReadService.historyNotes({});
+    assert.ok(viaTool.includes('rotated read evidence'), 'history_notes reads the lineage delivered into the rotated-to session');
+    assert.ok(viaTool.includes('rotated read note'));
   } finally {
     stopTimers();
     await new Promise(r => server.close(r));

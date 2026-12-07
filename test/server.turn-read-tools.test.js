@@ -7,10 +7,12 @@ import { bootTestServer } from './helpers/server-boot.js';
 import { _seedDeliveredHandoff } from './helpers/handoff-seed.js';
 import { writeTranscript, userMessage, assistantObservation, ts } from './helpers/transcript-fixtures.js';
 import { ccCallLog, ccReadResultText } from './helpers/attribution-fixtures.js';
-import { STALE_CURSOR_MESSAGE, SCOPE_ABSENT_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from '../lib/turn-tool-recovery.js';
+import {
+  UNUSABLE_POSITIONS_MESSAGE, NO_HANDOFF_MESSAGE, HISTORY_UNREADABLE_MESSAGE, labelOutOfRangeMessage,
+} from '../lib/turn-tool-recovery.js';
 
 describe('turn read tools', () => {
-  let ctx, loadToken, handoffId, dir;
+  let ctx, loadToken, dir;
   const sessionId = 'sid-read-tools';
   const sourceSessionId = 'session-read-tools-src';
 
@@ -37,7 +39,7 @@ describe('turn read tools', () => {
     ctx = await bootTestServer({ sessionId });
     dir = mkdtempSync(join(tmpdir(), 'sw-read-tools-'));
     loadToken = 'tok-read-tools';
-    handoffId = seed(ctx.store, { uuid: 'u-rt-0', literal: 'turn9data', sourceSessionId, loadToken });
+    seed(ctx.store, { uuid: 'u-rt-0', literal: 'turn9data', sourceSessionId, loadToken });
 
     // The delivery ROW is what makes the head resolvable without a parameter: findLatestDeliveryInSession
     // joins handoff_load, and only a real load inserts into it. This mirrors production exactly.
@@ -49,45 +51,32 @@ describe('turn read tools', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test('turn_page equals curling the HTTP route with the resolved head', async () => {
-    const viaTool = await ctx.turnReadService.turnPage({});
-    const viaHttp = await ctx.request(`/api/turn/page?lineage_head=${handoffId}`, {});
-    assert.deepEqual(viaTool, viaHttp);
+  test('history_grep answers the hits as text, each under the block that covers it with its note', async () => {
+    const text = await ctx.turnReadService.historyGrep({ q: ['turn9data'] });
+    assert.equal(typeof text, 'string');
+    assert.match(text, /^S1  /);
+    assert.match(text, /\nS1:1-\d+\nS1:1 U: turn9data\n\| read tools evidence$/);
   });
 
-  test('turn_search equals the HTTP route plus exactly one recovery field', async () => {
-    const viaTool = await ctx.turnReadService.turnSearch({ q: 'turn9data' });
-    const viaHttp = await ctx.request(`/api/turn/search?lineage_head=${handoffId}&q=turn9data`, {});
-    const { recovery, ...rest } = viaTool;
-    assert.deepEqual(rest, viaHttp);
-    assert.match(recovery, /transcript_path/);
-    // Both surfaces resolve their own store, and a group's address is the only part of the wire that
-    // comes from it — a store the surface failed to wire throws inside projectSession's listTurnNotes
-    // read, so that surface answers 503 and never reaches these two fields at all.
-    assert.equal(viaHttp.ranges[0].scope, 'S1:1');
-    assert.equal(viaHttp.ranges[0].note, 'read tools evidence');
-  });
-
-  test('turn_locate equals the HTTP route plus exactly one recovery field', async () => {
-    const viaTool = await ctx.turnReadService.turnLocate({ q: 'turn9data' });
-    const viaHttp = await ctx.request(`/api/turn/locate?lineage_head=${handoffId}&q=turn9data`, {});
-    const { recovery, ...rest } = viaTool;
-    assert.deepEqual(rest, viaHttp);
-    // Only the found:true sentence hands a scope on to turn_search, so this keeps the deepEqual above
-    // comparing two populated responses rather than two misses.
-    assert.match(recovery, /turn_search/);
+  test('history_locate answers the block the word reaches as text, whole with its note', async () => {
+    const text = await ctx.turnReadService.historyLocate({ q: ['turn9data'] });
+    assert.equal(typeof text, 'string');
+    assert.match(text, /^S1  /);
+    assert.match(text, /\nS1:1-\d+\nS1:1 U: turn9data\n\| read tools evidence$/);
   });
 
   // Identity, not a phrase: an address the caller supplied is rethrown carrying exactly the sentence the
   // module exports for it, so rewording the sentence moves both sides at once and no phrase is pinned.
-  test('a fabricated before cursor throws the stale-cursor sentence, not a retry', async () => {
-    await assert.rejects(() => ctx.turnReadService.turnPage({ before: 'S9:999999' }),
-      { message: STALE_CURSOR_MESSAGE });
+  test('a range that names no session of the lineage throws its sentence, not a retry', async () => {
+    await assert.rejects(() => ctx.turnReadService.historyNotes({ range: 'S9:999999' }),
+      { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
   });
 
-  test('an absent scope throws the scope-absent sentence', async () => {
-    await assert.rejects(() => ctx.turnReadService.turnSearch({ q: 'turn9data', scope: 'S9:999999' }),
-      { message: SCOPE_ABSENT_MESSAGE });
+  test('a range of the search that names no session of the lineage throws its sentence too', async () => {
+    await assert.rejects(() => ctx.turnReadService.historyGrep({ q: ['turn9data'], range: 'S9:999999' }),
+      { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
+    await assert.rejects(() => ctx.turnReadService.historyLocate({ q: ['turn9data'], range: 'S9:999999' }),
+      { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
   });
 
   // The service runs over the real store here, so the headline projection's own reads are exercised, not a
@@ -112,16 +101,11 @@ describe('turn read tools', () => {
     }
   });
 
-  test('a bare session label reaches the same page over MCP and HTTP, and a missing one is the stale-cursor sentence', async () => {
-    // The tool resolves its own head through this delivery lookup, so the HTTP side asks the lookup
-    // too and both surfaces stay on one head however many loads this session has already performed.
-    const head = ctx.store.findLatestDeliveryInSession(sessionId).handoffId;
-    const viaTool = await ctx.turnReadService.turnPage({ before: 'S1' });
-    const viaHttp = await ctx.request(`/api/turn/page?lineage_head=${head}&before=S1`, {});
-    assert.deepEqual(viaTool, viaHttp);
-    assert.ok(viaTool.turn_page.length > 0);
-    await assert.rejects(() => ctx.turnReadService.turnPage({ before: 'S9' }),
-      { message: STALE_CURSOR_MESSAGE });
+  test('a bare session label reaches its notes, and a missing one is the label sentence', async () => {
+    const viaTool = await ctx.turnReadService.historyNotes({ range: 'S1' });
+    assert.ok(viaTool.includes('turn9data'));
+    await assert.rejects(() => ctx.turnReadService.historyNotes({ range: 'S9' }),
+      { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
   });
 
   // The delivery lookup carries no project predicate, so a cross-project capability token stays
@@ -130,60 +114,48 @@ describe('turn read tools', () => {
   // are the whole read surface for it.
   test('a cross-project handoff loaded into this session is still readable', async () => {
     const crossToken = 'tok-read-tools-x';
-    const crossId = seed(ctx.store, { uuid: 'u-rt-x', literal: 'crossreadneedle',
+    seed(ctx.store, { uuid: 'u-rt-x', literal: 'crossreadneedle',
       sourceSessionId: 'session-read-tools-x', loadToken: crossToken, projectId: 'project-X' });
     await ctx.request(`/api/handoff/load?load_token=${crossToken}`, {});
 
-    const viaTool = await ctx.turnReadService.turnPage({});
-    const viaHttp = await ctx.request(`/api/turn/page?lineage_head=${crossId}`, {});
-    assert.deepEqual(viaTool, viaHttp);
-    assert.ok(viaTool.turn_page.includes('crossreadneedle'));
+    const viaTool = await ctx.turnReadService.historyNotes({});
+    assert.ok(viaTool.includes('crossreadneedle'));
   });
 
-  test('a session with no delivered handoff gets no_handoff_loaded from every read', async () => {
+  test('a session with no delivered handoff gets no_handoff_loaded from the headlines, and the notes, the search and the locate the sentence for it', async () => {
     const fresh = await bootTestServer({ sessionId: 'sid-no-delivery' });
     try {
-      for (const call of ['turnPage', 'turnSearch', 'turnLocate', 'lineageHeadlines']) {
-        const out = await fresh.turnReadService[call]({ q: 'anything', k: '1' });
-        assert.equal(out.error, 'no_handoff_loaded', call);
-        assert.match(out.recovery, /load_handoff/, call);
-      }
+      await assert.rejects(() => fresh.turnReadService.historyNotes({}), { message: NO_HANDOFF_MESSAGE });
+      await assert.rejects(() => fresh.turnReadService.historyGrep({ q: ['anything'] }), { message: NO_HANDOFF_MESSAGE });
+      await assert.rejects(() => fresh.turnReadService.historyLocate({ q: ['anything'] }), { message: NO_HANDOFF_MESSAGE });
+      const out = await fresh.turnReadService.lineageHeadlines({ k: '1' });
+      assert.equal(out.error, 'no_handoff_loaded');
+      assert.match(out.recovery, /load_handoff/);
     } finally {
       await fresh.teardown();
     }
   });
 
-  test('a lineage lookup exception maps to each fixed availability shape', async () => {
+  test('a lineage lookup exception maps to the read-failure sentence of the notes, the search and the locate and the fixed availability shape of the headlines', async () => {
     const hadOwn = Object.hasOwn(ctx.store, 'findLatestDeliveryInSession');
     const original = ctx.store.findLatestDeliveryInSession;
     ctx.store.findLatestDeliveryInSession = () => { throw new Error('store unavailable'); };
     try {
-      for (const [call, args, error] of [
-        ['turnPage', {}, 'turn_page_unavailable'],
-        ['turnSearch', { q: 'anything' }, 'search_unavailable'],
-        ['turnLocate', { q: 'anything' }, 'locate_unavailable'],
-        ['lineageHeadlines', { k: '1' }, 'lineage_headlines_unavailable'],
-      ]) {
-        const out = await ctx.turnReadService[call](args);
-        assert.equal(out.error, error, call);
-        assert.equal(typeof out.recovery, 'string', call);
-      }
+      await assert.rejects(() => ctx.turnReadService.historyNotes({}), { message: HISTORY_UNREADABLE_MESSAGE });
+      await assert.rejects(() => ctx.turnReadService.historyGrep({ q: ['anything'] }), { message: HISTORY_UNREADABLE_MESSAGE });
+      await assert.rejects(() => ctx.turnReadService.historyLocate({ q: ['anything'] }), { message: HISTORY_UNREADABLE_MESSAGE });
+      const out = await ctx.turnReadService.lineageHeadlines({ k: '1' });
+      assert.equal(out.error, 'lineage_headlines_unavailable');
+      assert.equal(typeof out.recovery, 'string');
     } finally {
       if (hadOwn) ctx.store.findLatestDeliveryInSession = original;
       else delete ctx.store.findLatestDeliveryInSession;
     }
   });
 
-  test('the HTTP search and locate shapes stay free of the recovery field', async () => {
-    const s = await ctx.request(`/api/turn/search?lineage_head=${handoffId}&q=turn9data`, {});
-    assert.deepEqual(Object.keys(s).sort(), ['found', 'ranges', 'truncated']);
-    const l = await ctx.request(`/api/turn/locate?lineage_head=${handoffId}&q=turn9data`, {});
-    assert.deepEqual(Object.keys(l).sort(), ['found', 'ranges']);
-  });
-
   // The literal that sits only in a Read's result is asked after the one in a Bash result, which is the control: a
   // transcript that was never read fails the control first, and a search that leaves out file reads fails the other.
-  test('both search surfaces find the result of a file read', async () => {
+  test('the search tool finds the result of a file read', async () => {
     const searcher = 'sid-file-read-search';
     const fresh = await bootTestServer({ sessionId: searcher });
     try {
@@ -194,16 +166,14 @@ describe('turn read tools', () => {
         },
         { name: 'Bash', input: { command: 'ls' }, content: 'listing-literal\n' },
       ]).entries);
-      const head = _seedDeliveredHandoff(fresh.store, {
+      _seedDeliveredHandoff(fresh.store, {
         sessionId: searcher, sourceSessionId: 'session-file-read-src', loadToken: 'tok-file-read', transcriptPath,
       });
       await fresh.request('/api/handoff/load?load_token=tok-file-read', {});
 
       for (const q of ['listing-literal', 'fileReadLiteral']) {
-        const viaHttp = await fresh.request(`/api/turn/search?lineage_head=${head}&q=${q}`, {});
-        const viaTool = await fresh.turnReadService.turnSearch({ q });
-        assert.equal(viaHttp.found, true, `the route finds ${q}`);
-        assert.equal(viaTool.found, true, `the tool finds ${q}`);
+        const viaTool = await fresh.turnReadService.historyGrep({ q: [q] });
+        assert.ok(viaTool.includes(q), `the tool finds ${q}`);
       }
     } finally {
       await fresh.teardown();

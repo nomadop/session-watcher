@@ -3,7 +3,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import nodePath from 'node:path';
 import {
-  statusWire, statusWireWithLedger, statusDigest, bucketsPayload, bucketSummaryPayload, bucketSummaryText, scoreCandidatesText, scoreBatchOf, pricingResponse, turnPageWire, loadedHandoffPayload, isScoreMap, scoreRejection, expandOthers, INVALID_SCORES_MESSAGE, heldFilePayload,
+  statusWire, statusWireWithLedger, statusDigest, bucketsPayload, bucketSummaryPayload, bucketSummaryText, scoreCandidatesText, scoreBatchOf, pricingResponse, loadedHandoffPayload, isScoreMap, scoreRejection, expandOthers, INVALID_SCORES_MESSAGE, heldFilePayload,
 } from '../lib/wire.js';
 import { createMemoryWorkingTree } from '../lib/working-tree.js';
 import { FILE_TIERS, SKILL_TIERS } from '../lib/resource-key.js';
@@ -11,6 +11,7 @@ import { tiersOfText } from './helpers/resource-list-text.js';
 import { formatLine, renderBr, renderU, renderDelta, renderLB, renderMeterV3, renderBackstopProgress } from '../lib/statusline-format.js';
 import { stateKeyForStatus } from '../lib/rate-lamp-store.js';
 import { lampZone } from '../lib/bill-regret.js';
+import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
 
 test('statusWire renames sourceLocator to transcriptPath and attaches no ledger field', () => {
   const status = { L: 10, B: 20, sourceLocator: '/tmp/session.jsonl', rateLamp: { reliable: false } };
@@ -249,15 +250,7 @@ test('pricingResponse ranks saved over cli over model_default and detects preset
   assert.equal(driftedPreset.effective.writePrice, 999);
 });
 
-test('turnPageWire carries next_before only when the page has a cursor', () => {
-  const page = { turns: [] };
-  assert.deepEqual(turnPageWire({ turnPage: page, nextBefore: 'S1:3' }), { turn_page: page, next_before: 'S1:3' });
-  const last = turnPageWire({ turnPage: page, nextBefore: null });
-  assert.deepEqual(last, { turn_page: page });
-  assert.equal('next_before' in last, false);
-});
-
-test('loadedHandoffPayload attaches lineage headlines and the page, and names turn_page_unavailable when the page cannot be built', async () => {
+test('loadedHandoffPayload attaches lineage headlines and the page as history_notes, with no cursor field, and names history_notes_unavailable when the page cannot be built', async () => {
   // One delivered handoff heading a one-session lineage whose only stored turn is noted.
   const store = {
     getHandoff: (id) => (id === 7
@@ -266,18 +259,17 @@ test('loadedHandoffPayload attaches lineage headlines and the page, and names tu
     findParentDelivery: () => null,
     listTurnNotes: (sid) => (sid === 's-a' ? [{ turnNoteId: 1, uText: 'open the work', note: 'done' }] : []),
   };
-  const history = { dialogueSource: { read: async () => ({}) }, dialogueProjection: {}, notice: 'notice' };
+  const history = { dialogueSource: { read: async () => ({}) }, dialogueProjection: createClaudeCodeDialogueProjection(), notice: 'notice' };
   const core = { found: true, handoff_id: 7, summary: 's' };
-  const page = { turns: ['t'] };
+  const page = 'the page\n\nolder: S1-S1:1';
   const built = [];
-  const turnPageBuilder = async (args) => { built.push(args); return { turnPage: page, nextBefore: 'S1:1' }; };
+  const historyNotesBuilder = async (args) => { built.push(args); return page; };
 
-  const loaded = await loadedHandoffPayload(core, { store, turnPageBuilder, ...history });
+  const loaded = await loadedHandoffPayload(core, { store, historyNotesBuilder, ...history });
   assert.deepEqual(loaded, {
     ...core,
     lineage: [{ label: 'S1', headline: 'open the work' }],
-    turn_page: page,
-    next_before: 'S1:1',
+    history_notes: page,
   });
   assert.equal(built.length, 1);
   assert.equal(built[0].store, store);
@@ -285,11 +277,10 @@ test('loadedHandoffPayload attaches lineage headlines and the page, and names tu
   assert.equal(built[0].dialogueSource, history.dialogueSource);
   assert.equal(built[0].dialogueProjection, history.dialogueProjection);
   assert.equal(built[0].notice, 'notice');
-  assert.equal(built[0].carrierRegion, true, 'the load asks for the carrier region');
 
   const failing = async () => { throw new Error('transcript unreadable'); };
-  assert.deepEqual(await loadedHandoffPayload(core, { store, turnPageBuilder: failing, ...history }),
-    { ...core, turn_page_error: 'turn_page_unavailable' });
+  assert.deepEqual(await loadedHandoffPayload(core, { store, historyNotesBuilder: failing, ...history }),
+    { ...core, history_notes_error: 'history_notes_unavailable' });
 });
 
 // Three sessions that all hold turn_note rows (a session without rows is a gap, not a member of the
@@ -308,10 +299,10 @@ test('loadedHandoffPayload carries the lineage within its budget, the older rema
     findParentDelivery: (_project, sessionId) => parentOf[sessionId] ?? null,
     listTurnNotes: (sessionId) => [{ turnNoteId: 1, uText: `ask of ${sessionId}`, note: 'done', sourceTimestamp: 1 }],
   };
-  const history = { dialogueSource: { read: async () => ({}) }, dialogueProjection: {}, notice: 'notice' };
-  const turnPageBuilder = async () => ({ turnPage: 'page', nextBefore: null });
+  const history = { dialogueSource: { read: async () => ({}) }, dialogueProjection: createClaudeCodeDialogueProjection(), notice: 'notice' };
+  const historyNotesBuilder = async () => 'page';
 
-  const loaded = await loadedHandoffPayload({ found: true, handoff_id: 7 }, { store, turnPageBuilder, ...history });
+  const loaded = await loadedHandoffPayload({ found: true, handoff_id: 7 }, { store, historyNotesBuilder, ...history });
   assert.deepEqual(loaded.lineage, [
     { label: 'S1-S2', omitted: true },
     { label: 'S3', headline: handoffs[6].nextTask },
@@ -320,11 +311,11 @@ test('loadedHandoffPayload carries the lineage within its budget, the older rema
   // The bound is a computation over the list already built, so a fault in either projection still
   // leaves only the shared error.
   const failing = async () => { throw new Error('transcript unreadable'); };
-  assert.deepEqual(await loadedHandoffPayload({ found: true, handoff_id: 7 }, { store, turnPageBuilder: failing, ...history }),
-    { found: true, handoff_id: 7, turn_page_error: 'turn_page_unavailable' });
+  assert.deepEqual(await loadedHandoffPayload({ found: true, handoff_id: 7 }, { store, historyNotesBuilder: failing, ...history }),
+    { found: true, handoff_id: 7, history_notes_error: 'history_notes_unavailable' });
   const unreadable = { ...store, listTurnNotes: () => { throw new Error('store unavailable'); } };
-  assert.deepEqual(await loadedHandoffPayload({ found: true, handoff_id: 7 }, { store: unreadable, turnPageBuilder, ...history }),
-    { found: true, handoff_id: 7, turn_page_error: 'turn_page_unavailable' });
+  assert.deepEqual(await loadedHandoffPayload({ found: true, handoff_id: 7 }, { store: unreadable, historyNotesBuilder, ...history }),
+    { found: true, handoff_id: 7, history_notes_error: 'history_notes_unavailable' });
 });
 
 test('isScoreMap accepts a plain object and rejects arrays, null and primitives', () => {

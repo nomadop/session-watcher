@@ -9,7 +9,7 @@ import { SETTINGS_ENTRY } from '../dsh/src/client/settings.js';
 import { SOURCE_FAILURES } from '../dsh/src/pi-ai-integration.js';
 import { OPTIONS, stubDocument, fakeCtx } from './helpers/dsh-client-context.js';
 
-const ACCEPTED = { showCompactionOption: false, compactionPreset: 'M2', subagentsInheritCompaction: false, bucketScoreCalibration: false, autoHandoff: false };
+const ACCEPTED = { showCompactionOption: false, compactionPreset: 'M2', reminderCadence: 'F100', subagentsInheritCompaction: false, bucketScoreCalibration: false, autoHandoff: false };
 const CATALOG = {
   default: { provider: 'p-main', model: 'm-one' }, routableProviders: ['p-main'],
   groups: [{ id: 'p-main', name: 'Main Provider', models: [{ id: 'm-one', name: 'Model One' }, { id: 'm-two', name: 'Model Two' }] }],
@@ -99,6 +99,44 @@ test('the page shows what the mirror accepted in DSH\'s own words and controls: 
   for (const name of ['Most aggressive', 'Aggressive', 'Balanced', 'Conservative', 'Most conservative']) assert.ok(words.includes(name), name);
 });
 
+test('the reminder cadence is a control of its own on the page, in the compaction policy\'s words: its five choices default to the balanced one, a choice the control makes stages in the draft and writes nothing, and a save writes that one field, fenced by the revision the staging began at, and leaves the compaction policy as it was', async (context) => {
+  const { entry, forms } = mounted(context);
+  const { form } = entry.options.inject();
+  const html = page(entry);
+  for (const key of ['settings.group.reminders', 'settings.cadence.title', 'settings.cadence.description']) assert.ok(html.includes(`${NS}:${key}`), key);
+  for (const id of ['F200', 'F150', 'F100', 'F075', 'F050']) assert.ok(html.includes(`${NS}:settings.cadence.${id}`), id);
+  assert.match(html, /<option value="F100" selected/);
+  // Apart from the Chinese and English names the policy's presets carry, the cadence has its own keys: the page holds no cadence under a preset's key.
+  assert.doesNotMatch(html, /monitor\.quote\.preset\.F/);
+  const words = renderToString(React.createElement(entry.component, { ...entry.options.inject(), t: key => en[key] })).replace(/<[^>]*>/g, ' ');
+  assert.doesNotMatch(words, /\bF(200|150|100|075|050)\b/, 'no internal id is shown as text');
+
+  // The control as the page hands it to React: a fresh instance of the page module is loaded under a recording `createElement`, the page is rendered with the real form, and the cadence select is the select the cadence row labels, whose own `onChange` is what a user's choice calls.
+  const created = [];
+  const createElement = React.createElement;
+  React.createElement = (...args) => { created.push(args); return createElement(...args); };
+  let Page;
+  try {
+    ({ CompactionSettings: Page } = await import(`../dsh/src/client/settings.js?recorded=${Math.random()}`));
+  } finally {
+    React.createElement = createElement;
+  }
+  renderToString(createElement(Page, { ...entry.options.inject(), t }));
+  const selects = created.filter(([type, props]) => type === 'select' && String(props['aria-labelledby']).endsWith('-cadence-title') && typeof props.onChange === 'function');
+  assert.equal(selects.length, 1, 'the page holds one cadence select');
+  const choose = (value) => { selects[0][1].onChange({ target: { value } }); };
+  choose('F200');
+  assert.equal(form.getSnapshot().dirty, true);
+  assert.match(page(entry), /<option value="F200" selected/, 'the draft shows before it is saved');
+  assert.deepEqual(forms.form.mutations, [], 'nothing was written');
+  forms.form.push({ revision: 9 });
+  assert.equal(await form.save(), true);
+  assert.deepEqual(forms.form.mutations, [{ ops: [{ op: 'set', path: ['reminderCadence'], value: 'F200' }], expectedRevision: 7 }]);
+  assert.deepEqual(forms.form.getSnapshot().value, { ...ACCEPTED, reminderCadence: 'F200' });
+  assert.match(page(entry), /<option value="M2" selected/, 'the compaction policy is as it was');
+  assert.match(page(entry), /<option value="F200" selected/);
+});
+
 test('before the mirror holds the settings the page shows its state and no control, and a read-only document shows its values with every control disabled', (t) => {
   for (const [status, key] of [['loading', 'settings.loading'], ['unavailable', 'settings.unavailable']]) {
     const { entry } = mounted(t, { forms: fakeConfigForms({ status, value: undefined, revision: undefined }) });
@@ -109,7 +147,7 @@ test('before the mirror holds the settings the page shows its state and no contr
   const { entry } = mounted(t, { forms: fakeConfigForms({ writable: false }) });
   const html = page(entry);
   assert.ok(html.includes(`${NS}:settings.readOnly`));
-  assert.equal((html.match(/<select[^>]*disabled/g) ?? []).length, 2);
+  assert.equal((html.match(/<select[^>]*disabled/g) ?? []).length, 3);
   assert.equal((html.match(/role="switch"[^>]*disabled|disabled[^>]*role="switch"/g) ?? []).length, 4);
 });
 

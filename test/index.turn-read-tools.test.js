@@ -5,8 +5,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 import { registerTurnReadTools } from '../index.js';
-import { HISTORY_EXCERPT_CHARS } from '../lib/turn-history-budget.js';
-import { UNUSABLE_POSITIONS_MESSAGE } from '../lib/turn-tool-recovery.js';
+import { HISTORY_RANGE_PATTERN } from '../lib/history-range.js';
+import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from '../lib/turn-tool-recovery.js';
+import { HISTORY_QUERY_LITERALS } from '../lib/turn-history-budget.js';
 
 const decoded = (result) => JSON.parse(result.content[0].text);
 
@@ -17,18 +18,18 @@ describe('registerTurnReadTools', () => {
   before(async () => {
     calls = [];
     const turnReadService = {
-      async turnPage(args) {
-        calls.push(['page', args]);
-        if (args.before === 'S9:999999') throw new Error('Omit before and start from the newest page.');
-        return { turn_page: 'page' };
+      async historyNotes(args) {
+        calls.push(['notes', args]);
+        if (args.range === 'S9') throw new Error('S9 is not in this lineage; its sessions are S1 to S2.');
+        return 'S1  log\n\nS1:1-2\n| notes';
       },
-      async turnSearch(args) {
-        calls.push(['search', args]);
-        return { found: false, recovery: 'locate' };
+      async historyGrep(args) {
+        calls.push(['grep', args]);
+        return 'no hit in S1';
       },
-      async turnLocate(args) {
+      async historyLocate(args) {
         calls.push(['locate', args]);
-        return { found: false, recovery: 'page' };
+        return 'no stored note mentions these';
       },
       async lineageHeadlines(args) {
         calls.push(['headlines', args]);
@@ -39,6 +40,7 @@ describe('registerTurnReadTools', () => {
     registerTurnReadTools({
       mcpServer, z, turnReadService,
       reply: (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj) }] }),
+      replyText: (text) => ({ content: [{ type: 'text', text }] }),
     });
 
     client = new Client({ name: 'turn-read-test-client', version: '0.0.0' });
@@ -51,20 +53,28 @@ describe('registerTurnReadTools', () => {
 
   test('the real MCP tool list exposes the read schemas', async () => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(({ name }) => name).sort(), ['lineage_headlines', 'turn_locate', 'turn_page', 'turn_search']);
-    const page = tools.find(({ name }) => name === 'turn_page');
-    const search = tools.find(({ name }) => name === 'turn_search');
-    const locate = tools.find(({ name }) => name === 'turn_locate');
+    assert.deepEqual(tools.map(({ name }) => name).sort(), ['history_grep', 'history_locate', 'history_notes', 'lineage_headlines']);
+    const notes = tools.find(({ name }) => name === 'history_notes');
+    const grepTool = tools.find(({ name }) => name === 'history_grep');
+    const locate = tools.find(({ name }) => name === 'history_locate');
     const headlines = tools.find(({ name }) => name === 'lineage_headlines');
-    assert.equal(typeof page.inputSchema.properties.before.pattern, 'string');
-    assert.equal(typeof search.inputSchema.properties.scope.pattern, 'string');
-    assert.notEqual(search.inputSchema.properties.scope.pattern, page.inputSchema.properties.before.pattern);
-    assert.deepEqual(search.inputSchema.required, ['q']);
+    assert.deepEqual(Object.keys(notes.inputSchema.properties), ['range']);
+    assert.equal(notes.inputSchema.properties.range.pattern, HISTORY_RANGE_PATTERN.source);
+    assert.equal(notes.inputSchema.required, undefined, 'the range is optional');
+    assert.deepEqual(Object.keys(grepTool.inputSchema.properties), ['q', 'range']);
+    assert.equal(grepTool.inputSchema.properties.range.pattern, HISTORY_RANGE_PATTERN.source);
+    assert.equal(grepTool.inputSchema.properties.range.description, notes.inputSchema.properties.range.description, 'the one range text');
+    assert.equal(grepTool.inputSchema.properties.q.type, 'array');
+    assert.equal(grepTool.inputSchema.properties.q.items.type, 'string');
+    assert.deepEqual(grepTool.inputSchema.required, ['q']);
+    assert.deepEqual(Object.keys(locate.inputSchema.properties), ['q', 'range']);
+    assert.equal(locate.inputSchema.properties.range.pattern, HISTORY_RANGE_PATTERN.source);
+    assert.equal(locate.inputSchema.properties.range.description, notes.inputSchema.properties.range.description, 'the one range text');
+    assert.equal(locate.inputSchema.properties.q.type, 'array');
+    assert.equal(locate.inputSchema.properties.q.items.type, 'string');
     assert.deepEqual(locate.inputSchema.required, ['q']);
     assert.deepEqual(headlines.inputSchema.required, ['k']);
     assert.deepEqual(Object.keys(headlines.inputSchema.properties), ['k']);
-    assert.equal(search.inputSchema.properties.q.maxLength, HISTORY_EXCERPT_CHARS);
-    assert.equal(locate.inputSchema.properties.q.maxLength, HISTORY_EXCERPT_CHARS);
     // Every tool and parameter description is the sole carrier of its own contract, and each one has to
     // survive the schema conversion to reach the client at all — a `.describe()` dropped from the
     // registration leaves every other assertion here green. What a description SAYS is not asserted:
@@ -72,11 +82,12 @@ describe('registerTurnReadTools', () => {
     // Testing), and a token check reddens when the wording improves while staying green when the
     // guidance behind it is gutted.
     const described = [
-      page.description, search.description, locate.description, headlines.description,
-      page.inputSchema.properties.before.description,
-      search.inputSchema.properties.q.description,
-      search.inputSchema.properties.scope.description,
+      notes.description, grepTool.description, locate.description, headlines.description,
+      notes.inputSchema.properties.range.description,
+      grepTool.inputSchema.properties.q.description,
+      grepTool.inputSchema.properties.range.description,
       locate.inputSchema.properties.q.description,
+      locate.inputSchema.properties.range.description,
       headlines.inputSchema.properties.k.description,
     ];
     for (const [i, description] of described.entries()) {
@@ -90,38 +101,74 @@ describe('registerTurnReadTools', () => {
   });
 
   test('successful calls dispatch through the registered handlers without changing arguments', async () => {
-    assert.deepEqual(decoded(await client.callTool({
-      name: 'turn_page', arguments: { before: 'S1:2' },
-    })), { turn_page: 'page' });
-    await client.callTool({ name: 'turn_search', arguments: { q: 'literal', scope: 'S1:2' } });
-    await client.callTool({ name: 'turn_locate', arguments: { q: 'term' } });
+    const notes = await client.callTool({ name: 'history_notes', arguments: { range: 'S1:2-S2' } });
+    assert.equal(notes.content[0].text, 'S1  log\n\nS1:1-2\n| notes', 'the notes come back as the text they are, not as JSON of it');
+    assert.equal(notes.isError, undefined);
+    assert.equal((await client.callTool({ name: 'history_grep', arguments: { q: ['literal', 'other'], range: 'S1:2-S2' } })).content[0].text, 'no hit in S1');
+    assert.equal((await client.callTool({ name: 'history_locate', arguments: { q: ['term', 'other'], range: 'S1:2-S2' } })).content[0].text, 'no stored note mentions these');
     assert.deepEqual(decoded(await client.callTool({
       name: 'lineage_headlines', arguments: { k: '1,4-6' },
     })), { lineage: [{ label: 'S1', headline: 'first' }] });
     assert.deepEqual(calls, [
-      ['page', { before: 'S1:2' }],
-      ['search', { q: 'literal', scope: 'S1:2' }],
-      ['locate', { q: 'term' }],
+      ['notes', { range: 'S1:2-S2' }],
+      ['grep', { q: ['literal', 'other'], range: 'S1:2-S2' }],
+      ['locate', { q: ['term', 'other'], range: 'S1:2-S2' }],
       ['headlines', { k: '1,4-6' }],
     ]);
   });
 
-  // The newest page is asked for with an empty object rather than by omitting `arguments` — the schema
-  // has no required field, so `{}` is the entire call. This is the shape the skill describes and the
-  // shape the manual check uses, so the handler receiving `{}` is pinned here rather than assumed.
-  test('an empty argument object reaches the page handler as an empty object', async () => {
-    assert.deepEqual(decoded(await client.callTool({ name: 'turn_page', arguments: {} })), { turn_page: 'page' });
-    assert.deepEqual(calls.at(-1), ['page', {}]);
+  // The whole lineage is asked for with an empty object rather than by omitting `arguments` — the schema
+  // has no required field, so `{}` is the entire call, and the handler receiving `{}` is pinned here rather than assumed.
+  test('an empty argument object reaches the notes handler as an empty object', async () => {
+    const empty = await client.callTool({ name: 'history_notes', arguments: {} });
+    assert.equal(empty.content[0].text, 'S1  log\n\nS1:1-2\n| notes');
+    assert.deepEqual(calls.at(-1), ['notes', {}]);
   });
 
-  test('blank q is rejected by both MCP schemas before either service method runs', async () => {
+  test('every form of range passes the schema, and one that is none is refused with the sentence for it before the service runs', async () => {
+    for (const range of ['S2', 'S2:880', 'S2:880-S6:4063', 'S2-S6', 'S2:880-S6', 'S2:880-900']) {
+      const count = calls.length;
+      assert.equal((await client.callTool({ name: 'history_notes', arguments: { range } })).isError, undefined, range);
+      assert.deepEqual(calls.at(-1), ['notes', { range }]);
+      assert.equal(calls.length, count + 1);
+    }
     const count = calls.length;
-    for (const name of ['turn_search', 'turn_locate']) {
-      const result = await client.callTool({ name, arguments: { q: '   ' } });
-      assert.equal(result.isError, true, name);
-      assert.equal(typeof result.content[0].text, 'string', name);
+    for (const range of ['', 's2', 'S', 'S2:', 'S2-', '-S2', 'S2:1-', 'S2 - S6', ' S2', 'S2:1-2-3', 'S2:-3', 'before', 3]) {
+      const result = await client.callTool({ name: 'history_notes', arguments: { range } });
+      assert.equal(result.isError, true, JSON.stringify(range));
+      assert.ok(result.content[0].text.includes(INVALID_RANGE_MESSAGE) || typeof range !== 'string', JSON.stringify(range));
     }
     assert.equal(calls.length, count);
+  });
+
+  test('a q that is no query is refused by the schema of the search and of the locate with the sentence for it, before a service method runs', async () => {
+    const count = calls.length;
+    const crowd = Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`);
+    for (const name of ['history_grep', 'history_locate']) {
+      for (const q of [[], [''], ['   '], ['a', '\n'], crowd, ['x'.repeat(5000)], 'text', [1]]) {
+        const result = await client.callTool({ name, arguments: { q } });
+        assert.equal(result.isError, true, `${name} ${JSON.stringify(q)?.slice(0, 40)}`);
+        assert.ok(result.content[0].text.includes(HISTORY_QUERY_MESSAGE) || !(Array.isArray(q) && q.every(item => typeof item === 'string')), `${name} ${JSON.stringify(q)?.slice(0, 40)}`);
+      }
+      assert.equal((await client.callTool({ name, arguments: {} })).isError, true, name);
+    }
+    assert.equal(calls.length, count);
+  });
+
+  test('a range of the grep and of the locate schema is the one grammar of the notes schema', async () => {
+    for (const [name, kind] of [['history_grep', 'grep'], ['history_locate', 'locate']]) {
+      for (const range of ['S2', 'S2:880-S6:4063', 'S2-S6']) {
+        assert.equal((await client.callTool({ name, arguments: { q: ['x'], range } })).isError, undefined, `${name} ${range}`);
+        assert.deepEqual(calls.at(-1), [kind, { q: ['x'], range }]);
+      }
+      const count = calls.length;
+      for (const range of ['', 's2', 'S2:', 'S2:1-', 'before']) {
+        const result = await client.callTool({ name, arguments: { q: ['x'], range } });
+        assert.equal(result.isError, true, `${name} ${JSON.stringify(range)}`);
+        assert.ok(result.content[0].text.includes(INVALID_RANGE_MESSAGE), `${name} ${JSON.stringify(range)}`);
+      }
+      assert.equal(calls.length, count);
+    }
   });
 
   test('a k that breaks the position grammar is refused by the schema with a readable message, and no service method runs', async () => {
@@ -136,23 +183,9 @@ describe('registerTurnReadTools', () => {
     assert.equal(calls.length, count);
   });
 
-  test('a thrown address recovery reaches the caller as the SDK isError envelope', async () => {
-    const result = await client.callTool({
-      name: 'turn_page', arguments: { before: 'S9:999999' },
-    });
+  test('a thrown sentence reaches the caller as the SDK isError envelope', async () => {
+    const result = await client.callTool({ name: 'history_notes', arguments: { range: 'S9' } });
     assert.equal(result.isError, true);
-    assert.equal(result.content[0].text, 'Omit before and start from the newest page.');
-  });
-
-  test('a bare session label passes the page schema and is refused as a search scope', async () => {
-    const count = calls.length;
-    assert.deepEqual(decoded(await client.callTool({
-      name: 'turn_page', arguments: { before: 'S2' },
-    })), { turn_page: 'page' });
-    assert.deepEqual(calls.at(-1), ['page', { before: 'S2' }]);
-
-    const refused = await client.callTool({ name: 'turn_search', arguments: { q: 'literal', scope: 'S2' } });
-    assert.equal(refused.isError, true);
-    assert.equal(calls.length, count + 1);   // search 的服务方法一次都没跑
+    assert.equal(result.content[0].text, 'S9 is not in this lineage; its sessions are S1 to S2.');
   });
 });

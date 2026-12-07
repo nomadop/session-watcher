@@ -1,11 +1,12 @@
 // test/turn-history-budget.test.js — the sizing primitives every Turn History read is measured and cut
-// with: the excerpt/query character limit, the read token budget, UTF-16-safe slicing, the truncation
+// with: the read token budget, the query literal limit, UTF-16-safe slicing, the truncation
 // marker, wire sizing, and token-bounded truncation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HISTORY_EXCERPT_CHARS,
+  HISTORY_QUERY_LITERALS,
   HISTORY_TOKEN_BUDGET,
+  estimateTextTokens,
   estimateWireTokens,
   isWithinHistoryBudget,
   safePrefix,
@@ -16,13 +17,7 @@ import {
 import { charsToTokens, countsToTokens } from '../lib/token-estimate.js';
 import { DEFAULT_CTP } from '../lib/constants.js';
 
-// ── The two bounds ─────────────────────────────────────────────────────────────
-
-test('the excerpt limit contains a maximal query whole', () => {
-  const q = 'q'.repeat(HISTORY_EXCERPT_CHARS);
-  // The hit span is contained first, so a query at the limit still fits inside one excerpt window.
-  assert.equal(safePrefix(q, HISTORY_EXCERPT_CHARS), q);
-});
+// ── The budget ─────────────────────────────────────────────────────────────
 
 test('the budget admits its own boundary and rejects one token past it', () => {
   assert.equal(isWithinHistoryBudget(0), true);
@@ -65,7 +60,7 @@ test('truncationMarker counts the length BEFORE the cut', () => {
 // ── wire sizing ────────────────────────────────────────────────────────────────
 
 test('estimateWireTokens measures the JSON a response actually sends', () => {
-  const payload = { turn_page: 'S1:4 | U: hello' };
+  const payload = { history_notes: 'S1:4 U: hello' };
   assert.equal(
     estimateWireTokens(payload, DEFAULT_CTP),
     Math.round(charsToTokens(JSON.stringify(payload), DEFAULT_CTP)),
@@ -76,6 +71,17 @@ test('estimateWireTokens grows with the payload it is given', () => {
   const small = estimateWireTokens({ a: 'x' }, DEFAULT_CTP);
   const large = estimateWireTokens({ a: 'x'.repeat(4000) }, DEFAULT_CTP);
   assert.ok(large > small);
+});
+
+test('estimateTextTokens measures the text as it stands, with no JSON around it', () => {
+  const text = 'line one\n"quoted"\n日本語';
+  assert.equal(estimateTextTokens(text, DEFAULT_CTP), Math.round(charsToTokens(text, DEFAULT_CTP)));
+  assert.ok(estimateTextTokens(text, DEFAULT_CTP) < estimateWireTokens(text, DEFAULT_CTP), 'the JSON of it is longer');
+  assert.equal(estimateTextTokens('', DEFAULT_CTP), 0);
+});
+
+test('a query is at most HISTORY_QUERY_LITERALS literals', () => {
+  assert.equal(HISTORY_QUERY_LITERALS, 8);
 });
 
 // ── token-bounded truncation ───────────────────────────────────────────────────

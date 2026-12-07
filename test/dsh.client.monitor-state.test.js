@@ -331,7 +331,7 @@ test('an elapsed span reads whole milliseconds under a second, seconds to a tent
 // ── Handoff rows ──────────────────────────────────────────────────────────────
 
 /** The turns a handoff's detail lists, as the host's `turns` give them. */
-const turnsOf = (...records) => records.map(([user, note, address = null, rows = []]) => ({ address, user, note, rows }));
+const turnsOf = (...blocks) => blocks.map(([users, note, address = null]) => ({ address, users, note }));
 
 test('a handoff row, its content row and its turn rows have identities of their own, by kind and the handoff id and the turn\'s place in it, and none shares an identity with an attempt\'s row of the same id', () => {
   const rows = [
@@ -372,7 +372,7 @@ test('the handoffs and the attempts are listed in one order by id, each group by
 
 test('a handoff group is closed unless the user opened it, and open it lists its content row and then a row per turn of its loaded detail, none before the turns arrive', () => {
   const handoffs = [handoffRow(5)];
-  const turnsByHandoff = { 5: turnsOf(['first', 'note one'], ['second', null]) };
+  const turnsByHandoff = { 5: turnsOf([['first'], 'note one'], [['second'], 'note two']) };
   const closed = flattenRows([], {}, createViewState(), handoffs, turnsByHandoff);
   assert.deepEqual(identities(closed), ['handoff:5']);
   assert.equal(closed[0].open, false);
@@ -387,7 +387,7 @@ test('a handoff group is closed unless the user opened it, and open it lists its
   assert.deepEqual(identities(flattenRows([], {}, state, handoffs)), ['handoff:5', 'content:5'], 'a detail not loaded yet lists no turns');
   assert.deepEqual(identities(flattenRows([], {}, state, handoffs, { 5: [] })), ['handoff:5', 'content:5', 'placeholder:5'], 'a loaded list of no turns says so');
   assert.equal(identities(flattenRows([], {}, state, handoffs, turnsByHandoff)).includes('turn:5:0'), true, 'a turn keeps its identity whatever its place in the list');
-  assert.deepEqual(identities(flattenRows([attemptRow(1)], {}, state, [handoffRow(5), handoffRow(6)], { 5: turnsByHandoff[5], 6: turnsOf(['x', 'y']) })), ['attempt:1', 'handoff:5', 'content:5', 'turn:5:0', 'turn:5:1', 'handoff:6'], 'a closed handoff lists none of its turns');
+  assert.deepEqual(identities(flattenRows([attemptRow(1)], {}, state, [handoffRow(5), handoffRow(6)], { 5: turnsByHandoff[5], 6: turnsOf([['x'], 'y']) })), ['attempt:1', 'handoff:5', 'content:5', 'turn:5:0', 'turn:5:1', 'handoff:6'], 'a closed handoff lists none of its turns');
 });
 
 test('an open group whose leaves are being read, could not be read or are none lists one placeholder row in their place, after its call or content row, and a ready list of leaves replaces it', () => {
@@ -405,7 +405,7 @@ test('an open group whose leaves are being read, could not be read or are none l
     assert.equal(turns[2].handoff, turns[0].handoff, 'and the handoff');
   }
   assert.deepEqual(placeholders(flattenRows([attemptRow(1)], { 1: [slotRow(10)] }, attempt)), [], 'a list of slots has no placeholder');
-  assert.deepEqual(placeholders(flattenRows([], {}, handoff, [handoffRow(5)], { 5: turnsOf(['first', null]) })), [], 'nor has a list of turns');
+  assert.deepEqual(placeholders(flattenRows([], {}, handoff, [handoffRow(5)], { 5: turnsOf([['first'], 'a note']) })), [], 'nor has a list of turns');
   assert.deepEqual(placeholders(flattenRows([attemptRow(1)], {}, attempt)), [], 'a list never asked for has none');
   assert.deepEqual(placeholders(flattenRows([], {}, handoff, [handoffRow(5)])), []);
 });
@@ -437,19 +437,17 @@ test('a handoff previews its next task, folded and not cut, and the preview is t
   assert.deepEqual(previews(' \n '), [{ output: null }, { output: null }], 'a blank next task is no text to show');
 });
 
-test('a turn previews its user text on the left and its note on the right, each folded to one line and cut like a slot\'s sides, and no note and an empty note are told apart by the row\'s own note', () => {
+test('a block previews its user texts end to end on the left and its note on the right, each folded to one line and cut like a slot\'s sides, a block with no user row an empty left side', () => {
   const state = reduceView(createViewState(), { type: 'toggle', handoffId: 5, open: false });
   const long = `${'word '.repeat(PREVIEW_CHARS)}end`;
-  const turns = turnsOf(['ask\nmore', 'did\nit'], [long, long], ['asked', null], ['asked', '']);
+  const turns = turnsOf([['ask\nmore', 'and this'], 'did\nit'], [[long], long], [[], 'a note'], [['asked'], '']);
   const rows = flattenRows([], {}, state, [handoffRow(5)], { 5: turns }).filter(row => row.kind === 'turn');
-  assert.deepEqual(rows[0].preview, { input: 'ask more', output: 'did it' });
+  assert.deepEqual(rows[0].preview, { input: 'ask more and this', output: 'did it' });
   assert.equal(rows[1].preview.input, previewOf(long));
   assert.equal(rows[1].preview.output, previewOf(long));
   assert.ok(rows[1].preview.output.endsWith('…'), 'a side is cut');
-  assert.deepEqual(rows[2].preview, { input: 'asked', output: '' });
+  assert.deepEqual(rows[2].preview, { input: '', output: 'a note' });
   assert.deepEqual(rows[3].preview, { input: 'asked', output: '' });
-  assert.equal(rows[2].turn.note, null);
-  assert.equal(rows[3].turn.note, '');
 });
 
 test('a handoff\'s segment is the epoch count its row records plus one', () => {
@@ -588,7 +586,7 @@ test('a compaction the filter hides still pays back the ones it lists: the steps
 test('a group the filter hides lists none of its leaves and keeps its choice of open: it is open again where the filter lists it again', () => {
   const { attempts, handoffs } = mixed();
   const slots = { 1: [slotRow(10)], 2: [slotRow(20)] };
-  const turns = { 5: [{ address: null, user: 'u', note: null, rows: [] }] };
+  const turns = { 5: turnsOf([['u'], 'n']) };
   let state = filtering({ type: 'toggle', attemptId: 1, open: false }, { type: 'toggle', handoffId: 5, open: false });
   const before = identities(flattenRows(attempts, slots, state, handoffs, turns));
   assert.deepEqual(before, ['attempt:1', 'call:1', 'slot:1:10', 'attempt:2', 'settlement:5', 'handoff:5', 'content:5', 'turn:5:0', 'handoff:7', 'attempt:9']);
@@ -676,14 +674,4 @@ test('a calibration is of the category score and of all, and the warning filter 
   const only = flattenRows(attempts, {}, filtering(category('score')), handoffs, {}, scores);
   assert.deepEqual(identities(only), statuses.map((_, at) => `score:${at + 1}`), 'the category lists no compaction, handoff or settlement');
   assert.deepEqual(identities(flattenRows(attempts, {}, filtering(WARNED), handoffs, {}, scores)).filter(identity => identity.startsWith('score:')), ['score:7', 'score:8', 'score:9', 'score:10']);
-});
-
-test('a turn of carrier rows with no note previews its rows where a turn of a note previews the note, and the rows of a turn with a note are not its preview', () => {
-  const rows = [{ text: 'seq 4, 5: edited a.js', user: false }, { text: 'write the handoff', user: true }];
-  const turns = { 5: turnsOf(['ask', null, 'S1:3', rows], ['asked', 'a note', 'S1:9', rows]) };
-  const state = reduceView(createViewState(), { type: 'toggle', handoffId: 5, open: false });
-
-  const previews = flattenRows([], {}, state, [handoffRow(5)], turns).filter(row => row.kind === 'turn').map(row => row.preview);
-
-  assert.deepEqual(previews, [{ input: 'ask', output: 'seq 4, 5: edited a.js write the handoff' }, { input: 'asked', output: 'a note' }]);
 });

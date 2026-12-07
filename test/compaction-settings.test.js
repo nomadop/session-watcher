@@ -2,10 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createSettingsDraft, PRESET_IDS } from '../public/lib/compactionSettings.js';
+import { createSettingsDraft, PRESET_IDS, CADENCE_IDS } from '../public/lib/compactionSettings.js';
 import { KAPPA_PRESETS } from '../lib/inner-seal/quote.js';
+import { DEFAULT_WALLET_CADENCE, WALLET_CADENCES } from '../lib/wallet-cadence.js';
 
-const ACCEPTED = Object.freeze({ showCompactionOption: false, compactionPreset: 'M2', summaryFallbackModel: null, subagentsInheritCompaction: false, bucketScoreCalibration: false, autoHandoff: false });
+const ACCEPTED = Object.freeze({ showCompactionOption: false, compactionPreset: 'M2', reminderCadence: 'F100', summaryFallbackModel: null, subagentsInheritCompaction: false, bucketScoreCalibration: false, autoHandoff: false });
 const BACKUP = Object.freeze({ provider: 'p-backup', model: 'm-backup' });
 
 // A settings capability over one accepted state: `write(changes, revision)` rejects, folds the changes into the state and bumps its revision, or answers and leaves the mirror as it was, as `outcome` says (`refuse` and `ignore` are the host's refusal and an answer its mirror does not show); `hold` leaves the write pending until the test settles the entry it pushes on `held`.
@@ -47,6 +48,22 @@ test('before the host serves the settings nothing is editable and no value is ma
   assert.equal(summaryFallbackModel, null);
   assert.deepEqual(PRESET_IDS, ['E2', 'W2', 'M2', 'S3', 'X3']);
   assert.deepEqual(PRESET_IDS, Object.keys(KAPPA_PRESETS), 'the form offers exactly the presets the host prices a quote under, in their order');
+  assert.deepEqual(CADENCE_IDS, Object.keys(WALLET_CADENCES), 'the form offers exactly the cadences `lib/` holds, in their order');
+  assert.equal(ACCEPTED.reminderCadence, DEFAULT_WALLET_CADENCE);
+});
+
+test('the reminder cadence is a setting of its own: a cadence id stages and saves as that one field, a value the table does not hold is refused, and the compaction policy is not touched', async () => {
+  const settings = fakeSettings();
+  const draft = createSettingsDraft({ settings, models: NO_MODELS });
+  for (const value of ['F200', 'F150', 'F075', 'F050']) assert.equal(draft.set('reminderCadence', value), true, value);
+  for (const value of ['M2', 'F300', 'f200', '', 2, null]) assert.equal(draft.set('reminderCadence', value), false, String(value));
+  assert.equal(draft.set('reminderCadence', 'F100'), true);
+  assert.equal(draft.getSnapshot().dirty, false, 'the accepted cadence is no change');
+  assert.equal(draft.set('reminderCadence', 'F200'), true);
+  assert.equal(draft.getSnapshot().values.compactionPreset, ACCEPTED.compactionPreset);
+  assert.equal(await draft.save(), true);
+  assert.deepEqual(settings.writes, [{ changes: { reminderCadence: 'F200' }, expected: 4 }]);
+  assert.deepEqual(draft.getSnapshot().values, { ...ACCEPTED, reminderCadence: 'F200' });
 });
 
 test('an edit stages over the accepted values and nothing is written: it shows in the values and marks the form dirty, setting a field back to what is accepted clears it, and a value the field cannot hold or a read-only document is refused', () => {

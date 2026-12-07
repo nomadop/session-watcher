@@ -39,7 +39,7 @@ test('a reminder belongs to the epoch its own sample states: one recorded after 
   runShippedScenario(t, 'gate-epoch-and-cold', CHECKOUT, GATE);
 });
 
-test('under the inner mode the gate asks at the step whose quote seals, before the summary: a CONTINUE leaves the seal, a HANDOFF takes the one summary under the quote and seals nothing while the switch stands, a switch turned off meanwhile leaves the quote\'s seal, a cancel that comes with the verdict ends the turn before any summary and leaves the verdict, a failing gate ends the turn before any summary, and a paused skeleton\'s summary asks nothing', SHIPPED, (t) => {
+test('under the inner mode the gate asks at the step whose quote seals, before the summary: a CONTINUE leaves the seal, a HANDOFF summarizes and seals nothing while the switch stands, a switch turned off meanwhile leaves the quote\'s seal, a cancel that comes with the verdict ends the turn before any summary and leaves the verdict, a failing gate ends the turn before any summary, and a paused skeleton\'s summary asks nothing', SHIPPED, (t) => {
   runShippedScenario(t, 'gate-inner', CHECKOUT, GATE);
 });
 
@@ -49,4 +49,12 @@ test('the pending reminder is the log\'s alone: with the monitor\'s projection r
 
 test('a verdict consumes a reminder only as a record of the gate that names a reminder of the open epoch: a call of another purpose carrying the member, a gate record naming no reminder and one with no decision leave it pending until the gate\'s own verdict', SHIPPED, (t) => {
   runShippedScenario(t, 'gate-verdict-validity', CHECKOUT, GATE);
+});
+
+test('a wallet reminder whose append the log refuses is tried again at each pre-step, ahead of the gate: a refused retry leaves the step to go on, and the one the log takes is judged by the gate and stands once', SHIPPED, (t) => {
+  runShippedScenario(t, 'reminder-record-retried', CHECKOUT, GATE);
+});
+
+test('a wallet reminder the log took at the first append is not appended again by a later pre-step', SHIPPED, (t) => {
+  runShippedScenario(t, 'reminder-record-not-repeated', CHECKOUT, GATE);
 });

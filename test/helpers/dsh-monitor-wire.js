@@ -132,8 +132,8 @@ export const handoffPayload = (row, overrides = {}) => ({
   skills: [],
   files: [{ path: '/work/a.js', total: 12, runs: [{ offset: 3, lines: [{ number: 3, text: 'const a = 1;' }] }] }],
   lineage: [{ label: 'S1', headline: 'first session' }, { label: 'S2-S3', omitted: true }],
-  turnPage: 'S1:1 U: first\nS1:1 A: note',
-  turns: [{ address: 'S1:1', user: 'first\nline', note: 'a note', rows: [] }, { address: null, user: 'second', note: null, rows: [] }],
+  historyNotes: 'S1  locator\n\nS1:1-2\nS1:1 U: first\n| a note',
+  turns: [{ address: 'S1:1-2', users: ['first\nline'], note: 'a note' }, { address: null, users: [], note: 'second note' }],
   followUp: 'Handoff "tok-abc" is loaded.',
   ...overrides,
 });

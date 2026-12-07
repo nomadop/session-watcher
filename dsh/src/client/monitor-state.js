@@ -220,6 +220,7 @@ export function visibleScores(scores, { category, warned }) {
 }
 
 export const isGateWarned = ({ status }) => status === 'failed';
+export const isWalletAlertWarned = ({ lamp }) => lamp !== 'green';
 
 /**
  * The host's rows in one order by native event seq, under the view `state`.
@@ -227,11 +228,11 @@ export const isGateWarned = ({ status }) => status === 'failed';
  * and, where the open, committed attempt has a slot list, its slots in source order.
  * Calibration, handoff check and wallet alarm rows each get their segment and ordinal from `ordinalsOf` over their own unfiltered list.
  * Each handoff has its own row `{ identity, kind: 'handoff', handoff, open, preview }`, in front of it, whether it is open or not, the settlement row `{ identity, kind: 'settlement', handoff, settlement }` of the segment it cleared where `settlementsOf` has one, and an open one its content row `{ identity, kind: 'content', handoff, preview }`
- * and, only where it has an entry in `turnsByHandoff` (the turns lists by handoff id), a turn row `{ identity, kind: 'turn', handoff, at, turn, preview }` per turn in page order, `turn` the host's `{ address, user, note, rows }` and `at` its place among them.
+ * and, only where it has an entry in `turnsByHandoff` (the turns lists by handoff id), a turn row `{ identity, kind: 'turn', handoff, at, turn, preview }` per block in page order, `turn` the host's `{ address, users, note }` and `at` its place among them.
  * An entry is the list itself or, while the list is being read or where it could not be read, `LEAVES_LOADING` or `LEAVES_FAILED`; an open group whose entry is one of those or an empty list has one placeholder row `{ identity, kind: 'placeholder', attempt | handoff, state }` in the place of its leaves, `state` being `loading`, `failed` or `empty`; a group with no entry, and a compaction that is not committed, has none.
  * Every group is closed unless the user opened it.
- * The filter shows attempt and handoff groups from `visibleGroups`, calibrations from `visibleScores`, handoff checks in All and Handoffs (only failures under Warnings only), and wallet alerts only in All, with or without Warnings only. Warnings only also hides unmarked call and slot rows; numbers, statuses and settlements still use the unfiltered lists.
- * `preview` is of an attempt or its call `{ output }`, the one-line response as the host displays it, `outputDisplay`, else the raw `output` of a host that sent none (null where there is no text to show), a reason in its place where the attempt failed or was cancelled; of a handoff or its content row `{ output }`, its next task in the same way; of a slot `{ input, output }`, its source as the host displays it, `inputDisplay`, else its `input`, and its C string; of a turn `{ input, output }`, its user text and its note, else its carrier rows' texts, an empty string for neither.
+ * The filter shows attempt and handoff groups from `visibleGroups`, calibrations from `visibleScores`, handoff checks in All and Handoffs (only failures under Warnings only), and wallet alerts only in All (except sweet-zone alerts under Warnings only). Warnings only also hides unmarked call and slot rows; numbers, statuses and settlements still use the unfiltered lists.
+ * `preview` is of an attempt or its call `{ output }`, the one-line response as the host displays it, `outputDisplay`, else the raw `output` of a host that sent none (null where there is no text to show), a reason in its place where the attempt failed or was cancelled; of a handoff or its content row `{ output }`, its next task in the same way; of a slot `{ input, output }`, its source as the host displays it, `inputDisplay`, else its `input`, and its C string; of a turn `{ input, output }`, its user texts end to end and its note.
  */
 export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}, scores = [], walletAlerts = [], gates = []) {
   const ordinals = ordinalsOf(attempts);
@@ -244,11 +245,12 @@ export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turn
   const shown = visibleGroups(attempts, handoffs, state.filter);
   const { category, warned } = state.filter;
   const visibleGates = !inCategory(category, 'handoff') ? [] : warned ? gates.filter(isGateWarned) : gates;
+  const visibleAlerts = category !== 'all' ? [] : warned ? walletAlerts.filter(isWalletAlertWarned) : walletAlerts;
   const groups = [
     ...shown.attempts.map(attempt => ({ id: attempt.id, attempt })), ...shown.handoffs.map(handoff => ({ id: handoff.id, handoff })),
     ...visibleScores(scores, state.filter).map(score => ({ id: score.id, score })),
     ...visibleGates.map(gate => ({ id: gate.id, gate })),
-    ...(category === 'all' ? walletAlerts.map(walletAlert => ({ id: walletAlert.id, walletAlert })) : []),
+    ...visibleAlerts.map(walletAlert => ({ id: walletAlert.id, walletAlert })),
   ].sort((a, b) => a.id - b.id);
   const rows = [];
   for (const { id, attempt, handoff, score, gate, walletAlert } of groups) {
@@ -278,7 +280,7 @@ export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turn
         handoff,
         at,
         turn,
-        preview: { input: previewOf(turn.user), output: previewOf(turn.note ?? turn.rows.map(({ text }) => text).join(' ')) },
+        preview: { input: previewOf(turn.users.join(' ')), output: previewOf(turn.note) },
       })));
       continue;
     }

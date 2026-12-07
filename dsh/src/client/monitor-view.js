@@ -4,7 +4,7 @@ import { ACTIVE_STATUSES } from './monitor-store.js';
 import { CallDetail, SlotDetail, HandoffDetail, ScoreDetail, GateDetail, TurnDetail, SettlementDetail, CurrentSettlementDetail, CurrentFilesDetail, DetailBody, SLOTS_ENDPOINT } from './monitor-drawer.js';
 import { Notice, useResult } from './monitor-handle.js';
 import {
-  createViewState, reduceView, flattenRows, visibleGroups, isOpen, hasSlotWarnings, isScoreWarned, isGateWarned, FILTER_CATEGORIES, LEAVES_LOADING, LEAVES_FAILED, slotTitleOf, displaySegmentOf, NOT_AVAILABLE, PART_SEPARATOR, DRAWER_MIN_WIDTH, DRAWER_MAX_WIDTH, DRAWER_KEY_STEP,
+  createViewState, reduceView, flattenRows, visibleGroups, isOpen, hasSlotWarnings, isScoreWarned, isGateWarned, isWalletAlertWarned, FILTER_CATEGORIES, LEAVES_LOADING, LEAVES_FAILED, slotTitleOf, displaySegmentOf, NOT_AVAILABLE, PART_SEPARATOR, DRAWER_MIN_WIDTH, DRAWER_MAX_WIDTH, DRAWER_KEY_STEP,
 } from './monitor-state.js';
 import { ordinalsOf, paybackOf, settlementsOf } from '../../../public/lib/compactionEconomics.js';
 import { settlementViewOf } from './monitor-recall-model.js';
@@ -42,10 +42,9 @@ function titleOf(row, t) {
   }
 }
 
-// The neutral marker a row's right side shows in place of text it has none of: a slot's empty C string, and a turn's missing note, where it has no carrier rows either, or empty one.
+// The neutral marker a row's right side shows in place of text it has none of: a slot's empty C string, and a block's empty note.
 function emptyMarkerOf(row, t) {
   if (row.kind === 'slot' && row.slot.output === '') return t('monitor.slot.empty');
-  if (row.kind === 'turn' && row.turn.note === null && row.turn.rows.length === 0) return t('monitor.handoff.turn.noNote');
   if (row.kind === 'turn' && row.turn.note === '') return t('monitor.slot.empty');
   return null;
 }
@@ -86,7 +85,7 @@ function MonitorRow({ row, selected, now, dispatch, t }) {
   }
   const title = titleOf(row, t);
   if (kind === 'wallet-alert') {
-    props['data-sw-attention'] = '';
+    if (isWalletAlertWarned(row.walletAlert)) props['data-sw-attention'] = '';
     return h('div', props, h(RowHead, { title, parts: walletAlertMetaParts(row.walletAlert, t), t }));
   }
   const preview = row.preview === undefined ? null : h(Preview, { preview: row.preview, empty: emptyMarkerOf(row, t) });

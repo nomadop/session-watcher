@@ -40,7 +40,7 @@ The **SW Meter** tab in the conversation view shows the position chart and its v
 
 1. Ask the agent to use the `sw-handoff` skill. It picks only the files and skills the next task needs in hand, writes a summary and the next task, and answers with a token.
 2. Type `/sw-continue` in the Web composer. It clears the session in place and loads the newest handoff this session prepared.
-3. The agent carries on from the next step, unless the task left a question open. The kept files are read from disk as they are now; the summary, the latest lineage headlines and the newest turns come back with the handoff.
+3. The agent carries on from the next step, unless the task left a question open. The kept files are read from disk as they are now; the summary, the latest lineage headlines and the notes of the newest history come back with the handoff.
 
 ![A handoff prepared with sw-handoff, then /sw-continue resuming the task](assets/handoff-loop.gif)
 
@@ -60,7 +60,7 @@ This is a session with automatic handoff on. In segment #1 the alert is followed
 
 ## The SW Events tab
 
-The **SW Events** tab in the conversation view lists the session's alerts, handoff checks, handoffs, compactions and resource calibrations in the order they happened. It filters by category, and **Warnings only** narrows it further while every alert stays listed under All. The current segment's settlement and files open from its top right.
+The **SW Events** tab in the conversation view lists alerts, handoff checks, handoffs, compactions and resource calibrations in order. See the [SW Events docs](https://nomadop.github.io/session-watcher/docs/dsh/#sw-events) for filters and step numbers.
 
 ## Inner compaction
 

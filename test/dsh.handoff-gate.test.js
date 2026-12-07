@@ -1,15 +1,14 @@
-// The pure parts of the wallet reminders' gate (`dsh/src/handoff-gate.js`): the pending reminder read from the facts of a session's events, the tail the gate sends and the reply. The gate's request, record and effects run through the real loop (`dsh.auto-handoff-gate.integration.test.js`).
+// The pure parts of the wallet reminders' gate (`dsh/src/handoff-gate.js`): the pending reminder and the handoff's phase read from the facts of a session's events, the tail the gate sends and the reply. The gate's request, record and effects run through the real loop (`dsh.auto-handoff-gate.integration.test.js`).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { advanceOf, createHandoffGate, GATE_TAIL, GATE_TAIL_STRICT, gateReplyOf, pendingAlertOf } from '../dsh/src/handoff-gate.js';
+import { createHandoffGate, GATE_TAIL, GATE_TAIL_STRICT, gateReplyOf, handoffPhaseOf, pendingAlertOf } from '../dsh/src/handoff-gate.js';
 
-const none = { epoch: false, marker: null, summarized: false, scored: false, autoEntry: false, walletAlert: null, gateVerdict: null };
+const none = { epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: null, gateVerdict: null, skeletonCall: null, prepareCall: null, succeeded: null, ready: null };
 const alert = (epoch, lap, lamp = 'green') => ({ ...none, walletAlert: { epoch, lap, lamp } });
 const verdict = (alertSeq, decision = 'CONTINUE') => ({ ...none, gateVerdict: { alertSeq, decision } });
 const handoff = alertSeq => verdict(alertSeq, 'HANDOFF');
 const summarized = { ...none, summarized: true };
-const scored = { ...none, scored: true };
 const carrier = { ...none, marker: 'carrier' };
 const payload = { ...none, marker: 'payload' };
 const entry = { ...none, autoEntry: true };
@@ -52,74 +51,88 @@ test('only the one word is a reply, whatever white space surrounds it', () => {
   for (const text of ['CONTINUE', 'HANDOFF', 'do not handoff', 'DO HANDOFF.', 'DO  HANDOFF', '```\nDO HANDOFF\n```', '', undefined]) assert.equal(gateReplyOf(text), undefined, String(text));
 });
 
-// ── The handoff a verdict started ────────────────────────────────────────────────────────────────────────────
+// ── The phase of a handoff ───────────────────────────────────────────────────────────────────────────────────
 
-// The advance over the index `entries` and the surface `nodes`.
-const advance = (entries, nodes = []) => advanceOf(indexOf(entries), nodes);
+// The phase over the index `entries` and the surface `nodes`.
+const phaseOf = (entries, nodes = []) => handoffPhaseOf(indexOf(entries), nodes);
+const NONE = { phase: 'none', pauseSeq: null };
+const JUDGED = { phase: 'judged', pauseSeq: null };
+const ENTERED = { phase: 'entered', pauseSeq: null };
+// A logged `tool/call` of the skeleton or of the preparation, and a result that succeeded, naming the call it answers by its id and its seq.
+const skeletonCall = callId => ({ ...none, skeletonCall: callId });
+const prepareCall = callId => ({ ...none, prepareCall: callId });
+const succeeded = (callId, callSeq, rest = {}) => ({ ...none, succeeded: { callId, callSeqs: [callSeq] }, ...rest });
+const readyResult = (callId, callSeq) => succeeded(callId, callSeq, { ready: { callId, token: 'amber-falcon' } });
 
-test('only a HANDOFF verdict of a reminder of the open epoch starts a handoff, which stands as the verdict\'s own seq and the reminder it names', () => {
-  assert.equal(advance([[1, alert(0, 1)]]), null, 'a reminder with no verdict');
-  assert.equal(advance([[1, alert(0, 1)], [2, verdict(1)]]), null, 'a CONTINUE');
-  assert.deepEqual(advance([[1, alert(0, 1)], [2, handoff(1)]]), { alertSeq: 1, verdictSeq: 2, scored: false, summarized: false, injected: false });
-  assert.equal(advance([[1, alert(0, 1)], [2, boundary], [3, handoff(1)]]), null, 'a reminder of the epoch that ended');
-  assert.equal(advance([[2, handoff(1)]]), null, 'a verdict that names no reminder');
+test('no HANDOFF of a reminder of the open epoch is no handoff: no verdict, a CONTINUE, a reminder of the epoch that ended and a verdict that names no reminder', () => {
+  assert.deepEqual(phaseOf([[1, alert(0, 1)]]), NONE);
+  assert.deepEqual(phaseOf([[1, alert(0, 1)], [2, verdict(1)]]), NONE);
+  assert.deepEqual(phaseOf([[1, alert(0, 1)], [2, boundary], [3, handoff(1)]]), NONE);
+  assert.deepEqual(phaseOf([[2, handoff(1)]]), NONE);
 });
 
-test('the newest verdict of the open epoch decides, whatever the order of the index, and a reminder newer than the verdict leaves the handoff standing', () => {
-  assert.equal(advance([[1, alert(0, 1)], [2, handoff(1)], [3, alert(0, 2)], [4, verdict(3)]]), null, 'a later CONTINUE');
-  assert.deepEqual(advance([[1, alert(0, 1)], [2, verdict(1)], [3, alert(0, 2)], [4, handoff(3)]]), { alertSeq: 3, verdictSeq: 4, scored: false, summarized: false, injected: false });
-  assert.deepEqual(advance([[4, handoff(3)], [3, alert(0, 2)], [2, verdict(1)], [1, alert(0, 1)]]), { alertSeq: 3, verdictSeq: 4, scored: false, summarized: false, injected: false });
-  assert.deepEqual(advance([[1, alert(0, 1)], [2, handoff(1)], [3, alert(0, 2)]]), { alertSeq: 1, verdictSeq: 2, scored: false, summarized: false, injected: false }, 'the newer reminder is pending but the handoff stands');
+test('the newest verdict of the open epoch decides whatever the order of the index: a HANDOFF with no entry is judged, and a later CONTINUE leaves none', () => {
+  assert.deepEqual(phaseOf([[1, alert(0, 1)], [2, handoff(1)]]), JUDGED);
+  assert.deepEqual(phaseOf([[4, handoff(3)], [3, alert(0, 2)], [2, verdict(1)], [1, alert(0, 1)]]), JUDGED);
+  assert.deepEqual(phaseOf([[1, alert(0, 1)], [2, handoff(1)], [3, alert(0, 2)]]), JUDGED, 'a newer reminder leaves the handoff standing');
+  assert.deepEqual(phaseOf([[1, alert(0, 1)], [2, handoff(1)], [3, alert(0, 2)], [4, verdict(3)]]), NONE);
+  assert.deepEqual(phaseOf([[1, alert(0, 1)], [2, handoff(1)], [3, carrier], [4, summarized]]), JUDGED, 'a seal or a summary behind the verdict ends nothing');
 });
 
-test('a summary counts only behind the verdict: one before it is another handoff\'s', () => {
-  assert.equal(advance([[1, summarized], [2, alert(0, 1)], [3, handoff(2)]]).summarized, false);
-  assert.equal(advance([[1, alert(0, 1)], [2, handoff(1)], [3, summarized]]).summarized, true);
+test('an entry behind the verdict on the surface is entered, a load payload behind it included; one the surface no longer holds ends the handoff, and one of an earlier verdict is none of it', () => {
+  const entries = [[1, alert(0, 1)], [2, handoff(1)], [3, entry]];
+  assert.deepEqual(phaseOf(entries, [1, 3]), ENTERED);
+  assert.deepEqual(phaseOf([...entries, [4, payload]], [1, 3, 4]), ENTERED, 'the payload is not read');
+  assert.deepEqual(phaseOf(entries, [1, 2]), NONE, 'the entry a seal took off the surface');
+  assert.deepEqual(phaseOf([[3, entry], [2, handoff(1)], [1, alert(0, 1)]], [1, 2]), NONE, 'whatever the order of the index');
+  assert.deepEqual(phaseOf([[1, entry], [2, alert(0, 1)], [3, handoff(2)]], [1]), JUDGED, 'an entry of an earlier handoff');
 });
 
-test('a calibration counts only behind the verdict: one before it is the ordinary one\'s, and it stands apart from the summary', () => {
-  assert.equal(advance([[1, scored], [2, alert(0, 1)], [3, handoff(2)]]).scored, false, 'a calibration before the verdict');
-  assert.equal(advance([[1, alert(0, 1)], [2, handoff(1)]]).scored, false, 'no calibration');
-  assert.equal(advance([[1, alert(0, 1)], [2, handoff(1)], [3, scored]]).scored, true);
-  assert.deepEqual(advance([[1, alert(0, 1)], [2, handoff(1)], [3, scored], [4, summarized]]), { alertSeq: 1, verdictSeq: 2, scored: true, summarized: true, injected: false });
-  assert.equal(advance([[3, scored], [2, handoff(1)], [1, alert(0, 1)]]).scored, true, 'whatever the order of the index');
+test('the skeleton call paired with its succeeded result is the pause, from the call\'s seq, whatever the verdict, the entry or the order of the index', () => {
+  assert.deepEqual(phaseOf([[5, skeletonCall('k')], [6, succeeded('k', 5)]]), { phase: 'paused', pauseSeq: 5 }, 'a manual handoff');
+  assert.deepEqual(phaseOf([[6, succeeded('k', 5)], [5, skeletonCall('k')]]), { phase: 'paused', pauseSeq: 5 });
+  const auto = [[1, alert(0, 1)], [2, handoff(1)], [3, entry], [5, skeletonCall('k')], [6, succeeded('k', 5)]];
+  assert.deepEqual(phaseOf(auto, [1, 3]), { phase: 'paused', pauseSeq: 5 }, 'behind an entry');
+  assert.deepEqual(phaseOf(auto, [1]), { phase: 'paused', pauseSeq: 5 }, 'an entry a seal took after the pause began');
+  assert.deepEqual(phaseOf([...auto, [7, alert(0, 2)], [8, verdict(7)]], [1, 3]), { phase: 'paused', pauseSeq: 5 }, 'a later verdict');
+  assert.deepEqual(phaseOf([[5, skeletonCall('k')], [6, succeeded('k', 5)], [7, skeletonCall('j')], [8, succeeded('j', 7)]]), { phase: 'paused', pauseSeq: 5 }, 'a skeleton fetched again stays in the pause the first opened');
 });
 
-test('the entry counts when it is on the surface behind the verdict, and a handoff whose entry a payload follows is over', () => {
-  const entries = [[1, alert(0, 1)], [2, handoff(1)], [3, summarized], [4, entry]];
-  assert.equal(advance(entries, [1, 3, 4]).injected, true);
-  assert.equal(advance([[1, entry], [2, alert(0, 1)], [3, handoff(2)]], [1]).injected, false, 'an entry of an earlier handoff is none of this one');
-  assert.equal(advance([...entries, [5, payload]], [1, 4, 5]), null, 'a load payload behind the entry');
-  assert.equal(advance([...entries, [5, payload]], [1, 5, 4])?.injected, true, 'a payload before the entry');
+test('no pause without the pair: a call with no result, a failed result, a result of another call or another id, and a pair before the open epoch\'s boundary', () => {
+  assert.deepEqual(phaseOf([[5, skeletonCall('k')]]), NONE, 'a call still running');
+  assert.deepEqual(phaseOf([[5, skeletonCall('k')], [6, none]]), NONE, 'a failed result states no success');
+  assert.deepEqual(phaseOf([[5, skeletonCall('k')], [6, succeeded('k', 4)]]), NONE, 'a result of another call seq');
+  assert.deepEqual(phaseOf([[5, skeletonCall('k')], [6, succeeded('j', 5)]]), NONE, 'a result of another id');
+  assert.deepEqual(phaseOf([[5, prepareCall('k')], [6, succeeded('k', 5)]]), NONE, 'a call of another tool');
+  assert.deepEqual(phaseOf([[5, skeletonCall('k')], [6, succeeded('k', 5)], [7, boundary]]), NONE, 'the pause of an epoch that ended');
+  assert.deepEqual(phaseOf([[7, boundary], [5, skeletonCall('k')], [6, succeeded('k', 5)], [8, skeletonCall('j')], [9, succeeded('j', 8)]]), { phase: 'paused', pauseSeq: 8 }, 'the open epoch\'s own pause');
 });
 
-test('an entry the verdict\'s handoff added and the surface no longer holds is lost, and the handoff is over: it is not added a second time', () => {
-  const entries = [[1, alert(0, 1)], [2, handoff(1)], [3, summarized], [4, entry]];
-  assert.equal(advance(entries, [1, 2, 3]), null, 'an entry that is not on the surface');
-  assert.equal(advance([...entries, [5, carrier]], [1, 5]), null, 'the entry a later seal took out of the surface');
-  assert.equal(advance([...entries, [5, carrier]], [4, 5])?.injected, true, 'an entry a later seal left standing');
-  assert.equal(advance([[4, entry], [3, summarized], [2, handoff(1)], [1, alert(0, 1)]], [1, 2, 3]), null, 'whatever the order of the index');
+test('a ready preparation paired with its call inside the pause is ready; one before the pause or with no call of its own is not', () => {
+  const pause = [[5, skeletonCall('k')], [6, succeeded('k', 5)]];
+  assert.deepEqual(phaseOf([...pause, [7, prepareCall('p')], [8, readyResult('p', 7)]]), { phase: 'ready', pauseSeq: 5 });
+  assert.deepEqual(phaseOf([[8, readyResult('p', 7)], [7, prepareCall('p')], ...pause]), { phase: 'ready', pauseSeq: 5 }, 'whatever the order of the index');
+  assert.deepEqual(phaseOf([[2, prepareCall('p')], [3, readyResult('p', 2)], ...pause]), { phase: 'paused', pauseSeq: 5 }, 'a ready handoff before the pause');
+  assert.deepEqual(phaseOf([...pause, [8, readyResult('p', 7)]]), { phase: 'paused', pauseSeq: 5 }, 'a ready reply no call of the preparation answers');
+  assert.deepEqual(phaseOf([[7, prepareCall('p')], [8, readyResult('p', 7)]]), NONE, 'a ready handoff with no pause');
 });
 
-test('a seal behind the verdict, whichever pre-step made it, ends no handoff: the summary and the entry it holds stand as they are, and a seal before the verdict is none of it', () => {
-  const verdictOf = [[1, alert(0, 1)], [2, handoff(1)]];
-  assert.deepEqual(advance([...verdictOf, [3, carrier]]), { alertSeq: 1, verdictSeq: 2, scored: false, summarized: false, injected: false });
-  assert.deepEqual(advance([...verdictOf, [3, summarized], [4, carrier]]), { alertSeq: 1, verdictSeq: 2, scored: false, summarized: true, injected: false }, 'with its summary taken');
-  assert.deepEqual(advance([...verdictOf, [3, carrier], [4, summarized], [5, carrier]]), { alertSeq: 1, verdictSeq: 2, scored: false, summarized: true, injected: false }, 'a summary behind a seal counts, and so does a second seal');
-  assert.deepEqual(advance([[5, carrier], [4, summarized], [3, carrier], [2, handoff(1)], [1, alert(0, 1)]]), { alertSeq: 1, verdictSeq: 2, scored: false, summarized: true, injected: false }, 'whatever the order of the index');
-  assert.deepEqual(advance([[1, carrier], [2, alert(0, 1)], [3, handoff(2)]]), { alertSeq: 2, verdictSeq: 3, scored: false, summarized: false, injected: false }, 'a seal before the verdict');
-});
-
-test('a handoff stands while the gate asks nothing for another reminder: the gate answers null and sends no request', async () => {
-  const sent = [];
-  const gate = createHandoffGate({
-    enabled: () => true,
-    eventFacts: () => indexOf([[1, alert(0, 1)], [2, handoff(1)], [3, alert(0, 2)]]),
-    sessionCall: async (call) => { sent.push(call); throw new Error('no request'); },
-    kit: { errorChain: error => error.message },
-  });
-  assert.equal(await gate(request(new AbortController().signal)), null);
-  assert.deepEqual(sent, []);
+test('the gate asks nothing while a handoff is under way: judged, entered or paused, it answers null and sends no request', async () => {
+  for (const [label, entries, nodes] of [
+    ['judged', [[1, alert(0, 1)], [2, handoff(1)], [3, alert(0, 2)]], []],
+    ['entered', [[1, alert(0, 1)], [2, handoff(1)], [3, entry], [4, alert(0, 2)]], [3]],
+    ['paused', [[5, skeletonCall('k')], [6, succeeded('k', 5)], [7, alert(0, 1)]], []],
+  ]) {
+    const sent = [];
+    const gate = createHandoffGate({
+      enabled: () => true,
+      eventFacts: () => indexOf(entries),
+      sessionCall: async (call) => { sent.push(call); throw new Error('no request'); },
+      kit: { errorChain: error => error.message },
+    });
+    assert.equal(await gate({ ...request(new AbortController().signal), session: { id: 's-1', surface: { nodes } } }), null, label);
+    assert.deepEqual(sent, [], label);
+  }
 });
 
 // ── What a call that finished comes to ───────────────────────────────────────────────────────────────────────

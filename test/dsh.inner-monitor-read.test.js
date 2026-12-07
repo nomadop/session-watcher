@@ -447,7 +447,7 @@ test('the revision is the greatest seq of the start, call, end and carrier facts
 test('the projection is keyed session-watcher/inner-monitor, versioned, and starts from a new empty state each time', { skip }, () => {
   assert.equal(projection.key, 'session-watcher/inner-monitor');
   assert.equal(MONITOR_PROJECTION_KEY, projection.key);
-  assert.equal(projection.stateVersion, 22, 'the version of the state that also folds the gate calls');
+  assert.equal(projection.stateVersion, 23, 'the cache version that keeps recorded reminder and handoff check steps');
   assert.deepEqual(projection.init(), { attempts: [], scores: [], gates: [], handoffs: [], walletAlerts: [], lastMainUsage: null, settlementBefore: null, lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], sessionId: null, source: { epoch: 0, headDone: false, points: [], carriers: [] } });
   assert.notEqual(projection.init(), projection.init());
 });

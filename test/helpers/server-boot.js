@@ -51,6 +51,7 @@ export const WATCHER_OPERATIONS = [
   'prepareHandoff', 'searchHandoffs', 'deliverHandoff',
   'getTurnSkeleton', 'submitTurnNotes',
   'readRateLampFrame', 'readScenario', 'applyScores', 'scoreCandidates', 'setRatioOverride',
+  'lockWalletCadence', 'walletIntervalScale',
 ];
 
 /**
@@ -233,8 +234,8 @@ export async function bootTestServer(opts = {}) {
     sessionId = 'sid-primary',
     projectId = 'proj-boot',
     disableTelemetrySweep = true,
-    // throwingTurnPage: inject a turnPageBuilder that always rejects, for failure-isolation tests.
-    throwingTurnPage = false,
+    // throwingHistoryNotes: inject a historyNotesBuilder that always rejects, for failure-isolation tests.
+    throwingHistoryNotes = false,
     // dialogueSource: inject a DialogueSource Adapter — a rejecting or unavailable one — for the tests that
     // pin which operations read a Source at all.
     dialogueSource = null,
@@ -307,8 +308,8 @@ export async function bootTestServer(opts = {}) {
     ...(dialogueSource ? { dialogueSource } : {}),
   });
 
-  const resolvedTurnPageBuilder = throwingTurnPage
-    ? async () => { throw new Error('turn page unavailable'); }
+  const resolvedHistoryNotesBuilder = throwingHistoryNotes
+    ? async () => { throw new Error('history notes unavailable'); }
     : undefined;
   // The host is handed the GUARDED facade, not the watcher: if any wire reached for a state field or wrote
   // one, every test that boots through here would redden on that read.
@@ -324,7 +325,7 @@ export async function bootTestServer(opts = {}) {
     cacheTtl: HARNESS_CACHE_TTL,
     disableTelemetrySweep,
     ...(dialogueSource ? { dialogueSource } : {}),
-    ...(resolvedTurnPageBuilder ? { turnPageBuilder: resolvedTurnPageBuilder } : {}),
+    ...(resolvedHistoryNotesBuilder ? { historyNotesBuilder: resolvedHistoryNotesBuilder } : {}),
   });
   const { server, stopTimers, turnService, turnReadService, runPollTick, doRotation } = handle;
   await new Promise(r => server.listen(0, '127.0.0.1', r));

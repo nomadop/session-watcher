@@ -20,7 +20,7 @@ import { readableTextOf } from './lib/working-tree-text.js';
 import { resolveClaudeCodeCacheTtl } from './lib/harness/claude-code/cache-ttl.js';
 import { advanceRateLampToCurrent, getLiveLedger, flushAll, getDebugCounters, isEnospcPaused } from './lib/rate-lamp-manager.js';
 import {
-  statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, turnPageWire, loadedHandoffPayload, isScoreMap, INVALID_SCORES_MESSAGE, scoreRejection,
+  statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, loadedHandoffPayload, isScoreMap, INVALID_SCORES_MESSAGE, scoreRejection,
   heldFilePayload, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE,
 } from './lib/wire.js';
 import {
@@ -40,17 +40,14 @@ import {
 import { replaySessionTelemetry } from './lib/carry-sweep.js';
 import { createHandoffComposition, unknownPrepareParameters, unknownPrepareReply } from './lib/handoff.js';
 import { PLUGIN_VERSION } from './lib/version.js';
-import { parseTurnAddress } from './lib/turn.js';
-import { HISTORY_EXCERPT_CHARS } from './lib/turn-history-budget.js';
 import { fromHandoff, forLoadedHandoff } from './lib/lineage.js';
 import { createTurnReadService } from './lib/turn-read-service.js';
 import { parseLineagePositions, selectLineagePositions } from './lib/lineage-headlines.js';
-import { buildTurnPage } from './lib/turn-page.js';
+import { buildLoadPage } from './lib/history-notes.js';
 import { buildTurnBrowse, lineageHeadlines } from './lib/turn-browse.js';
-import { searchTranscripts, locateRanges } from './lib/turn-query.js';
 import { createClaudeCodeDialogueSource } from './lib/harness/claude-code/dialogue-source.js';
 import { createClaudeCodeDialogueProjection } from './lib/harness/claude-code/history-turn-rules.js';
-import { SEARCH_HIT_RECOVERY, LOCATE_HIT_RECOVERY, TURN_NOTICE } from './lib/harness/claude-code/turn-recovery.js';
+import { TURN_NOTICE } from './lib/harness/claude-code/turn-recovery.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -162,13 +159,6 @@ export const SNAPSHOT_THROTTLE_MS = 30_000;
 export function shouldIdleShutdown({ sseClientsSize, lastRequestMono, now }) {
   return sseClientsSize === 0 && (now - lastRequestMono) > IDLE_SHUTDOWN_MS;
 }
-
-// The `q` rule of both turn query routes: a present, non-blank literal of at most
-// HISTORY_EXCERPT_CHARS UTF-16 characters. That cap is what makes a search hit's excerpt able to
-// contain q whole, and locate answers to the same rule rather than a second one. Every rejection is
-// 400 { error: 'invalid_query' } — a missing q is never read as match-all.
-const isValidTurnQuery = (q) =>
-  typeof q === 'string' && q.trim() !== '' && q.length <= HISTORY_EXCERPT_CHARS;
 
 // ── Composition root ─────────────────────────────────────────────────────────
 // One Node tree for every composition of the process: it holds the Claude Code path namespace, where `~` is the
@@ -312,7 +302,7 @@ export function createDiagnosticsOutlet() {
 // is a real node:http.Server so callers do server.listen(0)/server.address()/server.close().
 // `turnService` and `turnReadService` are exposed for in-process MCP reuse — index.js cannot reach a
 // closure, and the turn tools deliberately have no HTTP route to fetch.
-export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join(__dirname, 'public'), store = null, disableTelemetrySweep = false, turnPageBuilder: injectedTurnPageBuilder = buildTurnPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId, recordDiagnostics = createDiagnosticsOutlet() }) {
+export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join(__dirname, 'public'), store = null, disableTelemetrySweep = false, historyNotesBuilder: injectedHistoryNotesBuilder = buildLoadPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId, recordDiagnostics = createDiagnosticsOutlet() }) {
   const app = express();
   const startMs = Date.now();
   const sseClients = new Set();
@@ -345,7 +335,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
 
   // ── formatLoadedHandoff ──────────────────────────────────────────────────────
   const formatLoadedHandoff = (core) => loadedHandoffPayload(core, {
-    store: resolveStore(), turnPageBuilder: injectedTurnPageBuilder, ...history,
+    store: resolveStore(), historyNotesBuilder: injectedHistoryNotesBuilder, ...history,
   });
 
   // activeWatcher: routes read from this. Normally === watcher; during replay of a
@@ -473,7 +463,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
       const ledger = (activeWatcher !== watcher && _replayController)
         ? _replayController.ledger
         : getLiveLedger(currentSessionId);
-      const status = statusWireWithLedger(activeWatcher.getStatus(), ledger);
+      const status = statusWireWithLedger(activeWatcher.getStatus(), ledger, activeWatcher.walletIntervalScale());
       // billCycleCount is DEBUG-ONLY: attached only when the ?debug query param is set.
       if (req.query.debug && status.rateLamp?.billingCycle) {
         status.rateLamp.billingCycle.cycleCountInSegment = ledger?.billCycleCount ?? 0;
@@ -736,98 +726,6 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     } catch (e) { next(e); }
   });
 
-  // ── Turn page REST route ──────────────────────────────────────────────────────
-
-  // GET /api/turn/page — one page of history turns for an explicit lineage head.
-  // `lineage_head` is the handoff_id that anchors the lineage; `before` is an optional boundary, either
-  // an S{k} session label or an S{k}:{T} turn address.
-  // The route does not read watcher._projectId: lineage scope comes from the handoff row's own project,
-  // so an explicit head resolves the same way no matter which project asks for it.
-  app.get('/api/turn/page', async (req, res, next) => {
-    try {
-      const headId = Number(req.query.lineage_head);
-      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: 'not_found' });
-      // Lineage resolution is INSIDE this try, matching the load path where fromHandoff sits inside the
-      // turn-page try and degrades to turn_page_error. A store failure while walking the parent chain and
-      // one while building the page are the same turn-page projection failure, not an internal 500.
-      // An unresolvable head is still 404 — that return is not a throw, so this catch never sees it.
-      try {
-        const store = resolveStore();
-        const lineage = fromHandoff({ store, handoffId: headId });
-        if (lineage.length === 0) return res.status(404).json({ error: 'not_found' });
-        const result = await injectedTurnPageBuilder({
-          store,
-          lineage,
-          before: req.query.before || null,
-          ...history,
-        });
-        return res.json(turnPageWire(result));
-      } catch (err) {
-        if (err && err.code === 'not_found') return res.status(404).json({ error: 'not_found' });
-        // 每条 turn 路由自己兜住 503 后，终端 error boundary 再也看不到这些抛出 —— 所以三条 catch
-        // 各自接上它那条 SW_DEBUG 门控日志。只报成因：不带 q、页文本或转录路径，错误响应不夹带正文，
-        // 日志也不是它的后门。
-        if (process.env.SW_DEBUG) console.error('[turn_page]', err);
-        return res.status(503).json({ error: 'turn_page_unavailable', retryable: true });
-      }
-    } catch (e) { next(e); }
-  });
-
-  // GET /api/turn/search — exact literal search over the canonical transcripts of one lineage.
-  // `q` is a literal, never a pattern; `scope` is an optional S{k}:{T} turn span. The response is always
-  // sized by HISTORY_TOKEN_BUDGET, so a `budget` parameter is ignored rather than rejected.
-  app.get('/api/turn/search', async (req, res, next) => {
-    try {
-      const headId = Number(req.query.lineage_head);
-      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: 'not_found' });
-      // Lineage resolution is INSIDE this try, as on the page route: a store failure while walking the
-      // parent chain leaves this route unable to answer — a 503 the caller may retry, not an internal
-      // 500. Every 404 here is a `return`, never a throw, so widening the try cannot swallow one.
-      try {
-        const store = resolveStore();
-        const lineage = fromHandoff({ store, handoffId: headId });
-        if (lineage.length === 0) return res.status(404).json({ error: 'not_found' });
-
-        if (!isValidTurnQuery(req.query.q)) return res.status(400).json({ error: 'invalid_query' });
-        const scope = req.query.scope == null ? null : String(req.query.scope);
-        if (scope !== null && parseTurnAddress(scope) === null) return res.status(400).json({ error: 'invalid_scope' });
-
-        return res.json(await searchTranscripts({
-          store, lineage, q: req.query.q, scope, ...history,
-        }));
-      } catch (err) {
-        if (err && err.code === 'scope_not_found') return res.status(404).json({ error: 'scope_not_found' });
-        if (process.env.SW_DEBUG) console.error('[turn_search]', err);
-        return res.status(503).json({ error: 'search_unavailable' });
-      }
-    } catch (e) { next(e); }
-  });
-
-  // GET /api/turn/locate — the persisted turn index of one lineage, resolved back onto the live
-  // active path. No `scope`: locate is what produces one. The response is a fixed pair of shapes whose
-  // size locate caps against HISTORY_TOKEN_BUDGET itself, so a `budget` parameter is ignored rather than
-  // rejected.
-  app.get('/api/turn/locate', async (req, res, next) => {
-    try {
-      const headId = Number(req.query.lineage_head);
-      if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: 'not_found' });
-      // Lineage resolution is INSIDE this try, as on the page route: a store failure while walking the
-      // parent chain leaves locate unable to answer — the same 503 an unusable turn FTS already
-      // returns. Every 404 here is a `return`, never a throw, so widening the try cannot swallow one.
-      try {
-        const store = resolveStore();
-        const lineage = fromHandoff({ store, handoffId: headId });
-        if (lineage.length === 0) return res.status(404).json({ error: 'not_found' });
-        if (!isValidTurnQuery(req.query.q)) return res.status(400).json({ error: 'invalid_query' });
-
-        return res.json(await locateRanges({ store, lineage, q: req.query.q, ...history }));
-      } catch (err) {
-        if (process.env.SW_DEBUG) console.error('[turn_locate]', err);
-        return res.status(503).json({ error: 'locate_unavailable' });
-      }
-    } catch (e) { next(e); }
-  });
-
   // GET /api/lineage/headlines — the complete headlines of the named positions of one lineage, for an
   // explicit head. `k` is the position grammar of lib/lineage-headlines.js. No production caller reads
   // it: it exists so the tool and the route can be tested as one answer, which is why it carries no
@@ -836,7 +734,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     try {
       const headId = Number(req.query.lineage_head);
       if (!Number.isInteger(headId) || headId <= 0) return res.status(404).json({ error: 'not_found' });
-      // Lineage resolution is INSIDE this try, as on the turn routes: a store failure while walking the
+      // Lineage resolution is INSIDE this try: a store failure while walking the
       // parent chain is a 503 the caller may retry, not an internal 500. Every 4xx here is a `return`,
       // never a throw, so this catch never sees one.
       try {
@@ -846,7 +744,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
 
         const ranges = parseLineagePositions(req.query.k);
         if (ranges === null) return res.status(400).json({ error: 'invalid_k' });
-        const selected = selectLineagePositions(lineageHeadlines({ store, lineage }), ranges);
+        const selected = selectLineagePositions(lineageHeadlines({ store, lineage, dialogueProjection }), ranges);
         if (selected === null) return res.status(404).json({ error: 'not_found' });
         return res.json({ lineage: selected });
       } catch (err) {
@@ -871,11 +769,11 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // and searches a list where an agent reads a window.
   app.get('/api/turn/browse', (req, res) => {
     // A session that has loaded nothing yields an empty lineage, and an empty snapshot is a SUCCESS
-    // value, matching the success semantics of an empty turn page. There is no address a
+    // value, matching the success semantics of a notes read that finds none. There is no address a
     // caller could have got wrong here, so this route has no 404 at all.
     const store = resolveStore();
     const lineage = forLoadedHandoff({ store, sessionId: currentSessionId });
-    const { sections } = buildTurnBrowse({ store, lineage });
+    const { sections } = buildTurnBrowse({ store, lineage, dialogueProjection });
     return res.json({ sections });
   });
 
@@ -1314,8 +1212,6 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     sessionId: () => currentSessionId,
     dialogueSource,
     dialogueProjection,
-    recovery: { notice: TURN_NOTICE, searchHit: SEARCH_HIT_RECOVERY, locateHit: LOCATE_HIT_RECOVERY },
-    turnPageBuilder: injectedTurnPageBuilder,
   });
 
   // ── Synchronous bootstrap ────────────────────────────────────────────────────

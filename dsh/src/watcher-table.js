@@ -53,10 +53,11 @@ const PASS_THROUGH_NAMES = {
  * The events fed while bootstrapping wait in the entry, in order, and reach the driver after the snapshot's install, ahead of its drain.
  * Each entry also keeps the `seq → eventFactOf` Map of its session's raw events, the index the inner-seal trigger reads (`innerSource`) and the auxiliary call reads for the request header it sends (`headerSeqIn`), apart from the measurement: `feed` adds an event before it looks at the entry's state, so a failed or bootstrapping entry still takes the facts, and the snapshot's events merge in before the model-name warm-up, which alone makes `eventFacts(sessionId)` answer the Map, `null` for an unobserved session, one whose snapshot was rejected (no retry until a disposed entry is built again) and one not yet merged. Disposal drops the Map with the entry.
  * `heldView(sessionId, events)` answers the entry's composition `heldView` over the raw slice `events` in every state of its measurement, and null for a session the table lacks; it leaves with the entry.
+ * `heldViewBefore(sessionId, seq)` reads the session's log once through `readSession` and answers the entry's `heldView` of the events ahead of `seq`, null when the entry is gone once the log has been read; a read that fails rejects.
  * `heldScratch(sessionId)` answers the composition's `heldScratch()` for an entry that is `live` and null for any other state or session.
  * `epochProgress(sessionId)` answers `{ watcher, epoch, calls }` for an entry that is `live` and null for any other state or session: the entry's watcher beside how far its Source's open epoch has come (`progress` of the driver), as of the last frame that landed while one waits. It reads what the fold has taken and waits for nothing.
  * `onChange(listener)` adds a listener the table calls with the session id once each when an entry turns `live`, when a fed event applies a frame, when an entry fails and when it is removed; the frames the snapshot install drains are covered by the `live` call, and a listener's throw is a `handler_failed` line.
- * `onWalletReminders(sessionId, fired)` receives each non-empty batch of reminders the Rate Lamp just committed for an entry that has not been disposed.
+ * `onWalletReminders(sessionId, fired)` receives each non-empty batch of reminders the Rate Lamp just committed for an entry that has not been disposed, and the entry keeps the batch until `recordReminders(sessionId, append)` has appended each of its reminders: `append` runs on them in the order they were committed, a reminder leaves the entry once its append has returned, and an `append` that throws stops the run with that reminder and the later ones kept for the next call and its throw propagating. A session the table lacks has none. A reminder not yet appended when the entry is disposed, or the process ends, is lost.
  *
  * @param {{ compose: (options: { sessionId: string, cwd: string|null, cacheTtl: () => string|null }) =>
  *   { watcher: object, dialogueSource: object, dialogueProjection: object, heldView: (events: object[]) => object, heldScratch?: () => (Map<string, Map<number, object>>|null) },
@@ -133,8 +134,12 @@ export function createWatcherTable({
   function landed(entry, result, progress, announce) {
     writeAll(entry.sessionId, result.diagnostics);
     try {
-      const { fired } = advanceRateLampToCurrent(entry.watcher, entry.sessionId, { forcePoll: false });
-      if (fired.length > 0 && !entry.disposed) onWalletReminders?.(entry.sessionId, fired);
+      const { fired, diagnostics } = advanceRateLampToCurrent(entry.watcher, entry.sessionId, { forcePoll: false });
+      writeAll(entry.sessionId, diagnostics);
+      if (fired.length > 0 && !entry.disposed && onWalletReminders !== undefined) {
+        entry.unrecorded.push(...fired);
+        onWalletReminders(entry.sessionId, fired);
+      }
     } catch (error) {
       writeDiagnostic(entry.sessionId, handlerFailed(error));
     }
@@ -275,6 +280,8 @@ export function createWatcherTable({
     const entry = {
       sessionId, state: 'bootstrapping', disposed: false, cwd: session.header.cwd, cacheTtl: null, routeTtl: null, diagnostic: null, waiters: new Set(),
       pending: [], facts: new Map(), sourceReady: false,
+      // The reminders the Rate Lamp committed that no append has taken yet.
+      unrecorded: [],
       // The frames of the entry in flight, the promise of the last of them, whether its disposal waits behind them, and the cut of the last frame that landed.
       inflight: 0, tail: Promise.resolve(), closing: false, committedProgress: null,
     };
@@ -401,6 +408,11 @@ export function createWatcherTable({
     return entry === undefined ? null : entry.heldView(events);
   }
 
+  async function heldViewBefore(sessionId, seq) {
+    const { events } = await readSession(sessionId);
+    return heldView(sessionId, events.filter(event => event.seq < seq));
+  }
+
   // The scratch of a live entry's open epoch, null while the entry is not live and for a composition that gives none; it is the Projection's own Map, read and never written.
   function heldScratch(sessionId) {
     const entry = entries.get(sessionId);
@@ -413,5 +425,20 @@ export function createWatcherTable({
     return { watcher: entry.watcher, ...(entry.inflight > 0 ? entry.committedProgress : entry.driver.progress()) };
   }
 
-  return { ensure, feed, dispose, disposeAll, get, waitLive, live, onChange, eventFacts, heldView, heldScratch, epochProgress };
+  // Unlike `epochProgress`, the gate's display count does not depend on a measurement frame having landed.
+  function sourceCalls(sessionId) {
+    const entry = entries.get(sessionId);
+    return entry?.state === 'live' ? entry.driver.progress().calls : undefined;
+  }
+
+  function recordReminders(sessionId, append) {
+    const entry = entries.get(sessionId);
+    if (entry === undefined) return;
+    while (entry.unrecorded.length > 0) {
+      append(entry.unrecorded[0]);
+      entry.unrecorded.shift();
+    }
+  }
+
+  return { ensure, feed, dispose, disposeAll, get, waitLive, live, onChange, eventFacts, heldView, heldViewBefore, heldScratch, epochProgress, sourceCalls, recordReminders };
 }

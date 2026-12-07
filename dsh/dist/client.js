@@ -114,6 +114,14 @@ var en = {
   "settings.backup.unavailable": "The selected model isn't available now. Choose another model or select \u201CDon't use\u201D.",
   "settings.inherit.title": "Subagents inherit compaction state",
   "settings.inherit.description": "New subagents use the same compaction state as their session.",
+  "settings.group.reminders": "Reminders",
+  "settings.cadence.title": "Reminder cadence",
+  "settings.cadence.description": "How often you get reminders about the cost of older context. More aggressive means earlier, more frequent reminders; more conservative means later reminders.",
+  "settings.cadence.F200": "Most aggressive",
+  "settings.cadence.F150": "Aggressive",
+  "settings.cadence.F100": "Balanced",
+  "settings.cadence.F075": "Conservative",
+  "settings.cadence.F050": "Most conservative",
   "settings.group.scoring": "Measurement",
   "settings.score.title": "Calibrate measurement periodically",
   "settings.score.description": "Periodically calibrates which files and skills a handoff or restart keeps, based on the session's current task. Makes extra model calls.",
@@ -503,6 +511,7 @@ var en = {
   "monitor.object.walletAlert": "Segment #{epoch} Alert #{ordinal}",
   "monitor.meta.score.calls": "Step {count}",
   "monitor.meta.score.calls.title": "Main calls of the segment before the request started",
+  "monitor.meta.walletAlert.calls.title": "Main calls of the segment when the alert fired",
   "monitor.meta.score.resources": "Resources for carryover",
   "monitor.meta.score.resources.title": "Tokens from files and skills counted toward the rebuild baseline at their assigned tiers, excluding fixed overhead",
   "monitor.meta.score.u.title": "{label} before and after the apply",
@@ -707,8 +716,6 @@ var en = {
   "monitor.handoff.lineage.omitted": "Omitted",
   "monitor.handoff.turn.user": "User",
   "monitor.handoff.turn.note": "Note",
-  "monitor.handoff.turn.noNote": "No note",
-  "monitor.handoff.turn.rows": "Carrier rows",
   "picker.search": "Search by token or task",
   "picker.empty": "No handoffs available for this project.",
   "picker.noResults": "No handoffs match.",
@@ -780,6 +787,14 @@ var zh = {
   "settings.backup.unavailable": "\u6240\u9009\u6A21\u578B\u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u8BF7\u9009\u62E9\u5176\u4ED6\u6A21\u578B\uFF0C\u6216\u9009\u62E9\u201C\u4E0D\u4F7F\u7528\u201D\u3002",
   "settings.inherit.title": "\u5B50\u4EE3\u7406\u7EE7\u627F\u538B\u7F29\u72B6\u6001",
   "settings.inherit.description": "\u65B0\u5EFA\u7684\u5B50\u4EE3\u7406\u4E0E\u6240\u5C5E\u4F1A\u8BDD\u4FDD\u6301\u76F8\u540C\u7684\u538B\u7F29\u72B6\u6001\u3002",
+  "settings.group.reminders": "\u63D0\u9192",
+  "settings.cadence.title": "\u63D0\u9192\u8282\u594F",
+  "settings.cadence.description": "\u65E7\u4E0A\u4E0B\u6587\u7684\u6210\u672C\u63D0\u9192\u9891\u7387\u3002\u8D8A\u6FC0\u8FDB\uFF0C\u63D0\u9192\u6765\u5F97\u8D8A\u65E9\u3001\u8D8A\u5BC6\uFF1B\u8D8A\u4FDD\u5B88\u5219\u8D8A\u665A\u3002",
+  "settings.cadence.F200": "\u6781\u6FC0\u8FDB",
+  "settings.cadence.F150": "\u6FC0\u8FDB",
+  "settings.cadence.F100": "\u5747\u8861",
+  "settings.cadence.F075": "\u4FDD\u5B88",
+  "settings.cadence.F050": "\u6781\u4FDD\u5B88",
   "settings.group.scoring": "\u6D4B\u91CF",
   "settings.score.title": "\u5B9A\u671F\u6821\u51C6\u6D4B\u91CF",
   "settings.score.description": "\u6309\u4F1A\u8BDD\u5F53\u524D\u7684\u4EFB\u52A1\uFF0C\u5B9A\u671F\u6821\u51C6\u4EA4\u63A5\u6216\u91CD\u542F\u65F6\u8981\u4FDD\u7559\u54EA\u4E9B\u6587\u4EF6\u548C\u6280\u80FD\u3002\u4F1A\u989D\u5916\u8C03\u7528\u6A21\u578B\u3002",
@@ -1169,6 +1184,7 @@ var zh = {
   "monitor.object.walletAlert": "\u5206\u6BB5 #{epoch} \u63D0\u9192 #{ordinal}",
   "monitor.meta.score.calls": "\u7B2C {count} \u6B65",
   "monitor.meta.score.calls.title": "\u8BF7\u6C42\u5F00\u59CB\u524D\u672C\u5206\u6BB5\u7684\u4E3B\u8C03\u7528\u6570",
+  "monitor.meta.walletAlert.calls.title": "\u63D0\u9192\u89E6\u53D1\u65F6\u672C\u5206\u6BB5\u7684\u4E3B\u8C03\u7528\u6570",
   "monitor.meta.score.resources": "\u53EF\u643A\u5E26\u8D44\u6E90\u91CF",
   "monitor.meta.score.resources.title": "\u6309\u6863\u4F4D\u8BA1\u5165\u91CD\u5EFA\u57FA\u7EBF\u7684\u6587\u4EF6\u548C\u6280\u80FD token \u6570\uFF0C\u4E0D\u542B\u56FA\u5B9A\u5F00\u9500",
   "monitor.meta.score.u.title": "\u5E94\u7528\u524D\u540E\u7684{label}",
@@ -1373,8 +1389,6 @@ var zh = {
   "monitor.handoff.lineage.omitted": "\u5DF2\u7701\u7565",
   "monitor.handoff.turn.user": "\u7528\u6237",
   "monitor.handoff.turn.note": "\u7B14\u8BB0",
-  "monitor.handoff.turn.noNote": "\u65E0\u7B14\u8BB0",
-  "monitor.handoff.turn.rows": "\u8F7D\u4F53\u884C",
   "picker.search": "\u6309 token \u6216\u4EFB\u52A1\u641C\u7D22",
   "picker.empty": "\u5F53\u524D\u9879\u76EE\u6CA1\u6709\u53EF\u7528\u7684 handoff\u3002",
   "picker.noResults": "\u6CA1\u6709\u5339\u914D\u7684 handoff\u3002",
@@ -17870,8 +17884,7 @@ ${entry.note ?? ""}`.toLowerCase().includes(needle);
   function createRow(entry, side, key) {
     const isUser = side === "u";
     const body = isUser ? entry.u_text : entry.note ?? "";
-    const expandable = body !== "";
-    const expanded = expandable && expandedKey === key;
+    const expanded = expandedKey === key;
     const row2 = document.createElement("article");
     row2.className = "sw-history-row";
     row2.dataset.role = isUser ? "user" : "assistant";
@@ -17882,12 +17895,6 @@ ${entry.note ?? ""}`.toLowerCase().includes(needle);
     glyph.setAttribute("aria-label", isUser ? "User" : "Assistant");
     glyph.innerHTML = isUser ? USER_SVG : ASSISTANT_SVG;
     row2.appendChild(glyph);
-    if (!expandable) {
-      const empty = document.createElement("div");
-      empty.className = "sw-history-preview";
-      row2.appendChild(empty);
-      return row2;
-    }
     const main = document.createElement("div");
     main.className = "sw-history-main";
     main.setAttribute("role", "button");
@@ -17968,7 +17975,7 @@ ${entry.note ?? ""}`.toLowerCase().includes(needle);
       section.appendChild(block);
     }
     for (const { entry, index: index2 } of rows) {
-      section.appendChild(createRow(entry, "u", rowKey(label, index2, "u")));
+      if (entry.u_text !== "") section.appendChild(createRow(entry, "u", rowKey(label, index2, "u")));
       if ((entry.note ?? "") !== "") {
         section.appendChild(createRow(entry, "a", rowKey(label, index2, "a")));
       }
@@ -20689,6 +20696,7 @@ function visibleScores(scores, { category, warned }) {
   return warned ? scores.filter(isScoreWarned) : scores;
 }
 var isGateWarned = ({ status }) => status === "failed";
+var isWalletAlertWarned = ({ lamp }) => lamp !== "green";
 function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}, scores = [], walletAlerts = [], gates = []) {
   const ordinals = ordinalsOf(attempts);
   const scoreOrdinals = ordinalsOf(scores);
@@ -20700,12 +20708,13 @@ function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHand
   const shown = visibleGroups(attempts, handoffs, state.filter);
   const { category, warned } = state.filter;
   const visibleGates = !inCategory(category, "handoff") ? [] : warned ? gates.filter(isGateWarned) : gates;
+  const visibleAlerts = category !== "all" ? [] : warned ? walletAlerts.filter(isWalletAlertWarned) : walletAlerts;
   const groups = [
     ...shown.attempts.map((attempt) => ({ id: attempt.id, attempt })),
     ...shown.handoffs.map((handoff) => ({ id: handoff.id, handoff })),
     ...visibleScores(scores, state.filter).map((score) => ({ id: score.id, score })),
     ...visibleGates.map((gate) => ({ id: gate.id, gate })),
-    ...category === "all" ? walletAlerts.map((walletAlert) => ({ id: walletAlert.id, walletAlert })) : []
+    ...visibleAlerts.map((walletAlert) => ({ id: walletAlert.id, walletAlert }))
   ].sort((a, b) => a.id - b.id);
   const rows = [];
   for (const { id, attempt, handoff, score, gate, walletAlert } of groups) {
@@ -20735,7 +20744,7 @@ function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHand
         handoff,
         at,
         turn,
-        preview: { input: previewOf(turn.user), output: previewOf(turn.note ?? turn.rows.map(({ text }) => text).join(" ")) }
+        preview: { input: previewOf(turn.users.join(" ")), output: previewOf(turn.note) }
       })));
       continue;
     }
@@ -21017,10 +21026,12 @@ function controlsOf(state, ids) {
 
 // public/lib/compactionSettings.js
 var PRESET_IDS = Object.freeze(["E2", "W2", "M2", "S3", "X3"]);
+var CADENCE_IDS = Object.freeze(["F200", "F150", "F100", "F075", "F050"]);
 var isRoute = (value) => value !== null && typeof value === "object" && ["provider", "model"].every((key) => typeof value[key] === "string" && value[key] !== "");
 var VALID = {
   showCompactionOption: (value) => typeof value === "boolean",
   compactionPreset: (value) => PRESET_IDS.includes(value),
+  reminderCadence: (value) => CADENCE_IDS.includes(value),
   summaryFallbackModel: (value) => value === null || isRoute(value),
   subagentsInheritCompaction: (value) => typeof value === "boolean",
   bucketScoreCalibration: (value) => typeof value === "boolean",
@@ -21195,10 +21206,16 @@ function parentMetaParts(attempt, now, t, missWarned = false) {
   ];
 }
 var handoffTitle = (handoff, t) => t("monitor.object.handoff", { epoch: displaySegmentOf(handoff) });
+var callsPart = (calls, t, title = "monitor.meta.score.calls.title") => ({
+  part: "calls",
+  text: t("monitor.meta.score.calls", { count: calls }),
+  title: t(title)
+});
 function walletAlertMetaParts(alert, t) {
   const { baseline, effective } = contextStockOf(alert);
   return [
     { part: "lamp", text: t(`dock.zone.${alert.lamp}`), zone: alert.lamp },
+    ...alert.calls === void 0 ? [] : [callsPart(alert.calls, t, "monitor.meta.walletAlert.calls.title")],
     { part: "br", text: `${t("dock.br")} ${formatBr(alert.br)}` },
     { part: "u", text: `${t("dock.u")} ${formatU(alert.u)}` },
     { part: "stock", text: `${t("dock.stock")} ${Math.round(alert.L)}` },
@@ -21227,7 +21244,7 @@ function scoreMetaParts(score, now, t) {
   const { change } = score;
   return [
     { part: "time", text: elapsed === null ? NOT_AVAILABLE : formatElapsed(elapsed), title: t("monitor.meta.time") },
-    { part: "calls", text: t("monitor.meta.score.calls", { count: score.calls }), title: t("monitor.meta.score.calls.title") },
+    callsPart(score.calls, t),
     ...change?.resources == null ? [] : [{ part: "resources", text: `${t("monitor.meta.score.resources")} ${scoreResourceText(change.resources)}`, title: t("monitor.meta.score.resources.title") }],
     ...change?.u == null ? [] : [{ part: "u", text: `${t("dock.u")} ${scorePositionText(change.u)}`, title: t("monitor.meta.score.u.title", { label: t("dock.u") }) }],
     { part: "seq", text: t("monitor.overview.seq", { seq: score.id }) }
@@ -21237,6 +21254,7 @@ function gateMetaParts(gate, now, t) {
   const elapsed = elapsedOf(gate, gate.verdict === null ? "attempt" : "call", now);
   return [
     { part: "time", text: elapsed === null ? NOT_AVAILABLE : formatElapsed(elapsed), title: t("monitor.meta.time") },
+    ...gate.calls === void 0 ? [] : [callsPart(gate.calls, t)],
     { part: "seq", text: t("monitor.overview.seq", { seq: gate.id }) }
   ];
 }
@@ -23197,29 +23215,19 @@ function CurrentFilesDetail({ result, t }) {
   return h10(DetailBody, { result, t, render: ({ files, tiersByPath }) => files.length === 0 ? h10(Notice, { state: "current-files-empty" }, t("monitor.files.current.empty")) : h10(ReadFiles, { files, tiersByPath, t }) });
 }
 function HandoffTurnsPage({ detail, t }) {
-  return h10(Section, { name: "turns" }, detail.turnPage === null ? h10(Missing, { t }) : h10(Pre, null, detail.turnPage));
+  return h10(Section, { name: "turns" }, detail.historyNotes === null ? h10(Missing, { t }) : h10(Pre, null, detail.historyNotes));
 }
 function HandoffLineagePage({ detail, t }) {
   if (detail.lineage === null) return h10(Missing, { t });
   return h10(Facts, { entries: detail.lineage.map((member) => [member.label, member.omitted === true ? t("monitor.handoff.lineage.omitted") : member.headline]) });
 }
 function TurnDetail({ turn, t }) {
-  const { user, note, rows } = turn;
+  const { users, note } = turn;
   return h10(
     import_react9.default.Fragment,
     null,
-    h10(Section, { name: "user", title: t("monitor.handoff.turn.user") }, h10(WholeText, { text: user, t })),
-    h10(
-      Section,
-      { name: "note", title: t("monitor.handoff.turn.note") },
-      note === null ? h10("p", { className: "sw-mon-empty", "data-sw-empty": "" }, t("monitor.handoff.turn.noNote")) : h10(WholeText, { text: note, t })
-    ),
-    rows.length === 0 ? null : h10(Section, { name: "rows", title: t("monitor.handoff.turn.rows") }, rows.map(({ text, user: own }, at) => h10(
-      "div",
-      { key: at, className: "sw-mon-block" },
-      own ? h10("span", { className: "sw-mon-label" }, t("monitor.handoff.turn.user")) : null,
-      h10(WholeText, { text, t })
-    )))
+    users.length === 0 ? null : h10(Section, { name: "user", title: t("monitor.handoff.turn.user") }, users.map((text, at) => h10("div", { key: at, className: "sw-mon-block" }, h10(WholeText, { text, t })))),
+    h10(Section, { name: "note", title: t("monitor.handoff.turn.note") }, h10(WholeText, { text: note, t }))
   );
 }
 function AuxiliaryOverview({ detail, startLabel, extra, t }) {
@@ -23395,7 +23403,6 @@ function titleOf(row2, t) {
 }
 function emptyMarkerOf(row2, t) {
   if (row2.kind === "slot" && row2.slot.output === "") return t("monitor.slot.empty");
-  if (row2.kind === "turn" && row2.turn.note === null && row2.turn.rows.length === 0) return t("monitor.handoff.turn.noNote");
   if (row2.kind === "turn" && row2.turn.note === "") return t("monitor.slot.empty");
   return null;
 }
@@ -23445,7 +23452,7 @@ function MonitorRow({ row: row2, selected, now, dispatch, t }) {
   }
   const title = titleOf(row2, t);
   if (kind === "wallet-alert") {
-    props["data-sw-attention"] = "";
+    if (isWalletAlertWarned(row2.walletAlert)) props["data-sw-attention"] = "";
     return h11("div", props, h11(RowHead, { title, parts: walletAlertMetaParts(row2.walletAlert, t), t }));
   }
   const preview = row2.preview === void 0 ? null : h11(Preview2, { preview: row2.preview, empty: emptyMarkerOf(row2, t) });
@@ -24303,6 +24310,17 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
     )
   );
 }
+function CadenceSelect({ labelledBy, values, locked, form, t }) {
+  return h13("select", {
+    className: "sw-set-select",
+    value: values.reminderCadence,
+    disabled: locked,
+    "aria-labelledby": labelledBy,
+    onChange: (event) => {
+      form.set("reminderCadence", event.target.value);
+    }
+  }, ...CADENCE_IDS.map((cadence) => h13("option", { key: cadence, value: cadence }, t(`settings.cadence.${cadence}`))));
+}
 function CompactionSettings({ form, integration, calibrated, carrier, responses, grammars, t }) {
   const snapshot = useSnapshot(form);
   const { failure } = useSnapshot(integration);
@@ -24376,6 +24394,12 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
       h13(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })
     ),
     h13(Row2, { id: `${id}-inherit`, title: t("settings.inherit.title"), description: t("settings.inherit.description"), notes: [] }, toggle("subagentsInheritCompaction", t("settings.inherit.title"))),
+    h13("h3", { className: "sw-set-group" }, t("settings.group.reminders")),
+    h13(
+      Row2,
+      { id: `${id}-cadence`, title: t("settings.cadence.title"), description: t("settings.cadence.description"), notes: [] },
+      h13(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })
+    ),
     h13("h3", { className: "sw-set-group" }, t("settings.group.scoring")),
     // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
     h13(Row2, {

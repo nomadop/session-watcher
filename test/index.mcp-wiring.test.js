@@ -13,12 +13,12 @@
 //     createServer handed over can read;
 //   * submit_turn_notes accepts that same snapshot_id as current, so both capture tools are bound to one
 //     service instance rather than to two independent captures;
-//   * turn_page / turn_search / turn_locate / lineage_headlines answer no_handoff_loaded, which is
-//     turnReadService's own precondition result;
+//   * history_notes, history_grep and history_locate throw the no-handoff sentence and lineage_headlines answers
+//     no_handoff_loaded, which is turnReadService's own precondition result;
 //   * load_handoff's degradation reply carries a `recovery` sentence the HTTP route does not add —
 //     withLoadRecovery lives in the index.js handler, and this file asserts both sides of that seam;
 //   * a store read and a store write both answer over the in-process HTTP surface, so initStore() has
-//     run by the time the server serves (a store that is not initialized makes the turn-page route
+//     run by the time the server serves (a store that is not initialized makes the lineage headlines route
 //     answer 503 from its own catch, and prepare_handoff could not commit at all);
 //   * every reply that goes through the in-process HTTP surface proves inprocFetch is intact;
 //   * no tool's input schema declares a `sessionId` (`rotate_session`'s `session_id` is its own parameter), and
@@ -38,6 +38,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { userMessage, assistantObservation, usage, ts } from './helpers/transcript-fixtures.js';
 import { ccCallLog, ccReadResultText } from './helpers/attribution-fixtures.js';
 import { scoreCandidatesText, statusDigest } from '../lib/wire.js';
+import { NO_HANDOFF_MESSAGE } from '../lib/turn-tool-recovery.js';
 import { partsOfLine, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
 
 const INDEX_JS = join(dirname(fileURLToPath(import.meta.url)), '..', 'index.js');
@@ -62,7 +63,7 @@ const TRANSCRIPT_ENTRIES = [
 
 const EXPECTED_TOOLS = [
   'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'lineage_headlines', 'load_handoff', 'prepare_handoff', 'rotate_session',
-  'submit_turn_notes', 'turn_locate', 'turn_page', 'turn_search',
+  'submit_turn_notes', 'history_grep', 'history_locate', 'history_notes',
   'watcher_status',
 ];
 
@@ -203,23 +204,25 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
   });
 
   test('the read tools answer turnReadService\'s no-handoff precondition', async () => {
-    for (const [name, args] of [
-      ['turn_page', {}],
-      ['turn_search', { q: 'nothing-in-this-fixture' }],
-      ['turn_locate', { q: 'nothing-in-this-fixture' }],
-      ['lineage_headlines', { k: '1' }],
-    ]) {
-      const payload = await call(name, args, name);
-      assert.equal(payload.error, 'no_handoff_loaded', name);
-      assert.equal(typeof payload.recovery, 'string', name);
-      assert.ok(payload.recovery.length > 0, name);
-    }
+    const refused = await callTool('history_notes', {});
+    assert.equal(refused.isError, true);
+    assert.equal(refused.content[0].text, NO_HANDOFF_MESSAGE);
+    const grepRefused = await callTool('history_grep', { q: ['nothing-in-this-fixture'] });
+    assert.equal(grepRefused.isError, true);
+    assert.equal(grepRefused.content[0].text, NO_HANDOFF_MESSAGE);
+    const locateRefused = await callTool('history_locate', { q: ['nothing-in-this-fixture'] });
+    assert.equal(locateRefused.isError, true);
+    assert.equal(locateRefused.content[0].text, NO_HANDOFF_MESSAGE);
+    const payload = await call('lineage_headlines', { k: '1' }, 'lineage_headlines');
+    assert.equal(payload.error, 'no_handoff_loaded');
+    assert.equal(typeof payload.recovery, 'string');
+    assert.ok(payload.recovery.length > 0);
   });
 
   test('the store answers a read and a write by the time the server serves', async () => {
     // A store read that completed: the route resolves the head through the store and answers 404 for an
     // absent one. An uninitialized store throws inside the same try and answers 503 instead.
-    assert.deepEqual(await childRequest('/api/turn/page?lineage_head=999999'),
+    assert.deepEqual(await childRequest('/api/lineage/headlines?lineage_head=999999&k=1'),
       { status: 404, body: { error: 'not_found' } });
 
     // A store write that committed, reached through the MCP handler's in-process HTTP surface.

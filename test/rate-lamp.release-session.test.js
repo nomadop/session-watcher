@@ -33,6 +33,7 @@ const sample = (seq, deltaW) => ({ seq, reliable: true, deltaW, mf: 0.3, L_read:
 // The manager reads exactly one frame per advance, so the fake exposes `readRateLampFrame` alone with the real method's return shape.
 function frameSource({ foldedSeq, samples = [], streamRevision = 1 }) {
   return {
+    lockWalletCadence: () => ({ scale: 1, diagnostics: [] }),
     readRateLampFrame(sinceFoldedSeq) {
       return {
         status: { reliable: true, C_RATIO: 10, B_default: 250000, bDefault: 250000, mf: 0.3, u: 1.2, pp: 0.02, br: 0.006 },

@@ -107,7 +107,7 @@ describe('the session-ending command echo', () => {
     assert.deepEqual(humanText('/exit'), { kind: 'HEAD', text: '/exit' });
   });
 
-  test('an ACK opens a Turn that keeps its lines and accumulates no assistant activity', () => {
+  test('an ACK opens a Turn that keeps its lines', () => {
     // The real trio (caveat / command echo / stdout) is written into the transcript the session is about
     // to abandon; a `claude -c` resume back into the same file appends an assistant reply parented to the
     // stdout row, so that reply lands inside the `/exit` Turn.
@@ -131,13 +131,12 @@ describe('the session-ending command echo', () => {
     assert.deepEqual(turns.map(t => t.cleanedU),
       ['deploy 完了，重启一下', '/exit', 'resume 之后接着干']);
     assert.deepEqual(turns.map(t => t.classification), ['HEAD', 'ACK', 'HEAD']);
-    assert.deepEqual(turns.map(t => t.hasAssistantActivity), [true, false, true]);
     // Every line of the echo Turn is retained, the appended assistant reply included.
     assert.deepEqual(turns[1].lines.map(l => l.sourceEntryId), ['xe-cmd', 'xe-out', 'xe-a2']);
     assert.equal(turns.reduce((n, t) => n + t.lines.length, 0), 8);
   });
 
-  test('an ask head whose projection happens to read `/exit` still accumulates activity', () => {
+  test('an ask head whose projection happens to read `/exit` stays a HEAD and keeps the lines after it', () => {
     // A degraded ask head's projection can be any envelope text, this one included. It is a ratified
     // human intent, so the classification test may not key on the string.
     const turn = turnsOf(chain([
@@ -150,7 +149,7 @@ describe('the session-ending command echo', () => {
     ])).find(t => t.cleanedU === '/exit');
     assert.equal(turn.classification, 'HEAD');
     assert.equal(turn.lines[0].message, null, 'the ask head is a tool line and has no message to read');
-    assert.equal(turn.hasAssistantActivity, true);
+    assert.deepEqual(turn.lines.map(l => l.sourceEntryId), ['xa-ask', 'xa-a']);
   });
 });
 
@@ -266,10 +265,10 @@ describe('the Claude Code Ask head rule', () => {
     assert.equal(askRule(line).kind, 'HEAD');
   });
 
-  test('[delta] Ask head uses question tool-use position, identity, and timestamp', () => {
+  test('[delta] Ask head uses the answering row\'s position, identity, and timestamp', () => {
     // One assistant message writes its text block and its tool_use block as separate rows, and the
-    // answer arrives on a third. All three source facts of the Turn Head come from the question's own
-    // tool-use row: the answering row supplies ratification and text only.
+    // answer arrives on a third. The answering row carries the user's words, so all three source facts
+    // of the Turn Head come from it; the question's rows stay the head line's own facts.
     const turns = turnsOf(chain([
       userMessage({ uuid: 'u1', text: '开始', timestamp: ts(1) }),
       assistantObservation({ uuid: 'body-row', messageId: 'm1', timestamp: ts(2),
@@ -281,13 +280,13 @@ describe('the Claude Code Ask head rule', () => {
     ]));
     const ask = turns[1];
     assert.equal(ask.cleanedU, '开场形态 → 压缩钩子 1–2 页');
-    assert.equal(ask.sourceOrdinal, 3, 'the question row, not the fold body row 2');
-    assert.equal(ask.sourceEntryId, 'question-row', 'the question row, not the fold body row');
-    assert.equal(ask.timestamp, Date.parse(ts(3)), 'the question row, not the answering row');
-    assert.notEqual(ask.timestamp, Date.parse(ts(9)));
+    assert.equal(ask.sourceOrdinal, 4, 'the answering row, not the question row 3 or the fold body row 2');
+    assert.equal(ask.sourceEntryId, 'answer-row');
+    assert.equal(ask.timestamp, Date.parse(ts(9)), 'the answering row\'s time, not the question\'s');
+    assert.deepEqual([ask.lines[0].sourceOrdinal, ask.lines[0].sourceEntryId], [3, 'question-row']);
   });
 
-  test('a run of ratified questions yields one Turn each, none with assistant activity', () => {
+  test('a run of ratified questions yields one Turn each', () => {
     const turns = turnsOf(chain([
       userMessage({ uuid: 'u1', text: '开始', timestamp: ts(1) }),
       assistantToolUse({ uuid: 'ask1', messageId: 'm1', toolUseId: 'tu1', name: 'AskUserQuestion',
@@ -300,15 +299,13 @@ describe('the Claude Code Ask head rule', () => {
         toolUseResult: { questions: [{ question: 'Q2', header: 'H2' }], answers: { Q2: 'A2' } } }),
     ]));
     assert.deepEqual(turns.map(t => t.cleanedU), ['开始', 'H1 → A1', 'H2 → A2']);
-    // The first question is itself a head, so it is not the opening Turn's activity either.
-    assert.deepEqual(turns.map(t => t.hasAssistantActivity), [false, false, false]);
+    assert.deepEqual(turns.map(t => t.lines.length), [1, 1, 1], 'each question is the head line of the Turn its answer opens');
   });
 
-  test('a dismissed question opens no Turn but still counts as the open Turn’s activity', () => {
+  test('a dismissed question opens no Turn and is a line of the open Turn', () => {
     const turns = turnsOf(askExchange({ envelope: 'rejected', isError: true }));
     assert.equal(turns.length, 1);
     assert.equal(turns[0].cleanedU, '开始');
-    assert.equal(turns[0].hasAssistantActivity, true);
     assert.equal(turns[0].lines.length, 2);
   });
 });
@@ -351,7 +348,7 @@ describe('the Claude Code Dialogue Adapter', () => {
           blocks: [{ type: 'text', text: '答' }] }),
       ]))).folds));
     assert.deepEqual(turns.map(t => t.cleanedU), ['问题']);
-    assert.equal(turns[0].hasAssistantActivity, true);
+    assert.equal(turns[0].lines.length, 2);
   });
 
   // A Read whose result is a whole numbered file, and a shell call.

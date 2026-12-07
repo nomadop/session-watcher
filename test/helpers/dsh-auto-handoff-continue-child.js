@@ -276,7 +276,7 @@ const SCENARIOS = {
     const from = adapter.requests.length;
     await turnOf(agent, llm, 'the step the gate hands off');
 
-    assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'score', 'main', 'main', 'main', 'main'], 'the entry\'s step, the reply to the preparation\'s result, the continued step and the work after it');
+    assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'main', 'main', 'main', 'main'], 'the entry\'s step, the reply to the preparation\'s result, the continued step and the work after it');
     const prepared = JSON.parse(textsIn(resultOf(agent.session, PREPARE_CALL)));
     assert.equal(prepared.status, 'ready', 'the real tool prepared the handoff');
     const token = prepared.load_token;
@@ -370,7 +370,7 @@ const SCENARIOS = {
       const ended = endedAs(agent, run.at);
       assert.equal(ended.kind, 'error');
       assert.match(ended.error.message, new RegExp(`No handoff found for ${token}`), 'the delivery\'s own failure ends the turn');
-      assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'score', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result, the load at the stop point behind it ending the turn');
+      assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result, the load at the stop point behind it ending the turn');
       assert.equal(typed(agent.session, 'compaction/start').length, 0);
       assert.equal(agent.session.snapshotEvents().filter(event => event.type === 'user/message' && [LOAD_KIND, CHECKPOINT_KIND].includes(event.data.source?.kind)).length, 0);
       assert.equal(entriesOf(agent.session).length, 1);
@@ -391,7 +391,7 @@ const SCENARIOS = {
       const { agent } = run;
       assert.equal(endedAs(agent, run.at).kind, 'aborted');
       untouched(agent, run.loadReads);
-      assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'score', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
+      assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
       run.restore();
       await resumed(agent, token, 'go on after the cancelled load');
       evidence.cancelled = run.loadReads.reads.length;
@@ -407,7 +407,7 @@ const SCENARIOS = {
       });
       const { agent } = run;
       assert.equal(endedAs(agent, run.at).kind, 'completed', 'the turn closes as it would');
-      assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'score', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
+      assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
       untouched(agent, run.loadReads);
       run.restore();
       await rig.save({ autoHandoff: true });
@@ -456,7 +456,7 @@ const SCENARIOS = {
       };
       const from = adapter.requests.length;
       await turnOf(agent, llm, 'the step the gate hands off');
-      assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'score', 'main', 'main'], 'the failed preparation is answered by the model, not continued');
+      assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'main', 'main'], 'the failed preparation is answered by the model, not continued');
       assert.equal(JSON.parse(textsIn(resultOf(agent.session, 'prepare-1'))).status, 'error');
       assert.equal(typed(agent.session, 'compaction/start').length, 0);
       assert.equal(entriesOf(agent.session).length, 1);
@@ -487,7 +487,7 @@ const SCENARIOS = {
       off.stop();
       assert.equal(off.fired(), true, 'the switch went off at the stop point');
       assert.equal(endedAs(agent, at).kind, 'completed');
-      assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'score', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
+      assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
       assert.equal(reads.reads.length, 0, 'the load asked for nothing');
       assert.equal(typed(agent.session, 'compaction/start').length, 0);
       assert.equal(entriesOf(agent.session).length, 1);
@@ -506,7 +506,7 @@ const SCENARIOS = {
       handoffScript(state, { onEntry: () => { rig.plant(agent.session); agent.steer(steered); } });
       const from = adapter.requests.length;
       await turnOf(agent, llm, 'the step the gate hands off');
-      assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'score', 'main', 'main', 'main', 'main'], 'the preparation, the input\'s step that carries its result too, the continued step and its work, the newer reminder asking no gate');
+      assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'main', 'main', 'main', 'main'], 'the preparation, the input\'s step that carries its result too, the continued step and its work, the newer reminder asking no gate');
       assert.equal(gateRequests(agent.session), 1);
       assert.equal(typed(agent.session, 'plugin:session-watcher/wallet-alert').length, 2, 'the newer reminder is pending');
       const users = typed(agent.session, 'user/message').filter(event => textsIn(event.data) === 'the input the host takes for the step');
@@ -538,7 +538,7 @@ const SCENARIOS = {
     const ended = endedAs(agent, at);
     assert.equal(ended.kind, 'error', 'the turn ends with the refusal');
     assert.match(ended.error.message, /the log refused user\/message/);
-    assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'score', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result, the step after the clear ending before its request');
+    assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result, the step after the clear ending before its request');
     const token = tokenOf({ data: { message: resultOf(agent.session, PREPARE_CALL) } });
     assert.equal(typed(agent.session, 'compaction/start').length, 1, 'the clear is committed');
     assert.equal(Object.hasOwn(typed(agent.session, 'compaction/end')[0].data, 'error'), false, 'and closed without an error');
@@ -604,7 +604,7 @@ const SCENARIOS = {
     await rig.ctx.fiber.dispose();
   },
 
-  // Under the inner mode the continuation is the same: the gate, the one summary and the entry are the step the quote hands off in, the skeleton call pauses sealing as it does for the manual handoff, and the turn that prepared the ready handoff goes on with the new epoch's tail.
+  // Under the inner mode the continuation is the same: the gate and the entry are the step the quote hands off in, the skeleton call pauses sealing as it does for the manual handoff and the step behind it takes the pause's one summary, and the turn that prepared the ready handoff goes on with the new epoch's tail.
   async 'continue-inner'() {
     const rig = await rigOf({ padding: REPLY_PADDING });
     const { adapter, state, llm } = rig;
@@ -623,7 +623,7 @@ const SCENARIOS = {
     };
     const from = adapter.requests.length;
     await turnOf(agent, llm, 'the step whose quote hands off');
-    assert.deepEqual(kindsFrom(adapter, agent.session, from).slice(0, 2), ['gate', 'summary'], 'the quote\'s step asks the gate and takes the one summary');
+    assert.deepEqual(kindsFrom(adapter, agent.session, from).slice(0, 3), ['gate', 'main', 'summary'], 'the quote\'s step asks the gate and enters with the entry, and the step behind the skeleton call takes the pause\'s summary');
     assert.equal(JSON.parse(textsIn(resultOf(agent.session, PREPARE_CALL))).status, 'ready');
     assert.equal(typed(agent.session, 'compaction/start').length, 1, 'one clear');
     const [continued] = requestsOf(adapter, 'main').slice(-2);
@@ -805,7 +805,7 @@ const SCENARIOS = {
     await nativeRulesOf({ inner: false });
   },
 
-  // The inner mode runs the same assembly: the verdict's summary and the skeleton call come first, and the continuation at the stop point behind the preparation finds the native context of the new surface the same way.
+  // The inner mode runs the same assembly: the verdict and the skeleton call come first, the pause's one summary follows the skeleton's step, and the continuation at the stop point behind the preparation finds the native context of the new surface the same way.
   async 'continue-native-rules-inner'() {
     await nativeRulesOf({ inner: true });
   },

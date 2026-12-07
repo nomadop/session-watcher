@@ -40,7 +40,7 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 1. 让 agent 使用 `sw-handoff` skill。它只挑出下一个任务要用到的文件和 skill，写好摘要和下一个任务，并返回一个 token。
 2. 在 Web 输入框里输入 `/sw-continue`。它原地清空会话，并加载本会话准备的最新一份交接。
-3. agent 直接从下一步继续，除非任务还留着一个待回答的问题。保留的文件按磁盘上的当前内容读取；摘要、最近的 lineage 标题和最新的几轮对话随交接一起回来。
+3. agent 直接从下一步继续，除非任务还留着一个待回答的问题。保留的文件按磁盘上的当前内容读取；摘要、最近的 lineage 标题和最新历史的笔记随交接一起回来。
 
 ![用 sw-handoff 准备交接，再用 /sw-continue 接着做任务](assets/handoff-loop.gif)
 
@@ -60,7 +60,7 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 ## SW事件标签页
 
-对话视图里的 **SW Events** 标签页（中文界面为「SW事件」）按发生顺序列出会话的提醒、交接判定、交接、压缩和资源校准，可以按类别筛选，也可以开启 **仅警告**；提醒行在「全部」类别下始终显示。右上角可以打开当前分段的结算和文件。
+对话视图的「SW事件」（SW Events）按发生顺序列出提醒、交接判定、交接、压缩和资源校准。筛选和步号规则见 [SW Events 文档](https://nomadop.github.io/session-watcher/docs/dsh/#sw-events)。
 
 ## 会话内压缩
 

@@ -5,10 +5,12 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { probeMcp } from './lib/probe.js';
 import { PLUGIN_VERSION } from './lib/version.js';
-import { HISTORY_EXCERPT_CHARS } from './lib/turn-history-budget.js';
-import { TURN_ADDRESS_RE, TURN_PAGE_BOUNDARY_RE } from './lib/turn.js';
+import { HISTORY_GREP_WORDS, queryLiteralsOf } from './lib/history-grep.js';
+import { HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS } from './lib/history-range.js';
+import { HISTORY_LOCATE_WORDS } from './lib/history-locate.js';
+import { HISTORY_NOTES_WORDS } from './lib/history-notes.js';
 import { parseLineagePositions } from './lib/lineage-headlines.js';
-import { UNUSABLE_POSITIONS_MESSAGE } from './lib/turn-tool-recovery.js';
+import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from './lib/turn-tool-recovery.js';
 import { APPLY_SCORES_WORDS, bucketSummaryText, scoreBatchOf, scoreCandidatesText, statusDigest } from './lib/wire.js';
 import { realPathOf } from './lib/real-path.js';
 import { SCORE_TIERS } from './lib/resource-key.js';
@@ -16,51 +18,37 @@ import { SCORE_TIERS } from './lib/resource-key.js';
 export { stateFileFor, sessionIdOf, probeHealth, readState, watcherStatus, getBucketSummary, prepareHandoff, loadHandoff, rotateSession } from './lib/launcher.js';
 
 // The read surface over a loaded handoff's lineage: turn history and the lineage map. Each resolves its own
-// lineage from the newest handoff delivered into this session, so none takes a lineage identifier: a caller that never loaded a handoff gets
-// no_handoff_loaded instead of a guessable integer. Keeping this registration in index.js follows the
+// lineage from the newest handoff delivered into this session, so none takes a lineage identifier: a caller that never loaded a handoff is told
+// that none is loaded instead of a guessable integer. Keeping this registration in index.js follows the
 // project's single-file MCP-host rule; exporting the bounded helper lets tests use the real SDK without
 // spawning stdio or starting the dashboard.
-export function registerTurnReadTools({ mcpServer, z, turnReadService, reply }) {
-  const nonBlank = (v) => v.trim() !== '';
-
-  mcpServer.registerTool('turn_page', {
-    description: 'Read a page of the history turns carried by the handoff loaded into this session, newest first.',
+export function registerTurnReadTools({ mcpServer, z, turnReadService, reply, replyText }) {
+  // The notes answer as the text a model reads; a failure is a thrown sentence, which the SDK carries as the tool's error.
+  mcpServer.registerTool('history_notes', {
+    description: HISTORY_NOTES_WORDS.tool,
     inputSchema: {
-      before: z.string().regex(TURN_PAGE_BOUNDARY_RE).optional().describe(
-        'Where to read back from: an S{k}:{T} cursor from the next_before of the handoff load reply or of a '
-        + 'previous page, which ends the page before that turn; or a bare S{k} session label from the load '
-        + 'reply\'s lineage, which starts at that session\'s end; a session inside an omitted run is addressed as S{k}, '
-        + 'k being its own number. Omit for the newest page.'),
+      range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
     },
     annotations: { readOnlyHint: true },
-  }, async (input) => reply(await turnReadService.turnPage(input || {})));
+  }, async (input) => replyText(await turnReadService.historyNotes(input || {})));
 
-  mcpServer.registerTool('turn_search', {
-    description: 'Find a known literal in the transcripts behind the handoff loaded into this session: behaves as '
-      + 'grep -F -i -n over them, limited to the active path. Returns one entry per turn the literal landed in, '
-      + 'oldest to newest.',
+  mcpServer.registerTool('history_grep', {
+    description: HISTORY_GREP_WORDS.tool,
     inputSchema: {
-      q: z.string().min(1).max(HISTORY_EXCERPT_CHARS).refine(nonBlank).describe(
-        'An exact literal, matched as a case-folded ASCII substring with no tokenization: spacing, punctuation and '
-        + 'CJK must match the transcript exactly. A shorter literal reaches more turns, a longer one fewer. Use '
-        + 'turn_locate when the wording is uncertain.'),
-      scope: z.string().regex(TURN_ADDRESS_RE).optional().describe(
-        'An S{k}:{T} from turn_locate or from a search entry, narrowing the search to that one turn. Omit to cover '
-        + 'the whole lineage.'),
+      q: z.array(z.string()).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_GREP_WORDS.q),
+      range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
     },
     annotations: { readOnlyHint: true },
-  }, async (input) => reply(await turnReadService.turnSearch(input || {})));
+  }, async (input) => replyText(await turnReadService.historyGrep(input || {})));
 
-  mcpServer.registerTool('turn_locate', {
-    description: 'Find which turns of the loaded handoff mention a remembered term, when the source wording is '
-      + 'unknown. Returns entries oldest to newest, each carrying its turn\'s S{k}:{T} scope.',
+  mcpServer.registerTool('history_locate', {
+    description: HISTORY_LOCATE_WORDS.tool,
     inputSchema: {
-      q: z.string().min(1).max(HISTORY_EXCERPT_CHARS).refine(nonBlank).describe(
-        'One distinctive term, a file path, or a note. Resolved through FTS5 — words are ANDed and CJK is '
-        + 'split into bigrams, so a longer phrase narrows toward zero matches.'),
+      q: z.array(z.string()).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_LOCATE_WORDS.q),
+      range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
     },
     annotations: { readOnlyHint: true },
-  }, async (input) => reply(await turnReadService.turnLocate(input || {})));
+  }, async (input) => replyText(await turnReadService.historyLocate(input || {})));
 
   mcpServer.registerTool('lineage_headlines', {
     description: 'Read the headlines of chosen sessions of the lineage behind the handoff loaded into this session, '
@@ -327,7 +315,7 @@ if (__selfReal === __argvReal) {
       description: 'Retrieve a prepared handoff package by token, by free-text search, or — with neither given — '
         + 'by auto-match over undelivered handoffs of this project from other sessions. A retrieved package carries '
         + 'the lineage behind it, oldest to newest, as the headlines of the newest sessions within a budget, ahead of '
-        + 'them the older sessions collapsed into runs marked omitted, beside the newest page of its turns.',
+        + 'them the older sessions collapsed into runs marked omitted, beside the notes of its newest history.',
       inputSchema: {
         load_token: z.string().optional().describe('Semantic token from prepare_handoff (exact match)'),
         query: z.string().optional().describe('Free-text search when the token is unknown; returns top matches'),
@@ -344,21 +332,21 @@ if (__selfReal === __argvReal) {
     // them) and omit probeCall. submit_turn_notes returns its four expected failures as data; anything
     // else propagates as a standard MCP error rather than a fifth response shape.
     mcpServer.registerTool('get_turn_skeleton', {
-      description: 'Write the current context epoch to a turn skeleton file and a notes file whose `## NOTE[T]` headings are the slot set, and return both paths, the snapshot id to submit against, and the protocol for filling them.',
+      description: 'Write the current context epoch to a skeleton file and a notes file with one `## NOTE[T]` heading per block to fill, and return both paths, the snapshot id to submit against, and the protocol for filling them.',
       inputSchema: {},
       // Not read-only: it creates a directory under the state dir and writes both files.
       annotations: { readOnlyHint: false },
     }, async () => reply(await turnService.getTurnSkeleton()));
 
     mcpServer.registerTool('submit_turn_notes', {
-      description: 'Commit the notes file the latest get_turn_skeleton wrote. Session Watcher locates that file itself, so no note text crosses the wire. All-or-nothing: every NOTE slot must be covered — by a section in the notes file or by a row the store already holds for that turn — and the snapshot must still be current.',
+      description: 'Commit the notes file the latest get_turn_skeleton wrote. Session Watcher locates that file itself, so no note text crosses the wire. All-or-nothing: every NOTE section must hold a note — in the notes file or stored by an earlier submission — and the snapshot must still be current.',
       inputSchema: {
         snapshot_id: z.string().describe('snapshot_id from get_turn_skeleton'),
       },
       annotations: { readOnlyHint: false },
     }, async (input) => reply(await turnService.submitTurnNotes(input)));
 
-    registerTurnReadTools({ mcpServer, z, turnReadService, reply });
+    registerTurnReadTools({ mcpServer, z, turnReadService, reply, replyText: textReply });
 
     mcpServer.registerTool('rotate_session', {
       description: 'Rotate the watcher to a new session (fallback for hook HTTP failure).',

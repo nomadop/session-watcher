@@ -27,17 +27,21 @@ export function gateReplyOf(text) {
   return REPLY_DECISIONS.get(text?.trim());
 }
 
-// The epoch the log has open, the newest reminder each epoch has stated (`newest`), and the verdicts, each `{ seq, alertSeq, decision }`, over the facts `index` holds.
+// The epoch the log has open, the seq of the newest event that opened one (`opened`, -1 for none), the newest reminder each epoch has stated (`newest`), and the verdicts, each `{ seq, alertSeq, decision }`, over the facts `index` holds.
 function remindersOf(index) {
   let epoch = 0;
+  let opened = -1;
   const newest = new Map();
   const verdicts = [];
   for (const [seq, fact] of index) {
-    if (fact.epoch) epoch += 1;
+    if (fact.epoch) {
+      epoch += 1;
+      if (seq > opened) opened = seq;
+    }
     if (fact.walletAlert !== null && !(newest.get(fact.walletAlert.epoch)?.alertSeq > seq)) newest.set(fact.walletAlert.epoch, { alertSeq: seq });
     if (fact.gateVerdict !== null) verdicts.push({ seq, ...fact.gateVerdict });
   }
-  return { epoch, newest, verdicts };
+  return { epoch, opened, newest, verdicts };
 }
 
 /**
@@ -51,59 +55,76 @@ export function pendingAlertOf(index) {
   return alert === undefined || verdicts.some(({ alertSeq }) => alertSeq === alert.alertSeq) ? null : alert;
 }
 
+// The seq of the first `get_turn_skeleton` call after `opened` that a succeeded result answers: the result names the call's id and cites its seq. Null where none is.
+function pauseSeqOf(index, opened) {
+  let pause = null;
+  for (const [, fact] of index) {
+    if (fact.succeeded == null) continue;
+    for (const callSeq of fact.succeeded.callSeqs) {
+      if (callSeq > opened && index.get(callSeq)?.skeletonCall === fact.succeeded.callId && (pause === null || callSeq < pause)) pause = callSeq;
+    }
+  }
+  return pause;
+}
+
+// Whether a result after `pauseSeq` reads as a ready handoff and answers, by its id and the seq it cites, a logged `prepare_handoff` call.
+function readyAfter(index, pauseSeq) {
+  for (const [seq, fact] of index) {
+    if (seq > pauseSeq && fact.ready != null && fact.succeeded?.callId === fact.ready.callId
+      && fact.succeeded.callSeqs.some(callSeq => index.get(callSeq)?.prepareCall === fact.ready.callId)) return true;
+  }
+  return false;
+}
+
 /**
- * The handoff the log's newest verdict of the open epoch has under way, `{ alertSeq, verdictSeq, scored, summarized, injected }`, or null: that verdict is a `HANDOFF` naming a reminder of the open epoch (an epoch's newest verdict by seq, whatever the order of the index), and its entry is not lost or over. `verdictSeq` is the seq of the verdict's own record, `alertSeq` the reminder's.
- * `scored` holds when the call record of a calibration (`scored` fact) stands behind the verdict; `summarized` holds when an end record of a summary stands behind the verdict, one before it being another handoff's; `injected` when the surface's entry (`autoEntryOf`) stands behind it too, the surface being `nodes`. A carrier behind the verdict, the seal the quote the verdict was asked at took or any later one, ends nothing: the verdict and the summary stand, which the handoff goes on from while the entry is not in. Once an entry was added, the surface alone says whether the handoff is still its own: an entry behind the verdict that the surface no longer holds, which a seal or a payload took from it, has lost the handoff's ownership and it is over, as it is for an entry a load payload follows. An entry of an earlier verdict is none.
+ * The phase of a handoff in the open Context Epoch, `{ phase, pauseSeq }`, read from the facts `index` holds of the session's events and the surface `nodes`; the epoch opens at the newest event that opens one (`epoch`).
+ * The pause is the first `get_turn_skeleton` call of the epoch (`skeletonCall`, a logged `tool/call`) answered by a result that succeeded (`succeeded`: it cites the call's seq and names its id), `pauseSeq` that call's seq: from it on the phase is `paused`, or `ready` once a result after it reads as a ready handoff answering a logged `prepare_handoff` call (`prepareCall`), whatever the verdicts, the entry or the switches, and it lasts to the end of the epoch. A handoff the model began by hand pauses as an automatic one does.
+ * Outside a pause the epoch's newest verdict decides (an epoch's newest verdict by seq, naming a reminder of the open epoch): anything but a `HANDOFF` is `none`; a `HANDOFF` whose entry (`autoEntryOf`) stands on the surface behind it is `entered`, one whose entry was added behind it and the surface no longer holds is over and `none`, and one with no entry behind it is `judged`.
  * Nothing is kept: the arguments are the log's facts and the surface, so a live read and a cold one answer alike.
  * @param {Map<number, object>} index the `seq → fact` Map of the session's events
  * @param {number[]} nodes the surface's seqs in model-visible order
- * @returns {{ alertSeq: number, verdictSeq: number, scored: boolean, summarized: boolean, injected: boolean }|null}
+ * @returns {{ phase: 'none'|'judged'|'entered'|'paused'|'ready', pauseSeq: number|null }}
  */
-export function advanceOf(index, nodes) {
-  const { epoch, verdicts } = remindersOf(index);
+export function handoffPhaseOf(index, nodes) {
+  const { epoch, opened, verdicts } = remindersOf(index);
+  const pauseSeq = pauseSeqOf(index, opened);
+  if (pauseSeq !== null) return { phase: readyAfter(index, pauseSeq) ? 'ready' : 'paused', pauseSeq };
   let latest = null;
   for (const verdict of verdicts) {
     if (index.get(verdict.alertSeq)?.walletAlert?.epoch === epoch && (latest === null || verdict.seq > latest.seq)) latest = verdict;
   }
-  if (latest === null || latest.decision !== 'HANDOFF') return null;
-  let scored = false;
-  let summarized = false;
-  let entered = false;
-  for (const [seq, fact] of index) {
-    if (seq <= latest.seq) continue;
-    if (fact.scored) scored = true;
-    if (fact.summarized) summarized = true;
-    if (fact.autoEntry) entered = true;
-  }
+  if (latest === null || latest.decision !== 'HANDOFF') return { phase: 'none', pauseSeq: null };
   const entry = autoEntryOf(index, nodes);
-  const injected = entry !== null && entry.seq > latest.seq;
-  if (entered && !injected) return null;
-  if (injected && !entry.owned) return null;
-  return { alertSeq: latest.alertSeq, verdictSeq: latest.seq, scored, summarized, injected };
+  if (entry !== null && entry.seq > latest.seq) return { phase: 'entered', pauseSeq: null };
+  for (const [seq, fact] of index) {
+    if (seq > latest.seq && fact.autoEntry) return { phase: 'none', pauseSeq: null };
+  }
+  return { phase: 'judged', pauseSeq: null };
 }
 
 /**
- * The gate of the pre-step: `gate({ session, signal, modelSelection, claimedMessages })` answers `null` where it asks nothing, the switch being off (`enabled`), no event index to read the session's pending reminder from and send a request over (`eventFacts`), a handoff under way (`advanceOf` over the session's surface), which a newer reminder starts nothing beside, or no pending reminder (`pendingAlertOf`), and otherwise `{ decision }` once the verdict is in the host's log.
+ * The gate of the pre-step: `gate({ session, signal, modelSelection, claimedMessages })` answers `null` where it asks nothing, the switch being off (`enabled`), no event index to read the session's pending reminder from and send a request over (`eventFacts`), a handoff under way (`handoffPhaseOf` over the session's surface answering any phase but `none`), which a newer reminder starts nothing beside, or no pending reminder (`pendingAlertOf`), and otherwise `{ decision }` once the verdict is in the host's log.
  * The host's auxiliary-call entry takes the step's `claimedMessages` after the history, and governs whether the dispatched call may finish through a Stop. The tail is `GATE_TAIL` for a pending reminder whose own record states the white or green zone and `GATE_TAIL_STRICT` for one that states the amber or red zone.
  * The gate writes a verdict only for the reminder still pending when the reply is read. Cancellation, a failed or invalid reply, a stale reminder or a rejected write end the turn without recording a verdict from this call. The synchronous `recordCall` is the commit that consumes the reminder.
  * The verdict is written whatever became of the attempt's own start record: it names the reminder, not the attempt.
  *
  * @param {{ enabled: () => boolean,
- *   eventFacts: (sessionId: string) => (Map<number, object>|null), sessionCall: Function,
+ *   eventFacts: (sessionId: string) => (Map<number, object>|null), sourceCalls?: (sessionId: string) => (number|undefined), sessionCall: Function,
  *   kit: { errorChain: (value: unknown) => string } }} services
  */
-export function createHandoffGate({ enabled, eventFacts, sessionCall, kit }) {
+export function createHandoffGate({ enabled, eventFacts, sourceCalls, sessionCall, kit }) {
   return async function gate({ session, signal, modelSelection, claimedMessages }) {
     if (!enabled()) return null;
     const index = eventFacts(session.id);
     if (index === null) return null;
-    if (advanceOf(index, session.surface.nodes) !== null) return null;
+    if (handoffPhaseOf(index, session.surface.nodes).phase !== 'none') return null;
     const pending = pendingAlertOf(index);
     if (pending === null) return null;
     const { lamp } = index.get(pending.alertSeq).walletAlert;
+    const calls = sourceCalls?.(session.id);
     return sessionCall({
       session, index, selection: modelSelection, tailText: STRICT_ZONES.has(lamp) ? GATE_TAIL_STRICT : GATE_TAIL, purpose: GATE_PURPOSE,
-      signal, claimedMessages,
+      signal, claimedMessages, start: calls === undefined ? undefined : { gate: { calls } },
     }, (call, callSignal) => {
       const { recording } = call;
       const end = (outcome, reason) => closeCall({ session, recording, purpose: GATE_PURPOSE, answer: call, outcome, reason });

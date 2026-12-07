@@ -103,9 +103,13 @@ const baselineOf = watcher => JSON.parse(JSON.stringify({
 function retainedBatches(log) {
   const standing = new Set(standingUsages(log));
   const sealed = new Set(log.ranges.flat());
+  const steps = new Map(stepsOf(log).map(({ seq }, index) => [seq, index + 1]));
   return log.events.flatMap((event) => {
-    const mainCall = event.type === 'assistant/message' ? [{ type: 'main-call', sourceOrdinal: event.seq }] : [];
-    const batch = [...mainCall, ...reduceDshEvent(event).observations];
+    const epochCalls = steps.get(event.seq);
+    const mainCall = epochCalls === undefined ? [] : [{ type: 'main-call', sourceOrdinal: event.seq }];
+    const observations = reduceDshEvent(event).observations.map(observation =>
+      observation.type === 'usage' ? { ...observation, epochCalls } : observation);
+    const batch = [...mainCall, ...observations];
     if (!sealed.has(event.seq)) return batch.length > 0 ? [batch] : [];
     const left = batch.flatMap((observation) => {
       if (observation.type === 'main-call' || observation.type === 'tool-use') return [observation];

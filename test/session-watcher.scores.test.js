@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
 import { closeStoreGlobal, initStore } from '../lib/store.js';
-import { advanceRateLampToCurrent, getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
+import { advanceRateLampToCurrent, followRestampedBudget, getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
+import { followWalletDebt } from '../lib/rate-lamp-store.js';
 import { BR_AMBER, walletIntervalFor } from '../lib/bill-regret.js';
 import { fileValuesAt } from './helpers/file-values.js';
 
@@ -48,7 +49,7 @@ const POINTS = [
   [step('s5', 13_200)],
 ];
 
-function newWatcher() {
+function newWatcher({ outlet = null } = {}) {
   return new SessionWatcher({
     sessionId: SID, sourceLocator: '/t/a.jsonl', projectId: '/proj', projectRoot: '/proj', turnNotesRoot: '/state/turn-notes',
     handoffComposition: {},
@@ -63,6 +64,7 @@ function newWatcher() {
     }),
     modelPolicyFor: () => ({ ctp: { ascii: 4, cjk: 2, version: 1 }, cRatio: 10, contextCapacity: 1_000_000, pricing: {} }),
     now: () => 4242,
+    ...(outlet === null ? {} : { onBudgetRestamp: outlet }),
   });
 }
 
@@ -117,6 +119,26 @@ test('a change of tier replays no consumed sample and settles nothing again, and
   assert.notEqual(fromR.deltaW, fifthSampleFrom('A').deltaW, 'precondition: the tiers stamp the call differently');
   assert.equal(advanced.cursor, 5);
   assert.equal(getLiveLedger(SID).lastAppliedFoldedCallSeq, 5);
+});
+
+// The test above is the host that wires no outlet; this one wires it to the manager, as a following host does.
+test('with the host\'s outlet wired, a change of tier owes the laps the passed calls now cost, and the next sample advances the wallet by the followed increment', () => {
+  const watcher = newWatcher({ outlet: restamp => followRestampedBudget(SID, restamp) });
+  feed(watcher, ...POINTS.slice(0, 4));
+  const consumed = advanceRateLampToCurrent(watcher, SID).ledger;
+  const before = total(consumed);
+  assert.equal(watcher.applyScores({ [A]: 'R', [B]: 'R' }).changed, true);
+  const owing = getLiveLedger(SID);
+  assert.ok(owing.walletDebt > 0, 'lowering the tiers owes laps');
+  assert.deepEqual(total(owing), before, 'and settles nothing again');
+
+  feed(watcher, POINTS[4]);
+  const advanced = advanceRateLampToCurrent(watcher, SID).ledger;
+  const fromR = fifthSampleFrom('R');
+  const interval = walletIntervalFor(fromR.mf, BR_AMBER);
+  near(total(advanced).bill - before.bill, fromR.deltaW, 'the bill clock does not follow');
+  near(total(advanced).wallet - before.wallet, followWalletDebt(owing.walletDebt, fromR.deltaW, interval).advance, 'the wallet moves by the followed increment');
+  assert.ok(total(advanced).wallet - before.wallet > fromR.deltaW / interval, 'ahead of the native increment');
 });
 
 test('a score written before the first frame is read changes what the manager reads and nothing it has consumed', () => {

@@ -32,7 +32,8 @@ const SID = 'sid-manager-test';
 // plus the movable fraction that interval was priced at — never a rate the ledger has to re-derive.
 const rs = (seq, deltaW, L_read, turnSeq = 1, mf = 0.3) => ({ seq, reliable: true, deltaW, mf, L_read, turnSeq });
 
-// The manager's ONLY input is one coherent frame, so the fake exposes exactly `readRateLampFrame` and its
+// The manager's ONLY input is one coherent frame, so the fake exposes `readRateLampFrame` and the one lock of the epoch's
+// cadence (`lockWalletCadence`, at the default here) and its
 // return SHAPE matches the real method's: status, progress, samples, the Engine turn, the folded cursor and
 // the process-local stream revision. Nothing here has a `poll`, a private field, or a second sample method —
 // the manager cannot reach any of those any more, and a fake that offered them would teach the wrong contract.
@@ -42,6 +43,7 @@ function frameSource({
   segment = 0, streamRevision = 1,
 } = {}) {
   return {
+    lockWalletCadence: () => ({ scale: 1, diagnostics: [] }),
     readRateLampFrame(sinceFoldedSeq) {
       const status = reliable
         ? { reliable: true, C_RATIO: cRatio, L_cap, L_read, B_post: baselineTotal, B_rebuild: baselineTotal,

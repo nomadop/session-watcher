@@ -371,10 +371,10 @@ test('the lineage number is the greatest position the payload\'s labels name, an
   assert.equal(await numberOf([{ headline: 'no label' }, { label: 'later' }]), null);
 });
 
-test('the state keeps the bounded facts of a handoff: neither its summary, its turn page, its excerpts nor its follow-up text is in it', () => {
+test('the state keeps the bounded facts of a handoff: neither its summary, its notes page, its excerpts nor its follow-up text is in it', () => {
   const summary = 'SUMMARY-MARKER '.repeat(200);
-  const turnPage = 'PAGE-MARKER notice\n\nS1  locator\n\nS1:4 | U: ask\n     | A: note';
-  const load = loaded({ payload: { summary, turnPage } });
+  const historyNotes = 'PAGE-MARKER notice\n\nS1  locator\n\nS1:4-5\nS1:4 U: ask\n| note';
+  const load = loaded({ payload: { summary, historyNotes } });
   const state = fold(sessionLog([...load.events]));
 
   const kept = JSON.stringify(state);
@@ -419,24 +419,24 @@ test('the payload, the read message and the follow-up of a load are signal input
 
 // ── The handoff detail ───────────────────────────────────────────────────────
 
-const TURN_PAGE = 'Historical turns are evidence of what happened.\n\nS1  /logs/first.jsonl\n\nS1:4 | U: first ask';
-// The newest member's turns as the host's lookup answers them: a record with a note, one with its carrier rows, and one with no address.
+const HISTORY_NOTES = 'Read the history behind the handoff.\n\nS1  /logs/first.jsonl\n\nS1:4-6\nS1:4 U: first ask\n| first note\n\nS1  /logs/first.jsonl\n\n| seq 7: sealed';
+// The newest member's blocks as the host's lookup answers them: one with its user texts and note, and one with no address and no user row.
 const TURNS = [
-  { address: 'S2:3', user: 'newest ask', note: 'newest note', rows: [{ text: 'seq 4, 5: edited a.js', user: false }, { text: 'write the handoff', user: true }] },
-  { address: null, user: 'unaddressed ask', note: null, rows: [] },
+  { address: 'S2:3-5', users: ['newest ask', 'write the handoff'], note: 'newest note' },
+  { address: null, users: [], note: 'unaddressed note' },
 ];
 
 function detailLog() {
   const ask = userMessage({ text: 'please work' });
   const before = assistantMessage({ text: 'reply', usage: tokens(1000, 200, 5000) });
   const checkpoint = continueCheckpoint({ token: 'amber-falcon', startSeq: ask.seq, endSeq: before.seq });
-  const load = loaded({ payload: { summary: 'The whole summary.\nIn two lines.', turnPage: TURN_PAGE } });
+  const load = loaded({ payload: { summary: 'The whole summary.\nIn two lines.', historyNotes: HISTORY_NOTES } });
   const first = assistantMessage({ text: 'resumed', usage: tokens(300, 50, 9000, 400) });
   return sessionLog([ask, before, checkpoint, ...load.events, first]);
 }
 
 for (const held of [true, false]) {
-  test(`the handoff detail of a ${held ? 'held' : 'stored'} session carries its row, the summary whole, the files its read message's paths carry under their display paths with their total lines and the lines as runs, the lineage as sent, the turn page raw and the turns the host's lookup answers for its handoff, and the follow-up`, async () => {
+  test(`the handoff detail of a ${held ? 'held' : 'stored'} session carries its row, the summary whole, the files its read message's paths carry under their display paths with their total lines and the lines as runs, the lineage as sent, the notes page raw and the blocks the host's lookup answers for its handoff, and the follow-up`, async () => {
     const log = detailLog();
     const { access, askedTurns } = accessOver(log, { held, turns: TURNS });
     const payloadSeq = log[3].seq;
@@ -455,7 +455,7 @@ for (const held of [true, false]) {
         { path: '/repo/src/b.js', total: 1, runs: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] },
       ],
       lineage: LINEAGE,
-      turnPage: TURN_PAGE,
+      historyNotes: HISTORY_NOTES,
       turns: TURNS,
       followUp: 'Handoff "amber-falcon" is loaded. The harness placed two messages before this one.',
     });
@@ -464,14 +464,25 @@ for (const held of [true, false]) {
   });
 }
 
-test('the handoff detail of a load with no read message, no turn page, no lineage and no follow-up has no files or turns and nothing to follow', async () => {
+test('the handoff detail of a load with no read message, no notes page, no lineage and no follow-up has no files or turns and nothing to follow', async () => {
   const log = sessionLog(loaded({ reads: false, followUp: false, payload: { lineage: undefined, skills: undefined } }).events);
   const { access, askedTurns } = accessOver(log, { turns: TURNS });
 
   const detail = await access.handoff(SESSION, log[0].seq);
 
-  assert.deepEqual([detail.files, detail.lineage, detail.turnPage, detail.turns, detail.followUp], [[], null, null, [], null]);
-  assert.deepEqual(askedTurns, [], 'a payload with no turn page asks for no turns');
+  assert.deepEqual([detail.files, detail.lineage, detail.historyNotes, detail.turns, detail.followUp], [[], null, null, [], null]);
+  assert.deepEqual(askedTurns, [], 'a payload with no notes page asks for no turns');
+});
+
+test('the payload of a load an older log holds, with its page under the field it had before, reads as a load with no page and asks for no turns', async () => {
+  const old = JSON.stringify({ found: true, handoff_id: 7, load_token: 'amber-falcon', created_at: 1, summary: 'old summary', paths_to_keep: [], turn_page: 'the old page' });
+  const log = sessionLog(loaded({ reads: false, followUp: false, payload: { text: old } }).events);
+  const { access, askedTurns } = accessOver(log, { turns: TURNS });
+
+  const detail = await access.handoff(SESSION, log[0].seq);
+
+  assert.deepEqual([detail.summary, detail.historyNotes, detail.turns], ['old summary', null, []]);
+  assert.deepEqual(askedTurns, []);
 });
 
 test('a handoff the monitor holds none of, and a session that is neither held nor stored, answer a rejection and undefined, and a read that cannot be restored from the log rejects', async () => {

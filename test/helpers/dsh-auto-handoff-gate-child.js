@@ -349,7 +349,7 @@ const SCENARIOS = {
     await rig.ctx.fiber.dispose();
   },
 
-  // Under the inner mode the gate asks at the step whose quote triggers the seal, before the summary and with no other trigger: a reminder pending earlier waits until then, a `CONTINUE` leaves the seal as quoted, a `HANDOFF` takes the one summary and seals nothing while the switch stands and leaves the quote's seal where it is off by then, a cancel that comes with the verdict's commit ends the turn before any summary and leaves the verdict, and a gate that fails ends the turn before any summary; a paused skeleton's summary asks nothing.
+  // Under the inner mode the gate asks at the step whose quote triggers the seal, before the summary and with no other trigger: a reminder pending earlier waits until then, a `CONTINUE` leaves the seal as quoted, a `HANDOFF` summarizes and seals nothing while the switch stands and leaves the quote's seal where it is off by then, a cancel that comes with the verdict's commit ends the turn before any summary and leaves the verdict, and a gate that fails ends the turn before any summary; a paused skeleton's summary asks nothing.
   async 'gate-inner'() {
     const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
     let behave = () => 'DO NOT HANDOFF';
@@ -395,30 +395,27 @@ const SCENARIOS = {
       evidence.continue = kindsFrom(agent.session, from);
     }
 
-    // HANDOFF with the switch on: the one summary, kept under the quote that triggered it, and nothing sealed.
+    // HANDOFF with the switch on: nothing summarized and nothing sealed.
     {
       const { agent, alertSeq } = await session('handoff');
       const nodes = [...agent.session.surface.nodes];
       behave = () => 'DO HANDOFF';
       const from = adapter.requests.length;
       await turnOf(agent, llm, 'the step whose quote seals');
-      assert.deepEqual(kindsFrom(agent.session, from), ['gate', 'summary', 'main']);
+      assert.deepEqual(kindsFrom(agent.session, from), ['gate', 'main']);
       assert.equal(agent.session.snapshotEvents().filter(isCarrier).length, 0, 'nothing is sealed');
       assert.equal(typed(agent.session, 'compaction/prune').length, 0);
       assert.deepEqual(agent.session.surface.nodes.slice(0, nodes.length), nodes, 'the range stands as it was');
       assert.deepEqual(verdictsOf(agent.session), [{ alertSeq, decision: 'HANDOFF' }]);
-      const [attempt] = summaryAttempts(agent.session);
-      assert.equal(attempt.data.quote?.trigger, 'quote', 'the summary keeps the quote that triggered it');
-      const ends = typed(agent.session, INNER_END_RECORD_TYPE);
-      assert.deepEqual(ends.map(event => [event.data.attempt, event.data.outcome]), [[attempt.seq, 'summarized']], 'the existing summarized end');
+      assert.deepEqual(summaryAttempts(agent.session), [], 'nothing is summarized');
       const rows = (await call('inner-monitor', { sessionId: agent.session.id })).value;
-      assert.deepEqual(rows.attempts.map(row => row.status), ['summarized']);
+      assert.deepEqual(rows.attempts, []);
       assert.deepEqual(rows.gates.map(row => row.status), ['handoff']);
       behave = () => 'DO NOT HANDOFF';
       const next = adapter.requests.length;
       await turnOf(agent, llm, 'the step after');
       assert.equal(kindsFrom(agent.session, next).includes('gate'), false, 'the judged reminder is not asked about again');
-      evidence.handoff = { kinds: kindsFrom(agent.session, from), attempt: attempt.seq };
+      evidence.handoff = { kinds: kindsFrom(agent.session, from) };
     }
 
     // HANDOFF while the switch goes off meanwhile: the verdict stands, the quote's seal is made and the gate does not ask again.
@@ -527,6 +524,7 @@ const SCENARIOS = {
     const late = appendPluginRecord(session, WALLET_RECORD, { v: 1, epoch: 0, lap: 2, lamp: 'amber', L: 1, bDefault: 1, u: 1, br: 1 });
     assert.ok(late >= boundary, 'the late reminder is recorded after the boundary');
     assert.deepEqual((await drive.alerts()).map(({ id, epoch }) => [id, epoch]), [[first.id, 0], [late, 0]]);
+    assert.equal((await drive.alerts()).at(-1).calls, undefined, 'a reminder recorded without a step is not backfilled');
     assert.deepEqual(await drive.turn(), [], 'a reminder of the epoch that ended is not pending in the next one');
 
     // Epoch 1's own reminder is asked about.
@@ -638,6 +636,7 @@ const SCENARIOS = {
     assert.equal(live[1].reason, null);
     assert.deepEqual(live.map(row => [row.call.state, row.call.output, row.epoch]), [['received', 'maybe', 0], ['received', 'DO NOT HANDOFF', 0], ['received', 'DO HANDOFF', 0]]);
     assert.deepEqual(live.map(row => row.endedAt !== null), [true, false, false], 'only a failure has an end record');
+    assert.equal(live.at(-1).calls, mains, 'the check keeps the step before its request, also after the next main call commits');
     const details = await Promise.all(live.map(row => detailOf(rig.call, row.id)));
     // The reminders the rows asked about: the failed gate left the first one pending, so the next gate judged it, and the third reminder's gate is the last; the first was reached in the green zone and the third in the amber one.
     assert.deepEqual([alerts[0], alerts[0], alerts[2]].map(({ lamp }) => lamp), ['green', 'green', 'amber']);
@@ -724,6 +723,83 @@ const SCENARIOS = {
     assert.deepEqual(await drive.turn(), [], 'and the gate\'s own verdict consumed it');
     assert.equal(gateRecordsOf(session).filter(event => event.data.gateVerdict?.alertSeq === alertSeq && event.data.gateVerdict.decision === 'CONTINUE').length, 1, 'the gate\'s own record is the one verdict on the reminder');
     console.log(JSON.stringify({ alertSeq }));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // A wallet reminder whose record the log refused at the microtask append stays with its session's entry, and so does one whose retry at a pre-step the log refuses again, which costs that step nothing: the step's request is made and its turn ends as any other. The next pre-step writes the record ahead of the gate, which then judges the reminder, and the record stands once.
+  async 'reminder-record-retried'() {
+    const rig = await mountShippedLoop({ persistence: true, settings: { autoHandoff: true }, reply: workReply });
+    const agent = await rig.harness.create(`retried-${Date.now().toString(16)}`, ROUTE, { cwd: process.env.TMPDIR });
+    const { session } = agent;
+    await untilLive(rig.call, session.id);
+    const drive = driveOf({ rig, agent });
+    const commit = session.commit;
+    const attempts = [];
+    session.commit = function refusingTwice(event, entry) {
+      if (event.type === WALLET_RECORD) {
+        attempts.push(event.data.lap);
+        if (attempts.length <= 2) throw new Error('the log refused the write');
+      }
+      return commit.call(this, event, entry);
+    };
+    while (attempts.length === 0) assert.deepEqual(await drive.turn(), [], 'no reminder is recorded, so the gate asks nothing');
+    assert.deepEqual(await drive.alerts(), [], 'the refused record is not in the log');
+    const [lap] = attempts;
+
+    // The retry at this step's pre-step is refused again: the step goes on.
+    const at = session.seq;
+    const mains = requestsOf(rig.adapter, 'main').length;
+    assert.deepEqual(await drive.turn(), [], 'no record stands, so the gate asks nothing');
+    assert.deepEqual(attempts.slice(0, 2), [lap, lap], 'the refused reminder was appended again at the pre-step');
+    assert.equal(session.snapshotEvents().slice(at).findLast(event => event.type === 'turn/end').data.reason.kind, 'completed', 'the turn ends as any other');
+    assert.equal(requestsOf(rig.adapter, 'main').length, mains + 1, 'the step\'s request was made');
+
+    // The pre-step after it writes the record and the gate judges the reminder.
+    const made = await drive.turn();
+    assert.equal(made.length, 1, 'the gate asked at the next pre-step');
+    const [first] = await drive.alerts();
+    assert.equal(first.lap, lap, 'the reminder was written by that pre-step');
+    assert.deepEqual(gateRecordsOf(session).map(event => event.data.gateVerdict), [{ alertSeq: first.id, decision: 'CONTINUE' }], 'the gate judged it');
+    const { gates } = (await rig.call('inner-monitor', { sessionId: session.id })).value;
+    assert.deepEqual([first.calls, gates[0].calls], [mains, mains + 1], 'the reminder keeps its firing step and the check keeps its own request step');
+    await drive.turn();
+    const laps = (await drive.alerts()).map(alert => alert.lap);
+    assert.deepEqual(laps, [...new Set(laps)], 'each reminder is recorded once');
+    assert.equal(laps.filter(each => each === lap).length, 1);
+    assert.equal(attempts.filter(each => each === lap).length, 3, 'the refused reminder was appended three times, the last written');
+    console.log(JSON.stringify({ lap, laps }));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // A reminder the log took at the first append is not appended again by a later pre-step, and the first append is the microtask's: the record stands in the log when the turn that fired it ends, ahead of any pre-step.
+  async 'reminder-record-not-repeated'() {
+    const rig = await mountShippedLoop({ persistence: true, settings: { autoHandoff: true }, reply: workReply });
+    const agent = await rig.harness.create(`once-${Date.now().toString(16)}`, ROUTE, { cwd: process.env.TMPDIR });
+    const { session } = agent;
+    await untilLive(rig.call, session.id);
+    const drive = driveOf({ rig, agent });
+    const commit = session.commit;
+    const attempts = [];
+    session.commit = function counting(event, entry) {
+      if (event.type === WALLET_RECORD) attempts.push(event.data.lap);
+      return commit.call(this, event, entry);
+    };
+    const lapsInLog = () => session.snapshotEvents().filter(event => event.type === WALLET_RECORD).map(event => event.data.lap);
+    let fired = 0;
+    for (let turn = 0; lapsInLog().length < 3; turn += 1) {
+      assert.ok(turn < 30, 'the scenario\'s turns stay bounded');
+      await drive.turn();
+      const pulse = (await rig.call('status', { sessionId: session.id })).value.payload.rateLamp.lastStopEvent;
+      if (pulse === undefined) continue;
+      fired = pulse.billCount;
+      assert.equal(lapsInLog().at(-1), fired, 'the reminder the turn fired is in the log when the turn ends');
+    }
+    assert.ok(fired > 0);
+    await drive.turn();
+    const laps = lapsInLog();
+    assert.deepEqual(laps, [...new Set(laps)], 'each reminder is recorded once');
+    assert.deepEqual(attempts, laps, 'and appended once');
+    console.log(JSON.stringify({ laps }));
     await rig.ctx.fiber.dispose();
   },
 

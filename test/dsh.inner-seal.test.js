@@ -222,9 +222,8 @@ function sealOver(session, { settings, ...overrides } = {}) {
     readSettings: () => ({ preset: 'E2', fallbackModel: null, ...settings }),
     // The gate asks nothing of a session with no pending reminder.
     gate: async () => null,
-    // The calibration a handoff takes asks nothing of a log that holds no handoff.
-    calibrate: async () => {},
     autoHandoffEnabled: () => false,
+    recordReminders: () => {},
     cRatio: () => RATIO,
     ctpOf: () => ELIGIBLE_CTP,
     attachments: {},
@@ -410,7 +409,11 @@ test('the next seal takes the answer the last one left: it opens the next range,
 
 test('a pause summarizes the whole range, the answer that ends it among its slots, and the seal range has no part in it', { skip }, async () => {
   const turn = turnOf({ steps: 3, open: false });
-  turn.replies[0].data.message.content.push(SKELETON_CALL);
+  const first = turn.replies[0];
+  first.data.message.content.push(SKELETON_CALL);
+  const call = toolCall({ callId: SKELETON_CALL.id, name: SKELETON_CALL.name, turn: 1, step: 1 });
+  const result = { ...toolResult({ callId: SKELETON_CALL.id, text: SKELETON_RESULT, turn: 1, step: 1 }), sourceEventSeqs: [call.seq] };
+  turn.events.splice(turn.events.indexOf(first) + 1, 0, call, result);
   const answer = turn.replies.at(-1);
   const { session, seqOf } = sessionOver([systemMessage(), ...turn.events], 'paused-answer');
   const before = session.seq;
@@ -424,27 +427,36 @@ test('a pause summarizes the whole range, the answer that ends it among its slot
   const [attempt, record, end] = appendedSince(session, before);
   assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length });
   assert.deepEqual(record.data.range, range);
-  assert.deepEqual(end.data.slots.map(slot => slot.seqs), turn.replies.map(reply => [seqOf(reply)]), 'the answer has its slot');
+  assert.deepEqual(end.data.slots.map(slot => slot.seqs), [[seqOf(first), seqOf(result)], ...turn.replies.slice(1).map(reply => [seqOf(reply)])], 'the answer has its slot');
   assert.deepEqual(reads, []);
 });
 
-test('a handoff verdict takes the one summary over the whole range, the answer\'s slot included, though the quote that triggered it was taken over the seal range', { skip }, async () => {
+test('the reminders the log has not taken are recorded at the start of the step, ahead of the gate, whether the quote asks it before its summary or the downstream listeners have let the step in', { skip }, async () => {
   const turn = answeredTurnOf();
-  const answer = turn.replies.at(-1);
-  const { session, seqOf } = sessionOver([systemMessage(), ...turn.events], 'handoff-answer');
+  const asked = [];
+  const options = () => ({ gate: async () => { asked.push('gate'); return null; }, recordReminders: () => { asked.push('record'); } });
+  const inner = sessionOver([systemMessage(), ...turn.events], 'record-ahead-of-quote').session;
+  await preStep(sealOver(inner, { ...options(), llm: answeringSlots() }).seal, inner);
+  assert.deepEqual(asked.slice(0, 2), ['record', 'gate'], 'under the mode');
+
+  asked.length = 0;
+  const plain = sessionOver([systemMessage(), ...turn.events], 'record-ahead-of-gate').session;
+  await preStep(sealOver(plain, { ...options(), readMode: () => ({ mode: 'off', locked: false }) }).seal, plain);
+  assert.deepEqual(asked, ['record', 'gate'], 'outside the mode');
+});
+
+test('a HANDOFF the gate writes at the quote with the switch on seals nothing and asks no summary: the step goes on with nothing appended', { skip }, async () => {
+  const turn = answeredTurnOf();
+  const { session } = sessionOver([systemMessage(), ...turn.events], 'handoff-answer');
   const before = session.seq;
   const nodes = [...session.surface.nodes];
-  const range = afterPrefix(session);
-  const { seal } = sealOver(session, { autoHandoffEnabled: () => true, gate: async () => ({ decision: 'HANDOFF' }) });
+  const llm = answeringSlots();
+  const { seal } = sealOver(session, { llm, autoHandoffEnabled: () => true, gate: async () => ({ decision: 'HANDOFF' }) });
 
-  await preStep(seal, session);
+  const { answer, nextCalls } = await preStep(seal, session);
 
-  assert.deepEqual(typesSince(session, before), SUMMARIZED);
-  const [attempt, record, end] = appendedSince(session, before);
-  assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length });
-  assert.deepEqual(record.data.range, range);
-  assert.equal(attempt.data.quote.n, INNER_QUOTE.minSteps, 'the quote is the seal\'s own');
-  assert.deepEqual(end.data.slots.map(slot => slot.seqs), slotSeqsOf(turn, turn.replies.length - 1, seqOf).concat([[seqOf(answer)]]));
+  assert.deepEqual([answer, nextCalls, llm.calls.length], [NEXT_DECISION, 1, 0]);
+  assert.deepEqual(typesSince(session, before), []);
   assert.deepEqual(session.surface.nodes, nodes, 'nothing is replaced');
 });
 
@@ -2228,12 +2240,10 @@ test('when the cheap check and the frozen slice disagree, the slice\'s range, co
   assert.equal(session.eventAt(before + 3).data.source.slots.length, INNER_QUOTE.minSteps + 1, 'one slot per step of the slice');
 
   // The index misses a skeleton call that the slice holds: the slice is paused, so it is summarized alone and nothing is sealed.
-  const paused = turnOf();
-  const call = paused.replies.at(-1);
-  call.data.message.content.push({ type: 'tool-call', id: 'skeleton-1', name: 'get_turn_skeleton', arguments: '{}' });
+  const paused = pausedTurnOf();
   const held = sessionOver([systemMessage(), ...paused.events]).session;
   const unpaused = factsOf(held);
-  for (const [seq, fact] of unpaused) unpaused.set(seq, { ...fact, skeletonCall: false });
+  for (const [seq, fact] of unpaused) unpaused.set(seq, { ...fact, skeletonCall: null });
   const llm = answeringSlots();
   const { seal: pausedSeal } = sealOver(held, { eventFacts: () => unpaused, llm });
   const heldBefore = held.seq;
@@ -3628,12 +3638,17 @@ test('over a real seal the slot detail gives the measured usage of each slot\'s 
 
 // ── The one summary of a pause ───────────────────────────────────────────────────────────────────────────────
 
-// A turn whose last reply also calls the turn skeleton: a handoff that has begun, its range paused with no payload after the call.
+// A turn whose last reply also calls the turn skeleton, the call logged and answered with success: a handoff that has begun, its range paused from that call.
 const SKELETON_CALL = { type: 'tool-call', id: 'skeleton-1', name: 'get_turn_skeleton', arguments: '{}' };
+const SKELETON_RESULT = 'the skeleton';
 function pausedTurnOf(options) {
   const turn = turnOf(options);
-  turn.replies.at(-1).data.message.content.push(SKELETON_CALL);
-  return turn;
+  const last = turn.replies.at(-1);
+  last.data.message.content.push(SKELETON_CALL);
+  const call = toolCall({ callId: SKELETON_CALL.id, name: SKELETON_CALL.name, turn: last.data.turn, step: last.data.step });
+  const result = { ...toolResult({ callId: SKELETON_CALL.id, text: SKELETON_RESULT, turn: last.data.turn, step: last.data.step }), sourceEventSeqs: [call.seq] };
+  turn.events.splice(turn.events.indexOf(last) + 1, 0, call, result);
+  return { ...turn, result };
 }
 // The seal over `session` with every read a quote or a commit makes counted, so a pre-step that prices or commits nothing shows no read.
 function countingSealOver(session, overrides = {}) {
@@ -3651,7 +3666,7 @@ function countingSealOver(session, overrides = {}) {
 
 test('a paused range is summarized once as it stands before the step, whatever its count of steps: the attempt record, the call record and an end that is summarized with the slots, and no prune, no carrier, no quote and no read of held files, state or git', { skip }, async () => {
   for (const steps of [1, INNER_QUOTE.minSteps + 2]) {
-    const { events, replies } = pausedTurnOf({ steps });
+    const { events, replies, result } = pausedTurnOf({ steps });
     const { session, seqOf } = sessionOver([systemMessage(), ...events], `paused-${steps}`);
     const before = session.seq;
     const nodes = [...session.surface.nodes];
@@ -3671,11 +3686,11 @@ test('a paused range is summarized once as it stands before the step, whatever i
     assert.equal('quote' in attempt.data, false, 'no quote is priced');
     assert.equal(record.data.attempt, attempt.seq, 'the call record names the attempt');
     assert.deepEqual(record.data.range, range);
-    // By hand: each slot is its reply, `reply 1.n`, the last one with its call to the skeleton, whose name and arguments the request carries too; every character is ASCII, priced under `ELIGIBLE_CTP`.
-    const sourceChars = (index) => `reply 1.${index + 1}`.length + (index === steps - 1 ? SKELETON_CALL.name.length + SKELETON_CALL.arguments.length : 0);
+    // By hand: each slot is its reply, `reply 1.n`, the last one with its call to the skeleton, whose name and arguments the request carries too, and the call's result; every character is ASCII, priced under `ELIGIBLE_CTP`.
+    const sourceChars = (index) => `reply 1.${index + 1}`.length + (index === steps - 1 ? SKELETON_CALL.name.length + SKELETON_CALL.arguments.length + SKELETON_RESULT.length : 0);
     assert.deepEqual(end.data, {
       v: 1, attempt: attempt.seq, outcome: 'summarized', reason: '',
-      slots: replies.map((reply, index) => ({ seqs: [seqOf(reply)], labels: [CARRIER_WORDING.labels.assistant], text: `summary ${index + 1}`, sourceTokens: sourceChars(index) * 1024 })),
+      slots: replies.map((reply, index) => ({ seqs: index === steps - 1 ? [seqOf(reply), seqOf(result)] : [seqOf(reply)], labels: index === steps - 1 ? [CARRIER_WORDING.labels.assistant, SKELETON_CALL.name] : [CARRIER_WORDING.labels.assistant], text: `summary ${index + 1}`, sourceTokens: sourceChars(index) * 1024 })),
       verbatimSeqs: [],
     });
     assert.deepEqual(session.surface.nodes, nodes, 'nothing is replaced');
@@ -3684,7 +3699,7 @@ test('a paused range is summarized once as it stands before the step, whatever i
 });
 
 test('the summary of a pause marks a user\'s own slot as verbatim and keeps no estimate for a session whose pair the host cannot read', { skip }, async () => {
-  const { events, replies } = pausedTurnOf({ steps: 2 });
+  const { events, replies, result } = pausedTurnOf({ steps: 2 });
   const second = userMessage({ text: 'and the lexer' });
   events.splice(events.findIndex(event => event.type === 'step/start' && event.data.step === 2), 0, second);
   const { session, seqOf } = sessionOver([systemMessage(), ...events]);
@@ -3694,9 +3709,9 @@ test('the summary of a pause marks a user\'s own slot as verbatim and keeps no e
   await preStep(seal, session);
 
   const end = appendedSince(session, before).at(-1);
-  assert.deepEqual(end.data.slots.map(slot => slot.seqs), [[seqOf(replies[0])], [seqOf(second)], [seqOf(replies[1])]]);
+  assert.deepEqual(end.data.slots.map(slot => slot.seqs), [[seqOf(replies[0])], [seqOf(second)], [seqOf(replies[1]), seqOf(result)]]);
   assert.deepEqual(end.data.slots.map(slot => slot.text), ['summary 1', 'and the lexer', 'summary 2'], 'the user\'s message is kept whole as a verbatim note');
-  assert.deepEqual(end.data.slots.map(slot => slot.labels), [[CARRIER_WORDING.labels.assistant], [CARRIER_WORDING.labels.user], [CARRIER_WORDING.labels.assistant]]);
+  assert.deepEqual(end.data.slots.map(slot => slot.labels), [[CARRIER_WORDING.labels.assistant], [CARRIER_WORDING.labels.user], [CARRIER_WORDING.labels.assistant, SKELETON_CALL.name]]);
   assert.deepEqual(end.data.verbatimSeqs, [seqOf(second)]);
   assert.ok(end.data.slots.every(slot => !('sourceTokens' in slot)), 'a null pair is no estimate');
 });
@@ -3710,9 +3725,13 @@ test('a pause is summarized once: a pre-step whose range holds the end of a summ
   assert.equal(llm.calls.length, 1);
   const after = session.seq;
 
-  // The loop goes on and the model fetches the skeleton again, still with no payload after the first call.
+  // The loop goes on and the model fetches the skeleton again, the call logged and answered with success, still with no payload after the first call.
   const refetch = assistantMessage({ text: 'again', toolCalls: [{ id: 'skeleton-2', name: 'get_turn_skeleton' }], turn: 2, step: 1 });
   session.append(refetch.type, refetch.data, { surfaceOp: refetch.surfaceOp });
+  const again = toolCall({ callId: 'skeleton-2', name: 'get_turn_skeleton', turn: 2, step: 1 });
+  const againCall = session.append(again.type, again.data);
+  const answered = toolResult({ callId: 'skeleton-2', text: SKELETON_RESULT, turn: 2, step: 1 });
+  session.append(answered.type, answered.data, { surfaceOp: answered.surfaceOp, sourceEventSeqs: [againCall.seq] });
   const refetched = session.seq;
   const { answer, nextCalls } = await preStep(seal, session);
 
@@ -3721,28 +3740,6 @@ test('a pause is summarized once: a pre-step whose range holds the end of a summ
   assert.equal(llm.calls.length, 1, 'no second summary');
   assert.equal(session.seq, refetched, 'nothing is appended');
   assert.ok(refetched > after);
-});
-
-test('a payload after the call releases the pause and the summary stays behind it: the range after the payload is unpaused, so it is quoted as any range is and a new pause is summarized once again', { skip }, async () => {
-  const { events } = pausedTurnOf({ steps: 2 });
-  const { session } = sessionOver([systemMessage(), ...events]);
-  const llm = answeringSlots();
-  const { seal } = sealOver(session, { llm });
-  await preStep(seal, session);
-  assert.equal(llm.calls.length, 1);
-
-  const payload = loadMessage({ calls: [{ id: 'sw-load-load_handoff', name: 'load_handoff', arguments: '{}', text: 'loaded' }] });
-  session.append(payload.type, payload.data, { surfaceOp: payload.surfaceOp });
-  const unpaused = session.seq;
-  await preStep(seal, session);
-  assert.equal(llm.calls.length, 1, 'an unpaused range below the minimum is not summarized');
-  assert.equal(session.seq, unpaused);
-
-  const second = assistantMessage({ text: 'a second handoff', toolCalls: [{ id: 'skeleton-3', name: 'get_turn_skeleton' }], turn: 3, step: 1 });
-  session.append(second.type, second.data, { surfaceOp: second.surfaceOp });
-  await preStep(seal, session);
-  assert.equal(llm.calls.length, 2, 'the new pause is summarized once');
-  assert.equal(typesSince(session, unpaused).filter(type => type === INNER_END_RECORD_TYPE).length, 1);
 });
 
 test('an unpaused range is never summarized alone, and nor is a paused one while the mode is not on: with the mode off or invalid the step is entered with no read, no request and no append', { skip }, async () => {
@@ -3860,20 +3857,15 @@ test('a handoff the log holds adds its entry after the messages of an entered st
   assert.equal(await step(enter), enter, 'an entry on the surface is not added again');
 });
 
-test('under the mode a handoff whose summary the log does not hold gets no entry from a step that began with the switch off, asked nothing of the log and found the switch on again once the downstream listeners were done: a step that took the summary does', { skip }, async () => {
+test('under the mode a judged handoff gets its entry from a step that found the switch on once the downstream listeners were done, whatever the switch was when it began', { skip }, async () => {
   const fact = rest => ({ epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: null, gateVerdict: null, ...rest });
-  const handoff = [[1, fact({ walletAlert: { epoch: 0, lap: 1 } })], [2, fact({ gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } })]];
-  const session = { id: 's-owed-reopened', surface: { nodes: [] } };
-  let facts = new Map(handoff);
+  const facts = new Map([[1, fact({ walletAlert: { epoch: 0, lap: 1 } })], [2, fact({ gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } })]]);
+  const session = { id: 's-judged-reopened', surface: { nodes: [] } };
   let enabled = false;
   const { seal } = sealOver(session, { eventFacts: () => facts, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text' });
   const enter = { kind: 'enter', messages: [] };
-  const step = during => seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { during(); return enter; });
-
-  assert.equal(await step(() => { enabled = true; }), enter, 'the summary is owed: the step enters as it was');
-  enabled = false;
-  facts = new Map([...handoff, [3, fact({ summarized: true })]]);
-  assert.equal((await step(() => { enabled = true; })).messages.length, 1, 'the summary is in the log: the entry is added');
+  const answer = await seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { enabled = true; return enter; });
+  assert.equal(answer.messages.length, 1, 'the entry is added');
 });
 
 test('a pause\'s summary that is no handoff\'s stays best effort: an end record the log refuses costs the monitor its line and the step goes on', { skip }, async (t) => {
@@ -3937,177 +3929,43 @@ test('a session that is not under the mode asks the gate once the other listener
   await assert.rejects(step(enter), error => error === refusal);
 });
 
-// ── The calibration a handoff takes before its summary and entry ─────────────────────────────────────────────
+// ── A judged handoff's step ────────────────────────────────────────────────────────────────────────────────
 
 const WALLET_ALERT_RECORD = 'plugin:session-watcher/wallet-alert';
-// The records a handoff leaves in the log of `session` as the gate and its steps write them, in order: the wallet reminder and the gate's `HANDOFF` verdict on it, and what `through` names of the steps behind the verdict: `scored`, the call record of a calibration, and `summarized`, the end record of the summary.
-function handoffLogged(session, { through = [] } = {}) {
+// The records a judged handoff leaves in the log of `session` as the gate writes them: the wallet reminder and the gate's `HANDOFF` verdict on it.
+function handoffLogged(session) {
   const alertSeq = sessionPackage.appendPluginRecord(session, WALLET_ALERT_RECORD, { v: 1, epoch: 0, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
   sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'handoff-gate', gateVerdict: { alertSeq, decision: 'HANDOFF' } }).data);
-  if (through.includes('scored')) sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'bucket-score' }).data);
-  if (through.includes('summarized')) {
-    const attempt = sessionPackage.appendPluginRecord(session, INNER_ATTEMPT_RECORD_TYPE, { v: 1, range: { first: 1, last: 2, count: 2 }, request: { messages: { tail: {} } } });
-    sessionPackage.appendPluginRecord(session, INNER_END_RECORD_TYPE, { v: 1, attempt, outcome: 'summarized', reason: '', slots: [{ seqs: [1], text: 'summary 1' }], verbatimSeqs: [] });
-  }
   return alertSeq;
-}
-// The calibration double: what it was asked and how far the summary stood when it was, in order.
-function calibrationDouble(llm, session, { writes = false } = {}) {
-  const asked = [];
-  const calibrate = async (request) => {
-    asked.push({ ...request, summaryRequests: llm.calls.length });
-    if (writes) sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'bucket-score' }).data);
-  };
-  return { asked, calibrate };
 }
 const factOver = session => () => new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)]));
 
-test('a session that is not under the mode calibrates once its gate has decided a handoff and before the entry is added: over the messages the step took, with the switch on, and only for a handoff that has neither been calibrated nor entered', { skip }, async () => {
-  const taken = [{ id: 'u-1' }];
-  const enter = { kind: 'enter', messages: taken };
-  const run = async ({ through = [], enabled = true, decision = enter, signal = new AbortController().signal, gate } = {}) => {
-    const { session } = sessionOver([systemMessage(), ...turnOf({ steps: 2 }).events], `plain-${Math.random()}`);
-    handoffLogged(session, { through });
-    const llm = answeringSlots();
-    const double = calibrationDouble(llm, session);
-    const order = [];
-    const { seal } = sealOver(session, {
-      readMode: () => ({ mode: 'off', locked: false }), eventFacts: factOver(session), llm, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text',
-      calibrate: (request) => { order.push('calibrate'); return double.calibrate(request); },
-      gate: async (request) => { order.push('gate'); return gate?.(request, session) ?? null; },
-    });
-    const answer = await seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal, modelSelection: SELECTION }, async () => { order.push('next'); return decision; });
-    return { answer, asked: double.asked, order, session };
-  };
-
-  const owed = await run();
-  assert.deepEqual(owed.order, ['next', 'gate', 'calibrate'], 'after the downstream listeners and the gate');
-  assert.equal(owed.asked.length, 1);
-  const [request] = owed.asked;
-  assert.deepEqual([request.session, request.modelSelection, request.claimedMessages], [owed.session, SELECTION, taken], 'over the messages the step took');
-  assert.equal(request.signal.aborted, false);
-  assert.equal(owed.answer.messages.length, 2, 'and the entry is added after the calibration');
-
-  for (const [label, options, entered] of [
-    ['a calibrated handoff', { through: ['scored'] }, true],
-    ['a summarized one, whose calibration left no record', { through: ['summarized'] }, true],
-    ['the switch off', { enabled: false }, false],
-    ['a rejected step', { decision: { kind: 'reject' } }, false],
-  ]) {
-    const result = await run(options);
-    assert.equal(result.asked.length, 0, `${label}: no calibration`);
-    assert.equal(result.answer.messages?.length === 2, entered, `${label}: the entry ${entered ? 'is' : 'is not'} added`);
-  }
-
-  const host = new AbortController();
-  const cancelled = await run({ signal: host.signal, gate: () => { host.abort(new Error('the user cancelled')); return null; } });
-  assert.equal(cancelled.asked.length, 0, 'a step cancelled by now takes none');
-  assert.equal(cancelled.answer.messages.length, 1, 'and adds no entry');
-});
-
-test('a verdict the gate writes in the step is calibrated in that step, and a calibration that leaves no record does not hold the entry back', { skip }, async () => {
+test('a session that is not under the mode adds the entry of the HANDOFF its gate writes in the same step, after the messages the step took', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf({ steps: 2 }).events], 'plain-written');
-  const llm = answeringSlots();
-  const double = calibrationDouble(llm, session);
-  let verdict = false;
-  const { seal } = sealOver(session, {
-    readMode: () => ({ mode: 'off', locked: false }), eventFacts: factOver(session), llm, autoHandoffEnabled: () => true, autoEntryText: () => 'the entry\'s text', calibrate: double.calibrate,
-    gate: async () => {
-      if (verdict) return null;
-      verdict = true;
-      handoffLogged(session);
-      return { decision: 'HANDOFF' };
-    },
-  });
-  const step = () => seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => ({ kind: 'enter', messages: [] }));
-  const first = await step();
-  assert.equal(double.asked.length, 1, 'the verdict of this step is calibrated in it');
-  assert.equal(first.messages.length, 1, 'with no calibration record the step still adds the entry');
-});
-
-test('under the mode a handoff the log holds is calibrated ahead of its summary in the step that takes it: the calibration is over the messages the step took, a handoff already calibrated is not calibrated again, nor one whose summary stands, nor one whose switch is off', { skip }, async () => {
   const taken = [{ id: 'u-1' }];
-  const run = async ({ through = [], enabled = true, turn = turnOf({ steps: 2 }) } = {}) => {
-    const { session } = sessionOver([systemMessage(), ...turn.events], `inner-${Math.random()}`);
-    handoffLogged(session, { through });
-    const before = session.seq;
-    const llm = answeringSlots();
-    const double = calibrationDouble(llm, session, { writes: true });
-    const { seal } = sealOver(session, { llm, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text', calibrate: double.calibrate });
-    let nextCalls = 0;
-    const answer = await seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { nextCalls += 1; return { kind: 'enter', messages: taken }; });
-    return { answer, asked: double.asked, llm, session, before, nextCalls };
-  };
-
-  const owed = await run();
-  assert.equal(owed.asked.length, 1);
-  assert.deepEqual([owed.asked[0].claimedMessages, owed.asked[0].modelSelection], [taken, SELECTION]);
-  assert.equal(owed.asked[0].summaryRequests, 0, 'before the summary request');
-  assert.equal(owed.llm.calls.length, 1, 'then the one summary');
-  const ends = appendedSince(owed.session, owed.before).filter(event => event.type === INNER_END_RECORD_TYPE);
-  assert.deepEqual(ends.map(event => event.data.outcome), ['summarized']);
-  assert.equal(owed.answer.messages.length, 2, 'and the entry follows in the same step');
-  assert.equal(owed.nextCalls, 1);
-
-  const scored = await run({ through: ['scored'] });
-  assert.deepEqual([scored.asked.length, scored.llm.calls.length], [0, 1], 'a calibrated handoff takes its summary alone');
-  const summarized = await run({ through: ['summarized'] });
-  assert.deepEqual([summarized.asked.length, summarized.llm.calls.length], [0, 0], 'a summarized one asks nothing more, a calibration that left no record included');
-  assert.equal(summarized.answer.messages.length, 2, 'and takes its entry');
-  const off = await run({ enabled: false });
-  assert.deepEqual([off.asked.length, off.llm.calls.length], [0, 0], 'with the switch off nothing is asked');
-});
-
-test('under the mode a verdict the gate writes at the seal\'s quote is calibrated before the one summary, and a verdict that continues the seal is not', { skip }, async () => {
-  const run = async (decision) => {
-    const turn = answeredTurnOf();
-    const { session } = sessionOver([systemMessage(), ...turn.events], `inner-gate-${decision}`);
-    const before = session.seq;
-    const llm = answeringSlots();
-    const double = calibrationDouble(llm, session, { writes: true });
-    const taken = [{ id: 'u-1' }];
-    const order = [];
-    const { seal } = sealOver(session, {
-      llm, autoHandoffEnabled: () => true, autoEntryText: () => 'the entry\'s text', calibrate: (request) => { order.push('calibrate'); return double.calibrate(request); },
-      gate: async () => {
-        order.push('gate');
-        const alertSeq = sessionPackage.appendPluginRecord(session, WALLET_ALERT_RECORD, { v: 1, epoch: 0, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
-        sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'handoff-gate', gateVerdict: { alertSeq, decision } }).data);
-        return { decision };
-      },
-    });
-    await seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => NEXT_DECISION);
-    return { order, asked: double.asked, taken, llm, session, before };
-  };
-
-  const handoff = await run('HANDOFF');
-  assert.deepEqual(handoff.order, ['gate', 'calibrate']);
-  assert.deepEqual([handoff.asked.length, handoff.asked[0].claimedMessages, handoff.asked[0].summaryRequests], [1, handoff.taken, 0]);
-  assert.equal(handoff.llm.calls.length, 1);
-  assert.deepEqual(appendedSince(handoff.session, handoff.before).filter(event => event.type === 'compaction/prune'), [], 'nothing is sealed');
-
-  const carry = await run('CONTINUE');
-  assert.deepEqual(carry.order, ['gate']);
-  assert.equal(carry.llm.calls.length, 1, 'the seal as the quote asked');
-  assert.equal(appendedSince(carry.session, carry.before).filter(event => event.type === 'compaction/prune').length, 1);
-});
-
-test('a cancel that comes with the calibration under the mode ends the turn before the summary, the verdict standing, and a handoff with nothing to summarize is not calibrated', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf({ steps: 2 }).events], 'inner-cancelled');
-  handoffLogged(session);
-  const host = new AbortController();
-  const llm = answeringSlots();
   const { seal } = sealOver(session, {
-    llm, autoHandoffEnabled: () => true, calibrate: async () => { host.abort(new Error('the user cancelled')); },
+    readMode: () => ({ mode: 'off', locked: false }), eventFacts: factOver(session), autoHandoffEnabled: () => true, autoEntryText: () => 'the entry\'s text',
+    gate: async () => { handoffLogged(session); return { decision: 'HANDOFF' }; },
   });
-  const { error, nextCalls } = await failingPreStep(seal, session, { signal: host.signal });
-  assert.equal(error, host.signal.reason);
-  assert.deepEqual([nextCalls, llm.calls.length], [0, 0]);
+  const answer = await seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => ({ kind: 'enter', messages: taken }));
+  assert.deepEqual(answer.messages.slice(0, 1), taken);
+  assert.equal(answer.messages[1].source.kind, AUTO_HANDOFF_KIND);
+});
 
-  const empty = sessionOver([systemMessage()], 'inner-empty').session;
-  handoffLogged(empty);
-  const asked = [];
-  const { seal: waiting } = sealOver(empty, { autoHandoffEnabled: () => true, calibrate: async request => { asked.push(request); } });
-  const { answer, nextCalls: ran } = await preStep(waiting, empty);
-  assert.deepEqual([answer, ran, asked], [NEXT_DECISION, 1, []], 'the range holds nothing to summarize: the step goes on and the calibration waits for the step that can take the summary');
+test('under the mode a judged handoff with the switch on prices no quote, takes no seal and its entry follows in the step, and with the switch off the quote is priced and seals as it would', { skip }, async () => {
+  const run = async (enabled) => {
+    const { session } = sessionOver([systemMessage(), ...turnOf().events], `inner-judged-${enabled}`);
+    handoffLogged(session);
+    const before = session.seq;
+    const llm = answeringSlots();
+    const { seal, reads } = countingSealOver(session, { llm, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text' });
+    const answer = await seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => NEXT_DECISION);
+    return { answer, llm, reads, types: typesSince(session, before) };
+  };
+  const on = await run(true);
+  assert.deepEqual([on.llm.calls.length, on.types, on.answer.messages.length], [0, [], 1]);
+  assert.deepEqual(on.reads, [], 'no ratio, no held file, no state and no git state is read to price a quote');
+  const off = await run(false);
+  assert.deepEqual([off.llm.calls.length, off.types, off.answer.messages.length], [1, SEALED, 0]);
+  assert.ok(off.reads.includes('cRatio'), 'the quote reads the ratio it prices under');
 });

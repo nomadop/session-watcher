@@ -75,11 +75,16 @@ export function parentMetaParts(attempt, now, t, missWarned = false) {
 /** A handoff's title, by the segment its payload was delivered in; it has no ordinal and no status. `handoff` is a row of the host's `handoffs`. */
 export const handoffTitle = (handoff, t) => t('monitor.object.handoff', { epoch: displaySegmentOf(handoff) });
 
-/** The firing point's recorded readings, in the Dock's vocabulary. */
+const callsPart = (calls, t, title = 'monitor.meta.score.calls.title') => ({
+  part: 'calls', text: t('monitor.meta.score.calls', { count: calls }), title: t(title),
+});
+
+/** The recorded firing step and its readings, in the Dock's vocabulary. */
 export function walletAlertMetaParts(alert, t) {
   const { baseline, effective } = contextStockOf(alert);
   return [
     { part: 'lamp', text: t(`dock.zone.${alert.lamp}`), zone: alert.lamp },
+    ...(alert.calls === undefined ? [] : [callsPart(alert.calls, t, 'monitor.meta.walletAlert.calls.title')]),
     { part: 'br', text: `${t('dock.br')} ${formatBr(alert.br)}` },
     { part: 'u', text: `${t('dock.u')} ${formatU(alert.u)}` },
     { part: 'stock', text: `${t('dock.stock')} ${Math.round(alert.L)}` },
@@ -120,7 +125,7 @@ export function scoreMetaParts(score, now, t) {
   const { change } = score;
   return [
     { part: 'time', text: elapsed === null ? NOT_AVAILABLE : formatElapsed(elapsed), title: t('monitor.meta.time') },
-    { part: 'calls', text: t('monitor.meta.score.calls', { count: score.calls }), title: t('monitor.meta.score.calls.title') },
+    callsPart(score.calls, t),
     ...(change?.resources == null ? [] : [{ part: 'resources', text: `${t('monitor.meta.score.resources')} ${scoreResourceText(change.resources)}`, title: t('monitor.meta.score.resources.title') }]),
     ...(change?.u == null ? [] : [{ part: 'u', text: `${t('dock.u')} ${scorePositionText(change.u)}`, title: t('monitor.meta.score.u.title', { label: t('dock.u') }) }]),
     { part: 'seq', text: t('monitor.overview.seq', { seq: score.id }) },
@@ -132,6 +137,7 @@ export function gateMetaParts(gate, now, t) {
   const elapsed = elapsedOf(gate, gate.verdict === null ? 'attempt' : 'call', now);
   return [
     { part: 'time', text: elapsed === null ? NOT_AVAILABLE : formatElapsed(elapsed), title: t('monitor.meta.time') },
+    ...(gate.calls === undefined ? [] : [callsPart(gate.calls, t)]),
     { part: 'seq', text: t('monitor.overview.seq', { seq: gate.id }) },
   ];
 }

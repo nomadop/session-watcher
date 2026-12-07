@@ -15,7 +15,7 @@ Restore a previous session's handoff package into context so work can resume.
 
 2. **Read the kept paths.** Read each range in each entry's `lines` with the host's file-reading tool, every read in one message. Relative paths resolve against CWD, then `project_dir`. An entry without `lines` or a path that does not resolve: skip it and name it in step 5; read it later only when a step needs it. Empty `paths_to_keep` → ask the user what they are working on.
 
-3. **Take the payload as the task's state.** The summary, the kept files and the newest turns in the payload are the established current state of the task, which the work builds on without checking or restating it. When a step needs a detail the payload leaves out, `turn_page` reads older turns and `lineage_headlines` the headlines of an omitted run.
+3. **Take the payload as the task's state.** The summary, the kept files and the history notes in the payload are the established current state of the task, which the work builds on without checking or restating it. When a step needs a detail the payload leaves out, `history_notes` reads older notes and `lineage_headlines` the headlines of an omitted run.
 
 4. **Load the kept skills** — invoke each name in `skills_to_keep` through the host's skill tool.
 

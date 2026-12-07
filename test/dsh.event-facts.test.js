@@ -12,7 +12,7 @@ import {
 
 // The facts of an event that is none of the kinds a fact names, with `rest` set; `owner` is the event's own turn and step.
 const fact = (event, rest = {}) => ({
-  system: false, header: false, marker: null, epoch: false, step: null, owner: { turn: event.data?.turn, step: event.data?.step }, assistant: false, answer: false, skeletonCall: false, summarized: false, scored: false, walletAlert: null, gateVerdict: null, autoEntry: false, prepareCall: null, ready: null, pruned: null, ...rest,
+  system: false, header: false, marker: null, epoch: false, step: null, owner: { turn: event.data?.turn, step: event.data?.step }, assistant: false, answer: false, skeletonCall: null, summarized: false, walletAlert: null, gateVerdict: null, autoEntry: false, prepareCall: null, ready: null, succeeded: null, pruned: null, ...rest,
 });
 const factOf = (event, rest) => [eventFactOf(event), fact(event, rest)];
 
@@ -101,14 +101,23 @@ test('eventFactOf names the call a pruner replacement answers and no other event
   assert.deepEqual(eventFactOf({ ...prunedResult(original), data: {} }).pruned, { turn: undefined, step: undefined, callId: undefined }, 'a malformed replacement is still one and names nothing');
 });
 
-test('only a tool-call block of an assistant/message naming get_turn_skeleton is a skeleton call', () => {
-  const skeleton = { id: 'c-skel', name: 'get_turn_skeleton' };
-  assert.equal(eventFactOf(assistantMessage({ toolCalls: [skeleton] })).skeletonCall, true);
-  assert.equal(eventFactOf(assistantMessage({ text: 'handing off', toolCalls: [{ id: 'c1', name: 'read' }, skeleton] })).skeletonCall, true, 'among other calls');
-  assert.equal(eventFactOf(assistantMessage({ toolCalls: [{ id: 'c2', name: 'submit_turn_notes' }, { id: 'c3', name: 'read' }] })).skeletonCall, false);
-  assert.equal(eventFactOf(assistantMessage({ text: 'I will call get_turn_skeleton' })).skeletonCall, false, 'the name in text is no call');
-  assert.equal(eventFactOf(toolCall({ callId: 'c-skel', name: 'get_turn_skeleton' })).skeletonCall, false, 'the log-only tool/call is not on the surface');
-  assert.equal(eventFactOf(userMessage({ text: 'get_turn_skeleton' })).skeletonCall, false);
+test('only a logged tool/call naming get_turn_skeleton is a skeleton call, its call id the fact', () => {
+  assert.deepEqual(...factOf(toolCall({ callId: 'c-skel', name: TURN_SKELETON_TOOL, turn: 2, step: 1 }), { skeletonCall: 'c-skel' }));
+  assert.equal(eventFactOf(toolCall({ callId: 'c1', name: 'submit_turn_notes' })).skeletonCall, null, 'another tool');
+  assert.equal(eventFactOf(assistantMessage({ toolCalls: [{ id: 'c-skel', name: TURN_SKELETON_TOOL }] })).skeletonCall, null, 'the model\'s request is no logged call');
+  assert.equal(eventFactOf({ ...toolCall({ callId: 'c-skel', name: TURN_SKELETON_TOOL }), data: { name: TURN_SKELETON_TOOL } }).skeletonCall, null, 'a call with no id');
+  assert.equal(eventFactOf(userMessage({ text: 'get_turn_skeleton' })).skeletonCall, null);
+});
+
+test('a tool/result that succeeded states the call id it names and the call seqs it cites; an error, a pruner\'s replacement and a result that cites nothing state none', () => {
+  const cited = (result, seqs = [4]) => ({ ...result, sourceEventSeqs: seqs });
+  assert.deepEqual(...factOf(cited(toolResult({ callId: 'c1', text: 'ok', turn: 2, step: 1 })), { succeeded: { callId: 'c1', callSeqs: [4] } }));
+  assert.equal(eventFactOf(cited(toolResult({ callId: 'c1', text: 'Error: no', isError: true }))).succeeded, null, 'a result marked as an error');
+  assert.equal(eventFactOf(toolResult({ callId: 'c1', text: 'ok' })).succeeded, null, 'a result that cites no call');
+  const original = cited(toolResult({ callId: 'c1', text: 'a long result' }));
+  assert.equal(eventFactOf({ ...prunedResult(original), sourceEventSeqs: [original.seq] }).succeeded, null, 'a pruner\'s replacement cites the result it replaces');
+  assert.equal(eventFactOf({ ...cited(toolResult({ callId: 'c1', text: 'ok' })), data: {} }).succeeded, null, 'a result with no message');
+  assert.equal(eventFactOf(cited(assistantMessage({ text: 'ok' }))).succeeded, null, 'another event type');
 });
 
 test('a malformed assistant/message gives the facts of an event with no step and no call, and throws nothing', () => {
@@ -118,8 +127,7 @@ test('a malformed assistant/message gives the facts of an event with no step and
   const hollow = { type: 'assistant/message', seq: 6, time: 0, data: { turn: 1, step: 1, message: messageWith([null, 3]) } };
 
   for (const event of [absent, text]) assert.deepEqual(...factOf(event, { assistant: true }));
-  assert.equal(eventFactOf(hollow).skeletonCall, false, 'blocks that are no objects name no call');
-  assert.deepEqual(eventFactOf({ type: 'user/message', seq: 7, time: 0 }).marker, null, 'an event with no data is no marker');
+    assert.deepEqual(eventFactOf({ type: 'user/message', seq: 7, time: 0 }).marker, null, 'an event with no data is no marker');
 });
 
 test('only a replacing compact checkpoint opens a Context Epoch: an inner-seal carrier, a checkpoint that appends and a malformed replacement do not', () => {
@@ -141,19 +149,6 @@ test('only an inner-end record of a summarized attempt that reads as one is summ
   assert.equal(eventFactOf({ ...summarized, type: 'user/message' }).summarized, false, 'a message');
   assert.equal(eventFactOf(ignorableEvent({ type: summarized.type, data: { ...summarized.data, slots: [null] } })).summarized, false, 'a summary that is no list of slots');
   assert.equal(eventFactOf({ ...summarized, data: undefined }).summarized, false, 'no data');
-});
-
-test('only a call record of the calibration\'s purpose is scored: a call of another purpose, another record, another event type and malformed data are not', () => {
-  const scoring = innerCall({ purpose: 'bucket-score', range: [3], attempt: 7, endedAt: 9 });
-  assert.deepEqual(...factOf(scoring, { scored: true }));
-  assert.equal(eventFactOf(innerCall({ purpose: 'bucket-score', thrown: 'the stream threw' })).scored, true, 'a calibration whose stream threw');
-  assert.equal(eventFactOf(innerCall({ purpose: 'bucket-score', scores: { '/repo/a.js': 'S' } })).scored, true, 'a calibration that scored');
-  assert.equal(eventFactOf(innerCall({ purpose: 'inner-compaction' })).scored, false, 'a summary call');
-  assert.equal(eventFactOf(innerCall({ purpose: 'handoff-gate', gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } })).scored, false, 'a gate call');
-  assert.equal(eventFactOf({ ...scoring, type: 'plugin:session-watcher/inner-end' }).scored, false, 'another record');
-  assert.equal(eventFactOf({ ...scoring, type: 'user/message' }).scored, false, 'a message');
-  assert.equal(eventFactOf(ignorableEvent({ type: scoring.type, data: { ...scoring.data, stream: 'none' } })).scored, false, 'a record that is no call record');
-  assert.equal(eventFactOf({ ...scoring, data: undefined }).scored, false, 'no data');
 });
 
 test('only a wallet-alert record whose data reads as a reminder states its epoch, lap and lamp: another record, another event type and malformed readings state none', () => {

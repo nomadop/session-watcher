@@ -24,8 +24,8 @@ const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
 
 // The Claude Code set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
 const EXPECTED_TOOLS = [
-  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'lineage_headlines', 'prepare_handoff',
-  'submit_turn_notes', 'turn_locate', 'turn_page', 'turn_search',
+  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'history_grep', 'history_locate', 'history_notes', 'lineage_headlines', 'prepare_handoff',
+  'submit_turn_notes',
   'watcher_status',
 ];
 const EXPECTED_SKILLS = ['sw-explain', 'sw-handoff', 'sw-load'];

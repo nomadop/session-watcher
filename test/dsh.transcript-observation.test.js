@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   callUsageOf, foldInputOf, isMainCall, reduceDshEvent, reduceDshSnapshot,
 } from '../lib/harness/dsh/transcript-observation.js';
+import { createSourceFold } from '../lib/measurement/source-fold.js';
 import {
   userMessage, assistantMessage, toolCall, toolResult, attempt, requestHeader, requestContext,
   turnStart, turnEnd, stepStart, stepEnd, compactionStart, compactionSummary, compactCheckpoint, compactionEnd,
@@ -64,9 +65,42 @@ const INJECTED_KINDS = [
   'subagent-settled', 'goal', 'tool-jobs', 'session-watcher',
 ];
 
-test('any other user/message kind yields nothing and no diagnostic', () => {
+test('an appended user/message of any other kind yields one harness text and no turn-boundary', () => {
   for (const kind of INJECTED_KINDS) {
-    assert.deepEqual(reduceDshEvent(userMessage({ text: 'Injected context.', kind })), NOTHING, kind);
+    const event = userMessage({ text: 'Injected context.', kind });
+    assert.deepEqual(reduceDshEvent(event), {
+      observations: [{
+        type: 'text', role: 'harness', text: 'Injected context.', messageId: `dsh:message:${event.data.id}`,
+        ...at(event), provenance: 'harness',
+      }],
+      diagnostics: [],
+    }, kind);
+  }
+});
+
+test('a replacement frame of any other user/message kind yields nothing: it writes a node that already arrived', () => {
+  for (const kind of INJECTED_KINDS) {
+    const event = { ...userMessage({ text: 'Injected context.', kind }), surfaceOp: { op: 'replace', endSeq: 4 } };
+    assert.deepEqual(reduceDshEvent(event), NOTHING, kind);
+  }
+});
+
+test('an arriving message joins its text blocks, yields nothing for empty text, and reports a malformed id or content as one shape-violation', () => {
+  const event = userMessage({ text: 'a', kind: 'agent-message' });
+  event.data.content = [{ type: 'text', text: 'one ' }, { type: 'image' }, { type: 'text', text: 'two' }];
+  assert.deepEqual(reduceDshEvent(event).observations.map(({ role, text }) => [role, text]), [['harness', 'one two']]);
+  for (const content of [[], [{ type: 'text', text: '' }], [{ type: 'image' }]]) {
+    assert.deepEqual(reduceDshEvent({ ...event, data: { ...event.data, content } }), NOTHING, JSON.stringify(content));
+  }
+  for (const [field, data] of [
+    ['data.id', { ...event.data, id: '' }],
+    ['data.content', { ...event.data, content: 'text' }],
+    ['data.content', { ...event.data, content: [{ type: 'text', text: 3 }] }],
+  ]) {
+    const { observations, diagnostics } = reduceDshEvent({ ...event, data });
+    assert.deepEqual(observations, [], field);
+    assert.equal(diagnostics.length, 1, field);
+    assert.match(diagnostics[0].message, new RegExp(`\\bseq ${event.seq}\\b.*${field}`));
   }
 });
 
@@ -124,6 +158,23 @@ test('the input of the source fold is the reducer\'s answer with the event\'s se
   assert.equal('sealed' in batchless, false, 'only a carrier answers a sealed list');
 });
 
+test('the input of the source fold carries no arriving message, so a seal of arrivals alone leaves the measurement as it was', () => {
+  const arrival = userMessage({ text: 'A subagent settled.', kind: 'subagent-settled' });
+  const input = foldInputOf(arrival);
+  assert.deepEqual(input, { observations: [], diagnostics: [], seq: arrival.seq, mainCall: false });
+  assert.equal(reduceDshEvent(arrival).observations.length, 1, 'the Dialogue side reads it');
+
+  const events = [
+    userMessage({ text: 'Question.' }), arrival, assistantMessage({ step: 1, text: 'Answer.', usage: USAGE }),
+    innerSealCarrier({ sourceEventSeqs: [arrival.seq] }),
+  ];
+  const fold = createSourceFold();
+  const pushed = events.map(event => fold.push(foldInputOf(event)));
+  assert.deepEqual(pushed.map(({ batch }) => batch?.length ?? null), [2, null, 3, null]);
+  assert.deepEqual(pushed.map(({ rewound }) => rewound), [false, false, false, false], 'a text of the arrival would be rewritten by the seal');
+  assert.deepEqual(fold.batches().flat().map(({ type }) => type), ['turn-boundary', 'text', 'main-call', 'text', 'usage']);
+});
+
 test('the start and the end of a step settle the main calls before them, and no other event does', () => {
   for (const event of [stepStart({ step: 1 }), stepEnd({ step: 1 })]) {
     assert.deepEqual(foldInputOf(event), { observations: [], diagnostics: [], seq: event.seq, mainCall: false, settles: true });
@@ -154,6 +205,19 @@ test('a main call whose message the reducer rejects is still a main call, and a 
   assert.deepEqual(foldInputOf(seqless).diagnostics.map(({ code }) => code), ['shape-violation']);
 });
 
+test('the snapshot collects the seqs of every carrier once, in ascending order', () => {
+  const events = sessionLog([
+    userMessage({ text: 'Question.' }), assistantMessage({ step: 1, text: 'Answer.', usage: USAGE }),
+    innerSealCarrier({ sourceEventSeqs: [0] }), innerSealCarrier({ sourceEventSeqs: [0] }), innerSealCarrier({ sourceEventSeqs: [0] }),
+  ]);
+  events[2].sourceEventSeqs = [9, 3, 4];
+  events[3].sourceEventSeqs = [4, 1];
+  events[4].sourceEventSeqs = 'all';
+  const { sealed, diagnostics } = reduceDshSnapshot(events);
+  assert.deepEqual(sealed, [1, 3, 4, 9]);
+  assert.deepEqual(diagnostics.map(({ code }) => code), ['shape-violation']);
+});
+
 test('the Dialogue snapshot ignores a carrier: a log with one reduces as the log without it', () => {
   const read = [{ id: 'call_read', name: 'read', arguments: '{"file_path":"src/a.js"}' }];
   const events = [
@@ -164,7 +228,10 @@ test('the Dialogue snapshot ignores a carrier: a log with one reduces as the log
   ];
   const sealed = sessionLog([...events, innerSealCarrier({ sourceEventSeqs: events.slice(1).map(event => event.seq) })]);
   const withoutCarrier = reduceDshSnapshot(sealed.slice(0, -1));
-  assert.deepEqual(reduceDshSnapshot(sealed), withoutCarrier);
+  const withCarrier = reduceDshSnapshot(sealed);
+  assert.deepEqual({ ...withCarrier, sealed: [] }, withoutCarrier);
+  assert.deepEqual(withoutCarrier.sealed, []);
+  assert.deepEqual(withCarrier.sealed, [...sealed.at(-1).sourceEventSeqs].sort((a, b) => a - b));
   assert.ok(withoutCarrier.observations.length > 0);
 });
 
@@ -288,16 +355,16 @@ test('an assistant message yields its text, one tool-use per tool-call block wit
   assert.deepEqual(reduceDshEvent(event), {
     observations: [
       {
-        type: 'text', role: 'assistant', text: 'Reading both modules.', messageId,
+        type: 'text', role: 'assistant', text: 'Reading both modules.', messageId, hostTurn: 2,
         ...at(event), provenance: 'assistant',
       },
       {
         type: 'tool-use', messageId, model, cwd: null, toolUseId: '2:3:call_a', name: 'read',
-        input: { file_path: 'src/a.js' }, ...at(event), provenance: 'assistant',
+        input: { file_path: 'src/a.js' }, hostTurn: 2, ...at(event), provenance: 'assistant',
       },
       {
         type: 'tool-use', messageId, model, cwd: null, toolUseId: '2:3:call_b', name: 'grep',
-        input: { pattern: 'parse' }, ...at(event), provenance: 'assistant',
+        input: { pattern: 'parse' }, hostTurn: 2, ...at(event), provenance: 'assistant',
       },
       {
         type: 'usage', messageId, model, usage: { input: 5, output: 80, cacheRead: 9_600, cacheWrite: 40 },
@@ -393,7 +460,7 @@ test('a plugin record whose stream holds a usage chunk, as an inner-call record 
     data: { v: 1, stream: [{ type: 'chunk', time: 1, chunk: { type: 'usage', usage: USAGE } }] },
   });
   assert.deepEqual(reduceDshEvent(record), NOTHING);
-  assert.deepEqual(reduceDshSnapshot([record]), { batches: [], observations: [], diagnostics: [] });
+  assert.deepEqual(reduceDshSnapshot([record]), { batches: [], observations: [], diagnostics: [], sealed: [] });
 });
 
 // --- Tool results ---

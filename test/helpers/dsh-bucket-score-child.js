@@ -76,10 +76,11 @@ const SCENARIOS = {
     const [request] = scoreRequests(rig.adapter);
     assert.deepEqual([request.sessionId, request.provider, request.model], [sessionId, ROUTE.provider, ROUTE.model], 'the request takes the route of the step');
     const next = rig.adapter.requests.filter(request => request.kind === 'main')[mainsBefore];
+    // The request is the active history, the message the step took and the tail; the step's own request opens with the first two.
     const prefix = request.messages.slice(0, -1);
-    assert.deepEqual(next.messages.slice(0, prefix.length), prefix, 'the request carries the active history the step\'s own request opens with');
-    assert.ok(JSON.stringify(next.messages.slice(prefix.length)).includes('the turn the checkpoint falls in'), 'the step\'s own user message follows that history');
-    assert.ok(!JSON.stringify(request.messages).includes('the turn the checkpoint falls in'), 'and is not in the request');
+    const [carried] = prefix.slice(-1);
+    assert.deepEqual([carried.role, textsIn(carried)], ['user', 'the turn the checkpoint falls in'], 'the request carries the message the step took after the history and before its tail');
+    assert.deepEqual(next.messages.slice(0, prefix.length), prefix, 'the request carries the active history and that message as the step\'s own request opens with them');
     const tail = textsIn(request.messages.at(-1));
     // Each is one line as the shared list writes it, a file from the session's working directory, its tier as the column.
     const tailLines = tail.split('\n');
@@ -360,26 +361,42 @@ const SCENARIOS = {
     const handoff = JSON.parse(textsIn(prepared));
     assert.deepEqual([handoff.status, handoff.kept_paths], ['ready', 1], 'the file now at N stays out');
 
+    // Stop lands while a request is out and the reply is held: the turn's own end follows what the request comes to, and no main request follows it.
+    const stopped = async (count, running) => {
+      const row = (await untilRow(count)).at(-1);
+      assert.equal(row.status, 'generating');
+      const at = agent.session.seq;
+      const requestsAt = adapter.requests.length;
+      agent.cancel({ kind: 'user' }, { keepInbox: true });
+      assert.deepEqual(await readings(), after, 'nothing is applied while the reply is held');
+      assert.ok(!agent.session.snapshotEvents().slice(at).some(event => event.type === 'turn/end'));
+      gate.resolve();
+      await running;
+      const [scoreEnd, end] = agent.session.snapshotEvents().slice(at).filter(event => ['plugin:session-watcher/inner-end', 'turn/end'].includes(event.type));
+      assert.equal(end.data.reason.kind, 'aborted');
+      assert.deepEqual(adapter.requests.slice(requestsAt), [], 'no main request follows the calibration');
+      return { row, outcome: scoreEnd.data.outcome };
+    };
+
+    // The request of a step that took the user's message carries it, so Stop ends the request cancelled and applies nothing.
     drive.asked = 1;
     gate = Promise.withResolvers();
     answers.push(JSON.stringify({ scores: { [a]: 'N' }, others: 'N' }));
-    const second = drive();
-    const [, stopping] = await untilRow(2);
-    assert.equal(stopping.status, 'generating');
-    const at = agent.session.seq;
-    const requestsAt = adapter.requests.length;
-    agent.cancel({ kind: 'user' }, { keepInbox: true });
-    assert.deepEqual(await readings(), after, 'nothing is applied while the reply is held');
-    assert.ok(!agent.session.snapshotEvents().slice(at).some(event => event.type === 'turn/end'));
-    gate.resolve();
-    await second;
-    const rows = await scoresOf();
-    assert.deepEqual(rows.map(({ id, status }) => [id, status]), [[pending.id, 'applied'], [stopping.id, 'applied']]);
+    const cancelled = await stopped(2, drive());
+    assert.equal(cancelled.outcome, 'cancelled');
+    assert.deepEqual(await readings(), after, 'the cancelled reply is not applied');
+
+    // The request of the second step of a turn took no message, so it is settled whatever the user does and its reply is applied before the turn ends.
+    const aligned = cancelled.row.calls + BUCKET_SCORE_INTERVAL_CALLS - 1;
+    while (callsIn(agent) < aligned) await turnOf(agent, llm, 'a plain turn');
+    assert.deepEqual([callsIn(agent), scoreRequests(adapter).length], [aligned, 2], 'the clock is one call short of the third request');
+    gate = Promise.withResolvers();
+    answers.push(JSON.stringify({ scores: { [a]: 'N' }, others: 'N' }));
+    const settled = await stopped(3, turnOf(agent, llm, 'tool:get_score_candidates {}'));
+    assert.equal(settled.outcome, 'applied');
     assert.deepEqual((await readings()).tiers, { [a]: 'N', [b]: 'N', [SKILL_KEY]: 'N' });
-    const [scoreEnd, end] = agent.session.snapshotEvents().slice(at).filter(event => ['plugin:session-watcher/inner-end', 'turn/end'].includes(event.type));
-    assert.equal(scoreEnd.data.outcome, 'applied');
-    assert.equal(end.data.reason.kind, 'aborted');
-    assert.deepEqual(adapter.requests.slice(requestsAt), [], 'no main request follows the calibration');
+    const rows = await scoresOf();
+    assert.deepEqual(rows.map(({ id, status }) => [id, status]), [[pending.id, 'applied'], [cancelled.row.id, 'cancelled'], [settled.row.id, 'applied']]);
     console.log(JSON.stringify({ rows: rows.map(({ id, status, calls }) => ({ id, status, calls })) }));
     await ctx.fiber.dispose();
   },
@@ -421,6 +438,73 @@ const SCENARIOS = {
     assert.equal(requestsOf(child.session), 1, 'and the child is not asked again by it');
     console.log(JSON.stringify({ childCalls: callsIn(child), parentCalls: callsIn(parent) }));
     await ctx.fiber.dispose();
+  },
+  // A handoff begun by hand, with the auto handoff switch on and the calibration saved off, is calibrated once at the step behind its skeleton: the step carries a message typed while the skeleton ran, which the request holds after the history and before its tail, and the pause's clock is not judged afterwards however long the pause lasts.
+  async 'calibrates-at-the-pause'() {
+    const dir = join(ROOT, 'pause');
+    mkdirSync(dir, { recursive: true });
+    const [a] = ['a.txt'].map(file => join(dir, file));
+    writeFileSync(a, textOf(lines('alpha', 8)));
+    const state = { onSkeleton: null };
+    const pauseReply = (n, options) => {
+      const answer = reply(n, options);
+      if (answer.toolCalls?.[0].name === 'get_turn_skeleton') state.onSkeleton?.();
+      return answer;
+    };
+    const { ctx, call, harness, llm, adapter } = await mountShippedLoop({ tools: true, skills: true, settings: { autoHandoff: true, bucketScoreCalibration: false }, reply: pauseReply, score: () => 'null' });
+    const agent = await harness.create(`pause-${Date.now().toString(16)}`, ROUTE, { cwd: dir });
+    const sessionId = agent.session.id;
+    await untilLive(call, sessionId);
+    await turnOf(agent, llm, `tool:read ${JSON.stringify({ file_path: a })}`);
+    await turnOf(agent, llm, 'a plain turn');
+    assert.deepEqual(scoreRequests(adapter), [], 'the interval has not passed');
+    const typed = 'typed while the skeleton ran';
+    state.onSkeleton = () => agent.steer(llm.createUserMessage({ content: [{ type: 'text', text: typed }], source: { kind: 'user' } }));
+    const callsBefore = callsIn(agent);
+    await turnOf(agent, llm, 'tool:get_turn_skeleton {}');
+    const skeleton = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message).find(message => message.toolCallId.startsWith('call-') && !message.isError);
+    assert.ok(skeleton !== undefined, 'the skeleton call succeeded');
+    const [request] = scoreRequests(adapter);
+    assert.equal(scoreRequests(adapter).length, 1, 'one request behind the skeleton');
+    const asked = request.messages.slice(0, -1).map(textsIn);
+    assert.ok(asked.at(-1).includes(typed), `the request holds the message the step took after the history and before its tail: ${JSON.stringify(asked.slice(-2))}`);
+    const [start] = agent.session.snapshotEvents().filter(event => event.type === 'plugin:session-watcher/inner-attempt').map(event => event.data.score);
+    assert.deepEqual(start, { calls: callsBefore + 1, rule: 'pause' }, 'asked at the step behind the skeleton call');
+    // The clock is not judged in a pause: the interval passes twice over, and the calibration saved off has nothing of its own to ask.
+    while (callsIn(agent) < start.calls + 2 * BUCKET_SCORE_INTERVAL_CALLS + 2) await turnOf(agent, llm, 'a plain turn');
+    assert.equal(scoreRequests(adapter).length, 1, 'no second request in the pause');
+    console.log(JSON.stringify({ start }));
+    await ctx.fiber.dispose();
+  },
+  // The pause is remembered by the host process alone: a process that reads the session cold from its saved log, whose records hold the first attempt, asks once more at the first step it admits, and no more behind it.
+  async 'pause-asked-again-after-restart'() {
+    const dir = join(ROOT, 'restart');
+    mkdirSync(dir, { recursive: true });
+    const [a] = ['a.txt'].map(file => join(dir, file));
+    writeFileSync(a, textOf(lines('alpha', 8)));
+    const mount = () => mountShippedLoop({ tools: true, skills: true, persistence: true, settings: { autoHandoff: true }, reply, score: () => 'null' });
+    let rig = await mount();
+    const agent = await rig.harness.create(`restart-${Date.now().toString(16)}`, ROUTE, { cwd: dir });
+    const sessionId = agent.session.id;
+    await untilLive(rig.call, sessionId);
+    await turnOf(agent, rig.llm, `tool:read ${JSON.stringify({ file_path: a })}`);
+    await turnOf(agent, rig.llm, 'tool:get_turn_skeleton {}');
+    assert.equal(scoreRequests(rig.adapter).length, 1, 'the first process asked behind the skeleton');
+    await rig.ctx.sessions.flush(agent.session);
+    await rig.ctx.fiber.dispose();
+
+    rig = await mount();
+    const resumed = (await rig.ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: ROUTE })).agent;
+    await untilLive(rig.call, sessionId);
+    assert.deepEqual(scoreRequests(rig.adapter), [], 'the read itself asks nothing');
+    await turnOf(resumed, rig.llm, 'the first message after the restart');
+    assert.equal(scoreRequests(rig.adapter).length, 1, 'the new process asks once at its first step');
+    await turnOf(resumed, rig.llm, 'a second message');
+    assert.equal(scoreRequests(rig.adapter).length, 1, 'and not again');
+    const starts = resumed.session.snapshotEvents().filter(event => event.type === 'plugin:session-watcher/inner-attempt').map(event => event.data.score.rule);
+    assert.deepEqual(starts, ['pause', 'pause'], 'the log holds both attempts');
+    console.log(JSON.stringify({ starts }));
+    await rig.ctx.fiber.dispose();
   },
 };
 

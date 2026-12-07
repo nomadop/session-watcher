@@ -1,7 +1,7 @@
 // dsh/src/client/settings.js — the Session Watcher category of DSH's Settings: the DSH adapter that binds the compaction settings form to the host's configuration mirror and model catalog, the new-session switch's visibility, the failure of the opt-in pi-ai entry the host reports, the owner's carrier cache switch with the Responses breakpoint switch under it, the owner's switches of the optional syntax bundles, and the page the category shows.
 // The form's logic is `public/lib/compactionSettings.js`; this module supplies its capabilities from DSH services and renders its snapshot, and keeps no setting of its own.
 import React from 'react';
-import { createSettingsDraft, PRESET_IDS } from '../../../public/lib/compactionSettings.js';
+import { createSettingsDraft, PRESET_IDS, CADENCE_IDS } from '../../../public/lib/compactionSettings.js';
 import { NS } from './locales.js';
 import { Switch } from './switch.js';
 
@@ -491,7 +491,19 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
 }
 
 /**
- * The category's page: three groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named under the footer once known, and the owner's carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`) and the owner's syntax bundle switches (`createGrammarStore`), rows of their own that act at once and never wait for Save.
+ * The reminder cadence's dropdown over the form's values: its choices are named by keys of their own, apart from the compaction policy's.
+ *
+ * @param {{ labelledBy: string, values: object, locked: boolean, form: object, t: Function }} props
+ */
+function CadenceSelect({ labelledBy, values, locked, form, t }) {
+  return h('select', {
+    className: 'sw-set-select', value: values.reminderCadence, disabled: locked, 'aria-labelledby': labelledBy,
+    onChange: (event) => { form.set('reminderCadence', event.target.value); },
+  }, ...CADENCE_IDS.map(cadence => h('option', { key: cadence, value: cadence }, t(`settings.cadence.${cadence}`))));
+}
+
+/**
+ * The category's page: four groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named under the footer once known, and the owner's carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`) and the owner's syntax bundle switches (`createGrammarStore`), rows of their own that act at once and never wait for Save.
  * Leaving the page drops the unsaved draft.
  */
 export function CompactionSettings({ form, integration, calibrated, carrier, responses, grammars, t }) {
@@ -540,6 +552,9 @@ export function CompactionSettings({ form, integration, calibrated, carrier, res
     h(Row, { id: `${id}-backup`, title: t('settings.backup.title'), description: t('settings.backup.description'), notes: modelNotes },
       h(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })),
     h(Row, { id: `${id}-inherit`, title: t('settings.inherit.title'), description: t('settings.inherit.description'), notes: [] }, toggle('subagentsInheritCompaction', t('settings.inherit.title'))),
+    h('h3', { className: 'sw-set-group' }, t('settings.group.reminders')),
+    h(Row, { id: `${id}-cadence`, title: t('settings.cadence.title'), description: t('settings.cadence.description'), notes: [] },
+      h(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })),
     h('h3', { className: 'sw-set-group' }, t('settings.group.scoring')),
     // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
     h(Row, {

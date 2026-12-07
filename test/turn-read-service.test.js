@@ -1,17 +1,16 @@
-// test/turn-read-service.test.js — the turn read service both hosts hand their read tools: lineage from the newest delivery into the session, the page through the injected builder, the headlines of chosen lineage positions, and the recovery each failure answers with.
+// test/turn-read-service.test.js — the turn read service both hosts hand their read tools: lineage from the newest delivery into the session, the notes of the lineage as text, the headlines of chosen lineage positions, and the recovery each failure answers with.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTurnReadService } from '../lib/turn-read-service.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
 import {
-  NO_HANDOFF_LOADED, STALE_CURSOR_MESSAGE, SCOPE_ABSENT_MESSAGE, UNUSABLE_POSITIONS_MESSAGE,
-  withPageRecovery, withSearchRecovery, withLocateRecovery, withHeadlinesRecovery,
+  NO_HANDOFF_LOADED, NO_HANDOFF_MESSAGE, HISTORY_QUERY_MESSAGE, HISTORY_UNREADABLE_MESSAGE, UNUSABLE_POSITIONS_MESSAGE,
+  labelOutOfRangeMessage, rowUnplacedMessage, withHeadlinesRecovery,
 } from '../lib/turn-tool-recovery.js';
-import { estimateWireTokens } from '../lib/turn-history-budget.js';
+import { HISTORY_QUERY_LITERALS, estimateWireTokens } from '../lib/turn-history-budget.js';
 import { DEFAULT_CTP, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET } from '../lib/constants.js';
 import { assistantToolUse, chain, observationsOf, toolResult, ts, userMessage } from './helpers/transcript-fixtures.js';
 
-const RECOVERY = { notice: 'notice', searchHit: 'search hit', locateHit: 'locate hit' };
 const NO_SOURCE = { read: async () => ({ status: 'unavailable', observations: [] }) };
 
 // One delivered handoff heading a one-session lineage: the reads the lineage walk makes, and nothing else.
@@ -60,81 +59,171 @@ function service(over = {}) {
     store: () => deliveredStore(),
     sessionId: () => 'sid',
     dialogueSource: NO_SOURCE,
-    dialogueProjection: {},
-    recovery: RECOVERY,
-    turnPageBuilder: async () => { throw new Error('builder not expected'); },
+    dialogueProjection: createClaudeCodeDialogueProjection(),
     ...over,
   });
 }
 
-test('an empty lineage answers no_handoff_loaded on every read', async () => {
+test('an empty lineage answers no_handoff_loaded to the headlines, and the notes, the search and the locate with the sentence of their own', async () => {
   const asked = [];
   const reads = service({
     store: () => ({ findLatestDeliveryInSession: (sid) => { asked.push(sid); return null; } }),
   });
-  assert.deepEqual(await reads.turnPage({}), NO_HANDOFF_LOADED);
-  assert.deepEqual(await reads.turnSearch({ q: 'x' }), NO_HANDOFF_LOADED);
-  assert.deepEqual(await reads.turnLocate({ q: 'x' }), NO_HANDOFF_LOADED);
+  await assert.rejects(() => reads.historyNotes({}), { message: NO_HANDOFF_MESSAGE });
+  await assert.rejects(() => reads.historyGrep({ q: ['x'] }), { message: NO_HANDOFF_MESSAGE });
+  await assert.rejects(() => reads.historyLocate({ q: ['x'] }), { message: NO_HANDOFF_MESSAGE });
   assert.deepEqual(await reads.lineageHeadlines({ k: '1' }), NO_HANDOFF_LOADED);
   assert.deepEqual(asked, ['sid', 'sid', 'sid', 'sid'], 'each read resolves the lineage of the session the thunk names');
 });
 
-test('turnPage rethrows a stale cursor with its recovery message', async () => {
-  const reads = service({
-    turnPageBuilder: async () => { throw Object.assign(new Error('not_found'), { code: 'not_found' }); },
+// ── historyNotes ───────────────────────────────────────────────────────────────
+
+// One Claude Code Source of three rows, the user's ask on the first, and one block stored over all of them.
+const notesObservations = () => observationsOf(chain([
+  userMessage({ uuid: 'u-1', text: 'ask', timestamp: ts(1) }),
+  assistantToolUse({ uuid: 'a-1', messageId: 'm-1', toolUseId: 'tu-1', name: 'Bash', input: { command: 'ls' }, timestamp: ts(2) }),
+  toolResult({ uuid: 'r-1', toolUseId: 'tu-1', content: 'listing' }),
+]));
+const NOTE_ROW = { turnNoteId: 1, anchorUuid: 'u-1', uText: 'ask', uOriginalChars: 3, note: 'noted', slotEnd: 3, sourceTimestamp: Date.parse(ts(1)) };
+const notes = (over = {}) => service({
+  store: () => ({ ...deliveredStore(), listTurnNotes: () => [NOTE_ROW] }),
+  dialogueSource: { read: async () => ({ status: 'ok', observations: notesObservations() }) },
+  ...over,
+});
+
+test('historyNotes answers the notes as the text a model reads, whole or by range', async () => {
+  const whole = ['S1  /t/a.jsonl', '', 'S1:1-3', 'S1:1 U: ask', '| noted'].join('\n');
+  assert.equal(await notes().historyNotes({}), whole);
+  assert.equal(await notes().historyNotes(), whole);
+  assert.equal(await notes().historyNotes({ range: 'S1:2' }), whole);
+  assert.equal(await notes().historyNotes({ range: null }), whole);
+  assert.equal(await notes().historyNotes({ range: 'S1:9' }), whole, 'a row past the last row is the last row');
+});
+
+test('a range that is the empty string is a range, not the omission of one: only null and undefined read the whole lineage', async () => {
+  await assert.rejects(() => notes().historyNotes({ range: '' }));
+});
+
+test('historyNotes throws the sentence of a range that names no session, and of a row no session holds', async () => {
+  await assert.rejects(() => notes().historyNotes({ range: 'S9' }), { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
+  await assert.rejects(() => notes().historyNotes({ range: 'S1:0' }), { message: 'S1:0 belongs to no session of this lineage; S1 covers S1:1-3.' });
+  await assert.rejects(() => notes().historyNotes({ range: 'S1:2-S2' }), { message: labelOutOfRangeMessage({ label: 'S2', count: 1 }) });
+  // A member whose window holds none of the log's rows has no span to name.
+  const early = { ...deliveredStore(), getHandoff: id => ({ ...deliveredStore().getHandoff(id), createdAt: Date.parse('2026-06-01T00:00:00Z') }), listTurnNotes: () => [] };
+  await assert.rejects(() => notes({ store: () => early }).historyNotes({ range: 'S1:2' }), { message: rowUnplacedMessage({ label: 'S1', row: 2, covers: null }) });
+  assert.equal(rowUnplacedMessage({ label: 'S1', row: 2, covers: null }), 'S1:2 belongs to no session of this lineage.');
+});
+
+test('historyNotes throws the one read-failure sentence for a log it cannot read and a store that fails', async () => {
+  const failing = { read: async () => ({ status: 'unavailable', observations: [] }) };
+  await assert.rejects(() => notes({ dialogueSource: failing }).historyNotes({ range: 'S1:2' }), { message: HISTORY_UNREADABLE_MESSAGE });
+  await assert.rejects(() => notes({ dialogueSource: { read: async () => { throw new Error('boom'); } } }).historyNotes({}), { message: HISTORY_UNREADABLE_MESSAGE });
+  await assert.rejects(() => notes({ store: () => ({ ...deliveredStore(), listTurnNotes: () => { throw new Error('database is locked'); } }) }).historyNotes({}), { message: HISTORY_UNREADABLE_MESSAGE });
+  // A log that cannot be read answers its notes without addresses where no row address asks for the log.
+  assert.equal(await notes({ dialogueSource: failing }).historyNotes({}), ['S1  /t/a.jsonl', '', 'S1 (rows unavailable)', 'U: ask', '| noted'].join('\n'));
+});
+
+test('every historyNotes call reads the store and the log again: what changed between two calls is in the second answer', async () => {
+  let note = 'first note';
+  let logReads = 0;
+  const reads = notes({
+    store: () => ({ ...deliveredStore(), listTurnNotes: () => [{ ...NOTE_ROW, note }] }),
+    dialogueSource: { read: async () => { logReads++; return { status: 'ok', observations: notesObservations() }; } },
   });
-  await assert.rejects(() => reads.turnPage({ before: 'S1:99' }), { message: STALE_CURSOR_MESSAGE });
+  assert.ok((await reads.historyNotes({})).endsWith('| first note'));
+  note = 'second note';
+  assert.ok((await reads.historyNotes({})).endsWith('| second note'));
+  assert.equal(logReads, 2, 'the log is read once for each call');
 });
 
-test('turnSearch rethrows an absent scope with its recovery message', async () => {
-  await assert.rejects(() => service().turnSearch({ q: 'x', scope: 'S9:1' }), { message: SCOPE_ABSENT_MESSAGE });
+// ── historyGrep ────────────────────────────────────────────────────────────────
+
+test('historyGrep answers the hits as the text a model reads, whole or by range, and no longer answers as turnSearch', async () => {
+  const whole = ['S1  /t/a.jsonl', '', 'S1:1-3', 'S1:1 U: ask', 'S1:3 R: listing', '| noted'].join('\n');
+  assert.equal(await notes().historyGrep({ q: ['LISTING'] }), whole);
+  assert.equal(await notes().historyGrep({ q: ['listing'], range: 'S1:3' }), whole);
+  assert.equal(await notes().historyGrep({ q: ['listing'], range: null }), whole);
+  assert.equal(await notes().historyGrep({ q: ['listing', 'LISTING'] }), whole, 'literals that fold to one are one');
+  assert.equal(await notes().historyGrep({ q: ['nowhere'] }), 'no hit in S1');
+  assert.equal(notes().turnSearch, undefined);
 });
 
-test('turnSearch matches the result of any tool pair', async () => {
-  // One Source holding one tool pair.
-  const observations = observationsOf(chain([
-    userMessage({ uuid: 'u-1', text: 'ask', timestamp: ts(1) }),
-    assistantToolUse({ uuid: 'a-1', messageId: 'm-1', toolUseId: 'tu-1', name: 'Bash',
-      input: { command: 'ls' }, timestamp: ts(2) }),
-    toolResult({ uuid: 'r-1', toolUseId: 'tu-1', content: 'bash-output-literal' }),
-  ]));
-  const found = await service({
-    store: () => ({ ...deliveredStore(), listTurnNotes: () => [] }),
-    dialogueSource: { read: async () => ({ status: 'ok', observations }) },
-    dialogueProjection: createClaudeCodeDialogueProjection(),
-  }).turnSearch({ q: 'bash-output-literal' });
-  assert.equal(found.found, true);
+test('historyGrep refuses a q that is not 1 to HISTORY_QUERY_LITERALS non-blank literals short enough for a row, before any read', async () => {
+  assert.equal(HISTORY_QUERY_MESSAGE, `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`);
+  const reads = service({ store: () => { throw new Error('nothing is read for a q that is refused'); } });
+  const tooMany = Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`);
+  for (const q of [undefined, null, 'text', [], [''], ['  '], ['a', '\n'], tooMany, ['x'.repeat(5000)], [1]]) {
+    await assert.rejects(() => reads.historyGrep({ q }), { message: HISTORY_QUERY_MESSAGE }, JSON.stringify(q)?.slice(0, 40));
+  }
+  await assert.rejects(() => reads.historyGrep(), { message: HISTORY_QUERY_MESSAGE });
 });
 
-test('turnSearch answers a miss under a scope with the scoped recovery', async () => {
-  const observations = observationsOf(chain([
-    userMessage({ uuid: 'u-1', text: 'ask', timestamp: ts(1) }),
-    assistantToolUse({ uuid: 'a-1', messageId: 'm-1', toolUseId: 'tu-1', name: 'Bash',
-      input: { command: 'ls' }, timestamp: ts(2) }),
-    toolResult({ uuid: 'r-1', toolUseId: 'tu-1', content: 'bash-output-literal' }),
-  ]));
-  const reads = service({
-    store: () => ({ ...deliveredStore(), listTurnNotes: () => [] }),
-    dialogueSource: { read: async () => ({ status: 'ok', observations }) },
-    dialogueProjection: createClaudeCodeDialogueProjection(),
+test('historyGrep throws the sentence of a range that names no session, and of a row no session holds', async () => {
+  await assert.rejects(() => notes().historyGrep({ q: ['x'], range: 'S9' }), { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
+  await assert.rejects(() => notes().historyGrep({ q: ['x'], range: 'S1:0' }), { message: 'S1:0 belongs to no session of this lineage; S1 covers S1:1-3.' });
+  await assert.rejects(() => notes().historyGrep({ q: ['x'], range: '' }));
+});
+
+test('historyGrep throws the one read-failure sentence for a row address in a log it cannot read and for a store that fails', async () => {
+  const failing = { read: async () => ({ status: 'unavailable', observations: [] }) };
+  await assert.rejects(() => notes({ dialogueSource: failing }).historyGrep({ q: ['x'], range: 'S1:2' }), { message: HISTORY_UNREADABLE_MESSAGE });
+  await assert.rejects(() => notes({ dialogueSource: { read: async () => { throw new Error('boom'); } } }).historyGrep({ q: ['x'] }), { message: HISTORY_UNREADABLE_MESSAGE });
+  await assert.rejects(() => notes({ store: () => ({ ...deliveredStore(), listTurnNotes: () => { throw new Error('database is locked'); } }) }).historyGrep({ q: ['ask'] }), { message: HISTORY_UNREADABLE_MESSAGE });
+  // A log that cannot be read is no failure of the whole search: its member is named where nothing asks for a row of it.
+  assert.equal(await notes({ dialogueSource: failing }).historyGrep({ q: ['x'] }), 'no hit in S1\nnot read: S1');
+});
+
+test('every historyGrep call reads the store and the log again', async () => {
+  let note = 'first note';
+  let logReads = 0;
+  const reads = notes({
+    store: () => ({ ...deliveredStore(), listTurnNotes: () => [{ ...NOTE_ROW, note }] }),
+    dialogueSource: { read: async () => { logReads++; return { status: 'ok', observations: notesObservations() }; } },
   });
-  assert.equal((await reads.turnSearch({ q: 'bash-output-literal', scope: 'S1:1' })).found, true);
-  const missing = 'literal-held-by-no-turn';
-  const scoped = await reads.turnSearch({ q: missing, scope: 'S1:1' });
-  const unscoped = await reads.turnSearch({ q: missing });
-  assert.equal(scoped.found, false);
-  assert.deepEqual(scoped, withSearchRecovery({ found: false }, { scoped: true }));
-  assert.deepEqual(unscoped, withSearchRecovery({ found: false }));
-  assert.notEqual(scoped.recovery, unscoped.recovery);
+  assert.ok((await reads.historyGrep({ q: ['listing'] })).endsWith('| first note'));
+  note = 'second note';
+  assert.ok((await reads.historyGrep({ q: ['listing'] })).endsWith('| second note'));
+  assert.equal(logReads, 2);
 });
 
-test('a failing store answers the retryable recovery results', async () => {
+test('a failing store answers the headlines the retryable recovery result, and the notes, the search and the locate the read-failure sentence', async () => {
   const reads = service({ store: () => ({ findLatestDeliveryInSession: () => { throw new Error('database is locked'); } }) });
-  assert.deepEqual(await reads.turnPage({}), withPageRecovery({ error: 'turn_page_unavailable', retryable: true }));
-  assert.deepEqual(await reads.turnSearch({ q: 'x' }), withSearchRecovery({ error: 'search_unavailable' }));
-  assert.deepEqual(await reads.turnLocate({ q: 'x' }), withLocateRecovery({ error: 'locate_unavailable' }));
+  await assert.rejects(() => reads.historyNotes({}), { message: HISTORY_UNREADABLE_MESSAGE });
+  await assert.rejects(() => reads.historyGrep({ q: ['x'] }), { message: HISTORY_UNREADABLE_MESSAGE });
+  await assert.rejects(() => reads.historyLocate({ q: ['x'] }), { message: HISTORY_UNREADABLE_MESSAGE });
   assert.deepEqual(await reads.lineageHeadlines({ k: '1' }),
     withHeadlinesRecovery({ error: 'lineage_headlines_unavailable', retryable: true }));
+});
+
+// ── historyLocate ──────────────────────────────────────────────────────────────
+
+test('historyLocate answers the blocks the remembered words reach as the text a model reads, whole or by range', async () => {
+  const whole = ['S1  /t/a.jsonl', '', 'S1:1-3', 'S1:1 U: ask', '| noted'].join('\n');
+  assert.equal(await notes().historyLocate({ q: ['NOTED'] }), whole);
+  assert.equal(await notes().historyLocate({ q: ['noted', 'absent'], range: 'S1:2' }), whole);
+  assert.equal(await notes().historyLocate({ q: ['noted'], range: null }), whole);
+  assert.equal(await notes().historyLocate({ q: ['nowhere'] }), 'no stored note mentions these; notes cover S1');
+  assert.equal(notes().turnLocate, undefined);
+});
+
+test('historyLocate refuses a q that is no query, before any read, with the sentence the search refuses with', async () => {
+  const reads = service({ store: () => { throw new Error('nothing is read for a q that is refused'); } });
+  const tooMany = Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`);
+  for (const q of [undefined, null, 'text', [], [''], ['  '], tooMany, ['x'.repeat(5000)], [1]]) {
+    await assert.rejects(() => reads.historyLocate({ q }), { message: HISTORY_QUERY_MESSAGE }, JSON.stringify(q)?.slice(0, 40));
+  }
+  await assert.rejects(() => reads.historyLocate(), { message: HISTORY_QUERY_MESSAGE });
+});
+
+test('historyLocate throws the sentence of a range that names no session, and of a row no session holds', async () => {
+  await assert.rejects(() => notes().historyLocate({ q: ['x'], range: 'S9' }), { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
+  await assert.rejects(() => notes().historyLocate({ q: ['x'], range: 'S1:0' }), { message: 'S1:0 belongs to no session of this lineage; S1 covers S1:1-3.' });
+});
+
+test('historyLocate throws the one read-failure sentence for a row address in a log it cannot read and for a store that fails', async () => {
+  const failing = { read: async () => ({ status: 'unavailable', observations: [] }) };
+  await assert.rejects(() => notes({ dialogueSource: failing }).historyLocate({ q: ['x'], range: 'S1:2' }), { message: HISTORY_UNREADABLE_MESSAGE });
+  await assert.rejects(() => notes({ store: () => ({ ...deliveredStore(), listTurnNotes: () => { throw new Error('database is locked'); } }) }).historyLocate({ q: ['noted'] }), { message: HISTORY_UNREADABLE_MESSAGE });
 });
 
 // ── lineageHeadlines ───────────────────────────────────────────────────────────

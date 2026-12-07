@@ -8,7 +8,7 @@ import { _seedDeliveredHandoff } from './helpers/handoff-seed.js';
 import { writeTranscript, userMessage, assistantObservation, ts } from './helpers/transcript-fixtures.js';
 
 describe('turn browse route', () => {
-  let ctx, dir, handoffId, transcriptPath;
+  let ctx, dir, transcriptPath;
   const sessionId = 'sid-browse';
   const sourceSessionId = 'session-browse-src';
   const loadToken = 'tok-browse';
@@ -17,14 +17,14 @@ describe('turn browse route', () => {
     ctx = await bootTestServer({ sessionId });
     dir = mkdtempSync(join(tmpdir(), 'sw-browse-'));
 
-    // The transcript exists for the /api/turn/page comparison below; browse never opens it.
+    // The transcript exists for the history_notes comparison below; browse never opens it.
     transcriptPath = writeTranscript(dir, [
       userMessage({ uuid: 'u-b-0', text: 'first browse turn', timestamp: ts(1) }),
       assistantObservation({ uuid: 'a-b-0', parentUuid: 'u-b-0', messageId: 'm-b-0',
         timestamp: ts(2), blocks: [{ type: 'text', text: 'browse evidence' }] }),
       userMessage({ uuid: 'u-b-1', parentUuid: 'a-b-0', text: 'second browse turn', timestamp: ts(3) }),
     ]);
-    handoffId = _seedDeliveredHandoff(ctx.store, {
+    _seedDeliveredHandoff(ctx.store, {
       sessionId, sourceSessionId, loadToken, transcriptPath,
     });
     ctx.store.upsertTurnNotes([
@@ -73,11 +73,11 @@ describe('turn browse route', () => {
     assert.deepEqual(withHead, plain);
   });
 
-  test('S{k} 标签与 /api/turn/page 对同一 head 逐个一致', async () => {
+  test('S{k} 标签与 history_notes 工具对同一 head 逐个一致', async () => {
     const browse = await ctx.request('/api/turn/browse', {});
-    const page = await ctx.request(`/api/turn/page?lineage_head=${handoffId}`, {});
+    const notes = await ctx.turnReadService.historyNotes({});
     for (const label of browse.sections.map(s => s.label)) {
-      assert.ok(page.turn_page.includes(`${label}  ${transcriptPath}`),
+      assert.ok(notes.includes(`${label}  ${transcriptPath}`),
         `${label} 未出现在页文本的 session 头里`);
     }
   });

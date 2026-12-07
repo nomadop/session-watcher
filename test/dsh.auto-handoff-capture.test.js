@@ -1,4 +1,4 @@
-// The capture bound of an auto handoff (`lib/turn-note.js` `captureCurrentEpochTurns`, `lib/session-watcher.js`): the turn skeleton and the note submission take the conversation before the injected entry, the last real working turn included, while a capture with no bound still drops the turn that asks. The watcher is the real DSH composition over a synthetic log.
+// The capture bound of an auto handoff (`lib/turn-note.js` `captureCurrentEpochTurns`, `lib/session-watcher.js`): the turn skeleton and the note submission take the conversation before the injected entry, the last real working turn included, while a capture with no bound stops at the head of the turn that asks. The watcher is the real DSH composition over a synthetic log; its two short turns fall in one note slot, which the first user message opens.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -56,15 +56,20 @@ function watcherOver(events) {
 const headsOf = skeleton => [...readFileSync(skeleton.skeleton_path, 'utf8').matchAll(/^T\s+(\d+) \| U/gm)].map(match => Number(match[1]));
 const slotsOf = skeleton => [...readFileSync(skeleton.notes_path, 'utf8').matchAll(/^## NOTE\[(\d+)\]/gm)].map(match => Number(match[1]));
 
-test('a bound at the injected entry keeps the last working turn and its note slot, which an unbounded capture drops as the turn that asks', async () => {
+const toolRowOf = skeleton => readFileSync(skeleton.skeleton_path, 'utf8').match(/^ +\| A×\d+ · (\d+) tools/m)[1];
+
+test('a bound at the injected entry keeps the last working turn and its rows, which an unbounded capture stops short of as the turn that asks', async () => {
   const { events, entry, heads } = logOf();
   const { watcher, dispose } = watcherOver(() => events);
   try {
     const manual = await watcher.getTurnSkeleton();
-    assert.deepEqual(slotsOf(manual), [heads[0]], 'the unbounded capture ends before the turn that asks');
+    assert.deepEqual(headsOf(manual), [heads[0]], 'the unbounded capture ends before the head of the turn that asks');
+    assert.deepEqual(slotsOf(manual), [heads[0]]);
+    assert.equal(toolRowOf(manual), '1');
     const bounded = await watcher.getTurnSkeleton({ upTo: entry });
     assert.deepEqual(headsOf(bounded), heads);
-    assert.deepEqual(slotsOf(bounded), heads, 'the turn that read before the entry has its slot');
+    assert.deepEqual(slotsOf(bounded), [heads[0]], 'the two short turns are one slot');
+    assert.equal(toolRowOf(bounded), '2', 'the call that read before the entry is a call of the slot');
     assert.doesNotMatch(readFileSync(bounded.skeleton_path, 'utf8'), /get_turn_skeleton/, 'the handoff\'s own steps are no part of the capture');
   } finally {
     dispose();
@@ -80,10 +85,14 @@ test('the bounded capture is stable while the log grows past the entry, and a su
     log = events;
     const second = await watcher.getTurnSkeleton({ upTo: entry });
     assert.equal(second.snapshot_id, first.snapshot_id, 'the steps appended after the entry move nothing');
-    writeFileSync(second.notes_path, `## NOTE[${heads[0]}]\nparser: read a.js, done\n\n## NOTE[${heads[1]}]\nprinter: read a.js\n`);
+    writeFileSync(second.notes_path, `## NOTE[${heads[0]}]\nparser: read a.js, done; printer: read a.js\n`);
     const committed = await watcher.submitTurnNotes({ snapshot_id: first.snapshot_id }, { upTo: entry });
     assert.equal(committed.committed, true, JSON.stringify(committed));
-    assert.deepEqual(store.listTurnNotes('s-auto-capture').map(row => row.note).sort(), ['parser: read a.js, done', 'printer: read a.js']);
+    const rows = Object.fromEntries(store.listTurnNotes('s-auto-capture').map(row => [row.anchorUuid, row]));
+    assert.deepEqual(Object.keys(rows).sort(), heads.map(String).sort(), 'a record for each user message');
+    assert.equal(rows[heads[0]].note, 'parser: read a.js, done; printer: read a.js');
+    assert.equal(rows[heads[1]].note, null);
+    assert.equal(rows[heads[1]].uText, 'now the printer');
     const stale = await watcher.submitTurnNotes({ snapshot_id: first.snapshot_id });
     assert.equal(stale.error, 'stale_snapshot', 'a submission with no bound sees the capture without the last turn');
   } finally {
@@ -91,11 +100,11 @@ test('the bounded capture is stable while the log grows past the entry, and a su
   }
 });
 
-test('the entry opens no Turn and no measurement turn: it yields no observation, so the Turns are the user\'s own and the measurement turn count is the user messages\'', () => {
+test('the entry opens no Turn and no measurement turn: it is a harness text the measurement never sees, so the Turns are the user\'s own and the measurement turn count is the user messages\'', () => {
   const { events, entry, heads } = logOf();
-  assert.deepEqual(foldInputOf(events[entry]).observations, [], 'a message of the entry\'s kind reads as nothing');
+  assert.deepEqual(foldInputOf(events[entry]).observations, [], 'the measurement input of a message of the entry\'s kind has no observation');
   const { observations } = reduceDshSnapshot(events);
   assert.equal(observations.filter(observation => observation.type === 'turn-boundary').length, heads.length, 'a turn boundary opens each measurement turn, and only a user message gives one');
-  assert.deepEqual(observations.filter(observation => observation.type === 'text' && observation.role !== 'assistant').map(observation => observation.sourceOrdinal), heads, 'a human line, which a Turn Head is, is the user\'s own only');
-  assert.ok(!observations.some(observation => observation.sourceOrdinal === entry));
+  assert.deepEqual(observations.filter(observation => observation.type === 'text' && observation.role === 'human').map(observation => observation.sourceOrdinal), heads, 'a human line, which a Turn Head is, is the user\'s own only');
+  assert.deepEqual(observations.filter(observation => observation.sourceOrdinal === entry).map(observation => [observation.type, observation.role]), [['text', 'harness']]);
 });

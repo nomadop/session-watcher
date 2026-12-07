@@ -425,9 +425,9 @@ export function CurrentFilesDetail({ result, t }) {
     : h(ReadFiles, { files, tiersByPath, t }) });
 }
 
-/** The turn page the load gave the model, whole; a handoff that carries none reads as not recorded. `detail` is the `inner-monitor/handoff` payload. */
+/** The notes the load gave the model, whole, the page's notice and carrier region included; a handoff that carries none reads as not recorded. `detail` is the `inner-monitor/handoff` payload. */
 export function HandoffTurnsPage({ detail, t }) {
-  return h(Section, { name: 'turns' }, detail.turnPage === null ? h(Missing, { t }) : h(Pre, null, detail.turnPage));
+  return h(Section, { name: 'turns' }, detail.historyNotes === null ? h(Missing, { t }) : h(Pre, null, detail.historyNotes));
 }
 
 /** The members of the handoff's lineage by label with their headlines, an omitted stretch by its label alone. `detail` is the `inner-monitor/handoff` payload. */
@@ -437,17 +437,14 @@ export function HandoffLineagePage({ detail, t }) {
 }
 
 /**
- * One turn of a handoff, whole and on one page: what the user said, the note and the carrier rows the turn holds. A turn with no note says so, and an empty note reads as any empty text; the rows are a section of their own where there are any, each whole, a user's own message under the user heading.
+ * One block of a handoff, whole and on one page: the user's messages in it and its note. A block with no user row has no user section, and an empty note reads as any empty text.
  * `turn` is an element of the `turns` of the `inner-monitor/handoff` payload.
  */
 export function TurnDetail({ turn, t }) {
-  const { user, note, rows } = turn;
+  const { users, note } = turn;
   return h(React.Fragment, null,
-    h(Section, { name: 'user', title: t('monitor.handoff.turn.user') }, h(WholeText, { text: user, t })),
-    h(Section, { name: 'note', title: t('monitor.handoff.turn.note') },
-      note === null ? h('p', { className: 'sw-mon-empty', 'data-sw-empty': '' }, t('monitor.handoff.turn.noNote')) : h(WholeText, { text: note, t })),
-    rows.length === 0 ? null : h(Section, { name: 'rows', title: t('monitor.handoff.turn.rows') }, rows.map(({ text, user: own }, at) => h('div', { key: at, className: 'sw-mon-block' },
-      own ? h('span', { className: 'sw-mon-label' }, t('monitor.handoff.turn.user')) : null, h(WholeText, { text, t })))));
+    users.length === 0 ? null : h(Section, { name: 'user', title: t('monitor.handoff.turn.user') }, users.map((text, at) => h('div', { key: at, className: 'sw-mon-block' }, h(WholeText, { text, t })))),
+    h(Section, { name: 'note', title: t('monitor.handoff.turn.note') }, h(WholeText, { text: note, t })));
 }
 
 function AuxiliaryOverview({ detail, startLabel, extra, t }) {

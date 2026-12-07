@@ -15,7 +15,7 @@ const mount = () => mountShippedLoop({
       { type: 'block-start', index: 0, blockType: 'text' },
       { type: 'text-delta', index: 0, text: 'work' },
       { type: 'block-end', index: 0, block: { type: 'text', text: 'work' } },
-      { type: 'usage', usage: { inputTokens: 0, outputTokens: 10, cacheReadTokens: stock, cacheWriteTokens: 0 } },
+      ...(step === 2 ? [] : [{ type: 'usage', usage: { inputTokens: 0, outputTokens: 10, cacheReadTokens: stock, cacheWriteTokens: 0 } }]),
       { type: 'finish', reason: { kind: 'stop' } },
     ] };
   },
@@ -38,13 +38,17 @@ for (const epoch of [0, 1]) {
   let lap = 0;
   for (let n = 0; n < TURNS_PER_EPOCH; n += 1) {
     await turnOf(agent, rig.llm, 'a new turn');
+    if (n === 1) {
+      const main = session.snapshotEvents().findLast(event => event.type === 'assistant/message');
+      assert.equal(main.data.usage, undefined, 'the committed call reported no usage');
+    }
     const { payload: { lamp, L, bDefault, segment, rateLamp } } = await read('status');
     assert.equal(segment, epoch);
     const pulse = rateLamp.lastStopEvent;
     if (pulse === undefined) continue;
     if (pulse.billCount > lap + 1) leaps += 1;
     lap = pulse.billCount;
-    expected.push({ epoch, lap, lamp, L, bDefault, u: rateLamp.u, br: rateLamp.br });
+    expected.push({ epoch, lap, lamp, L, bDefault, u: rateLamp.u, br: rateLamp.br, calls: n + 1 });
   }
   assert.ok(lap > 0, `the real wallet reminded in segment ${epoch}`);
   if (epoch === 0) {

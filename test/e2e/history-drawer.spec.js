@@ -431,20 +431,30 @@ test('note 缺失的 turn 只出 U 行，不留空的 A 格', async ({ page }) =
   await expect(page.locator('.sw-history-row > .sw-history-preview')).toHaveCount(0);
 });
 
-// The capture path cannot store an empty u_text — a turn opens only on a non-empty cleaned
-// projection — so this pins the drawer's guard, not an observed row.
-test('u_text 为空的 U 行退化成纯格子，而不是一个名字为空的按钮', async ({ page }) => {
+// A note slot that opens on no user message is held by a record with no user text, which arrives as an empty
+// u_text beside its note. The drawer draws the note row alone and never a user row with nothing to open.
+test('没有用户原话的槽头记录只出 A 行，其前后记录的 U 行照旧', async ({ page }) => {
   await setupPage(page, { snapshot: { sections: [
-    { label: 'S1', headline: '开场', entries: [{ u_text: '', note: '有 note' }] },
+    { label: 'S1', headline: '开场', entries: [
+      { u_text: '设计一个 slot', note: '第一槽的 note' },
+      { u_text: '', note: '第二槽没有用户原话' },
+      { u_text: '槽内的追问' },
+    ] },
   ] } });
   await openDrawer(page);
   await openSections(page);
   const rows = page.locator('.sw-history-row');
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(4);
   await expect(rows.nth(0)).toHaveAttribute('data-role', 'user');
-  await expect(rows.nth(0).locator('.sw-history-main')).toHaveCount(0);
-  await expect(rows.nth(0).locator('.sw-history-preview')).toHaveText('');
-  await expect(rows.nth(1).locator('.sw-history-main')).toHaveCount(1);
+  await expect(rows.nth(1)).toHaveAttribute('data-role', 'assistant');
+  await expect(rows.nth(2)).toHaveAttribute('data-role', 'assistant');
+  await expect(rows.nth(2).locator('.sw-history-preview')).toHaveText('第二槽没有用户原话');
+  await expect(rows.nth(3)).toHaveAttribute('data-role', 'user');
+  // Every row left is a control: none is the control-less empty cell.
+  await expect(page.locator('.sw-history-row > .sw-history-preview')).toHaveCount(0);
+  await page.fill('.sw-history-search input', '没有用户原话');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toHaveAttribute('data-role', 'assistant');
 });
 
 test('A 行展开显示 note 全文，展开状态互斥且跨重开保留', async ({ page }) => {

@@ -39,6 +39,7 @@ const close = (actual, expected, message) => assert.ok(Math.abs(actual - expecte
 // A frame source with the real `readRateLampFrame`'s shape: the samples after the cursor it is asked from, and `qualified` only when the input qualified the frame. `samples` are the whole prefix and `tail` the seq its last call holds.
 function source({ samples, tail = samples.at(-1)?.seq ?? 0, turnSeq = 1, streamRevision = 1, qualified = true, segment = 0 }) {
   return {
+    lockWalletCadence: () => ({ scale: 1, diagnostics: [] }),
     readRateLampFrame(sinceFoldedSeq) {
       return {
         status: { reliable: true, C_RATIO: 10, mfLocal: MF, B_default: 250_000, bDefault: 250_000 },
@@ -166,6 +167,7 @@ test('an unreliable frame still preserves both clocks and pauses, qualified or n
   advance(source({ samples: [sample(1, null), sample(2, 0.3)] }));
   const held = getLiveLedger(SID);
   const unreliable = {
+    lockWalletCadence: () => ({ scale: 1, diagnostics: [] }),
     readRateLampFrame: () => ({
       status: { reliable: false, unavailableReason: 'insufficient_data' }, progress: { segment: 0, measuredCalls: 0, sinceFoldedSeq: 2 },
       samples: [], turnSeq: 2, foldedCallSeq: 2, streamRevision: 1, qualified: true,

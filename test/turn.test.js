@@ -5,9 +5,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ABSORB, PASS, activePathOrdinals, admitsTurn, buildSkeleton, groupTurns, projectTurnRecord, slotKeysOf,
+  ABSORB, PASS, activePathOrdinals, admitsTurn, buildSkeleton, groupSlots, groupTurns, slotKeysOf,
+  snapshotDigest,
 } from '../lib/turn.js';
-import { enumerateDialogueLines, projectDialogue } from '../lib/dialogue-fold.js';
+import { enumerateDialogueEntities, enumerateDialogueLines, projectDialogue } from '../lib/dialogue-fold.js';
 import {
   assistantObservation, assistantToolUse, chain, observationsOf, toolResult, ts, userMessage,
 } from './helpers/transcript-fixtures.js';
@@ -30,6 +31,15 @@ const RULES = [
 
 const linesOf = (entries) => enumerateDialogueLines(projectDialogue(observationsOf(entries)).folds);
 const turnsOf = (entries) => groupTurns(linesOf(entries), RULES);
+
+// What a capture hands the skeleton and the digest: the Turns, the slots of the same rows and their entities.
+const captureOfObservations = (observations) => {
+  const { folds } = projectDialogue(observations);
+  const entities = enumerateDialogueEntities(folds);
+  const { turns, slots } = groupSlots(enumerateDialogueLines(folds), RULES, { entities });
+  return { turns, slots, entities, sealed: new Set() };
+};
+const captureOf = (entries) => captureOfObservations(observationsOf(entries));
 
 // U, A, an absorbed line, A, U — the shape that pins "every line after the first head lands in one span".
 const spanEntries = chain([
@@ -73,20 +83,25 @@ test('groupTurns: 第一个 head 之前的行不落任何 span —— 不为它�
   assert.ok(!turns.some(t => t.sourceEntryId === 'a0'), '被丢的行不得成为任何 turn 的持久化 identity');
 });
 
-test('groupTurns: 真 note-less 由 hasAssistantActivity=false 标记（无可见 A 且无工具）', () => {
-  const turns = turnsOf([userMessage({ uuid: 'c1', text: '/clear', timestamp: ts(1) })]);
-  assert.equal(turns[0].hasAssistantActivity, false);
+test('groupTurns: a bare command is a Turn of its own head line and makes no slot', () => {
+  const entries = [userMessage({ uuid: 'c1', text: '/clear', timestamp: ts(1) })];
+  const turns = turnsOf(entries);
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].lines.length, 1);
+  assert.deepEqual(captureOf(entries).slots, []);
 });
 
-test('groupTurns: 一条工具行让当前 turn 记上 assistant 活动', () => {
-  const turns = turnsOf(chain([
+test('groupTurns: a tool line is a line of the open Turn, and its call is what makes the slot the Turn heads', () => {
+  const entries = chain([
     userMessage({ uuid: 'u1', text: '跑一下', timestamp: ts(1) }),
     assistantToolUse({ uuid: 'a1', messageId: 'm1', toolUseId: 'tu1', name: 'Bash',
       input: { command: 'ls' }, timestamp: ts(2) }),
     toolResult({ uuid: 'r1', toolUseId: 'tu1', content: 'ok' }),
-  ]));
+  ]);
+  const turns = turnsOf(entries);
   assert.equal(turns.length, 1);
-  assert.equal(turns[0].hasAssistantActivity, true);
+  assert.deepEqual(turns[0].lines.map(line => line.kind), ['visible', 'tool']);
+  assert.deepEqual(slotKeysOf(captureOf(entries).slots), ['1']);
 });
 
 // ── The Turn Head constructor ──────────────────────────────────────────────────
@@ -103,7 +118,7 @@ test('Turn Head: 三个 source fact 全部取自胜出那一行，text 取自规
   );
 });
 
-test('Turn Head: 工具行开出的 turn 同样整套取自那一行，与它的 fold 无关', () => {
+test('Turn Head: 工具行开出的 turn 整套取自它的结果行 —— 承载用户原话的行 —— 与调用行和它的 fold 无关', () => {
   const turns = turnsOf(chain([
     userMessage({ uuid: 'u1', text: '开始', timestamp: ts(1) }),
     assistantObservation({ uuid: 'body-row', messageId: 'm1', timestamp: ts(2),
@@ -115,8 +130,11 @@ test('Turn Head: 工具行开出的 turn 同样整套取自那一行，与它的
   const ratified = turns[1];
   assert.deepEqual(
     [ratified.sourceOrdinal, ratified.sourceEntryId, ratified.timestamp, ratified.cleanedU],
-    [3, 'tool-row', Date.parse(ts(3)), '裁定文本'],
+    [4, 'result-row', Date.parse(ts(9)), '裁定文本'],
   );
+  // The line itself still names the row that wrote the call: only the head's coordinates move.
+  assert.deepEqual([ratified.lines[0].kind, ratified.lines[0].sourceOrdinal, ratified.lines[0].sourceEntryId],
+    ['tool', 3, 'tool-row']);
 });
 
 test('Turn Head: 规则只给分类与文本 —— 一个只回 text 的规则不能改任何 source fact', () => {
@@ -140,9 +158,10 @@ test('Turn Head: 没有 identity 或时间的行照旧开 turn —— 只有捕�
 
 // ── ACK ────────────────────────────────────────────────────────────────────────
 
-// One synthetic-ACK seam case: the classification, not any Harness echo, is what closes the slot.
-test('ACK turn 保留全部行与 Turn Record，但不积累 assistant 活动、也不出骨架槽', () => {
-  const turns = turnsOf(chain([
+// One synthetic-ACK seam case: the classification, not any Harness echo, is what keeps its folds from counting as main
+// calls of a note slot.
+test('ACK turn 保留全部行与 Turn Record，它的行落在所在的槽里', () => {
+  const entries = chain([
     userMessage({ uuid: 'u1', text: '干活', timestamp: ts(1) }),
     assistantObservation({ uuid: 'a1', messageId: 'm1', timestamp: ts(2),
       blocks: [{ type: 'text', text: '做完了' }] }),
@@ -153,54 +172,90 @@ test('ACK turn 保留全部行与 Turn Record，但不积累 assistant 活动、
     userMessage({ uuid: 'u2', text: '接着干', timestamp: ts(6) }),
     assistantObservation({ uuid: 'a3', messageId: 'm3', timestamp: ts(7),
       blocks: [{ type: 'text', text: 'ok' }] }),
-  ]));
+  ]);
+  const turns = turnsOf(entries);
   assert.deepEqual(turns.map(t => t.classification), ['HEAD', 'ACK', 'HEAD']);
-  assert.deepEqual(turns.map(t => t.hasAssistantActivity), [true, false, true]);
-  // Its lines are all retained, so a Turn Record and a skeleton block still exist for it.
+  // Its lines are all retained, so a Turn Record and its rows in a skeleton block still exist for it.
   assert.deepEqual(turns[1].lines.map(l => l.sourceEntryId), ['ack', 'out', 'a2']);
   assert.equal(turns[1].cleanedU, '/exit');
-  // No slot at all, and the two real turns on either side keep theirs.
-  assert.deepEqual(slotKeysOf(turns), ['1', '6']);
-  const skeleton = buildSkeleton(turns, 'sess-A');
+  // The three short turns fall in the one slot the first message opens: the head of an ACK turn is no cut, and its
+  // echo is the user's own row in that block.
+  const capture = captureOf(entries);
+  assert.deepEqual(slotKeysOf(capture.slots), ['1']);
+  const skeleton = buildSkeleton(capture, 'sess-A');
   assert.ok(skeleton.includes('Catch you later!'), 'the absorbed line is still visible to a producer');
-  assert.ok(skeleton.includes('No response requested.'));
-  assert.deepEqual(skeleton.match(/NOTE\[\d+\]: ____/g), ['NOTE[1]: ____', 'NOTE[6]: ____']);
+  assert.ok(skeleton.includes('T    3 | U   : /exit'), 'the head of an ACK turn is a user row of the block');
+  assert.deepEqual(skeleton.match(/NOTE\[\d+\]: ____/g), ['NOTE[1]: ____']);
 });
 
-// ── Read projections ───────────────────────────────────────────────────────────
+// ── Arriving messages ──────────────────────────────────────────────────────────
 
-test('projectTurnRecord: NULL note ⇒ 键不出现；截断态由字符数之差派生', () => {
-  const row = { anchorUuid: 'u1', uText: 'abc', uOriginalChars: 12, note: null };
-  const out = projectTurnRecord(row, new Map([['u1', 7]]));
-  assert.deepEqual(out, { t: 7, u: 'abc [truncated; 12 chars]' });
-  assert.equal('note' in out, false);
+// Hand-written observations, because only DSH writes an arriving message and the shared Turn code reads
+// no host: an ordinal alone gives a row its identity and time.
+const rowAt = (ordinal, observation) =>
+  ({ sourceOrdinal: ordinal, sourceEntryId: `e${ordinal}`, timestamp: 1000 + ordinal, ...observation });
+const humanAt = (ordinal, text) => [
+  rowAt(ordinal, { type: 'turn-boundary', provenance: 'human' }),
+  rowAt(ordinal, { type: 'text', role: 'human', text, messageId: `h${ordinal}`, provenance: 'human' }),
+];
+const assistantAt = (ordinal, text) =>
+  rowAt(ordinal, { type: 'text', role: 'assistant', text, messageId: `m${ordinal}`, provenance: 'assistant' });
+const arrivalAt = (ordinal, text) =>
+  rowAt(ordinal, { type: 'text', role: 'harness', text, messageId: `x${ordinal}`, provenance: 'harness' });
+const turnsOfObservations = observations =>
+  groupTurns(enumerateDialogueLines(projectDialogue(observations).folds), RULES);
+
+// The same turn with and without an arriving message in it, the arrival once amid its assistant lines and
+// once after the last: neither may change what a producer or a fingerprint sees.
+const ARRIVAL_SHAPES = [
+  ['amid the assistant lines',
+    [...humanAt(1, '问'), assistantAt(2, '第一条'), assistantAt(4, '第二条'), assistantAt(5, '第三条')],
+    [...humanAt(1, '问'), assistantAt(2, '第一条'), arrivalAt(3, 'ARRIVAL-MARKER'), assistantAt(4, '第二条'), assistantAt(5, '第三条')]],
+  ['after the only assistant line',
+    [...humanAt(1, '问'), assistantAt(2, '唯一一条')],
+    [...humanAt(1, '问'), assistantAt(2, '唯一一条'), arrivalAt(3, 'ARRIVAL-MARKER')]],
+];
+
+test('arriving message: 它是 turn 内的一行，不开 turn', () => {
+  const turns = turnsOfObservations([...humanAt(1, '问'), arrivalAt(2, 'ARRIVAL-MARKER')]);
+  assert.equal(turns.length, 1);
+  assert.deepEqual(turns[0].lines.map(line => line.message.role), ['human', 'harness']);
+  assert.deepEqual(captureOfObservations([...humanAt(1, '问'), arrivalAt(2, 'ARRIVAL-MARKER')]).slots, [], 'no main call, no slot');
 });
 
-// t 为 null 只代表「没有可读 Source 可定位」，即 `CONTEXT.md` Unverified Turn Record 的空 T 地址。
-// identity 不在一张非空 map 里是废弃 turn，由调用方排除 —— 所以这里只测无 map 与空 map 两种缺失形态。
-test('projectTurnRecord: Source 缺失（无 ordinals / 空 map）⇒ t 为 null，note 原样带出', () => {
-  const row = { anchorUuid: 'u1', uText: 'abc', uOriginalChars: 3, note: '记录' };
-  assert.deepEqual(projectTurnRecord(row, null), { t: null, u: 'abc', note: '记录' });
-  assert.equal(projectTurnRecord(row, new Map()).t, null);
+test('arriving message: 第一个 head 之前的到达消息不属于任何 turn', () => {
+  const turns = turnsOfObservations([arrivalAt(1, 'ARRIVAL-MARKER'), ...humanAt(2, '问')]);
+  assert.equal(turns.length, 1);
+  assert.deepEqual(turns[0].lines.map(line => line.message.role), ['human']);
 });
 
-test('projectTurnRecord: 缺失由 map 里有没有这个 identity 决定，不由 t 的真假值决定', () => {
-  const row = { anchorUuid: 'u1', uText: 'abc', uOriginalChars: 3, note: null };
-  assert.equal(projectTurnRecord(row, new Map([['u1', 0]])).t, 0);
-});
+for (const [shape, without, withArrival] of ARRIVAL_SHAPES) {
+  test(`arriving message ${shape}: 骨架不印它，不计入 A 的条数与采样`, () => {
+    const skeleton = buildSkeleton(captureOfObservations(withArrival), 'sess-A');
+    assert.ok(!skeleton.includes('ARRIVAL-MARKER'));
+    assert.equal(skeleton, buildSkeleton(captureOfObservations(without), 'sess-A'));
+  });
 
-test('activePathOrdinals: turn 头的 sourceEntryId → 该 turn 的 source ordinal；非头行不可查', () => {
-  const ordinals = activePathOrdinals(turnsOf(chain([
+  test(`arriving message ${shape}: 它是捕获里的一行，进快照摘要`, () => {
+    assert.notEqual(snapshotDigest(captureOfObservations(withArrival)), snapshotDigest(captureOfObservations(without)));
+  });
+}
+
+// ── The address table ──────────────────────────────────────────────────────────
+
+test('activePathOrdinals: 投影输入里每条观测的 identity → 它的 source ordinal，非头行也可查', () => {
+  const ordinals = activePathOrdinals(observationsOf(chain([
     userMessage({ uuid: 'u1', text: '问', timestamp: ts(1) }),
     assistantObservation({ uuid: 'a1', messageId: 'm1', timestamp: ts(2),
       blocks: [{ type: 'text', text: '答' }] }),
+    assistantToolUse({ uuid: 'a2', messageId: 'm2', toolUseId: 'tu1', name: 'Read', input: {}, timestamp: ts(3) }),
+    toolResult({ uuid: 'r1', toolUseId: 'tu1', content: 'ok', timestamp: ts(4) }),
   ])));
-  assert.equal(ordinals.get('u1'), 1);
-  assert.equal(ordinals.get('a1'), undefined);
+  assert.deepEqual([...ordinals.entries()], [['u1', 1], ['a1', 2], ['a2', 3], ['r1', 4]]);
 });
 
-test('activePathOrdinals: 裁定 turn 的 ordinal 与 groupTurns 同源 —— 提问行，不是 fold 文本行', () => {
-  const turns = turnsOf(chain([
+test('activePathOrdinals: 旧发问锚点（提问行）与新发问头（结果行）都可寻址', () => {
+  const observations = observationsOf(chain([
     userMessage({ uuid: 'u1', text: '开始', timestamp: ts(1) }),
     assistantObservation({ uuid: 'a1', messageId: 'm1', timestamp: ts(2),
       blocks: [{ type: 'text', text: '先确认一件事' }] }),
@@ -208,20 +263,36 @@ test('activePathOrdinals: 裁定 turn 的 ordinal 与 groupTurns 同源 —— �
       input: {}, timestamp: ts(3) }),
     toolResult({ uuid: 'ans1', toolUseId: 'tu1', content: '裁定', timestamp: ts(9) }),
   ]));
-  const ordinals = activePathOrdinals(turns);
-  const ratified = turns.find(turn => turn.cleanedU === '裁定');
-  assert.equal(ordinals.get('ask1'), ratified.sourceOrdinal);
+  const ordinals = activePathOrdinals(observations);
+  const ratified = groupTurns(enumerateDialogueLines(projectDialogue(observations).folds), RULES)
+    .find(turn => turn.cleanedU === '裁定');
+  assert.equal(ordinals.get('ans1'), ratified.sourceOrdinal);
+  assert.equal(ordinals.get('ans1'), 4);
   assert.equal(ordinals.get('ask1'), 3);
 });
 
-test('activePathOrdinals: 无 identity 的头不进 map，重复 identity 首次胜出', () => {
+test('activePathOrdinals: 被同一 message.id 的后一行改写、不再是任何实体坐标的行仍在表里', () => {
+  const observations = observationsOf(chain([
+    userMessage({ uuid: 'u1', text: '问', timestamp: ts(1) }),
+    assistantObservation({ uuid: 'a1', messageId: 'm1', timestamp: ts(2),
+      blocks: [{ type: 'text', text: '初稿' }] }),
+    assistantObservation({ uuid: 'a2', messageId: 'm1', timestamp: ts(3),
+      blocks: [{ type: 'text', text: '终稿' }] }),
+  ]));
+  const entities = enumerateDialogueEntities(projectDialogue(observations).folds);
+  assert.equal(entities.some(entity => entity.sourceEntryId === 'a1'), false);
+  assert.equal(activePathOrdinals(observations).get('a1'), 2);
+});
+
+test('activePathOrdinals: 无 identity 的观测不进 map，重复 identity 首见者胜', () => {
   const ordinals = activePathOrdinals([
-    { sourceEntryId: null, sourceOrdinal: 1 },
-    { sourceEntryId: 'dup', sourceOrdinal: 2 },
-    { sourceEntryId: 'dup', sourceOrdinal: 9 },
+    { type: 'usage', sourceEntryId: null, sourceOrdinal: 1 },
+    { type: 'text', sourceEntryId: '', sourceOrdinal: 1 },
+    { type: 'text', sourceEntryId: 'dup', sourceOrdinal: 2 },
+    { type: 'usage', sourceEntryId: 'dup', sourceOrdinal: 2 },
+    { type: 'text', sourceEntryId: 'dup', sourceOrdinal: 9 },
   ]);
-  assert.equal(ordinals.size, 1);
-  assert.equal(ordinals.get('dup'), 2);
+  assert.deepEqual([...ordinals.entries()], [['dup', 2]]);
 });
 
 test('admitsTurn: through 含端点，after 不含端点，after 为 null 时下界开放', () => {

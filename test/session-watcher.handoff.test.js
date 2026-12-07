@@ -238,6 +238,26 @@ describe('prepareHandoff', () => {
     assert.equal(entry.symbolRanges, undefined);
   });
 
+  test('a held view bounds the kept set: a resource it lacks is neither kept nor counted, a file takes the lines the view holds and a skill is kept where the view holds it', () => {
+    const view = skills => ({ paths: new Map([[abs('src/a.js'), [1, 2]], [abs('src/render.js'), [5, 6, 7]]]), skills: new Map(skills) });
+    const { watcher, store } = compose({ measurement: PATHS() });
+    const bounded = watcher.prepareHandoff({ summary: 'bounded', held: view([]) });
+    const row = payloadOf(handoffRow(store, bounded.load_token));
+    assert.deepEqual(row.entries.map(entry => [entry.path, entry.lines]), [[abs('src/a.js'), [[1, 2]]], [abs('src/render.js'), [[5, 5]]]],
+      'a.js keeps the two lines the view holds of its three held now');
+    assert.deepEqual(row.skills, []);
+    assert.equal(bounded.kept_paths, 2);
+    assert.equal(bounded.kept_tokens, 400 + 150, 'the contributions of the two files in the view alone');
+
+    const withSkill = watcher.prepareHandoff({ summary: 'bounded', held: view([['tdd', 'the skill text']]) });
+    assert.deepEqual(payloadOf(handoffRow(store, withSkill.load_token)).skills, ['tdd']);
+    assert.equal(withSkill.kept_tokens, 400 + 150 + 120);
+
+    const revised = watcher.prepareHandoff({ loadToken: bounded.load_token, held: view([]) });
+    assert.equal(revised.kept_tokens, bounded.kept_tokens, 'a revision is bounded as a new handoff is');
+    assert.deepEqual(payloadOf(handoffRow(store, bounded.load_token)).entries.map(entry => entry.path), [abs('src/a.js'), abs('src/render.js')]);
+  });
+
   test('each file that is not at N is read from the disk once', () => {
     const { watcher } = compose({ measurement: PATHS() });
     diskReads = [];
