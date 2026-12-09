@@ -1,7 +1,17 @@
 {
   "name": "@nomadop/session-watcher-dsh",
-  "version": "0.12.3",
-  "description": "Session Watcher as a DeepSeek Harness host plugin",
+  "version": "0.12.4",
+  "description": "Session Watcher for DeepSeek Harness: stands watch over long-running agent sessions and hands them off in time, without rewriting the context",
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "long-running-sessions",
+    "context-management",
+    "session-handoff",
+    "automatic-handoff",
+    "context-window",
+    "prompt-caching"
+  ],
   "type": "module",
   "license": "MIT",
   "author": "Longju Cheng",

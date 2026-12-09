@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { applyHost, HOST_INJECT } from '../dsh/src/host.js';
 import { openStore, closeStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
+import { KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
 import { reusedCallIdAcrossSteps, userMessage, requestHeader } from './helpers/dsh-events.js';
 import { runShippedScenario, shippedEntrySkip } from './helpers/dsh-shipped-entry.js';
 
@@ -231,7 +232,8 @@ test('the plugin loads on a real context, measures an appended session, serves i
   assert.equal(parameters.required, undefined, 'sessionId is optional');
   // `test/dsh.host.tools.test.js` defines tools on an identity `defineTool` that never compiles a schema, so a `required: true` left on either parameter is seen here alone.
   const prepare = ctx.tools.schemas().find(schema => schema.name === 'prepare_handoff').parameters;
-  assert.deepEqual(Object.keys(prepare.properties).sort(), ['load_token', 'next_task', 'summary']);
+  assert.deepEqual(Object.keys(prepare.properties).sort(), ['keywords', 'load_token', 'next_task', 'summary']);
+  assert.equal(prepare.properties.keywords.description, KEYWORDS_WORDS.keywords, 'the open schema carries the one text both hosts register');
   assert.equal(prepare.required, undefined, 'none of them is required');
   // The batch's keys are the Engine's to judge, so its schema bounds the shape only: an object with any keys, and required.
   const scoring = ctx.tools.schemas().find(schema => schema.name === 'apply_scores').parameters;

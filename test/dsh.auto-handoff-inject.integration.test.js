@@ -19,7 +19,7 @@ test('outside the inner mode a HANDOFF whose step did not enter has the entry ad
   runShippedScenario(t, 'inject-resume-plain', CHECKOUT, INJECT);
 });
 
-test('the skeleton an auto handoff pulls is the conversation before its entry with the turn the entry came into the middle of included in the last note slot, a submission in a later host turn is validated against the same bound, and a session with no entry still drops the turn that asks', SHIPPED, (t) => {
+test('the skeleton an auto handoff pulls is the conversation before its entry with the turn the entry came into the middle of included in the last note slot, a submission in a later host turn is validated against the same bound, and a session with no entry is captured up to the call that pulls the skeleton, the turn that asks inside the last note slot', SHIPPED, (t) => {
   runShippedScenario(t, 'inject-capture', CHECKOUT, INJECT);
 });
 

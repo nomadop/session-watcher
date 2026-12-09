@@ -382,7 +382,7 @@ const SCENARIOS = {
     await rig.ctx.fiber.dispose();
   },
 
-  // The skeleton an auto handoff pulls is the conversation before the entry, the turn the entry came into the middle of included (its rows inside the last note slot), and a submission in a later host turn is validated against the same bound; a capture with no entry on the surface still drops the turn that asks.
+  // The skeleton an auto handoff pulls is the conversation before the entry, the turn the entry came into the middle of included (its rows inside the last note slot), and a submission in a later host turn is validated against the same bound; a capture with no entry on the surface ends at the call that pulls the skeleton, the work of the turn that asks inside its last block.
   async 'inject-capture'() {
     const rig = await rigOf();
     const { adapter, state, llm } = rig;
@@ -445,14 +445,29 @@ const SCENARIOS = {
     assert.equal(resultOf(submitted).committed, true, `${textsIn(submitted)} after a write that answered ${textsIn(written)}`);
     evidence.auto = { heads, entry: entry.seq };
 
-    // The same tools with no entry on the surface take the capture of the manual handoff: the turn that asks is dropped.
+    // The same tools with no entry on the surface take the capture of the manual handoff: it ends at the row of the call that pulls the skeleton, so the work the asking turn did before the call is inside the last block, the asking message with it, and the call's row and the rows after it are not.
     state.script = null;
     const manual = await rig.session('manual', { inner: false, turns: 1 });
-    await turnOf(manual.agent, llm, 'tool:get_turn_skeleton {}');
-    const asked = typed(manual.agent.session, 'user/message').find(event => textsIn(event.data) === 'tool:get_turn_skeleton {}');
-    const result = typed(manual.agent.session, 'tool/result').map(event => event.data.message).find(message => message.toolCallId.startsWith('call-'));
-    const manualHeads = headsOf(readFileSync(resultOf(result).skeleton_path, 'utf8'));
-    assert.ok(manualHeads.length > 0 && manualHeads.every(head => head < asked.seq), 'the turn that asks is no block of a manual skeleton');
+    state.script = (n, options) => {
+      const last = options.messages.at(-1);
+      if (last?.role === 'user' && textsIn(last) === 'read, then pull the skeleton') return { toolCalls: [{ id: 'manual-read', name: 'read', arguments: readArguments }] };
+      const tool = lastTool(options);
+      if (tool?.toolCallId === 'manual-read') return { toolCalls: [{ id: 'manual-skeleton', name: 'get_turn_skeleton', arguments: '{}' }] };
+      if (tool?.toolCallId === 'manual-skeleton') return 'the skeleton is pulled';
+      return undefined;
+    };
+    await turnOf(manual.agent, llm, 'read, then pull the skeleton');
+    const asked = typed(manual.agent.session, 'user/message').find(event => textsIn(event.data) === 'read, then pull the skeleton');
+    const pulling = typed(manual.agent.session, 'assistant/message').find(event => event.data.message.content.some(block => block.type === 'tool-call' && block.id === 'manual-skeleton'));
+    const result = typed(manual.agent.session, 'tool/result').map(event => event.data.message).find(message => message.toolCallId === 'manual-skeleton');
+    assert.ok(asked !== undefined && pulling !== undefined && pulling.seq > asked.seq, 'the asking message comes before the call that pulls');
+    const manualText = readFileSync(resultOf(result).skeleton_path, 'utf8');
+    const rowsOf = text => [...text.matchAll(/^\s*T\s+(\d+) \|/gm)].map(match => Number(match[1]));
+    const blocks = manualText.split('\n\n').slice(1);
+    assert.match(blocks.at(-1), new RegExp(`T ${String(asked.seq).padStart(4)} \\| U`), 'the message that asks is a row of the last block');
+    assert.match(blocks.at(-1), / · \d+ tools: a\.txt/, 'the read the turn did before the call is in the last block');
+    assert.ok(rowsOf(manualText).every(row => row < pulling.seq), 'the row of the call that pulls and the rows after it are in no block');
+    const manualHeads = headsOf(manualText);
     evidence.manual = manualHeads;
     console.log(JSON.stringify(evidence));
     await rig.ctx.fiber.dispose();

@@ -1,7 +1,7 @@
 {
   "name": "session-watcher",
-  "description": "EOQ-optimal context restart advisor for Claude Code \u2014 statusline, dashboard, and MCP tools with zero context pollution.",
-  "version": "0.12.3",
+  "description": "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off by command without rewriting it.",
+  "version": "0.12.4",
   "author": {
     "name": "nomad"
   },
@@ -18,8 +18,10 @@
   },
   "keywords": [
     "claude-code",
+    "long-running-sessions",
+    "context-management",
+    "session-handoff",
     "context-cost",
-    "restart-optimizer",
     "dashboard",
     "statusline",
     "mcp"

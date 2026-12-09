@@ -10,6 +10,7 @@ initStore(join(TMP, 't.sqlite'));
 process.on('exit', () => { try { closeStoreGlobal(); } catch {} try { rmSync(TMP, { recursive: true, force: true }); } catch {} });
 
 import { createServer } from '../server.js';
+import { KEYWORD_REASONS } from '../lib/handoff-keywords.js';
 import { bootTestServer, composeForTranscript, writeMeasuredTranscript } from './helpers/server-boot.js';
 import { assistantToolUse, skillPayloadRow, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
 import { CC_HOME, linesText, treeOf } from './helpers/attribution-fixtures.js';
@@ -166,6 +167,31 @@ test('POST prepare refuses a name it no longer takes with one reply, and writes 
   });
 });
 
+test('POST prepare takes keywords of any shape and answers a refusal beside a ready handoff, which stores the table it kept', async () => {
+  await withServer(async (port, watcher, store) => {
+    const route = await (await prepareRoute(port, { summary: 'with keywords', keywords: 'not an array' })).json();
+    assert.equal(route.status, 'ready');
+    assert.deepEqual(route.keywords, { added: 0, rejected: [{ reason: KEYWORD_REASONS.notArray }] });
+    const nulled = await (await prepareRoute(port, { summary: 'with null keywords', keywords: null })).json();
+    assert.deepEqual(nulled.keywords, { added: 0, rejected: [{ reason: KEYWORD_REASONS.notArray }] });
+    const bare = await (await prepareRoute(port, { summary: 'with no keywords' })).json();
+    assert.equal(bare.keywords, undefined);
+    assert.equal(store._db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(route.load_token).keywords, null);
+  });
+});
+
+test('a Claude Code load prints the keywords the handoff kept as the section of its page, with the range of each literal, and no field of the payload carries the table', async () => {
+  await withServer(async (port) => {
+    const prep = await (await prepareRoute(port, { summary: 'kept words', keywords: [{ topic: 'the lines read', literals: ['const v10 = 10;', 'never-said'] }] })).json();
+    assert.deepEqual(prep.keywords.added, 1);
+    const loaded = await loadRoute(port, prep.load_token);
+    const [, section] = loaded.history_notes.split('\n\n');
+
+    assert.match(section, /^Topics settled in earlier sessions\. .*\nthe lines read\n {2}const v10 = 10; {2}S1:\d+(-\d+)?$/);
+    assert.equal('keywords' in loaded, false);
+  }, PARTS);
+});
+
 test('POST prepare rejects an oversized summary and redacts a secret', async () => {
   await withServer(async (port) => {
     const tooLong = await (await prepareRoute(port, { summary: 'x'.repeat(10001) })).json();
@@ -220,7 +246,7 @@ test('prepare reads the file as it is now, so an appended section is kept at A o
   try {
     await withServer(async (unusedPort, watcher, store) => {
       appendFileSync(notesPath, GAMMA_SECTION);
-      const prep = watcher.prepareHandoff({ summary: 'keep the lines the read actually saw' });
+      const prep = await watcher.prepareHandoff({ summary: 'keep the lines the read actually saw' });
       assert.equal(prep.status, 'ready');
       const row = store._db.prepare('SELECT paths_to_keep FROM handoff WHERE load_token = ?').get(prep.load_token);
       const entry = JSON.parse(row.paths_to_keep)[0];
@@ -267,7 +293,7 @@ test('an overlapping partial read extends the coverage without re-counting the l
       assert.equal(grown.tokens, control.tokens, 'the repeated lines are covered, never counted a second time');
       assert.ok(grown.totalSpent > control.totalSpent, 'and the repeated read is charged in spend');
 
-      const prep = watcher.prepareHandoff({ summary: 'keep the lines both reads saw' });
+      const prep = await watcher.prepareHandoff({ summary: 'keep the lines both reads saw' });
       assert.equal(prep.status, 'ready');
       const row = store._db.prepare('SELECT paths_to_keep FROM handoff WHERE load_token = ?').get(prep.load_token);
       const kept = JSON.parse(row.paths_to_keep).find(entry => entry.path === notesPath);

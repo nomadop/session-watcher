@@ -82,9 +82,16 @@ test('an empty lineage answers no_handoff_loaded to the headlines, and the notes
 const notesObservations = () => observationsOf(chain([
   userMessage({ uuid: 'u-1', text: 'ask', timestamp: ts(1) }),
   assistantToolUse({ uuid: 'a-1', messageId: 'm-1', toolUseId: 'tu-1', name: 'Bash', input: { command: 'ls' }, timestamp: ts(2) }),
-  toolResult({ uuid: 'r-1', toolUseId: 'tu-1', content: 'listing' }),
+  toolResult({ uuid: 'r-1', toolUseId: 'tu-1', content: 'listing', timestamp: ts(3) }),
 ]));
 const NOTE_ROW = { turnNoteId: 1, anchorUuid: 'u-1', uText: 'ask', uOriginalChars: 3, note: 'noted', slotEnd: 3, sourceTimestamp: Date.parse(ts(1)) };
+// The same delivered handoff prepared between the second row and the third: its member holds rows 1 and 2 of the log only.
+const preparedAfterTwoRows = () => ({
+  ...deliveredStore(),
+  getHandoff: id => ({ ...deliveredStore().getHandoff(id), createdAt: Date.parse(ts(2)) }),
+  listTurnNotes: () => [NOTE_ROW],
+});
+const NOT_HELD = 'S1:3 belongs to no session of this lineage; S1 covers S1:1-2.';
 const notes = (over = {}) => service({
   store: () => ({ ...deliveredStore(), listTurnNotes: () => [NOTE_ROW] }),
   dialogueSource: { read: async () => ({ status: 'ok', observations: notesObservations() }) },
@@ -97,7 +104,7 @@ test('historyNotes answers the notes as the text a model reads, whole or by rang
   assert.equal(await notes().historyNotes(), whole);
   assert.equal(await notes().historyNotes({ range: 'S1:2' }), whole);
   assert.equal(await notes().historyNotes({ range: null }), whole);
-  assert.equal(await notes().historyNotes({ range: 'S1:9' }), whole, 'a row past the last row is the last row');
+  assert.equal(await notes().historyNotes({ range: 'S1:9' }), 'no notes in S1:9', 'a log read to its end holds every row after the last one, which meets no block');
 });
 
 test('a range that is the empty string is a range, not the omission of one: only null and undefined read the whole lineage', async () => {
@@ -106,7 +113,7 @@ test('a range that is the empty string is a range, not the omission of one: only
 
 test('historyNotes throws the sentence of a range that names no session, and of a row no session holds', async () => {
   await assert.rejects(() => notes().historyNotes({ range: 'S9' }), { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
-  await assert.rejects(() => notes().historyNotes({ range: 'S1:0' }), { message: 'S1:0 belongs to no session of this lineage; S1 covers S1:1-3.' });
+  await assert.rejects(() => notes({ store: preparedAfterTwoRows }).historyNotes({ range: 'S1:3' }), { message: NOT_HELD });
   await assert.rejects(() => notes().historyNotes({ range: 'S1:2-S2' }), { message: labelOutOfRangeMessage({ label: 'S2', count: 1 }) });
   // A member whose window holds none of the log's rows has no span to name.
   const early = { ...deliveredStore(), getHandoff: id => ({ ...deliveredStore().getHandoff(id), createdAt: Date.parse('2026-06-01T00:00:00Z') }), listTurnNotes: () => [] };
@@ -144,6 +151,8 @@ test('historyGrep answers the hits as the text a model reads, whole or by range,
   assert.equal(await notes().historyGrep({ q: ['listing'], range: 'S1:3' }), whole);
   assert.equal(await notes().historyGrep({ q: ['listing'], range: null }), whole);
   assert.equal(await notes().historyGrep({ q: ['listing', 'LISTING'] }), whole, 'literals that fold to one are one');
+  assert.equal(await notes().historyGrep({ q: 'listing' }), await notes().historyGrep({ q: ['listing'] }), 'a string is one literal');
+  assert.equal(await notes().historyGrep({ q: 'R: listing' }), await notes().historyGrep({ q: ['R: listing'] }), 'a string with spaces is one literal, not split');
   assert.equal(await notes().historyGrep({ q: ['nowhere'] }), 'no hit in S1');
   assert.equal(notes().turnSearch, undefined);
 });
@@ -152,7 +161,7 @@ test('historyGrep refuses a q that is not 1 to HISTORY_QUERY_LITERALS non-blank 
   assert.equal(HISTORY_QUERY_MESSAGE, `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`);
   const reads = service({ store: () => { throw new Error('nothing is read for a q that is refused'); } });
   const tooMany = Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`);
-  for (const q of [undefined, null, 'text', [], [''], ['  '], ['a', '\n'], tooMany, ['x'.repeat(5000)], [1]]) {
+  for (const q of [undefined, null, '  ', [], [''], ['  '], ['a', '\n'], tooMany, ['x'.repeat(5000)], [1]]) {
     await assert.rejects(() => reads.historyGrep({ q }), { message: HISTORY_QUERY_MESSAGE }, JSON.stringify(q)?.slice(0, 40));
   }
   await assert.rejects(() => reads.historyGrep(), { message: HISTORY_QUERY_MESSAGE });
@@ -160,7 +169,7 @@ test('historyGrep refuses a q that is not 1 to HISTORY_QUERY_LITERALS non-blank 
 
 test('historyGrep throws the sentence of a range that names no session, and of a row no session holds', async () => {
   await assert.rejects(() => notes().historyGrep({ q: ['x'], range: 'S9' }), { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
-  await assert.rejects(() => notes().historyGrep({ q: ['x'], range: 'S1:0' }), { message: 'S1:0 belongs to no session of this lineage; S1 covers S1:1-3.' });
+  await assert.rejects(() => notes({ store: preparedAfterTwoRows }).historyGrep({ q: ['x'], range: 'S1:3' }), { message: NOT_HELD });
   await assert.rejects(() => notes().historyGrep({ q: ['x'], range: '' }));
 });
 
@@ -202,6 +211,7 @@ test('historyLocate answers the blocks the remembered words reach as the text a 
   assert.equal(await notes().historyLocate({ q: ['NOTED'] }), whole);
   assert.equal(await notes().historyLocate({ q: ['noted', 'absent'], range: 'S1:2' }), whole);
   assert.equal(await notes().historyLocate({ q: ['noted'], range: null }), whole);
+  assert.equal(await notes().historyLocate({ q: 'NOTED' }), whole, 'a string is one literal');
   assert.equal(await notes().historyLocate({ q: ['nowhere'] }), 'no stored note mentions these; notes cover S1');
   assert.equal(notes().turnLocate, undefined);
 });
@@ -209,7 +219,7 @@ test('historyLocate answers the blocks the remembered words reach as the text a 
 test('historyLocate refuses a q that is no query, before any read, with the sentence the search refuses with', async () => {
   const reads = service({ store: () => { throw new Error('nothing is read for a q that is refused'); } });
   const tooMany = Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`);
-  for (const q of [undefined, null, 'text', [], [''], ['  '], tooMany, ['x'.repeat(5000)], [1]]) {
+  for (const q of [undefined, null, '  ', [], [''], ['  '], tooMany, ['x'.repeat(5000)], [1]]) {
     await assert.rejects(() => reads.historyLocate({ q }), { message: HISTORY_QUERY_MESSAGE }, JSON.stringify(q)?.slice(0, 40));
   }
   await assert.rejects(() => reads.historyLocate(), { message: HISTORY_QUERY_MESSAGE });
@@ -217,7 +227,7 @@ test('historyLocate refuses a q that is no query, before any read, with the sent
 
 test('historyLocate throws the sentence of a range that names no session, and of a row no session holds', async () => {
   await assert.rejects(() => notes().historyLocate({ q: ['x'], range: 'S9' }), { message: labelOutOfRangeMessage({ label: 'S9', count: 1 }) });
-  await assert.rejects(() => notes().historyLocate({ q: ['x'], range: 'S1:0' }), { message: 'S1:0 belongs to no session of this lineage; S1 covers S1:1-3.' });
+  await assert.rejects(() => notes({ store: preparedAfterTwoRows }).historyLocate({ q: ['x'], range: 'S1:3' }), { message: NOT_HELD });
 });
 
 test('historyLocate throws the one read-failure sentence for a row address in a log it cannot read and for a store that fails', async () => {

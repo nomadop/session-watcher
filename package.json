@@ -1,7 +1,7 @@
 {
   "name": "@nomadop/session-watcher",
-  "version": "0.12.3",
-  "description": "Local Claude Code context-cost monitor, transcript replay, buckets, and handoff",
+  "version": "0.12.4",
+  "description": "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
   "type": "module",
   "license": "MIT",
   "author": "Longju Cheng",
@@ -17,8 +17,11 @@
     "claude-code",
     "context-window",
     "prompt-caching",
-    "transcript-replay",
+    "long-running-sessions",
+    "context-management",
+    "session-handoff",
     "handoff",
+    "transcript-replay",
     "mcp",
     "developer-tools"
   ],

@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { probeMcp } from './lib/probe.js';
 import { PLUGIN_VERSION } from './lib/version.js';
 import { HISTORY_GREP_WORDS, queryLiteralsOf } from './lib/history-grep.js';
+import { KEYWORDS_WORDS } from './lib/handoff-keywords.js';
 import { HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS } from './lib/history-range.js';
 import { HISTORY_LOCATE_WORDS } from './lib/history-locate.js';
 import { HISTORY_NOTES_WORDS } from './lib/history-notes.js';
@@ -35,7 +36,7 @@ export function registerTurnReadTools({ mcpServer, z, turnReadService, reply, re
   mcpServer.registerTool('history_grep', {
     description: HISTORY_GREP_WORDS.tool,
     inputSchema: {
-      q: z.array(z.string()).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_GREP_WORDS.q),
+      q: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_GREP_WORDS.q),
       range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
     },
     annotations: { readOnlyHint: true },
@@ -44,7 +45,7 @@ export function registerTurnReadTools({ mcpServer, z, turnReadService, reply, re
   mcpServer.registerTool('history_locate', {
     description: HISTORY_LOCATE_WORDS.tool,
     inputSchema: {
-      q: z.array(z.string()).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_LOCATE_WORDS.q),
+      q: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_LOCATE_WORDS.q),
       range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
     },
     annotations: { readOnlyHint: true },
@@ -301,6 +302,8 @@ if (__selfReal === __argvReal) {
         load_token: z.string().optional().describe('Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one.'),
         summary: z.string().optional().describe('Structured summary of the current work state'),
         next_task: z.string().optional().describe('The task the handoff carries on, in one line, such as the user\'s request under way; handoffs are listed and found by it. On a revision "" clears it'),
+        // Any value: what has no shape is refused item by item in the answer, never by this schema.
+        keywords: z.any().optional().describe(KEYWORDS_WORDS.keywords),
       }).passthrough(),
       annotations: { readOnlyHint: false },
     }, async (input) => {

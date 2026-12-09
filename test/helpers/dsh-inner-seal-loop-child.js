@@ -244,9 +244,6 @@ function* overflowChunks() {
 let paddingOn = false;
 const stockPadding = () => (paddingOn ? REPLY_PADDING : undefined);
 
-// The user's text after the second `/sw-load`, in the range the recount seals: enough text that the quote still passes at the minimum count of steps with the summary call's read of the surface in its fixed load.
-const LOAD_FOLLOW_UP = `after the load ${'y'.repeat(4_000)}`;
-
 // One session of a stock case under `model`, mode on, in its own directory holding the files the case reads.
 async function stockSession(rig, name, model) {
   const { call, adapter, harness, llm } = rig;
@@ -301,13 +298,6 @@ async function commandOf(ctx, agent, line) {
   assert.ok(execution !== undefined, `${line} resolves to a command`);
   await agent.whenIdle();
   return execution.result;
-}
-
-// The token of the handoff the latest `prepare_handoff` result of `session` names.
-function handoffToken(session) {
-  const result = session.snapshotEvents().findLast(event => event.type === 'tool/result' && textsIn(event.data.message).includes('Handoff prepared'));
-  assert.ok(result !== undefined, 'the model prepared a handoff');
-  return /Token: (\S+)\. /.exec(textsIn(result.data.message))[1];
 }
 
 // The window under which the stock entry of `session`'s next turn compacts all before `keepSeq`: the threshold at or under the price now, the retention (`ratio` of the window) between the tail after `keepSeq` and the tail from it, and the price that would remain, the fixed overhead and a summary included, under the threshold.
@@ -746,7 +736,6 @@ const SCENARIOS = {
     pinCRatio(['cap-model'], 10);
     const store = openStore(STORE_PATH);
 
-    // Capacity: `/sw-continue`, its first seal, a second seal, a held skeleton call answered by `/sw-load`, then the step pressure compacts all before the second carrier.
     {
       const cap = await stockSession(rig, 'capacity', 'cap-model');
       const { session, agent, at } = cap;
@@ -774,17 +763,6 @@ const SCENARIOS = {
       await cap.turn(directive('read', { file_path: at('mid.txt') }));
       const second = await cap.untilSeal('before the second seal');
       assert.equal(second.carrier.data.source.paths.find(each => each.path === at('kept.txt'))?.write, undefined, 'the first carrier is the baseline: kept.txt has nothing new');
-      // A skeleton call pauses until the `/sw-load` payload follows it.
-      // The handoff keeps what the tiers give: the two files read since the first load go to N, so the payload carries kept.txt alone and the window below prices a tail that stays a fraction of the request.
-      // All calls in one step: the steps from the second carrier to the read after the checkpoint stay under the seal's step count, so that read falls in the range of the seal that follows the checkpoint.
-      await cap.turn(inOneStep(['get_turn_skeleton', {}], ['apply_scores', { scores: { [at('big.txt')]: 'N', [at('mid.txt')]: 'N' } }], ['prepare_handoff', { summary: 'The second handoff.' }]));
-      const token = handoffToken(session);
-      assert.equal((await commandOf(ctx, agent, `/sw-load ${token}`)).kind, 'success');
-      const payload1 = session.snapshotEvents().findLast(isPayloadEvent);
-      const skeletonCall = session.snapshotEvents().findLast(event => event.type === 'assistant/message'
-        && event.data.message.content.some(block => block.type === 'tool-call' && block.name === 'get_turn_skeleton'));
-      assert.ok(payload1.seq > skeletonCall.seq);
-      await cap.turn(LOAD_FOLLOW_UP);
       const { window } = windowKeeping(ctx, session, second.carrier.seq, RETAIN_RATIO);
       contextWindows['cap-model'] = window;
       // The turn that reads after.txt is the one the step pressure fires in, ahead of its first step, so the read is the new epoch's first and the steps behind the second carrier stay under the seal's step count until the recount.
@@ -793,10 +771,9 @@ const SCENARIOS = {
       const checkpoint = triggered.appended.find(isKind(CHECKPOINT_KIND));
       assert.ok(checkpoint !== undefined, `the step pressure compacted: ${triggered.appended.map(event => event.type).join(', ')}`);
       assert.equal(triggered.appended.filter(event => event.type === 'compaction/start').length, 1);
-      assert.equal(triggered.appended.filter(event => event.type === INNER_CALL_RECORD_TYPE).length, 0, 'the seal did not fire: the range after the load is short');
+      assert.equal(triggered.appended.filter(event => event.type === INNER_CALL_RECORD_TYPE).length, 0, 'the seal did not fire: the range behind the second carrier is short');
       assert.equal(stockLog(ctx, 'step pressure').length, 1, 'the capacity entry fired');
       assert.deepEqual(session.surface.nodes.slice(1, 3), [checkpoint.seq, second.carrier.seq], 'the kept tail starts at the second carrier');
-      for (const seq of [payload1.seq, skeletonCall.seq]) assert.ok(session.surface.nodes.includes(seq), 'the kept tail holds the payload and the skeleton call');
       // A later segment: the user's score and the lamp's clocks before the recount's seal.
       const segmentsBefore = store.getProfileSegments(session.id);
       const scored = await call('user-overrides', { sessionId: session.id, scores: { [at('after.txt')]: 'N' } });
@@ -809,9 +786,8 @@ const SCENARIOS = {
       assert.deepEqual([quote.trigger, quote.n], ['quote', INNER_QUOTE.minSteps], JSON.stringify(quote));
       assert.ok(Number.isFinite(quote.summaryReadCost) && quote.summaryReadCost > 0, `the quote paid the history read the host's meter measured: ${JSON.stringify(quote)}`);
       assert.equal(quote.cRatio, statusBefore.cRatio, 'the ratio the host\'s status answers');
-      assert.equal(third.range[0], second.carrier.seq, 'the checkpoint is the frontier and its kept tail enters the range');
-      assert.ok([payload1.seq, skeletonCall.seq, second.carrier.seq].every(seq => third.range.includes(seq)), 'the old carrier, the payload and the answered skeleton call are ordinary source');
-      assert.ok(third.carrier.data.source.slots.some(slot => slot.seqs.includes(second.carrier.seq)), 'the old carrier has a slot');
+      assert.equal(third.range[0], second.carrier.seq, 'the checkpoint is the frontier and its kept tail, the old carrier at its head, enters the range');
+      assert.ok(third.carrier.data.source.slots.some(slot => slot.seqs.includes(second.carrier.seq)), 'the old carrier is ordinary source with a slot');
       assert.deepEqual(third.carrier.data.source.paths.map(each => each.path), [at('after.txt')], 'B holds only what the new epoch read: no pre-checkpoint effect');
       const statusAfter = (await call('status', { sessionId: session.id })).value.payload;
       assert.equal(statusAfter.segment, statusBefore.segment, 'the seal opens no segment');

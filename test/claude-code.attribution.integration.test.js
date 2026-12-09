@@ -540,7 +540,7 @@ describe('Turn History at capture', () => {
     { name: 'Read', input: { file_path: 'src/a.js' }, content: ccReadResultText(A_LINES) },
     { name: 'Bash', input: { command: 'cat src/b.js' }, content: linesText(B_LINES) },
     { name: 'Skill', input: { skill: 'tdd' }, content: SKILL_LAUNCH, payload: SKILL_BODY },
-  ], { asking: true });
+  ], { pulled: true });
 
   // What a producer does: fetch the skeleton, fill every slot it asks for, submit. The skeleton's aggregate row of
   // tools is read before the commit retires its file.
@@ -600,7 +600,7 @@ describe('Turn History at capture', () => {
 
   test('a relative-path read on a row with no cwd, folded by a replace rebuild so that it has no record, has the Engine resource and the committed search terms on one key', async () => {
     const lines = ['one', 'two', 'three', 'four', 'five'].map(name => `export const ${name} = 1;`);
-    const log = ccCallLog([{ name: 'Read', input: { file_path: 'lib/a.js' }, content: ccReadResultText(lines) }], { asking: true });
+    const log = ccCallLog([{ name: 'Read', input: { file_path: 'lib/a.js' }, content: ccReadResultText(lines) }], { pulled: true });
     const cases = [
       ['a project root', '/repo', { '/repo/lib/a.js': linesText(lines) }, ['/repo/lib/a.js']],
       // The file is there only under the process's directory, which is no base: neither end finds it.
@@ -628,7 +628,7 @@ describe('search', () => {
     const log = ccCallLog([
       { name: 'Read', input: { file_path: 'src/a.js' }, content: ccReadResultText(A_LINES) },
       { name: 'Bash', input: { command: 'ls src' }, content: 'a.js\nb.js\nlisting-only-literal\n' },
-    ], { asking: true });
+    ], { pulled: true });
     const transcriptPath = join(dir, 'lineage-source.jsonl');
     writeFileSync(transcriptPath, transcriptBytes(log.entries));
     // One delivered handoff heading a one-session lineage: the reads the lineage walk makes, and nothing else.

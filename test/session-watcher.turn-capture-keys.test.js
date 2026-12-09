@@ -39,7 +39,8 @@ const observations = observationsOf(chain([
   toolResult({ uuid: 'r-1', toolUseId: 'tu-1', content: 'export const x = 1;' }),
   assistantObservation({ uuid: 'a-2', messageId: 'm-2', timestamp: ts(3),
     blocks: [{ type: 'text', text: 'read it' }] }),
-  userMessage({ uuid: 'u-cur', text: 'prepare the handoff', timestamp: ts(4) }),
+  assistantToolUse({ uuid: 'a-pull', messageId: 'm-pull', toolUseId: 'tu-pull', name: 'mcp__plugin_session-watcher_session-watcher__get_turn_skeleton',
+    input: {}, timestamp: ts(4) }),
 ]));
 
 // The two attribution-adjacent store methods in the real shapes, plus the turn-note pair capture uses. A

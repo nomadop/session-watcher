@@ -215,7 +215,7 @@ for (const [title, mount, reason] of [
     const agent = commandAgent(session, { log });
 
     assert.deepEqual(await invoke(commands, agent),
-      failure(`Context cleared, but the handoff was not loaded: ${reason}. Run /sw-load ${TOKEN}.`));
+      failure(`Context cleared, but the handoff was not loaded: ${reason}. Run /sw-load ${TOKEN} in a new session of this workspace.`));
     assert.deepEqual(session.appended.map(event => event.type), ['compaction/start', 'compaction/summary', 'user/message', 'compaction/end']);
     assert.deepEqual(log, ['maintenance', 'flush', 'settled']);
     assert.deepEqual([agent.injected, agent.woken], [[], []]);
@@ -344,7 +344,7 @@ test('the watcher reads the clear as a new epoch from the session\'s own events,
   await settled();
   const stderr = t.mock.method(console, 'error', () => {});
   const { watcher } = table.get(SESSION_ID);
-  const prepared = watcher.prepareHandoff({ pathsToKeep: [], summary: 'summary' });
+  const prepared = await watcher.prepareHandoff({ pathsToKeep: [], summary: 'summary' });
   assert.equal(prepared.status, 'ready');
   const before = segmentOf(table);
   const agent = commandAgent(session);

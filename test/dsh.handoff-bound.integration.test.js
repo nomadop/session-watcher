@@ -22,3 +22,7 @@ test('a session the inner mode has sealed keeps the lines of a file whose read t
 test('a handoff prepared in the epoch a /sw-continue opened keeps nothing the epoch before it read, the file the new epoch read again after its skeleton included', SHIPPED, (t) => {
   runShippedScenario(t, 'bound-new-epoch', CHECKOUT, BOUND);
 });
+
+test('prepare_handoff through the registration the host ships takes a batch of a literal with a source and an item of no shape: it stores the one and refuses the other, and the handoff is ready', SHIPPED, (t) => {
+  runShippedScenario(t, 'keywords-mixed', CHECKOUT, BOUND);
+});

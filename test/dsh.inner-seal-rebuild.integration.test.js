@@ -470,7 +470,7 @@ describe('a seal leaves the epoch head the calls that stay are measured against'
     assert.deepEqual(rig.diagnostics, []);
   });
 
-  test('every rebuild of a log with several seals keeps it, and the default baseline, a preview and a handoff read it', () => {
+  test('every rebuild of a log with several seals keeps it, and the default baseline, a preview and a handoff read it', async () => {
     const log = logOf(SEALED);
     const tree = editableTree(log.disks[0]);
     const store = newStore();
@@ -494,7 +494,7 @@ describe('a seal leaves the epoch head the calls that stay are measured against'
     assert.ok(preview.bDefault < bucket.bDefault && preview.bDefault > FIRST_STOCK, 'a preview takes one file out of the baseline');
     assert.equal(watcher.readScenario(allAtN(watcher)).bDefault, FIRST_STOCK, 'a preview with every resource out prices the same dead alone');
 
-    const prepared = watcher.prepareHandoff({ summary: 'Kept the module.', nextTask: 'Go on.' });
+    const prepared = await watcher.prepareHandoff({ summary: 'Kept the module.', nextTask: 'Go on.' });
     assert.equal(prepared.status, 'ready');
     const row = store.getHandoffByToken(prepared.load_token);
     const previous = JSON.parse(row.previousStats);
@@ -591,7 +591,7 @@ describe('a session that starts with /sw-load', () => {
     assert.deepEqual(cold.diagnostics, []);
   });
 
-  test('the floor is the first call\'s whole stock, and a score moves the baseline by the path it scores and leaves the dead', () => {
+  test('the floor is the first call\'s whole stock, and a score moves the baseline by the path it scores and leaves the dead', async () => {
     const log = logWith();
     const dead = FIRST_STOCK - loadedTokens(log);
     const { rig: { watcher }, store } = runLive({ log });
@@ -608,7 +608,7 @@ describe('a session that starts with /sw-load', () => {
     watcher.applyScores(Object.fromEntries(watcher.scoreCandidates().map(({ key }) => [key, 'A'])));
     assert.equal(watcher.getBucketData().bDefault, before.bDefault, 'and every resource at A reads the baseline it read before');
 
-    const prepared = watcher.prepareHandoff({ summary: 'Kept.', nextTask: 'Go on.' });
+    const prepared = await watcher.prepareHandoff({ summary: 'Kept.', nextTask: 'Go on.' });
     const previous = JSON.parse(store.getHandoffByToken(prepared.load_token).previousStats);
     assert.deepEqual([previous.dead, previous.session_floor], [dead, FIRST_STOCK], 'the floor is the stock whole and the dead is not');
   });

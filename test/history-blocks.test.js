@@ -19,10 +19,10 @@ import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rul
 import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialogue-source.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
 import {
-  assistantMessage, loadFollowUp, sessionLog, systemMessage, toolResult, turnEnd, userMessage,
+  assistantMessage, compactCheckpoint, loadFollowUp, sessionLog, systemMessage, toolResult, turnEnd, userMessage,
 } from './helpers/dsh-events.js';
 import {
-  assistantObservation, assistantToolUse, chain, compactSummary, toolResult as claudeToolResult, ts, userMessage as claudeUser, writeTranscript,
+  assistantObservation, assistantToolUse, chain, compactSummary, toolResult as claudeToolResult, ts, usage, userMessage as claudeUser, writeTranscript,
 } from './helpers/transcript-fixtures.js';
 import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
@@ -311,9 +311,9 @@ test('the next History Turn head bounds an earlier-shape record whether it is a 
   assert.deepEqual(blockAt(blocks, 5).opening, { kind: 'continues', address: 'S1:1', cue: cueText('Real ask', SLOT_CUE_CHARS) });
   assert.equal(blockAt(blocks, 1).opening, undefined);
   // The rows a Claude Code log gives are its physical lines, with the times its rows carry.
-  const facts = await reader.logFacts(0);
-  assert.deepEqual(facts.map(({ row }) => row), [1, 2, 3, 4, 5, 6, 7]);
-  assert.deepEqual(facts.map(({ time }) => time), [1, 2, 3, 4, 5, 6, 7].map(n => Date.parse(ts(n))));
+  const entities = await reader.entitiesOf(0);
+  assert.deepEqual(entities.map(({ sourceOrdinal }) => sourceOrdinal), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(entities.map(({ timestamp }) => timestamp), [1, 2, 3, 4, 5, 6, 7].map(n => Date.parse(ts(n))));
 });
 
 // ── blockCovering and the neighbours of a block ────────────────────────────────
@@ -352,6 +352,40 @@ test('blockCovering answers over the whole Source its member names: the block of
   assert.equal(await labelAt(2, 2), null, 'a member of another Source does not see them');
 });
 
+test('blocksCovering answers, for rows in ascending order, what blockCovering answers for each of them, over the Source its member names', async () => {
+  const split = MIXED[2].time;
+  const reader = dshReader([
+    seed('cover-sweep', MIXED, [[1, { u: 'Plan the migration', note: 'wide', end: 10 }], [5, { note: 'narrow', end: 6 }], [7, { u: 'Inside the slot' }]], { window: { after: null, through: split } }),
+    member('cover-sweep', { window: { after: split, through: Number.MAX_SAFE_INTEGER } }),
+    member('cover-sweep-elsewhere'),
+  ]);
+  const rows = [0, 1, 4, 5, 6, 7, 8, 10, 11, 40];
+  for (const index of [0, 1, 2]) {
+    const swept = await reader.blocksCovering(index, rows);
+    assert.deepEqual(swept, await Promise.all(rows.map(row => reader.blockCovering(index, row))), `member ${index}`);
+  }
+  assert.deepEqual((await reader.blocksCovering(1, rows)).map(each => each?.key ?? null), [null, 1, 1, 5, 5, 1, 1, 1, null, null]);
+  assert.deepEqual(await reader.blocksCovering(1, []), []);
+});
+
+test('blocksCovering compares the interval of a block no more than twice for each row and each block', async () => {
+  const count = 150;
+  const events = sessionLog([
+    systemMessage(),
+    ...Array.from({ length: count }, (_, i) => [userMessage({ text: `ask ${i}` }), assistantMessage({ text: `a ${i}` }), assistantMessage({ text: `b ${i}` })]).flat(),
+  ]);
+  const reader = dshReader([seed('cover-work', events, Array.from({ length: count }, (_, i) => [1 + 3 * i, { u: `ask ${i}`, note: `note ${i}`, end: 3 + 3 * i }]))]);
+  const { blocks } = await reader.blocksOf(0);
+  // The reader's blocks with their `key` and `end` made values that count every comparison made with them.
+  const probes = { comparisons: 0 };
+  const counted = value => ({ [Symbol.toPrimitive]() { probes.comparisons++; return value; } });
+  for (const each of blocks) Object.assign(each, { key: counted(each.key), end: counted(each.end) });
+  const rows = Array.from({ length: 3 * count + 3 }, (_, i) => i);
+  const covering = await reader.blocksCovering(0, rows);
+  assert.ok(probes.comparisons <= 2 * (rows.length + blocks.length), `${probes.comparisons} comparisons for ${rows.length} rows and ${blocks.length} blocks`);
+  assert.deepEqual(covering.map(each => (each === null ? null : blocks.indexOf(each))), rows.map(row => (row < 1 || row > 3 * count ? null : Math.floor((row - 1) / 3))));
+});
+
 test('a row that holds no row entity is covered by the block whose interval holds it', async () => {
   const quiet = sessionLog([
     systemMessage(),                                                                     // 0
@@ -362,7 +396,7 @@ test('a row that holds no row entity is covered by the block whose interval hold
     userMessage({ text: 'Something else' }),                                             // 5
   ]);
   const reader = dshReader([seed('quiet', quiet, [[1, { u: 'Start', note: 'quiet note', end: 4 }]])]);
-  assert.equal((await reader.logFacts(0)).some(({ row }) => row === 3), false);
+  assert.equal((await reader.entitiesOf(0)).some(({ sourceOrdinal }) => sourceOrdinal === 3), false);
   assert.equal((await reader.blockCovering(0, 3)).key, 1);
   assert.equal(await reader.blockCovering(0, 5), null);
 });
@@ -445,12 +479,13 @@ test('the nearest user head before a block may be held by another member of the 
     systemMessage(),                                                                     // 0
     userMessage({ text: 'First ask' }),                                                  // 1  held by S1
     assistantMessage({ text: 'reply' }),                                                 // 2
-    assistantMessage({ text: 'continuing after the handoff' }),                          // 3  slot, opens on the model, held by S2
-    assistantMessage({ text: 'more' }),                                                  // 4
+    compactCheckpoint(),                                                                 // 3  opens the Epoch of S2
+    assistantMessage({ text: 'continuing after the handoff' }),                          // 4  slot, opens on the model, held by S2
+    assistantMessage({ text: 'more' }),                                                  // 5
   ]);
   const split = events[2].time;
   const members = [
-    seed('shared', events, [[3, { note: 'carried on', end: 4 }]], { window: { after: null, through: split } }),
+    seed('shared', events, [[4, { note: 'carried on', end: 5 }]], { window: { after: null, through: split } }),
     member('shared', { window: { after: split, through: Number.MAX_SAFE_INTEGER } }),
   ];
   reads.length = 0;
@@ -475,24 +510,25 @@ test('a block with no user head before it in its own Source has no opening line,
   assert.deepEqual(reads, ['newer-headless']);
 });
 
-test('a block whose nearest user head lies in a row no member holds has no opening line, and an older head that is held is not looked for', async () => {
+test('a user head in a row no member holds is no head for an opening line: the nearest head a member holds is the one pointed at', async () => {
   const events = sessionLog([
     systemMessage(),                                                                     // 0
     userMessage({ text: 'Older ask' }),                                                  // 1  held by S1
     assistantMessage({ text: 'older reply' }),                                           // 2  held by none
     userMessage({ text: 'Newer ask' }),                                                  // 3  held by none
     assistantMessage({ text: 'newer reply' }),                                           // 4  held by none
-    assistantMessage({ text: 'carrying on' }),                                           // 5  slot, opens on the model, held by S2
-    assistantMessage({ text: 'more' }),                                                  // 6
+    compactCheckpoint(),                                                                 // 5  opens the Epoch of S2
+    assistantMessage({ text: 'carrying on' }),                                           // 6  slot, opens on the model, held by S2
+    assistantMessage({ text: 'more' }),                                                  // 7
   ]);
   const members = [
-    seed('head-unheld', events, [[5, { note: 'carried on', end: 6 }]], { window: { after: null, through: events[1].time } }),
+    seed('head-unheld', events, [[6, { note: 'carried on', end: 7 }]], { window: { after: null, through: events[1].time } }),
     member('head-unheld', { window: { after: events[4].time, through: Number.MAX_SAFE_INTEGER } }),
   ];
   const reader = dshReader(members);
   const { blocks } = await reader.blocksOf(1);
-  assert.deepEqual(blocks.map(({ key }) => key), [5]);
-  assert.equal('opening' in blocks[0], false);
+  assert.deepEqual(blocks.map(({ key }) => key), [6]);
+  assert.deepEqual(blocks[0].opening, { kind: 'continues', address: 'S1:1', cue: cueText('Older ask', SLOT_CUE_CHARS) });
 });
 
 // Two questions asked in one message and answered in the other order: each answer's row heads a History Turn, and the
@@ -537,7 +573,7 @@ test('without a readable Source every record is unaddressed: a note-bearing one 
   assertSameObjects({ blocks, gaps, entries });
   assert.equal(await reader.blockCovering(0, 3), null);
   assert.equal(await reader.adjacent(blocks[0], 1), blocks[1]);
-  await assert.rejects(() => reader.logFacts(0), error => error.code === 'source_unreadable' && error.label === 'S1');
+  await assert.rejects(() => reader.intervalOf(0), error => error.code === 'source_unreadable' && error.label === 'S1');
 });
 
 test('a Source that reads but holds no identity gives no addresses either', async () => {
@@ -568,46 +604,48 @@ test('the order of the blocks is the log\'s, whatever order the Store lists the 
 
 // ── The rows a log gives ───────────────────────────────────────────────────────
 
-test('logFacts gives one fact per row that holds a row entity, ascending, with the time of the row', async () => {
-  const reader = dshReader([seed('facts', MIXED)]);
-  const facts = await reader.logFacts(0);
+test('intervalOf gives the rows a member holds, and the span of them that hold a row entity', async () => {
+  const reader = dshReader([seed('interval', MIXED)]);
   // Row 0 is the system prompt and holds no entity; a call and its message share row 2.
-  assert.deepEqual(facts.map(({ row }) => row), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-  assert.deepEqual(facts, facts.map(({ row }) => ({ row, time: MIXED[row].time })));
+  assert.deepEqual(await reader.intervalOf(0), { from: -Infinity, to: Infinity, covers: { from: 1, to: 11 } });
 });
 
-test('entitiesOf gives the row entities of the member\'s Source in row order, and rejects as logFacts does when it cannot be read', async () => {
+test('entitiesOf gives the row entities of the member\'s rows in row order, and rejects as intervalOf does when it cannot be read', async () => {
   const reader = dshReader([seed('entities', MIXED)]);
   const entities = await reader.entitiesOf(0);
-  assert.deepEqual([...new Set(entities.map(({ sourceOrdinal }) => sourceOrdinal))], (await reader.logFacts(0)).map(({ row }) => row));
+  assert.deepEqual([...new Set(entities.map(({ sourceOrdinal }) => sourceOrdinal))], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.ok(entities.every(({ kind }) => ['body', 'call', 'result'].includes(kind)));
   assert.equal(await reader.entitiesOf(0), entities, 'the same read each time');
   const gone = dshReader([member('entities-gone', { locator: 'entities-gone-log' })]);
   await assert.rejects(() => gone.entitiesOf(0), error => error.code === 'source_unreadable' && error.label === 'S1');
 });
 
-test('a row with no time of its own has the time of the row before it, which is what the range resolver places it by', async () => {
-  // A Claude Code tool result is written with no time of its own, as is a row a fixture leaves bare.
-  const entries = chain([
-    claudeUser({ uuid: 'u1', text: 'untimed first' }),                                                      // 1  no time, nothing before it
-    assistantToolUse({ uuid: 'a1', messageId: 'm1', toolUseId: 't1', name: 'Read', input: { file_path: '/x' }, timestamp: ts(2) }), // 2  held by S1
-    claudeToolResult({ uuid: 'r1', toolUseId: 't1', content: 'x' }),                                        // 3  no time: row 2's, so S1
-    assistantObservation({ uuid: 'a2', messageId: 'm2', blocks: [{ type: 'text', text: 'after' }], timestamp: ts(4) }),          // 4  held by S2
-  ]);
+test('two members of one Source hold the rows of their own Epoch, and the range resolver places a row by that', async () => {
+  const entries = [
+    ...chain([
+      claudeUser({ uuid: 'u1', text: 'before the compaction', timestamp: ts(1) }),                                                  // 1  S1
+      assistantObservation({ uuid: 'a1', messageId: 'm1', blocks: [{ type: 'text', text: 'a call with usage' }], timestamp: ts(2), usage: usage({ input: 2, output: 5, cacheRead: 10_000 }) }),  // 2  S1
+    ]),
+    ...chain([
+      compactSummary({ uuid: 'c-sum', timestamp: ts(3) }),                                                                          // 3  opens S2's Epoch, holds no entity
+      claudeUser({ uuid: 'u2', text: 'after the compaction', timestamp: ts(4) }),                                                   // 4  S2
+    ]),
+  ];
   const locator = writeTranscript(dir, entries);
   const split = Date.parse(ts(2));
   const lineage = [
-    member('untimed', { locator, window: { after: null, through: split } }),
-    member('untimed', { locator, window: { after: split, through: Number.MAX_SAFE_INTEGER } }),
+    member('epochs', { locator, window: { after: null, through: split } }),
+    member('epochs', { locator, window: { after: split, through: Number.MAX_SAFE_INTEGER } }),
   ];
   const reader = createBlockReader({ store, lineage, dialogueSource: createClaudeCodeDialogueSource(), dialogueProjection: createClaudeCodeDialogueProjection() });
-  assert.deepEqual(await reader.logFacts(0), [
-    { row: 1, time: null }, { row: 2, time: split }, { row: 3, time: split }, { row: 4, time: Date.parse(ts(4)) },
-  ]);
-  const logs = sourceLocator => reader.logFacts(lineage.findIndex(each => each.sourceLocator === sourceLocator));
-  const placed = async text => (await resolveHistoryRange(parseHistoryRange(text), reader.members, logs)).from;
-  assert.equal((await placed('S2:3')).label, 'S1', 'the untimed row follows the row before it');
+  assert.deepEqual(await reader.intervalOf(0), { from: -Infinity, to: 2, covers: { from: 1, to: 2 } });
+  assert.deepEqual(await reader.intervalOf(1), { from: 3, to: Infinity, covers: { from: 4, to: 4 } });
+  const placed = async text => (await resolveHistoryRange(parseHistoryRange(text), reader.members, member => reader.intervalOf(member.index))).from;
+  assert.equal((await placed('S2:2')).label, 'S1');
+  assert.equal((await placed('S1:3')).label, 'S2', 'the row that opens an Epoch is its own');
   assert.equal((await placed('S1:4')).label, 'S2');
+  assert.deepEqual((await reader.entitiesOf(0)).map(({ sourceOrdinal }) => sourceOrdinal), [1, 2]);
+  assert.deepEqual((await reader.entitiesOf(1)).map(({ sourceOrdinal }) => sourceOrdinal), [4]);
 });
 
 test('every Source is read once for all the answers about it, whichever member or question asks', async () => {
@@ -620,8 +658,8 @@ test('every Source is read once for all the answers about it, whichever member o
   const reader = dshReader(members);
   const first = await reader.blocksOf(0);
   await reader.blocksOf(1);
-  await reader.logFacts(0);
-  await reader.logFacts(1);
+  await reader.intervalOf(0);
+  await reader.intervalOf(1);
   await reader.blockCovering(1, 7);
   assert.equal(await reader.blocksOf(0), first, 'the same projection each time');
   assert.deepEqual(reads, ['cached']);
@@ -632,9 +670,9 @@ test('every Source is read once for all the answers about it, whichever member o
 test('unreadMembers names the members a question was put about whose Source could not be read, and no member whose Source was read', async () => {
   const gone = dshReader([member('read-gone', { locator: 'read-gone-log' }), seed('read-ok', MIXED, MIXED_RECORDS)]);
   assert.deepEqual(gone.unreadMembers(), [], 'nothing is read yet');
-  await gone.logFacts(1);
+  await gone.intervalOf(1);
   assert.deepEqual(gone.unreadMembers(), []);
-  await assert.rejects(() => gone.logFacts(0));
+  await assert.rejects(() => gone.intervalOf(0));
   assert.deepEqual(gone.unreadMembers(), [0]);
 });
 
@@ -643,7 +681,7 @@ test('a member that only names the same missing log as a member that was asked a
   const viaRows = twin();
   await assert.rejects(() => viaRows.entitiesOf(1));
   assert.deepEqual(viaRows.unreadMembers(), [1], 'the Source is unreadable for both, the question was put about one');
-  await assert.rejects(() => viaRows.logFacts(0));
+  await assert.rejects(() => viaRows.intervalOf(0));
   assert.deepEqual(viaRows.unreadMembers(), [0, 1]);
   // A record the first window admits makes the projection read the Source, whichever member is asked about.
   store.upsertTurnNotes([{ sourceSessionId: 'read-twin-log', anchorUuid: '1', uText: 'x', uOriginalChars: 1, note: 'n', searchTerms: '', sourceTimestamp: 1, slotEnd: 2 }]);

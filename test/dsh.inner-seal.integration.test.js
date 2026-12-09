@@ -16,7 +16,7 @@ test('consecutive seals over the real tools and skill from an empty state: each 
   runShippedScenario(t, 'loop-seals', CHECKOUT, LOOP);
 });
 
-test('the stock entries beside the seal, each firing alone: the step pressure after /sw-continue, its first seal and a second, and a skeleton call answered by /sw-load compacts all before the second carrier, and the seal recounts from that checkpoint over its kept tail, the old carrier, the payload and the answered call ordinary unpaused source, its B only what the new epoch read, in the same later segment under the user\'s overrides and the lamp\'s clocks', SHIPPED, (t) => {
+test('the stock entries beside the seal, each firing alone: the step pressure after /sw-continue, its first seal and a second compacts all before the second carrier, and the seal recounts from that checkpoint over its kept tail, the old carrier at its head ordinary source, its B only what the new epoch read, in the same later segment under the user\'s overrides and the lamp\'s clocks', SHIPPED, (t) => {
   runShippedScenario(t, 'loop-stock', CHECKOUT, LOOP);
 });
 
@@ -71,7 +71,7 @@ test('the Rate Lamp\'s integer counters in a later segment: main usage growing f
 // Fixture-only switches of the installed pi-ai Bedrock provider: no request signing with real credentials, and HTTP/1.1 to the plain loopback endpoint.
 const NATIVE = { child: 'dsh-inner-seal-native-child.js', timeout: 180_000, env: { AWS_BEDROCK_SKIP_AUTH: '1', AWS_BEDROCK_FORCE_HTTP1: '1' } };
 
-test('the native adapters: consecutive seals through the real llm-pi-ai Responses adapter, resumed on a fresh context over the session\'s own log, each request body holding every resident carrier in surface order with readable file handles, the Bedrock adapter serializing a sealed session\'s auxiliary and main requests, and the mounted tools reading back the shadowed source, the carried text file and the saved image', SHIPPED, (t) => {
+test('the native adapters: consecutive seals through the real llm-pi-ai Responses adapter, resumed on a fresh context over the session\'s own log, the main and seal-summary request bodies each holding the resident carriers in surface order and no other, with readable file handles, the Bedrock adapter serializing a sealed session\'s auxiliary and main requests, and the mounted tools reading back the shadowed source, the carried text file and the saved image', SHIPPED, (t) => {
   runShippedScenario(t, 'loop-native', CHECKOUT, NATIVE);
 });
 

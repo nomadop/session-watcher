@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore, closeStore } from '../lib/store.js';
+import { createBlockReader } from '../lib/history-blocks.js';
 import { grepHistory, notePreview } from '../lib/history-grep.js';
 import { readHistoryNotes } from '../lib/history-notes.js';
 import { isWithinRowCap } from '../lib/history-render.js';
@@ -20,7 +21,7 @@ import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
 import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialogue-source.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
-import { assistantMessage, sessionLog, systemMessage, toolResult, userMessage } from './helpers/dsh-events.js';
+import { assistantMessage, compactCheckpoint, sessionLog, systemMessage, toolResult, userMessage } from './helpers/dsh-events.js';
 import {
   assistantObservation, assistantToolUse, chain, toolResult as claudeToolResult, ts, userMessage as claudeUser, writeTranscript,
 } from './helpers/transcript-fixtures.js';
@@ -566,21 +567,23 @@ test('the range that is found to hold a hit is not searched wider, and one that 
 // ── Ranges that name nothing ───────────────────────────────────────────────────
 
 test('a label outside the lineage, a row of no member and a log that cannot be read at a row address are errors of the range', async () => {
-  const lineage = [MAIN, member('err-gone', { locator: 'err-gone' })];
+  const lineage = [WINDOWED, member('err-gone', { locator: 'err-gone' })];
   await assert.rejects(() => grep(lineage, ['x'], 'S9'), error => error.code === 'label_out_of_range' && error.count === 2);
-  await assert.rejects(() => grep(lineage, ['x'], 'S1:0'), error => error.code === 'row_unplaced');
+  await assert.rejects(() => grep(lineage, ['x'], 'S1:2'), error => error.code === 'row_unplaced');
+  await assert.rejects(() => grep(lineage, ['x'], 'S1:7'), error => error.code === 'row_unplaced');
   await assert.rejects(() => grep(lineage, ['x'], 'S2:5'), error => error.code === 'source_unreadable' && error.label === 'S2');
   await assert.rejects(() => grep(lineage, ['x'], 'nonsense'), error => error.code === 'invalid_range');
 });
 
 // ── Members that name one log, and members whose log cannot be read ────────────────
 
-test('two members of one log each list the rows their window holds, and a row is listed once, under its holder', async () => {
+test('two members of one log each list the rows of their own Epoch, and a row is listed once, under its holder', async () => {
   const events = sessionLog([
     systemMessage(),                                                                                     // 0
     assistantMessage({ text: 'shared needle first' }),                                                   // 1
     assistantMessage({ text: 'shared needle second' }),                                                  // 2
-    assistantMessage({ text: 'shared needle third' }),                                                   // 3
+    compactCheckpoint(),                                                                                 // 3  opens the Epoch of S2
+    assistantMessage({ text: 'shared needle third' }),                                                   // 4
   ]);
   dshLogs.set('shared', events);
   const lineage = [
@@ -588,7 +591,7 @@ test('two members of one log each list the rows their window holds, and a row is
     member('shared', { window: { after: events[2].time, through: Number.MAX_SAFE_INTEGER } }),
   ];
   const out = await grep(lineage, ['needle']);
-  assert.deepEqual(rowLinesOf(out), ['S1:1 A: shared needle first', 'S1:2 A: shared needle second', 'S2:3 A: shared needle third']);
+  assert.deepEqual(rowLinesOf(out), ['S1:1 A: shared needle first', 'S1:2 A: shared needle second', 'S2:4 A: shared needle third']);
   assert.deepEqual(lines(out).filter(line => /^S\d  /.test(line)), ['S1  shared', 'S2  shared']);
 });
 
@@ -760,27 +763,29 @@ test('a literal that lies only on an abandoned branch of a Claude Code log is no
   assert.equal(await run(['kept-needle', 'lost-needle']), [...kept, '', 'no hit in the rows scanned: "lost-needle"'].join('\n'));
 });
 
-// One member whose window holds the rows 3 to 5 of the log; the rows before and after are held by no member of the lineage.
+// One member whose Epoch opens at the checkpoint of row 3 and whose handoff was prepared after row 6: it holds the rows 3 to 6
+// of the log, and the rows before and after are held by no member of the lineage.
 const WINDOWED = (() => {
   const events = sessionLog([
     systemMessage(),                                                                                     // 0
-    userMessage({ text: 'early needle ask' }),                                                           // 1  before the first member's window
+    userMessage({ text: 'early needle ask' }),                                                           // 1  before the member's Epoch
     assistantMessage({ text: 'early needle reply' }),                                                    // 2
-    userMessage({ text: 'inside ask' }),                                                                 // 3  the member's block
-    assistantMessage({ text: 'inside needle' }),                                                         // 4
-    assistantMessage({ text: 'inside done' }),                                                           // 5
-    userMessage({ text: 'late needle ask' }),                                                            // 6  after the newest member's window
-    assistantMessage({ text: 'late needle reply' }),                                                     // 7
+    compactCheckpoint(),                                                                                 // 3  opens the member's Epoch
+    userMessage({ text: 'inside ask' }),                                                                 // 4  the member's block
+    assistantMessage({ text: 'inside needle' }),                                                         // 5
+    assistantMessage({ text: 'inside done' }),                                                           // 6
+    userMessage({ text: 'late needle ask' }),                                                            // 7  after the handoff was prepared
+    assistantMessage({ text: 'late needle reply' }),                                                     // 8
   ]);
-  return seed('windowed', events, [[3, { u: 'inside ask', note: 'inside note', end: 5 }]], { window: { after: events[2].time, through: events[5].time } });
+  return seed('windowed', events, [[4, { u: 'inside ask', note: 'inside note', end: 6 }]], { window: { after: events[2].time, through: events[6].time } });
 })();
 
-test('a hit on a row that no member of the lineage holds, before the first window or after the newest one, is not listed', async () => {
-  const inside = ['S1  windowed', '', 'S1:3-5', 'S1:3 U: inside ask', 'S1:4 A: inside needle', '| inside note'];
+test('a hit on a row that no member of the lineage holds, before the first Epoch or after the handoff, is not listed', async () => {
+  const inside = ['S1  windowed', '', 'S1:4-6', 'S1:4 U: inside ask', 'S1:5 A: inside needle', '| inside note'];
   assert.equal(await grep([WINDOWED], ['needle']), inside.join('\n'));
   assert.equal(await grep([WINDOWED], ['needle', 'ask']), inside.join('\n'), 'several literals read the same rows');
-  assert.equal(await grep([WINDOWED], ['early needle']), 'no hit in S1', 'a literal only the rows before the window hold');
-  assert.equal(await grep([WINDOWED], ['late needle']), 'no hit in S1', 'a literal only the rows after the window hold');
+  assert.equal(await grep([WINDOWED], ['early needle']), 'no hit in S1', 'a literal only the rows before the Epoch hold');
+  assert.equal(await grep([WINDOWED], ['late needle']), 'no hit in S1', 'a literal only the rows after the handoff hold');
   assert.equal(await grep([WINDOWED], ['inside needle', 'late needle']), [...inside, '', 'no hit in the rows scanned: "late needle"'].join('\n'));
 });
 
@@ -800,4 +805,255 @@ test('hits past the argument limit of a call are collected, several literals', a
   assert.equal(rowLinesOf(out).filter(line => / A: /.test(line)).length, HISTORY_GREP_ROWS);
   assert.equal(lines(out).at(-1), 'no hit in the rows scanned: "beta"');
   assert.ok(lines(out).includes('cut: more hits not listed'));
+});
+
+// ── The notes are searched with the log ────────────────────────────────────────
+
+const noteLineOf = text => lines(text).find(line => line.startsWith('| '));
+// One block of an ask and a quiet reply, whose note is `note`.
+const noteLog = (tag, note) => seed(tag, sessionLog([systemMessage(), userMessage({ text: `ask ${tag}` }), assistantMessage({ text: 'quiet' })]), [[1, { u: `ask ${tag}`, note, end: 2 }]]);
+const NOTE_WINDOW_CHARS = NOTE_PREVIEW_TOKENS * DEFAULT_CTP.ascii;
+
+test('a block whose note alone holds the literal is listed with its header, the user rows and the note', async () => {
+  const events = sessionLog([
+    systemMessage(),                                                                                     // 0
+    userMessage({ text: 'Fix the lexer' }),                                                              // 1
+    assistantMessage({ text: 'reading the lexer' }),                                                     // 2
+    userMessage({ text: 'Now the tokenizer' }),                                                          // 3  a user row inside the block
+    assistantMessage({ text: 'done' }),                                                                  // 4
+  ]);
+  const lineage = [seed('note-only', events, [
+    [1, { u: 'Fix the lexer', note: 'Lexer patched; the note-needle sat in the tokenizer', end: 4 }], [3, { u: 'Now the tokenizer' }],
+  ])];
+  assert.equal(await grep(lineage, ['note-needle']), [
+    'S1  note-only', '', 'S1:1-4', 'S1:1 U: Fix the lexer', 'S1:3 U: Now the tokenizer', '| Lexer patched; the note-needle sat in the tokenizer',
+  ].join('\n'));
+  assert.equal(await grep(lineage, ['NOTE-NEEDLE', 'absent']), [
+    'S1  note-only', '', 'S1:1-4', 'S1:1 U: Fix the lexer', 'S1:3 U: Now the tokenizer', '| Lexer patched; the note-needle sat in the tokenizer', '',
+    'no hit in the rows scanned: "absent"',
+  ].join('\n'), 'several literals read the notes too');
+});
+
+test('a block that opens on the model and whose note alone holds the literal keeps its opening line', async () => {
+  const events = sessionLog([
+    systemMessage(),                                                                                     // 0
+    userMessage({ text: 'Plan the migration' }),                                                         // 1  a user head no record is stored at
+    assistantMessage({ text: 'reading the schema' }),                                                    // 2
+    assistantMessage({ text: 'patched' }),                                                               // 3  the block opens on the model
+    assistantMessage({ text: 'done' }),                                                                  // 4
+  ]);
+  const lineage = [seed('note-opening', events, [[3, { note: 'patched with opening-needle', end: 4 }]])];
+  assert.equal(await grep(lineage, ['opening-needle']), [
+    'S1  note-opening', '', 'S1:3-4', `continues S1:1 U: ${cueText('Plan the migration', SLOT_CUE_CHARS)}`, '| patched with opening-needle',
+  ].join('\n'));
+});
+
+test('a note that holds the literal prints the window around it, the whole literal in, `…` where it was cut, as wide as the note preview', async () => {
+  const middle = await grep([noteLog('win-mid', `${'a'.repeat(1000)} note-needle ${'b'.repeat(1000)}`)], ['note-needle']);
+  const printed = noteLineOf(middle).slice(2);
+  assert.ok(printed.startsWith('…') && printed.endsWith('…'));
+  assert.ok(printed.includes('note-needle'));
+  assert.equal(printed.slice(1, -1).length, NOTE_WINDOW_CHARS);
+  const head = noteLineOf(await grep([noteLog('win-head', `note-needle ${'c'.repeat(1000)}`)], ['note-needle']));
+  assert.equal(head, `| note-needle ${'c'.repeat(NOTE_WINDOW_CHARS - 'note-needle '.length)}…`);
+  const tail = noteLineOf(await grep([noteLog('win-tail', `${'d'.repeat(1000)} note-needle`)], ['note-needle']));
+  assert.equal(tail, `| …${'d'.repeat(NOTE_WINDOW_CHARS - ' note-needle'.length)} note-needle`);
+});
+
+test('a literal longer than the note preview is printed whole with no context around it', async () => {
+  const long = 'L'.repeat(450);
+  assert.ok(isWithinRowCap(long) && long.length > NOTE_WINDOW_CHARS);
+  const out = await grep([noteLog('win-long', `${'x'.repeat(500)}${long}${'y'.repeat(500)}`)], [long]);
+  assert.equal(noteLineOf(out), `| …${long}…`);
+});
+
+test('a note that holds several literals is windowed around the one nearest its start, the literal listed first where two start together', async () => {
+  const note = `${'a'.repeat(800)} beta-needle ${'c'.repeat(200)} alpha-needle ${'d'.repeat(800)}`;
+  const nearest = noteLineOf(await grep([noteLog('win-multi', note)], ['alpha-needle', 'beta-needle']));
+  assert.ok(nearest.includes('beta-needle') && !nearest.includes('alpha-needle'));
+  const long = `P${'x'.repeat(449)}`;
+  const body = `${'a'.repeat(500)}${long}${'b'.repeat(500)}`;
+  assert.equal(noteLineOf(await grep([noteLog('win-tie-a', body)], [long, 'P'])), `| …${long}…`, 'the listed first is the long literal');
+  const short = noteLineOf(await grep([noteLog('win-tie-b', body)], ['P', long]));
+  assert.equal(short.slice(2).replaceAll('…', '').length, NOTE_WINDOW_CHARS, 'the listed first is the one character, so the window is the preview');
+});
+
+// A block of `rows` rows that hold `hit`, its note holding it after a long lead: a window shows it, a preview does not.
+function hitNoteLog(tag, rows) {
+  const note = `${'n'.repeat(1000)} hit ${'m'.repeat(1000)} zeta`;
+  const events = sessionLog([systemMessage(), userMessage({ text: `ask ${tag}` }), ...Array.from({ length: rows }, (_, i) => assistantMessage({ text: `hit ${tag} ${i}` }))]);
+  return { lineage: [seed(tag, events, [[1, { u: `ask ${tag}`, note, end: rows + 1 }]])], note };
+}
+
+test('a note that holds the literal is one hit however many literals it holds: a page of exactly HISTORY_GREP_ROWS hits writes no cut line, one more does', async () => {
+  const { lineage: exact, note } = hitNoteLog('count-exact', HISTORY_GREP_ROWS - 1);
+  const full = await grep(exact, ['hit']);
+  assert.equal(full.includes('cut:'), false);
+  assert.equal(rowLinesOf(full).filter(line => / A: /.test(line)).length, HISTORY_GREP_ROWS - 1);
+  assert.ok(noteLineOf(full).startsWith('| …'), 'the note is a hit of the page');
+  const both = await grep(exact, ['hit', 'zeta']);
+  assert.equal(both.includes('cut:'), false, 'the note holds two of the literals and is one hit');
+  const over = hitNoteLog('count-over', HISTORY_GREP_ROWS);
+  const cut = await grep(over.lineage, ['hit']);
+  assert.equal(lines(cut).at(-1), 'cut: more hits not listed');
+  assert.equal(rowLinesOf(cut).filter(line => / A: /.test(line)).length, HISTORY_GREP_ROWS, 'every row is listed, the oldest hit is the note');
+  assert.equal(noteLineOf(cut), `| ${truncateToTokens(over.note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP)}${truncationMarker(over.note.length)}`, 'a note that is not a hit of the page is the preview from its start');
+  assert.equal(lines(await grep(over.lineage, ['hit', 'zeta'])).at(-1), 'cut: more hits not listed', 'several literals count the note as a hit too');
+});
+
+test('one literal takes the hits newest first, the note of a block among them by its key: the note of an older block is the hit not taken', async () => {
+  const events = sessionLog([
+    systemMessage(),                                                                                     // 0
+    userMessage({ text: 'older ask' }),                                                                  // 1  block A, only its note holds the literal
+    assistantMessage({ text: 'older reply' }),                                                           // 2
+    userMessage({ text: 'newer ask' }),                                                                  // 3  block B, rows that hold it
+    ...Array.from({ length: HISTORY_GREP_ROWS }, (_, i) => assistantMessage({ text: `needle ${i}` })),
+  ]);
+  const lineage = [seed('single-order', events, [
+    [1, { u: 'older ask', note: 'older note holds the needle', end: 2 }], [3, { u: 'newer ask', note: 'newer note', end: 3 + HISTORY_GREP_ROWS }],
+  ])];
+  const out = await grep(lineage, ['needle']);
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.deepEqual(blockHeaders(out), [`S1:3-${3 + HISTORY_GREP_ROWS}`]);
+  assert.equal(rowLinesOf(out).filter(line => / A: needle /.test(line)).length, HISTORY_GREP_ROWS);
+});
+
+test('a note hit proves the cut where the newer Source holds a page of rows, and the older Source is not opened', async () => {
+  const older = hitsLog('note-cut-old', 3, { word: 'needle' });
+  const events = sessionLog([systemMessage(), userMessage({ text: 'ask note-cut-new' }), ...Array.from({ length: HISTORY_GREP_ROWS }, (_, i) => assistantMessage({ text: `needle ${i}` }))]);
+  const newer = seed('note-cut-new', events, [[1, { u: 'ask note-cut-new', note: 'the note holds the needle', end: HISTORY_GREP_ROWS + 1 }]]);
+  const opened = [];
+  const out = await grep([older, newer], ['needle'], null, { dialogueSource: countingSource(opened) });
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.deepEqual([...new Set(opened)], ['note-cut-new'], 'the older Source is never opened');
+  assert.equal(noteLineOf(out), '| the note holds the needle', 'the note is a hit not listed, a short note shows as it is');
+});
+
+test('several literals count the literals a note holds into its block: a block holding the second literal only in its note comes before a newer block holding one', async () => {
+  const note = `${'n'.repeat(900)} beta ${'m'.repeat(900)}`;
+  const events = sessionLog([
+    systemMessage(),                                                                                     // 0
+    userMessage({ text: 'old ask' }),                                                                    // 1
+    assistantMessage({ text: 'alpha old' }),                                                             // 2
+    assistantMessage({ text: 'old done' }),                                                              // 3
+    userMessage({ text: 'new ask' }),                                                                    // 4
+    ...Array.from({ length: HISTORY_GREP_ROWS }, (_, i) => assistantMessage({ text: `alpha new ${i}` })),
+  ]);
+  const out = await grep([seed('note-score', events, [[1, { u: 'old ask', note, end: 3 }], [4, { u: 'new ask', note: 'note new', end: 4 + HISTORY_GREP_ROWS }]])], ['alpha', 'beta']);
+  assert.deepEqual(blockHeaders(out).slice(0, 1), ['S1:1-3'], 'the older block is in, and first');
+  assert.ok(rowLinesOf(out).includes('S1:2 A: alpha old'));
+  assert.ok(noteLineOf(out).startsWith('| …') && noteLineOf(out).includes(' beta '));
+  assert.equal(rowLinesOf(out).filter(line => / A: alpha new /.test(line)).length, HISTORY_GREP_ROWS - 2, 'the newer block is cut by the two hits of the older');
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+});
+
+test('a range takes the rows strictly and the notes of the blocks that meet it: the note of a block the range only touches is a hit, a block it does not reach is not', async () => {
+  const events = sessionLog([
+    systemMessage(),                                                                                     // 0
+    userMessage({ text: 'ask range' }),                                                                  // 1  block A, rows 1 to 6
+    assistantMessage({ text: 'range-needle early' }),                                                    // 2  a hit outside the range
+    assistantMessage({ text: 'filler' }),                                                                // 3
+    assistantMessage({ text: 'filler again' }),                                                          // 4
+    assistantMessage({ text: 'filler once more' }),                                                      // 5
+    assistantMessage({ text: 'done' }),                                                                  // 6
+    userMessage({ text: 'ask other' }),                                                                  // 7  block B, rows 7 to 9
+    assistantMessage({ text: 'plain' }),                                                                 // 8
+    assistantMessage({ text: 'done too' }),                                                              // 9
+  ]);
+  const lineage = [seed('note-range', events, [
+    [1, { u: 'ask range', note: 'A holds the range-needle', end: 6 }], [7, { u: 'ask other', note: 'B holds the range-needle', end: 9 }],
+  ])];
+  assert.equal(await grep(lineage, ['range-needle'], 'S1:5-S1:6'), [
+    'S1  note-range', '', 'S1:1-6', 'S1:1 U: ask range', '| A holds the range-needle',
+  ].join('\n'));
+  assert.equal(await grep(lineage, ['range-needle'], 'S1:8'), ['S1  note-range', '', 'S1:7-9', 'S1:7 U: ask other', '| B holds the range-needle'].join('\n'));
+  assert.equal(await grep(lineage, ['range-needle'], 'S1:2'), [
+    'S1  note-range', '', 'S1:1-6', 'S1:1 U: ask range', 'S1:2 A: range-needle early', '| A holds the range-needle',
+  ].join('\n'));
+});
+
+test('a miss in the range searches the notes of the blocks the search outside it chose and no other note', async () => {
+  const raw = [systemMessage()];
+  const records = [];
+  for (let i = 0; i < 5; i++) {
+    raw.push(userMessage({ text: `ask wide${i}` }), assistantMessage({ text: `reply wide${i}` }), assistantMessage({ text: `mark wide${i}` }), assistantMessage({ text: `done wide${i}` }));
+    records.push([1 + 4 * i, { u: `ask wide${i}`, note: `note wide${i} wide-needle`, end: 4 + 4 * i }]);
+  }
+  records[3][1].note = 'the covering block says nothing';
+  const out = await grep([seed('note-wide', sessionLog(raw), records)], ['wide-needle'], 'S1:14');
+  assert.equal(out, [
+    'no hit in S1:14', 'outside S1:14:', '',
+    'S1  note-wide', '',
+    'S1:9-12', 'S1:9 U: ask wide2', '| note wide2 wide-needle', '',
+    'S1:17-20', 'S1:17 U: ask wide4', '| note wide4 wide-needle',
+  ].join('\n'));
+});
+
+test('a member whose log cannot be read still has its notes searched, each block under the header of an unavailable one, oldest first, the note as the window around the literal', async () => {
+  const lead = 'x'.repeat(1000);
+  const trail = 'y'.repeat(1000);
+  for (const [anchor, time, note] of [['1', 1, `first ${lead} gone-needle ${trail}`], ['5', 2, 'second note gone-needle too'], ['9', 3, 'third note has none']]) {
+    store.upsertTurnNotes([{
+      sourceSessionId: 'gone-notes', anchorUuid: anchor, uText: `ask ${anchor}`, uOriginalChars: `ask ${anchor}`.length, note, searchTerms: '', sourceTimestamp: time, slotEnd: null,
+    }]);
+  }
+  const lineage = [member('gone-notes', { locator: 'gone-notes-log' })];
+  const out = await grep(lineage, ['gone-needle']);
+  const [first, second] = lines(out).filter(line => line.startsWith('| '));
+  assert.ok(first.startsWith('| …') && first.endsWith('…') && first.includes(' gone-needle '), 'the window of the first note, not its start');
+  assert.equal(first.slice(3, -1).length, NOTE_WINDOW_CHARS);
+  assert.equal(second, '| second note gone-needle too');
+  assert.deepEqual(lines(out).filter(line => !line.startsWith('| …')), [
+    'S1  gone-notes-log', '', 'S1 (rows unavailable)', 'U: ask 1', '', 'S1 (rows unavailable)', 'U: ask 5', '| second note gone-needle too', '', 'not read: S1',
+  ]);
+  const missing = lines(await grep(lineage, ['gone-needle', 'absent']));
+  assert.deepEqual(missing.slice(-2), ['no hit in the rows scanned: "absent"', 'not read: S1']);
+  assert.equal(missing.filter(line => line.startsWith('| …')).length, 1);
+});
+
+test('each Source is read once however many members and searches ask for it, notes and log rows alike', async () => {
+  const opened = [];
+  await grep(STRADDLE, ['late needle', 'note B'], null, { dialogueSource: countingSource(opened) });
+  assert.deepEqual(opened, ['straddle'], 'two literals, two members of one Source');
+  const widened = [];
+  await grep(STRADDLE, ['absent-needle'], 'S1:2', { dialogueSource: countingSource(widened) });
+  assert.deepEqual(widened, ['straddle'], 'the search outside the range reuses the read');
+});
+
+// ── The work of a search is in the hits it takes, not in every hit of the members it scans ────────────────
+
+// The block reader of a call with its placement calls counted: the single-row calls, and the rows each batch call was asked about.
+function countedReader(lineage) {
+  const reader = createBlockReader({ store, lineage, dialogueSource: dshSource, dialogueProjection: dshProjection });
+  const counts = { single: 0, batches: [] };
+  return {
+    counts,
+    reader: {
+      ...reader,
+      blockCovering: (...args) => { counts.single++; return reader.blockCovering(...args); },
+      blocksCovering: (index, rows) => { counts.batches.push(rows.length); return reader.blocksCovering(index, rows); },
+    },
+  };
+}
+
+// `blocks` blocks of `perBlock` rows that hold the literal, one user row heading each.
+function manyHitsLog(tag, blocks, perBlock) {
+  const raw = [systemMessage()];
+  const records = [];
+  for (let i = 0; i < blocks; i++) {
+    raw.push(userMessage({ text: `ask ${tag} ${i}` }), ...Array.from({ length: perBlock }, (_, j) => assistantMessage({ text: `freq-needle ${i} ${j}` })));
+    records.push([1 + i * (perBlock + 1), { u: `ask ${tag} ${i}`, note: `note ${i}`, end: (i + 1) * (perBlock + 1) }]);
+  }
+  return seed(tag, sessionLog(raw), records);
+}
+
+test('a literal that hits thousands of rows files them in one call for the member and no row alone, one literal or several', async () => {
+  const lineage = [manyHitsLog('freq-old', 1, 3), manyHitsLog('freq-new', 20, 150)];
+  for (const [literals, batches] of [[['freq-needle'], [20 * 150]], [['freq-needle', 'absent-needle'], [3, 20 * 150]]]) {
+    const { reader, counts } = countedReader(lineage);
+    const out = await grepHistory({ store, lineage, literals, dialogueSource: dshSource, dialogueProjection: dshProjection, reader });
+    assert.equal(rowLinesOf(out).filter(line => / A: /.test(line)).length, HISTORY_GREP_ROWS, literals.join());
+    assert.equal(counts.single, 0, 'no hit is filed on its own');
+    assert.deepEqual(counts.batches, batches, 'one call for each member scanned, over the rows it hit; the older member is not scanned for one literal');
+  }
 });

@@ -4,11 +4,7 @@
 
 > 非官方社区插件，独立于 DeepSeek 维护，未经 DeepSeek 审核或认可。
 
-在 DeepSeek Harness（DSH）里运行 [Session Watcher](https://github.com/nomadop/session-watcher)：它衡量会话携带的上下文是否还值得继续携带，把结论显示在 Web 界面上，并在重启时只带走你选定的内容。
-
-![在运行中的会话上打开的输入框 dock 弹层](assets/dock-popover.png)
-
-输入框下方的小胶囊是 **dock**：一盏状态灯、账单溢价和提醒时钟。它的弹层把会话标在位置轨道上，并把上下文存量拆成重建基线和工作上下文。
+在 DeepSeek Harness（DSH）里运行 [Session Watcher](https://github.com/nomadop/session-watcher)，为长程会话值守：当继续携带上下文比重建它更贵时，会话自己交接，清空上下文，在同一个会话里接着做同一个任务。历史留在会话日志里，agent 可以读回。它不在原地改写上下文。
 
 ## 安装
 
@@ -18,23 +14,19 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 `dsh web` 启动的是 `web` profile；请把插件加到你实际运行的 profile。需要 DSH 0.2.2-rc.1 或更高版本。
 
+装好后，在 设置 → Session Watcher → 提醒与交接 里打开 **自动交接** 并保存。它默认关闭，因为每次判定都要额外调用一次模型；打开之后，收到提醒的会话自己判断是否交接并接着做下去。不打开时，插件只观测，并在你下命令时交接。
+
 本包自带 `sw_event_read` 工具，把调用方所在目录下某个会话的一个事件中的消息、工具调用与工具结果按原文读回；无需另外挂载。原始事件记录仍由 DSH 可选的原生 `session_event_read` 读取。
 
-可选的 pi-ai 适配器入口 `@nomadop/session-watcher-dsh/pi-ai` 会为 provider 的 prompt cache 标记最后一个 inner compaction carrier 的末尾。只有 profile 用它替换 Harness 的 `llm-pi-ai` 插件时才生效。它没有自己的配置：启动时读取一次已关闭的原适配器行经 Loader 组合后的 provider 字典，字典因此只维护在一处，修改在下次启动时生效；该行按包名 `@deepseek-ai/dsh-llm-pi-ai` 而非行 id 查找，须是替换入口所在 Loader 分组内唯一的一行，且自己写明 `disabled: true`（`!!js` 表达式算不上），无法使用该行时，Session Watcher 的设置页会给出提示。挂载期间，模型页既不能提交对其路由的修改，也不能声明自定义 provider；应使用的 patch 层和届时如何管理路由见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/)，`vendor/dsh-llm-pi-ai/UPSTREAM.md` 记录了它 vendor 了什么以及如何移除。若 profile 已把这一激活作为已安装的 bundle 持有，即官方的 `@nomadop/session-watcher-dsh-carrier-cache`（仓库中的 `carrier-cache/`）或本地的 `@local/sw-carrier-cache-web`，就可以在 Session Watcher 设置中切换（仅限 owner）；设置中的开关只自动选用本主机自带的官方包（管理器报告的名称、精确版本与本主机安装它所用的 spec 都相符），且仅限标准布局（原行是 profile 根层的 `llm-pi-ai`）；本地、旧版、链接或被替换的 bundle，以及其他布局（改过 id、嵌套在分组里或已手工挂载入口的），须自己写 patch 并手动选用。设置页仍显示状态；已确认接管的可在此关闭，待确认的选择请到插件页撤回。官方 bundle 自带同一个适配器入口，行里指向它自己的包；本地 bundle 的行指向本包的入口。两者都未安装时，首次开启会在确认后安装官方 bundle；已安装的旧版官方 bundle 不会随本包自动更新，须先于本包在插件页更新。该开关之下另有一个 OpenAI Responses 缓存断点开关，开启前保持关闭，端点也可能拒绝它。SW事件（monitor）的调用概览会记录该入口对每次摘要请求做了什么。这两点同样见上述文档。
+可选的 pi-ai 适配器入口 `@nomadop/session-watcher-dsh/pi-ai` 为 provider 的 prompt cache 标记最后一个 inner compaction carrier 的末尾，只有 profile 用它替换 Harness 的 `llm-pi-ai` 插件时才生效。挂载方式、设置页里的开关、官方 bundle 及其更新顺序见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/)的「Marking the last carrier for the provider's cache」一节。
 
-## 思路
+## 自动交接
 
-会话的每次调用都要为它携带的上下文付租金，重启时则一次性付重建费。位置 `u` 说明哪种更便宜：甜点左侧重建费占主导，右侧租金占主导。账单溢价 `br` 衡量账单比在理想时机重启时高出多少，状态灯把它分成四个区（「渐深」和「偏深」只出现在甜点右侧），租金每累积到一定量，提醒时钟就走完一圈。
+**自动交接** 默认关闭，在 设置 → Session Watcher → 提醒与交接 里打开并保存。开启后，会话在下一个可检查的工作步骤上，对仍待处理的最新一条钱包提醒额外调用一次模型，判断是否交接；若交接，它替换旧上下文，在同一会话继续工作，不需要你输入命令。开启期间「定期校准测量」保持开启。判定、交接和失败时的处置见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff)。
 
-![Session Watcher 的模型：账单、位置曲线与读数](assets/model.png)
+![SW事件标签页：左侧是提醒、交接判定和交接，右侧是当前分段持有的文件](assets/monitor-handoff.webp)
 
-这条曲线是示意图，不是测量结果。想不安装就看到真实曲线，可以打开[在线演示](https://nomadop.github.io/session-watcher/demo)：它在独立 dashboard 上回放一个匿名会话，是 dashboard 回放，不是 DSH 界面。
-
-## SW Meter 标签页
-
-![会话中的 SW Meter 标签页](assets/sw-meter-tab.png)
-
-对话视图里的 **SW Meter** 标签页（中文界面为「SW仪表」）显示位置图及其结论、携带租金柱、用量历史和上下文分桶。在分桶面板里给文件和 skill 选档，可以预览会话的位置；点击 **Apply** 才应用新档位。
+这是一个开启了自动交接的会话。分段 #1 的提醒之后，交接判定的结论是进行交接，会话带着各档位保留的文件进入分段 #2；分段 #2 的下一次提醒之后，判定的结论是继续会话。右侧是当前分段持有的文件，每个文件标着它的档位和已归因的行。
 
 ## 交接并继续
 
@@ -50,13 +42,27 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 ![轮换：哪些内容跨重启带走，哪些留在 lineage 里](assets/lineage.png)
 
-## 自动交接
+## 思路
 
-**自动交接** 是实验开关，默认关闭，在 设置 → Session Watcher → 实验功能 里打开并保存。开启后，会话在下一个可检查的工作步骤上，对仍待处理的最新一条钱包提醒额外调用一次模型，判断是否交接；若交接，它替换旧上下文，在同一会话继续工作，不需要你输入命令。开启期间「定期校准测量」保持开启。判定、交接和失败时的处置见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff-experimental)。
+会话的每次调用都要为它携带的上下文付租金，重启时则一次性付重建费。位置 `u` 说明哪种更便宜：甜点左侧重建费占主导，右侧租金占主导。账单溢价 `br` 衡量账单比在理想时机重启时高出多少，状态灯把它分成四个区（「渐深」和「偏深」只出现在甜点右侧），租金每累积到一定量，提醒时钟就走完一圈。
 
-![SW事件标签页：左侧是提醒、交接判定和交接，右侧是当前分段持有的文件](assets/monitor-handoff.webp)
+![Session Watcher 的模型：账单、位置曲线与读数](assets/model.png)
 
-这是一个开启了自动交接的会话。分段 #1 的提醒之后，交接判定的结论是进行交接，会话带着各档位保留的文件进入分段 #2；分段 #2 的下一次提醒之后，判定的结论是继续会话。右侧是当前分段持有的文件，每个文件标着它的档位和已归因的行。
+这条曲线是示意图，不是测量结果。想不安装就看到真实曲线，可以打开[在线演示](https://nomadop.github.io/session-watcher/demo)：它在独立 dashboard 上回放一个匿名会话，是 dashboard 回放，不是 DSH 界面。
+
+为什么只给账单护栏、不报节省倍数，见[主 README](https://github.com/nomadop/session-watcher/blob/main/README.zh.md)。
+
+## 输入框 dock
+
+![在运行中的会话上打开的输入框 dock 弹层](assets/dock-popover.png)
+
+输入框下方的小胶囊是 **dock**：一盏状态灯、账单溢价和提醒时钟。它的弹层把会话标在位置轨道上，并把上下文存量拆成重建基线和工作上下文。
+
+## SW Meter 标签页
+
+![会话中的 SW Meter 标签页](assets/sw-meter-tab.png)
+
+对话视图里的 **SW Meter** 标签页（中文界面为「SW仪表」）显示位置图及其结论、携带租金柱、用量历史和上下文分桶。在分桶面板里给文件和 skill 选档，可以预览会话的位置；点击 **Apply** 才应用新档位。
 
 ## SW事件标签页
 
@@ -64,7 +70,7 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 ## 会话内压缩
 
-会话内压缩是实验功能。在 设置 → Session Watcher → 实验功能 打开 **显示压缩选项** 并保存之后，新建会话的选项里会出现 **开启压缩** 开关；它按会话选择，只能在第一轮开始前决定。开启后，未封存的工作积累到足够的已完成步骤，Session Watcher 才在主步骤之前估算封存能省下多少，由压缩策略决定是否封存：已完成的工作段换成一条摘要，被替换的原始记录仍留在会话日志里，agent 可以用 `sw_event_read` 按事件读回原文。自动交接不依赖它。
+会话内压缩是实验功能。在 设置 → Session Watcher → 压缩（实验功能） 打开 **显示压缩选项** 并保存之后，新建会话的选项里会出现 **开启压缩** 开关；它按会话选择，只能在第一轮开始前决定。开启后，未封存的工作积累到足够的已完成步骤，Session Watcher 才在主步骤之前估算封存能省下多少，由压缩策略决定是否封存：已完成的工作段换成一条摘要，被替换的原始记录仍留在会话日志里，agent 可以用 `sw_event_read` 按事件读回原文。自动交接不依赖它。
 
 ![展开的一次压缩：每一步一行，左边是这一步来源的预览，右边是摘要对它的记录](assets/monitor-log.webp)
 

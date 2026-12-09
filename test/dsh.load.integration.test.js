@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import nodePath, { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { createLoadCommand, handOver, loadHandoffInto } from '../dsh/src/load.js';
+import { NOT_FRESH, createLoadCommand, handOver, loadHandoffInto } from '../dsh/src/load.js';
 import { clearSurface, createContinueCommand } from '../dsh/src/continue.js';
 import { LOAD_MESSAGE_KIND } from '../lib/harness/dsh/load-message.js';
 import { composeWatcher, nodeWorkingTree } from '../dsh/src/composition.js';
@@ -471,10 +471,29 @@ test('/sw-load over the real loop reads the kept ranges into the load message un
 
   const { result, request } = await runCommand(loop, readFile => createLoadCommand({
     deliver: async () => payloadOf(KEPT), readFile, kit: kitOf(dsh), cwdOf: session => ctx.workingDirectory.get(session),
+    turnBoundaryOf: session => ctx.agents.turnBoundaryOf(session),
   }), { rawInput: TOKEN });
 
   assert.deepEqual(result, { kind: 'success', text: `Loaded handoff ${TOKEN}: 3 reads over 2 files, 0 skipped.` });
   assertKeptReadsReachedTheModel({ request, loop, route: ROUTE_B });
+});
+
+test('/sw-load over the real loop refuses a session that has run a turn, before it delivers anything', { skip }, async (t) => {
+  const cwd = fixtureDirectory(t);
+  writeFixture(cwd);
+  const loop = { ...(await mountLoop(t, cwd, ['Ready.'])), cwd };
+  const { dsh, ctx, agent } = loop;
+  agent.followup(dsh.llm.createUserMessage({ content: [{ type: 'text', text: 'Start.' }], source: { kind: 'user' } }));
+  await agent.whenIdle();
+  let delivered = false;
+
+  const { result } = await runCommand(loop, readFile => createLoadCommand({
+    deliver: async () => { delivered = true; return payloadOf(KEPT); }, readFile, kit: kitOf(dsh),
+    cwdOf: session => ctx.workingDirectory.get(session), turnBoundaryOf: session => ctx.agents.turnBoundaryOf(session),
+  }), { rawInput: TOKEN });
+
+  assert.deepEqual(result, { kind: 'error', text: NOT_FRESH });
+  assert.equal(delivered, false);
 });
 
 test('/sw-continue over the real loop clears the session and reads the kept ranges into the load message under the model selected since the last request', { skip }, async (t) => {

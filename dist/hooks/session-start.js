@@ -61,6 +61,8 @@ var SLOT_SEGMENTATION = Object.freeze({
   lookbackShare: 0.5,
   cueChars: SLOT_CUE_CHARS
 });
+var HISTORY_GREP_ROWS = 30;
+var KEYWORD_MAX_UNITS = HISTORY_GREP_ROWS / 3;
 
 // lib/store.js
 function defaultDbPath() {

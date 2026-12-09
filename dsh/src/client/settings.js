@@ -385,6 +385,7 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
   ];
   return h('div', { 'data-sw-carrier': '' },
     h('h3', { className: 'sw-set-group' }, t('settings.group.cache')),
+    h('p', { className: 'sw-set-note' }, t('settings.saveOnSwitch')),
     h(Row, { id: `${id}-carrier`, title: t('settings.carrier.title'), description: t('settings.carrier.description'), notes },
       h(Switch, { checked: state === 'on', label: t('settings.carrier.title'), disabled: busy || state === 'unavailable', onChange: (next) => { void carrier.set(next); } })),
     h(Row, {
@@ -456,6 +457,7 @@ function GrammarRows({ grammars, id, t }) {
   if (state === 'loading' || state === 'hidden') return null;
   return h('div', { 'data-sw-grammar': '' },
     h('h3', { className: 'sw-set-group' }, t('settings.group.grammar')),
+    h('p', { className: 'sw-set-note' }, t('settings.saveOnSwitch')),
     h('p', { className: 'sw-set-note' }, t('settings.grammar.description')),
     ...groups.map(group => h(GrammarRow, { key: group.id, group, grammars, confirming, busy, outcome, id, t })));
 }
@@ -503,7 +505,7 @@ function CadenceSelect({ labelledBy, values, locked, form, t }) {
 }
 
 /**
- * The category's page: four groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named under the footer once known, and the owner's carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`) and the owner's syntax bundle switches (`createGrammarStore`), rows of their own that act at once and never wait for Save.
+ * The category's page: two groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named at the end of the first group once known, and after the footer the owner's syntax bundle switches (`createGrammarStore`) and carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`), groups of their own that act at once and never wait for Save, each saying so.
  * Leaving the page drops the unsaved draft.
  */
 export function CompactionSettings({ form, integration, calibrated, carrier, responses, grammars, t }) {
@@ -533,14 +535,26 @@ export function CompactionSettings({ form, integration, calibrated, carrier, res
     catalog.partial.length > 0 ? h('p', { key: 'partial', className: 'sw-set-note', role: 'status' }, t('settings.backup.partial', { providers: catalog.partial.join(', ') })) : null,
     choices.saved?.unavailable ? h('p', { key: 'gone', className: 'sw-set-note sw-set-error', role: 'status' }, t('settings.backup.unavailable')) : null,
   ];
+  // What acts on a reminder comes first (the cadence, the automatic handoff its checks follow and the calibration it holds on), then the compaction group with its show switch at its head; the footer ends the settings that wait for Save, and the groups that act at once come after it.
   return h('section', { className: 'sw-set', 'data-sw-settings': '' },
     heading,
     h(IntegrationFailure, { failure, t }),
     snapshot.writable ? null : h('p', { className: 'sw-set-note', role: 'status' }, t('settings.readOnly')),
-    h('h3', { className: 'sw-set-group' }, t('settings.group.experimental')),
-    h(Row, { id: `${id}-show`, title: t('settings.show.title'), description: t('settings.show.description'), notes: [] }, toggle('showCompactionOption', t('settings.show.title'))),
+    h('h3', { className: 'sw-set-group' }, t('settings.group.reminders')),
+    h(Row, { id: `${id}-cadence`, title: t('settings.cadence.title'), description: t('settings.cadence.description'), notes: [] },
+      h(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })),
     h(Row, { id: `${id}-handoff`, title: t('settings.autoHandoff.title'), description: t('settings.autoHandoff.description'), notes: [] }, toggle('autoHandoff', t('settings.autoHandoff.title'))),
+    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
+    h(Row, {
+      id: `${id}-score`, title: t('settings.score.title'), description: t('settings.score.description'),
+      notes: values.autoHandoff ? [h('p', { key: 'locked', className: 'sw-set-note', role: 'status' }, t('settings.score.lockedByAutoHandoff'))] : [],
+    }, h(Switch, {
+      checked: values.bucketScoreCalibration || values.autoHandoff === true, label: t('settings.score.title'), disabled: locked || values.autoHandoff === true,
+      onChange: (next) => { form.set('bucketScoreCalibration', next); },
+    })),
+    families.length > 0 ? h('p', { className: 'sw-set-note', 'data-sw-calibrated': '' }, t('settings.policy.calibrated', { models: families.join('/') })) : null,
     h('h3', { className: 'sw-set-group' }, t('settings.group.preferences')),
+    h(Row, { id: `${id}-show`, title: t('settings.show.title'), description: t('settings.show.description'), notes: [] }, toggle('showCompactionOption', t('settings.show.title'))),
     h(Row, {
       id: `${id}-policy`, title: t('settings.policy.title'), description: t('settings.policy.description'),
       notes: [],
@@ -552,26 +566,13 @@ export function CompactionSettings({ form, integration, calibrated, carrier, res
     h(Row, { id: `${id}-backup`, title: t('settings.backup.title'), description: t('settings.backup.description'), notes: modelNotes },
       h(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })),
     h(Row, { id: `${id}-inherit`, title: t('settings.inherit.title'), description: t('settings.inherit.description'), notes: [] }, toggle('subagentsInheritCompaction', t('settings.inherit.title'))),
-    h('h3', { className: 'sw-set-group' }, t('settings.group.reminders')),
-    h(Row, { id: `${id}-cadence`, title: t('settings.cadence.title'), description: t('settings.cadence.description'), notes: [] },
-      h(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })),
-    h('h3', { className: 'sw-set-group' }, t('settings.group.scoring')),
-    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
-    h(Row, {
-      id: `${id}-score`, title: t('settings.score.title'), description: t('settings.score.description'),
-      notes: values.autoHandoff ? [h('p', { key: 'locked', className: 'sw-set-note', role: 'status' }, t('settings.score.lockedByAutoHandoff'))] : [],
-    }, h(Switch, {
-      checked: values.bucketScoreCalibration || values.autoHandoff === true, label: t('settings.score.title'), disabled: locked || values.autoHandoff === true,
-      onChange: (next) => { form.set('bucketScoreCalibration', next); },
-    })),
-    h(GrammarRows, { grammars, id, t }),
-    h(CarrierCacheRow, { carrier, responses, id, t }),
     h('div', { className: 'sw-set-footer' },
       snapshot.failed ? h('p', { className: 'sw-set-failed', role: 'status' }, t('settings.saveFailed')) : null,
       h('button', { type: 'button', className: 'sw-set-button', disabled: !snapshot.dirty || snapshot.saving, onClick: () => { form.cancel(); } }, t('settings.cancel')),
       h('button', { type: 'button', className: 'sw-set-button sw-set-save', disabled: !snapshot.dirty || snapshot.saving || !snapshot.writable, onClick: () => { void form.save(); } },
         t(snapshot.saving ? 'settings.saving' : 'settings.save'))),
-    families.length > 0 ? h('p', { className: 'sw-set-note', 'data-sw-calibrated': '' }, t('settings.policy.calibrated', { models: families.join('/') })) : null);
+    h(GrammarRows, { grammars, id, t }),
+    h(CarrierCacheRow, { carrier, responses, id, t }));
 }
 
 /** The category's `order` in the settings navigation, after the agent presets'. */

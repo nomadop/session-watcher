@@ -18,7 +18,7 @@ The next task is the line of work the user's requests are on, not a single step 
 
 4. **Write the summary** following [`SUMMARY.md`](SUMMARY.md) exactly. Redact secrets as `[REDACTED]`.
 
-5. **Prepare** via `prepare_handoff` with `summary` and the next task as `next_task`. If it returns an error, report it and stop.
+5. **Prepare** via `prepare_handoff` with `summary`, `keywords` and the next task as `next_task`. If it returns an error, report it and stop.
 
 6. **End the turn** with one short line telling the user the handoff is prepared.
 

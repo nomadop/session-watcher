@@ -66,6 +66,9 @@ function readGate() {
   };
 }
 
+// The name of the skeleton tool as each host's log writes it.
+const SKELETON_TOOL = { claudeCode: 'mcp__plugin_session-watcher_session-watcher__get_turn_skeleton', dsh: 'get_turn_skeleton' };
+
 const ASK_ARGUMENTS = JSON.stringify({
   questions: [{ id: 'plan', question: 'Which release plan?', options: [{ label: 'Ship now' }, { label: 'Wait' }] }],
 });
@@ -106,6 +109,15 @@ function claudeCodeRig() {
         uuid: `a${n}`, messageId: `m${n}`, timestamp: ts(n), blocks: [{ type: 'text', text }],
         usage: usage({ input: 2, output: 5, cacheRead: 10_000 }),
       }));
+    },
+    // The call that pulls the skeleton, with its result: the row a capture stops before.
+    pull() {
+      const n = next();
+      const call = push(assistantToolUse({
+        uuid: `pull${n}-call`, messageId: `pull${n}-m`, toolUseId: `pull${n}-tu`, name: SKELETON_TOOL.claudeCode, input: {}, timestamp: ts(n),
+      }));
+      push(ccToolResult({ uuid: `pull${n}-result`, toolUseId: `pull${n}-tu`, content: '{}', timestamp: ts(n + 1) }));
+      return call;
     },
     // The asking call, then the answering row: the rows the two steps wrote.
     question(id = 'q') {
@@ -181,6 +193,17 @@ function dshRig() {
       push(stepEnd({ turn, step }));
       return ordinal;
     },
+    // The call that pulls the skeleton, with its result: the row a capture stops before.
+    pull() {
+      step += 1;
+      const callId = `pull-${step}`;
+      push(stepStart({ turn, step }));
+      const call = push(assistantMessage({ turn, step, toolCalls: [{ id: callId, name: SKELETON_TOOL.dsh, arguments: '{}' }] }));
+      push(toolCall({ turn, step, callId, name: SKELETON_TOOL.dsh, arguments: '{}' }));
+      push(dshToolResult({ turn, step, callId, text: '{}' }));
+      push(stepEnd({ turn, step }));
+      return call;
+    },
     question(id = 'q') {
       step += 1;
       push(stepStart({ turn, step }));
@@ -240,14 +263,15 @@ const writeNotes = (fetched, bodyOf = key => `note ${key}`) => writeFileSync(
 const storedOf = rig => Object.fromEntries(rig.store.listTurnNotes(SESSION).map(row => [row.anchorUuid, row]));
 
 // The run most cases build on: a user message, a long run of model calls, a second user message, a shorter run, and the
-// message that asks for the handoff. The default segmentation cuts it at the second user message.
-function twoAsks(rig) {
+// call that pulls the skeleton (`current`), or with `pulled: false` the message that asks for it, which a capture holds
+// with the log to its end. The default segmentation cuts it at the second user message.
+function twoAsks(rig, { pulled = true } = {}) {
   const first = rig.ask('first ask');
   for (let i = 0; i < 6; i++) rig.say(`first run ${i}`);
   const second = rig.ask('second ask');
   let lastRow;
   for (let i = 0; i < 5; i++) lastRow = rig.say(`second run ${i}`);
-  const current = rig.ask('prepare the handoff');
+  const current = pulled ? rig.pull() : rig.ask('prepare the handoff');
   return { first, second, current, lastRow };
 }
 
@@ -279,7 +303,7 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
       const first = rig.ask('one long task');
       const calls = [];
       for (let i = 0; i < 30; i++) calls.push(rig.say(`distinct step ${i}`));
-      rig.ask('prepare the handoff');
+      rig.pull();
       const fetched = await rig.watcher.getTurnSkeleton();
       const keys = notesKeysOf(fetched);
       assert.equal(keys.length, 2);
@@ -305,7 +329,7 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
       rig.say('one');
       const inside = rig.ask('a short question in the same slot');
       const last = rig.say('two');
-      rig.ask('prepare the handoff');
+      rig.pull();
       const fetched = await rig.watcher.getTurnSkeleton();
       assert.deepEqual(notesKeysOf(fetched), [first]);
       assert.ok(rowsOf(fetched).includes(`T ${String(inside).padStart(4)} | U   : a short question in the same slot`));
@@ -319,25 +343,45 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
       assert.equal(stored[rig.anchorOf(first)].slotEnd, last);
     });
 
-    test('a user message nothing answered still gets its record, and the message that asks gets none', async () => {
+    test('a user message nothing answered still gets its record, and the call that pulls the skeleton gets none', async () => {
       const rig = makeRig();
       rig.ask('opening ask');
       rig.say('one');
       const lonely = rig.ask('asks and gets no model call');
-      const current = rig.ask('prepare the handoff');
+      const current = rig.pull();
       const fetched = await rig.watcher.getTurnSkeleton();
       assert.equal(notesKeysOf(fetched).length, 1);
       writeNotes(fetched);
       assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id }), { committed: true });
       const stored = storedOf(rig);
       assert.equal(stored[rig.anchorOf(lonely)].uText, 'asks and gets no model call');
-      assert.equal(stored[rig.anchorOf(current)], undefined, 'the message that asks is no part of the capture');
+      assert.equal(stored[rig.anchorOf(current)], undefined, 'the call is no part of the capture');
+    });
+
+    test('the message that asks for the handoff is a row of the last slot, and the work after it up to the call is too', async () => {
+      const rig = makeRig();
+      const first = rig.ask('opening ask');
+      rig.say('one');
+      const asking = rig.ask('prepare the handoff');
+      const last = rig.say('the work before the call');
+      const call = rig.pull();
+      rig.say('after the call');
+      const fetched = await rig.watcher.getTurnSkeleton();
+      assert.deepEqual(notesKeysOf(fetched), [first]);
+      assert.ok(rowsOf(fetched).includes(`T ${String(asking).padStart(4)} | U   : prepare the handoff`));
+      assert.ok(!rowsOf(fetched).some(row => row.startsWith(`T ${String(call).padStart(4)} |`)));
+      writeNotes(fetched);
+      assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id }), { committed: true });
+      const stored = storedOf(rig);
+      assert.equal(stored[rig.anchorOf(first)].slotEnd, last, 'the slot ends at the last row before the call');
+      assert.equal(stored[rig.anchorOf(asking)].uText, 'prepare the handoff');
+      assert.equal(stored[rig.anchorOf(asking)].note, null);
     });
 
     test('a capture with no model call has no slot and no heading, and commits the user records alone', async () => {
       const rig = makeRig();
       const only = rig.ask('a message nobody answered');
-      rig.ask('prepare the handoff');
+      rig.pull();
       const fetched = await rig.watcher.getTurnSkeleton();
       assert.equal(rowsOf(fetched)[0], `CONTEXT EPOCH  session ${SESSION}   notes 0`);
       assert.equal(read(fetched.notes_path), '');
@@ -355,7 +399,7 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
       const first = rig.ask('opening ask');
       rig.ask('a supplement inside the first slot');
       for (let i = 0; i < 60; i++) rig.say(`distinct step ${i}`);
-      rig.ask('prepare the handoff');
+      rig.pull();
       const fetched = await rig.watcher.getTurnSkeleton();
       const keys = notesKeysOf(fetched);
       assert.ok(keys.length >= 3, 'the run is cut into several slots after the first');
@@ -377,7 +421,7 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
       const { call } = rig.question();
       const answer = rig.answer();
       rig.say('after the answer');
-      rig.ask('prepare the handoff');
+      rig.pull();
       const fetched = await rig.watcher.getTurnSkeleton();
       assert.deepEqual(notesKeysOf(fetched), [first]);
       const answerRow = rowsOf(fetched).find(row => row.startsWith(`T ${String(answer).padStart(4)} |`));
@@ -387,34 +431,18 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
       assert.match(rowsOf(fetched).find(row => /^ {6}\| A×/.test(row)), /· 1 tools/, 'the question is a tool call of the block');
     });
 
-    test('as the last head of a manual capture leaves the question inside the capture and the answer outside it', async () => {
-      const rig = makeRig();
-      const first = rig.ask('start');
-      rig.say('before the question');
-      const { call } = rig.question();
-      const answer = rig.answer();
-      const fetched = await rig.watcher.getTurnSkeleton();
-      assert.deepEqual(notesKeysOf(fetched), [first]);
-      assert.ok(call < answer);
-      assert.ok(!rowsOf(fetched).some(row => row.startsWith(`T ${String(answer).padStart(4)} |`)), 'no row of the answer');
-      assert.match(rowsOf(fetched).find(row => /^ {6}\| A×/.test(row)), /· 1 tools/, 'the question is counted');
-      writeNotes(fetched);
-      assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id }), { committed: true });
-      assert.deepEqual(Object.keys(storedOf(rig)), [rig.anchorOf(first)], 'the answer has no record');
-    });
-
-    test('written in the other order, the greatest head bounds a manual capture and the one below it is inside', async () => {
+    test('written in the other order, both answers are heads of the capture', async () => {
       const rig = makeRig();
       const first = rig.ask('start');
       rig.say('before the questions');
       const { first: late, second: early } = rig.parallelQuestions();
       assert.ok(early < late, 'fixture self-proof: the answer to the second question was written first');
+      rig.pull();
       const fetched = await rig.watcher.getTurnSkeleton();
-      assert.ok(rowsOf(fetched).some(row => row.startsWith(`T ${String(early).padStart(4)} | U`)));
-      assert.ok(!rowsOf(fetched).some(row => row.startsWith(`T ${String(late).padStart(4)} |`)));
+      for (const answer of [early, late]) assert.ok(rowsOf(fetched).some(row => row.startsWith(`T ${String(answer).padStart(4)} | U`)));
       writeNotes(fetched);
       assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id }), { committed: true });
-      assert.deepEqual(Object.keys(storedOf(rig)).sort(), [rig.anchorOf(first), rig.anchorOf(early)].sort());
+      assert.deepEqual(Object.keys(storedOf(rig)).sort(), [rig.anchorOf(first), rig.anchorOf(early), rig.anchorOf(late)].sort());
     });
   });
 
@@ -519,10 +547,10 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
 
     test('adds a heading for a slot the log has grown into and keeps the draft of a slot whose key has not moved', async () => {
       const rig = makeRig();
-      const { first, second, current } = twoAsks(rig);
+      const { first, second, current } = twoAsks(rig, { pulled: false });
       const fetched = await rig.watcher.getTurnSkeleton();
       writeFileSync(fetched.notes_path, `## NOTE[${first}]\n\ndraft one\n\n## NOTE[${second}]\n\ndraft two\n`);
-      for (let i = 0; i < 7; i++) rig.say(`work of the turn that asked ${i}`);
+      for (let i = 0; i < 7; i++) rig.say(`work after the message ${i}`);
       rig.ask('a new message');
       const again = await rig.watcher.getTurnSkeleton();
       assert.deepEqual(notesKeysOf(again), [first, second, current]);
@@ -533,22 +561,22 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
   });
 
   describe(`${name}: the snapshot`, () => {
-    test('is the same at two fetches with no new row and survives the asking turn going on', async () => {
+    test('is the same at two fetches with no new row and survives the rows written after the call that pulled it', async () => {
       const rig = makeRig();
       twoAsks(rig);
       const one = await rig.watcher.getTurnSkeleton();
       const two = await rig.watcher.getTurnSkeleton();
       assert.equal(two.snapshot_id, one.snapshot_id);
-      rig.say('the handoff\'s own work, in the turn that asks');
+      rig.say('the handoff\'s own work, after the call');
       assert.equal((await rig.watcher.getTurnSkeleton()).snapshot_id, one.snapshot_id);
     });
 
     test('changes with a new user head, and a submission against the earlier one is stale', async () => {
       const rig = makeRig();
-      twoAsks(rig);
+      twoAsks(rig, { pulled: false });
       const fetched = await rig.watcher.getTurnSkeleton();
       writeNotes(fetched);
-      rig.say('still the asking turn');
+      rig.say('still the same turn');
       rig.ask('another message');
       assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id }), { committed: false, error: 'stale_snapshot' });
       assert.deepEqual(rig.store.listTurnNotes(SESSION), []);
@@ -606,35 +634,31 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
     });
   });
 
-  describe(`${name}: the second handoff of one epoch`, () => {
-    test('keeps the stored slots as they are and cuts the rows after them', async () => {
+  describe(`${name}: a fetch after the commit`, () => {
+    test('is bounded by the first call that pulled the skeleton: the stored slots are the capture, and the rows after the call move nothing', async () => {
       const rig = makeRig();
-      const { first, second, current } = twoAsks(rig);
+      const { first, second } = twoAsks(rig);
       const fetched = await rig.watcher.getTurnSkeleton();
       writeNotes(fetched);
-      await rig.watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id });
+      assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id }), { committed: true });
       const before = storedOf(rig);
 
       rig.ask('a third ask');
       for (let i = 0; i < 6; i++) rig.say(`third run ${i}`);
-      const fourth = rig.ask('a fourth ask');
-      for (let i = 0; i < 6; i++) rig.say(`fourth run ${i}`);
-      rig.ask('prepare the handoff again');
+      rig.pull();
       const again = await rig.watcher.getTurnSkeleton();
-      assert.deepEqual(notesKeysOf(again), [first, second, current, fourth]);
-      assert.equal(read(again.notes_path).split('\n\n## NOTE[')[0], `## NOTE[${first}]\n\nnote ${first}`);
+      assert.deepEqual(notesKeysOf(again), [first, second]);
+      assert.equal(again.snapshot_id, fetched.snapshot_id);
       writeFileSync(again.notes_path, notesKeysOf(again).map(key => `## NOTE[${key}]\n\nnote ${key} again\n`).join('\n'));
       assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: again.snapshot_id }), { committed: true });
       const after = storedOf(rig);
+      assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort(), 'no record for the rows after the call');
       for (const key of [first, second]) {
         const anchor = rig.anchorOf(key);
         assert.equal(after[anchor].slotEnd, before[anchor].slotEnd, 'a stored slot keeps its last row');
         assert.equal(after[anchor].uText, before[anchor].uText);
-        assert.equal(after[anchor].sourceTimestamp, before[anchor].sourceTimestamp);
         assert.equal(after[anchor].note, `note ${key} again`, 'a note in the file replaces the stored one');
       }
-      assert.equal(after[rig.anchorOf(current)].uText, 'prepare the handoff');
-      assert.equal(after[rig.anchorOf(current)].slotEnd, fourth - 1);
     });
   });
 
@@ -655,7 +679,7 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
       const c = rig.ask('turn c');
       const c1 = rig.say('c1 text');
       for (let i = 0; i < 8; i++) rig.say(`c more ${i}`);
-      rig.ask('prepare the handoff');
+      rig.pull();
       // `a` ends before the stored record with no note on the row `a2`, which freezes nothing itself; `b` ends at the
       // head of `c`, which comes before the stored record with no note on `c1`.
       rig.store.upsertTurnNotes([
@@ -684,7 +708,7 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
       const { call } = rig.question();
       const answer = rig.answer();
       for (let i = 0; i < 3; i++) rig.say(`after ${i}`);
-      rig.ask('prepare the handoff');
+      rig.pull();
       // The record of the earlier shape sits on the asking row and its words are the answer.
       rig.store.upsertTurnNotes([
         oldRecord(rig, first, { uText: 'start', uOriginalChars: 5 }),
@@ -715,33 +739,27 @@ for (const [name, makeRig] of Object.entries(RIGS)) {
 // A compaction opens an epoch with a user message that has no parent, a shape of the Claude Code log only, so these cases
 // are not run once per host.
 describe('claude-code: the epoch of a capture', () => {
-  test('an auto capture bounded at the row that opens an epoch holds nothing of the epoch before it', async () => {
+  test('a capture of an epoch whose only row is the message that opens it holds that message and nothing of the one before it', async () => {
     const rig = claudeCodeRig();
     rig.ask('before the compaction');
     rig.say('a call with usage');
     const root = rig.newEpoch('the message that opens the epoch');
-    const bounded = await rig.watcher.getTurnSkeleton({ upTo: root });
-    assert.equal(rowsOf(bounded)[0], `CONTEXT EPOCH  session ${SESSION}   notes 0`);
-    assert.equal(read(bounded.notes_path), '');
-  });
-
-  test('a manual capture of an epoch whose only user head is the message that asks holds nothing of the one before it', async () => {
-    const rig = claudeCodeRig();
-    rig.ask('before the compaction');
-    rig.say('a call with usage');
-    rig.newEpoch('the message that asks');
+    rig.pull();
     const fetched = await rig.watcher.getTurnSkeleton();
     assert.equal(rowsOf(fetched)[0], `CONTEXT EPOCH  session ${SESSION}   notes 0`);
     assert.equal(read(fetched.notes_path), '');
+    assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id }), { committed: true });
+    assert.deepEqual(Object.keys(storedOf(rig)), [rig.anchorOf(root)]);
   });
 
-  test('a manual capture holds the rows of the last epoch only, keyed by their physical rows', async () => {
+  test('a capture holds the rows of the last epoch only, keyed by their physical rows', async () => {
     const rig = claudeCodeRig();
     rig.ask('before the compaction');
     rig.say('a call with usage');
     const root = rig.newEpoch('first ask of the new epoch');
     rig.say('answer in the new epoch');
     rig.ask('the message that asks');
+    rig.pull();
     const fetched = await rig.watcher.getTurnSkeleton();
     assert.deepEqual(notesKeysOf(fetched), [root]);
   });
@@ -754,7 +772,7 @@ describe('claude-code: the head of a slot opened on a step written on several ro
     const rig = claudeCodeRig();
     const first = rig.parallelTools();
     for (let i = 0; i < 3; i++) rig.say(`afterwards ${i}`);
-    rig.ask('prepare the handoff');
+    rig.pull();
     const before = await rig.watcher.getTurnSkeleton();
     assert.deepEqual(notesKeysOf(before), [first]);
     const head = headOf(before, first);
@@ -779,7 +797,7 @@ describe('dsh: the words an answer to a question is stored with', () => {
     for (let i = 0; i < 6; i++) rig.say(`after the answer ${i}`);
     const second = rig.ask('second ask');
     for (let i = 0; i < 5; i++) rig.say(`second run ${i}`);
-    rig.ask('prepare the handoff');
+    rig.pull();
     return { first, answer, second };
   }
 
@@ -797,8 +815,6 @@ describe('dsh: the words an answer to a question is stored with', () => {
     // A record of an earlier writing, of the answer alone, is replaced when the epoch is submitted again.
     rig.store.upsertTurnNotes([{ ...written, uText: 'answer q', uOriginalChars: 8 }]);
     assert.equal(storedOf(rig)[rig.anchorOf(answer)].uText, 'answer q', 'fixture self-proof: the old words are stored');
-    for (let i = 0; i < 6; i++) rig.say(`later run ${i}`);
-    rig.ask('prepare the handoff again');
     const again = await rig.watcher.getTurnSkeleton();
     writeNotes(again);
     assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: again.snapshot_id }), { committed: true });
@@ -834,7 +850,7 @@ describe('dsh: the words an answer to a question is stored with', () => {
     rig.question();
     const answer = rig.answerWith([{ id: 'plan', selected: ['Wait'], custom: 'until the freeze\nends\r\n\r\nnext week' }]);
     for (let i = 0; i < 3; i++) rig.say(`after ${i}`);
-    rig.ask('prepare the handoff');
+    rig.pull();
     const fetched = await rig.watcher.getTurnSkeleton();
     const words = '"Which release plan?" → Wait · until the freeze ends next week';
     assert.deepEqual(rowsOf(fetched).filter(row => row.startsWith(`T ${String(answer).padStart(4)} |`)),

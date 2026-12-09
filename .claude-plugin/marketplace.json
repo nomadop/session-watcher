@@ -2,11 +2,11 @@
   "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
   "name": "session-watcher",
   "owner": { "name": "nomadop" },
-  "description": "Session Watcher — EOQ context restart advisor",
+  "description": "Session Watcher — stands watch over long-running agent sessions: hands off in time, never rewrites",
   "plugins": [
     {
       "name": "session-watcher",
-      "description": "EOQ-optimal context restart advisor for Claude Code",
+      "description": "Stands watch over a long-running Claude Code session and hands it off by command, without rewriting the context",
       "source": "./"
     }
   ]

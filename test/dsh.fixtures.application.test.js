@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
-import { readHistorySource } from '../lib/turn.js';
+import { projectHistoryRows, readHistorySource } from '../lib/turn.js';
 import { resolveProjectKey } from '../lib/project-key.js';
 import { openStore, closeStore } from '../lib/store.js';
 import { composeWatcher } from '../dsh/src/composition.js';
@@ -50,11 +50,8 @@ async function assertApplication({ application, sessionId, watcher, diagnostics 
   assert.equal(status.segment, application.segment, 'segment');
   assert.equal(history.length, application.measuredCalls, 'measured calls');
   assert.equal(status.segment + 1, application.epochs, 'epochs');
-  const read = await readHistorySource({
-    dialogueSource: watcher._dialogueSource,
-    dialogueProjection: watcher._dialogueProjection,
-  }, sessionId);
-  assert.equal(read.turns.length, application.turns, 'turns');
+  const read = await readHistorySource({ dialogueSource: watcher._dialogueSource }, sessionId);
+  assert.equal(projectHistoryRows(watcher._dialogueProjection, read.observations).turns.length, application.turns, 'turns');
   const { input, cacheRead, cacheWrite } = application.usage;
   assert.equal(sumOf(history, 'L'), input + cacheRead + cacheWrite, 'L');
   assert.equal(sumOf(history, 'cacheRead'), cacheRead, 'cacheRead');
@@ -122,7 +119,7 @@ describe('DSH fixtures through a composed SessionWatcher', () => {
         watcher.closeCurrentSegment();
         assertArchived(fixture, () => 'dsh-replay');
 
-        const prepared = watcher.prepareHandoff({ pathsToKeep: [], summary: 'Fixture summary.', nextTask: 'Fixture next task.' });
+        const prepared = await watcher.prepareHandoff({ pathsToKeep: [], summary: 'Fixture summary.', nextTask: 'Fixture next task.' });
         assert.equal(prepared.status, 'ready');
         const row = { ...store._db.prepare('SELECT transcript_path, project_id FROM handoff WHERE load_token = ?')
           .get(prepared.load_token) };

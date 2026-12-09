@@ -283,6 +283,35 @@ test('loadedHandoffPayload attaches lineage headlines and the page as history_no
     { ...core, history_notes_error: 'history_notes_unavailable' });
 });
 
+// The keyword table the delivered core carries is the page's alone: the builder takes it and the reply, the page built or the error, holds no field of it.
+test('loadedHandoffPayload hands the table the delivered core carries to the page builder and answers no field for it, nor when the page cannot be built', async () => {
+  const store = {
+    getHandoff: id => (id === 7 ? { handoffId: 7, projectId: 'p', sessionId: 's-a', transcriptPath: '/t/a.jsonl', createdAt: 1 } : null),
+    findParentDelivery: () => null,
+    listTurnNotes: () => [{ turnNoteId: 1, uText: 'open the work', note: 'done' }],
+  };
+  const history = { dialogueSource: { read: async () => ({}) }, dialogueProjection: createClaudeCodeDialogueProjection(), notice: 'notice' };
+  const keywords = [{ topic: 'figures', literals: ['2.36', '9417.58'] }];
+  const core = { found: true, handoff_id: 7, summary: 's', keywords };
+  const built = [];
+  const historyNotesBuilder = async (args) => { built.push(args); return 'page'; };
+
+  const loaded = await loadedHandoffPayload(core, { store, historyNotesBuilder, ...history });
+  assert.deepEqual(built.map(args => args.keywords), [keywords]);
+  assert.deepEqual(loaded, { found: true, handoff_id: 7, summary: 's', lineage: [{ label: 'S1', headline: 'open the work' }], history_notes: 'page' });
+
+  const failing = async () => { throw new Error('transcript unreadable'); };
+  assert.deepEqual(await loadedHandoffPayload(core, { store, historyNotesBuilder: failing, ...history }),
+    { found: true, handoff_id: 7, summary: 's', history_notes_error: 'history_notes_unavailable' });
+  const unreadable = { ...store, getHandoff: () => { throw new Error('store unavailable'); } };
+  assert.deepEqual(await loadedHandoffPayload(core, { store: unreadable, historyNotesBuilder, ...history }),
+    { found: true, handoff_id: 7, summary: 's', history_notes_error: 'history_notes_unavailable' });
+
+  built.length = 0;
+  await loadedHandoffPayload({ found: true, handoff_id: 7, summary: 's' }, { store, historyNotesBuilder, ...history });
+  assert.deepEqual(built.map(args => args.keywords), [[]], 'a core with no table asks the page for no section');
+});
+
 // Three sessions that all hold turn_note rows (a session without rows is a gap, not a member of the
 // list), the second and third headlines being the predecessors' next tasks. Two of them no longer fit one
 // budget, so only the newest session keeps its headline.

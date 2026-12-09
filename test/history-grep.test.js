@@ -327,15 +327,13 @@ describe('through the projection', () => {
     assert.deepEqual(rowHitsOf(entities, ['needle']).map(hit => hit.kind), ['C']);
   });
 
-  test('DSH: a load message’s call and result share a row, which hits once, on the call first', () => {
+  test('DSH: a load message is no entity: its call, its payload and the reads it carries are not found', () => {
     const entities = entitiesOfDsh([
       dshUserMessage({ text: 'go' }),
       loadMessage({ calls: [{ id: 'sw-load-1', name: 'load_handoff', arguments: '{}', text: 'handoff payload' }] }),
     ]);
-    assert.deepEqual(shapeOf(rowHitsOf(entities, ['payload'])), [[1, 'R']]);
-    const [both] = rowHitsOf(entities, ['load_handoff', 'payload']);
-    assert.equal(both.kind, 'C');
-    assert.deepEqual(both.literals, ['load_handoff', 'payload']);
+    assert.deepEqual(entities.map(entity => entity.kind), ['body']);
+    assert.deepEqual(rowHitsOf(entities, ['payload', 'load_handoff']), []);
   });
 });
 
@@ -353,10 +351,16 @@ describe('the literals a query may carry', () => {
     assert.deepEqual(queryLiteralsOf(most), most);
   });
 
-  test('none, more than the limit, and anything but an array of strings are refused', () => {
+  test('a string is the query of that one literal', () => {
+    assert.deepEqual(queryLiteralsOf('Foo bar'), ['Foo bar']);
+    assert.equal(queryLiteralsOf('   '), null);
+    assert.equal(queryLiteralsOf(`${widest}x`), null);
+  });
+
+  test('none, more than the limit, and anything but a string or an array of strings are refused', () => {
     assert.equal(queryLiteralsOf([]), null);
     assert.equal(queryLiteralsOf(Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`)), null);
-    for (const bad of [undefined, null, 'text', 3, {}, [1], ['a', null], [['a']]]) assert.equal(queryLiteralsOf(bad), null, JSON.stringify(bad));
+    for (const bad of [undefined, null, 3, {}, [1], ['a', null], [['a']]]) assert.equal(queryLiteralsOf(bad), null, JSON.stringify(bad));
   });
 
   test('the limit counts literals once folded', () => {

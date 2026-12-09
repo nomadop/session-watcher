@@ -6,6 +6,7 @@ import {
   callUsageOf, foldInputOf, isMainCall, reduceDshEvent, reduceDshSnapshot,
 } from '../lib/harness/dsh/transcript-observation.js';
 import { createSourceFold } from '../lib/measurement/source-fold.js';
+import { REPLAY_FRAME } from '../lib/member-rows.js';
 import {
   userMessage, assistantMessage, toolCall, toolResult, attempt, requestHeader, requestContext,
   turnStart, turnEnd, stepStart, stepEnd, compactionStart, compactionSummary, compactCheckpoint, compactionEnd,
@@ -244,13 +245,13 @@ const LOAD_CALLS = [
   { id: 'sw-load-1a2b3c4d-3', name: 'read', arguments: '{"file_path":"/repo/src/empty.js","offset":1,"limit":40}', text: '' },
 ];
 
-test('a load message yields one tool-use and one tool-result per call, keyed by the call id, priced by its route, with no turn boundary and no usage', () => {
+test('a load message yields one tool-use, a replay frame, and one tool-result per call, keyed by the call id, priced by its route, with no turn boundary and no usage', () => {
   const event = loadMessage({ route: LOAD_ROUTE, calls: LOAD_CALLS });
   const messageId = `dsh:message:${event.data.id}`;
   const pair = ({ id, name, text }, input) => [
     {
       type: 'tool-use', messageId, model: LOAD_ROUTE.model, cwd: null, toolUseId: id, name, input,
-      ...at(event), provenance: 'harness',
+      ...at(event), provenance: 'harness', frame: REPLAY_FRAME,
     },
     {
       type: 'tool-result', toolUseId: id, content: text, isError: false, resultMeta: { meta: null, error: null },

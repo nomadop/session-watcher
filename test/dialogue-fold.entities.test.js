@@ -65,16 +65,13 @@ describe('the host turn of a fold', () => {
 });
 
 describe('the main-call mark of a fold', () => {
-  test('a DSH assistant message is a main call and the calls of a load message are not', () => {
+  test('a DSH assistant message is a main call and a load message, a replay of what was stored, is no fold', () => {
     const folds = dshFolds(sessionLog([
       dshUserMessage({ text: 'Continue.' }),
       loadMessage(),
       assistantMessage({ text: 'Loaded.', toolCalls: [{ id: 'call_1', name: 'bash' }] }),
     ]));
-    assert.deepEqual(folds.map(fold => [fold.role, fold.mainCall]), [
-      ['human', false], ['assistant', false], ['assistant', true],
-    ]);
-    assert.equal(folds[1].toolPairs.length, 1, 'the load message is a fold holding its call');
+    assert.deepEqual(folds.map(fold => [fold.role, fold.mainCall]), [['human', false], ['assistant', true]]);
   });
 
   test('every Claude Code assistant fold is a main call and its human folds are not', () => {
@@ -254,12 +251,8 @@ describe('row entities', () => {
     ]);
   });
 
-  test('the calls and the result of a load message share one row, the call first', () => {
-    const entities = enumerateDialogueEntities(dshFolds(sessionLog([loadMessage()])));
-    assert.deepEqual(entities.map(entity => [entity.kind, entity.role, entity.mainCall]), [
-      ['call', 'assistant', false], ['result', 'assistant', false],
-    ]);
-    assert.equal(entities[0].sourceOrdinal, entities[1].sourceOrdinal);
+  test('the calls and the results of a load message are no entity: its calls are replay frames', () => {
+    assert.deepEqual(enumerateDialogueEntities(dshFolds(sessionLog([loadMessage()]))), []);
   });
 
   test('a call with no result is still an entity, and a result with no call is none', () => {

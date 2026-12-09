@@ -33,7 +33,7 @@ const NOT_SAVED = 'Clearing finished, but the session could not be saved.';
 const NOTHING_TO_CLEAR = 'No history to clear.';
 
 const clearedText = ({ count, shadowedTokenCount }, token) => `Cleared ${count} history items (~${shadowedTokenCount} tokens); loaded handoff ${token}.`;
-const notLoadedText = (reason, token) => `Context cleared, but the handoff was not loaded: ${reason}. Run /sw-load ${token}.`;
+const notLoadedText = (reason, token) => `Context cleared, but the handoff was not loaded: ${reason}. Run /sw-load ${token} in a new session of this workspace.`;
 const messageOf = error => (error instanceof Error ? error.message : String(error));
 
 // The priced nodes after the `system/message` head, or all of them when another event starts the surface.

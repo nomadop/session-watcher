@@ -37,7 +37,7 @@ const { notice } = createDshTurnRecovery();
 // The head of the page as the model reads it, written out: the notice both hosts share and each host's own sentence.
 const SHARED_HEAD = 'Past work, oldest to newest. A line that opens with an address is a row of that session\'s log, readable at that '
   + 'address; a line that opens with | is a note written afterwards about the block it closes. history_notes reads more notes '
-  + 'by range, history_locate finds blocks by what you remember, history_grep finds literal text in the log.';
+  + 'by range, history_locate finds blocks by what you remember, history_grep finds literal text in the log and the notes.';
 const HEAD = `${SHARED_HEAD} Each session header names that session's id; read a row in full with sw_event_read(session_id, seq).`;
 const CLAUDE_CODE_HEAD = `${SHARED_HEAD} Each session header names that session's transcript file; a row's number is that file's line as grep -n numbers it.`;
 const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
@@ -603,4 +603,15 @@ test('a carrier row a record stored before slots covers is taken: the block\'s i
   assert.deepEqual(groupsOf(await pageOf(events, 'sess-old')), [
     HEAD, 'S1  sess-old', ['S1:1-5', 'S1:1 U: First ask', '| old note'].join('\n'), 'S1  sess-old', sealedLines([2, 3, 4]),
   ]);
+});
+
+test('a topic whose literals lie only in a block the carrier region holds is left out of the keywords section, as one the notes show is', async () => {
+  const events = mainLog();
+  seedMain('sess-region-kw', events);
+  const keywords = [{ topic: 'region', literals: ['all pass'] }, { topic: 'notes', literals: ['client.js'] }];
+  const page = await buildLoadPage({
+    store, lineage: [member('sess-region-kw')], dialogueSource: sourceOf({ 'sess-region-kw': events }).dialogueSource, dialogueProjection, notice, keywords,
+  });
+
+  assert.equal(page, await pageOf(events, 'sess-region-kw'), 'no section: block C is the region\'s and block A the notes\'');
 });

@@ -1,51 +1,51 @@
 // test/history-range.test.js — the History Range grammar and its resolution over a lineage. Pure functions:
-// the lineage entries are written by hand and `logs` is a stub that answers `[{ row, time }]` for a
-// locator, so no Source and no Store is read.
+// the lineage entries are written by hand and `intervalOf` is a stub that answers `{ from, to, covers }` for a member,
+// so no Source and no Store is read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HISTORY_RANGE_PATTERN, atMost, formatAddress, formatBlockRange, formatResolvedRange, holderOfRow, holdersOf, holdersOfRows,
+  HISTORY_RANGE_PATTERN, atMost, formatAddress, formatBlockRange, formatResolvedRange,
   isRowRange, parseHistoryRange, rangeHoldsRow, rangeMeetsBlock, resolveHistoryRange,
 } from '../lib/history-range.js';
 import { labelHistorySources } from '../lib/turn.js';
 
-const entry = (sessionId, sourceLocator, after, through) => (
-  { sessionId, sourceLocator, sourceLabel: sourceLocator, handoffId: 1, window: { after, through } });
+const entry = (sessionId, sourceLocator) => (
+  { sessionId, sourceLocator, sourceLabel: sourceLocator, handoffId: 1, window: { after: null, through: Number.MAX_SAFE_INTEGER } });
 
-// S2 and S3 are two members of one session, so one log: S2 holds what it wrote through 200, S3 what came after.
+// S2 and S3 are two members of one session, so one log: S2 holds the rows of its Epoch through 884, S3 those of the next
+// from 900, and the rows between, the tail of the handoff S2 made, are no member's.
 const LINEAGE = [
-  entry('a', '/t/a.jsonl', null, 100),   // S1
-  entry('b', '/t/b.jsonl', null, 200),   // S2
-  entry('b', '/t/b.jsonl', 200, 300),    // S3
-  entry('c', '/t/c.jsonl', null, 400),   // S4
-  entry('d', '/t/d.jsonl', null, 500),   // S5
-  entry('e', '/t/e.jsonl', null, 600),   // S6
+  entry('a', '/t/a.jsonl'),   // S1
+  entry('b', '/t/b.jsonl'),   // S2
+  entry('b', '/t/b.jsonl'),   // S3
+  entry('c', '/t/c.jsonl'),   // S4
+  entry('d', '/t/d.jsonl'),   // S5
+  entry('e', '/t/e.jsonl'),   // S6
 ];
-const FACTS = {
-  '/t/a.jsonl': [{ row: 1, time: 10 }, { row: 2, time: 60 }, { row: 3, time: 90 }],
-  '/t/b.jsonl': [
-    { row: 1, time: 110 }, { row: 5, time: 150 }, { row: 880, time: 199 }, { row: 882, time: 200 },
-    { row: 900, time: 201 }, { row: 1200, time: 250 }, { row: 4063, time: 300 },
-  ],
-  '/t/c.jsonl': [{ row: 1, time: 310 }, { row: 2, time: 350 }],
-  '/t/d.jsonl': [{ row: 1, time: 410 }, { row: 7, time: 450 }],
-  '/t/e.jsonl': [{ row: 1, time: 510 }, { row: 4063, time: 590 }],
+const ALL = { from: -Infinity, to: Infinity };
+const INTERVALS = {
+  S1: { ...ALL, covers: { from: 1, to: 3 } },
+  S2: { from: -Infinity, to: 884, covers: { from: 1, to: 882 } },
+  S3: { from: 900, to: Infinity, covers: { from: 900, to: 4063 } },
+  S4: { ...ALL, covers: { from: 1, to: 2 } },
+  S5: { ...ALL, covers: { from: 1, to: 7 } },
+  S6: { ...ALL, covers: { from: 1, to: 4063 } },
 };
 
-// A `logs` stub: it records the locators it was asked about and answers like the real callback would, a
-// Promise of the sequence, or throws for a locator it holds no sequence for.
-const logsFrom = (table) => {
-  const logs = async (locator) => {
-    logs.calls.push(locator);
-    if (!Object.hasOwn(table, locator)) throw new Error(`unreadable ${locator}`);
-    return table[locator];
+// An `intervalOf` stub: it records the labels it was asked about and answers like the reader would, or throws for a
+// member it holds no interval for.
+const intervalsFrom = (table) => {
+  const intervalOf = async (member) => {
+    intervalOf.calls.push(member.label);
+    if (!Object.hasOwn(table, member.label)) throw new Error(`unreadable ${member.label}`);
+    return table[member.label];
   };
-  logs.calls = [];
-  return logs;
+  intervalOf.calls = [];
+  return intervalOf;
 };
-const resolveOver = (text, lineage = LINEAGE, table = FACTS) => {
-  const logs = logsFrom(table);
-  return resolveHistoryRange(parseHistoryRange(text), labelHistorySources(lineage), logs);
+const resolveOver = (text, lineage = LINEAGE, table = INTERVALS) => {
+  const intervalOf = intervalsFrom(table);
+  return resolveHistoryRange(parseHistoryRange(text), labelHistorySources(lineage), intervalOf);
 };
 // What a resolved end shows: its label and row, `null` for a bare end.
 const shown = (resolved) => [resolved.from.label, resolved.from.row, resolved.to.label, resolved.to.row];
@@ -112,19 +112,19 @@ test('format: parse(format(x)) 往返 —— 每个输出的形状都被 parseHi
   assert.deepEqual(parseHistoryRange(formatBlockRange('S4', 12, 12)), parseHistoryRange('S4:12'));
 });
 
-test('resolve: 裸 S{k} 只是该成员自己的段 —— 同一会话的另一个成员的块不在内，也不读日志', async () => {
-  const logs = logsFrom(FACTS);
-  const resolved = await resolveHistoryRange(parseHistoryRange('S3'), labelHistorySources(LINEAGE), logs);
+test('resolve: 裸 S{k} 只是该成员自己的段 —— 同一会话的另一个成员的块不在内，也不问区间', async () => {
+  const intervalOf = intervalsFrom(INTERVALS);
+  const resolved = await resolveHistoryRange(parseHistoryRange('S3'), labelHistorySources(LINEAGE), intervalOf);
   assert.deepEqual(shown(resolved), ['S3', null, 'S3', null]);
   assert.equal(rangeMeetsBlock(resolved, 2, 1, 4063), true);
   assert.equal(rangeMeetsBlock(resolved, 1, 1, 4063), false);   // S2 reads the same log, its blocks are its own
   assert.equal(rangeMeetsBlock(resolved, 3, 1, 2), false);
   assert.equal(rangeHoldsRow(resolved, 2, 900), true);
   assert.equal(rangeHoldsRow(resolved, 1, 900), false);
-  assert.deepEqual(logs.calls, []);
+  assert.deepEqual(intervalOf.calls, []);
 });
 
-test('resolve: 行号落在同日志另一个成员的段里不报错 —— 输出标签换成实际成员，两个方向各一例', async () => {
+test('resolve: 行号落在同日志另一个成员的区间里不报错 —— 输出标签换成实际成员，两个方向各一例', async () => {
   const later = await resolveOver('S2:1200');
   assert.deepEqual(shown(later), ['S3', 1200, 'S3', 1200]);
   assert.equal(formatResolvedRange(later), 'S3:1200');
@@ -136,119 +136,93 @@ test('resolve: 行号落在同日志另一个成员的段里不报错 —— 输
   assert.equal(formatResolvedRange(await resolveOver('S2:880-900')), 'S2:880-S3:900');
 });
 
-test('resolve: 窗口边界 —— through 含端点，下一毫秒属于下一个成员', async () => {
-  assert.deepEqual(shown(await resolveOver('S3:882')), ['S2', 882, 'S2', 882]);   // time 200 = S2's through
-  assert.deepEqual(shown(await resolveOver('S2:900')), ['S3', 900, 'S3', 900]);   // time 201
-  assert.deepEqual(shown(await resolveOver('S2:4063')), ['S3', 4063, 'S3', 4063]);   // time 300 = S3's through
-  // 窗口之间留有空隙时 after 不含端点可见：time 150 是 S2 的 after，S1 在 100 止
-  const lineage = [entry('b', '/t/b.jsonl', null, 100), entry('b', '/t/b.jsonl', 150, 300)];
-  const table = { '/t/b.jsonl': [{ row: 10, time: 100 }, { row: 20, time: 150 }, { row: 30, time: 151 }] };
-  assert.deepEqual(shown(await resolveOver('S2:10', lineage, table)), ['S1', 10, 'S1', 10]);
-  await assert.rejects(resolveOver('S1:20', lineage, table), { code: 'row_unplaced' });
-  assert.deepEqual(shown(await resolveOver('S1:30', lineage, table)), ['S2', 30, 'S2', 30]);
+test('resolve: 区间边界 —— from 与 to 含端点，区间之外的下一行不属于它', async () => {
+  assert.deepEqual(shown(await resolveOver('S3:884')), ['S2', 884, 'S2', 884]);
+  await assert.rejects(resolveOver('S2:885'), { code: 'row_unplaced' });
+  await assert.rejects(resolveOver('S3:899'), { code: 'row_unplaced' });
+  assert.deepEqual(shown(await resolveOver('S2:900')), ['S3', 900, 'S3', 900]);
+  assert.deepEqual(shown(await resolveOver('S2:4063')), ['S3', 4063, 'S3', 4063]);
 });
 
-test('resolve: 两端落在不同成员、不同日志，逐端解析；混用的一端不读日志', async () => {
-  assert.deepEqual(shown(await resolveOver('S2:880-S6:4063')), ['S2', 880, 'S6', 4063]);
-  const logs = logsFrom(FACTS);
-  const mixed = await resolveHistoryRange(parseHistoryRange('S2:880-S6'), labelHistorySources(LINEAGE), logs);
-  assert.deepEqual(shown(mixed), ['S2', 880, 'S6', null]);
-  assert.deepEqual(logs.calls, ['/t/b.jsonl']);
-});
-
-test('resolve: 行没有行实体 —— 归属取前面最近的行实体，行号照旧；第一个行实体之前的行无人持有', async () => {
-  // 882 (time 200, S2) 与 900 (time 201, S3) 之间的 890：取前面的行，不取后面的
-  assert.deepEqual(shown(await resolveOver('S3:890')), ['S2', 890, 'S2', 890]);
-  // 第一个行实体之前的行没有前面的行实体，没有时间可取：不借最早成员的窗口，报 row_unplaced
-  await assert.rejects(resolveOver('S3:0'), (error) => {
-    assert.equal(error.code, 'row_unplaced');
-    assert.deepEqual({ label: error.label, row: error.row, covers: error.covers },
-      { label: 'S3', row: 0, covers: { from: 900, to: 4063 } });
+test('resolve: 两个成员的区间之间的行不属于任何一个，不借最近的成员，也不钳到最近的行实体', async () => {
+  // 884 之后是 S2 交接的尾巴，900 之前是 S3 的起点：885 到 899 无人持有
+  for (const text of ['S2:890', 'S3:890', 'S3:885', 'S2:899']) {
+    await assert.rejects(resolveOver(text), (error) => {
+      assert.equal(error.code, 'row_unplaced');
+      assert.equal(error.row, Number(text.split(':')[1]));
+      return true;
+    });
+  }
+  await assert.rejects(resolveOver('S3:890'), (error) => {
+    assert.deepEqual({ label: error.label, covers: error.covers }, { label: 'S3', covers: { from: 900, to: 4063 } });
     return true;
   });
-  await assert.rejects(resolveOver('S2:0-S2:880'), { code: 'row_unplaced' });
+  await assert.rejects(resolveOver('S2:880-S2:890'), { code: 'row_unplaced' });   // 止端也一样
+  await assert.rejects(resolveOver('S2:890-S2:900'), { code: 'row_unplaced' });   // 起端也一样
 });
 
-test('resolve: 行没有时间 —— 取其前最近一行的时间，不当作未知', async () => {
-  const lineage = [entry('b', '/t/b.jsonl', null, 200), entry('b', '/t/b.jsonl', 200, 300)];
-  const table = {
-    '/t/b.jsonl': [
-      { row: 10, time: 150 }, { row: 20, time: null }, { row: 30, time: 250 }, { row: 40, time: undefined }, { row: 50 },
-    ],
-  };
-  assert.deepEqual(shown(await resolveOver('S2:20', lineage, table)), ['S1', 20, 'S1', 20]);
-  assert.deepEqual(shown(await resolveOver('S1:40', lineage, table)), ['S2', 40, 'S2', 40]);
-  assert.deepEqual(shown(await resolveOver('S1:50', lineage, table)), ['S2', 50, 'S2', 50]);
-  // 日志开头的行实体没有时间可取，admitsTurn 对未知的时间放行：由最早的成员持有；它之前的结构行没有行实体可依，无人持有
-  const leading = { '/t/b.jsonl': [{ row: 5, time: null }, { row: 10, time: 250 }] };
-  assert.deepEqual(shown(await resolveOver('S2:5', lineage, leading)), ['S1', 5, 'S1', 5]);
-  assert.deepEqual(shown(await resolveOver('S2:7', lineage, leading)), ['S1', 7, 'S1', 7]);
-  await assert.rejects(resolveOver('S1:3', lineage, leading), { code: 'row_unplaced' });
+test('resolve: 两端落在不同成员、不同日志，逐端解析；混用的一端不问区间', async () => {
+  assert.deepEqual(shown(await resolveOver('S2:880-S6:4063')), ['S2', 880, 'S6', 4063]);
+  const intervalOf = intervalsFrom(INTERVALS);
+  const mixed = await resolveHistoryRange(parseHistoryRange('S2:880-S6'), labelHistorySources(LINEAGE), intervalOf);
+  assert.deepEqual(shown(mixed), ['S2', 880, 'S6', null]);
+  assert.deepEqual([...new Set(intervalOf.calls)], ['S2', 'S3'], 'only the members of the log the row names');
 });
 
-test('resolve: 行号越界收到该日志最后一个被成员持有的行实体，不报错', async () => {
-  assert.deepEqual(shown(await resolveOver('S2:99999')), ['S3', 4063, 'S3', 4063]);
-  assert.deepEqual(shown(await resolveOver('S6:4066')), ['S6', 4063, 'S6', 4063]);   // 最后一个行实体之后的结构行
+test('resolve: 一个读到日志末尾的成员持有其后的每一行，一个止于交接的成员不持有', async () => {
+  assert.deepEqual(shown(await resolveOver('S2:99999')), ['S3', 99999, 'S3', 99999]);
+  assert.deepEqual(shown(await resolveOver('S6:4066')), ['S6', 4066, 'S6', 4066]);
   const resolved = await resolveOver('S6:4066');
   assert.equal(rangeMeetsBlock(resolved, 5, 4060, 4066), true);    // 盖住它的块
-  assert.equal(rangeMeetsBlock(resolved, 5, 4064, 4066), false);   // 只盖住它之后的空档行，不相交
+  assert.equal(rangeMeetsBlock(resolved, 5, 4064, 4066), true);    // 只盖住它之前最后一行之后的行：行本身在区间内
+  assert.equal(rangeMeetsBlock(resolved, 5, 4060, 4065), false);
+  const stopped = { ...INTERVALS, S6: { from: -Infinity, to: 4063, covers: { from: 1, to: 4063 } } };
+  await assert.rejects(resolveOver('S6:4066', LINEAGE, stopped), { code: 'row_unplaced' });
 });
 
-test('resolve: 日志最后的行实体在所有窗口之外（交接之后写下的行），越界的行号仍收到持有的最后一行', async () => {
-  const table = { ...FACTS, '/t/b.jsonl': [...FACTS['/t/b.jsonl'], { row: 4070, time: 350 }, { row: 4075, time: 360 }] };
-  assert.deepEqual(shown(await resolveOver('S3:5000', LINEAGE, table)), ['S3', 4063, 'S3', 4063]);
-  assert.deepEqual(shown(await resolveOver('S3:4072', LINEAGE, table)), ['S3', 4063, 'S3', 4063]);
-  assert.deepEqual(shown(await resolveOver('S3:4070', LINEAGE, table)), ['S3', 4063, 'S3', 4063]);   // 它自己就是窗口之外的行
-  // 窗口之外的行实体之后不再有被持有的行：被持有的行实体照旧各归其主
-  assert.deepEqual(shown(await resolveOver('S3:4063', LINEAGE, table)), ['S3', 4063, 'S3', 4063]);
-});
-
-test('resolve: 行在任何成员的段之外抛 row_unplaced，附带标签、行号与该成员持有的段（含末尾没有行实体的行）', async () => {
-  // 两个窗口之间留有空隙：第 20 行是时间在空隙里的行实体，没有成员持有；它之前的结构行属于第 10 行的成员
-  const lineage = [entry('p', '/t/p.jsonl', null, 100), entry('p', '/t/p.jsonl', 150, 300)];
-  const table = { '/t/p.jsonl': [{ row: 10, time: 100 }, { row: 20, time: 125 }, { row: 30, time: 160 }] };
+test('resolve: 行在任何成员的区间之外抛 row_unplaced，附带标签、行号与该成员持有的段', async () => {
+  const lineage = [entry('p', '/t/p.jsonl'), entry('p', '/t/p.jsonl')];
+  const table = {
+    S1: { from: -Infinity, to: 19, covers: { from: 10, to: 19 } },
+    S2: { from: 30, to: Infinity, covers: { from: 30, to: 30 } },
+  };
   assert.deepEqual(shown(await resolveOver('S1:19', lineage, table)), ['S1', 19, 'S1', 19]);
   await assert.rejects(resolveOver('S1:20', lineage, table), (error) => {
     assert.equal(error.code, 'row_unplaced');
     assert.deepEqual({ label: error.label, row: error.row, covers: error.covers },
-      { label: 'S1', row: 20, covers: { from: 10, to: 19 } });   // 止于下一个行实体之前一行，不止于第 10 行
+      { label: 'S1', row: 20, covers: { from: 10, to: 19 } });
     return true;
   });
-  // 另一个成员的段是它自己的；最后一个被持有的行实体之后没有行实体，段止于它
+  // 另一个成员的区间是它自己的：写在 S2 的行 20 报 S2 的段
   await assert.rejects(resolveOver('S2:20', lineage, table), (error) => {
     assert.equal(error.code, 'row_unplaced');
     assert.deepEqual({ label: error.label, covers: error.covers }, { label: 'S2', covers: { from: 30, to: 30 } });
     return true;
   });
-  assert.deepEqual(shown(await resolveOver('S2:35', lineage, table)), ['S2', 30, 'S2', 30]);
+  assert.deepEqual(shown(await resolveOver('S2:35', lineage, table)), ['S2', 35, 'S2', 35]);
   await assert.rejects(resolveOver('S1:20-S1:30', lineage, table), { code: 'row_unplaced' });
   await assert.rejects(resolveOver('S1:10-S1:20', lineage, table), { code: 'row_unplaced' });   // 止端也一样
-  // 最后一个被持有的行实体之后是窗口之外的行实体：段止于它之前一行
-  const handedOff = { '/t/g.jsonl': [{ row: 10, time: 150 }, { row: 20, time: 350 }, { row: 30, time: 400 }] };
-  await assert.rejects(resolveOver('S1:5', [entry('g', '/t/g.jsonl', null, 300)], handedOff), (error) => {
-    assert.equal(error.code, 'row_unplaced');
-    assert.deepEqual(error.covers, { from: 10, to: 19 });
-    return true;
-  });
-  // 一个不持有任何行的成员，段为 null
-  const bare = [entry('q', '/t/q.jsonl', null, 100), entry('q', '/t/q.jsonl', 150, 300)];
-  const none = { '/t/q.jsonl': [{ row: 10, time: 100 }, { row: 20, time: 125 }, { row: 30, time: 95 }] };
+  // 一个不持有任何行实体的成员，段为 null
+  const bare = [entry('q', '/t/q.jsonl'), entry('q', '/t/q.jsonl')];
+  const none = { S1: { from: -Infinity, to: 9, covers: null }, S2: { from: 100, to: Infinity, covers: null } };
   await assert.rejects(resolveOver('S2:20', bare, none), (error) => {
     assert.equal(error.code, 'row_unplaced');
     assert.equal(error.covers, null);
     return true;
   });
-  // 没有一个被持有的行实体的日志：没有行可收，任何行都不在段里
-  const single = [entry('g', '/t/g.jsonl', null, 300)];
-  await assert.rejects(resolveOver('S1:5', single, { '/t/g.jsonl': [] }), (error) => {
-    assert.equal(error.code, 'row_unplaced');
-    assert.equal(error.covers, null);
-    return true;
-  });
-  await assert.rejects(resolveOver('S1:5', single, { '/t/g.jsonl': [{ row: 2, time: 999 }] }), { code: 'row_unplaced' });
 });
 
-test('resolve: 标签 0 与大于成员数抛 label_out_of_range，且先于行的检查与日志的读取', async () => {
+test('resolve: 区间重叠的异常谱系里一行由最早的成员持有', async () => {
+  const lineage = [entry('b', '/t/b.jsonl'), entry('b', '/t/b.jsonl')];
+  const table = {
+    S1: { from: -Infinity, to: 25, covers: { from: 10, to: 20 } },
+    S2: { from: 15, to: Infinity, covers: { from: 20, to: 30 } },
+  };
+  assert.deepEqual(shown(await resolveOver('S2:20', lineage, table)), ['S1', 20, 'S1', 20]);
+  assert.deepEqual(shown(await resolveOver('S1:30', lineage, table)), ['S2', 30, 'S2', 30]);
+});
+
+test('resolve: 标签 0 与大于成员数抛 label_out_of_range，且先于行的检查与区间的读取', async () => {
   await assert.rejects(resolveOver('S0'), (error) => {
     assert.equal(error.code, 'label_out_of_range');
     assert.deepEqual({ label: error.label, count: error.count }, { label: 'S0', count: 6 });
@@ -257,35 +231,35 @@ test('resolve: 标签 0 与大于成员数抛 label_out_of_range，且先于行�
   await assert.rejects(resolveOver('S7:5'), { code: 'label_out_of_range' });
   await assert.rejects(resolveOver('S2-S9'), { code: 'label_out_of_range' });
   // 起端的行本会抛 row_unplaced（或读不了日志），止端的标签越界先到
-  const lineage = [entry('g', '/t/g.jsonl', null, 300)];
-  const gap = { '/t/g.jsonl': [{ row: 10, time: 150 }, { row: 20, time: 999 }, { row: 30, time: 250 }] };
+  const lineage = [entry('g', '/t/g.jsonl')];
+  const gap = { S1: { from: -Infinity, to: 19, covers: { from: 10, to: 19 } } };
   await assert.rejects(resolveOver('S1:20-S9:1', lineage, gap), { code: 'label_out_of_range' });
-  const logs = logsFrom({});
-  await assert.rejects(resolveHistoryRange(parseHistoryRange('S2:880-S0:1'), labelHistorySources(LINEAGE), logs),
+  const intervalOf = intervalsFrom({});
+  await assert.rejects(resolveHistoryRange(parseHistoryRange('S2:880-S0:1'), labelHistorySources(LINEAGE), intervalOf),
     { code: 'label_out_of_range' });
-  assert.deepEqual(logs.calls, []);
-  await assert.rejects(resolveHistoryRange(parseHistoryRange('S1:1'), [], logsFrom(FACTS)), { code: 'label_out_of_range' });
+  assert.deepEqual(intervalOf.calls, []);
+  await assert.rejects(resolveHistoryRange(parseHistoryRange('S1:1'), [], intervalsFrom(INTERVALS)), { code: 'label_out_of_range' });
 });
 
 test('resolve: Source 读不了时原样抛出读取失败 —— 不是两种范围报错之一，裸标签不受影响', async () => {
   const boom = new Error('the log could not be read');
   const sources = labelHistorySources(LINEAGE);
   const failing = (settle) => {
-    const logs = (locator) => { logs.calls.push(locator); return settle(); };
-    logs.calls = [];
-    return logs;
+    const intervalOf = (member) => { intervalOf.calls.push(member.label); return settle(); };
+    intervalOf.calls = [];
+    return intervalOf;
   };
   const rejected = failing(() => Promise.reject(boom));
   await assert.rejects(resolveHistoryRange(parseHistoryRange('S2:880'), sources, rejected), (error) => error === boom);
   const thrown = failing(() => { throw boom; });
   await assert.rejects(resolveHistoryRange(parseHistoryRange('S2:880-S6'), sources, thrown), (error) => error === boom);
   await assert.rejects(resolveHistoryRange(parseHistoryRange('S2-S6:4063'), sources, thrown), (error) => error === boom);
-  // 裸标签：日志读不了也解析得出，且没有去读
+  // 裸标签：Source 读不了也解析得出，且没有去读
   for (const text of ['S2', 'S2-S6', 'S3']) {
-    const logs = failing(() => { throw boom; });
-    const resolved = await resolveHistoryRange(parseHistoryRange(text), sources, logs);
+    const intervalOf = failing(() => { throw boom; });
+    const resolved = await resolveHistoryRange(parseHistoryRange(text), sources, intervalOf);
     assert.equal(isRowRange(resolved), false, text);
-    assert.deepEqual(logs.calls, [], text);
+    assert.deepEqual(intervalOf.calls, [], text);
   }
 });
 
@@ -372,56 +346,12 @@ test('颠倒的端不设规则：解析不抛错，范围交集为空 —— 一
   for (let index = 0; index < 6; index += 1) assert.equal(rangeMeetsBlock(bare, index, 1, 99999), false, `member ${index}`);
 });
 
-test('resolve: 窗口重叠的异常谱系里一行由最早的成员持有', async () => {
-  const lineage = [entry('b', '/t/b.jsonl', null, 200), entry('b', '/t/b.jsonl', 150, 300)];
-  const table = { '/t/b.jsonl': [{ row: 10, time: 100 }, { row: 20, time: 180 }, { row: 30, time: 250 }] };
-  assert.deepEqual(shown(await resolveOver('S2:20', lineage, table)), ['S1', 20, 'S1', 20]);
-  assert.deepEqual(shown(await resolveOver('S1:30', lineage, table)), ['S2', 30, 'S2', 30]);
-});
-
 test('resolve: 解析后的范围可原样写出再读回', async () => {
   for (const text of ['S2:880-S6:4063', 'S2:1200', 'S2:880-900', 'S2', 'S2-S6', 'S2:880-S6']) {
     const resolved = await resolveOver(text);
     const written = formatResolvedRange(resolved);
     assert.deepEqual(parseHistoryRange(written), { from: { label: resolved.from.label, row: resolved.from.row },
       to: { label: resolved.to.label, row: resolved.to.row } }, text);
-  }
-});
-
-// ── The holder of a row ────────────────────────────────────────────────────────
-
-const B_MEMBERS = labelHistorySources(LINEAGE).filter(({ sourceLocator }) => sourceLocator === '/t/b.jsonl');
-const B_FACTS = FACTS['/t/b.jsonl'];
-
-// A facts list that counts the reads of its entries, to say how much of it a lookup walked.
-const counted = (facts) => {
-  const reads = { count: 0 };
-  const proxy = new Proxy(facts, { get(target, key) { if (typeof key === 'string' && /^\d+$/.test(key)) reads.count++; return target[key]; } });
-  return { proxy, reads };
-};
-const manyFacts = (n) => Array.from({ length: n }, (_, i) => ({ row: 2 * i + 1, time: i }));
-
-test('holdersOfRows gives the holder of each row of an ascending list as holderOfRow gives it row by row', () => {
-  const holders = holdersOf(B_MEMBERS, B_FACTS);
-  const rows = [0, 1, 2, 5, 879, 880, 881, 882, 899, 900, 1000, 1200, 4063, 5000];
-  assert.deepEqual(holdersOfRows(holders, B_FACTS, rows), rows.map(row => holderOfRow(holders, B_FACTS, row)));
-  assert.deepEqual(holdersOfRows(holders, B_FACTS, []), []);
-  assert.equal(holdersOfRows(holders, B_FACTS, [0])[0], undefined, 'a row before the first row entity has none');
-});
-
-test('holdersOfRows walks the facts once for all the rows, and holderOfRow does not walk them from the start', () => {
-  const n = 20000;
-  const facts = manyFacts(n);
-  const members = [{ ...B_MEMBERS[0], window: { after: null, through: Number.MAX_SAFE_INTEGER } }];
-  const holders = holdersOf(members, facts);
-  const rows = facts.map(({ row }) => row);
-  const all = counted(facts);
-  assert.equal(holdersOfRows(holders, all.proxy, rows).every(holder => holder === members[0]), true);
-  assert.ok(all.reads.count <= 3 * n, `read ${all.reads.count} entries for ${n} rows`);
-  for (const row of [rows[0], rows[n >> 1], rows[n - 1]]) {
-    const one = counted(facts);
-    assert.equal(holderOfRow(holders, one.proxy, row), members[0]);
-    assert.ok(one.reads.count <= 100, `read ${one.reads.count} entries for the row ${row}`);
   }
 });
 

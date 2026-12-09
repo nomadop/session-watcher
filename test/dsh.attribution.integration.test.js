@@ -643,7 +643,7 @@ describe('Turn History at capture', () => {
     { name: 'read', args: { file_path: 'src/a.js' }, text: readResultText(A, A_LINES) },
     { name: 'bash', args: { command: 'cat src/b.js' }, text: linesText(B_LINES) },
     { name: 'skill', args: { name: 'tdd' }, text: SKILL_TEXT },
-  ], { asking: true });
+  ], { pulled: true });
 
   // What a producer does: fetch the skeleton, fill every slot it asks for, submit. The skeleton's aggregate row of
   // tools is read before the commit retires its file.

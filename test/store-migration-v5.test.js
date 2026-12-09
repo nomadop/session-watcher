@@ -86,7 +86,7 @@ function seedV3(dbPath) {
   db.exec(`CREATE TABLE paths (session_id TEXT NOT NULL, path TEXT NOT NULL, edit_delta INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (session_id, path)) WITHOUT ROWID`);
   db.exec(`CREATE TABLE profile (session_id TEXT NOT NULL, segment INTEGER NOT NULL DEFAULT 0, archived_at INTEGER NOT NULL, model TEXT, project_id TEXT, l_floor REAL, b_total REAL, l_peak REAL, g_final REAL, o_avg REAL, c_ratio REAL, turns INTEGER, duration_ms INTEGER, total_tokens_read REAL, mf REAL, pp_exit REAL, br_exit REAL, br_peak REAL, pp_peak REAL, p0 REAL, b_axis REAL, x_axis REAL, g_min REAL, turn_at_br_amber INTEGER, archive_source TEXT, archive_priority INTEGER, telemetry_status TEXT, capture_source TEXT, PRIMARY KEY (session_id, segment)) WITHOUT ROWID`);
   db.exec(`CREATE TABLE profile_paths (session_id TEXT NOT NULL, segment INTEGER NOT NULL DEFAULT 0, path TEXT NOT NULL, tokens REAL NOT NULL, PRIMARY KEY (session_id, segment, path)) WITHOUT ROWID`);
-  db.exec(`CREATE TABLE handoff (handoff_id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, segment INTEGER NOT NULL, load_token TEXT NOT NULL, created_at INTEGER NOT NULL, paths_to_keep TEXT NOT NULL, summary TEXT NOT NULL, next_task TEXT, summary_tokens INTEGER NOT NULL, kept_tokens REAL, discarded_tokens REAL, prepared_at_turn INTEGER, previous_stats TEXT, prepared_stats TEXT, search_terms TEXT, project_id TEXT, delivered_at INTEGER, delivered_segment INTEGER, delivered_session_id TEXT, loader_version TEXT, bucket_snapshot TEXT, transcript_path TEXT)`);
+  db.exec(`CREATE TABLE handoff (handoff_id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, segment INTEGER NOT NULL, load_token TEXT NOT NULL, created_at INTEGER NOT NULL, paths_to_keep TEXT NOT NULL, summary TEXT NOT NULL, next_task TEXT, summary_tokens INTEGER NOT NULL, kept_tokens REAL, discarded_tokens REAL, prepared_at_turn INTEGER, previous_stats TEXT, prepared_stats TEXT, search_terms TEXT, project_id TEXT, delivered_at INTEGER, delivered_segment INTEGER, delivered_session_id TEXT, loader_version TEXT, bucket_snapshot TEXT, transcript_path TEXT, keywords TEXT)`);
   db.exec(`CREATE UNIQUE INDEX idx_handoff_token ON handoff(load_token)`);
   db.exec(`CREATE INDEX idx_handoff_session ON handoff(session_id, created_at DESC)`);
   db.exec(`CREATE INDEX idx_handoff_created_at ON handoff(created_at)`);
@@ -252,6 +252,23 @@ test('partial v4 to v5: Turn Note is created and the partial bookmark shape is l
   assert.equal(columns.includes('active'), false, 'no column is added to a partial Bookmark shape');
   assert.equal(objectExists(store, 'index', 'idx_bookmark_project_session'), false,
     'no index is added to a partial Bookmark shape');
+  closeStore(store);
+});
+
+test('a handoff table stored before its keywords column gains the column on open, every row kept as it was and reading no keywords', async () => {
+  seedV3(dbPath);
+  const raw = new DatabaseSync(dbPath);
+  raw.exec('ALTER TABLE handoff DROP COLUMN keywords');
+  const rowsBefore = raw.prepare('SELECT * FROM handoff ORDER BY handoff_id').all().map(r => ({ ...r }));
+  assert.equal(rowsBefore.length, 1);
+  raw.close();
+  const { openStore, closeStore } = await import('../lib/store.js');
+  const store = openStore(dbPath);
+  const columns = store._db.prepare('PRAGMA table_info(handoff)').all().map(c => c.name);
+  assert.equal(columns.at(-1), 'keywords', 'the column is appended after the columns it found');
+  const rowsAfter = store._db.prepare('SELECT * FROM handoff ORDER BY handoff_id').all().map(({ keywords, ...rest }) => rest);
+  assert.deepEqual(rowsAfter, rowsBefore);
+  assert.equal(store.getHandoffByToken('tok-v3-alpha').keywords, null);
   closeStore(store);
 });
 

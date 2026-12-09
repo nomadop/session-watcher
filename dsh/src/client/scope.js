@@ -589,7 +589,7 @@ export const SETTINGS_CSS = `.sw-set {
 }
 .sw-set-control {
   flex: 0 0 auto;
-  max-width: 100%;
+  max-width: min(260px, 100%);
 }
 .sw-set-switch {
   box-sizing: border-box;
@@ -632,26 +632,34 @@ export const SETTINGS_CSS = `.sw-set {
 }
 .sw-set-select {
   box-sizing: border-box;
-  width: 260px;
   max-width: 100%;
-  height: 32px;
-  padding: 0 32px 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
+  height: 36px;
+  padding: 0 38px 0 14px;
+  border: 0;
   border-radius: var(--dsw-radius-md);
   font: inherit;
   font-size: 14px;
   line-height: 22px;
-  background-color: var(--dsw-alias-bg-layer-1);
+  background-color: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-primary);
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 12px center;
+  background-position: right 14px center;
   background-size: 12px 12px;
+  cursor: pointer;
+}
+.sw-set-select[data-sw-backup-model] {
+  min-width: 160px;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .sw-set-select:enabled:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 .sw-set-select:focus-visible {
   outline: none;
-  border-color: var(--dsw-alias-state-business-primary);
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 .sw-set-select:disabled {
@@ -696,7 +704,7 @@ export const SETTINGS_CSS = `.sw-set {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 16px;
+  padding: 16px 0 12px;
 }
 .sw-set-failed {
   flex: 1;

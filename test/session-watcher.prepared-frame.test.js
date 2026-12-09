@@ -200,18 +200,18 @@ test('the line view and the handoff select as for a file with no tree while the 
   rHoldsAsWritten();
   watcher.applyScores({ [A]: 'R' });
   assert.deepEqual(watcher.selectHeldLines(A, text), [1], 'the head of the lines');
-  const kept = () => {
-    const { load_token: token } = watcher.prepareHandoff({ summary: 'carry a.js over' });
+  const kept = async () => {
+    const { load_token: token } = await watcher.prepareHandoff({ summary: 'carry a.js over' });
     // No skill is held, so the payload is the plain array of kept files.
     return JSON.parse(store.getHandoffByToken(token).pathsToKeep).find(entry => entry.path === A).lines;
   };
-  assert.deepEqual(kept(), [[1, 1]]);
+  assert.deepEqual(await kept(), [[1, 1]]);
   const unavailable = { scope: 'file-valuation', code: 'tree_unavailable', message: `${A}: symbol grammar for .js is not loaded` };
   assert.deepEqual(reported, [unavailable, unavailable], 'each reader reports the tree it could not have');
 
   port.release();
   assert.deepEqual(watcher.selectHeldLines(A, text), [5], 'the function, the comments above it left to a remainder that does not hold them');
-  assert.deepEqual(kept(), [[5, 5]]);
+  assert.deepEqual(await kept(), [[5, 5]]);
   assert.equal(reported.length, 2);
 });
 

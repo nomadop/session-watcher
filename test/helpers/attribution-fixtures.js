@@ -273,16 +273,16 @@ export function readResultText(filePath, lines, { from = 1, to = lines.length } 
 
 /**
  * A DSH session log of scripted tool calls: the first turn asks `question`, answers it with one call per step
- * and closes with a text-only step; `asking` adds a second turn, the one that asks for the Turn skeleton, which
- * Turn History leaves out of its capture.
+ * and closes with a text-only step; `pulled` adds a last step that calls `get_turn_skeleton` and has no result yet, the row Turn History
+ * stops its capture before.
  * @param {object[]} calls `{ name, args, text, isError, error, meta }` per call; `args` as in `dshObservations`.
  * @param {object} [options]
  * @param {string} [options.question]
- * @param {boolean} [options.asking]
+ * @param {boolean} [options.pulled]
  * @returns {{ events: object[], cuts: number[] }} `cuts[k - 1]` is the number of events up to and including the
  *   end of call `k`'s step, so `events.slice(0, cuts[k - 1])` is the Source as it stood after that call.
  */
-export function dshCallLog(calls, { question = 'Work on the module.', asking = false } = {}) {
+export function dshCallLog(calls, { question = 'Work on the module.', pulled = false } = {}) {
   const events = [turnStart(), userMessage({ text: question })];
   const cuts = [];
   calls.forEach(({ name, args = {}, text = '', isError = false, error, meta }, index) => {
@@ -305,15 +305,16 @@ export function dshCallLog(calls, { question = 'Work on the module.', asking = f
     stepStart({ step: closing }),
     assistantMessage({ step: closing, text: 'That is done.', usage: usageOf(closing) }),
     stepEnd({ step: closing }),
-    turnEnd(),
   );
-  if (asking) {
+  if (pulled) {
+    const step = closing + 1;
     events.push(
-      turnStart({ turn: 2 }), userMessage({ text: 'Prepare the handoff.' }), stepStart({ turn: 2 }),
-      assistantMessage({ turn: 2, text: 'Preparing it.', usage: usageOf(closing + 1) }),
-      stepEnd({ turn: 2 }), turnEnd({ turn: 2 }),
+      stepStart({ step }),
+      assistantMessage({ step, toolCalls: [{ id: `call_${step}`, name: 'get_turn_skeleton', arguments: '{}' }], usage: usageOf(step) }),
+      stepEnd({ step }),
     );
   }
+  events.push(turnEnd());
   return { events: sessionLog(events), cuts };
 }
 
@@ -410,17 +411,17 @@ export const ccReadResultText = (lines, from = 1) => lines.map((text, index) => 
 
 /**
  * A Claude Code transcript of scripted tool calls: the first turn asks `question`, answers it with one call per step
- * and closes with a text-only step; `asking` adds a second turn, the one that asks for the Turn skeleton, which Turn
- * History leaves out of its capture. A step's usage is the DSH log's, so the stock grows the same way.
+ * and closes with a text-only step; `pulled` adds a last call of the Turn skeleton, the row Turn History stops its
+ * capture before. A step's usage is the DSH log's, so the stock grows the same way.
  * @param {object[]} calls `{ name, input, content, isError, cwd, payload }` per call; `payload` is the text of the
  *   harness row a Skill result promises, written after the result.
  * @param {object} [options]
  * @param {string} [options.question]
- * @param {boolean} [options.asking]
+ * @param {boolean} [options.pulled]
  * @returns {{ entries: object[], cuts: number[] }} `cuts[k - 1]` is the number of rows up to and including the end of
  *   call `k`, so `entries.slice(0, cuts[k - 1])` is the Source as it stood after that call.
  */
-export function ccCallLog(calls, { question = 'Work on the module.', asking = false } = {}) {
+export function ccCallLog(calls, { question = 'Work on the module.', pulled = false } = {}) {
   let second = 0;
   const stamp = () => transcript.ts(++second);
   const entries = [transcript.userMessage({ uuid: 'u-q', text: question, timestamp: stamp() })];
@@ -453,11 +454,10 @@ export function ccCallLog(calls, { question = 'Work on the module.', asking = fa
     uuid: `a-${closing}`, parentUuid: last, messageId: `m-${closing}`, blocks: [{ type: 'text', text: 'That is done.' }],
     timestamp: stamp(), usage: ccUsageOf(closing),
   }));
-  if (asking) {
-    push(transcript.userMessage({ uuid: 'u-ask', parentUuid: last, text: 'Prepare the handoff.', timestamp: stamp() }));
-    push(transcript.assistantObservation({
-      uuid: `a-${closing + 1}`, parentUuid: last, messageId: `m-${closing + 1}`,
-      blocks: [{ type: 'text', text: 'Preparing it.' }], timestamp: stamp(), usage: ccUsageOf(closing + 1),
+  if (pulled) {
+    push(transcript.assistantToolUse({
+      uuid: `a-${closing + 1}`, parentUuid: last, messageId: `m-${closing + 1}`, toolUseId: ccToolUseIdOf(closing + 1),
+      name: 'mcp__plugin_session-watcher_session-watcher__get_turn_skeleton', input: {}, timestamp: stamp(), usage: ccUsageOf(closing + 1),
     }));
   }
   return { entries, cuts };

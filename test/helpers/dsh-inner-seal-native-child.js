@@ -9,7 +9,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import { composeWatcher, nodeWorkingTree } from '../../dsh/src/composition.js';
 import { INNER_QUOTE } from '../../lib/inner-seal/quote.js';
 import { ATTRIBUTION_LIMITS } from '../../lib/constants.js';
-import { CARRIER_WORDING } from '../../lib/inner-seal/carrier.js';
+import { CARRIER_WORDING, carrierPrefixOf } from '../../lib/inner-seal/carrier.js';
 import { carriedNote, foldCarried } from '../../lib/carried-evidence.js';
 import { CARRIER_TABLE } from '../../lib/harness/dsh/carrier-table.js';
 import { EVENT_READ_TOOL } from '../../lib/harness/dsh/event-read.js';
@@ -40,6 +40,8 @@ function assertQuoted(session, record) {
 }
 
 const isCarrierEvent = event => event?.type === 'user/message' && event.data?.source?.kind === CARRIER_KIND;
+// What every carrier opens with in a request: a request text that begins so is a carrier the request sends, whether or not the surface still holds it.
+const CARRIER_PREFIX = carrierPrefixOf(CARRIER_TABLE);
 
 // A valid opaque 8-bit RGB PNG of `width` x `height`: attachment normalization re-encodes a wide one as JPEG.
 function makePng(width, height) {
@@ -244,7 +246,7 @@ function heldSizeOf({ composed, tree, meter, createUserMessage, events, sources 
   };
 }
 
-// What later carriers no longer carry of an earlier one's entries: its lines a later entry withdraws or rewrites, and its paths a later one removes.
+// What later carriers no longer carry of an earlier one's entries: its lines a later entry withdraws or rewrites.
 function supersededOf(sources, index) {
   const later = sources.slice(index + 1);
   const withdrawn = [];
@@ -256,8 +258,7 @@ function supersededOf(sources, index) {
       for (const [number] of each.write ?? []) if (lines.has(number)) rewritten.push(`${entry.path.split('/').at(-1)}:${number}`);
     }
   }
-  const removed = sources[index].paths.filter(entry => later.some(source => (source.removed ?? []).includes(entry.path))).map(entry => entry.path);
-  return { withdrawn, rewritten, removed };
+  return { withdrawn, rewritten };
 }
 
 const SCENARIOS = {
@@ -739,7 +740,7 @@ const SCENARIOS = {
     const endpoints = await fixtureEndpoints({ padding: REPLY_PADDING });
     // compaction-basic under a threshold the session never reaches, so only the region the case asks for compacts.
     const stock = { compaction: { thresholdRatio: 0.8, retainRatio: 0.2, headroomTokens: 0, maxTokens: 1_000 } };
-    const mount = () => mountShippedLoop({ tools: true, commands: true, persistence: true, stock, piAi: piAiOf(endpoints.port) });
+    const mount = () => mountShippedLoop({ tools: true, persistence: true, stock, piAi: piAiOf(endpoints.port) });
     const evidence = {};
     let rig = await mount();
     let { ctx, llm } = rig;
@@ -823,7 +824,8 @@ const SCENARIOS = {
     };
 
     // The session's first request, its original task, is the initial prefix and stays out of every range; the first range opens after it.
-    await turn('the original task');
+    // The task carries `REPLY_PADDING` for the region compaction below, not as a reply's padding: the stock summary is answered with the endpoint's padded text, and a compaction refuses a summary that is not smaller than the region it shadows.
+    await turn(`the original task${REPLY_PADDING}`);
     // The first range: a user message with a text file and a PNG the attachment store normalizes to JPEG under its `.png` name, then reads.
     const notes = textOf(lines('note', 6));
     const fileRef = await ctx.attachments.saveFile({ data: new TextEncoder().encode(notes), name: 'notes.txt' });
@@ -842,16 +844,9 @@ const SCENARIOS = {
     const anchorSlot = first.carrier.data.source.slots.find(slot => slot.seqs.includes(attachmentMessage.seq));
     const savedImage = anchorSlot.attachments.find(each => each.image !== undefined).file;
 
-    // The second range: a held line changes, a held file goes, a handoff is loaded mid-epoch keeping the held files that are still readable, and another file is read.
+    // The second range: a held line changes, a held file goes, and another file is read.
     writeFileSync(at('a.txt'), textOf(lines('alpha', 20).map((row, index) => (index === 2 ? 'alpha line 3, changed on disk' : row))));
     rmSync(at('gone.txt'));
-    await turn(directive('prepare_handoff', { summary: 'The work so far.' }));
-    const prepared = agent.session.snapshotEvents().findLast(event => event.type === 'tool/result' && textsIn(event.data.message).includes('Handoff prepared'));
-    assert.ok(prepared !== undefined, 'the model prepared a handoff');
-    const token = /Token: (\S+)\. /.exec(textsIn(prepared.data.message))[1];
-    const loaded = await ctx.commands.execute(agent, `/sw-load ${token}`, [], new AbortController().signal);
-    await agent.whenIdle();
-    assert.equal(loaded?.result?.kind, 'success', `/sw-load: ${JSON.stringify(loaded?.result)}`);
     await turn(directive('read', { file_path: at('c.txt') }));
     // The request answering that read: c.txt is held, and no carrier carries it yet.
     const betweenSeals = endpoints.bodies.at(-1);
@@ -870,7 +865,7 @@ const SCENARIOS = {
     // A source the first carrier summarizes rather than quotes: an assistant message of its range.
     const summarized = agent.session.snapshotEvents().find(event => event.type === 'assistant/message' && first.range.includes(event.seq));
     assert.ok(summarized !== undefined && !agent.session.surface.nodes.includes(summarized.seq), 'a summarized source is shadowed');
-    // The calls in one step: the steps from the second carrier to the load below stay under the seal's step count, so that the load's payload, not a seal, becomes the frontier the next range starts after.
+    // The calls in one step: the steps from the second carrier to the region compaction below stay under the seal's step count, so that no seal falls ahead of the compaction.
     // The first call reads an event the log lacks and the second the anchor, whose text the carrier quotes word for word; the runtime records each failure under its fixed code, a result sharing the tool's name with the read below them, which answers last and is the one `readBack` holds.
     const readTurn = await turn(inOneStep(
       [EVENT_READ_TOOL, { seq: 1_000_000 }],
@@ -909,7 +904,7 @@ const SCENARIOS = {
 
     evidence.readBack = { anchor: attachmentMessage.seq, notesPath: notesPath.split('/').slice(-4).join('/'), imagePath: imagePath.split('/').slice(-4).join('/'), image: image.attachment };
 
-    // A native region compaction, through the compaction service's own `compactRegion` at a pre-step, keeps the second carrier at the head of its kept tail and opens the next Context Epoch; a handoff loaded after it makes its payload the frontier, so the second carrier stays on the surface outside the next range, the baseline, while the new epoch holds none of its paths.
+    // The region ends before the second carrier, which then heads the kept tail that the next seal takes as ordinary source.
     let region = null;
     ctx.on('agent/pre-step', async (payload, next) => {
       if (region !== null && payload.agent.session.id === sessionId) {
@@ -919,14 +914,6 @@ const SCENARIOS = {
       }
       return next();
     });
-    const loadKeeping = async (path) => {
-      // The handoff keeps the lines the epoch it is prepared in holds of each file not at N, and the epoch holds none until the file is read there; the same step keeps the calls under the seal's step count.
-      await turn(inOneStep(['read', { file_path: at(path) }], ['prepare_handoff', { summary: 'The work since.' }]));
-      const result = agent.session.snapshotEvents().findLast(event => event.type === 'tool/result' && textsIn(event.data.message).includes('Handoff prepared'));
-      const loading = await ctx.commands.execute(agent, `/sw-load ${/Token: (\S+)\. /.exec(textsIn(result.data.message))[1]}`, [], new AbortController().signal);
-      await agent.whenIdle();
-      assert.equal(loading?.result?.kind, 'success', `/sw-load: ${JSON.stringify(loading?.result)}`);
-    };
     {
       const { session } = agent;
       const nodes = session.surface.nodes;
@@ -937,12 +924,14 @@ const SCENARIOS = {
     const checkpoint = compacted.find(event => event.type === 'user/message' && event.data.source.kind === 'compact-checkpoint');
     assert.ok(checkpoint !== undefined && !compacted.some(event => event.type === INNER_CALL_RECORD_TYPE), `the region compacted and nothing sealed: ${compacted.map(event => event.type).join(', ')}`);
     assert.deepEqual(agent.session.surface.nodes.slice(1, 3), [checkpoint.seq, second.carrier.seq], 'the kept tail starts at the second carrier');
-    await loadKeeping('b.txt');
+    await turn(directive('read', { file_path: at('b.txt') }));
     const third = await untilSeal('after the region compaction');
-    assert.ok(!third.range.includes(second.carrier.seq) && agent.session.surface.nodes.includes(second.carrier.seq), 'the second carrier stays outside the range');
-    assert.deepEqual(third.carrier.data.source.removed, [at('a.txt'), at('gone.txt'), at('c.txt')], 'the new epoch holds none of the second carrier\'s paths, so the third removes them');
-    assert.deepEqual(third.carrier.data.source.paths.map(each => [each.path, each.write?.length]), [[at('b.txt'), 10]], 'and writes what the load kept');
-    const postRemoval = endpoints.bodies.at(-1);
+    assert.equal(third.range[0], second.carrier.seq, 'the checkpoint is the frontier and its kept tail, the second carrier at its head, enters the range');
+    assert.equal(third.carrier.data.source.removed, undefined, 'no carrier stays outside the range, so the third removes no path');
+    assert.deepEqual(third.carrier.data.source.paths.map(each => [each.path, each.write?.length]), [[at('b.txt'), 10]], 'and writes what the new epoch read');
+    const postRegion = endpoints.bodies.at(-1);
+    // Another seal ahead of the Bedrock requests, so that they carry adjacent carriers and the serialization's order is checked.
+    const fourth = await untilSeal('before the bedrock turns');
 
     // Bedrock: the main request after the seals, then, once the range counts a seal's steps, the auxiliary call; the endpoint refuses each with an HTTP error.
     const countedSinceCarrier = () => {
@@ -982,13 +971,15 @@ const SCENARIOS = {
     ({ ctx, llm } = rig);
     watchDispatch(ctx);
     agent = (await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: RESPONSES })).agent;
-    assert.ok(agent.session.snapshotEvents().some(event => event.seq === second.carrier.seq && isCarrierEvent(event)), 'the resumed log holds the carriers');
-    const fourth = sealIn(await turn('after the resume'));
-    assert.ok(fourth !== null, 'the resumed session seals at its first step');
+    const resumedEvents = agent.session.snapshotEvents();
+    assert.ok([third, fourth].every(seal => isCarrierEvent(resumedEvents[seal.carrier.seq]) && agent.session.surface.nodes.includes(seal.carrier.seq)), 'the resumed log holds the resident carriers');
+    assert.ok(isCarrierEvent(resumedEvents[second.carrier.seq]) && !agent.session.surface.nodes.includes(second.carrier.seq), 'and the second carrier, which the third took as source, stays in the log, off the surface');
+    const fifth = sealIn(await turn('after the resume'));
+    assert.ok(fifth !== null, 'the resumed session seals at its first step');
     const resumedBodies = endpoints.bodies.slice(-2);
     assert.deepEqual(resumedBodies.map(each => each.route), ['responses', 'responses']);
 
-    // Every body against the carriers resident when its request was dispatched: each one there once, whole, in surface order; every file handle a readable path; no synthetic result repair.
+    // Every body against the carriers resident when its request was dispatched: exactly those there, once, whole, in surface order; every file handle a readable path; no synthetic result repair.
     assert.equal(dispatches.length, endpoints.bodies.length, `one body per dispatched request: ${dispatches.length} vs ${endpoints.bodies.length}`);
     const report = [];
     for (const [index, { route, body }] of endpoints.bodies.entries()) {
@@ -1001,12 +992,11 @@ const SCENARIOS = {
         report.push({ body: index, route, request: dispatch.purpose, regionCarriers: dispatch.carriers.filter(carrier => texts.includes(carrier.text)).map(carrier => carrier.seq) });
         continue;
       }
-      let last = -1;
+      // The carriers a request sends are the resident ones, each whole and once, in surface order, and no other: one a seal replaced is not sent again beside its replacement.
+      const sent = texts.filter(text => text.startsWith(CARRIER_PREFIX)).map(text => dispatch.carriers.find(carrier => carrier.text === text)?.seq ?? text.slice(0, 160));
+      assert.deepEqual(sent, dispatch.carriers.map(carrier => carrier.seq), `body ${index} (${route} ${dispatch.purpose}): the carriers sent are the resident ones, in surface order`);
       for (const carrier of dispatch.carriers) {
         const found = texts.indexOf(carrier.text);
-        assert.ok(found > last, `body ${index} (${route} ${dispatch.purpose}): carrier ${carrier.seq} is serialized whole, after the carriers before it`);
-        assert.equal(texts.lastIndexOf(carrier.text), found, `body ${index}: carrier ${carrier.seq} once`);
-        last = found;
         // The adapter sends the carrier as one string, so each meaning the body keeps apart is a line of its own there: every slot line, every file handle, every saved image's sentence, and the B section after a blank line.
         const rows = texts[found].split('\n');
         for (const slot of carrier.source.slots) {
@@ -1044,7 +1034,7 @@ const SCENARIOS = {
       responsesAuxWithCarrier: report.find(row => row.route === 'responses' && row.request === 'inner-compaction' && row.carriers.length > 0),
       responsesBetweenSeals: report[endpoints.bodies.indexOf(betweenSeals)],
       responsesPostSeal: report[endpoints.bodies.indexOf(postSeal)],
-      responsesPostRemoval: report[endpoints.bodies.indexOf(postRemoval)],
+      responsesPostRegion: report[endpoints.bodies.indexOf(postRegion)],
       bedrockMain: report.find(row => row.route === 'bedrock' && row.request === 'main'),
       bedrockAux: report.find(row => row.route === 'bedrock' && row.request === 'inner-compaction'),
       resumedAux: report.at(-2),
@@ -1055,11 +1045,11 @@ const SCENARIOS = {
     assert.ok(!first.carrier.data.source.paths.some(entry => entry.path === at('c.txt')), 'fixture: the resident carrier does not carry c.txt');
     assert.deepEqual(named.responsesBetweenSeals.heldView.paths[at('c.txt')], [1, 2, 3, 4, 5, 6, 7, 8], 'between the seals the held view holds the lines the accepted read added, which no resident carrier carries yet');
     assert.deepEqual(named.responsesPostSeal.carriers.map(row => row.seq), [first.carrier.seq, second.carrier.seq]);
-    assert.deepEqual(named.responsesPostRemoval.carriers.map(row => row.seq), [second.carrier.seq, third.carrier.seq]);
-    assert.deepEqual(named.bedrockAux.carriers.map(row => row.seq), [second.carrier.seq, third.carrier.seq]);
-    assert.deepEqual(named.resumedMain.carriers.map(row => row.seq), [second.carrier.seq, third.carrier.seq, fourth.carrier.seq]);
+    assert.deepEqual(named.responsesPostRegion.carriers.map(row => row.seq), [third.carrier.seq]);
+    assert.deepEqual(named.bedrockMain.carriers.map(row => row.seq), [third.carrier.seq, fourth.carrier.seq]);
+    assert.deepEqual(named.bedrockAux.carriers.map(row => row.seq), [third.carrier.seq, fourth.carrier.seq]);
+    assert.deepEqual(named.resumedMain.carriers.map(row => row.seq), [third.carrier.seq, fourth.carrier.seq, fifth.carrier.seq]);
     assert.ok(named.responsesPostSeal.carriers[0].withdrawn.length > 0 && named.responsesPostSeal.carriers[0].rewritten.length > 0, 'the old carrier whose entries a later one withdraws or rewrites is priced whole while resident');
-    for (const row of [named.responsesPostRemoval, named.bedrockMain, named.bedrockAux]) assert.ok(row.carriers[0].removed.length > 0, `body ${row.body}: the old carrier whose paths a later one removes is priced whole while resident`);
     evidence.g6 = Object.fromEntries(Object.entries(named).map(([name, row]) => [name, row]));
     evidence.bodies = report.length;
     // The Responses usage carries all three input fields and its shares stay under the alert; the refused Bedrock call reported none, so its consumed record has the gap.

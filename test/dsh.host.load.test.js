@@ -1,4 +1,4 @@
-// `/sw-load` over the host: its registration on the `commands`, `workingDirectory` and `fs` services, its arguments and idle check, the failures of the host's own delivery, the title a delivered handoff gives the session, the shared Working Tree it reads through, and the hand-over of a loaded handoff. The fake context's recording session, `workingDirectory` and `fs` stand in for DSH's; the delivery is the host's, over the real store; the load's failure-value matrix is `test/dsh.load.test.js`.
+// `/sw-load` over the host: its registration on the `commands`, `workingDirectory`, `fs` and `agents` services, its arguments, fresh-session and idle checks, the failures of the host's own delivery, the title a delivered handoff gives the session, the shared Working Tree it reads through, and the hand-over of a loaded handoff. The fake context's recording session, `workingDirectory` and `fs` stand in for DSH's; the delivery is the host's, over the real store; the load's failure-value matrix is `test/dsh.load.test.js`.
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,12 +8,12 @@ import { join } from 'node:path';
 import { getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { LOAD_MESSAGE_KIND } from '../lib/harness/dsh/load-message.js';
-import { loadedText } from '../dsh/src/load.js';
+import { NOT_FRESH, loadedText } from '../dsh/src/load.js';
 import { nodeWorkingTree } from '../dsh/src/composition.js';
 import { fakeSessionTitle } from './helpers/dsh-fake-context.js';
 import { dshCallLog, readResultText } from './helpers/attribution-fixtures.js';
 import {
-  PROJECT, ROUTE, SESSION_ID, commandAgent, deferred, invoke, logFlushes, mountClear as mountOn, seedHandoff, settled,
+  PROJECT, ROUTE, SESSION_ID, commandAgent, deferred, invoke, logFlushes, mountClear as mountOn, seedHandoff, settled, twoTurns,
 } from './helpers/dsh-command-host.js';
 
 let dir;
@@ -32,7 +32,8 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const mountLoad = (options = {}) => mountOn({ dir, mounted, ...options });
+// A fresh session by default: no events and no turn begun, the only session `/sw-load` loads into.
+const mountLoad = (options = {}) => mountOn({ dir, mounted, events: [], ...options });
 const named = (definitions, name) => definitions.filter(definition => definition.name === name);
 const load = (commands, agent, options) => invoke(commands, 'sw-load', agent, options);
 const failure = text => ({ kind: 'error', text });
@@ -45,7 +46,7 @@ const seedPending = ({ loadToken, createdAt = Date.now(), nextTask, pathsToKeep 
 
 // --- Registration ---
 
-test('with commands, workingDirectory and fs the command is registered once under its name, description and input hint', async () => {
+test('with commands, workingDirectory, fs and agents the command is registered once under its name, description and input hint', async () => {
   const { commands } = mountLoad();
   await settled();
   const loads = named(commands.registered, 'sw-load');
@@ -57,7 +58,7 @@ test('with commands, workingDirectory and fs the command is registered once unde
   assert.deepEqual(commands.unregistered, []);
 });
 
-for (const absent of ['commands', 'workingDirectory', 'fs']) {
+for (const absent of ['commands', 'workingDirectory', 'fs', 'agents']) {
   test(`without ${absent} /sw-load is not registered and the host still mounts`, async () => {
     const { commands, table } = mountLoad({ absent });
     await settled();
@@ -74,7 +75,7 @@ for (const absent of ['workingDirectory', 'fs']) {
   });
 }
 
-for (const leaving of ['commands', 'workingDirectory', 'fs']) {
+for (const leaving of ['commands', 'workingDirectory', 'fs', 'agents']) {
   test(`unproviding ${leaving} runs /sw-load's disposer`, async () => {
     const { commands, ctx } = mountLoad();
     await settled();
@@ -93,6 +94,19 @@ const INPUTS = [
   { title: 'two words answer the usage', rawInput: 'sw-named now', delivered: null, text: 'Usage: /sw-load [token]' },
   { title: 'an agent that is not idle answers the idle text', rawInput: 'sw-named', busy: true, delivered: null, text: '/sw-load runs only while the agent is idle.' },
 ];
+
+test('a session that has begun a turn answers the new-session text, and nothing is delivered, appended, injected, flushed or woken', async () => {
+  const { ctx, session, commands } = mountLoad({ events: twoTurns(), lastTurn: 2 });
+  await settled();
+  seedPending({ loadToken: 'sw-pending' });
+  const log = [];
+  const agent = commandAgent(session, { log });
+
+  assert.deepEqual(await load(commands, agent), failure(NOT_FRESH));
+  assert.equal(getStore().findLatestDeliveryInSession(SESSION_ID), null);
+  assert.deepEqual(log, []);
+  assert.deepEqual([session.appended, agent.injected, agent.woken, ctx.sessions.flushed], [[], [], [], []]);
+});
 
 for (const { title, rawInput, busy = false, delivered, text } of INPUTS) {
   test(`${title}`, async () => {

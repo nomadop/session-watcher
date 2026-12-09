@@ -1,4 +1,5 @@
 // test/helpers/dsh-handoff-bound-child.js — what a handoff prepared inside a Handoff Pause keeps, over the real DSH loop of the shipped host entry (`dsh-shipped-loop.js`): the files the model reads after the skeleton call, the shared format documents the entry names among them, are no part of the handoff, in a manual and an automatic one, a new one and a revised one, with and without a seal behind the session, run in a fresh Node process by `test/dsh.handoff-bound.integration.test.js`.
+// The keywords of a handoff go through the same registration, a batch of a literal with a source and an item of no shape (`keywords-mixed`).
 // The process starts with `HOME`, `DSH_HOME` and `TMPDIR` inside the fixture the parent made, and the session works in that temp directory. A scenario that fails an assertion exits non-zero with it on stderr; what it writes to stdout is the evidence the case reports.
 // The model is a script over the real tool runtime: it calls the real tools and the host reads their results from the log.
 import assert from 'node:assert/strict';
@@ -8,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { defaultDbPath } from '../../lib/store.js';
+import { KEYWORD_REASONS } from '../../lib/handoff-keywords.js';
 import {
   CARRIER_KIND, fromCheckout, mountShippedLoop, REPLY_PADDING, SEAL_WAIT_TURNS, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
@@ -194,6 +196,16 @@ async function autoHandoff({ rig, agent, steps, context, trigger }) {
   console.log(JSON.stringify({ stored: storedOf(reply.load_token), kept_tokens: reply.kept_tokens, all: taken.all }));
 }
 
+// The table of keywords the row of `token` stores, as the host's store holds it.
+function keywordsOf(token) {
+  const db = new DatabaseSync(defaultDbPath());
+  try {
+    return JSON.parse(db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(token).keywords);
+  } finally {
+    db.close();
+  }
+}
+
 const SCENARIOS = {
   // A handoff the user began by hand: each step is a turn of the user's, and the preparation is then revised by its token.
   async 'bound-manual'() {
@@ -257,6 +269,39 @@ const SCENARIOS = {
     assert.equal(reply.kept_tokens, expected);
     assert.equal(stored.keptTokens, expected);
     console.log(JSON.stringify({ stored, kept_tokens: reply.kept_tokens, all: taken.all }));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // The keywords of a handoff through the registration the host ships: the loop's schema check lets a batch of a literal with a source and an item of no shape through, and the handoff stores the one and answers the refusal of the other. The literal is printed by a result of the log and by no user row, so the proof finds it where the session printed it and not in the text that drove the call.
+  async 'keywords-mixed'() {
+    const rig = await rigOf();
+    const agent = await rig.create('keywords');
+    const FIGURE = 'settled figure 2.36x';
+    writeFileSync(KEPT, `${FIGURE}\nsecond line\n`);
+    await turnOf(agent, rig.llm, `tool:read ${JSON.stringify({ file_path: KEPT })}`);
+    const prepare = async (label, args) => {
+      rig.state.script = (_n, options) => (answeredOf(options) === undefined ? { toolCalls: [{ id: `bound-${label}`, name: 'prepare_handoff', arguments: JSON.stringify(args) }] } : undefined);
+      await turnOf(agent, rig.llm, `step ${label}`);
+      const result = resultOf(agent.session, `bound-${label}`);
+      assert.notEqual(result, undefined, `the model prepared: ${label}`);
+      assert.notEqual(result.isError, true, textsIn(result));
+      return JSON.parse(textsIn(result));
+    };
+    const mixed = await prepare('mixed', { ...PREPARE, keywords: [{ topic: 'the figure', literals: [FIGURE] }, 'an item of no shape', { topic: 'lost', literals: ['printed nowhere at all'] }] });
+    assert.equal(mixed.status, 'ready', JSON.stringify(mixed));
+    assert.equal(mixed.keywords.added, 1);
+    assert.deepEqual(mixed.keywords.rejected.map(({ topic, literal }) => [topic, literal]), [[undefined, undefined], ['lost', 'printed nowhere at all'], ['lost', undefined]]);
+    assert.deepEqual(keywordsOf(mixed.load_token), [{ topic: 'the figure', literals: [FIGURE] }]);
+    const notAnArray = await prepare('not-array', { ...PREPARE, keywords: 'a string where the array goes' });
+    assert.equal(notAnArray.status, 'ready', JSON.stringify(notAnArray));
+    assert.equal(notAnArray.keywords.rejected.length, 1);
+    const nulled = await prepare('null', { ...PREPARE, keywords: null });
+    assert.equal(nulled.status, 'ready', JSON.stringify(nulled));
+    assert.deepEqual(nulled.keywords.rejected, [{ reason: KEYWORD_REASONS.notArray }], 'null reaches the watcher as a value that is no array');
+    for (const message of typed(agent.session, 'user/message').map(event => textsIn(event.data))) {
+      assert.equal(message.includes(FIGURE), false, 'no user row echoes the literal, so only the printed result can prove it');
+    }
+    console.log(JSON.stringify({ mixed: mixed.keywords, stored: keywordsOf(mixed.load_token) }));
     await rig.ctx.fiber.dispose();
   },
 

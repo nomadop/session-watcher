@@ -5,6 +5,7 @@ import {
 } from '../../lib/wire.js';
 import { SCORE_TIERS } from '../../lib/resource-key.js';
 import { unknownPrepareParameters, unknownPrepareReply } from '../../lib/handoff.js';
+import { KEYWORDS_WORDS } from '../../lib/handoff-keywords.js';
 import { realPathOf } from '../../lib/real-path.js';
 import { getLiveLedger } from '../../lib/rate-lamp-manager.js';
 import { reuseTable } from '../../lib/reuse-table.js';
@@ -16,7 +17,6 @@ import { HISTORY_NOTES_WORDS, buildLoadPage } from '../../lib/history-notes.js';
 import { HISTORY_GREP_WORDS, queryLiteralsOf } from '../../lib/history-grep.js';
 import { HISTORY_LOCATE_WORDS } from '../../lib/history-locate.js';
 import { createDshTurnRecovery } from '../../lib/harness/dsh/turn-recovery.js';
-import { autoEntryOf } from '../../lib/harness/dsh/auto-entry.js';
 import { handoffPhaseOf } from './handoff-gate.js';
 import { titleRenameFailed, writeDiagnostic } from './watcher-table.js';
 
@@ -39,6 +39,9 @@ function assertRange(range) {
 function assertPositions(k) {
   if (parseLineagePositions(k) === null) throw new Error(UNUSABLE_POSITIONS_MESSAGE);
 }
+
+// A `q` of one string is that one literal (`queryLiteralsOf`), so a call that writes a single literal bare is answered rather than refused.
+const QUERY_SHAPES = [{ type: 'string' }, { type: 'array', items: { type: 'string' } }];
 
 function assertLiterals(q) {
   if (queryLiteralsOf(q) === null) throw new Error(HISTORY_QUERY_MESSAGE);
@@ -92,7 +95,7 @@ export function createHandoffDelivery({ table, store, sessionTitle = () => undef
  * Each permitted call waits for its target session's watcher to leave `bootstrapping` — the calling session's, or the one `watcher_status` or `get_bucket_summary` names — and lets the wait's rejection — a failed watcher's diagnostic message, an abort, a missing entry — propagate as the tool's error.
  * A `sessionId` the table has not observed goes through `resolvePersisted(sessionId, signal)`, which ensures the persisted record it finds and answers it, or null when the host has no such session, which the tool reports as an error naming the id.
  * `store` is the store the turn reads go through; `publish(sessionId)` signals that a session's readings changed, which `apply_scores` does when a tier changed.
- * `get_turn_skeleton` and `submit_turn_notes` capture the calling session up to the entry its surface owns when an auto handoff is under way (`captureBoundOf`), the conversation before it with the last working turn, and as the manual handoff does otherwise, the turn that asks excluded.
+ * `get_turn_skeleton` and `submit_turn_notes` capture the calling session's current member (`captureCurrentEpochTurns`), up to the handoff's first frame in its log.
  * `prepare_handoff` inside a Handoff Pause keeps only what the log held before the pause's start (`handoffPhaseOf`'s `pauseSeq`): the held view of that slice of the log, read once for the call (`heldViewBefore` of the table) and handed to the watcher. A read that fails, or that finds the session's entry gone, fails the call, with no handoff written.
  * When `bucketScoreEnabled()` is true, both scoring tools throw with instructions to skip scoring. Otherwise `apply_scores` answers `{ changed }`, or the shared rejection body of a batch refused whole, as data, its keys as the call submitted them; a call without `scores`, or with an `others` outside `SCORE_TIERS`, fails in the registry's parameter check before the tool runs. `others` sets each candidate `scores` leaves out, in the one batch the watcher judges whole.
  *
@@ -118,13 +121,6 @@ export function createTools({
       return lossless(await run(args, { ...entry, sessionId, session: exec.agent.session }));
     },
   });
-
-  // The bound of a capture the calling session's auto handoff holds: the seq of the entry its surface owns (`autoEntryOf`), read from the session's event facts at each call, so the skeleton and a submission in a later host turn keep to the same bound; none with no entry owned, which leaves the manual capture.
-  const captureBoundOf = ({ sessionId, session }) => {
-    const index = table.eventFacts(sessionId);
-    const entry = index === null ? null : autoEntryOf(index, session.surface.nodes);
-    return entry?.owned ? entry.seq : undefined;
-  };
 
   // What the calling session held before its pause began, null outside a pause; inside one, a view the table cannot give is an error, not the absence of a pause.
   const heldBeforePause = async ({ sessionId, session }) => {
@@ -214,18 +210,22 @@ export function createTools({
         load_token: { type: 'string', description: 'Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one.' },
         summary: { type: 'string', description: 'Structured summary of the current work state' },
         next_task: { type: 'string', description: 'The task the handoff carries on, in one line, such as the user\'s request under way; handoffs are listed and found by it. On a revision "" clears it' },
+        // Open: a value the registry's check refused would fail the whole call, where the watcher refuses what has no shape item by item.
+        keywords: { type: 'json', description: KEYWORDS_WORDS.keywords },
       },
       // The registry's schema does not bound the names, so a call naming one this tool no longer takes is refused here, as data.
       run: async (args, entry) => {
         const unknown = unknownPrepareParameters(args);
         if (unknown) return unknownPrepareReply(unknown);
-        return entry.watcher.prepareHandoff({ summary: args.summary, nextTask: args.next_task, loadToken: args.load_token, held: await heldBeforePause(entry) });
+        return entry.watcher.prepareHandoff({
+          summary: args.summary, nextTask: args.next_task, loadToken: args.load_token, keywords: args.keywords, held: await heldBeforePause(entry),
+        });
       },
     }),
     tool({
       name: 'get_turn_skeleton',
       description: 'Write the current context epoch to a skeleton file and a notes file with one `## NOTE[T]` heading per block to fill, and return both paths, the snapshot id to submit against, and the protocol for filling them.',
-      run: (_args, entry) => entry.watcher.getTurnSkeleton({ upTo: captureBoundOf(entry) }),
+      run: (_args, entry) => entry.watcher.getTurnSkeleton(),
     }),
     tool({
       name: 'submit_turn_notes',
@@ -233,7 +233,7 @@ export function createTools({
       parameters: {
         snapshot_id: { type: 'string', required: true, description: 'snapshot_id from get_turn_skeleton' },
       },
-      run: ({ snapshot_id }, entry) => entry.watcher.submitTurnNotes({ snapshot_id }, { upTo: captureBoundOf(entry) }),
+      run: ({ snapshot_id }, entry) => entry.watcher.submitTurnNotes({ snapshot_id }),
     }),
     tool({
       name: 'history_notes',
@@ -249,7 +249,7 @@ export function createTools({
       name: 'history_grep',
       description: HISTORY_GREP_WORDS.tool,
       parameters: {
-        q: { type: 'array', items: { type: 'string' }, required: true, description: HISTORY_GREP_WORDS.q },
+        q: { oneOf: QUERY_SHAPES, required: true, description: HISTORY_GREP_WORDS.q },
         range: { type: 'string', description: HISTORY_RANGE_WORDS },
       },
       output: TEXT_OUTPUT,
@@ -263,7 +263,7 @@ export function createTools({
       name: 'history_locate',
       description: HISTORY_LOCATE_WORDS.tool,
       parameters: {
-        q: { type: 'array', items: { type: 'string' }, required: true, description: HISTORY_LOCATE_WORDS.q },
+        q: { oneOf: QUERY_SHAPES, required: true, description: HISTORY_LOCATE_WORDS.q },
         range: { type: 'string', description: HISTORY_RANGE_WORDS },
       },
       output: TEXT_OUTPUT,

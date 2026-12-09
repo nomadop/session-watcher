@@ -169,9 +169,9 @@ const rangesOf = (numbers) => {
 };
 
 describe('prepareHandoff', () => {
-  test('a prepared handoff answers with the retained ready shape and persists what the tiers keep', () => {
+  test('a prepared handoff answers with the retained ready shape and persists what the tiers keep', async () => {
     const { watcher, store } = compose({ measurement: PATHS() });
-    const result = watcher.prepareHandoff({ summary: 'carry the auth refactor over', nextTask: 'finish token refresh' });
+    const result = await watcher.prepareHandoff({ summary: 'carry the auth refactor over', nextTask: 'finish token refresh' });
     assert.equal(result.status, 'ready');
     assert.deepEqual(Object.keys(result).sort(), ['instruction', 'kept_paths', 'kept_tokens', 'load_token', 'status', 'summary_tokens']);
     assert.equal(result.kept_paths, 4);
@@ -211,9 +211,9 @@ describe('prepareHandoff', () => {
     assert.equal(previous.g, 700);
   });
 
-  test('each kept file carries the ranges its tier selects by the rule selectHeldLines gives, and each skill at A is kept', () => {
+  test('each kept file carries the ranges its tier selects by the rule selectHeldLines gives, and each skill at A is kept', async () => {
     const { watcher, store } = compose({ measurement: PATHS() });
-    const result = watcher.prepareHandoff({ summary: 'tiers' });
+    const result = await watcher.prepareHandoff({ summary: 'tiers' });
     const { entries, skills } = payloadOf(handoffRow(store, result.load_token));
     assert.deepEqual(skills, ['tdd'], 'the skill at A, and not the one at N');
     assert.deepEqual(entries.map(entry => entry.path), [abs('src/a.js'), abs('src/render.js'), abs('src/long.js'), abs('src/wide.js')],
@@ -238,10 +238,10 @@ describe('prepareHandoff', () => {
     assert.equal(entry.symbolRanges, undefined);
   });
 
-  test('a held view bounds the kept set: a resource it lacks is neither kept nor counted, a file takes the lines the view holds and a skill is kept where the view holds it', () => {
+  test('a held view bounds the kept set: a resource it lacks is neither kept nor counted, a file takes the lines the view holds and a skill is kept where the view holds it', async () => {
     const view = skills => ({ paths: new Map([[abs('src/a.js'), [1, 2]], [abs('src/render.js'), [5, 6, 7]]]), skills: new Map(skills) });
     const { watcher, store } = compose({ measurement: PATHS() });
-    const bounded = watcher.prepareHandoff({ summary: 'bounded', held: view([]) });
+    const bounded = await watcher.prepareHandoff({ summary: 'bounded', held: view([]) });
     const row = payloadOf(handoffRow(store, bounded.load_token));
     assert.deepEqual(row.entries.map(entry => [entry.path, entry.lines]), [[abs('src/a.js'), [[1, 2]]], [abs('src/render.js'), [[5, 5]]]],
       'a.js keeps the two lines the view holds of its three held now');
@@ -249,66 +249,66 @@ describe('prepareHandoff', () => {
     assert.equal(bounded.kept_paths, 2);
     assert.equal(bounded.kept_tokens, 400 + 150, 'the contributions of the two files in the view alone');
 
-    const withSkill = watcher.prepareHandoff({ summary: 'bounded', held: view([['tdd', 'the skill text']]) });
+    const withSkill = await watcher.prepareHandoff({ summary: 'bounded', held: view([['tdd', 'the skill text']]) });
     assert.deepEqual(payloadOf(handoffRow(store, withSkill.load_token)).skills, ['tdd']);
     assert.equal(withSkill.kept_tokens, 400 + 150 + 120);
 
-    const revised = watcher.prepareHandoff({ loadToken: bounded.load_token, held: view([]) });
+    const revised = await watcher.prepareHandoff({ loadToken: bounded.load_token, held: view([]) });
     assert.equal(revised.kept_tokens, bounded.kept_tokens, 'a revision is bounded as a new handoff is');
     assert.deepEqual(payloadOf(handoffRow(store, bounded.load_token)).entries.map(entry => entry.path), [abs('src/a.js'), abs('src/render.js')]);
   });
 
-  test('each file that is not at N is read from the disk once', () => {
+  test('each file that is not at N is read from the disk once', async () => {
     const { watcher } = compose({ measurement: PATHS() });
     diskReads = [];
-    watcher.prepareHandoff({ summary: 'one read each' });
+    await watcher.prepareHandoff({ summary: 'one read each' });
     assert.deepEqual([...diskReads].sort(), [
       abs('src/a.js'), abs('src/gone.js'), abs('src/long.js'), abs('src/past-end.js'), abs('src/render.js'), abs('src/wide.js'),
     ]);
   });
 
-  test('a watcher with no selection or no text reader keeps no file and still keeps its skills and contribution', () => {
+  test('a watcher with no selection or no text reader keeps no file and still keeps its skills and contribution', async () => {
     const { watcher, store } = compose({ measurement: PATHS() });
     watcher._selectLines = null;
-    const result = watcher.prepareHandoff({ summary: 'no selection' });
+    const result = await watcher.prepareHandoff({ summary: 'no selection' });
     assert.deepEqual(payloadOf(handoffRow(store, result.load_token)), { entries: [], skills: ['tdd'] });
     assert.equal(result.kept_paths, 0);
     assert.equal(result.kept_tokens, 835);
   });
 
-  test('before a measurement point has entered the resources the contribution is zero', () => {
+  test('before a measurement point has entered the resources the contribution is zero', async () => {
     const state = resources([
       { key: abs('src/a.js'), tier: 'A', held: [1, 2, 3], bContribution: null },
       { key: SKILL, tier: 'A', bContribution: null },
     ]);
     const { watcher, store } = compose({ state });
-    const result = watcher.prepareHandoff({ summary: 'no point yet' });
+    const result = await watcher.prepareHandoff({ summary: 'no point yet' });
     assert.equal(result.kept_tokens, 0);
     assert.equal(handoffRow(store, result.load_token).kept_tokens, 0);
     assert.equal(payloadOf(handoffRow(store, result.load_token)).entries.length, 1, 'what is kept does not wait for a point');
   });
 
-  test('input validation rejects before any write', () => {
+  test('input validation rejects before any write', async () => {
     const { watcher, store } = compose();
-    assert.equal(watcher.prepareHandoff({ summary: '' }).error, 'summary_required');
-    assert.equal(watcher.prepareHandoff({ summary: 'x'.repeat(10001) }).error, 'summary_too_long');
-    assert.equal(watcher.prepareHandoff({ summary: 'x', nextTask: 'y'.repeat(2001) }).error, 'next_task_too_long');
+    assert.equal((await watcher.prepareHandoff({ summary: '' })).error, 'summary_required');
+    assert.equal((await watcher.prepareHandoff({ summary: 'x'.repeat(10001) })).error, 'summary_too_long');
+    assert.equal((await watcher.prepareHandoff({ summary: 'x', nextTask: 'y'.repeat(2001) })).error, 'next_task_too_long');
 
     // A new handoff names its summary itself; the instruction answers with the way out.
-    const noSummary = watcher.prepareHandoff({});
+    const noSummary = await watcher.prepareHandoff({});
     assert.equal(noSummary.error, 'summary_required');
     assert.equal(noSummary.status, 'error');
     assert.match(noSummary.instruction, /load_token/);
-    assert.equal(watcher.prepareHandoff({ summary: null }).error, 'summary_required');
-    assert.equal(watcher.prepareHandoff().error, 'summary_required');
+    assert.equal((await watcher.prepareHandoff({ summary: null })).error, 'summary_required');
+    assert.equal((await watcher.prepareHandoff()).error, 'summary_required');
     assert.equal(countHandoffs(store), 0);
   });
 
-  test('an empty next task is stored as NULL and the reply is otherwise the one an omitted next task gets', () => {
+  test('an empty next task is stored as NULL and the reply is otherwise the one an omitted next task gets', async () => {
     const { watcher, store } = compose();
-    const omitted = watcher.prepareHandoff({ summary: 'same words' });
+    const omitted = await watcher.prepareHandoff({ summary: 'same words' });
     assert.equal(omitted.status, 'ready');
-    const empty = watcher.prepareHandoff({ summary: 'same words', nextTask: '' });
+    const empty = await watcher.prepareHandoff({ summary: 'same words', nextTask: '' });
     assert.equal(empty.status, 'ready');
     assert.equal(handoffRow(store, empty.load_token).next_task, null);
     assert.equal(handoffRow(store, omitted.load_token).next_task, null);
@@ -318,33 +318,33 @@ describe('prepareHandoff', () => {
     assert.equal(countHandoffs(store), 2);
   });
 
-  test('a secret in the summary never reaches the stored row or the token', () => {
+  test('a secret in the summary never reaches the stored row or the token', async () => {
     const { watcher, store } = compose();
-    const result = watcher.prepareHandoff({ summary: 'token is sk-abcdefghijklmnopqrstuv now' });
+    const result = await watcher.prepareHandoff({ summary: 'token is sk-abcdefghijklmnopqrstuv now' });
     const row = handoffRow(store, result.load_token);
     assert.equal(row.summary.includes('sk-abcdefghij'), false);
     assert.match(row.summary, /\[REDACTED\]/);
     assert.equal(result.load_token.includes('sk'), false);
   });
 
-  test('re-issuing against an existing token revises it in place', () => {
+  test('re-issuing against an existing token revises it in place', async () => {
     const { watcher, store } = compose();
-    const first = watcher.prepareHandoff({ summary: 'first summary' });
-    const again = watcher.prepareHandoff({ summary: 'second summary', loadToken: first.load_token });
+    const first = await watcher.prepareHandoff({ summary: 'first summary' });
+    const again = await watcher.prepareHandoff({ summary: 'second summary', loadToken: first.load_token });
     assert.equal(again.load_token, first.load_token);
     assert.equal(countHandoffs(store), 1);
     assert.equal(handoffRow(store, first.load_token).summary, 'second summary');
   });
 
-  test('an unknown token is reported rather than silently minting a new handoff', () => {
+  test('an unknown token is reported rather than silently minting a new handoff', async () => {
     const { watcher, store } = compose();
-    const result = watcher.prepareHandoff({ summary: 'x', loadToken: 'no-such-token' });
+    const result = await watcher.prepareHandoff({ summary: 'x', loadToken: 'no-such-token' });
     assert.equal(result.error, 'token_not_found');
     assert.equal(countHandoffs(store), 0);
   });
 });
 
-describe('prepareHandoff revision', () => {
+describe('prepareHandoff revision', async () => {
   const TEXT_COLUMNS = ['summary', 'next_task', 'summary_tokens', 'search_terms'];
   const PATHS_COLUMNS = [
     'paths_to_keep', 'kept_tokens', 'prepared_at_turn', 'previous_stats', 'bucket_snapshot', 'transcript_path',
@@ -379,37 +379,37 @@ describe('prepareHandoff revision', () => {
     ],
   });
 
-  function fixture() {
+  async function fixture() {
     const producer = compose({ sessionId: 'sid-producer', measurement: PATHS(), state: producerState() });
     const patcher = compose({ sessionId: 'sid-patcher', store: producer.store, measurement: patcherMeasurement(), state: patcherState(), projectId: otherProject() });
-    const prepared = producer.watcher.prepareHandoff({ summary: STORED_SUMMARY, nextTask: STORED_NEXT_TASK });
+    const prepared = await producer.watcher.prepareHandoff({ summary: STORED_SUMMARY, nextTask: STORED_NEXT_TASK });
     assert.equal(prepared.status, 'ready', JSON.stringify(prepared));
     const token = prepared.load_token;
     return { producer, patcher, store: producer.store, token, before: () => handoffRow(producer.store, token) };
   }
 
   // What create mode stores under the patcher's policy, measurement and tiers: the oracle for a recomputed unit.
-  function createdByPatcher(input) {
+  async function createdByPatcher(input) {
     const reference = compose({ sessionId: 'sid-patcher', measurement: patcherMeasurement(), state: patcherState(), projectId: otherProject() });
-    const out = reference.watcher.prepareHandoff(input);
+    const out = await reference.watcher.prepareHandoff(input);
     assert.equal(out.status, 'ready', JSON.stringify(out));
     return { reply: out, row: handoffRow(reference.store, out.load_token) };
   }
 
-  test('the two measurements differ in every column a unit recomputes', () => {
-    const { before } = fixture();
-    const created = createdByPatcher({ summary: STORED_SUMMARY, nextTask: STORED_NEXT_TASK }).row;
+  test('the two measurements differ in every column a unit recomputes', async () => {
+    const { before } = await fixture();
+    const created = (await createdByPatcher({ summary: STORED_SUMMARY, nextTask: STORED_NEXT_TASK })).row;
     for (const column of ['summary_tokens', 'kept_tokens', 'prepared_at_turn', 'previous_stats', 'bucket_snapshot', 'transcript_path']) {
       assert.notEqual(created[column], before()[column], `${column} would move if a unit recomputed it`);
     }
     assert.notDeepEqual(payloadOf(created).entries, payloadOf(before()).entries, 'the entries would move if they were re-derived');
   });
 
-  test('a call with only the token takes the files and skills afresh from the tiers and keeps the text and the identity', () => {
-    const { patcher, token, before, store } = fixture();
+  test('a call with only the token takes the files and skills afresh from the tiers and keeps the text and the identity', async () => {
+    const { patcher, token, before, store } = await fixture();
     const stored = before();
-    const oracle = createdByPatcher({ summary: STORED_SUMMARY, nextTask: STORED_NEXT_TASK }).row;
-    const reply = patcher.watcher.prepareHandoff({ loadToken: token });
+    const oracle = (await createdByPatcher({ summary: STORED_SUMMARY, nextTask: STORED_NEXT_TASK })).row;
+    const reply = await patcher.watcher.prepareHandoff({ loadToken: token });
     const after = before();
 
     assert.equal(reply.status, 'ready', JSON.stringify(reply));
@@ -429,12 +429,12 @@ describe('prepareHandoff revision', () => {
     assert.equal(countHandoffs(store), 1);
   });
 
-  test('a summary patch moves the text unit and the paths unit, and keeps its token', () => {
-    const { patcher, token, before } = fixture();
+  test('a summary patch moves the text unit and the paths unit, and keeps its token', async () => {
+    const { patcher, token, before } = await fixture();
     const stored = before();
     const summary = '认证中间件重构 and the quarantine of the payment gateway';
-    const oracle = createdByPatcher({ summary, nextTask: STORED_NEXT_TASK }).row;
-    const reply = patcher.watcher.prepareHandoff({ loadToken: token, summary });
+    const oracle = (await createdByPatcher({ summary, nextTask: STORED_NEXT_TASK })).row;
+    const reply = await patcher.watcher.prepareHandoff({ loadToken: token, summary });
     const after = before();
 
     assert.deepEqual(reply.patched, ['summary', 'paths_to_keep', 'skills_to_keep']);
@@ -446,9 +446,9 @@ describe('prepareHandoff revision', () => {
     assert.equal(countHandoffs(patcher.store), 1);
   });
 
-  test('a secret in a patched summary or next task never reaches the stored row', () => {
-    const { patcher, token, before } = fixture();
-    const reply = patcher.watcher.prepareHandoff({
+  test('a secret in a patched summary or next task never reaches the stored row', async () => {
+    const { patcher, token, before } = await fixture();
+    const reply = await patcher.watcher.prepareHandoff({
       loadToken: token, summary: 'token is sk-abcdefghijklmnopqrstuv now', nextTask: 'use ghp_abcdefghijklmnopqrstuvwxyz',
     });
     assert.equal(reply.status, 'ready');
@@ -459,12 +459,12 @@ describe('prepareHandoff revision', () => {
     assert.equal(after.next_task.includes('ghp_abcdefghij'), false);
   });
 
-  test('a next task patch re-weighs the stored summary and rebuilds the search terms; an empty one clears it', () => {
-    const { patcher, token, before } = fixture();
+  test('a next task patch re-weighs the stored summary and rebuilds the search terms; an empty one clears it', async () => {
+    const { patcher, token, before } = await fixture();
     const stored = before();
     const nextTask = '修复令牌刷新逻辑';
-    const oracle = createdByPatcher({ summary: STORED_SUMMARY, nextTask }).row;
-    const reply = patcher.watcher.prepareHandoff({ loadToken: token, nextTask });
+    const oracle = (await createdByPatcher({ summary: STORED_SUMMARY, nextTask })).row;
+    const reply = await patcher.watcher.prepareHandoff({ loadToken: token, nextTask });
     const after = before();
 
     assert.deepEqual(reply.patched, ['next_task', 'paths_to_keep', 'skills_to_keep']);
@@ -474,46 +474,46 @@ describe('prepareHandoff revision', () => {
     assert.notEqual(after.search_terms, stored.search_terms);
     assert.equal(after.summary_tokens, oracle.summary_tokens, 'weighed under the calling watcher\'s policy');
 
-    const cleared = patcher.watcher.prepareHandoff({ loadToken: token, nextTask: '' });
+    const cleared = await patcher.watcher.prepareHandoff({ loadToken: token, nextTask: '' });
     assert.deepEqual(cleared.patched, ['next_task', 'paths_to_keep', 'skills_to_keep']);
     assert.equal(before().next_task, null);
     assert.equal(before().summary, STORED_SUMMARY);
-    assert.equal(before().search_terms, createdByPatcher({ summary: STORED_SUMMARY }).row.search_terms);
+    assert.equal(before().search_terms, (await createdByPatcher({ summary: STORED_SUMMARY })).row.search_terms);
   });
 
-  test('an explicit null is not passed, and an empty token is no token', () => {
-    const { patcher, token, before } = fixture();
-    const text = patcher.watcher.prepareHandoff({ loadToken: token, summary: 'only words', nextTask: null });
+  test('an explicit null is not passed, and an empty token is no token', async () => {
+    const { patcher, token, before } = await fixture();
+    const text = await patcher.watcher.prepareHandoff({ loadToken: token, summary: 'only words', nextTask: null });
     assert.deepEqual(text.patched, ['summary', 'paths_to_keep', 'skills_to_keep']);
     assert.equal(before().next_task, STORED_NEXT_TASK, 'a null next task clears nothing');
 
-    const next = patcher.watcher.prepareHandoff({ loadToken: token, summary: null, nextTask: 'a later task' });
+    const next = await patcher.watcher.prepareHandoff({ loadToken: token, summary: null, nextTask: 'a later task' });
     assert.deepEqual(next.patched, ['next_task', 'paths_to_keep', 'skills_to_keep']);
     assert.equal(before().summary, 'only words', 'a null summary keeps the stored summary');
 
-    const created = patcher.watcher.prepareHandoff({ loadToken: '', summary: 'a new handoff' });
+    const created = await patcher.watcher.prepareHandoff({ loadToken: '', summary: 'a new handoff' });
     assert.equal(created.status, 'ready');
     assert.notEqual(created.load_token, token);
     assert.equal('patched' in created, false);
     assert.equal(countHandoffs(patcher.store), 2);
   });
 
-  test('a revision is checked as create mode checks what it passes, and an error writes nothing', () => {
-    const { patcher, token, before } = fixture();
+  test('a revision is checked as create mode checks what it passes, and an error writes nothing', async () => {
+    const { patcher, token, before } = await fixture();
     const stored = before();
-    const answer = (input) => patcher.watcher.prepareHandoff({ loadToken: token, ...input }).error;
-    assert.equal(answer({ summary: '' }), 'summary_required');
-    assert.equal(answer({ summary: 'x'.repeat(10001) }), 'summary_too_long');
-    assert.equal(answer({ nextTask: 'y'.repeat(2001) }), 'next_task_too_long');
-    assert.equal(answer({ summary: 'fine', nextTask: 'y'.repeat(2001) }), 'next_task_too_long', 'one bad value stops the whole revision');
+    const answer = async (input) => (await patcher.watcher.prepareHandoff({ loadToken: token, ...input })).error;
+    assert.equal(await answer({ summary: '' }), 'summary_required');
+    assert.equal(await answer({ summary: 'x'.repeat(10001) }), 'summary_too_long');
+    assert.equal(await answer({ nextTask: 'y'.repeat(2001) }), 'next_task_too_long');
+    assert.equal(await answer({ summary: 'fine', nextTask: 'y'.repeat(2001) }), 'next_task_too_long', 'one bad value stops the whole revision');
     assert.deepEqual(before(), stored);
     assert.equal(countHandoffs(patcher.store), 1);
   });
 
-  test('an unknown token answers token_not_found before any input is validated', () => {
-    const { patcher } = fixture();
+  test('an unknown token answers token_not_found before any input is validated', async () => {
+    const { patcher } = await fixture();
     for (const input of [{}, { summary: '' }, { summary: 'x'.repeat(10001) }]) {
-      const reply = patcher.watcher.prepareHandoff({ loadToken: 'no-such-token', ...input });
+      const reply = await patcher.watcher.prepareHandoff({ loadToken: 'no-such-token', ...input });
       assert.equal(reply.error, 'token_not_found', JSON.stringify(input));
     }
     assert.equal(countHandoffs(patcher.store), 1);
@@ -521,7 +521,7 @@ describe('prepareHandoff revision', () => {
 
   describe('a delivered token', () => {
     async function delivered() {
-      const f = fixture();
+      const f = await fixture();
       const consumer = compose({ sessionId: 'sid-consumer', store: f.store }).watcher;
       assert.equal((await consumer.deliverHandoff({ loadToken: f.token })).found, true);
       assert.notEqual(f.before().delivered_at, null);
@@ -531,8 +531,8 @@ describe('prepareHandoff revision', () => {
     test('without a summary answers the create-mode error and adds no row', async () => {
       const { patcher, token, store, before } = await delivered();
       const stored = before();
-      assert.equal(patcher.watcher.prepareHandoff({ loadToken: token, nextTask: 'x' }).error, 'summary_required');
-      assert.equal(patcher.watcher.prepareHandoff({ loadToken: token }).error, 'summary_required');
+      assert.equal((await patcher.watcher.prepareHandoff({ loadToken: token, nextTask: 'x' })).error, 'summary_required');
+      assert.equal((await patcher.watcher.prepareHandoff({ loadToken: token })).error, 'summary_required');
       assert.equal(countHandoffs(store), 1);
       assert.deepEqual(before(), stored);
     });
@@ -540,7 +540,7 @@ describe('prepareHandoff revision', () => {
     test('with a summary inserts a new row under a new token, from the tiers in force and carrying nothing over', async () => {
       const { patcher, token, store, before } = await delivered();
       const stored = before();
-      const reply = patcher.watcher.prepareHandoff({ loadToken: token, summary: 'a fresh handoff' });
+      const reply = await patcher.watcher.prepareHandoff({ loadToken: token, summary: 'a fresh handoff' });
       assert.equal(reply.status, 'ready', JSON.stringify(reply));
       assert.notEqual(reply.load_token, token);
       assert.equal('patched' in reply, false, 'a create-mode reply has no patched');
@@ -554,17 +554,17 @@ describe('prepareHandoff revision', () => {
     });
   });
 
-  test('a revision whose write finds the row delivered in the meantime falls to create mode', (t) => {
-    const { patcher, token, store, before } = fixture();
+  test('a revision whose write finds the row delivered in the meantime falls to create mode', async (t) => {
+    const { patcher, token, store, before } = await fixture();
     const stored = before();
 
     t.mock.method(store, 'updateHandoff', () => false, { times: 1 });
-    const bare = patcher.watcher.prepareHandoff({ loadToken: token });
+    const bare = await patcher.watcher.prepareHandoff({ loadToken: token });
     assert.equal(bare.error, 'summary_required');
     assert.equal(countHandoffs(store), 1);
 
     t.mock.method(store, 'updateHandoff', () => false, { times: 1 });
-    const whole = patcher.watcher.prepareHandoff({ loadToken: token, summary: 'a summary' });
+    const whole = await patcher.watcher.prepareHandoff({ loadToken: token, summary: 'a summary' });
     assert.equal(whole.status, 'ready');
     assert.notEqual(whole.load_token, token);
     assert.equal('patched' in whole, false);
@@ -572,37 +572,37 @@ describe('prepareHandoff revision', () => {
     assert.deepEqual(before(), stored, 'the row the revision missed is untouched');
   });
 
-  test('after a summary patch the handoff answers to its new words and no longer to its old ones; a call with only the token changes nothing', (t) => {
-    const { producer, patcher, token, store } = fixture();
+  test('after a summary patch the handoff answers to its new words and no longer to its old ones; a call with only the token changes nothing', async (t) => {
+    const { producer, patcher, token, store } = await fixture();
     if (!store.ftsAvailable) return t.skip('FTS5 unavailable');
     const search = (query) => producer.watcher.searchHandoffs({ query });
     assert.equal(search('refactor').found, true, 'precondition: the old word finds the handoff');
     const beforeRescore = search('refactor');
 
-    patcher.watcher.prepareHandoff({ loadToken: token });
+    await patcher.watcher.prepareHandoff({ loadToken: token });
     assert.deepEqual(search('refactor'), beforeRescore);
 
-    patcher.watcher.prepareHandoff({ loadToken: token, summary: 'quarantine the payment gateway' });
+    await patcher.watcher.prepareHandoff({ loadToken: token, summary: 'quarantine the payment gateway' });
     const found = search('gateway');
     assert.equal(found.found, true);
     assert.deepEqual(found.results.map(result => result.load_token), [token]);
     assert.deepEqual(search('refactor'), { found: false });
   });
 
-  test('a stored payload that does not parse is replaced by the one the tiers give, since a revision reads none', () => {
-    const { patcher, token, before } = fixture();
+  test('a stored payload that does not parse is replaced by the one the tiers give, since a revision reads none', async () => {
+    const { patcher, token, before } = await fixture();
     const { store } = patcher;
     store._db.prepare('UPDATE handoff SET paths_to_keep = ? WHERE load_token = ?').run('{not json', token);
-    const reply = patcher.watcher.prepareHandoff({ loadToken: token });
+    const reply = await patcher.watcher.prepareHandoff({ loadToken: token });
     assert.equal(reply.status, 'ready');
     assert.deepEqual(payloadOf(before()).entries.map(entry => entry.path), [abs('notes.md')]);
   });
 });
 
 describe('searchHandoffs', () => {
-  test('a search returns the retained shape and performs no write', () => {
+  test('a search returns the retained shape and performs no write', async () => {
     const { watcher, store } = compose();
-    const prepared = watcher.prepareHandoff({ summary: 'refactor the auth middleware', nextTask: 'fix token refresh' });
+    const prepared = await watcher.prepareHandoff({ summary: 'refactor the auth middleware', nextTask: 'fix token refresh' });
     const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
     const before = countLoads(store);
     const found = consumer.searchHandoffs({ query: 'middleware' });
@@ -617,9 +617,9 @@ describe('searchHandoffs', () => {
     }
   });
 
-  test('a query with no match answers found false', () => {
+  test('a query with no match answers found false', async () => {
     const { watcher, store } = compose();
-    watcher.prepareHandoff({ summary: 'refactor the auth middleware' });
+    await watcher.prepareHandoff({ summary: 'refactor the auth middleware' });
     const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
     const result = consumer.searchHandoffs({ query: 'zzzunmatchedzzz' });
     assert.equal(result.found, false);
@@ -632,7 +632,7 @@ describe('deliverHandoff', () => {
       measurement: measurementWith([{ path: join(project, 'notes.md'), tokens: 200, lastTurn: 9, fullSnapshot: false, lineNumbers: [1, 2, 3] }]),
       state: resources([{ key: abs('notes.md'), tier: 'A', held: [1, 2, 3], bContribution: 200 }, { key: SKILL, tier: 'A', bContribution: 10 }]),
     });
-    const prepared = watcher.prepareHandoff({ summary: 'carry over the alpha work', nextTask: 'do beta next' });
+    const prepared = await watcher.prepareHandoff({ summary: 'carry over the alpha work', nextTask: 'do beta next' });
     const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
     const delivered = await consumer.deliverHandoff({ loadToken: prepared.load_token });
     assert.equal(delivered.found, true);
@@ -658,7 +658,7 @@ describe('deliverHandoff', () => {
 
   test('a stored entry with no lines reaches the consumer as its path alone, whatever symbol fields it stored, and no file is read for it', async () => {
     const { watcher, store } = compose();
-    const prepared = watcher.prepareHandoff({ summary: 'older shape' });
+    const prepared = await watcher.prepareHandoff({ summary: 'older shape' });
     const stored = JSON.parse(handoffRow(store, prepared.load_token).paths_to_keep);
     stored.paths = [
       { path: abs('src/a.js'), lines: [[1, 2]], hp: 'x' },
@@ -673,7 +673,7 @@ describe('deliverHandoff', () => {
 
   test('a same-session retry recomposes the response and records a second attempt', async () => {
     const { watcher, store } = compose();
-    const prepared = watcher.prepareHandoff({ summary: 'retry me' });
+    const prepared = await watcher.prepareHandoff({ summary: 'retry me' });
     const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
     const first = await consumer.deliverHandoff({ loadToken: prepared.load_token });
     const second = await consumer.deliverHandoff({ loadToken: prepared.load_token });
@@ -690,7 +690,7 @@ describe('deliverHandoff', () => {
 
   test('auto-match with a unique pending handoff delivers it', async () => {
     const { watcher, store } = compose();
-    const prepared = watcher.prepareHandoff({ summary: 'the only pending one' });
+    const prepared = await watcher.prepareHandoff({ summary: 'the only pending one' });
     const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
     const delivered = await consumer.deliverHandoff();
     assert.equal(delivered.found, true);
@@ -706,8 +706,8 @@ describe('deliverHandoff', () => {
 
   test('auto-match ambiguity lists candidates and performs no write', async () => {
     const { watcher, store } = compose();
-    const first = watcher.prepareHandoff({ summary: 'first pending', nextTask: 'do the first thing' });
-    const second = watcher.prepareHandoff({ summary: 'second pending', nextTask: 'do the second thing' });
+    const first = await watcher.prepareHandoff({ summary: 'first pending', nextTask: 'do the first thing' });
+    const second = await watcher.prepareHandoff({ summary: 'second pending', nextTask: 'do the second thing' });
     const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
     const result = await consumer.deliverHandoff();
     assert.equal(result.found, false);
@@ -727,7 +727,7 @@ describe('deliverHandoff', () => {
 
   test('an unavailable delivery write is reported as retryable', async () => {
     const { watcher, store } = compose();
-    const prepared = watcher.prepareHandoff({ summary: 'will fail delivery' });
+    const prepared = await watcher.prepareHandoff({ summary: 'will fail delivery' });
     const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
     const original = store._stmts.insertHandoffLoad;
     store._stmts.insertHandoffLoad = { run() { throw new Error('injected'); } };
@@ -742,9 +742,9 @@ describe('deliverHandoff', () => {
 // The CTP generation a prepared handoff stores is the EPOCH MODEL's, taken from the composition's own resolver.
 // Injecting a version the real table never uses is what proves no consumer substitutes a fallback or a
 // hard-coded constant: if anything but the resolver answered, the row could not read 7.
-test('prepareHandoff persists the injected policy version as bucket_snapshot.ctp_version', () => {
+test('prepareHandoff persists the injected policy version as bucket_snapshot.ctp_version', async () => {
   const { watcher, store } = compose({ policyVersion: 7 });
-  const out = watcher.prepareHandoff({ summary: 'injected policy version', nextTask: null });
+  const out = await watcher.prepareHandoff({ summary: 'injected policy version', nextTask: null });
   assert.equal(out.status, 'ready', JSON.stringify(out));
   const row = store._db.prepare('SELECT bucket_snapshot FROM handoff WHERE load_token = ?').get(out.load_token);
   const snapshot = JSON.parse(row.bucket_snapshot);

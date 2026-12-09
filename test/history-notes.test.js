@@ -375,9 +375,11 @@ test('a range that holds no block and no such row is written back as it was give
 });
 
 test('a label outside the lineage and a row of no member are errors with their facts, and an unreadable log of a row address is a failure to read', async () => {
-  const lineage = [seedSlots('err-a', 2), member('err-gone', { locator: 'err-gone' })];
+  const { events, records } = slotsLog('err-a', 2);
+  const lineage = [seed('err-a', events, records, { window: { after: null, through: events[3].time } }), member('err-gone', { locator: 'err-gone' })];
   await assert.rejects(() => read(lineage, 'S9'), error => error.code === 'label_out_of_range' && error.label === 'S9' && error.count === 2);
-  await assert.rejects(() => read(lineage, 'S1:0'), error => error.code === 'row_unplaced' && error.label === 'S1' && error.row === 0 && error.covers.from === 1);
+  await assert.rejects(() => read(lineage, 'S1:5'), error => error.code === 'row_unplaced' && error.label === 'S1' && error.row === 5
+    && error.covers.from === 1 && error.covers.to === 3, 'a row of the log after the member\'s createdAt');
   await assert.rejects(() => read(lineage, 'S2:5'), error => error.code === 'source_unreadable' && error.label === 'S2');
 });
 

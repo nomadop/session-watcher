@@ -54,8 +54,8 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.12.3",
-      description: "Local Claude Code context-cost monitor, transcript replay, buckets, and handoff",
+      version: "0.12.4",
+      description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
       type: "module",
       license: "MIT",
       author: "Longju Cheng",
@@ -71,8 +71,11 @@ var init_package = __esm({
         "claude-code",
         "context-window",
         "prompt-caching",
-        "transcript-replay",
+        "long-running-sessions",
+        "context-management",
+        "session-handoff",
         "handoff",
+        "transcript-replay",
         "mcp",
         "developer-tools"
       ],
@@ -138,7 +141,7 @@ var init_version = __esm({
 });
 
 // lib/constants.js
-var RECENT_STOP_EVENTS_LIMIT, RECENT_PROCESSED_HOOK_IDS_LIMIT, SHORT_CACHE_TTL, LONG_CACHE_TTL, DEFAULT_CACHE_TTL, PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, LOCATE_CANDIDATES, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS, C_CUE_TEXT_CHARS, SLOT_CUE_CHARS, SLOT_SEGMENTATION, SEALED_HEAD_MARK, LOADED_LEAD_MARK, U_TEXT_TOKENS, HISTORY_ROW_TOKENS, HISTORY_GREP_ROWS, HISTORY_GREP_NEIGHBOR_BLOCKS;
+var RECENT_STOP_EVENTS_LIMIT, RECENT_PROCESSED_HOOK_IDS_LIMIT, SHORT_CACHE_TTL, LONG_CACHE_TTL, DEFAULT_CACHE_TTL, PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, LOCATE_CANDIDATES, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS, C_CUE_TEXT_CHARS, SLOT_CUE_CHARS, SLOT_SEGMENTATION, SEALED_HEAD_MARK, LOADED_LEAD_MARK, U_TEXT_TOKENS, HISTORY_ROW_TOKENS, HISTORY_GREP_ROWS, HISTORY_GREP_NEIGHBOR_BLOCKS, KEYWORD_MAX_UNITS, KEYWORDS_TOKEN_BUDGET;
 var init_constants = __esm({
   "lib/constants.js"() {
     RECENT_STOP_EVENTS_LIMIT = 32;
@@ -268,6 +271,8 @@ var init_constants = __esm({
     HISTORY_ROW_TOKENS = U_TEXT_TOKENS;
     HISTORY_GREP_ROWS = 30;
     HISTORY_GREP_NEIGHBOR_BLOCKS = 1;
+    KEYWORD_MAX_UNITS = HISTORY_GREP_ROWS / 3;
+    KEYWORDS_TOKEN_BUDGET = 1e3;
   }
 });
 
@@ -396,6 +401,90 @@ var init_cue = __esm({
   }
 });
 
+// lib/member-rows.js
+function memberRowInterval(observations, { createdAt } = {}) {
+  const late2 = createdAt === void 0 ? -1 : observations.findIndex((observation) => observation.timestamp != null && observation.timestamp > createdAt);
+  const end = late2 < 0 ? observations.length : late2;
+  let boundary = -1;
+  for (let i2 = 0; i2 < end; i2++) if (observations[i2].type === "epoch-boundary") boundary = i2;
+  const frame = observations.slice(boundary + 1, end).find((observation) => observation.frame === HANDOFF_FRAME);
+  const stop2 = Math.min(frame?.sourceOrdinal ?? Infinity, late2 < 0 ? Infinity : observations[late2].sourceOrdinal);
+  return { from: boundary < 0 ? -Infinity : observations[boundary].sourceOrdinal, to: stop2 - 1 };
+}
+var TURN_SKELETON_TOOL, PREPARE_HANDOFF_TOOL, HANDOFF_FRAME, REPLAY_FRAME, isHandoffFrameCall, holdsRow;
+var init_member_rows = __esm({
+  "lib/member-rows.js"() {
+    TURN_SKELETON_TOOL = "get_turn_skeleton";
+    PREPARE_HANDOFF_TOOL = "prepare_handoff";
+    HANDOFF_FRAME = "handoff";
+    REPLAY_FRAME = "replay";
+    isHandoffFrameCall = (name2) => name2.endsWith(TURN_SKELETON_TOOL) || name2.endsWith(PREPARE_HANDOFF_TOOL);
+    holdsRow = ({ from, to }, row) => from <= row && row <= to;
+  }
+});
+
+// lib/history-range.js
+function parseHistoryRange(text) {
+  if (typeof text !== "string" || !HISTORY_RANGE_PATTERN.test(text)) return null;
+  const [head, tail] = text.split("-");
+  const from = parseEnd(head);
+  if (tail === void 0) return { from, to: { ...from } };
+  return { from, to: ROW_RE.test(tail) ? { label: from.label, row: Number(tail) } : parseEnd(tail) };
+}
+function formatResolvedRange({ from, to }) {
+  if (from.label === to.label && from.row === null && to.row === null) return from.label;
+  if (from.label === to.label && from.row !== null && to.row !== null) {
+    return from.row === to.row ? formatAddress(from.label, from.row) : formatBlockRange(from.label, from.row, to.row);
+  }
+  const end = ({ label, row }) => row === null ? label : formatAddress(label, row);
+  return `${end(from)}-${end(to)}`;
+}
+async function resolveEnd({ label, row }, entry, sources, intervalOf) {
+  if (row === null) return { label, index: entry.index, row: null };
+  const members = sources.filter((source) => source.sourceLocator === entry.sourceLocator);
+  const intervals = await Promise.all(members.map(intervalOf));
+  const at = intervals.findIndex((interval) => holdsRow(interval, row));
+  if (at < 0) throw addressError("row_unplaced", { label, row, covers: intervals[members.indexOf(entry)].covers });
+  return { label: members[at].label, index: members[at].index, row };
+}
+async function resolveHistoryRange({ from, to }, sources, intervalOf) {
+  const entries = [from, to].map((end) => {
+    const entry = sources.find((source) => source.label === end.label);
+    if (!entry) throw addressError("label_out_of_range", { label: end.label, count: sources.length });
+    return entry;
+  });
+  const resolvedFrom = await resolveEnd(from, entries[0], sources, intervalOf);
+  return { from: resolvedFrom, to: await resolveEnd(to, entries[1], sources, intervalOf) };
+}
+function rangeMeetsBlock({ from, to }, index, a, b) {
+  const lower = larger({ index: from.index, row: from.row ?? -Infinity }, { index, row: a });
+  const upper = smaller({ index: to.index, row: to.row ?? Infinity }, { index, row: b });
+  return atMost(lower, upper);
+}
+var END, HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS, END_RE, ROW_RE, parseEnd, formatAddress, formatBlockRange, addressError, isRowRange, atMost, larger, smaller, rangeHoldsRow;
+var init_history_range = __esm({
+  "lib/history-range.js"() {
+    init_member_rows();
+    END = String.raw`S\d+(?::\d+)?`;
+    HISTORY_RANGE_PATTERN = new RegExp(String.raw`^(?:${END}(?:-${END})?|S\d+:\d+-\d+)$`);
+    HISTORY_RANGE_WORDS = "`S{k}` a whole session of the lineage, `S{k}:{n}` one log row, `S{k}:{a}-{b}` rows a through b; the two ends may sit in different sessions, as in `S2:880-S6:4063` or `S2-S6`. Every address a history tool prints can be passed here as it is. Omit it to cover the whole lineage.";
+    END_RE = /^S(\d+)(?::(\d+))?$/;
+    ROW_RE = /^\d+$/;
+    parseEnd = (text) => {
+      const [, label, row] = END_RE.exec(text);
+      return { label: `S${Number(label)}`, row: row === void 0 ? null : Number(row) };
+    };
+    formatAddress = (label, row) => `${label}:${row}`;
+    formatBlockRange = (label, a, b) => `${label}:${a}-${b}`;
+    addressError = (code, facts) => Object.assign(new Error(code), { code, ...facts });
+    isRowRange = ({ from, to }) => from.row !== null && to.row !== null;
+    atMost = (a, b) => a.index === b.index ? a.row <= b.row : a.index < b.index;
+    larger = (a, b) => atMost(a, b) ? b : a;
+    smaller = (a, b) => atMost(a, b) ? a : b;
+    rangeHoldsRow = (resolved, index, row) => rangeMeetsBlock(resolved, index, row, row);
+  }
+});
+
 // lib/dialogue-fold.js
 function createGroup(role, observation) {
   return {
@@ -494,6 +583,7 @@ function projectDialogue(observations) {
     }
     if (observation.type === "tool-use") {
       openHumanGroup = null;
+      if (observation.frame === REPLAY_FRAME) continue;
       let group = assistantGroups.get(observation.messageId);
       if (!group) {
         group = createGroup("assistant", observation);
@@ -617,12 +707,254 @@ function enumerateDialogueEntities(folds) {
 var rowOf, ENTITY_RANK;
 var init_dialogue_fold = __esm({
   "lib/dialogue-fold.js"() {
+    init_member_rows();
     rowOf = (observation) => ({
       sourceOrdinal: observation.sourceOrdinal,
       sourceEntryId: observation.sourceEntryId || null,
       timestamp: observation.timestamp ?? null
     });
     ENTITY_RANK = { body: 0, call: 1, result: 2 };
+  }
+});
+
+// lib/history-render.js
+function topicText(topic) {
+  const one = topic.trim().replace(/\s+/g, " ");
+  return isWithinRowCap(one) ? one : truncateToTokens(one, HISTORY_ROW_TOKENS, DEFAULT_CTP) + truncationMarker(one.length);
+}
+function renderKeywords({ topics, omitted = 0 }) {
+  return [KEYWORDS_HEADER, ...topics.flatMap(keywordTopicLines), ...omitted > 0 ? [omittedTopicsLine(omitted)] : []].join("\n");
+}
+function rowLines({ address, kind, text, result }) {
+  const named = result === void 0 ? kind : `${kind} (result ${result})`;
+  const prefix = address === null ? `${named}: ` : `${address} ${named}: `;
+  return physicalLines(text).map((line) => prefix + line);
+}
+function windowAround(text, { at, length }, cap) {
+  const fits = (stretch) => charsToTokens(stretch, DEFAULT_CTP) <= cap;
+  let start2 = at;
+  let end = Math.min(text.length, at + length);
+  for (let grew = true; grew; ) {
+    grew = false;
+    if (start2 > 0) {
+      const wider = stepBack(text, start2);
+      if (fits(text.slice(wider, end))) {
+        start2 = wider;
+        grew = true;
+      }
+    }
+    if (end < text.length) {
+      const wider = stepForward(text, end);
+      if (fits(text.slice(start2, wider))) {
+        end = wider;
+        grew = true;
+      }
+    }
+  }
+  return `${start2 > 0 ? "\u2026" : ""}${text.slice(start2, end)}${end < text.length ? "\u2026" : ""}`;
+}
+function printedText({ text, focus, cutFrom }) {
+  if (cutFrom !== void 0) return text + truncationMarker(cutFrom);
+  if (isWithinRowCap(text)) return text;
+  if (focus) return windowAround(text, focus, HISTORY_ROW_TOKENS);
+  return truncateToTokens(text, HISTORY_ROW_TOKENS, DEFAULT_CTP) + truncationMarker(text.length);
+}
+function itemLines(label, item) {
+  if (item.row) return rowOf2(label, item.row);
+  const { block } = item;
+  return [
+    blockHeader(label, block),
+    ...block.opening ? [openingLine(block.opening)] : [],
+    ...[...block.rows].sort(byRow).flatMap((row) => rowOf2(label, row)),
+    ...block.note == null ? [] : noteLines(printedNote(block))
+  ];
+}
+function renderHistory({ members, trailer = [] }) {
+  const parts2 = members.filter(({ items }) => items.length > 0).flatMap(({ label, sourceLabel, items }) => [
+    memberHeader(label, sourceLabel),
+    ...items.map((item) => itemLines(label, item).join("\n"))
+  ]);
+  if (trailer.length > 0) parts2.push(trailer.join("\n"));
+  return parts2.join("\n\n");
+}
+var physicalLines, memberHeader, olderLine, noNotesLine, CUT_LINE, unmatchedLiteralsLine, noHitLine, noNoteMentionsLine, noNoteInRangeLine, outsideLine, notReadLine, KEYWORDS_HEADER, omittedTopicsLine, keywordTopicLines, blockHeader, openingLine, noteLines, isWithinRowCap, stepBack, stepForward, printedNote, rowOf2, byRow;
+var init_history_render = __esm({
+  "lib/history-render.js"() {
+    init_constants();
+    init_history_range();
+    init_token_estimate();
+    init_turn_history_budget();
+    physicalLines = (text) => String(text).replace(/\r\n?/g, "\n").split("\n");
+    memberHeader = (label, sourceLabel) => `${label}  ${sourceLabel}`;
+    olderLine = (range) => `older: ${range}`;
+    noNotesLine = (range) => `no notes in ${range}`;
+    CUT_LINE = "cut: more hits not listed";
+    unmatchedLiteralsLine = (literals) => `no hit in the rows scanned: ${literals.map((literal2) => JSON.stringify(literal2)).join(", ")}`;
+    noHitLine = (range) => `no hit in ${range}`;
+    noNoteMentionsLine = (covered) => `no stored note mentions these${covered === null ? "" : `; notes cover ${covered}`}`;
+    noNoteInRangeLine = (range) => `no stored note in ${range} mentions these`;
+    outsideLine = (range) => `outside ${range}:`;
+    notReadLine = (labels) => `not read: ${labels.join(", ")}`;
+    KEYWORDS_HEADER = "Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass its literals to history_grep as `q`, with the range beside a literal as `range` where one is shown.";
+    omittedTopicsLine = (n) => `${n} older topics not shown.`;
+    keywordTopicLines = ({ topic, literals }) => [
+      topicText(topic),
+      ...literals.map(({ literal: literal2, range }) => range === null ? `  ${literal2}` : `  ${literal2}  ${range}`)
+    ];
+    blockHeader = (label, { start: start2, end, unavailable }) => unavailable ? `${label} (rows unavailable)` : formatBlockRange(label, start2, end);
+    openingLine = (opening) => opening.kind === "delivered" ? "opens on a delivered message" : `continues ${opening.address} U: ${opening.cue}`;
+    noteLines = (note) => physicalLines(note).map((line) => `| ${line}`);
+    isWithinRowCap = (text) => charsToTokens(text, DEFAULT_CTP) <= HISTORY_ROW_TOKENS;
+    stepBack = (text, at) => at >= 2 && /[\uDC00-\uDFFF]/.test(text[at - 1]) && /[\uD800-\uDBFF]/.test(text[at - 2]) ? at - 2 : at - 1;
+    stepForward = (text, at) => at + 2 <= text.length && /[\uD800-\uDBFF]/.test(text[at]) && /[\uDC00-\uDFFF]/.test(text[at + 1]) ? at + 2 : at + 1;
+    printedNote = ({ note, noteFocus }) => noteFocus ? windowAround(note, noteFocus, NOTE_PREVIEW_TOKENS) : note;
+    rowOf2 = (label, row) => rowLines({
+      address: row.row === null ? null : formatAddress(label, row.row),
+      kind: row.kind,
+      text: printedText(row),
+      ...row.result == null ? {} : { result: formatAddress(label, row.result) }
+    });
+    byRow = (a, b) => (a.row === null) - (b.row === null) || (a.row ?? 0) - (b.row ?? 0);
+  }
+});
+
+// lib/handoff-keywords.js
+function literalRefusal(literal2) {
+  if (literal2.trim() === "") return KEYWORD_REASONS.blank;
+  if (/[\r\n]/.test(literal2)) return KEYWORD_REASONS.lineBreak;
+  return isWithinRowCap(literal2) ? null : KEYWORD_REASONS.tooLong;
+}
+function receiveKeywords(keywords, base) {
+  if (keywords === void 0) return { items: [], pending: [] };
+  if (!Array.isArray(keywords)) return { items: [{ refusal: { reason: KEYWORD_REASONS.notArray } }], pending: [] };
+  const seen = /* @__PURE__ */ new Map();
+  for (const { topic, literals } of base) {
+    const key = keywordTopicKey(topic);
+    if (!seen.has(key)) seen.set(key, /* @__PURE__ */ new Set());
+    for (const literal2 of literals) seen.get(key).add(foldAscii(literal2));
+  }
+  const pending = [];
+  const asked = /* @__PURE__ */ new Set();
+  const items = keywords.map((item) => {
+    if (!isObject(item) || typeof item.topic !== "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
+    const { topic } = item;
+    const list = typeof item.literals === "string" ? [item.literals] : item.literals;
+    if (!Array.isArray(list)) return { refusal: { topic, reason: KEYWORD_REASONS.shape } };
+    const key = keywordTopicKey(topic);
+    if (!seen.has(key)) seen.set(key, /* @__PURE__ */ new Set());
+    const entries = [];
+    for (const literal2 of list) {
+      if (typeof literal2 !== "string") {
+        entries.push({ refusal: { topic, literal: literal2, reason: KEYWORD_REASONS.shape } });
+        continue;
+      }
+      const folded = foldAscii(literal2);
+      if (seen.get(key).has(folded)) continue;
+      seen.get(key).add(folded);
+      const reason = literalRefusal(literal2);
+      if (reason !== null) {
+        entries.push({ refusal: { topic, literal: literal2, reason } });
+        continue;
+      }
+      entries.push({ literal: literal2 });
+      if (!asked.has(folded)) {
+        asked.add(folded);
+        pending.push(literal2);
+      }
+    }
+    return { topic, key, entries };
+  });
+  return { items, pending };
+}
+function settleKeywords(base, { items }, reasonOf) {
+  const table = base.map(({ topic, literals }) => ({ topic, literals: [...literals] }));
+  const byKey = /* @__PURE__ */ new Map();
+  for (const entry of table) if (!byKey.has(keywordTopicKey(entry.topic))) byKey.set(keywordTopicKey(entry.topic), entry);
+  const outcomes = [];
+  let added = 0;
+  for (const item of items) {
+    if (item.refusal) {
+      outcomes.push({ refused: [item.refusal] });
+      continue;
+    }
+    const refused = [];
+    let target = byKey.get(item.key);
+    const literals = target ? target.literals : [];
+    for (const entry of item.entries) {
+      if (entry.refusal) {
+        refused.push(entry.refusal);
+        continue;
+      }
+      const reason = reasonOf(entry.literal);
+      if (reason !== null) {
+        refused.push({ topic: item.topic, literal: entry.literal, reason });
+        continue;
+      }
+      literals.push(entry.literal);
+      added += 1;
+      if (target === void 0) {
+        target = { topic: item.topic, literals };
+        table.push(target);
+        byKey.set(item.key, target);
+      }
+    }
+    outcomes.push({ refused, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
+  }
+  const rejected = [];
+  const announced = /* @__PURE__ */ new Set();
+  for (const { refused, key, topic, sent } of outcomes) {
+    rejected.push(...refused);
+    if (sent && !byKey.has(key) && !announced.has(key)) {
+      announced.add(key);
+      rejected.push({ topic, reason: KEYWORD_REASONS.topicNotStored });
+    }
+  }
+  return { table, added, rejected };
+}
+async function proveKeywords({ reader, literals }) {
+  const places = await unitsByLiteral({ reader, scan: createHistoryScan({ reader, literals }) });
+  return (literal2) => {
+    const { size } = places.get(foldAscii(literal2));
+    if (size === 0) return KEYWORD_REASONS.notFound;
+    return size > KEYWORD_MAX_UNITS ? KEYWORD_REASONS.tooCommon : null;
+  };
+}
+function readKeywords(stored) {
+  if (typeof stored !== "string" || stored === "") return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(stored);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((entry) => isObject(entry) && typeof entry.topic === "string" && Array.isArray(entry.literals) ? [{ topic: entry.topic, literals: entry.literals.filter((literal2) => typeof literal2 === "string") }] : []);
+}
+var KEYWORD_REASONS, ARRAY_WORDS, TOPIC_WORDS, LITERALS_WORDS, KEYWORDS_WORDS, keywordTopicKey, isObject, writeKeywords;
+var init_handoff_keywords = __esm({
+  "lib/handoff-keywords.js"() {
+    init_constants();
+    init_history_grep();
+    init_history_render();
+    KEYWORD_REASONS = Object.freeze({
+      notFound: "not found as written; copy it exactly from where it was printed",
+      tooCommon: "found in too many places; use a longer or rarer fragment",
+      lineBreak: "contains a line break; use one line of it",
+      tooLong: "longer than one row; use a shorter fragment",
+      blank: "empty",
+      shape: "not a { topic, literals } item",
+      topicNotStored: "no literal of this topic was kept, so the topic was not stored",
+      notArray: "keywords is not an array of { topic, literals } items"
+    });
+    ARRAY_WORDS = "Keywords mark what this segment settled that a later session may need again and no file holds: a figure found, a standard or property set, a direction rejected, a term coined, a verbal authorization. Leave out commits, files, plans and progress. Pass none when nothing qualifies. Earlier handoffs' keywords carry over on their own; pass only new topics and new literals. A rejected literal may be resubmitted with the load_token, or left out.";
+    TOPIC_WORDS = "The matter its literals settle, named in words that read without this conversation; or the name of a topic on the load page to add to it.";
+    LITERALS_WORDS = "Short strings copied exactly as the conversation printed them, distinctive enough to turn up only where it was settled: a figure, a term, the user's own phrase, the decisive fragment of an error.";
+    KEYWORDS_WORDS = Object.freeze({
+      keywords: `${ARRAY_WORDS} Pass an array of { topic, literals } objects. topic: ${TOPIC_WORDS} literals: an array of strings. ${LITERALS_WORDS}`
+    });
+    keywordTopicKey = (topic) => foldAscii(topic.trim()).replace(/\s+/g, " ");
+    isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    writeKeywords = (table) => table.length === 0 ? null : JSON.stringify(table);
   }
 });
 
@@ -869,16 +1201,17 @@ function createHandoffComposition({
       tokenSeed: { summary: redSummary, nextTask: redNext }
     };
   }
-  function composePatched({ stored, input, measurement, filePaths, kept, ctp, projectRoot, transcriptPath }) {
+  function composePatched({ stored, input, measurement, filePaths, kept, ctp, projectRoot, transcriptPath, keywordsPatched = false }) {
     const { summary, nextTask } = input ?? {};
     const invalid = checkInput({ summary, nextTask }, { creating: false });
     if (invalid) return invalid;
-    const patched = [["summary", summary], ["next_task", nextTask]].filter(([, value]) => value != null).map(([name2]) => name2).concat(["paths_to_keep", "skills_to_keep"]);
+    const patched = [["summary", summary], ["next_task", nextTask], ["keywords", keywordsPatched ? true : null]].filter(([, value]) => value != null).map(([name2]) => name2).concat(["paths_to_keep", "skills_to_keep"]);
     const row = {
       summary: stored.summary,
       nextTask: stored.nextTask,
       summaryTokens: stored.summaryTokens,
-      searchTerms: stored.searchTerms
+      searchTerms: stored.searchTerms,
+      keywords: stored.keywords
     };
     if (summary != null || nextTask != null) {
       const effective = {
@@ -953,6 +1286,8 @@ function createHandoffComposition({
     };
     if (row.projectId) out2.project_dir = row.projectId;
     if (skills) out2.skills_to_keep = skills;
+    const keywords = readKeywords(row.keywords);
+    if (keywords.length > 0) out2.keywords = keywords;
     return out2;
   }
   function stampLoadHashes(row, { projectRoot, force }) {
@@ -975,6 +1310,7 @@ function createHandoffComposition({
   return {
     composePrepared,
     composePatched,
+    checkInput,
     candidateTokens,
     createdAt: () => now(),
     instructionFor,
@@ -990,6 +1326,7 @@ var STOP_WORDS, SUFFIX_WORDS, SECRET_PATTERNS, isCjk, HASH_MAX_BYTES, PREPARE_PA
 var init_handoff = __esm({
   "lib/handoff.js"() {
     init_token_estimate();
+    init_handoff_keywords();
     init_constants();
     STOP_WORDS = /* @__PURE__ */ new Set([
       "the",
@@ -1394,7 +1731,7 @@ var init_handoff = __esm({
       return c >= 13312 && c <= 40959 || c >= 12352 && c <= 12543 || c >= 44032 && c <= 55203 || c >= 63744 && c <= 64255;
     };
     HASH_MAX_BYTES = 8 * 1024 * 1024;
-    PREPARE_PARAMETERS = ["summary", "next_task", "load_token"];
+    PREPARE_PARAMETERS = ["summary", "next_task", "load_token", "keywords"];
     unknownPrepareReply = (unknown2) => ({
       status: "error",
       error: "unknown_parameters",
@@ -1464,41 +1801,21 @@ function admitsTurn({ window: window2 }, timestamp) {
   if (timestamp == null) return true;
   return timestamp <= window2.through && (window2.after === null || timestamp > window2.after);
 }
-async function readHistorySource({ dialogueSource, dialogueProjection }, sourceLocator, options) {
+async function readHistorySource({ dialogueSource }, sourceLocator, options) {
   const read = await dialogueSource.read(sourceLocator, options);
-  if (read.status !== "ok") {
-    return {
-      readable: false,
-      folds: [],
-      turns: [],
-      ordinals: /* @__PURE__ */ new Map(),
-      carrierRows: [],
-      entities: [],
-      lastRow: lastRowOf([]),
-      rowFacts: []
-    };
-  }
-  const { folds } = dialogueProjection.project(read.observations);
+  if (read.status !== "ok") return { readable: false, observations: [], carrierRows: [] };
+  return { readable: true, observations: read.observations, carrierRows: read.carrierRows ?? [] };
+}
+function projectHistoryRows(dialogueProjection, observations) {
+  const { folds } = dialogueProjection.project(observations);
   const entities = enumerateDialogueEntities(folds);
   return {
-    readable: true,
     folds,
     turns: dialogueProjection.groupTurns(enumerateDialogueLines(folds)),
-    ordinals: activePathOrdinals(read.observations),
-    carrierRows: read.carrierRows ?? [],
+    ordinals: activePathOrdinals(observations),
     entities,
-    lastRow: lastRowOf(entities),
-    rowFacts: rowFactsOf(entities)
+    lastRow: lastRowOf(entities)
   };
-}
-function rowFactsOf(entities) {
-  const facts = [];
-  for (const entity of entities) {
-    const previous = facts.at(-1);
-    if (previous?.row === entity.sourceOrdinal) continue;
-    facts.push({ row: entity.sourceOrdinal, time: entity.timestamp ?? previous?.time ?? null });
-  }
-  return facts;
 }
 function createHistoryReader(history, options) {
   const reads = /* @__PURE__ */ new Map();
@@ -1870,119 +2187,36 @@ var init_turn = __esm({
   }
 });
 
-// lib/history-range.js
-function parseHistoryRange(text) {
-  if (typeof text !== "string" || !HISTORY_RANGE_PATTERN.test(text)) return null;
-  const [head, tail] = text.split("-");
-  const from = parseEnd(head);
-  if (tail === void 0) return { from, to: { ...from } };
-  return { from, to: ROW_RE.test(tail) ? { label: from.label, row: Number(tail) } : parseEnd(tail) };
-}
-function formatResolvedRange({ from, to }) {
-  if (from.label === to.label && from.row === null && to.row === null) return from.label;
-  if (from.label === to.label && from.row !== null && to.row !== null) {
-    return from.row === to.row ? formatAddress(from.label, from.row) : formatBlockRange(from.label, from.row, to.row);
-  }
-  const end = ({ label, row }) => row === null ? label : formatAddress(label, row);
-  return `${end(from)}-${end(to)}`;
-}
-function holdersOf(members, facts) {
-  let time3 = null;
-  return facts.map((fact) => {
-    if (fact.time != null) time3 = fact.time;
-    return holderAt(members, time3);
-  });
-}
-function holderOfRow(holders, facts, row) {
-  let low = 0;
-  let high = facts.length;
-  while (low < high) {
-    const middle = low + high >> 1;
-    if (facts[middle].row <= row) low = middle + 1;
-    else high = middle;
-  }
-  return low === 0 ? void 0 : holders[low - 1];
-}
-function holdersOfRows(holders, facts, rows) {
-  let at = -1;
-  return rows.map((row) => {
-    while (at + 1 < facts.length && facts[at + 1].row <= row) at++;
-    return at < 0 ? void 0 : holders[at];
-  });
-}
-function spanOf(entry, holders, facts) {
-  const mine = holders.flatMap((holder, i2) => holder === entry ? [i2] : []);
-  if (!mine.length) return null;
-  const next = facts[mine.at(-1) + 1];
-  return { from: facts[mine[0]].row, to: next ? next.row - 1 : facts[mine.at(-1)].row };
-}
-async function resolveEnd({ label, row }, entry, sources, logs) {
-  if (row === null) return { label, index: entry.index, row: null };
-  const members = sources.filter((source) => source.sourceLocator === entry.sourceLocator);
-  const facts = await logs(entry.sourceLocator);
-  const holders = holdersOf(members, facts);
-  const last = holders.findLastIndex(Boolean);
-  if (last >= 0 && row > facts[last].row) {
-    return { label: holders[last].label, index: holders[last].index, row: facts[last].row };
-  }
-  const holder = holderOfRow(holders, facts, row);
-  if (!holder) throw addressError("row_unplaced", { label, row, covers: spanOf(entry, holders, facts) });
-  return { label: holder.label, index: holder.index, row };
-}
-async function resolveHistoryRange({ from, to }, sources, logs) {
-  const entries = [from, to].map((end) => {
-    const entry = sources.find((source) => source.label === end.label);
-    if (!entry) throw addressError("label_out_of_range", { label: end.label, count: sources.length });
-    return entry;
-  });
-  const resolvedFrom = await resolveEnd(from, entries[0], sources, logs);
-  return { from: resolvedFrom, to: await resolveEnd(to, entries[1], sources, logs) };
-}
-function rangeMeetsBlock({ from, to }, index, a, b) {
-  const lower = larger({ index: from.index, row: from.row ?? -Infinity }, { index, row: a });
-  const upper = smaller({ index: to.index, row: to.row ?? Infinity }, { index, row: b });
-  return atMost(lower, upper);
-}
-var END, HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS, END_RE, ROW_RE, parseEnd, formatAddress, formatBlockRange, addressError, holderAt, isRowRange, atMost, larger, smaller, rangeHoldsRow;
-var init_history_range = __esm({
-  "lib/history-range.js"() {
-    init_turn();
-    END = String.raw`S\d+(?::\d+)?`;
-    HISTORY_RANGE_PATTERN = new RegExp(String.raw`^(?:${END}(?:-${END})?|S\d+:\d+-\d+)$`);
-    HISTORY_RANGE_WORDS = "`S{k}` a whole session of the lineage, `S{k}:{n}` one log row, `S{k}:{a}-{b}` rows a through b; the two ends may sit in different sessions, as in `S2:880-S6:4063` or `S2-S6`. Every address a history tool prints can be passed here as it is. Omit it to cover the whole lineage.";
-    END_RE = /^S(\d+)(?::(\d+))?$/;
-    ROW_RE = /^\d+$/;
-    parseEnd = (text) => {
-      const [, label, row] = END_RE.exec(text);
-      return { label: `S${Number(label)}`, row: row === void 0 ? null : Number(row) };
-    };
-    formatAddress = (label, row) => `${label}:${row}`;
-    formatBlockRange = (label, a, b) => `${label}:${a}-${b}`;
-    addressError = (code, facts) => Object.assign(new Error(code), { code, ...facts });
-    holderAt = (members, time3) => members.find((member) => admitsTurn(member, time3));
-    isRowRange = ({ from, to }) => from.row !== null && to.row !== null;
-    atMost = (a, b) => a.index === b.index ? a.row <= b.row : a.index < b.index;
-    larger = (a, b) => atMost(a, b) ? b : a;
-    smaller = (a, b) => atMost(a, b) ? a : b;
-    rangeHoldsRow = (resolved, index, row) => rangeMeetsBlock(resolved, index, row, row);
-  }
-});
-
 // lib/history-blocks.js
+function coveringSweep(blocks, rows) {
+  const stack = [];
+  let next = 0;
+  return rows.map((row) => {
+    while (next < blocks.length && blocks[next].key <= row) stack.push(blocks[next++]);
+    while (stack.length > 0 && stack.at(-1).end < row) stack.pop();
+    return stack.at(-1) ?? null;
+  });
+}
 function userRowOf(record2, row, showUser) {
   const text = showUser(record2.uText);
   if (text !== record2.uText || record2.uOriginalChars <= record2.uText.length) return { row, text };
   return { row, text, cutFrom: record2.uOriginalChars };
 }
-function describeSource(read, members) {
+function describeSlice(read, member, dialogueProjection) {
+  if (!read.readable) return { member, readable: false };
+  const interval = memberRowInterval(read.observations, { createdAt: member.window.through });
+  const rows = projectHistoryRows(dialogueProjection, read.observations.filter((observation) => holdsRow(interval, observation.sourceOrdinal)));
   const entityAt = /* @__PURE__ */ new Map();
-  for (const entity of read.entities) if (!entityAt.has(entity.sourceOrdinal)) entityAt.set(entity.sourceOrdinal, entity);
+  for (const entity of rows.entities) if (!entityAt.has(entity.sourceOrdinal)) entityAt.set(entity.sourceOrdinal, entity);
   return {
-    read,
-    turnOrdinals: read.turns.map((turn) => turn.sourceOrdinal).sort(ascending),
-    heads: read.turns.filter((turn) => turn.classification === "HEAD").map((turn) => ({ row: turn.sourceOrdinal, text: turn.cleanedU })).sort((a, b) => a.row - b.row),
-    entityAt,
-    holders: holdersOf(members, read.rowFacts)
+    member,
+    readable: true,
+    interval,
+    ...rows,
+    covers: rows.entities.length === 0 ? null : { from: rows.entities[0].sourceOrdinal, to: rows.lastRow },
+    turnOrdinals: rows.turns.map((turn) => turn.sourceOrdinal).sort(ascending),
+    heads: rows.turns.filter((turn) => turn.classification === "HEAD").map((turn) => ({ row: turn.sourceOrdinal, text: turn.cleanedU, member })).sort((a, b) => a.row - b.row),
+    entityAt
   };
 }
 function createBlockReader({ store, lineage, dialogueSource, dialogueProjection, carrierRows = false }) {
@@ -1998,28 +2232,38 @@ function createBlockReader({ store, lineage, dialogueSource, dialogueProjection,
     return read;
   }
   const showUser = userDisplayOf(store, dialogueProjection);
-  async function sourceOf(entry) {
-    const read = await readSource(entry.sourceLocator);
-    return describeSource(read, members.filter((member) => member.sourceLocator === entry.sourceLocator));
-  }
-  function openingOf(source, key) {
-    if (source.entityAt.get(key)?.role === "harness") return { kind: "delivered" };
-    const head = source.heads.findLast(({ row }) => row < key);
-    const holder = head && holderOfRow(source.holders, source.read.rowFacts, head.row);
-    if (!holder) return void 0;
-    return { kind: "continues", address: formatAddress(holder.label, head.row), cue: cueText(showUser(head.text), SLOT_CUE_CHARS) };
-  }
-  function addressed(group, stored, admitted, source) {
-    const { ordinals, lastRow } = source.read;
+  const slices = /* @__PURE__ */ new Map();
+  const sliceOf = (index) => {
+    if (!slices.has(index)) {
+      const member = members[index];
+      slices.set(index, readSource(member.sourceLocator).then((read) => describeSlice(read, member, dialogueProjection)));
+    }
+    return slices.get(index);
+  };
+  function addressed(group, stored, admitted, described) {
+    const ordinals = /* @__PURE__ */ new Map();
+    for (const slice of described) for (const [anchor, row] of slice.ordinals) if (!ordinals.has(anchor)) ordinals.set(anchor, row);
+    const sliceHolding = (row) => described.find((slice) => holdsRow(slice.interval, row));
     const placed2 = stored.flatMap((record2) => ordinals.has(record2.anchorUuid) ? [ordinals.get(record2.anchorUuid)] : []).sort(ascending);
+    const endOf = (at) => {
+      const { interval, turnOrdinals, lastRow } = sliceHolding(at);
+      return legacySlotEnd(at, placed2.filter((row) => holdsRow(interval, row)), turnOrdinals, lastRow);
+    };
+    const heads = described.flatMap((slice) => slice.heads).sort((a, b) => a.row - b.row);
+    const openingOf = (key) => {
+      if (sliceHolding(key).entityAt.get(key)?.role === "harness") return { kind: "delivered" };
+      const head = heads.findLast(({ row }) => row < key);
+      if (!head) return void 0;
+      return { kind: "continues", address: formatAddress(head.member.label, head.row), cue: cueText(showUser(head.text), SLOT_CUE_CHARS) };
+    };
     const held = admitted.map((records) => records.filter((record2) => ordinals.has(record2.anchorUuid)).map((record2) => ({ record: record2, at: ordinals.get(record2.anchorUuid) })).sort((a, b) => a.at - b.at));
     const blockMaps = group.map((entry, i2) => new Map(held[i2].filter(({ record: record2 }) => record2.note).map(({ record: record2, at }) => {
-      const opening = record2.uText === "" ? openingOf(source, at) : void 0;
+      const opening = record2.uText === "" ? openingOf(at) : void 0;
       return [record2, {
         index: entry.index,
         label: entry.label,
         key: at,
-        end: record2.slotEnd ?? legacySlotEnd(at, placed2, source.turnOrdinals, lastRow),
+        end: record2.slotEnd ?? endOf(at),
         note: record2.note,
         rows: record2.uText === "" ? [] : [userRowOf(record2, at, showUser)],
         records: [record2],
@@ -2068,9 +2312,9 @@ function createBlockReader({ store, lineage, dialogueSource, dialogueProjection,
   async function projectGroup(group) {
     const stored = new Map(group.map(({ sessionId }) => [sessionId, store.listTurnNotes(sessionId)]));
     const admitted = group.map((entry) => stored.get(entry.sessionId).filter((record2) => admitsTurn(entry, record2.sourceTimestamp)));
-    const source = admitted.some((records) => records.length > 0) ? await sourceOf(group[0]) : null;
-    if (source === null) return { byIndex: new Map(group.map((entry) => [entry.index, viewOf([])])), blocks: [] };
-    if (source.read.readable && source.read.ordinals.size > 0) return addressed(group, [...stored.values()].flat(), admitted, source);
+    const described = admitted.some((records) => records.length > 0) ? await Promise.all(group.map((entry) => sliceOf(entry.index))) : null;
+    if (described === null) return { byIndex: new Map(group.map((entry) => [entry.index, viewOf([])])), blocks: [] };
+    if (described[0].readable && described.some((slice) => slice.ordinals.size > 0)) return addressed(group, [...stored.values()].flat(), admitted, described);
     return { byIndex: new Map(group.map((entry, i2) => [entry.index, unaddressed(entry, admitted[i2])])), blocks: [] };
   }
   const groups = /* @__PURE__ */ new Map();
@@ -2081,11 +2325,11 @@ function createBlockReader({ store, lineage, dialogueSource, dialogueProjection,
     return groups.get(sourceLocator);
   };
   const blocksOf = async (index) => (await groupOf(index)).byIndex.get(index);
-  async function readableSource(index) {
+  async function readableSlice(index) {
     asked.add(index);
-    const read = await readSource(members[index].sourceLocator);
-    if (!read.readable) throw Object.assign(new Error("source_unreadable"), { code: "source_unreadable", label: members[index].label });
-    return read;
+    const slice = await sliceOf(index);
+    if (!slice.readable) throw Object.assign(new Error("source_unreadable"), { code: "source_unreadable", label: members[index].label });
+    return slice;
   }
   return {
     members,
@@ -2103,11 +2347,15 @@ function createBlockReader({ store, lineage, dialogueSource, dialogueProjection,
     async blockCovering(index, row) {
       return coveringBlock((await groupOf(index)).blocks, row);
     },
-    async logFacts(index) {
-      return (await readableSource(index)).rowFacts;
+    async blocksCovering(index, rows) {
+      return coveringSweep((await groupOf(index)).blocks, rows);
+    },
+    async intervalOf(index) {
+      const { interval, covers } = await readableSlice(index);
+      return { ...interval, covers };
     },
     async entitiesOf(index) {
-      return (await readableSource(index)).entities;
+      return (await readableSlice(index)).entities;
     },
     unreadMembers() {
       return [...asked].filter((index) => unreadable2.has(members[index].sourceLocator)).sort(ascending);
@@ -2123,6 +2371,7 @@ var init_history_blocks = __esm({
     init_constants();
     init_cue();
     init_history_range();
+    init_member_rows();
     init_turn();
     ascending = (a, b) => a - b;
     NUMBER = /^\d+$/;
@@ -2135,92 +2384,6 @@ var init_history_blocks = __esm({
       entries,
       userRows
     });
-  }
-});
-
-// lib/history-render.js
-function rowLines({ address, kind, text, result }) {
-  const named = result === void 0 ? kind : `${kind} (result ${result})`;
-  const prefix = address === null ? `${named}: ` : `${address} ${named}: `;
-  return physicalLines(text).map((line) => prefix + line);
-}
-function windowAround(text, { at, length }) {
-  let start2 = at;
-  let end = Math.min(text.length, at + length);
-  for (let grew = true; grew; ) {
-    grew = false;
-    if (start2 > 0) {
-      const wider = stepBack(text, start2);
-      if (isWithinRowCap(text.slice(wider, end))) {
-        start2 = wider;
-        grew = true;
-      }
-    }
-    if (end < text.length) {
-      const wider = stepForward(text, end);
-      if (isWithinRowCap(text.slice(start2, wider))) {
-        end = wider;
-        grew = true;
-      }
-    }
-  }
-  return `${start2 > 0 ? "\u2026" : ""}${text.slice(start2, end)}${end < text.length ? "\u2026" : ""}`;
-}
-function printedText({ text, focus, cutFrom }) {
-  if (cutFrom !== void 0) return text + truncationMarker(cutFrom);
-  if (isWithinRowCap(text)) return text;
-  if (focus) return windowAround(text, focus);
-  return truncateToTokens(text, HISTORY_ROW_TOKENS, DEFAULT_CTP) + truncationMarker(text.length);
-}
-function itemLines(label, item) {
-  if (item.row) return rowOf2(label, item.row);
-  const { block } = item;
-  return [
-    blockHeader(label, block),
-    ...block.opening ? [openingLine(block.opening)] : [],
-    ...[...block.rows].sort(byRow).flatMap((row) => rowOf2(label, row)),
-    ...block.note == null ? [] : noteLines(block.note)
-  ];
-}
-function renderHistory({ members, trailer = [] }) {
-  const parts2 = members.filter(({ items }) => items.length > 0).flatMap(({ label, sourceLabel, items }) => [
-    memberHeader(label, sourceLabel),
-    ...items.map((item) => itemLines(label, item).join("\n"))
-  ]);
-  if (trailer.length > 0) parts2.push(trailer.join("\n"));
-  return parts2.join("\n\n");
-}
-var physicalLines, memberHeader, olderLine, noNotesLine, CUT_LINE, unmatchedLiteralsLine, noHitLine, noNoteMentionsLine, noNoteInRangeLine, outsideLine, notReadLine, blockHeader, openingLine, noteLines, isWithinRowCap, stepBack, stepForward, rowOf2, byRow;
-var init_history_render = __esm({
-  "lib/history-render.js"() {
-    init_constants();
-    init_history_range();
-    init_token_estimate();
-    init_turn_history_budget();
-    physicalLines = (text) => String(text).replace(/\r\n?/g, "\n").split("\n");
-    memberHeader = (label, sourceLabel) => `${label}  ${sourceLabel}`;
-    olderLine = (range) => `older: ${range}`;
-    noNotesLine = (range) => `no notes in ${range}`;
-    CUT_LINE = "cut: more hits not listed";
-    unmatchedLiteralsLine = (literals) => `no hit in the rows scanned: ${literals.map((literal2) => JSON.stringify(literal2)).join(", ")}`;
-    noHitLine = (range) => `no hit in ${range}`;
-    noNoteMentionsLine = (covered) => `no stored note mentions these${covered === null ? "" : `; notes cover ${covered}`}`;
-    noNoteInRangeLine = (range) => `no stored note in ${range} mentions these`;
-    outsideLine = (range) => `outside ${range}:`;
-    notReadLine = (labels) => `not read: ${labels.join(", ")}`;
-    blockHeader = (label, { start: start2, end, unavailable }) => unavailable ? `${label} (rows unavailable)` : formatBlockRange(label, start2, end);
-    openingLine = (opening) => opening.kind === "delivered" ? "opens on a delivered message" : `continues ${opening.address} U: ${opening.cue}`;
-    noteLines = (note) => physicalLines(note).map((line) => `| ${line}`);
-    isWithinRowCap = (text) => charsToTokens(text, DEFAULT_CTP) <= HISTORY_ROW_TOKENS;
-    stepBack = (text, at) => at >= 2 && /[\uDC00-\uDFFF]/.test(text[at - 1]) && /[\uD800-\uDBFF]/.test(text[at - 2]) ? at - 2 : at - 1;
-    stepForward = (text, at) => at + 2 <= text.length && /[\uD800-\uDBFF]/.test(text[at]) && /[\uDC00-\uDFFF]/.test(text[at + 1]) ? at + 2 : at + 1;
-    rowOf2 = (label, row) => rowLines({
-      address: row.row === null ? null : formatAddress(label, row.row),
-      kind: row.kind,
-      text: printedText(row),
-      ...row.result == null ? {} : { result: formatAddress(label, row.result) }
-    });
-    byRow = (a, b) => (a.row === null) - (b.row === null) || (a.row ?? 0) - (b.row ?? 0);
   }
 });
 
@@ -2253,6 +2416,22 @@ function textsOf(entity) {
   const { resultStr } = serializeResult(entity.tool.result);
   return resultStr === null ? [] : [resultStr];
 }
+function matchIn(text, needles) {
+  const folded = foldAscii(text);
+  const held = [];
+  let best = -1;
+  let bestAt = -1;
+  needles.forEach((needle, index) => {
+    const at = folded.indexOf(needle);
+    if (at < 0) return;
+    held.push(index);
+    if (best < 0 || at < bestAt) {
+      best = index;
+      bestAt = at;
+    }
+  });
+  return { held, best, at: bestAt };
+}
 function rowHitsOf(entities, literals) {
   const wanted = distinctLiterals(literals);
   const needles = wanted.map(foldAscii);
@@ -2264,20 +2443,10 @@ function rowHitsOf(entities, literals) {
       rows.set(entity.sourceOrdinal, row);
     }
     for (const text of textsOf(entity)) {
-      const folded = foldAscii(text);
-      let best = -1;
-      let bestAt = -1;
-      needles.forEach((needle, index) => {
-        const at = folded.indexOf(needle);
-        if (at < 0) return;
-        row.held.add(index);
-        if (best < 0 || at < bestAt) {
-          best = index;
-          bestAt = at;
-        }
-      });
+      const { held, best, at } = matchIn(text, needles);
+      for (const index of held) row.held.add(index);
       if (row.hit === null && best >= 0) {
-        row.hit = { ordinal: entity.sourceOrdinal, kind: kindOf(entity), text, at: bestAt, length: needles[best].length };
+        row.hit = { ordinal: entity.sourceOrdinal, kind: kindOf(entity), text, at, length: needles[best].length };
         if (entity.kind === "call" && entity.tool.resultSourceOrdinal != null) row.hit.result = entity.tool.resultSourceOrdinal;
       }
     }
@@ -2289,6 +2458,7 @@ function rowHitsOf(entities, literals) {
   return hits;
 }
 function queryLiteralsOf(q) {
+  if (typeof q === "string") return queryLiteralsOf([q]);
   if (!Array.isArray(q) || q.length === 0) return null;
   if (q.some((literal2) => typeof literal2 !== "string" || literal2.trim() === "" || !isWithinRowCap(literal2))) return null;
   const distinct = distinctLiterals(q);
@@ -2297,6 +2467,85 @@ function queryLiteralsOf(q) {
 function notePreview(note) {
   const cut = truncateToTokens(note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP);
   return cut === note ? note : `${cut}${truncationMarker(note.length)}`;
+}
+function noteHitOf(note, wanted, needles) {
+  const { held, best, at } = matchIn(note, needles);
+  return best < 0 ? null : { text: note, at, length: needles[best].length, literals: held.map((index) => wanted[index]) };
+}
+function withinOf(scope, members) {
+  if (scope?.range) {
+    const { range } = scope;
+    return (hit) => {
+      if (hit.surface === "log") return rangeHoldsRow(range, hit.index, hit.ordinal);
+      const { block } = hit.unit;
+      return block.unavailable ? rangeMeetsBlock(range, hit.index, -Infinity, Infinity) : rangeMeetsBlock(range, hit.index, block.key, block.end);
+    };
+  }
+  if (scope?.blocks) {
+    const chosen = new Set(scope.blocks);
+    const rows = /* @__PURE__ */ new Map();
+    for (const { index, key, end } of scope.blocks) {
+      const { sourceLocator } = members[index];
+      rows.set(sourceLocator, [...rows.get(sourceLocator) ?? [], { key, end }]);
+    }
+    return (hit) => hit.surface === "note" ? chosen.has(hit.unit.block) : rows.get(members[hit.index].sourceLocator)?.some(({ key, end }) => key <= hit.ordinal && hit.ordinal <= end) ?? false;
+  }
+  return () => true;
+}
+function createHistoryScan({ reader, literals }) {
+  const { members } = reader;
+  const wanted = distinctLiterals(literals);
+  const needles = wanted.map(foldAscii);
+  const blockUnits = /* @__PURE__ */ new Map();
+  const unitOf = (block, rank) => {
+    if (!blockUnits.has(block)) blockUnits.set(block, { index: block.index, at: block.key ?? rank, block });
+    return blockUnits.get(block);
+  };
+  async function scanMember(index) {
+    let entities = [];
+    try {
+      entities = await reader.entitiesOf(index);
+    } catch (error2) {
+      if (error2?.code !== "source_unreadable") throw error2;
+    }
+    const rows = rowHitsOf(entities, wanted);
+    const covering = await reader.blocksCovering(index, rows.map(({ ordinal }) => ordinal));
+    const logHits = rows.map((hit, i2) => ({
+      ...hit,
+      surface: "log",
+      index,
+      unit: covering[i2] === null ? { index, at: hit.ordinal, block: null } : unitOf(covering[i2])
+    }));
+    const noteHits = (await reader.blocksOf(index)).blocks.flatMap((block, rank) => {
+      const found = noteHitOf(block.note, wanted, needles);
+      return found === null ? [] : [{ ...found, surface: "note", index, unit: unitOf(block, rank) }];
+    });
+    const hits = [];
+    let next = 0;
+    for (const hit of noteHits) {
+      while (next < logHits.length && logHits[next].ordinal < hit.unit.at) hits.push(logHits[next++]);
+      hits.push(hit);
+    }
+    while (next < logHits.length) hits.push(logHits[next++]);
+    return hits;
+  }
+  const scans = /* @__PURE__ */ new Map();
+  return {
+    literals: wanted,
+    async hitsOf(index, scope = null) {
+      if (!scans.has(index)) scans.set(index, scanMember(index));
+      return (await scans.get(index)).filter(withinOf(scope, members));
+    }
+  };
+}
+async function unitsByLiteral({ reader, scan }) {
+  const units = new Map(scan.literals.map((literal2) => [foldAscii(literal2), /* @__PURE__ */ new Set()]));
+  for (let index = 0; index < reader.members.length; index++) {
+    for (const hit of await scan.hitsOf(index)) {
+      for (const literal2 of hit.literals) units.get(foldAscii(literal2)).add(hit.unit);
+    }
+  }
+  return units;
 }
 async function grepHistory({
   store,
@@ -2308,81 +2557,57 @@ async function grepHistory({
   reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection })
 }) {
   const { members } = reader;
-  const wanted = distinctLiterals(literals);
+  const scan = createHistoryScan({ reader, literals });
+  const wanted = scan.literals;
   const parsed = range === null ? null : parseHistoryRange(range);
   if (range !== null && parsed === null) throw sentinel("invalid_range");
-  const logs = (locator) => reader.logFacts(members.findIndex((member) => member.sourceLocator === locator));
-  const resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, logs);
+  const resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, (member) => reader.intervalOf(member.index));
   const whole = { from: { index: 0, row: null }, to: { index: members.length - 1, row: null } };
   const first = resolved ?? whole;
-  const scans = /* @__PURE__ */ new Map();
-  const scanOf = async (index) => {
-    const { sourceLocator } = members[index];
-    try {
-      const [entities, facts] = await Promise.all([reader.entitiesOf(index), reader.logFacts(index)]);
-      if (!scans.has(sourceLocator)) {
-        const holders = holdersOf(members.filter((member) => member.sourceLocator === sourceLocator), facts);
-        const hits = rowHitsOf(entities, wanted);
-        const held = holdersOfRows(holders, facts, hits.map((hit) => hit.ordinal));
-        scans.set(sourceLocator, hits.flatMap(({ result, ...hit }, i2) => held[i2] ? [{ ...hit, ...result !== void 0 && holderOfRow(holders, facts, result) ? { result } : {}, index: held[i2].index }] : []));
-      }
-      return scans.get(sourceLocator);
-    } catch (error2) {
-      if (error2?.code === "source_unreadable") return null;
-      throw error2;
-    }
-  };
-  async function hitsOf(index, keep) {
-    const scan = await scanOf(index);
-    return scan === null ? [] : scan.filter((hit) => hit.index === index && keep(hit));
-  }
-  const placed2 = async (hit) => ({ hit, block: await reader.blockCovering(hit.index, hit.ordinal) });
-  async function select({ indexes, keep }) {
+  async function select({ indexes, scope }) {
     if (wanted.length === 1) {
       const found = [];
       for (const index of [...indexes].reverse()) {
         if (found.length > HISTORY_GREP_ROWS) break;
-        for (const hit of (await hitsOf(index, keep)).reverse().slice(0, HISTORY_GREP_ROWS + 1 - found.length)) found.push(hit);
+        for (const hit of (await scan.hitsOf(index, scope)).reverse().slice(0, HISTORY_GREP_ROWS + 1 - found.length)) found.push(hit);
       }
-      return { taken: await Promise.all(found.slice(0, HISTORY_GREP_ROWS).map(placed2)), cut: found.length > HISTORY_GREP_ROWS, missing: [] };
+      return { taken: found.slice(0, HISTORY_GREP_ROWS), cut: found.length > HISTORY_GREP_ROWS, missing: [] };
     }
     const everything = [];
     for (const index of indexes) {
-      for (const each of await Promise.all((await hitsOf(index, keep)).map(placed2))) everything.push(each);
+      for (const hit of await scan.hitsOf(index, scope)) everything.push(hit);
     }
-    const holding = new Set(everything.flatMap(({ hit }) => hit.literals));
+    const holding = new Set(everything.flatMap((hit) => hit.literals));
     const units = [];
-    const ofBlock = /* @__PURE__ */ new Map();
-    for (const each of everything) {
-      if (each.block === null) {
-        units.push({ index: each.hit.index, at: each.hit.ordinal, hits: [each] });
-      } else {
-        if (!ofBlock.has(each.block)) {
-          ofBlock.set(each.block, { index: each.block.index, at: each.block.key, hits: [] });
-          units.push(ofBlock.get(each.block));
-        }
-        ofBlock.get(each.block).hits.push(each);
+    const ofUnit = /* @__PURE__ */ new Map();
+    for (const hit of everything) {
+      if (!ofUnit.has(hit.unit)) {
+        ofUnit.set(hit.unit, { unit: hit.unit, hits: [] });
+        units.push(ofUnit.get(hit.unit));
       }
+      ofUnit.get(hit.unit).hits.push(hit);
     }
-    for (const unit of units) unit.score = new Set(unit.hits.flatMap(({ hit }) => hit.literals)).size;
-    units.sort((a, b) => b.score - a.score || b.index - a.index || b.at - a.at);
-    const taken = units.flatMap((unit) => [...unit.hits].reverse()).slice(0, HISTORY_GREP_ROWS);
+    for (const each of units) each.score = new Set(each.hits.flatMap((hit) => hit.literals)).size;
+    units.sort((a, b) => b.score - a.score || b.unit.index - a.unit.index || b.unit.at - a.unit.at);
+    const taken = units.flatMap((each) => [...each.hits].reverse()).slice(0, HISTORY_GREP_ROWS);
     return { taken, cut: everything.length > HISTORY_GREP_ROWS, missing: wanted.filter((literal2) => !holding.has(literal2)) };
   }
+  const rowOf5 = (hit) => ({ row: hit.ordinal, kind: hit.kind, text: hit.text, focus: { at: hit.at, length: hit.length }, ...hit.result === void 0 ? {} : { result: hit.result } });
   function itemsOf(taken) {
     const entries = [];
     const ofBlock = /* @__PURE__ */ new Map();
-    for (const { hit, block } of taken) {
-      const row = { row: hit.ordinal, kind: hit.kind, text: hit.text, focus: { at: hit.at, length: hit.length }, ...hit.result === void 0 ? {} : { result: hit.result } };
+    for (const hit of taken) {
+      const { block } = hit.unit;
       if (block === null) {
-        entries.push({ index: hit.index, at: hit.ordinal, item: { row } });
+        entries.push({ index: hit.index, at: hit.ordinal, item: { row: rowOf5(hit) } });
         continue;
       }
       if (!ofBlock.has(block)) {
-        ofBlock.set(block, { index: block.index, at: block.key, rows: [] });
+        ofBlock.set(block, { index: block.index, at: hit.unit.at, rows: [], note: null });
         entries.push(ofBlock.get(block));
       }
-      ofBlock.get(block).rows.push(row);
+      if (hit.surface === "note") ofBlock.get(block).note = hit;
+      else ofBlock.get(block).rows.push(rowOf5(hit));
     }
     for (const [block, entry] of ofBlock) {
       const spoken = new Set(entry.rows.filter(({ kind }) => kind === "U").map(({ row }) => row));
@@ -2390,8 +2615,9 @@ async function grepHistory({
         block: {
           start: block.key,
           end: block.end,
-          unavailable: false,
-          note: notePreview(block.note),
+          unavailable: block.unavailable,
+          note: entry.note === null ? notePreview(block.note) : block.note,
+          ...entry.note === null ? {} : { noteFocus: { at: entry.note.at, length: entry.note.length } },
           rows: [...block.rows.filter(({ row }) => !spoken.has(row)).map(userRowOf2), ...entry.rows],
           ...block.opening ? { opening: block.opening } : {}
         }
@@ -2446,19 +2672,12 @@ async function grepHistory({
     const after = await run2(covering.length > 0 ? await reader.adjacent(covering.at(-1), 1) : await nearest(1), 1);
     const blocks = [...before.reverse(), ...covering, ...after];
     if (blocks.length === 0) return null;
-    const rows = /* @__PURE__ */ new Map();
-    for (const { index, key, end } of blocks) {
-      const { sourceLocator } = members[index];
-      rows.set(sourceLocator, [...rows.get(sourceLocator) ?? [], { key, end }]);
-    }
-    return {
-      indexes: members.flatMap((member) => rows.has(member.sourceLocator) ? [member.index] : []),
-      keep: (hit) => rows.get(members[hit.index].sourceLocator)?.some(({ key, end }) => key <= hit.ordinal && hit.ordinal <= end) ?? false
-    };
+    const locators = new Set(blocks.map(({ index }) => members[index].sourceLocator));
+    return { indexes: members.flatMap((member) => locators.has(member.sourceLocator) ? [member.index] : []), scope: { blocks } };
   }
   const main = await select({
     indexes: members.slice(first.from.index, first.to.index + 1).map((member) => member.index),
-    keep: (hit) => rangeHoldsRow(first, hit.index, hit.ordinal)
+    scope: { range: first }
   });
   if (main.taken.length > 0) return renderHistory({ members: itemsOf(main.taken), trailer: [...listed(main), ...closing()] });
   const lineageRange = formatResolvedRange({ from: { label: members[0].label, row: null }, to: { label: members.at(-1).label, row: null } });
@@ -2482,7 +2701,7 @@ var init_history_grep = __esm({
     BODY_KIND = { human: "U", harness: "H", assistant: "A" };
     kindOf = (entity) => entity.kind === "body" ? BODY_KIND[entity.role] : entity.kind === "call" ? "C" : "R";
     HISTORY_GREP_WORDS = Object.freeze({
-      tool: "Find literal text in the log behind the loaded handoff, as grep -F -i -n would.",
+      tool: "Find literal text in the log and the notes behind the loaded handoff, as grep -F -i -n would.",
       q: "Literals to find; a row holding any of them is a hit. Give several short fragments you are sure of rather than one long phrase."
     });
     sentinel = (code, facts) => Object.assign(new Error(code), { code, ...facts });
@@ -2492,8 +2711,8 @@ var init_history_grep = __esm({
 
 // lib/history-notes.js
 function placed(index, entry) {
-  if (entry.gap) return { index, address: entry.gap.row, item: { row: logRow(entry.gap) } };
-  return { index, address: entry.block.key, item: blockItem(entry.block) };
+  if (entry.gap) return { index, address: entry.gap.row, entry, item: { row: logRow(entry.gap) } };
+  return { index, address: entry.block.key, entry, item: blockItem(entry.block) };
 }
 function renderMembers(members, taken) {
   const grouped = [];
@@ -2507,8 +2726,7 @@ async function selectHistoryNotes({ reader, range = null, exclude = () => false 
   const { members } = reader;
   const parsed = range === null ? null : parseHistoryRange(range);
   if (range !== null && parsed === null) throw Object.assign(new Error("invalid_range"), { code: "invalid_range" });
-  const logs = (locator) => reader.logFacts(members.findIndex((member) => member.sourceLocator === locator));
-  const resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, logs);
+  const resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, (member) => reader.intervalOf(member.index));
   const [lowest, highest] = resolved ? [resolved.from.index, resolved.to.index] : [0, members.length - 1];
   const inRange = (index, { block, gap }) => {
     if (resolved === null) return true;
@@ -2554,7 +2772,7 @@ async function selectHistoryNotes({ reader, range = null, exclude = () => false 
     taken.unshift(candidate);
   }
   if (taken.length === 0) return none();
-  return { members: renderMembers(members, taken), trailer: olderOf(ahead[taken.length]) };
+  return { members: renderMembers(members, taken), trailer: olderOf(ahead[taken.length]), shown: taken };
 }
 async function readHistoryNotes({
   store,
@@ -2566,6 +2784,56 @@ async function readHistoryNotes({
   exclude
 }) {
   return renderHistory(await selectHistoryNotes({ reader, range, exclude }));
+}
+function unitEnds({ index, at, block }) {
+  if (block === null) return { from: { index, row: at }, to: { index, row: at } };
+  return block.unavailable ? null : { from: { index, row: block.key }, to: { index, row: block.end } };
+}
+function envelopeOf(units, members) {
+  let from = null;
+  let to = null;
+  for (const unit of units) {
+    const ends = unitEnds(unit);
+    if (ends === null) continue;
+    if (from === null || !atMost(from, ends.from)) from = ends.from;
+    if (to === null || !atMost(ends.to, to)) to = ends.to;
+  }
+  if (from === null) return null;
+  const end = ({ index, row }) => ({ label: members[index].label, row });
+  return formatResolvedRange({ from: end(from), to: end(to) });
+}
+function selectKeywordTopics({ topics, budget = KEYWORDS_TOKEN_BUDGET }) {
+  let kept = topics.length;
+  while (kept > 0) {
+    const text = topics.slice(kept - 1).flatMap(keywordTopicLines).join("\n");
+    if (estimateTextTokens(text, DEFAULT_CTP) > budget) break;
+    kept -= 1;
+  }
+  return { topics: topics.slice(kept), omitted: kept };
+}
+async function keywordSectionOf({ reader, table, onPage }) {
+  if (table.length === 0) return null;
+  const scan = createHistoryScan({ reader, literals: table.flatMap(({ literals }) => literals) });
+  const units = await unitsByLiteral({ reader, scan });
+  const unitsOf = (literal2) => units.get(foldAscii(literal2));
+  const shownWhole = ({ literals }) => literals.every((literal2) => unitsOf(literal2).size > 0 && [...unitsOf(literal2)].every(onPage));
+  const topics = table.filter((entry) => !shownWhole(entry));
+  if (topics.length === 0) return null;
+  return selectKeywordTopics({
+    topics: topics.map(({ topic, literals }) => ({
+      topic,
+      literals: literals.map((literal2) => ({ literal: literal2, range: envelopeOf(unitsOf(literal2), reader.members) }))
+    }))
+  });
+}
+function onPageOf(notes, inRegion = () => false) {
+  const blocks = /* @__PURE__ */ new Set();
+  const rows = /* @__PURE__ */ new Set();
+  for (const { index, entry } of notes.shown ?? []) {
+    if (entry.block) blocks.add(entry.block);
+    else if (entry.gap.row !== null) rows.add(`${index}:${entry.gap.row}`);
+  }
+  return ({ index, at, block }) => block === null ? rows.has(`${index}:${at}`) : blocks.has(block) || inRegion(block);
 }
 async function carrierRegionOf(reader) {
   const index = reader.members.length - 1;
@@ -2593,15 +2861,16 @@ async function carrierRegionOf(reader) {
   const lines = [...regionUsers, ...taken.map((row) => ({ row: row.seq, lines: linesOf(row) }))].sort((a, b) => a.row - b.row).flatMap(({ lines: each }) => each);
   return { exclude, label: member.label, sourceLabel: member.sourceLabel, lines };
 }
-async function selectLoadPage({ store, lineage, dialogueSource, dialogueProjection }) {
+async function selectLoadPage({ store, lineage, dialogueSource, dialogueProjection, keywords = [] }) {
   const reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection, carrierRows: true });
   const region = await carrierRegionOf(reader);
   const notes = await selectHistoryNotes({ reader, exclude: region?.exclude });
-  return { notes, region, newest: reader.members.at(-1).label };
+  const section = await keywordSectionOf({ reader, table: keywords, onPage: onPageOf(notes, region?.exclude) });
+  return { notes, region, newest: reader.members.at(-1).label, keywords: section };
 }
 async function buildLoadPage({ notice, ...args2 }) {
-  const { notes, region } = await selectLoadPage(args2);
-  const parts2 = [`${LOAD_PAGE_NOTICE} ${notice}`, renderHistory(notes)];
+  const { notes, region, keywords } = await selectLoadPage(args2);
+  const parts2 = [`${LOAD_PAGE_NOTICE} ${notice}`, ...keywords === null ? [] : [renderKeywords(keywords)], renderHistory(notes)];
   if (region) parts2.push(memberHeader(region.label, region.sourceLabel), region.lines.join("\n"));
   return parts2.join("\n\n");
 }
@@ -2610,6 +2879,7 @@ var init_history_notes = __esm({
   "lib/history-notes.js"() {
     init_constants();
     init_history_blocks();
+    init_history_grep();
     init_history_range();
     init_history_render();
     init_turn_history_budget();
@@ -2628,7 +2898,7 @@ var init_history_notes = __esm({
         ...block.opening ? { opening: block.opening } : {}
       }
     });
-    LOAD_PAGE_NOTICE = "Past work, oldest to newest. A line that opens with an address is a row of that session's log, readable at that address; a line that opens with | is a note written afterwards about the block it closes. history_notes reads more notes by range, history_locate finds blocks by what you remember, history_grep finds literal text in the log.";
+    LOAD_PAGE_NOTICE = "Past work, oldest to newest. A line that opens with an address is a row of that session's log, readable at that address; a line that opens with | is a note written afterwards about the block it closes. history_notes reads more notes by range, history_locate finds blocks by what you remember, history_grep finds literal text in the log and the notes.";
     storedText = ({ text, cutFrom }) => cutFrom === void 0 ? text : text + truncationMarker(cutFrom);
   }
 });
@@ -2647,8 +2917,7 @@ async function locateHistory({
   const needles = distinctLiterals(literals).map(foldAscii);
   const parsed = range === null ? null : parseHistoryRange(range);
   if (range !== null && parsed === null) throw Object.assign(new Error("invalid_range"), { code: "invalid_range" });
-  const logs = (locator) => reader.logFacts(members.findIndex((member) => member.sourceLocator === locator));
-  const resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, logs);
+  const resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, (member) => reader.intervalOf(member.index));
   const heldBy = (record2) => {
     const faces = facesOf(record2);
     return needles.flatMap((needle, i2) => faces.some((face) => face.includes(needle)) ? [i2] : []);
@@ -2801,7 +3070,7 @@ var init_turn_tool_recovery = __esm({
     HISTORY_UNREADABLE_MESSAGE = "The history could not be read this time; each call reads the store and the logs afresh.";
     labelOutOfRangeMessage = ({ label, count }) => `${label} is not in this lineage; its sessions are S1 to S${count}.`;
     rowUnplacedMessage = ({ label, row, covers }) => `${formatAddress(label, row)} belongs to no session of this lineage${covers ? `; ${label} covers ${formatBlockRange(label, covers.from, covers.to)}` : ""}.`;
-    INVALID_RANGE_MESSAGE = "range must be S{k}, S{k}:{n}, S{k}:{a}-{b}, or two such ends joined by a dash, as in S2:880-S6:4063 or S2-S6.";
+    INVALID_RANGE_MESSAGE = "range must be S{k}, S{k}:{n} or S{k}:{a}-{b}, as in S7:7520-7671, or two of those joined by a dash, each carrying its own S{k}, as in S2:880-S6:4063 or S2-S6. Row numbers are always written after an S{k}:, and a range that runs to the newest session ends on that session's label.";
     HISTORY_QUERY_MESSAGE = `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`;
     UNUSABLE_POSITIONS_MESSAGE = "k must be positions of this lineage: numbers and closed ranges separated by commas, such as 3, 2-5 or 1,4-6, with no spaces and no S prefix, and each number must name a session that has a headline. Take them from the labels of the load reply's lineage, where S2-S5 is 2-5.";
   }
@@ -3197,7 +3466,9 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
       ["delivered_session_id", "TEXT"],
       ["loader_version", "TEXT"],
       ["bucket_snapshot", "TEXT"],
-      ["transcript_path", "TEXT"]
+      ["transcript_path", "TEXT"],
+      ["keywords", "TEXT"]
+      // the handoff's keyword table as JSON (`lib/handoff-keywords.js`); NULL on a row stored before it and on a table with nothing in it
     ];
     HANDOFF_FTS_OBJECTS = [
       "handoff_fts",
@@ -3289,15 +3560,15 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           // Handoff CRUD
           insertHandoff: db.prepare(`INSERT INTO handoff
         (session_id, segment, load_token, created_at, paths_to_keep, summary, next_task,
-         summary_tokens, kept_tokens, discarded_tokens, prepared_at_turn, previous_stats, prepared_stats, search_terms, project_id, bucket_snapshot, transcript_path)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+         summary_tokens, kept_tokens, discarded_tokens, prepared_at_turn, previous_stats, prepared_stats, search_terms, project_id, bucket_snapshot, transcript_path, keywords)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
           // `AND delivered_at IS NULL` makes a DELIVERED handoff's telemetry immutable. `SessionWatcher.prepareHandoff` sends a
           // token it reads as delivered to the insert path without calling this, so changes===0 means the delivery landed
           // between that read and this write, and the call becomes a new handoff (never rewrites bucket_snapshot/hp at a
           // different instant than delivery).
           updateHandoff: db.prepare(`UPDATE handoff SET paths_to_keep = ?, summary = ?, next_task = ?,
          summary_tokens = ?, kept_tokens = ?, discarded_tokens = ?, prepared_at_turn = ?,
-         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?
+         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?, keywords = ?
          WHERE load_token = ? AND delivered_at IS NULL`),
           // Stamp ONLY paths_to_keep (per-entry telemetry back-fill: hp at prepare / hl at load). Keyed by
           // handoff_id so a load-side stamp does not need the token in scope.
@@ -3320,7 +3591,8 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           // reaches its previous epoch. LIMIT 1 is replacement semantics, not a query optimization — when one
           // child session loaded several handoffs, only the newest qualifying delivery is its parent, and
           // the earlier ones' ancestor chains are NOT merged in. Same millisecond breaks by handoff_id.
-          findParentDelivery: db.prepare(`SELECT h.* FROM handoff_load AS hl
+          // The row holds the columns the walk and the callers of the edge read, so an ancestor brings neither its summary nor its keyword table; a caller that needs more reads the row by `getHandoff`.
+          findParentDelivery: db.prepare(`SELECT h.handoff_id, h.session_id, h.created_at, h.transcript_path FROM handoff_load AS hl
         JOIN handoff AS h ON h.handoff_id = hl.handoff_id
        WHERE hl.session_id = ? AND hl.loaded_at <= ? AND h.project_id = ?
        ORDER BY hl.loaded_at DESC, hl.handoff_id DESC LIMIT 1`),
@@ -3908,7 +4180,8 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           deliveredSessionId: r.delivered_session_id,
           loaderVersion: r.loader_version,
           bucketSnapshot: r.bucket_snapshot,
-          transcriptPath: r.transcript_path
+          transcriptPath: r.transcript_path,
+          keywords: r.keywords
         };
       }
       insertHandoff(row) {
@@ -3929,7 +4202,8 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           row.searchTerms ?? null,
           row.projectId ?? null,
           row.bucketSnapshot ?? null,
-          row.transcriptPath ?? null
+          row.transcriptPath ?? null,
+          row.keywords ?? null
         );
         return { handoffId: Number(res.lastInsertRowid) };
       }
@@ -3963,6 +4237,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           row.searchTerms ?? null,
           row.bucketSnapshot ?? null,
           row.transcriptPath ?? null,
+          row.keywords ?? null,
           token
         );
         return res.changes > 0;
@@ -4774,7 +5049,7 @@ var init_rate_lamp_manager = __esm({
 });
 
 // lib/lineage.js
-function walk(store, projectId, headHandoff) {
+function chainFrom(store, projectId, headHandoff) {
   const seen = /* @__PURE__ */ new Set();
   const chain = [];
   let node = headHandoff;
@@ -4783,8 +5058,11 @@ function walk(store, projectId, headHandoff) {
     chain.push(node);
     node = store.findParentDelivery(projectId, node.sessionId, node.createdAt);
   }
+  return chain;
+}
+function entriesOf(nodes) {
   const entries = [];
-  for (const handoff of chain.reverse()) {
+  for (const handoff of nodes) {
     const earlier = entries.findLast((e) => e.sessionId === handoff.sessionId);
     entries.push({
       sessionId: handoff.sessionId,
@@ -4799,11 +5077,17 @@ function walk(store, projectId, headHandoff) {
 function fromHandoff({ store, handoffId }) {
   const head = store.getHandoff(handoffId);
   if (!head) return [];
-  return walk(store, head.projectId, head);
+  return entriesOf(chainFrom(store, head.projectId, head).reverse());
 }
 function forLoadedHandoff({ store, sessionId }) {
   const head = store.findLatestDeliveryInSession(sessionId);
   return head ? fromHandoff({ store, handoffId: head.handoffId }) : [];
+}
+function forNewHandoff({ store, projectId, sessionId, sourceLocator, createdAt }) {
+  const parent = store.findParentDelivery(projectId, sessionId, createdAt);
+  const ancestors = parent ? chainFrom(store, projectId, parent).reverse() : [];
+  const segment = { handoffId: null, sessionId, transcriptPath: sourceLocator, createdAt };
+  return { parent, lineage: entriesOf([...ancestors, segment]) };
 }
 var init_lineage = __esm({
   "lib/lineage.js"() {
@@ -5259,16 +5543,17 @@ function heldFilePayload(path, lineNumbers, workingTree, { fileBytes }, select =
   return { path, total: totalLines, runs: windows, ...selectedLines === null ? {} : { selectedLines } };
 }
 async function loadedHandoffPayload(core, { store, historyNotesBuilder, dialogueSource, dialogueProjection, notice }) {
+  const { keywords = [], ...delivered } = core;
   try {
     const sessions = fromHandoff({ store, handoffId: core.handoff_id });
     return {
-      ...core,
+      ...delivered,
       lineage: boundLineageHeadlines(lineageHeadlines({ store, lineage: sessions, dialogueProjection })),
-      history_notes: await historyNotesBuilder({ store, lineage: sessions, dialogueSource, dialogueProjection, notice })
+      history_notes: await historyNotesBuilder({ store, lineage: sessions, dialogueSource, dialogueProjection, notice, keywords })
     };
   } catch (err2) {
     if (process.env.SW_DEBUG) console.error("[history_notes_load]", err2);
-    return { ...core, history_notes_error: "history_notes_unavailable" };
+    return { ...delivered, history_notes_error: "history_notes_unavailable" };
   }
 }
 var quotedTiers, INVALID_SCORES_MESSAGE, APPLY_SCORES_WORDS, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE;
@@ -9496,7 +9781,7 @@ __export(util_exports, {
   getLengthableOrigin: () => getLengthableOrigin,
   getParsedType: () => getParsedType2,
   getSizableOrigin: () => getSizableOrigin,
-  isObject: () => isObject,
+  isObject: () => isObject2,
   isPlainObject: () => isPlainObject,
   issue: () => issue,
   joinValues: () => joinValues,
@@ -9628,17 +9913,17 @@ function randomString(length = 10) {
 function esc(str) {
   return JSON.stringify(str);
 }
-function isObject(data) {
+function isObject2(data) {
   return typeof data === "object" && data !== null && !Array.isArray(data);
 }
 function isPlainObject(o) {
-  if (isObject(o) === false)
+  if (isObject2(o) === false)
     return false;
   const ctor = o.constructor;
   if (ctor === void 0)
     return true;
   const prot = ctor.prototype;
-  if (isObject(prot) === false)
+  if (isObject2(prot) === false)
     return false;
   if (Object.prototype.hasOwnProperty.call(prot, "isPrototypeOf") === false) {
     return false;
@@ -11388,7 +11673,7 @@ var init_schemas = __esm({
         return (payload, ctx) => fn(shape, payload, ctx);
       };
       let fastpass;
-      const isObject5 = isObject;
+      const isObject6 = isObject2;
       const jit = !globalConfig.jitless;
       const allowsEval2 = allowsEval;
       const fastEnabled = jit && allowsEval2.value;
@@ -11397,7 +11682,7 @@ var init_schemas = __esm({
       inst._zod.parse = (payload, ctx) => {
         value ?? (value = _normalized.value);
         const input = payload.value;
-        if (!isObject5(input)) {
+        if (!isObject6(input)) {
           payload.issues.push({
             expected: "object",
             code: "invalid_type",
@@ -11541,7 +11826,7 @@ var init_schemas = __esm({
       });
       inst._zod.parse = (payload, ctx) => {
         const input = payload.value;
-        if (!isObject(input)) {
+        if (!isObject2(input)) {
           payload.issues.push({
             code: "invalid_type",
             expected: "object",
@@ -50091,25 +50376,12 @@ function captureCurrentEpochTurns({
   observations,
   dialogueProjection,
   resourceKeysOf,
-  upTo,
   records = [],
   sealedSeqs = [],
   params
 }) {
-  let boundaryAt = -1;
-  for (let i2 = 0; i2 < observations.length; i2++) {
-    const observation = observations[i2];
-    if (observation.type === "epoch-boundary" && (upTo === void 0 || observation.sourceOrdinal <= upTo)) boundaryAt = i2;
-  }
-  const epoch = observations.slice(boundaryAt + 1);
-  const lowerOrdinal = boundaryAt === -1 ? -Infinity : observations[boundaryAt].sourceOrdinal;
-  let upper = upTo;
-  if (upper === void 0) {
-    const { folds: folds2 } = dialogueProjection.project(epoch);
-    const heads = dialogueProjection.groupTurns(enumerateDialogueLines(folds2)).map((turn) => turn.sourceOrdinal);
-    upper = heads.length === 0 ? -Infinity : Math.max(...heads);
-  }
-  const { folds } = dialogueProjection.project(epoch.filter((observation) => observation.sourceOrdinal < upper));
+  const interval = memberRowInterval(observations);
+  const { folds } = dialogueProjection.project(observations.filter((observation) => holdsRow(interval, observation.sourceOrdinal)));
   if (resourceKeysOf) {
     for (const fold of folds) {
       for (const pair of fold.toolPairs) pair.resourceKeys = resourceKeysOf(pair);
@@ -50121,7 +50393,7 @@ function captureCurrentEpochTurns({
   const frozenAt = /* @__PURE__ */ new Map();
   for (const record2 of records) {
     const ordinal = ordinals.get(record2.anchorUuid);
-    if (ordinal === void 0 || ordinal < lowerOrdinal || ordinal >= upper) continue;
+    if (ordinal === void 0 || !holdsRow(interval, ordinal)) continue;
     stored.push({ sourceOrdinal: ordinal, slotEnd: record2.slotEnd ?? null, hasNote: Boolean(record2.note) });
     if (record2.note) frozenAt.set(ordinal, record2);
   }
@@ -50220,6 +50492,7 @@ var slotAnchorOf, slotTimestampOf, recordsByAnchor;
 var init_turn_note = __esm({
   "lib/turn-note.js"() {
     init_dialogue_fold();
+    init_member_rows();
     init_turn();
     init_token_estimate();
     init_constants();
@@ -50278,6 +50551,9 @@ var init_session_watcher = __esm({
     init_turn_note();
     init_turn();
     init_constants();
+    init_history_blocks();
+    init_handoff_keywords();
+    init_lineage();
     init_wallet_cadence();
     DIAGNOSTIC_SCOPE = "session-watcher";
     RESOURCE_SCORES_KEY = "resource-scores";
@@ -51000,7 +51276,20 @@ var init_session_watcher = __esm({
         const keptTokens = this._engine.getBucketData().paths.reduce((sum, row) => row.tier === "N" || !inView(row.path) ? sum : sum + (row.bContribution ?? 0), 0);
         return { files, skills, keptTokens };
       }
-      prepareHandoff({ summary, nextTask, loadToken, held = null } = {}) {
+      // What a call's `keywords` do to `base`, the table the handoff starts from, proved in `lineage`: the table, and the answer's `keywords` entry (none where the call carried none). A literal that needs no
+      // verdict reads neither a log nor a note; a read that fails rejects.
+      async _settleKeywords({ keywords, base, lineage }) {
+        const received = receiveKeywords(keywords, base);
+        const reasonOf = received.pending.length === 0 ? () => null : await proveKeywords({
+          reader: createBlockReader({ store: this._store, lineage: lineage(), dialogueSource: this._dialogueSource, dialogueProjection: this._dialogueProjection }),
+          literals: received.pending
+        });
+        const { table, added, rejected } = settleKeywords(base, received, reasonOf);
+        return { table, report: keywords === void 0 ? null : { added, ...rejected.length > 0 ? { rejected } : {} } };
+      }
+      // A call with `keywords` proves them in the lineage of the handoff it makes: a new one in the lineage of its parent edge (the table it starts from is that edge's) with this segment as the last
+      // member, read once with the moment the row is stored at; a revision in the lineage of the row it revises, which has the segment, and from the table that row holds.
+      async prepareHandoff({ summary, nextTask, loadToken, keywords, held = null } = {}) {
         const engineMeasurement = this._engine.getHandoffMeasurement();
         const measurement = {
           ...engineMeasurement,
@@ -51028,25 +51317,54 @@ var init_session_watcher = __esm({
           projectRoot: this._projectRoot
         };
         if (stored && stored.deliveredAt == null) {
-          const patch = this._handoff.composePatched({ ...request, stored, transcriptPath: this._sourceLocator ?? null });
+          const invalid2 = this._handoff.checkInput(request.input, { creating: false });
+          if (invalid2) return invalid2;
+          const settled2 = await this._settleKeywords({
+            keywords,
+            base: readKeywords(stored.keywords),
+            lineage: () => fromHandoff({ store: this._store, handoffId: stored.handoffId })
+          });
+          const carried = settled2.report !== null;
+          const patch = this._handoff.composePatched({
+            ...request,
+            stored,
+            transcriptPath: this._sourceLocator ?? null,
+            keywordsPatched: carried
+          });
           if (patch.status === "error") return patch;
-          if (this._store.updateHandoff(loadToken, patch.row)) return this._readyReply(loadToken, patch);
+          if (carried) patch.row.keywords = writeKeywords(settled2.table);
+          if (this._store.updateHandoff(loadToken, patch.row)) return this._readyReply(loadToken, patch, settled2.report);
         }
+        const invalid = this._handoff.checkInput(request.input, { creating: true });
+        if (invalid) return invalid;
+        const projectId = this._projectId || null;
+        const createdAt = this._handoff.createdAt();
+        const { parent, lineage } = forNewHandoff({
+          store: this._store,
+          projectId,
+          sessionId: this._sessionId,
+          sourceLocator: this._sourceLocator ?? null,
+          createdAt
+        });
+        const settled = await this._settleKeywords({ keywords, base: parent ? readKeywords(this._store.getHandoff(parent.handoffId)?.keywords) : [], lineage: () => lineage });
         const composed = this._handoff.composePrepared(request);
         if (composed.status === "error") return composed;
         const row = {
           ...composed.row,
           sessionId: this._sessionId,
           segment: measurement.segment,
-          projectId: this._projectId || null,
-          transcriptPath: this._sourceLocator ?? null
+          projectId,
+          transcriptPath: this._sourceLocator ?? null,
+          createdAt,
+          keywords: writeKeywords(settled.table)
         };
         const written = this._writeHandoffRow(row, composed);
         if (written.status === "error") return written;
-        return this._readyReply(written.loadToken, composed);
+        return this._readyReply(written.loadToken, composed, settled.report);
       }
-      _readyReply(loadToken, composed) {
+      _readyReply(loadToken, composed, keywordsReport = null) {
         const out2 = { status: "ready", load_token: loadToken, ...composed.response };
+        if (keywordsReport !== null) out2.keywords = keywordsReport;
         if (composed.patched) out2.patched = composed.patched;
         out2.instruction = this._handoff.instructionFor(loadToken);
         return out2;
@@ -51056,7 +51374,7 @@ var init_session_watcher = __esm({
       _writeHandoffRow(row, composed) {
         for (const candidate of this._handoff.candidateTokens(composed.tokenSeed)) {
           try {
-            this._store.insertHandoff({ ...row, loadToken: candidate, createdAt: this._handoff.createdAt() });
+            this._store.insertHandoff({ ...row, loadToken: candidate });
             return { loadToken: candidate };
           } catch (error2) {
             if (error2.errcode !== 2067) throw error2;
@@ -51132,13 +51450,12 @@ var init_session_watcher = __esm({
       // The caller awaits the Source FIRST, then reads the Store once, then goes on with no `await` through its
       // validations and writes. A Store read taken before the await would let a commit land in that window and freeze
       // a boundary the capture never saw; here the records, the capture and the writes are one uninterrupted step.
-      _captureTurns(upTo, read, records) {
+      _captureTurns(read, records) {
         const context = this._captureContext();
         return captureCurrentEpochTurns({
           observations: read.observations,
           dialogueProjection: this._dialogueProjection,
           resourceKeysOf: this._resourceKeysOf ? (pair) => this._resourceKeysOf(pair, context) : void 0,
-          upTo,
           records,
           sealedSeqs: read.sealedSeqs
         });
@@ -51158,11 +51475,11 @@ var init_session_watcher = __esm({
       _storedRecords() {
         return this._store.listTurnNotes(this._sessionId);
       }
-      async getTurnSkeleton({ upTo } = {}) {
+      async getTurnSkeleton() {
         const read = await this._dialogueSource.read(this._sourceLocator);
         if (read.status !== "ok") throw new Error("transcript is not readable; no turn skeleton can be captured");
         const records = this._storedRecords();
-        const capture = this._captureTurns(upTo, read, records);
+        const capture = this._captureTurns(read, records);
         if (!captureIsPersistable(capture)) {
           throw new Error("captured turn heads carry no persistable identity; no turn skeleton can be captured");
         }
@@ -51187,7 +51504,7 @@ var init_session_watcher = __esm({
           protocol: TURN_NOTE_PROTOCOL
         };
       }
-      async submitTurnNotes({ snapshot_id: snapshotId } = {}, { upTo } = {}) {
+      async submitTurnNotes({ snapshot_id: snapshotId } = {}) {
         const read = await this._dialogueSource.read(this._sourceLocator);
         if (read.status !== "ok") return { committed: false, error: "invalid_snapshot" };
         let records;
@@ -51197,7 +51514,7 @@ var init_session_watcher = __esm({
           if (process.env.SW_DEBUG) console.error("[turn-note-read]", error2?.message || error2);
           return { committed: false, error: "storage_unavailable", retryable: true };
         }
-        const capture = this._captureTurns(upTo, read, records);
+        const capture = this._captureTurns(read, records);
         if (snapshotDigest(capture) !== snapshotId) return { committed: false, error: "stale_snapshot" };
         if (!captureIsPersistable(capture)) return { committed: false, error: "invalid_snapshot" };
         const { dir, notesPath } = this._turnNotePaths(capture.slots);
@@ -52576,6 +52893,289 @@ var init_engine = __esm({
   }
 });
 
+// lib/bash-feature.js
+function stripShellPreamble(command) {
+  let rest = String(command || "").trim().replace(LEADING_COMMENT_RE, "").trim();
+  for (; ; ) {
+    let m = rest.match(CD_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    m = rest.match(ECHO_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    m = rest.match(FN_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    return rest;
+  }
+}
+function splitByPipe(s) {
+  const stages = [];
+  let current = "";
+  let i2 = 0;
+  while (i2 < s.length) {
+    if (s[i2] === '"') {
+      current += s[i2++];
+      while (i2 < s.length && s[i2] !== '"') {
+        if (s[i2] === "\\") {
+          current += s[i2++];
+          if (i2 < s.length) current += s[i2++];
+          continue;
+        }
+        current += s[i2++];
+      }
+      if (i2 < s.length) current += s[i2++];
+    } else if (s[i2] === "'") {
+      current += s[i2++];
+      while (i2 < s.length && s[i2] !== "'") current += s[i2++];
+      if (i2 < s.length) current += s[i2++];
+    } else if (s[i2] === "\\" && i2 + 1 < s.length && s[i2 + 1] === "|") {
+      let trailingBS = 0;
+      for (let k = current.length - 1; k >= 0 && current[k] === "\\"; k--) trailingBS++;
+      if (trailingBS % 2 === 1) {
+        i2++;
+        const trimmed2 = current.trim();
+        if (trimmed2) stages.push(trimmed2);
+        current = "";
+        i2++;
+      } else {
+        current += s[i2++];
+        current += s[i2++];
+      }
+    } else if (s[i2] === "|" && i2 + 1 < s.length && s[i2 + 1] === "|") {
+      return null;
+    } else if (s[i2] === "|") {
+      const trimmed2 = current.trim();
+      if (trimmed2) stages.push(trimmed2);
+      current = "";
+      i2++;
+    } else {
+      current += s[i2++];
+    }
+  }
+  const trimmed = current.trim();
+  if (trimmed) stages.push(trimmed);
+  return stages;
+}
+function classifyPipe(firstCmd, baseType) {
+  const allStages = splitByPipe(firstCmd);
+  if (allStages === null) return null;
+  if (allStages.length < 2) return baseType;
+  const pipeStages = allStages.slice(1);
+  const pipeTools = pipeStages.map((s) => s.trim().split(/\s+/)[0]);
+  const keepsLines = (stage) => {
+    const trimmed = stage.trim();
+    return trimmed.split(/\s+/)[0] === "head" || SED_LINE_DROP_RE.test(trimmed);
+  };
+  if (baseType === "cat") {
+    if (pipeTools[0] === "head" && pipeTools.slice(1).every((t) => t === "head")) return "head";
+    if ((pipeTools[0] === "grep" || pipeTools[0] === "rg") && /(?:^|\s)-[A-Za-z]*n/.test(pipeStages[0]) && !/(?:^|\s)-[A-Za-z]*[clL]/.test(pipeStages[0]) && pipeStages.slice(1).every(keepsLines)) return "grep-n";
+    return null;
+  }
+  if (baseType === "head") return pipeTools.every((t) => t === "head") ? "head" : null;
+  if (baseType === "grep-n") return pipeStages.every(keepsLines) ? "grep-n" : null;
+  return baseType;
+}
+function redactCmd(cmd) {
+  return String(cmd).replace(/\b[A-Za-z_]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIALS)\s*=\s*\S+/gi, (m) => m.split("=")[0] + "=***").replace(/(--?(?:token|api[-_]?key|password|pass|secret)[=\s]+)\S+/gi, "$1***").replace(/\b(Bearer)\s+\S+/gi, "$1 ***").replace(/(\bhttps?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@").replace(/\/(home|Users|root)\/[^/\s]+/g, "~").replace(/\b\w+@\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, "***@<ip>");
+}
+function pipeActorDisplay(cmd) {
+  const stripped = stripShellPreamble(cmd);
+  const firstLine = stripped.split("\n")[0].split(";")[0];
+  const catMatch = firstLine.match(/^cat\s+(?:-[A-Za-z]*\s*)*['"]?([^\s|;><'"]+)/);
+  const headMatch = !catMatch && firstLine.match(/^head\s+(?:-[A-Za-z]*\s*\d*\s+)*['"]?([^\s|;><'"]+)/);
+  const sourceMatch = catMatch || headMatch;
+  if (!sourceMatch) return null;
+  const allStages = splitByPipe(firstLine);
+  if (allStages === null || allStages.length < 2) return null;
+  if (classifyPipe(firstLine, catMatch ? "cat" : "head") !== null) return null;
+  const filePath = sourceMatch[1];
+  const actorTool = allStages[1].trim().split(/\s+/)[0];
+  return {
+    name: actorTool.length > DISPLAY_CHARS ? actorTool.slice(0, DISPLAY_CHARS) : actorTool,
+    detail: filePath.length > DISPLAY_CHARS ? filePath.slice(-DISPLAY_CHARS) : filePath
+  };
+}
+function bashFeature(command) {
+  if (!command || !String(command).trim()) return { name: "(bash)", detail: "" };
+  let cmd = String(command).trim();
+  cmd = cmd.replace(LEADING_COMMENT_RE, "").trim();
+  if (!cmd) return { name: "(bash)", detail: "" };
+  const pipeActorResult = pipeActorDisplay(cmd);
+  if (pipeActorResult) return pipeActorResult;
+  cmd = cmd.split("|")[0].trim();
+  cmd = cmd.replace(/^source\s+\S+\s*;\s*/i, "");
+  cmd = stripShellPreamble(cmd);
+  while (/^(sudo|env|time|nohup)\s+/.test(cmd)) cmd = cmd.replace(/^(sudo|env|time|nohup)\s+/, "");
+  for (; ; ) {
+    const before = cmd;
+    cmd = cmd.replace(/^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)(?:\s+|\s*(?:&&|;)\s*))+/, "");
+    cmd = stripShellPreamble(cmd.replace(/^(?:&&|;)\s*/, ""));
+    if (cmd === before) break;
+  }
+  const firstLine = cmd.split("\n")[0];
+  const tokens = firstLine.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+  if (tokens.length === 0) return { name: "(bash)", detail: "" };
+  const tool = tokens[0];
+  if (tool.includes("/") || tool.includes("=")) return { name: "(script)", detail: "" };
+  let name2;
+  let argsStart;
+  if (tool === "git") {
+    let i2 = 1;
+    while (i2 < tokens.length && tokens[i2].startsWith("-")) {
+      if (tokens[i2] === "-C" || tokens[i2] === "-c") i2 += 2;
+      else break;
+    }
+    const sub = i2 < tokens.length ? tokens[i2] : "";
+    name2 = sub ? `git ${sub}` : "git";
+    argsStart = i2 + 1;
+  } else if (tool === "bash" || tool === "sh") {
+    const script = tokens[1] || "";
+    const basename3 = script.includes("/") ? script.split("/").pop() : script;
+    name2 = basename3 ? `${tool} ${basename3}` : tool;
+    argsStart = 2;
+  } else if ((tool === "npm" || tool === "pnpm" || tool === "yarn") && tokens.length > 1) {
+    const sub = tokens[1] || "";
+    if (sub.startsWith("-")) {
+      name2 = tool;
+      argsStart = 1;
+    } else {
+      name2 = `${tool} ${sub}`;
+      argsStart = 2;
+    }
+  } else if (tool === "docker" && tokens.length > 1 && !tokens[1].startsWith("-")) {
+    name2 = `${tool} ${tokens[1]}`;
+    argsStart = 2;
+  } else {
+    name2 = tool;
+    argsStart = 1;
+  }
+  if (name2.length > DISPLAY_CHARS) name2 = name2.slice(0, DISPLAY_CHARS);
+  let detail = "";
+  for (const arg of tokens.slice(argsStart)) {
+    if (/^(?:&&|;|>>?|<<?|&)$/.test(arg)) break;
+    if (arg.startsWith("-")) continue;
+    const urlMatch = arg.match(/^https?:\/\/([^/\s:@]+)/);
+    if (urlMatch) {
+      detail = urlMatch[1];
+      break;
+    }
+    if (!arg.startsWith("$") && !arg.startsWith('"') && !arg.startsWith("'")) {
+      detail = arg;
+      break;
+    }
+  }
+  detail = redactCmd(detail);
+  if (detail.length > DISPLAY_CHARS) detail = detail.slice(0, DISPLAY_CHARS);
+  return { name: name2, detail };
+}
+var LEADING_COMMENT_RE, DISPLAY_CHARS, CD_PREAMBLE_RE, ECHO_PREAMBLE_RE, FN_PREAMBLE_RE, SED_LINE_DROP_RE;
+var init_bash_feature = __esm({
+  "lib/bash-feature.js"() {
+    LEADING_COMMENT_RE = /^(\s*#[^\n]*(\n|$))+/;
+    DISPLAY_CHARS = 40;
+    CD_PREAMBLE_RE = /^cd\s+\S+\s*(?:&&|;)\s*/;
+    ECHO_PREAMBLE_RE = /^echo\s+("[^"$`\\\n]*"|'[^'\n]*'|[^\s"'$`;&|<>]+)\s*(?:&&|;)\s*/;
+    FN_PREAMBLE_RE = /^fn\w+\s*&&\s*/;
+    SED_LINE_DROP_RE = /^sed\s+-n\s+(?:-e\s+)?(['"]?)[\d,$p;\s]+\1$/;
+  }
+});
+
+// lib/harness/claude-code/tool-evidence-profile.js
+function mcpDisplay(toolName) {
+  const segments = toolName.slice(MCP_PREFIX.length).replace(/^plugin_/, "").split("__");
+  const firstSeg = segments[0];
+  const halfLen = Math.floor(firstSeg.length / 2);
+  for (let len = halfLen + 1; len >= 2; len--) {
+    const candidate = firstSeg.slice(0, len);
+    if (firstSeg.slice(len) === "_" + candidate) {
+      segments[0] = candidate;
+      break;
+    }
+  }
+  return segments.join(" ");
+}
+function residualIdentity(name2, input) {
+  if (name2 === "Bash") {
+    const feature = bashFeature(input.command);
+    return { groupKey: feature.name, kind: "bash", detail: feature.detail };
+  }
+  if (name2.startsWith(MCP_PREFIX)) {
+    return { groupKey: mcpDisplay(name2), kind: "mcp", detail: "" };
+  }
+  return { groupKey: name2, kind: "tool", detail: "" };
+}
+function isLoadHandoffTool(name2) {
+  return name2.endsWith("load_handoff");
+}
+function nonFileResource({ name: name2, input }) {
+  return name2 === "Skill" && input.skill ? { resourceKey: skillKeyOf(input.skill) } : null;
+}
+function interpretSkillPayload(continuation, observation) {
+  const text = typeof observation.text === "string" ? observation.text : "";
+  if (!text) return { effects: [], residuals: [], telemetry: null };
+  const tokens = charsToTokens(text, continuation.issuingPolicy.ctp);
+  return {
+    effects: [{
+      access: "read",
+      overheadTokens: SKILL_FRAMING_TOKENS,
+      // The launch confirmation already carried this call's spend; the payload restates the same content
+      // at its real size and buys nothing further.
+      spentTokens: 0,
+      impacts: [{
+        resourceKey: continuation.resourceKey,
+        mutation: { kind: "replace-fragments", fragments: [{ key: 1, tokens }] }
+      }]
+    }],
+    residuals: [],
+    telemetry: null
+  };
+}
+function interpretTaskNotification(observation) {
+  const text = typeof observation.text === "string" ? observation.text : "";
+  const idMatch = text.match(TASK_ID_RE);
+  const idPrefix = idMatch ? idMatch[1].slice(0, TASK_ID_PREFIX_CHARS) : "";
+  const summaryMatch = text.match(TASK_SUMMARY_RE);
+  const detail = summaryMatch ? summaryMatch[1].replace(AGENT_FINISHED_RE, "$1") : idPrefix;
+  return {
+    effects: [],
+    residuals: [{
+      groupKey: "agent:" + idPrefix,
+      weight: text.length,
+      hadError: false,
+      meta: { kind: "agent", detail }
+    }],
+    telemetry: null
+  };
+}
+var MCP_PREFIX, TASK_ID_RE, TASK_SUMMARY_RE, AGENT_FINISHED_RE, TASK_ID_PREFIX_CHARS, claudeCodeToolEvidenceProfile;
+var init_tool_evidence_profile = __esm({
+  "lib/harness/claude-code/tool-evidence-profile.js"() {
+    init_constants();
+    init_bash_feature();
+    init_resource_key();
+    init_token_estimate();
+    MCP_PREFIX = "mcp__";
+    TASK_ID_RE = /<task-id>([^<]+)<\/task-id>/;
+    TASK_SUMMARY_RE = /<summary>([^<]*)<\/summary>/;
+    AGENT_FINISHED_RE = /^Agent "(.+)" finished$/;
+    TASK_ID_PREFIX_CHARS = 8;
+    claudeCodeToolEvidenceProfile = {
+      residualIdentity,
+      isLoadHandoffTool,
+      nonFileResource,
+      interpretSkillPayload,
+      interpretTaskNotification
+    };
+  }
+});
+
 // lib/harness/claude-code/transcript-observation.js
 function normalizeTimestamp(value) {
   if (value == null) return null;
@@ -52750,6 +53350,11 @@ function messageIdFor(row) {
 function isToolCallId(value) {
   return typeof value === "string" && value !== "";
 }
+function frameOf(name2) {
+  if (typeof name2 !== "string") return {};
+  if (claudeCodeToolEvidenceProfile.isLoadHandoffTool(name2)) return { frame: REPLAY_FRAME };
+  return isHandoffFrameCall(name2) ? { frame: HANDOFF_FRAME } : {};
+}
 function nativeModelOf(entry) {
   const model = entry.message?.model;
   return typeof model === "string" ? model : null;
@@ -52793,7 +53398,8 @@ function contentObservations(row, base, messageId) {
         name: block.name,
         input: block.input,
         ...base,
-        provenance: "assistant"
+        provenance: "assistant",
+        ...frameOf(block.name)
       });
     } else if (block.type === "tool_result" && isToolCallId(block.tool_use_id)) {
       observations.push({
@@ -52803,7 +53409,7 @@ function contentObservations(row, base, messageId) {
         // An absent is_error stays distinct from a present false: the wire reports the native field.
         isError: block.is_error === void 0 ? void 0 : block.is_error === true,
         // The harness's own annotation of this result row, carried through uninterpreted — the tool-name
-        // set is a product of local plugin configuration, so this layer stays name-agnostic. Present with
+        // set is a product of local plugin configuration, so no tool name decides what it is. Present with
         // an absent `annotation` when the row carried none, which a consumer tells from no paired result
         // at all; the row's time is the observation's own `timestamp`.
         resultMeta: { annotation: entry.toolUseResult },
@@ -52904,6 +53510,8 @@ function reduceClaudeCodeSnapshot(rows) {
 var NATIVE_MESSAGE_NAMESPACE, ROW_MESSAGE_NAMESPACE, KNOWN_USAGE_FIELDS, TASK_NOTIFICATION_TAG, LF, CR;
 var init_transcript_observation = __esm({
   "lib/harness/claude-code/transcript-observation.js"() {
+    init_member_rows();
+    init_tool_evidence_profile();
     NATIVE_MESSAGE_NAMESPACE = "cc:message:";
     ROW_MESSAGE_NAMESPACE = "cc:row:";
     KNOWN_USAGE_FIELDS = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
@@ -53374,289 +53982,6 @@ function createClaudeCodeMeasurementProjection({
 var init_measurement_projection2 = __esm({
   "lib/harness/claude-code/measurement-projection.js"() {
     init_measurement_projection();
-  }
-});
-
-// lib/bash-feature.js
-function stripShellPreamble(command) {
-  let rest = String(command || "").trim().replace(LEADING_COMMENT_RE, "").trim();
-  for (; ; ) {
-    let m = rest.match(CD_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    m = rest.match(ECHO_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    m = rest.match(FN_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    return rest;
-  }
-}
-function splitByPipe(s) {
-  const stages = [];
-  let current = "";
-  let i2 = 0;
-  while (i2 < s.length) {
-    if (s[i2] === '"') {
-      current += s[i2++];
-      while (i2 < s.length && s[i2] !== '"') {
-        if (s[i2] === "\\") {
-          current += s[i2++];
-          if (i2 < s.length) current += s[i2++];
-          continue;
-        }
-        current += s[i2++];
-      }
-      if (i2 < s.length) current += s[i2++];
-    } else if (s[i2] === "'") {
-      current += s[i2++];
-      while (i2 < s.length && s[i2] !== "'") current += s[i2++];
-      if (i2 < s.length) current += s[i2++];
-    } else if (s[i2] === "\\" && i2 + 1 < s.length && s[i2 + 1] === "|") {
-      let trailingBS = 0;
-      for (let k = current.length - 1; k >= 0 && current[k] === "\\"; k--) trailingBS++;
-      if (trailingBS % 2 === 1) {
-        i2++;
-        const trimmed2 = current.trim();
-        if (trimmed2) stages.push(trimmed2);
-        current = "";
-        i2++;
-      } else {
-        current += s[i2++];
-        current += s[i2++];
-      }
-    } else if (s[i2] === "|" && i2 + 1 < s.length && s[i2 + 1] === "|") {
-      return null;
-    } else if (s[i2] === "|") {
-      const trimmed2 = current.trim();
-      if (trimmed2) stages.push(trimmed2);
-      current = "";
-      i2++;
-    } else {
-      current += s[i2++];
-    }
-  }
-  const trimmed = current.trim();
-  if (trimmed) stages.push(trimmed);
-  return stages;
-}
-function classifyPipe(firstCmd, baseType) {
-  const allStages = splitByPipe(firstCmd);
-  if (allStages === null) return null;
-  if (allStages.length < 2) return baseType;
-  const pipeStages = allStages.slice(1);
-  const pipeTools = pipeStages.map((s) => s.trim().split(/\s+/)[0]);
-  const keepsLines = (stage) => {
-    const trimmed = stage.trim();
-    return trimmed.split(/\s+/)[0] === "head" || SED_LINE_DROP_RE.test(trimmed);
-  };
-  if (baseType === "cat") {
-    if (pipeTools[0] === "head" && pipeTools.slice(1).every((t) => t === "head")) return "head";
-    if ((pipeTools[0] === "grep" || pipeTools[0] === "rg") && /(?:^|\s)-[A-Za-z]*n/.test(pipeStages[0]) && !/(?:^|\s)-[A-Za-z]*[clL]/.test(pipeStages[0]) && pipeStages.slice(1).every(keepsLines)) return "grep-n";
-    return null;
-  }
-  if (baseType === "head") return pipeTools.every((t) => t === "head") ? "head" : null;
-  if (baseType === "grep-n") return pipeStages.every(keepsLines) ? "grep-n" : null;
-  return baseType;
-}
-function redactCmd(cmd) {
-  return String(cmd).replace(/\b[A-Za-z_]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIALS)\s*=\s*\S+/gi, (m) => m.split("=")[0] + "=***").replace(/(--?(?:token|api[-_]?key|password|pass|secret)[=\s]+)\S+/gi, "$1***").replace(/\b(Bearer)\s+\S+/gi, "$1 ***").replace(/(\bhttps?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@").replace(/\/(home|Users|root)\/[^/\s]+/g, "~").replace(/\b\w+@\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, "***@<ip>");
-}
-function pipeActorDisplay(cmd) {
-  const stripped = stripShellPreamble(cmd);
-  const firstLine = stripped.split("\n")[0].split(";")[0];
-  const catMatch = firstLine.match(/^cat\s+(?:-[A-Za-z]*\s*)*['"]?([^\s|;><'"]+)/);
-  const headMatch = !catMatch && firstLine.match(/^head\s+(?:-[A-Za-z]*\s*\d*\s+)*['"]?([^\s|;><'"]+)/);
-  const sourceMatch = catMatch || headMatch;
-  if (!sourceMatch) return null;
-  const allStages = splitByPipe(firstLine);
-  if (allStages === null || allStages.length < 2) return null;
-  if (classifyPipe(firstLine, catMatch ? "cat" : "head") !== null) return null;
-  const filePath = sourceMatch[1];
-  const actorTool = allStages[1].trim().split(/\s+/)[0];
-  return {
-    name: actorTool.length > DISPLAY_CHARS ? actorTool.slice(0, DISPLAY_CHARS) : actorTool,
-    detail: filePath.length > DISPLAY_CHARS ? filePath.slice(-DISPLAY_CHARS) : filePath
-  };
-}
-function bashFeature(command) {
-  if (!command || !String(command).trim()) return { name: "(bash)", detail: "" };
-  let cmd = String(command).trim();
-  cmd = cmd.replace(LEADING_COMMENT_RE, "").trim();
-  if (!cmd) return { name: "(bash)", detail: "" };
-  const pipeActorResult = pipeActorDisplay(cmd);
-  if (pipeActorResult) return pipeActorResult;
-  cmd = cmd.split("|")[0].trim();
-  cmd = cmd.replace(/^source\s+\S+\s*;\s*/i, "");
-  cmd = stripShellPreamble(cmd);
-  while (/^(sudo|env|time|nohup)\s+/.test(cmd)) cmd = cmd.replace(/^(sudo|env|time|nohup)\s+/, "");
-  for (; ; ) {
-    const before = cmd;
-    cmd = cmd.replace(/^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)(?:\s+|\s*(?:&&|;)\s*))+/, "");
-    cmd = stripShellPreamble(cmd.replace(/^(?:&&|;)\s*/, ""));
-    if (cmd === before) break;
-  }
-  const firstLine = cmd.split("\n")[0];
-  const tokens = firstLine.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
-  if (tokens.length === 0) return { name: "(bash)", detail: "" };
-  const tool = tokens[0];
-  if (tool.includes("/") || tool.includes("=")) return { name: "(script)", detail: "" };
-  let name2;
-  let argsStart;
-  if (tool === "git") {
-    let i2 = 1;
-    while (i2 < tokens.length && tokens[i2].startsWith("-")) {
-      if (tokens[i2] === "-C" || tokens[i2] === "-c") i2 += 2;
-      else break;
-    }
-    const sub = i2 < tokens.length ? tokens[i2] : "";
-    name2 = sub ? `git ${sub}` : "git";
-    argsStart = i2 + 1;
-  } else if (tool === "bash" || tool === "sh") {
-    const script = tokens[1] || "";
-    const basename3 = script.includes("/") ? script.split("/").pop() : script;
-    name2 = basename3 ? `${tool} ${basename3}` : tool;
-    argsStart = 2;
-  } else if ((tool === "npm" || tool === "pnpm" || tool === "yarn") && tokens.length > 1) {
-    const sub = tokens[1] || "";
-    if (sub.startsWith("-")) {
-      name2 = tool;
-      argsStart = 1;
-    } else {
-      name2 = `${tool} ${sub}`;
-      argsStart = 2;
-    }
-  } else if (tool === "docker" && tokens.length > 1 && !tokens[1].startsWith("-")) {
-    name2 = `${tool} ${tokens[1]}`;
-    argsStart = 2;
-  } else {
-    name2 = tool;
-    argsStart = 1;
-  }
-  if (name2.length > DISPLAY_CHARS) name2 = name2.slice(0, DISPLAY_CHARS);
-  let detail = "";
-  for (const arg of tokens.slice(argsStart)) {
-    if (/^(?:&&|;|>>?|<<?|&)$/.test(arg)) break;
-    if (arg.startsWith("-")) continue;
-    const urlMatch = arg.match(/^https?:\/\/([^/\s:@]+)/);
-    if (urlMatch) {
-      detail = urlMatch[1];
-      break;
-    }
-    if (!arg.startsWith("$") && !arg.startsWith('"') && !arg.startsWith("'")) {
-      detail = arg;
-      break;
-    }
-  }
-  detail = redactCmd(detail);
-  if (detail.length > DISPLAY_CHARS) detail = detail.slice(0, DISPLAY_CHARS);
-  return { name: name2, detail };
-}
-var LEADING_COMMENT_RE, DISPLAY_CHARS, CD_PREAMBLE_RE, ECHO_PREAMBLE_RE, FN_PREAMBLE_RE, SED_LINE_DROP_RE;
-var init_bash_feature = __esm({
-  "lib/bash-feature.js"() {
-    LEADING_COMMENT_RE = /^(\s*#[^\n]*(\n|$))+/;
-    DISPLAY_CHARS = 40;
-    CD_PREAMBLE_RE = /^cd\s+\S+\s*(?:&&|;)\s*/;
-    ECHO_PREAMBLE_RE = /^echo\s+("[^"$`\\\n]*"|'[^'\n]*'|[^\s"'$`;&|<>]+)\s*(?:&&|;)\s*/;
-    FN_PREAMBLE_RE = /^fn\w+\s*&&\s*/;
-    SED_LINE_DROP_RE = /^sed\s+-n\s+(?:-e\s+)?(['"]?)[\d,$p;\s]+\1$/;
-  }
-});
-
-// lib/harness/claude-code/tool-evidence-profile.js
-function mcpDisplay(toolName) {
-  const segments = toolName.slice(MCP_PREFIX.length).replace(/^plugin_/, "").split("__");
-  const firstSeg = segments[0];
-  const halfLen = Math.floor(firstSeg.length / 2);
-  for (let len = halfLen + 1; len >= 2; len--) {
-    const candidate = firstSeg.slice(0, len);
-    if (firstSeg.slice(len) === "_" + candidate) {
-      segments[0] = candidate;
-      break;
-    }
-  }
-  return segments.join(" ");
-}
-function residualIdentity(name2, input) {
-  if (name2 === "Bash") {
-    const feature = bashFeature(input.command);
-    return { groupKey: feature.name, kind: "bash", detail: feature.detail };
-  }
-  if (name2.startsWith(MCP_PREFIX)) {
-    return { groupKey: mcpDisplay(name2), kind: "mcp", detail: "" };
-  }
-  return { groupKey: name2, kind: "tool", detail: "" };
-}
-function isLoadHandoffTool(name2) {
-  return name2.endsWith("load_handoff");
-}
-function nonFileResource({ name: name2, input }) {
-  return name2 === "Skill" && input.skill ? { resourceKey: skillKeyOf(input.skill) } : null;
-}
-function interpretSkillPayload(continuation, observation) {
-  const text = typeof observation.text === "string" ? observation.text : "";
-  if (!text) return { effects: [], residuals: [], telemetry: null };
-  const tokens = charsToTokens(text, continuation.issuingPolicy.ctp);
-  return {
-    effects: [{
-      access: "read",
-      overheadTokens: SKILL_FRAMING_TOKENS,
-      // The launch confirmation already carried this call's spend; the payload restates the same content
-      // at its real size and buys nothing further.
-      spentTokens: 0,
-      impacts: [{
-        resourceKey: continuation.resourceKey,
-        mutation: { kind: "replace-fragments", fragments: [{ key: 1, tokens }] }
-      }]
-    }],
-    residuals: [],
-    telemetry: null
-  };
-}
-function interpretTaskNotification(observation) {
-  const text = typeof observation.text === "string" ? observation.text : "";
-  const idMatch = text.match(TASK_ID_RE);
-  const idPrefix = idMatch ? idMatch[1].slice(0, TASK_ID_PREFIX_CHARS) : "";
-  const summaryMatch = text.match(TASK_SUMMARY_RE);
-  const detail = summaryMatch ? summaryMatch[1].replace(AGENT_FINISHED_RE, "$1") : idPrefix;
-  return {
-    effects: [],
-    residuals: [{
-      groupKey: "agent:" + idPrefix,
-      weight: text.length,
-      hadError: false,
-      meta: { kind: "agent", detail }
-    }],
-    telemetry: null
-  };
-}
-var MCP_PREFIX, TASK_ID_RE, TASK_SUMMARY_RE, AGENT_FINISHED_RE, TASK_ID_PREFIX_CHARS, claudeCodeToolEvidenceProfile;
-var init_tool_evidence_profile = __esm({
-  "lib/harness/claude-code/tool-evidence-profile.js"() {
-    init_constants();
-    init_bash_feature();
-    init_resource_key();
-    init_token_estimate();
-    MCP_PREFIX = "mcp__";
-    TASK_ID_RE = /<task-id>([^<]+)<\/task-id>/;
-    TASK_SUMMARY_RE = /<summary>([^<]*)<\/summary>/;
-    AGENT_FINISHED_RE = /^Agent "(.+)" finished$/;
-    TASK_ID_PREFIX_CHARS = 8;
-    claudeCodeToolEvidenceProfile = {
-      residualIdentity,
-      isLoadHandoffTool,
-      nonFileResource,
-      interpretSkillPayload,
-      interpretTaskNotification
-    };
   }
 });
 
@@ -54358,14 +54683,14 @@ function resolvedLoadToken(text) {
   }
 }
 function readEntry(raw) {
-  if (!isObject2(raw) || !isCount(raw.key) || !isCount(raw.chars) || !isCount(raw.cjk) || raw.cjk > raw.chars) return null;
+  if (!isObject3(raw) || !isCount(raw.key) || !isCount(raw.chars) || !isCount(raw.cjk) || raw.cjk > raw.chars) return null;
   const entry = { key: raw.key, chars: raw.chars, cjk: raw.cjk };
   if (isFingerprint(raw.fp)) entry.fp = raw.fp;
   if (raw.moved === true) entry.moved = true;
   return entry;
 }
 function readImpact(raw) {
-  if (!isObject2(raw) || !isText(raw.resourceKey) || raw.resourceKey.length === 0) return null;
+  if (!isObject3(raw) || !isText(raw.resourceKey) || raw.resourceKey.length === 0) return null;
   if (raw.kind !== "replace-fragments" && raw.kind !== "merge-fragments") return null;
   if (!Array.isArray(raw.entries) || raw.entries.length === 0) return null;
   const entries = raw.entries.map(readEntry);
@@ -54373,18 +54698,18 @@ function readImpact(raw) {
   return { resourceKey: raw.resourceKey, kind: raw.kind, entries };
 }
 function readEffect(raw) {
-  if (!isObject2(raw) || raw.access !== "read" && raw.access !== "write") return null;
+  if (!isObject3(raw) || raw.access !== "read" && raw.access !== "write") return null;
   if (!Array.isArray(raw.impacts) || raw.impacts.length === 0) return null;
   const impacts = raw.impacts.map(readImpact);
   return impacts.includes(null) ? null : { access: raw.access, impacts };
 }
 function readResidual(raw) {
-  if (!isObject2(raw) || !isText(raw.groupKey) || raw.groupKey.length === 0) return void 0;
+  if (!isObject3(raw) || !isText(raw.groupKey) || raw.groupKey.length === 0) return void 0;
   if (!isText(raw.kind) || !isText(raw.detail) || !isCount(raw.weight)) return void 0;
   return { groupKey: raw.groupKey, kind: raw.kind, detail: raw.detail, weight: raw.weight };
 }
 function readRecord(raw) {
-  if (!isObject2(raw) || raw.v !== RECORD_VERSION || !Array.isArray(raw.effects)) return null;
+  if (!isObject3(raw) || raw.v !== RECORD_VERSION || !Array.isArray(raw.effects)) return null;
   const effects = raw.effects.map(readEffect);
   if (effects.includes(null)) return null;
   const residual = raw.residual === null ? null : readResidual(raw.residual);
@@ -54635,7 +54960,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
   }
   return { interpretToolUse, completeToolResult, resourceKeysOf, heldLinesOf };
 }
-var cjkOf, isFingerprint, RECORD_VERSION, isObject2, isCount, isText, charsHeld, LIMIT_NAMES2;
+var cjkOf, isFingerprint, RECORD_VERSION, isObject3, isCount, isText, charsHeld, LIMIT_NAMES2;
 var init_tool_evidence = __esm({
   "lib/tool-evidence.js"() {
     init_constants();
@@ -54645,7 +54970,7 @@ var init_tool_evidence = __esm({
     cjkOf = (text) => (text.match(CJK_RE) ?? []).length;
     isFingerprint = (value) => Number.isInteger(value) && value >= 0 && value <= 4294967295;
     RECORD_VERSION = 1;
-    isObject2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    isObject3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
     isCount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
     isText = (value) => typeof value === "string";
     charsHeld = (held) => {
@@ -55273,7 +55598,7 @@ function createTurnReadService({
     /**
      * The hits of the literals `q` in the loaded handoff's lineage as text, `range` a History Range or none for the whole lineage.
      *
-     * @param {{ q?: string[], range?: string|null }} [args]
+     * @param {{ q?: string|string[], range?: string|null }} [args]
      * @returns {Promise<string>}
      * @throws {Error} a sentence of facts: `HISTORY_QUERY_MESSAGE`, `NO_HANDOFF_MESSAGE`, the range's two address errors, or `HISTORY_UNREADABLE_MESSAGE`
      */
@@ -55286,7 +55611,7 @@ function createTurnReadService({
      * The blocks of the loaded handoff's lineage that the remembered words `q` reach, as text, `range` a History Range or none
      * for the whole lineage.
      *
-     * @param {{ q?: string[], range?: string|null }} [args]
+     * @param {{ q?: string|string[], range?: string|null }} [args]
      * @returns {Promise<string>}
      * @throws {Error} a sentence of facts: `HISTORY_QUERY_MESSAGE`, `NO_HANDOFF_MESSAGE`, the range's two address errors, or `HISTORY_UNREADABLE_MESSAGE`
      */
@@ -55816,6 +56141,14 @@ var init_load_message = __esm({
   }
 });
 
+// lib/harness/dsh/auto-entry.js
+var AUTO_HANDOFF_KIND;
+var init_auto_entry = __esm({
+  "lib/harness/dsh/auto-entry.js"() {
+    AUTO_HANDOFF_KIND = "session-watcher-auto-handoff";
+  }
+});
+
 // lib/system-reminder.js
 var init_system_reminder = __esm({
   "lib/system-reminder.js"() {
@@ -55874,7 +56207,7 @@ function baseOf2(event) {
   return { sourceOrdinal: event.seq, sourceEntryId: String(event.seq), timestamp: event.time };
 }
 function isContent(content, ...shapes) {
-  return Array.isArray(content) && content.every((block) => isObject3(block) && shapes.every((shaped) => shaped(block)));
+  return Array.isArray(content) && content.every((block) => isObject4(block) && shapes.every((shaped) => shaped(block)));
 }
 function textOf(content) {
   return content.filter((block) => block.type === "text").map((block) => block.text).join("");
@@ -55890,7 +56223,7 @@ function parseArguments(raw) {
   }
 }
 function isUsage(usage) {
-  return isObject3(usage) && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens) && (usage.cacheReadTokens === void 0 || Number.isFinite(usage.cacheReadTokens)) && (usage.cacheWriteTokens === void 0 || Number.isFinite(usage.cacheWriteTokens));
+  return isObject4(usage) && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens) && (usage.cacheReadTokens === void 0 || Number.isFinite(usage.cacheReadTokens)) && (usage.cacheWriteTokens === void 0 || Number.isFinite(usage.cacheWriteTokens));
 }
 function usageOf2(usage) {
   return {
@@ -55953,7 +56286,8 @@ function reduceLoadMessage(event) {
       name: name2,
       input: parseArguments(args2),
       ...base,
-      provenance: "harness"
+      provenance: "harness",
+      frame: REPLAY_FRAME
     },
     {
       type: "tool-result",
@@ -55973,7 +56307,10 @@ function reduceInnerSeal(event) {
   return { observations: [], diagnostics: [], sealed: seqs };
 }
 function reduceHarnessMessage(event) {
-  return event.surfaceOp === "append" ? reduceUserText(event, "harness", { boundary: false }) : nothing();
+  if (event.surfaceOp !== "append") return nothing();
+  const reduced = reduceUserText(event, "harness", { boundary: false });
+  if (event.data?.source?.kind !== AUTO_HANDOFF_KIND) return reduced;
+  return { ...reduced, observations: reduced.observations.map((observation) => ({ ...observation, frame: HANDOFF_FRAME })) };
 }
 function reduceUserMessage(event) {
   const kind = event.data?.source?.kind;
@@ -56024,7 +56361,8 @@ function reduceAssistantMessage(event) {
       input: parseArguments(block.arguments),
       hostTurn: data.turn,
       ...base,
-      provenance: "assistant"
+      provenance: "assistant",
+      ...isHandoffFrameCall(block.name) ? { frame: HANDOFF_FRAME } : {}
     });
   }
   if (data.usage !== void 0) {
@@ -56102,21 +56440,23 @@ function reduceDshSnapshot(events) {
   }
   return { batches, observations: batches.flat(), diagnostics, sealed: [...sealed].sort((a, b) => a - b) };
 }
-var SCOPE, MESSAGE_NAMESPACE, isObject3, isIndex2, isId2, isSurfaceOp, nothing, textShaped, toolCallShaped, isRoute, isMainCall, isSettling, isArrival;
+var SCOPE, MESSAGE_NAMESPACE, isObject4, isIndex2, isId2, isSurfaceOp, nothing, textShaped, toolCallShaped, isRoute, isMainCall, isSettling, isArrival;
 var init_transcript_observation2 = __esm({
   "lib/harness/dsh/transcript-observation.js"() {
     init_load_message();
+    init_auto_entry();
     init_carrier();
+    init_member_rows();
     SCOPE = "dsh-transcript-observation";
     MESSAGE_NAMESPACE = "dsh:message:";
-    isObject3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    isObject4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
     isIndex2 = (value) => Number.isSafeInteger(value) && value >= 0;
     isId2 = (value) => typeof value === "string" && value !== "";
-    isSurfaceOp = (value) => value === "append" || isObject3(value) && value.op === "replace";
+    isSurfaceOp = (value) => value === "append" || isObject4(value) && value.op === "replace";
     nothing = () => ({ observations: [], diagnostics: [] });
     textShaped = (block) => block.type !== "text" || typeof block.text === "string";
     toolCallShaped = (block) => block.type !== "tool-call" || isId2(block.id) && typeof block.name === "string" && typeof block.arguments === "string";
-    isRoute = (route) => isObject3(route) && typeof route.provider === "string" && typeof route.model === "string";
+    isRoute = (route) => isObject4(route) && typeof route.provider === "string" && typeof route.model === "string";
     isMainCall = (event) => event.type === "assistant/message" && isIndex2(event.seq);
     isSettling = (event) => event.type === "step/start" || event.type === "step/end";
     isArrival = (observation) => observation.type === "text" && observation.role === "harness";
@@ -56268,7 +56608,7 @@ var init_scratch_view = __esm({
 });
 
 // lib/inner-seal/end-record.js
-var END_RECORD_NAME, SEAL_OUTCOMES, SUMMARIZED_OUTCOME, SCORE_OUTCOMES, END_OUTCOMES, isObject4, isSeq, isText2, isSlot, isEndRecord;
+var END_RECORD_NAME, SEAL_OUTCOMES, SUMMARIZED_OUTCOME, SCORE_OUTCOMES, END_OUTCOMES, isObject5, isSeq, isText2, isSlot, isEndRecord;
 var init_end_record = __esm({
   "lib/inner-seal/end-record.js"() {
     END_RECORD_NAME = "inner-end";
@@ -56276,11 +56616,11 @@ var init_end_record = __esm({
     SUMMARIZED_OUTCOME = "summarized";
     SCORE_OUTCOMES = Object.freeze(["applied", "unchanged", "unscored", "invalid", "rejected", "timeout", ...SEAL_OUTCOMES]);
     END_OUTCOMES = Object.freeze(["completed", ...SCORE_OUTCOMES, SUMMARIZED_OUTCOME]);
-    isObject4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+    isObject5 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
     isSeq = (value) => Number.isSafeInteger(value) && value >= 0;
     isText2 = (value) => typeof value === "string";
-    isSlot = (value) => isObject4(value) && Array.isArray(value.seqs) && value.seqs.length > 0 && value.seqs.every(isSeq) && isText2(value.text);
-    isEndRecord = (data) => isObject4(data) && data.v === 1 && isSeq(data.attempt) && END_OUTCOMES.includes(data.outcome) && isText2(data.reason) && (data.change === void 0 || isObject4(data.change)) && (data.outcome !== SUMMARIZED_OUTCOME || Array.isArray(data.slots) && data.slots.every(isSlot) && Array.isArray(data.verbatimSeqs) && data.verbatimSeqs.every(isSeq));
+    isSlot = (value) => isObject5(value) && Array.isArray(value.seqs) && value.seqs.length > 0 && value.seqs.every(isSeq) && isText2(value.text);
+    isEndRecord = (data) => isObject5(data) && data.v === 1 && isSeq(data.attempt) && END_OUTCOMES.includes(data.outcome) && isText2(data.reason) && (data.change === void 0 || isObject5(data.change)) && (data.outcome !== SUMMARIZED_OUTCOME || Array.isArray(data.slots) && data.slots.every(isSlot) && Array.isArray(data.verbatimSeqs) && data.verbatimSeqs.every(isSeq));
   }
 });
 
@@ -56312,12 +56652,6 @@ var init_wallet_alert_record = __esm({
   }
 });
 
-// lib/harness/dsh/auto-entry.js
-var init_auto_entry = __esm({
-  "lib/harness/dsh/auto-entry.js"() {
-  }
-});
-
 // lib/harness/dsh/event-facts.js
 var END_TYPE, CALL_TYPE, isSummarizedEnd;
 var init_event_facts = __esm({
@@ -56331,6 +56665,7 @@ var init_event_facts = __esm({
     init_plugin_record();
     init_source_facts();
     init_transcript_observation2();
+    init_member_rows();
     END_TYPE = pluginRecordType(END_RECORD_NAME);
     CALL_TYPE = pluginRecordType(CALL_RECORD_NAME);
     isSummarizedEnd = (event) => event.type === END_TYPE && isEndRecord(event.data) && event.data.outcome === SUMMARIZED_OUTCOME;
@@ -56735,16 +57070,16 @@ function resolveJsonl(target) {
   }
   if (!targetStat.isDirectory()) return target;
   const found = [];
-  const walk2 = (dir, depth) => {
+  const walk = (dir, depth) => {
     if (depth > 3) return;
     for (const e of readdirSync5(dir, { withFileTypes: true })) {
       const p = join8(dir, e.name);
-      if (e.isDirectory()) walk2(p, depth + 1);
+      if (e.isDirectory()) walk(p, depth + 1);
       else if (e.name.endsWith(".jsonl")) found.push(p);
     }
   };
   try {
-    walk2(target, 0);
+    walk(target, 0);
   } catch {
   }
   const decorated = found.map((p) => {
@@ -56762,7 +57097,7 @@ function resolveBySessionId(projectsRoot, sessionId) {
   if (!sessionId || sessionId === "default") return null;
   const wanted = `${sessionId}.jsonl`;
   const hits = [];
-  const walk2 = (dir, depth) => {
+  const walk = (dir, depth) => {
     if (depth > 3) return;
     let entries;
     try {
@@ -56772,11 +57107,11 @@ function resolveBySessionId(projectsRoot, sessionId) {
     }
     for (const e of entries) {
       const p = join8(dir, e.name);
-      if (e.isDirectory()) walk2(p, depth + 1);
+      if (e.isDirectory()) walk(p, depth + 1);
       else if (e.name === wanted) hits.push(p);
     }
   };
-  walk2(projectsRoot, 0);
+  walk(projectsRoot, 0);
   return hits.length ? hits[0] : null;
 }
 function shouldIdleShutdown({ sseClientsSize, lastRequestMono, now }) {
@@ -57189,13 +57524,13 @@ data: ${JSON.stringify({ type: "scan" })}
     token_not_found: 404,
     token_collision: 500
   };
-  app.post("/api/handoff/prepare", (req, res, next) => {
+  app.post("/api/handoff/prepare", async (req, res, next) => {
     try {
       const body2 = req.body || {};
       const unknown2 = unknownPrepareParameters(body2);
       if (unknown2) return res.status(400).json(unknownPrepareReply(unknown2));
-      const { summary, next_task, load_token } = body2;
-      const out2 = watcher.prepareHandoff({ summary, nextTask: next_task, loadToken: load_token });
+      const { summary, next_task, load_token, keywords } = body2;
+      const out2 = await watcher.prepareHandoff({ summary, nextTask: next_task, loadToken: load_token, keywords });
       if (out2.status === "error") {
         return res.status(PREPARE_ERROR_STATUS[out2.error] ?? 400).json(out2);
       }
@@ -62137,10 +62472,10 @@ function wasmCandidates(file, sameDir, packageSpecifier) {
   const dirs = [sameDir, packageWasmDir(packageSpecifier)];
   return dirs.filter((dir, i2) => dir && dirs.indexOf(dir) === i2 && existsSync3(join9(dir, file)));
 }
-function shared(key, walk2) {
+function shared(key, walk) {
   const inFlight = walks.get(key);
   if (inFlight) return inFlight;
-  const promise = walk2().finally(() => walks.delete(key));
+  const promise = walk().finally(() => walks.delete(key));
   walks.set(key, promise);
   return promise;
 }
@@ -62389,6 +62724,7 @@ function probeMcp({ tool, envSessionId, serverSessionId, serverTranscript }) {
 // index.js
 init_version();
 init_history_grep();
+init_handoff_keywords();
 init_history_range();
 init_history_locate();
 init_history_notes();
@@ -62544,7 +62880,7 @@ function registerTurnReadTools({ mcpServer, z, turnReadService, reply, replyText
   mcpServer.registerTool("history_grep", {
     description: HISTORY_GREP_WORDS.tool,
     inputSchema: {
-      q: z.array(z.string()).refine((v) => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_GREP_WORDS.q),
+      q: z.union([z.string(), z.array(z.string())]).refine((v) => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_GREP_WORDS.q),
       range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS)
     },
     annotations: { readOnlyHint: true }
@@ -62552,7 +62888,7 @@ function registerTurnReadTools({ mcpServer, z, turnReadService, reply, replyText
   mcpServer.registerTool("history_locate", {
     description: HISTORY_LOCATE_WORDS.tool,
     inputSchema: {
-      q: z.array(z.string()).refine((v) => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_LOCATE_WORDS.q),
+      q: z.union([z.string(), z.array(z.string())]).refine((v) => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_LOCATE_WORDS.q),
       range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS)
     },
     annotations: { readOnlyHint: true }
@@ -62804,7 +63140,9 @@ if (__selfReal === __argvReal) {
       inputSchema: z.object({
         load_token: z.string().optional().describe("Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one."),
         summary: z.string().optional().describe("Structured summary of the current work state"),
-        next_task: z.string().optional().describe(`The task the handoff carries on, in one line, such as the user's request under way; handoffs are listed and found by it. On a revision "" clears it`)
+        next_task: z.string().optional().describe(`The task the handoff carries on, in one line, such as the user's request under way; handoffs are listed and found by it. On a revision "" clears it`),
+        // Any value: what has no shape is refused item by item in the answer, never by this schema.
+        keywords: z.any().optional().describe(KEYWORDS_WORDS.keywords)
       }).passthrough(),
       annotations: { readOnlyHint: false }
     }, async (input) => {

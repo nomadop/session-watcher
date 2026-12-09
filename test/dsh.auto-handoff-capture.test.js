@@ -1,4 +1,4 @@
-// The capture bound of an auto handoff (`lib/turn-note.js` `captureCurrentEpochTurns`, `lib/session-watcher.js`): the turn skeleton and the note submission take the conversation before the injected entry, the last real working turn included, while a capture with no bound stops at the head of the turn that asks. The watcher is the real DSH composition over a synthetic log; its two short turns fall in one note slot, which the first user message opens.
+// The capture bound of a handoff (`lib/turn-note.js` `captureCurrentEpochTurns`, `lib/session-watcher.js`): the turn skeleton and the note submission take the conversation before the first handoff frame, the injected entry of an auto handoff or else the call that pulls the skeleton, the last real working turn included. The watcher is the real DSH composition over a synthetic log; its two short turns fall in one note slot, which the first user message opens.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -20,8 +20,8 @@ const readCall = (callId, step, turn) => [
   toolResult({ turn, step, callId, text: 'file text' }),
 ];
 
-// Turn 1 answers after a read; turn 2 reads once, takes the auto entry in front of its second step, and goes on to pull the skeleton: the entry's seq is the bound, and the steps after it are the handoff's own.
-function logOf() {
+// Turn 1 answers after a read; turn 2 reads once, takes the auto entry in front of its second step (an auto handoff only), and goes on to pull the skeleton: the entry's seq is the bound of an auto handoff and the skeleton call's of a manual one, and the steps after it are the handoff's own.
+function logOf({ auto = true } = {}) {
   const events = [
     turnStart({ turn: 1 }), userMessage({ text: 'implement the parser' }),
     stepStart({ turn: 1, step: 1 }), ...readCall('call-1', 1, 1), stepEnd({ turn: 1, step: 1 }),
@@ -29,8 +29,8 @@ function logOf() {
     turnStart({ turn: 2 }), userMessage({ text: 'now the printer' }),
     stepStart({ turn: 2, step: 1 }), ...readCall('call-2', 1, 2), stepEnd({ turn: 2, step: 1 }),
     stepStart({ turn: 2, step: 2 }),
-    userMessage({ text: 'handoff instructions', kind: AUTO_HANDOFF_KIND }),
   ];
+  if (auto) events.push(userMessage({ text: 'handoff instructions', kind: AUTO_HANDOFF_KIND }));
   const entry = events.length - 1;
   events.push(
     assistantMessage({ turn: 2, step: 2, toolCalls: [{ id: 'call-3', name: 'get_turn_skeleton' }], usage: USAGE }),
@@ -58,43 +58,39 @@ const slotsOf = skeleton => [...readFileSync(skeleton.notes_path, 'utf8').matchA
 
 const toolRowOf = skeleton => readFileSync(skeleton.skeleton_path, 'utf8').match(/^ +\| A×\d+ · (\d+) tools/m)[1];
 
-test('a bound at the injected entry keeps the last working turn and its rows, which an unbounded capture stops short of as the turn that asks', async () => {
-  const { events, entry, heads } = logOf();
-  const { watcher, dispose } = watcherOver(() => events);
-  try {
-    const manual = await watcher.getTurnSkeleton();
-    assert.deepEqual(headsOf(manual), [heads[0]], 'the unbounded capture ends before the head of the turn that asks');
-    assert.deepEqual(slotsOf(manual), [heads[0]]);
-    assert.equal(toolRowOf(manual), '1');
-    const bounded = await watcher.getTurnSkeleton({ upTo: entry });
-    assert.deepEqual(headsOf(bounded), heads);
-    assert.deepEqual(slotsOf(bounded), [heads[0]], 'the two short turns are one slot');
-    assert.equal(toolRowOf(bounded), '2', 'the call that read before the entry is a call of the slot');
-    assert.doesNotMatch(readFileSync(bounded.skeleton_path, 'utf8'), /get_turn_skeleton/, 'the handoff\'s own steps are no part of the capture');
-  } finally {
-    dispose();
-  }
-});
+for (const [title, auto] of [['the injected entry of an auto handoff', true], ['the call that pulls the skeleton of a manual one', false]]) {
+  test(`the capture stops at ${title}: the last working turn and its rows are inside, the handoff's own steps are not`, async () => {
+    const { events, heads } = logOf({ auto });
+    const { watcher, dispose } = watcherOver(() => events);
+    try {
+      const skeleton = await watcher.getTurnSkeleton();
+      assert.deepEqual(headsOf(skeleton), heads);
+      assert.deepEqual(slotsOf(skeleton), [heads[0]], 'the two short turns are one slot');
+      assert.equal(toolRowOf(skeleton), '2', 'the call that read before the bound is a call of the slot');
+      assert.doesNotMatch(readFileSync(skeleton.skeleton_path, 'utf8'), /get_turn_skeleton/);
+    } finally {
+      dispose();
+    }
+  });
+}
 
-test('the bounded capture is stable while the log grows past the entry, and a submission against the same bound commits both turns', async () => {
+test('the capture is stable while the log grows past its bound, and a submission against it commits both turns', async () => {
   const { events, entry, heads } = logOf();
   let log = events.slice(0, entry + 1);
   const { watcher, store, dispose } = watcherOver(() => log);
   try {
-    const first = await watcher.getTurnSkeleton({ upTo: entry });
+    const first = await watcher.getTurnSkeleton();
     log = events;
-    const second = await watcher.getTurnSkeleton({ upTo: entry });
+    const second = await watcher.getTurnSkeleton();
     assert.equal(second.snapshot_id, first.snapshot_id, 'the steps appended after the entry move nothing');
     writeFileSync(second.notes_path, `## NOTE[${heads[0]}]\nparser: read a.js, done; printer: read a.js\n`);
-    const committed = await watcher.submitTurnNotes({ snapshot_id: first.snapshot_id }, { upTo: entry });
+    const committed = await watcher.submitTurnNotes({ snapshot_id: first.snapshot_id });
     assert.equal(committed.committed, true, JSON.stringify(committed));
     const rows = Object.fromEntries(store.listTurnNotes('s-auto-capture').map(row => [row.anchorUuid, row]));
     assert.deepEqual(Object.keys(rows).sort(), heads.map(String).sort(), 'a record for each user message');
     assert.equal(rows[heads[0]].note, 'parser: read a.js, done; printer: read a.js');
     assert.equal(rows[heads[1]].note, null);
     assert.equal(rows[heads[1]].uText, 'now the printer');
-    const stale = await watcher.submitTurnNotes({ snapshot_id: first.snapshot_id });
-    assert.equal(stale.error, 'stale_snapshot', 'a submission with no bound sees the capture without the last turn');
   } finally {
     dispose();
   }

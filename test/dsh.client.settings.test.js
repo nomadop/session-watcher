@@ -82,10 +82,11 @@ test('the category is registered under settings.section once its services stand:
   assert.ok(bare.registrations.some(r => r.options.name === 'conversation.view'));
 });
 
-test('the page shows what the mirror accepted in DSH\'s own words and controls: the three groups, the six settings by name, the policy\'s five names and the backup model\'s none, with the save and cancel held off until something is staged', (t) => {
+test('the page shows what the mirror accepted in DSH\'s own words and controls: the two groups, the settings by name, the policy\'s five names and the backup model\'s none, with the save and cancel held off until something is staged', (t) => {
   const { entry } = mounted(t);
   const html = page(entry);
-  for (const key of ['settings.group.experimental', 'settings.group.preferences', 'settings.group.scoring', 'settings.show.title', 'settings.autoHandoff.title', 'settings.policy.title', 'settings.backup.title', 'settings.inherit.title', 'settings.score.title', 'settings.score.description', 'settings.cancel', 'settings.save']) {
+  assert.doesNotMatch(html, /settings\.group\.(experimental|scoring)/, 'no group of its own for the experimental or the scoring settings');
+  for (const key of ['settings.group.reminders', 'settings.group.preferences', 'settings.show.title', 'settings.autoHandoff.title', 'settings.policy.title', 'settings.backup.title', 'settings.inherit.title', 'settings.score.title', 'settings.score.description', 'settings.cancel', 'settings.save']) {
     assert.ok(html.includes(`${NS}:${key}`), key);
   }
   for (const id of ['E2', 'W2', 'M2', 'S3', 'X3']) assert.ok(html.includes(`${NS}:monitor.quote.preset.${id}`), id);
@@ -180,12 +181,13 @@ test('a save through the page\'s form writes the staged settings to the mirror, 
   }
 });
 
-test('the resource scoring switch is a setting of its own under a group of its own, off until saved on: toggling stages it in the draft and writes nothing, a save writes that one field to the mirror and the page then shows what the mirror holds, and no compaction choice is touched', async (t) => {
+test('the resource scoring switch is a setting of its own, off until saved on: toggling stages it in the draft and writes nothing, a save writes that one field to the mirror and the page then shows what the mirror holds, and no compaction choice is touched', async (t) => {
   const { entry, forms } = mounted(t);
   const { form } = entry.options.inject();
   const scoreSwitch = html => (html.match(/<button[^>]*>/g) ?? []).find(tag => tag.includes(`aria-label="${NS}:settings.score.title"`));
   assert.match(scoreSwitch(page(entry)), /aria-checked="false"/, 'off until saved on');
-  assert.ok(page(entry).includes(`${NS}:settings.group.scoring`), 'under a group that is neither the compaction preferences nor the experimental one');
+  const shown = page(entry);
+  assert.ok(shown.indexOf(`${NS}:settings.group.reminders`) < shown.indexOf(`${NS}:settings.score.title`) && shown.indexOf(`${NS}:settings.score.title`) < shown.indexOf(`${NS}:settings.group.preferences`), 'under the reminders and handoff group, not the compaction one');
 
   assert.equal(form.set('bucketScoreCalibration', true), true);
   assert.match(scoreSwitch(page(entry)), /aria-checked="true"/, 'the draft shows before it is saved');
@@ -196,7 +198,7 @@ test('the resource scoring switch is a setting of its own under a group of its o
   assert.match(scoreSwitch(page(entry)), /aria-checked="true"/, 'and shows what the mirror holds');
 });
 
-test('the auto handoff switch is an experimental setting of its own, off until saved on: staged on it shows the calibration switch on and held with its reason while the draft keeps the saved calibration value, a save writes that one field, and turning it off writes that one field again and the saved calibration value shows and changes again, whether it was saved off or on', async (t) => {
+test('the auto handoff switch is a setting of its own, off until saved on: staged on it shows the calibration switch on and held with its reason while the draft keeps the saved calibration value, a save writes that one field, and turning it off writes that one field again and the saved calibration value shows and changes again, whether it was saved off or on', async (t) => {
   const switchOf = (html, title) => (html.match(/<button[^>]*>/g) ?? []).find(tag => tag.includes(`aria-label="${NS}:${title}"`));
   const handoff = html => switchOf(html, 'settings.autoHandoff.title');
   const calibration = html => switchOf(html, 'settings.score.title');
@@ -335,7 +337,7 @@ test('the calibrated model families are read from the host without a session; a 
   assert.deepEqual(calibrated.getSnapshot(), { families: ['Claude', 'DeepSeek'] }, 'a host that cannot answer leaves what was held');
 });
 
-test('the compaction policy row names the calibrated model families the host answered, and says nothing of them while none are known', (t) => {
+test('the page names the calibrated model families the host answered, and says nothing of them while none are known', (t) => {
   const { entry } = mounted(t);
   const store = families => ({ getSnapshot: () => ({ families }), subscribe: () => () => {}, load: async () => {} });
   const named = page(entry, { calibrated: store(['Claude', 'DeepSeek', 'GPT']) });
@@ -869,4 +871,42 @@ test('the page shows each syntax group the host reports with its switch, the sav
   assert.ok(row(GRAMMARS(undefined, { outcome: { group: 'javascript', outcome: 'enabled', installed: true } })).includes(`${NS}:settings.grammar.outcome.installed-enabled`));
   assert.ok(row(GRAMMARS(undefined, { outcome: { group: 'javascript', outcome: 'install-failed', reason: 'network' } })).includes(`${NS}:settings.grammar.outcome.install-failed.reason{&quot;reason&quot;:&quot;network&quot;}`));
   assert.ok(row(GRAMMARS(undefined, { outcome: { group: 'javascript', outcome: 'asset-failed', reason: 'asset-invalid', asset: 'tree-sitter-javascript.wasm' } })).includes(`${NS}:settings.grammar.reason.asset-invalid`));
+});
+
+test('the page puts what acts on a reminder together and what saves together: the cadence, the auto handoff and the calibration it holds on come first, the compaction group follows with its show switch at its head, the calibrated families close the first group, the footer ends the settings that wait for Save, and the groups whose switches save themselves come after it, each saying so', (t) => {
+  const { entry } = mounted(t);
+  const calibrated = { getSnapshot: () => ({ families: ['Claude'] }), subscribe: () => () => {}, load: async () => {} };
+  const html = page(entry, { grammars: GRAMMARS(), carrier: CARRIER('off'), calibrated });
+  const at = (needle) => {
+    const index = html.indexOf(needle);
+    assert.ok(index >= 0, `${needle} is on the page`);
+    return index;
+  };
+  const key = name => `${NS}:${name}`;
+  const order = [
+    key('settings.group.reminders'), key('settings.cadence.title'), key('settings.autoHandoff.title'), key('settings.score.title'), key('settings.policy.calibrated'),
+    key('settings.group.preferences'), key('settings.show.title'), key('settings.policy.title'), key('settings.backup.title'), key('settings.inherit.title'),
+    key('settings.save'), key('settings.group.grammar'), key('settings.group.cache'),
+  ].map(at);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'in this order');
+  const saveOnSwitch = key('settings.saveOnSwitch');
+  const notes = [...html.matchAll(new RegExp(saveOnSwitch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))].map(match => match.index);
+  assert.equal(notes.length, 2, 'each group whose switches save themselves says so, and no other does');
+  assert.ok(at(key('settings.group.grammar')) < notes[0] && notes[0] < at(key('settings.group.cache')), 'the first note is its group\'s, under the syntax group\'s heading');
+  assert.ok(at(key('settings.group.cache')) < notes[1], 'the second is the prompt cache group\'s');
+  assert.ok(page(entry, { grammars: GRAMMARS([], { state: 'hidden' }), carrier: CARRIER('hidden') }).indexOf(saveOnSwitch) < 0, 'a group that is not shown says nothing');
+  for (const dictionary of [en, zh]) {
+    assert.equal(typeof dictionary['settings.saveOnSwitch'], 'string');
+    assert.ok(!('settings.group.experimental' in dictionary) && !('settings.group.scoring' in dictionary), 'no group key is left for a group the page no longer has');
+  }
+});
+
+test('while the mirror holds no settings the groups that save themselves still show with their note and nothing waits for Save', (t) => {
+  const { entry } = mounted(t, { forms: fakeConfigForms({ status: 'loading', value: undefined, revision: undefined }) });
+  const html = page(entry, { grammars: GRAMMARS(), carrier: CARRIER('off') });
+  assert.ok(html.includes(`${NS}:settings.loading`), 'the state of the settings is told');
+  assert.equal(html.split(`${NS}:settings.saveOnSwitch`).length - 1, 2, 'both groups carry the note');
+  assert.ok(html.includes(`${NS}:settings.group.grammar`) && html.includes(`${NS}:settings.group.cache`));
+  // The footer is told by its cancel button: the save button's key is a prefix of the note's.
+  assert.ok(!html.includes(`${NS}:settings.cancel`) && !html.includes(`${NS}:settings.group.reminders`), 'no settings group and no footer');
 });

@@ -216,22 +216,27 @@ const COMMAND_INPUT = { hint: 'handoff token (optional)' };
 
 const USAGE = 'Usage: /sw-load [token]';
 const NOT_IDLE = '/sw-load runs only while the agent is idle.';
+/** What `/sw-load` answers in a session that has begun a turn. */
+export const NOT_FRESH = '/sw-load runs only in a new session; this one has already started a turn. Open a new session of this workspace and run it there.';
 
 const failure = text => ({ kind: 'error', text });
 const success = text => ({ kind: 'success', text });
 
 /**
  * The `/sw-load` command definition: a blank input loads the one handoff pending for the session's project, a single whitespace-free word is the token, and anything else answers the usage.
+ * A session whose turn boundary (`turnBoundaryOf`, the agent registry's) shows a turn open or begun answers the new-session text and loads nothing: a load is for a session that has not started work (ADR 0033).
  * `loadHandoffInto` runs as one `agent.runMaintenance` task under the invocation's signal; only `runMaintenance` refusing the agent throws synchronously, and answers the idle text. A failed load answers its reason; a loaded handoff is handed over (`handOver`) once the task has settled, and the command answers the counts. The command appends no session event and flushes nothing: the loop flushes before its next step.
  * A rejection of the task and a throw of the hand-over reach the caller unchanged.
  * `deliver`, `readFile`, `kit` and `cwdOf` are `loadHandoffInto`'s.
  *
  * @returns {{ name: string, description: string, input: { hint: string }, handler: Function }} the definition the command registry takes
  */
-export function createLoadCommand({ deliver, readFile, kit, cwdOf }) {
+export function createLoadCommand({ deliver, readFile, kit, cwdOf, turnBoundaryOf }) {
   async function handler({ agent, rawInput, signal }) {
     const token = rawInput.trim();
     if (/\s/.test(token)) return failure(USAGE);
+    const boundary = turnBoundaryOf(agent.session);
+    if (boundary.openTurnStartSeq !== null || boundary.lastTurn > 0) return failure(NOT_FRESH);
     let maintenance;
     try {
       maintenance = agent.runMaintenance(() => loadHandoffInto({

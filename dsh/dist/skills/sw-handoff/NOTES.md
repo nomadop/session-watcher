@@ -25,21 +25,19 @@ Some parts are in the conversation only as lines that start with seq numbers; a 
 
 ## What to write in each note
 
-The note covers what the **assistant** did in that block, at the length the block earns: a one-line span yields a one-clause note, and a block of many steps earns the bearing of what it established, not a retelling of its steps. Never restate the user's messages: the `U` rows already carry them and the user's decisions, so open on the assistant's first act.
+A later reader sees each note beside the user's messages of its block, word for word, and decides from the note whether to read the block in full. So the note is what the **assistant** did there, never what the user said: open on the assistant's first act. A block that opens mid-work is shown with the user message it continues; do not retell that either.
 
-Per block the next session decides: pull this block in full, or move on. The note carries the bearing; the block carries the evidence.
+Register: a commit message body — terse, fragments correct, at the length the block earns: a one-line block yields a clause, and a block of many steps the bearing of what it established, not each step. "fix notes.md append seam — heading glued onto unterminated body line", not "I went ahead and fixed the seam".
 
-Register: a commit message body — terse, fragments correct. The note is itself the searched text, so compression drops function words and keeps the subject: copy commands, identifiers, numbers, versions and error strings EXACTLY, because they are both the record and the words a later query is made of. A number is copied from a row of the block, never recounted; a tally you cannot point at, leave out. "fix notes.md append seam — heading glued onto unterminated body line", not "I went ahead and fixed the seam".
+Name what a reader would search for or act on, copied exactly as the rows print it: a commit sha, a plan or file path, a function, the decisive line of an error, a figure the block established as its finding, a sub-agent or job still to be continued. Leave out the figures and ids that only passed through — a test count beside its verdict, lists of seqs, ids nothing will use again.
 
-**Write what no retrieval holds.** Retrieval is by name or by pulling this block, and the note treats each differently.
-
-A **named artifact** the block left behind — a commit, a plan, a backlog row, an ADR, a step the skill prescribes — is reachable by its name from anywhere, so what it carries the note leaves to it: an identifier the commit message names is the commit's, and the note writes the sha. Write choices, rejected alternatives and reasons that the available conversation explicitly states and the artifact does not hold.
+**Write what no retrieval holds.** A **named artifact** the block left behind — a commit, a plan, a backlog row, an ADR — carries its own content: the note names it and adds only the choices, rejected alternatives and reasons that the available conversation explicitly states and the artifact does not hold.
   "adopt W_amber=0.4; reject 0.6 — overshoot already absorbed by W coordinate"
   "reject per-episode quota — starves small classes; switch to global joint selection"
 
-**What only this block's rows hold** — a review's return, a probe script and what it measured, a fact established or ruled out by reading, an error string, a user correction — reaches a later reader only if this note makes them pull the block. Carry its bearing: what came back, what was found, what was done with it.
+**What only the block's rows hold** — a delivered report, a review's return, a probe and what it showed, a fact established or ruled out by reading — reaches a later reader only through this note. Carry what came back and what was done with it.
 
-**Close every note on where the block's last row left things**: committed or not, what returned before it and what was done with it, what was handed to the user.
+**Close on where the block left things**: whatever it left uncommitted, pending, blocked or promised, or put to the user unanswered; if it left nothing open, end on what it established and add no closing line.
 
 Write each note in the dominant language of its block.
 

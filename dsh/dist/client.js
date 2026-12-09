@@ -94,8 +94,7 @@ var en = {
   "settings.loading": "Reading settings\u2026",
   "settings.unavailable": "These settings aren't supported here.",
   "settings.readOnly": "Settings are read-only.",
-  "settings.group.experimental": "Experimental",
-  "settings.group.preferences": "Compaction",
+  "settings.group.preferences": "Compaction (experimental)",
   "settings.show.title": "Show compaction option",
   "settings.show.description": "Shows the Enable compaction switch when you start a new session. With compaction on, a session can work longer before a handoff, but it doesn't always cost less. The compaction policy is still being refined.",
   "settings.autoHandoff.title": "Automatic handoff",
@@ -114,7 +113,7 @@ var en = {
   "settings.backup.unavailable": "The selected model isn't available now. Choose another model or select \u201CDon't use\u201D.",
   "settings.inherit.title": "Subagents inherit compaction state",
   "settings.inherit.description": "New subagents use the same compaction state as their session.",
-  "settings.group.reminders": "Reminders",
+  "settings.group.reminders": "Reminders and handoff",
   "settings.cadence.title": "Reminder cadence",
   "settings.cadence.description": "How often you get reminders about the cost of older context. More aggressive means earlier, more frequent reminders; more conservative means later reminders.",
   "settings.cadence.F200": "Most aggressive",
@@ -122,11 +121,11 @@ var en = {
   "settings.cadence.F100": "Balanced",
   "settings.cadence.F075": "Conservative",
   "settings.cadence.F050": "Most conservative",
-  "settings.group.scoring": "Measurement",
   "settings.score.title": "Calibrate measurement periodically",
   "settings.score.description": "Periodically calibrates which files and skills a handoff or restart keeps, based on the session's current task. Makes extra model calls.",
   "settings.score.lockedByAutoHandoff": "Stays on while automatic handoff is on.",
   "settings.saveFailed": "Couldn't save. Try again.",
+  "settings.saveOnSwitch": "Switching saves the change. No need to click Save.",
   "settings.cancel": "Cancel",
   "settings.save": "Save",
   "settings.saving": "Saving\u2026",
@@ -767,8 +766,7 @@ var zh = {
   "settings.loading": "\u6B63\u5728\u8BFB\u53D6\u8BBE\u7F6E\u2026",
   "settings.unavailable": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u8FD9\u4E9B\u8BBE\u7F6E\u3002",
   "settings.readOnly": "\u8BBE\u7F6E\u4E3A\u53EA\u8BFB\u3002",
-  "settings.group.experimental": "\u5B9E\u9A8C\u529F\u80FD",
-  "settings.group.preferences": "\u538B\u7F29",
+  "settings.group.preferences": "\u538B\u7F29\uFF08\u5B9E\u9A8C\u529F\u80FD\uFF09",
   "settings.show.title": "\u663E\u793A\u538B\u7F29\u9009\u9879",
   "settings.show.description": "\u65B0\u5EFA\u4F1A\u8BDD\u65F6\u663E\u793A\u201C\u5F00\u542F\u538B\u7F29\u201D\u5F00\u5173\u3002\u5F00\u542F\u538B\u7F29\u540E\uFF0C\u4F1A\u8BDD\u80FD\u5DE5\u4F5C\u66F4\u4E45\u518D\u4EA4\u63A5\uFF0C\u4F46\u4E0D\u4E00\u5B9A\u66F4\u7701\u6210\u672C\u3002\u538B\u7F29\u7B56\u7565\u4ECD\u5728\u4F18\u5316\u3002",
   "settings.autoHandoff.title": "\u81EA\u52A8\u4EA4\u63A5",
@@ -787,7 +785,7 @@ var zh = {
   "settings.backup.unavailable": "\u6240\u9009\u6A21\u578B\u5F53\u524D\u4E0D\u53EF\u7528\uFF0C\u8BF7\u9009\u62E9\u5176\u4ED6\u6A21\u578B\uFF0C\u6216\u9009\u62E9\u201C\u4E0D\u4F7F\u7528\u201D\u3002",
   "settings.inherit.title": "\u5B50\u4EE3\u7406\u7EE7\u627F\u538B\u7F29\u72B6\u6001",
   "settings.inherit.description": "\u65B0\u5EFA\u7684\u5B50\u4EE3\u7406\u4E0E\u6240\u5C5E\u4F1A\u8BDD\u4FDD\u6301\u76F8\u540C\u7684\u538B\u7F29\u72B6\u6001\u3002",
-  "settings.group.reminders": "\u63D0\u9192",
+  "settings.group.reminders": "\u63D0\u9192\u4E0E\u4EA4\u63A5",
   "settings.cadence.title": "\u63D0\u9192\u8282\u594F",
   "settings.cadence.description": "\u65E7\u4E0A\u4E0B\u6587\u7684\u6210\u672C\u63D0\u9192\u9891\u7387\u3002\u8D8A\u6FC0\u8FDB\uFF0C\u63D0\u9192\u6765\u5F97\u8D8A\u65E9\u3001\u8D8A\u5BC6\uFF1B\u8D8A\u4FDD\u5B88\u5219\u8D8A\u665A\u3002",
   "settings.cadence.F200": "\u6781\u6FC0\u8FDB",
@@ -795,11 +793,11 @@ var zh = {
   "settings.cadence.F100": "\u5747\u8861",
   "settings.cadence.F075": "\u4FDD\u5B88",
   "settings.cadence.F050": "\u6781\u4FDD\u5B88",
-  "settings.group.scoring": "\u6D4B\u91CF",
   "settings.score.title": "\u5B9A\u671F\u6821\u51C6\u6D4B\u91CF",
   "settings.score.description": "\u6309\u4F1A\u8BDD\u5F53\u524D\u7684\u4EFB\u52A1\uFF0C\u5B9A\u671F\u6821\u51C6\u4EA4\u63A5\u6216\u91CD\u542F\u65F6\u8981\u4FDD\u7559\u54EA\u4E9B\u6587\u4EF6\u548C\u6280\u80FD\u3002\u4F1A\u989D\u5916\u8C03\u7528\u6A21\u578B\u3002",
   "settings.score.lockedByAutoHandoff": "\u81EA\u52A8\u4EA4\u63A5\u5F00\u542F\u65F6\uFF0C\u6B64\u9879\u4FDD\u6301\u5F00\u542F\u3002",
   "settings.saveFailed": "\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002",
+  "settings.saveOnSwitch": "\u5207\u6362\u5373\u4FDD\u5B58\uFF0C\u65E0\u9700\u70B9\u300C\u4FDD\u5B58\u300D\u3002",
   "settings.cancel": "\u53D6\u6D88",
   "settings.save": "\u4FDD\u5B58",
   "settings.saving": "\u6B63\u5728\u4FDD\u5B58\u2026",
@@ -24174,6 +24172,7 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
     "div",
     { "data-sw-carrier": "" },
     h13("h3", { className: "sw-set-group" }, t("settings.group.cache")),
+    h13("p", { className: "sw-set-note" }, t("settings.saveOnSwitch")),
     h13(
       Row2,
       { id: `${id}-carrier`, title: t("settings.carrier.title"), description: t("settings.carrier.description"), notes },
@@ -24266,6 +24265,7 @@ function GrammarRows({ grammars, id, t }) {
     "div",
     { "data-sw-grammar": "" },
     h13("h3", { className: "sw-set-group" }, t("settings.group.grammar")),
+    h13("p", { className: "sw-set-note" }, t("settings.saveOnSwitch")),
     h13("p", { className: "sw-set-note" }, t("settings.grammar.description")),
     ...groups.map((group) => h13(GrammarRow, { key: group.id, group, grammars, confirming, busy, outcome, id, t }))
   );
@@ -24366,10 +24366,30 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
     heading,
     h13(IntegrationFailure, { failure, t }),
     snapshot.writable ? null : h13("p", { className: "sw-set-note", role: "status" }, t("settings.readOnly")),
-    h13("h3", { className: "sw-set-group" }, t("settings.group.experimental")),
-    h13(Row2, { id: `${id}-show`, title: t("settings.show.title"), description: t("settings.show.description"), notes: [] }, toggle("showCompactionOption", t("settings.show.title"))),
+    h13("h3", { className: "sw-set-group" }, t("settings.group.reminders")),
+    h13(
+      Row2,
+      { id: `${id}-cadence`, title: t("settings.cadence.title"), description: t("settings.cadence.description"), notes: [] },
+      h13(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })
+    ),
     h13(Row2, { id: `${id}-handoff`, title: t("settings.autoHandoff.title"), description: t("settings.autoHandoff.description"), notes: [] }, toggle("autoHandoff", t("settings.autoHandoff.title"))),
+    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
+    h13(Row2, {
+      id: `${id}-score`,
+      title: t("settings.score.title"),
+      description: t("settings.score.description"),
+      notes: values.autoHandoff ? [h13("p", { key: "locked", className: "sw-set-note", role: "status" }, t("settings.score.lockedByAutoHandoff"))] : []
+    }, h13(Switch, {
+      checked: values.bucketScoreCalibration || values.autoHandoff === true,
+      label: t("settings.score.title"),
+      disabled: locked || values.autoHandoff === true,
+      onChange: (next) => {
+        form.set("bucketScoreCalibration", next);
+      }
+    })),
+    families.length > 0 ? h13("p", { className: "sw-set-note", "data-sw-calibrated": "" }, t("settings.policy.calibrated", { models: families.join("/") })) : null,
     h13("h3", { className: "sw-set-group" }, t("settings.group.preferences")),
+    h13(Row2, { id: `${id}-show`, title: t("settings.show.title"), description: t("settings.show.description"), notes: [] }, toggle("showCompactionOption", t("settings.show.title"))),
     h13(
       Row2,
       {
@@ -24394,29 +24414,6 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
       h13(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })
     ),
     h13(Row2, { id: `${id}-inherit`, title: t("settings.inherit.title"), description: t("settings.inherit.description"), notes: [] }, toggle("subagentsInheritCompaction", t("settings.inherit.title"))),
-    h13("h3", { className: "sw-set-group" }, t("settings.group.reminders")),
-    h13(
-      Row2,
-      { id: `${id}-cadence`, title: t("settings.cadence.title"), description: t("settings.cadence.description"), notes: [] },
-      h13(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })
-    ),
-    h13("h3", { className: "sw-set-group" }, t("settings.group.scoring")),
-    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
-    h13(Row2, {
-      id: `${id}-score`,
-      title: t("settings.score.title"),
-      description: t("settings.score.description"),
-      notes: values.autoHandoff ? [h13("p", { key: "locked", className: "sw-set-note", role: "status" }, t("settings.score.lockedByAutoHandoff"))] : []
-    }, h13(Switch, {
-      checked: values.bucketScoreCalibration || values.autoHandoff === true,
-      label: t("settings.score.title"),
-      disabled: locked || values.autoHandoff === true,
-      onChange: (next) => {
-        form.set("bucketScoreCalibration", next);
-      }
-    })),
-    h13(GrammarRows, { grammars, id, t }),
-    h13(CarrierCacheRow, { carrier, responses, id, t }),
     h13(
       "div",
       { className: "sw-set-footer" },
@@ -24432,7 +24429,8 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
         t(snapshot.saving ? "settings.saving" : "settings.save")
       )
     ),
-    families.length > 0 ? h13("p", { className: "sw-set-note", "data-sw-calibrated": "" }, t("settings.policy.calibrated", { models: families.join("/") })) : null
+    h13(GrammarRows, { grammars, id, t }),
+    h13(CarrierCacheRow, { carrier, responses, id, t })
   );
 }
 var SETTINGS_SECTION_ORDER = 30;
@@ -26780,7 +26778,7 @@ var SETTINGS_CSS = `.sw-set {
 }
 .sw-set-control {
   flex: 0 0 auto;
-  max-width: 100%;
+  max-width: min(260px, 100%);
 }
 .sw-set-switch {
   box-sizing: border-box;
@@ -26823,26 +26821,34 @@ var SETTINGS_CSS = `.sw-set {
 }
 .sw-set-select {
   box-sizing: border-box;
-  width: 260px;
   max-width: 100%;
-  height: 32px;
-  padding: 0 32px 0 10px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
+  height: 36px;
+  padding: 0 38px 0 14px;
+  border: 0;
   border-radius: var(--dsw-radius-md);
   font: inherit;
   font-size: 14px;
   line-height: 22px;
-  background-color: var(--dsw-alias-bg-layer-1);
+  background-color: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-primary);
   appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 12px center;
+  background-position: right 14px center;
   background-size: 12px 12px;
+  cursor: pointer;
+}
+.sw-set-select[data-sw-backup-model] {
+  min-width: 160px;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) {
+  .sw-set-select:enabled:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 .sw-set-select:focus-visible {
   outline: none;
-  border-color: var(--dsw-alias-state-business-primary);
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 .sw-set-select:disabled {
@@ -26887,7 +26893,7 @@ var SETTINGS_CSS = `.sw-set {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 16px;
+  padding: 16px 0 12px;
 }
 .sw-set-failed {
   flex: 1;

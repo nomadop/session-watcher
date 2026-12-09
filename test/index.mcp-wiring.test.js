@@ -39,6 +39,7 @@ import { userMessage, assistantObservation, usage, ts } from './helpers/transcri
 import { ccCallLog, ccReadResultText } from './helpers/attribution-fixtures.js';
 import { scoreCandidatesText, statusDigest } from '../lib/wire.js';
 import { NO_HANDOFF_MESSAGE } from '../lib/turn-tool-recovery.js';
+import { KEYWORD_REASONS, KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
 import { partsOfLine, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
 
 const INDEX_JS = join(dirname(fileURLToPath(import.meta.url)), '..', 'index.js');
@@ -248,6 +249,45 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     assert.equal(created.error, 'summary_required');
   });
 
+  test('prepare_handoff takes keywords through the zod layer, whatever their shape: a literal with a source is stored and what has no shape is refused alone, in a handoff that is ready', async () => {
+    const { tools } = await client.listTools(undefined, { timeout: REQUEST_TIMEOUT_MS });
+    const registered = tools.find(({ name }) => name === 'prepare_handoff').inputSchema.properties.keywords;
+    assert.equal(registered.description, KEYWORDS_WORDS.keywords, 'the one text both hosts register');
+    assert.equal(registered.type, undefined, 'an open schema: any value reaches the route');
+
+    const mixed = await call('prepare_handoff', { summary: 'wiring keywords summary', keywords: [
+      { topic: 'the first ask', literals: ['first instruction'] }, 'an item of no shape', { topic: 'lost', literals: ['printed nowhere at all'] },
+    ] });
+    assert.equal(mixed.status, 'ready', JSON.stringify(mixed));
+    assert.equal(mixed.keywords.added, 1);
+    assert.deepEqual(mixed.keywords.rejected, [
+      { reason: KEYWORD_REASONS.shape },
+      { topic: 'lost', literal: 'printed nowhere at all', reason: KEYWORD_REASONS.notFound },
+      { topic: 'lost', reason: KEYWORD_REASONS.topicNotStored },
+    ]);
+    const db = new DatabaseSync(dbPath);
+    try {
+      assert.deepEqual(JSON.parse(db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(mixed.load_token).keywords),
+        [{ topic: 'the first ask', literals: ['first instruction'] }]);
+    } finally {
+      db.close();
+    }
+
+    const notAnArray = await call('prepare_handoff', { summary: 'wiring keywords not an array', keywords: 'a string where the array goes' });
+    assert.equal(notAnArray.status, 'ready', JSON.stringify(notAnArray));
+    assert.deepEqual(notAnArray.keywords, { added: 0, rejected: [{ reason: KEYWORD_REASONS.notArray }] });
+
+    const nulled = await call('prepare_handoff', { summary: 'wiring keywords null', keywords: null });
+    assert.equal(nulled.status, 'ready', JSON.stringify(nulled));
+    assert.deepEqual(nulled.keywords, { added: 0, rejected: [{ reason: KEYWORD_REASONS.notArray }] }, 'null is a value that is no array, not the absence of keywords');
+    const absent = await call('prepare_handoff', { summary: 'wiring keywords absent' });
+    assert.equal(Object.hasOwn(absent, 'keywords'), false);
+
+    const revised = await call('prepare_handoff', { load_token: mixed.load_token, keywords: [{ topic: 'lost', literals: ['answered'] }] });
+    assert.equal(revised.load_token, mixed.load_token);
+    assert.deepEqual(revised.keywords, { added: 1 });
+  });
+
   test('prepare_handoff refuses a name it no longer takes, as data, through the zod layer', async () => {
     for (const old of [{ paths_to_keep: [{ path: 'a.js' }] }, { skills_to_keep: ['tdd'] }, { observed_segment: 1 }]) {
       const refused = await call('prepare_handoff', { summary: 'wiring old names', ...old });
@@ -269,6 +309,18 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     for (const entry of loaded.lineage) assert.deepEqual(Object.keys(entry).sort(), ['headline', 'label']);
     // A healthy load passes through withLoadRecovery untouched.
     assert.equal(loaded.recovery, undefined);
+  });
+
+  test('load_handoff of a handoff that carries keywords leaves a topic its notes show off its page and answers no field for the table', async () => {
+    const prepared = await call('prepare_handoff', { summary: 'wiring load keywords summary', keywords: [{ topic: 'the first ask', literals: ['first instruction'] }] });
+    assert.equal(prepared.keywords.added, 1, JSON.stringify(prepared));
+
+    const loaded = await call('load_handoff', { load_token: prepared.load_token });
+
+    assert.equal(loaded.found, true);
+    assert.match(loaded.history_notes, /\nS1:\d+ U: first instruction\n/, 'the block that holds the literal is on the page');
+    assert.equal(loaded.history_notes.includes('Topics settled in earlier sessions.'), false);
+    assert.equal('keywords' in loaded, false);
   });
 
   test('withLoadRecovery adds the delivery-failure sentence at the tool boundary, not in the route', async (t) => {

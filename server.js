@@ -692,13 +692,13 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     token_collision: 500,
   };
 
-  app.post('/api/handoff/prepare', (req, res, next) => {
+  app.post('/api/handoff/prepare', async (req, res, next) => {
     try {
       const body = req.body || {};
       const unknown = unknownPrepareParameters(body);
       if (unknown) return res.status(400).json(unknownPrepareReply(unknown));
-      const { summary, next_task, load_token } = body;
-      const out = watcher.prepareHandoff({ summary, nextTask: next_task, loadToken: load_token });
+      const { summary, next_task, load_token, keywords } = body;
+      const out = await watcher.prepareHandoff({ summary, nextTask: next_task, loadToken: load_token, keywords });
       if (out.status === 'error') {
         return res.status(PREPARE_ERROR_STATUS[out.error] ?? 400).json(out);
       }

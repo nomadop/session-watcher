@@ -2,7 +2,7 @@
 // (`CONTEXT.md` History Block, the plan's 渲染 contract). Pure: every case hands `renderHistory` its input and reads the text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HISTORY_ROW_TOKENS } from '../lib/constants.js';
+import { HISTORY_ROW_TOKENS, NOTE_PREVIEW_TOKENS } from '../lib/constants.js';
 import { truncationMarker } from '../lib/turn-history-budget.js';
 import {
   CUT_LINE, isWithinRowCap, memberHeader, noHitLine, noNotesLine, noteLines, notReadLine, olderLine, outsideLine, renderHistory,
@@ -11,6 +11,7 @@ import {
 
 const ASCII_CAP = HISTORY_ROW_TOKENS * 3;   // DEFAULT_CTP: three ASCII characters to a token
 const CJK_CAP = HISTORY_ROW_TOKENS;         // and one CJK character
+const NOTE_CAP = NOTE_PREVIEW_TOKENS * 3;   // the same, for the window of a note
 
 const user = (row, text, extra = {}) => ({ row, kind: 'U', text, ...extra });
 const block = (start, end, { rows = [], note = 'a note', opening, unavailable = false } = {}) => ({
@@ -230,6 +231,62 @@ test('a text the caller already cut is not cut again and carries the one marker 
   // Even a text past the cap is the caller's: the interface adds the marker and nothing else.
   const wide = 'b'.repeat(ASCII_CAP + 40);
   assert.equal(printedOf(user(1, wide, { cutFrom: 5000 })), wide + truncationMarker(5000));
+});
+
+// ── The window of a note ───────────────────────────────────────────────────────
+
+const noteOf = (note, noteFocus) => {
+  const text = renderHistory({ members: [member('S1', [{ block: { start: 1, end: 2, rows: [], unavailable: false, note, ...(noteFocus ? { noteFocus } : {}) } }])] });
+  return lines(text).slice(3).map(line => line.slice(2)).join('\n');
+};
+
+test('a note with a focus prints the window around it, the whole focus in, as wide as the note preview, with … on each side that was cut', () => {
+  const note = `${'a'.repeat(1500)}NEEDLE${'b'.repeat(1500)}`;
+  const printed = noteOf(note, { at: 1500, length: 6 });
+  assert.ok(printed.startsWith('…') && printed.endsWith('…'));
+  assert.equal(printed.slice(1, -1).length, NOTE_CAP, 'the note preview is narrower than the row cap');
+  assert.ok(note.includes(printed.slice(1, -1)) && printed.includes('NEEDLE'));
+  assert.equal(printed.includes('truncated'), false);
+  const head = noteOf(`NEEDLE${'b'.repeat(3000)}`, { at: 0, length: 6 });
+  assert.equal(head.startsWith('…'), false);
+  assert.equal(head.slice(0, -1).length, NOTE_CAP);
+  const tail = noteOf(`${'b'.repeat(3000)}NEEDLE`, { at: 3000, length: 6 });
+  assert.equal(tail.endsWith('…'), false);
+  assert.equal(tail.slice(1).length, NOTE_CAP);
+});
+
+test('a note that fits the note preview prints whole with a focus, and as given without one however long it is', () => {
+  assert.equal(noteOf('short NEEDLE note', { at: 6, length: 6 }), 'short NEEDLE note');
+  const long = 'x'.repeat(NOTE_CAP * 5);
+  assert.equal(noteOf(long), long, 'the renderer cuts no note: the caller does');
+});
+
+test('a focus longer than the note preview is printed whole with no context around it, one inside it gets the whole preview', () => {
+  const focus = 'F'.repeat(NOTE_CAP + 50);
+  assert.ok(isWithinRowCap(focus));
+  assert.equal(noteOf(`${'a'.repeat(900)}${focus}${'b'.repeat(900)}`, { at: 900, length: focus.length }), `…${focus}…`);
+  assert.equal(noteOf(`${'a'.repeat(900)}${focus}`, { at: 900, length: focus.length }), `…${focus}`);
+  const exact = 'E'.repeat(NOTE_CAP);
+  assert.equal(noteOf(`${'a'.repeat(900)}${exact}${'b'.repeat(900)}`, { at: 900, length: exact.length }), `…${exact}…`, 'a focus the width of the preview leaves no room either');
+});
+
+test('a windowed note keeps the note prefix on every physical line, an empty one included', () => {
+  const note = `${'a'.repeat(1000)}\nNEEDLE\r\n\n${'b'.repeat(1000)}`;
+  const printed = renderHistory({ members: [member('S1', [{ block: { start: 1, end: 2, rows: [], unavailable: false, note, noteFocus: { at: 1001, length: 6 } } }])] });
+  const noteLinesOut = lines(printed).slice(3);
+  assert.equal(noteLinesOut.length, 4);
+  assert.ok(noteLinesOut[0].startsWith('| …a') && noteLinesOut[3].endsWith('b…'));
+  assert.deepEqual(noteLinesOut.slice(1, 3), ['| NEEDLE', '| ']);
+});
+
+test('a note window never splits a surrogate pair', () => {
+  const LONE_HALF = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  for (const before of ['', 'z']) {
+    const note = `${'😀'.repeat(400)}${before}NEEDLE${'😀'.repeat(400)}`;
+    const printed = noteOf(note, { at: 800 + before.length, length: 6 }).slice(1, -1);
+    assert.ok(printed.includes('NEEDLE'));
+    assert.equal(LONE_HALF.test(printed), false);
+  }
 });
 
 // ── The row writer shared with the carrier region ──────────────────────────────

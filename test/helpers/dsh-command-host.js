@@ -46,11 +46,11 @@ export function closedTurn(turn) {
 export const twoTurns = () => sessionLog([...closedTurn(1).events, ...closedTurn(2).events]);
 
 /**
- * The host over a fake context holding one recording session over `events`, which is also the snapshot the host reads for it unless `readSession` is given; `absent` names a service to leave out; `workingDirectory.get` answers `dir`; `fs` is the context's fs service unless `absent` names it; `sessionTitle`, when given, is the context's title service. With `forward`, each append to the session is emitted as its `session/event`, so the watcher folds it.
+ * The host over a fake context holding one recording session over `events`, whose turn boundary the context's `agents` answers at `lastTurn`, which is also the snapshot the host reads for it unless `readSession` is given; `absent` names a service to leave out; `workingDirectory.get` answers `dir`; `fs` is the context's fs service unless `absent` names it; `sessionTitle`, when given, is the context's title service. With `forward`, each append to the session is emitted as its `session/event`, so the watcher folds it.
  * The store lives under the caller's `dir`, and the context joins the caller's `mounted` list, which the caller disposes.
  */
 export function mountClear({
-  dir, mounted, events = twoTurns(), readSession, failAppend, flushError, absent, forward = false, commandKit = kit, sessionTitle,
+  dir, mounted, events = twoTurns(), readSession, failAppend, flushError, absent, forward = false, commandKit = kit, sessionTitle, lastTurn = 0,
 }) {
   const session = recordingSession({ id: SESSION_ID, cwd: PROJECT, events, failAppend });
   const commands = fakeCommands();
@@ -61,6 +61,7 @@ export function mountClear({
     tokenMeter: absent === 'tokenMeter' ? undefined : fakeTokenMeter(),
     workingDirectory: absent === 'workingDirectory' ? undefined : { get: () => dir },
     fs: absent === 'fs' ? undefined : fakeFs(),
+    agents: absent === 'agents' ? undefined : fakeAgents(lastTurn),
     flushError,
     sessionTitle,
   });
@@ -79,6 +80,11 @@ export function mountClear({
   });
   return { ctx, table, session, commands };
 }
+
+// The agent registry's turn boundary as DSH projects it, every session at the same `lastTurn`: a turn has begun once it is above zero, and none is open.
+const fakeAgents = lastTurn => ({
+  turnBoundaryOf: () => ({ openTurnStartSeq: null, lastStepStartSeq: null, lastStepBoundary: null, lastTurn }),
+});
 
 /**
  * The agent a command invocation holds: its session; `model.current()` answering `selection`; a `runMaintenance` that starts the task at once as the real one does and throws of its own when `busy`; an `inject` and a `followup` that record what they take, in `injected` and `woken`.

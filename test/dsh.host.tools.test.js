@@ -16,8 +16,9 @@ import { scoreTailOf } from '../dsh/src/bucket-score.js';
 import { bucketSummaryPayload, bucketSummaryText, loadedHandoffPayload, scoreCandidatesText, scoreRejection, statusDigest, statusWireWithLedger } from '../lib/wire.js';
 import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
 import { PROMPT_CACHE_IDLE_TTL_TABLE, SHORT_CACHE_TTL } from '../lib/constants.js';
-import { buildLoadPage } from '../lib/history-notes.js';
+import { HISTORY_NOTES_WORDS, buildLoadPage } from '../lib/history-notes.js';
 import { HISTORY_GREP_WORDS } from '../lib/history-grep.js';
+import { KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
 import { HISTORY_LOCATE_WORDS } from '../lib/history-locate.js';
 import { HISTORY_RANGE_WORDS } from '../lib/history-range.js';
 import { createTurnReadService } from '../lib/turn-read-service.js';
@@ -133,13 +134,13 @@ function notedLog() {
 }
 
 // The source session commits a long note for every turn through the turn-note tools and prepares a handoff; the token it answers.
-async function prepareNotedHandoff(tool, sessionId) {
+async function prepareNotedHandoff(tool, sessionId, keywords) {
   const skeleton = await run(tool('get_turn_skeleton'), {}, sessionId);
   const notes = readFileSync(skeleton.notes_path, 'utf8')
     .replace(/^(## NOTE\[(\d+)\])$/gm, (_line, heading, slot) => `${heading}\nnote${slot} ${'n'.repeat(2000)}`);
   writeFileSync(skeleton.notes_path, notes);
   assert.deepEqual(await run(tool('submit_turn_notes'), { snapshot_id: skeleton.snapshot_id }, sessionId), { committed: true });
-  const prepared = await run(tool('prepare_handoff'), { summary: 'summary', next_task: 'next' }, sessionId);
+  const prepared = await run(tool('prepare_handoff'), { summary: 'summary', next_task: 'next', ...(keywords === undefined ? {} : { keywords }) }, sessionId);
   assert.equal(prepared.status, 'ready');
   return prepared.load_token;
 }
@@ -607,26 +608,28 @@ test('the turn reads carry the DSH recovery sentences', async () => {
 
 // What each history read declares to the model: its parameters as the plan words them, and a text output, so what `execute` answers reaches the model as that text and not as JSON around it.
 const HISTORY_TEXT_TOOLS = [
-  { name: 'history_notes', args: {}, parameters: { range: { type: 'string', description: HISTORY_RANGE_WORDS } } },
+  { name: 'history_notes', description: HISTORY_NOTES_WORDS.tool, args: {}, parameters: { range: { type: 'string', description: HISTORY_RANGE_WORDS } } },
   {
     name: 'history_grep',
+    description: HISTORY_GREP_WORDS.tool,
     args: { q: ['answer3'] },
     parameters: {
-      q: { type: 'array', items: { type: 'string' }, required: true, description: HISTORY_GREP_WORDS.q },
+      q: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], required: true, description: HISTORY_GREP_WORDS.q },
       range: { type: 'string', description: HISTORY_RANGE_WORDS },
     },
   },
   {
     name: 'history_locate',
+    description: HISTORY_LOCATE_WORDS.tool,
     args: { q: ['turn3data'] },
     parameters: {
-      q: { type: 'array', items: { type: 'string' }, required: true, description: HISTORY_LOCATE_WORDS.q },
+      q: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], required: true, description: HISTORY_LOCATE_WORDS.q },
       range: { type: 'string', description: HISTORY_RANGE_WORDS },
     },
   },
 ];
 
-for (const { name, args, parameters } of HISTORY_TEXT_TOOLS) {
+for (const { name, description, args, parameters } of HISTORY_TEXT_TOOLS) {
   test(`${name} advertises a text output, so what its execute answers reaches the model as that text and not as JSON around it, and the parameters it takes`, async () => {
     const { ctx, tool, load } = mountHost({
       sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' })],
@@ -634,6 +637,7 @@ for (const { name, args, parameters } of HISTORY_TEXT_TOOLS) {
     });
     await settled();
     assert.deepEqual(tool(name).output.schema, { type: 'string' });
+    assert.equal(tool(name).description, description);
     assert.deepEqual(tool(name).parameters, parameters);
     const token = await prepareNotedHandoff(tool, 's-src');
     assert.equal((await load({ load_token: token }, 's-dst')).found, true);
@@ -644,6 +648,45 @@ for (const { name, args, parameters } of HISTORY_TEXT_TOOLS) {
     ctx.dispose();
   });
 }
+
+test('the load of a handoff that carries keywords prints their section before the notes, each literal of a topic the notes do not show with the range history_grep takes, and the payload has no field for the table', async () => {
+  const { ctx, tool, load } = mountHost({
+    sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' })],
+    snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
+  });
+  await settled();
+  const token = await prepareNotedHandoff(tool, 's-src', [{ topic: 'first  turn', literals: ['turn0data', 'answer0'] }]);
+  const loaded = await load({ load_token: token }, 's-dst');
+  const [, section] = loaded.history_notes.split('\n\n');
+  const [header, topic, found, second] = section.split('\n');
+
+  assert.ok(header.startsWith('Topics settled in earlier sessions. '));
+  assert.equal(topic, 'first turn');
+  const range = /^ {2}turn0data {2}(S1:\d+(?:-\d+)?)$/.exec(found)?.[1];
+  assert.ok(range, found);
+  assert.match(second, /^ {2}answer0 {2}S1:\d+(?:-\d+)?$/);
+  assert.ok((await run(tool('history_grep'), { q: ['turn0data'], range }, 's-dst')).includes('turn0data'), 'the range is one history_grep takes and finds the literal in');
+  assert.equal('keywords' in loaded, false);
+  ctx.dispose();
+});
+
+test('the load of a handoff that carries keywords answers no field for the table when its page cannot be built either, the delivery standing', async (t) => {
+  const { ctx, tool, load } = mountHost({
+    sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' })],
+    snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
+  });
+  await settled();
+  const token = await prepareNotedHandoff(tool, 's-src', [{ topic: 'third turn', literals: ['turn3data'] }]);
+  t.mock.method(getStore(), 'listTurnNotes', () => { throw new Error('turn notes unreadable'); });
+
+  const loaded = await load({ load_token: token }, 's-dst');
+
+  assert.equal(loaded.found, true);
+  assert.equal(loaded.load_token, token);
+  assert.equal(loaded.history_notes_error, 'history_notes_unavailable');
+  assert.equal('keywords' in loaded, false);
+  ctx.dispose();
+});
 
 test('the handoff delivery, get_bucket_summary and the turn reads answer the values the shared functions answer over the same store', async (t) => {
   // The host attributes by the lines a call shows, so the destination session's directory holds the files its log
@@ -1076,6 +1119,29 @@ test('prepare_handoff maps its snake-case input, keeps what the tiers set and re
   ctx.dispose();
 });
 
+test('prepare_handoff registers keywords under an open schema and hands them to the watcher as the call has them, the watcher\'s answer awaited', async (t) => {
+  const { ctx, table, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
+  await settled();
+  const { keywords } = tool('prepare_handoff').parameters;
+  assert.equal(keywords.description, KEYWORDS_WORDS.keywords, 'the one text both hosts register');
+  assert.equal(keywords.type, 'json', 'any value reaches the watcher, the refusal of a bad one being its answer and not the registry\'s');
+  assert.equal(keywords.required, undefined);
+  const seen = [];
+  t.mock.method(table.get('s-live').watcher, 'prepareHandoff', async (args) => {
+    seen.push(args);
+    await new Promise(resolve => setImmediate(resolve));
+    return { status: 'ready', keywords: { added: 0 } };
+  });
+  for (const sent of [[{ topic: 'a', literals: ['x'] }, 'an item of no shape'], 'not an array', [], null]) {
+    assert.deepEqual(await run(tool('prepare_handoff'), { summary: 'summary', keywords: sent }, 's-live'), { status: 'ready', keywords: { added: 0 } });
+    assert.deepEqual(seen.at(-1).keywords, sent);
+  }
+  const bare = await run(tool('prepare_handoff'), { summary: 'summary' }, 's-live');
+  assert.equal(bare.status, 'ready');
+  assert.equal(seen.at(-1).keywords, undefined);
+  ctx.dispose();
+});
+
 // A session that reads a.js by its first two lines and loads a skill, then fetches the turn skeleton, then reads a.js whole, a format document and b.js: the pause begins at the skeleton call, `failed` makes that call fail, which begins none.
 const BOUND_FILES = { 'src/a.js': ['a one', 'a two', 'a three', 'a four'], 'src/b.js': ['b one', 'b two'], 'docs/format.md': ['format one', 'format two'] };
 const BOUND_A = '/repo/src/a.js';
@@ -1230,7 +1296,7 @@ test('a handoff whose pause has no held view to read is no handoff: the entry go
 });
 
 const INVALID_QUERIES = [
-  [], ['   '], ['a', ''], [1], 'literal', Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`), ['x'.repeat(50000)],
+  [], ['   '], ['a', ''], [1], '   ', Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`), ['x'.repeat(50000)],
 ];
 
 for (const name of ['history_grep', 'history_locate']) {
@@ -1242,6 +1308,7 @@ for (const name of ['history_grep', 'history_locate']) {
     }
     await assert.rejects(run(tool(name), { q: ['literal'] }, 's-unmounted'), error => error.message !== HISTORY_QUERY_MESSAGE);
     await assert.rejects(run(tool(name), { q: ['literal'] }, 's-live'), { message: NO_HANDOFF_MESSAGE });
+    await assert.rejects(run(tool(name), { q: 'literal' }, 's-live'), { message: NO_HANDOFF_MESSAGE });
     ctx.dispose();
   });
 }

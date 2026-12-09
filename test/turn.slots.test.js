@@ -14,9 +14,9 @@ import { reduceDshSnapshot } from '../lib/harness/dsh/transcript-observation.js'
 import { cueText } from '../lib/cue.js';
 import { SLOT_SEGMENTATION } from '../lib/constants.js';
 import { partitionSlots } from '../lib/slot-partition.js';
-import { lastRowOf, legacySlotEnd, rowFactsOf } from '../lib/turn.js';
+import { lastRowOf, legacySlotEnd } from '../lib/turn.js';
 import {
-  assistantMessage, loadMessage, sessionLog, stepStart, toolResult as dshToolResult, turnStart,
+  assistantMessage, sessionLog, stepStart, toolResult as dshToolResult, turnStart,
   userMessage as dshUserMessage,
 } from './helpers/dsh-events.js';
 import {
@@ -244,11 +244,11 @@ describe('what is no main call', () => {
   test('a message the harness wrote into the log counts no length and cuts nowhere', () => {
     const log = sessionLog([
       turnStart(), dshUserMessage({ text: 'Continue.' }), stepStart(),
-      assistantMessage({ text: 'First.', turn: 1 }), loadMessage(), assistantMessage({ text: 'Second.', turn: 1, step: 2 }),
+      assistantMessage({ text: 'First.', turn: 1 }), dshUserMessage({ text: 'A note the harness wrote.', kind: 'harness-note' }), assistantMessage({ text: 'Second.', turn: 1, step: 2 }),
     ]);
     const grouped = dshSlots(log, { params: everyGap() });
     assert.deepEqual(shapeOf(grouped), [[1, 4, null, 'user'], [5, 5, 'c', 'assistant']]);
-    assert.ok(rowsOf(grouped)[0].includes(4), 'the load row is a row of the slot it lies in');
+    assert.ok(rowsOf(grouped)[0].includes(4), 'the harness row is a row of the slot it lies in');
   });
 
   test('an assistant row inside an ACK Turn counts no length, and the ACK head is no cut', () => {
@@ -516,14 +516,5 @@ describe('what the read side shares with the frozen slots', () => {
   test('the last row is the row of the last row entity, none when there is no entity', () => {
     assert.equal(lastRowOf([{ sourceOrdinal: 3 }, { sourceOrdinal: 3 }, { sourceOrdinal: 8 }]), 8);
     assert.equal(lastRowOf([]), -Infinity);
-  });
-
-  test('the row facts are one per row with the time of its first entity, a row with none taking the time of the row before it', () => {
-    const entity = (sourceOrdinal, timestamp) => ({ sourceOrdinal, timestamp });
-    assert.deepEqual(
-      rowFactsOf([entity(1), entity(2, 20), entity(2, 21), entity(5), entity(6, null), entity(7, 70), entity(7)]),
-      [{ row: 1, time: null }, { row: 2, time: 20 }, { row: 5, time: 20 }, { row: 6, time: 20 }, { row: 7, time: 70 }],
-    );
-    assert.deepEqual(rowFactsOf([]), []);
   });
 });

@@ -3,8 +3,8 @@
 //
 // The pure cases drive shared capture with a SYNTHETIC rule list bound to the shared projection, and supply each tool
 // line's `resourceKeys` directly: resolving a native input is not shared capture's job, and it reads only the field a
-// pair is handed. A capture with `upTo: Infinity` holds the whole log, so a fixture has no asking Turn to leave out. The
-// cases that need a real Adapter use the Claude Code or the DSH one. The three cases at the end drive the real in-process
+// pair is handed. A capture stops before the call that pulls the skeleton (`pull`), a handoff frame, so a fixture with no
+// such call is held to its end. The cases that need a real Adapter use the Claude Code or the DSH one. The three cases at the end drive the real in-process
 // turn service, because what they pin is the ORDER of a validation against a file write.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -67,9 +67,7 @@ const EVERY_GAP = {
 const capture = (entries, input = {}) => captureCurrentEpochTurns({
   observations: observationsOf(entries), dialogueProjection: PROJECTION, ...input,
 });
-// The whole log, the way an auto capture bounded after its last row sees it: no asking Turn to leave out.
-const whole = (entries, input = {}) => capture(entries, { upTo: Infinity, ...input });
-const skeletonOf = (entries, input) => buildSkeleton(whole(entries, input), 'sess-A');
+const skeletonOf = (entries, input) => buildSkeleton(capture(entries, input), 'sess-A');
 const linesOf = skeleton => skeleton.split('\n');
 const shapeOf = ({ slots }) => slots.map(slot => [slot.key, slot.end]);
 
@@ -79,6 +77,11 @@ const say = (uuid, second, text) => assistantObservation({
 });
 const sayWithUsage = (uuid, second, text) => assistantObservation({
   uuid, messageId: `m-${uuid}`, timestamp: ts(second), blocks: [{ type: 'text', text }], usage: usage({ input: 2, output: 5, cacheRead: 10_000 }),
+});
+// The call that pulls the skeleton, by the name a Claude Code log carries: the row a capture stops before.
+const SKELETON_TOOL = 'mcp__plugin_session-watcher_session-watcher__get_turn_skeleton';
+const pull = (uuid, second, name = SKELETON_TOOL) => assistantToolUse({
+  uuid, messageId: `m-${uuid}`, toolUseId: `tu-${uuid}`, name, input: {}, timestamp: ts(second),
 });
 // A Turn Record as the Store lists it.
 const record = (anchorUuid, over = {}) => ({
@@ -92,12 +95,18 @@ const keysOf = (keys = {}) => pair => (Object.hasOwn(keys, pair.toolUseId) ? [].
 // ── The current-epoch suffix ───────────────────────────────────────────────────
 
 describe('the Epoch of a capture', () => {
-  test('without an epoch-boundary the whole log is the Epoch, and the Turn that asks is left out of a manual capture', () => {
-    const entries = chain([ask('u1', 1, '第一问'), say('a1', 2, '第一答'), ask('u2', 3, '当前 handoff turn')]);
+  test('without an epoch-boundary the whole log is the Epoch up to the call that pulls the skeleton, the Turn that asks inside it', () => {
+    const entries = chain([ask('u1', 1, '第一问'), say('a1', 2, '第一答'), ask('u2', 3, '当前 handoff turn'), pull('p1', 4)]);
     assert.ok(!observationsOf(entries).some(o => o.type === 'epoch-boundary'), 'fixture self-proof: there is no epoch boundary');
     const { turns, slots } = capture(entries);
-    assert.deepEqual(turns.map(t => t.cleanedU), ['第一问']);
-    assert.deepEqual(shapeOf({ slots }), [[1, 2]]);
+    assert.deepEqual(turns.map(t => t.cleanedU), ['第一问', '当前 handoff turn']);
+    assert.deepEqual(shapeOf({ slots }), [[1, 3]]);
+  });
+
+  test('a log with no call that pulls the skeleton is held to its end', () => {
+    const { turns, entities } = capture(chain([ask('u1', 1, '第一问'), say('a1', 2, '第一答'), ask('u2', 3, '最后一问')]));
+    assert.deepEqual(turns.map(t => t.cleanedU), ['第一问', '最后一问']);
+    assert.deepEqual(entities.map(entity => entity.sourceOrdinal), [1, 2, 3]);
   });
 
   test('only what follows the last epoch-boundary, the ordinals still those of the physical rows', () => {
@@ -105,13 +114,13 @@ describe('the Epoch of a capture', () => {
       ...chain([ask('u-pre', 1, 'pre-compact-u'), sayWithUsage('a-pre', 2, 'pre-compact-a')]),
       ...chain([
         compactSummary({ uuid: 'c-sum', timestamp: ts(3), text: 'summary of the epoch' }),
-        ask('u-post', 4, 'post-compact-u'), say('a-post', 5, 'post-compact-a'), ask('u-cur', 6, 'current-handoff-u'),
+        ask('u-post', 4, 'post-compact-u'), say('a-post', 5, 'post-compact-a'), ask('u-cur', 6, 'current-handoff-u'), pull('p1', 7),
       ]),
     ];
     const { turns, slots, entities } = capture(entries);
-    assert.deepEqual(turns.map(t => [t.cleanedU, t.sourceOrdinal]), [['post-compact-u', 4]]);
-    assert.deepEqual(shapeOf({ slots }), [[4, 5]]);
-    assert.deepEqual(entities.map(entity => entity.sourceOrdinal), [4, 5]);
+    assert.deepEqual(turns.map(t => [t.cleanedU, t.sourceOrdinal]), [['post-compact-u', 4], ['current-handoff-u', 6]]);
+    assert.deepEqual(shapeOf({ slots }), [[4, 6]]);
+    assert.deepEqual(entities.map(entity => entity.sourceOrdinal), [4, 5, 6]);
   });
 
   test('every epoch-boundary counts, and the last one is the start', () => {
@@ -120,48 +129,41 @@ describe('the Epoch of a capture', () => {
       ...chain([compactSummary({ uuid: 'c1', timestamp: ts(3) }), ask('u2', 4, 'epoch two ask')]),
       ...chain([
         compactSummary({ uuid: 'c2', timestamp: ts(5) }), ask('u3', 6, 'epoch three ask'), say('a3', 7, 'answered'),
-        ask('u4', 8, 'current handoff'),
+        ask('u4', 8, 'current handoff'), pull('p1', 9),
       ]),
     ];
     assert.equal(observationsOf(entries).filter(o => o.type === 'epoch-boundary').length, 2);
     const { turns, slots } = capture(entries);
-    assert.deepEqual(turns.map(t => t.cleanedU), ['epoch three ask']);
+    assert.deepEqual(turns.map(t => t.cleanedU), ['epoch three ask', 'current handoff']);
     assert.deepEqual(slotKeysOf(slots), ['6']);
   });
 
-  test('a log whose only Turn is the one that asks holds nothing, and neither does an empty log', () => {
-    const only = capture([ask('u1', 1, 'prepare')]);
+  test('a log that starts at the call that pulls the skeleton holds nothing, and neither does an empty log', () => {
+    const only = capture(chain([pull('p1', 1)]));
     assert.deepEqual([only.turns, only.slots, only.entities], [[], [], []]);
     const none = captureCurrentEpochTurns({ observations: [], dialogueProjection: PROJECTION });
     assert.deepEqual([none.turns, none.slots, none.entities], [[], [], []]);
   });
 
-  test('the bound of an auto capture is the entry: the rows strictly before it are held, the last working turn included', () => {
-    const entries = chain([
-      ask('u1', 1, 'first'), say('a1', 2, 'one'), ask('u2', 3, 'second'), say('a2', 4, 'two'), ask('u3', 5, 'prepare the handoff'),
-    ]);
-    const atEntry = capture(entries, { upTo: 5 });
-    assert.deepEqual(atEntry.turns.map(t => t.cleanedU), ['first', 'second']);
-    assert.deepEqual(atEntry.entities.map(entity => entity.sourceOrdinal), [1, 2, 3, 4]);
-    assert.deepEqual(shapeOf(atEntry), [[1, 4]]);
-    const earlier = capture(entries, { upTo: 4 });
-    assert.deepEqual(earlier.turns.map(t => t.cleanedU), ['first', 'second']);
-    assert.deepEqual(earlier.entities.map(entity => entity.sourceOrdinal), [1, 2, 3]);
-    assert.deepEqual(shapeOf(earlier), [[1, 3]]);
+  test('the bound is the first call of the skeleton or the preparation: the rows strictly before it are held, the last working turn included', () => {
+    const work = [ask('u1', 1, 'first'), say('a1', 2, 'one'), ask('u2', 3, 'second'), say('a2', 4, 'two')];
+    for (const name of [SKELETON_TOOL, 'prepare_handoff', 'mcp__plugin_session-watcher_session-watcher__prepare_handoff']) {
+      const held = capture(chain([...work, pull('p1', 5, name), say('a3', 6, 'after'), pull('p2', 7)]));
+      assert.deepEqual(held.turns.map(t => t.cleanedU), ['first', 'second'], name);
+      assert.deepEqual(held.entities.map(entity => entity.sourceOrdinal), [1, 2, 3, 4], name);
+      assert.deepEqual(shapeOf(held), [[1, 4]], name);
+    }
   });
 
-  test('an epoch-boundary after the bound is not where the capture starts', () => {
+  test('a call that pulled the skeleton in an earlier Epoch bounds nothing of the last one', () => {
     const entries = [
-      ...chain([ask('u1', 1, 'before the first compaction'), sayWithUsage('a1', 2, 'a call with usage')]),
-      ...chain([ask('root', 3, 'opens the second epoch'), sayWithUsage('a2', 4, 'in the second epoch'), say('a2b', 5, 'still in it')]),
-      ...chain([ask('root2', 6, 'opens the third epoch'), say('a3', 7, 'in the third epoch')]),
+      ...chain([ask('u1', 1, 'before the first compaction'), sayWithUsage('a1', 2, 'a call with usage'), pull('p1', 3)]),
+      ...chain([ask('root', 4, 'opens the second epoch'), sayWithUsage('a2', 5, 'in the second epoch'), say('a2b', 6, 'still in it')]),
     ];
-    assert.equal(observationsOf(entries).filter(o => o.type === 'epoch-boundary').length, 2, 'fixture self-proof: two boundaries');
-    const second = capture(entries, { upTo: 5 });
-    assert.deepEqual(second.turns.map(t => t.sourceEntryId), ['root']);
-    assert.deepEqual(shapeOf(second), [[3, 4]]);
-    const first = capture(entries, { upTo: 3 });
-    assert.deepEqual(first.turns.map(t => t.sourceEntryId), [], 'at the row that opens the second epoch nothing of it is held yet');
+    assert.equal(observationsOf(entries).filter(o => o.type === 'epoch-boundary').length, 1, 'fixture self-proof: one boundary');
+    const held = capture(entries);
+    assert.deepEqual(held.turns.map(t => t.sourceEntryId), ['root']);
+    assert.deepEqual(shapeOf(held), [[4, 6]]);
   });
 
   describe('the row that opens an Epoch', () => {
@@ -171,27 +173,23 @@ describe('the Epoch of a capture', () => {
       ...chain([ask('root', 3, 'opens the epoch'), ...rest]),
     ];
 
-    test('an auto capture bounded at it holds nothing of the Epoch before', () => {
-      const bounded = capture(epochs(), { upTo: 3 });
-      assert.deepEqual([bounded.turns, bounded.slots, bounded.entities], [[], [], []]);
+    test('an Epoch that is only that row holds it, and nothing of the Epoch before', () => {
+      const held = capture(epochs());
+      assert.deepEqual(held.turns.map(t => t.sourceOrdinal), [3]);
+      assert.deepEqual(held.entities.map(entity => entity.sourceOrdinal), [3]);
     });
 
-    test('a manual capture of an Epoch whose only head is that row holds nothing of the Epoch before', () => {
-      const manual = capture(epochs());
-      assert.deepEqual([manual.turns, manual.slots, manual.entities], [[], [], []]);
-    });
-
-    test('a manual capture holds the rows of the last Epoch, keyed by their physical rows', () => {
-      const manual = capture(epochs(say('a2', 4, 'answer in the new epoch'), ask('u-cur', 5, 'the Turn that asks')));
-      assert.deepEqual(manual.turns.map(t => t.sourceOrdinal), [3]);
-      assert.deepEqual(shapeOf(manual), [[3, 4]]);
+    test('a capture holds the rows of the last Epoch, keyed by their physical rows', () => {
+      const held = capture(epochs(say('a2', 4, 'answer in the new epoch'), ask('u-cur', 5, 'the Turn that asks'), pull('p1', 6)));
+      assert.deepEqual(held.turns.map(t => t.sourceOrdinal), [3, 5]);
+      assert.deepEqual(shapeOf(held), [[3, 5]]);
     });
   });
 });
 
-// ── The bound of a manual capture ──────────────────────────────────────────────
+// ── The heads of a capture ─────────────────────────────────────────────────────
 
-describe('the head a manual capture is bounded by', () => {
+describe('the heads of a capture', () => {
   // 1 u1 · 2 q1 (tu1) · 3 q2 (tu2) · 4 answer to q2 · 5 answer to q1: the answers come in the other order.
   const parallelQuestions = () => chain([
     ask('u1', 1, '同时问两件事'),
@@ -201,30 +199,22 @@ describe('the head a manual capture is bounded by', () => {
     toolResult({ uuid: 'r1', toolUseId: 'tu1', content: '第一件的答复', timestamp: ts(5) }),
   ]);
 
-  test('is the greatest ordinal of a head, not the last one in line order, and the Turns are ordered by their heads', () => {
-    const entries = [...parallelQuestions(), ...chain([ask('u2', 6, '当前 handoff turn')])];
+  test('are ordered by their ordinal, not by line order, and the call that pulls the skeleton is no head', () => {
+    const entries = [...parallelQuestions(), ...chain([ask('u2', 6, '当前 handoff turn'), pull('p1', 7)])];
     const lines = enumerateDialogueLines(PROJECTION.project(observationsOf(entries)).folds);
     assert.deepEqual(PROJECTION.groupTurns(lines).map(turn => turn.sourceOrdinal), [1, 5, 4, 6],
       'fixture self-proof: in line order the answer to the first question comes after the answer to the second');
     const { turns } = capture(entries);
     assert.deepEqual(turns.map(turn => [turn.sourceOrdinal, turn.sourceEntryId, turn.cleanedU]), [
-      [1, 'u1', '同时问两件事'], [4, 'r2', '第二件的答复'], [5, 'r1', '第一件的答复'],
+      [1, 'u1', '同时问两件事'], [4, 'r2', '第二件的答复'], [5, 'r1', '第一件的答复'], [6, 'u2', '当前 handoff turn'],
     ]);
-    assert.deepEqual(turns.map(turn => turn.lines.map(line => line.sourceEntryId)), [['u1'], ['q2'], ['q1']]);
+    assert.deepEqual(turns.map(turn => turn.lines.map(line => line.sourceEntryId)), [['u1'], ['q2'], ['q1'], ['u2']]);
   });
 
-  test('puts the question inside a capture whose last head is its answer, and the answer outside', () => {
-    const { turns, slots, entities } = capture(parallelQuestions());
-    assert.deepEqual(turns.map(turn => turn.sourceEntryId), ['u1', 'r2'], 'the answer at the greatest ordinal is not held');
-    assert.deepEqual(entities.map(entity => [entity.kind, entity.sourceOrdinal]),
-      [['body', 1], ['call', 2], ['call', 3], ['result', 4]], 'both questions are held, only one answer');
-    assert.deepEqual(shapeOf({ slots }), [[1, 4]]);
-  });
-
-  test('the asking Turn going on does not change the capture', () => {
-    const entries = parallelQuestions();
+  test('the rows after the call that pulls the skeleton do not change the capture', () => {
+    const entries = [...parallelQuestions(), ...chain([pull('p1', 6)])];
     const before = capture(entries);
-    const grown = capture([...entries, { ...say('a1', 6, '当前 turn 续写的输出'), parentUuid: 'r1' }]);
+    const grown = capture([...entries, { ...say('a1', 7, '当前 turn 续写的输出'), parentUuid: 'p1' }]);
     assert.equal(snapshotDigest(grown), snapshotDigest(before));
     assert.deepEqual(slotKeysOf(grown.slots), slotKeysOf(before.slots));
   });
@@ -235,7 +225,7 @@ describe('the head a manual capture is bounded by', () => {
 describe('the stored boundaries of a capture', () => {
   const entries = () => chain([
     ask('u1', 1, 'first ask'), say('a1', 2, 'one'), say('a2', 3, 'two'), ask('u2', 4, 'second ask'), say('a3', 5, 'three'),
-    ask('u3', 6, 'prepare the handoff'),
+    pull('p1', 6),
   ]);
 
   test('a stored record with a note freezes the slot at its anchor, and the slot carries the record', () => {
@@ -251,17 +241,18 @@ describe('the stored boundaries of a capture', () => {
     assert.deepEqual(slots.map(slot => slot.frozen), [false, false, false]);
   });
 
-  test('only records inside the Epoch and before the bound count: one before the last boundary and one at the bound are ignored', () => {
+  test('only records inside the Epoch and before the bound count: one before the last boundary, one at the bound and one after it are ignored', () => {
     const log = [
       ...chain([ask('u-pre', 1, 'before the compaction'), sayWithUsage('a-pre', 2, 'a call with usage')]),
-      ...chain([ask('root', 3, 'opens the epoch'), say('a-new', 4, 'answer'), ask('u-cur', 5, 'prepare the handoff')]),
+      ...chain([ask('root', 3, 'opens the epoch'), say('a-new', 4, 'answer'), pull('p1', 5), ask('u-after', 6, 'after the skeleton')]),
     ];
     const before = record('u-pre', { slotEnd: 2 });
-    const atBound = record('u-cur', { slotEnd: 5 });
+    const atBound = record('p1', { slotEnd: 5 });
+    const after = record('u-after', { slotEnd: 6 });
     const inside = record('root', { slotEnd: 4 });
-    const ignored = capture(log, { records: [before, atBound] });
+    const ignored = capture(log, { records: [before, atBound, after] });
     assert.deepEqual(ignored.slots.map(slot => [slot.key, slot.end, slot.frozen]), [[3, 4, false]]);
-    const frozen = capture(log, { records: [before, atBound, inside] });
+    const frozen = capture(log, { records: [before, atBound, after, inside] });
     assert.deepEqual(frozen.slots.map(slot => [slot.key, slot.end, slot.frozen]), [[3, 4, true]]);
     assert.equal(frozen.slots[0].stored, inside);
   });
@@ -277,17 +268,17 @@ describe('the stored boundaries of a capture', () => {
 describe('captureIsPersistable', () => {
   test('identity, time and uniqueness of every record the capture writes, over real captures', () => {
     const clean = [ask('u1', 1, 'a'), say('a1', 2, 'one'), ask('u2', 3, 'b'), say('a2', 4, 'two')];
-    assert.equal(captureIsPersistable(whole(clean)), true);
+    assert.equal(captureIsPersistable(capture(clean)), true);
     assert.equal(captureIsPersistable({ turns: [], slots: [] }), true);
-    assert.equal(captureIsPersistable(whole(chain([ask(null, 1, 'no identity'), say('a1', 2, 'one')]))), false);
-    assert.equal(captureIsPersistable(whole(chain([ask('u1', 1, 'no time'), say('a1', 2, 'one')]).map((entry, index) =>
+    assert.equal(captureIsPersistable(capture(chain([ask(null, 1, 'no identity'), say('a1', 2, 'one')]))), false);
+    assert.equal(captureIsPersistable(capture(chain([ask('u1', 1, 'no time'), say('a1', 2, 'one')]).map((entry, index) =>
       (index === 0 ? { ...entry, timestamp: undefined } : entry)))), false);
-    assert.equal(captureIsPersistable(whole(chain([ask('dup', 1, 'first'), say('a1', 2, 'one'), ask('dup', 3, 'second'), say('a2', 4, 'two')]))), false);
+    assert.equal(captureIsPersistable(capture(chain([ask('dup', 1, 'first'), say('a1', 2, 'one'), ask('dup', 3, 'second'), say('a2', 4, 'two')]))), false);
   });
 
   test('a slot opened on a model call is judged on that row\'s identity and time', () => {
-    assert.equal(captureIsPersistable(whole(chain([say('a1', 1, 'one'), say('a2', 2, 'two')]))), true);
-    assert.equal(captureIsPersistable(whole(chain([say(null, 1, 'one'), say('a2', 2, 'two')]))), false);
+    assert.equal(captureIsPersistable(capture(chain([say('a1', 1, 'one'), say('a2', 2, 'two')]))), true);
+    assert.equal(captureIsPersistable(capture(chain([say(null, 1, 'one'), say('a2', 2, 'two')]))), false);
   });
 
   test('a slot head and the Turn on its anchor are one record, a second Turn on that anchor is not, a Turn elsewhere is its own', () => {
@@ -361,7 +352,7 @@ describe('buildSkeleton', () => {
   });
 
   test('a capture with no main call holds no block, though its Turns are still captured', () => {
-    const grouped = whole([ask('c1', 1, '/clear')]);
+    const grouped = capture([ask('c1', 1, '/clear')]);
     assert.deepEqual(grouped.turns.map(turn => turn.cleanedU), ['/clear']);
     assert.equal(buildSkeleton(grouped, 'sess-A'), 'CONTEXT EPOCH  session sess-A   notes 0');
   });
@@ -392,7 +383,7 @@ describe('buildSkeleton', () => {
         assistantMessage({ text: 'Fixing them.', turn: 1, step: 2 }),
       ]);
       const grouped = captureCurrentEpochTurns({
-        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }), upTo: Infinity, params: EVERY_GAP,
+        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }), params: EVERY_GAP,
       });
       assert.deepEqual(linesOf(buildSkeleton(grouped, 'sess-D')), [
         'CONTEXT EPOCH  session sess-D   notes 2',
@@ -416,7 +407,7 @@ describe('buildSkeleton', () => {
         assistantMessage({ text: 'Two.', turn: 1, step: 2 }),
       ]);
       const grouped = captureCurrentEpochTurns({
-        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }), upTo: Infinity,
+        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
       });
       const skeleton = buildSkeleton(grouped, 'sess-D');
       assert.ok(!skeleton.includes('MID-REPORT'));
@@ -442,7 +433,7 @@ describe('buildSkeleton', () => {
         assistantMessage({ text: 'Fixing them.', turn: 1, step: 2 }),
       ]);
       const rows = linesOf(buildSkeleton(captureCurrentEpochTurns({
-        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }), upTo: Infinity,
+        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
         params: EVERY_GAP, sealedSeqs: [1, 4],
       }), 'sess-D'));
       assert.ok(rows.includes(`T    4 | H   : ${SEALED_HEAD_MARK}`));
@@ -457,7 +448,7 @@ describe('buildSkeleton', () => {
         say('a2', 4, 'done'),
       ]);
       // A record anchored on the result row: no body or call stands on it.
-      const grouped = whole(entries, { records: [record('r1', { slotEnd: 4 })] });
+      const grouped = capture(entries, { records: [record('r1', { slotEnd: 4 })] });
       assert.deepEqual(grouped.slots.map(slot => [slot.key, slot.frozen, slot.head.cue]), [[3, true, null]]);
       assert.deepEqual(linesOf(buildSkeleton(grouped, 'sess-A')).slice(2), [
         'T    3 | A   :', 'T    4 | A   : done', '      | A×1', '      | NOTE[3]: ____',
@@ -486,7 +477,7 @@ describe('buildSkeleton', () => {
     });
 
     test('heads a slot of its own when the cut is there, the head row and the NOTE slot printing the result\'s ordinal', () => {
-      const grouped = whole(entries(), { params: EVERY_GAP });
+      const grouped = capture(entries(), { params: EVERY_GAP });
       assert.deepEqual(grouped.slots.map(slot => [slot.key, slot.head.kind]), [[1, 'user'], [4, 'user']], 'not the asking call\'s row 3 or the fold\'s body row 2');
       const rows = linesOf(buildSkeleton(grouped, 'sess-A'));
       assert.ok(rows.includes('T    4 | U   : 裁定文本'));
@@ -601,8 +592,8 @@ describe('slotKeysOf', () => {
   test('the keys of the slots, as strings, in the order of the slots', () => {
     // A literal on purpose: recomputing it from the same grouping would only repeat the implementation.
     const entries = chain([ask('u1', 1, '第一问'), say('a1', 2, '第一答'), ask('c', 3, '/clear'), ask('u2', 4, '第二问'), say('a2', 5, '第二答')]);
-    assert.deepEqual(slotKeysOf(whole(entries, { params: EVERY_GAP }).slots), ['1', '3']);
-    assert.deepEqual(slotKeysOf(whole([ask('c', 1, '/clear')]).slots), []);
+    assert.deepEqual(slotKeysOf(capture(entries, { params: EVERY_GAP }).slots), ['1', '3']);
+    assert.deepEqual(slotKeysOf(capture([ask('c', 1, '/clear')]).slots), []);
     assert.deepEqual(slotKeysOf([]), []);
   });
 });
@@ -740,7 +731,7 @@ describe('the notes file', () => {
 // ── Coverage validation ────────────────────────────────────────────────────────
 
 describe('collectNoteIssues', () => {
-  const { slots } = whole(chain([ask('cv-u', 1, '问'), say('cv-a', 2, '答')]));
+  const { slots } = capture(chain([ask('cv-u', 1, '问'), say('cv-a', 2, '答')]));
 
   test('a slot with no section and no stored note is missing, a section or a stored note covers it', () => {
     assert.deepEqual(collectNoteIssues({ slots, sections: new Map(), records: [] }), [{ t: 1, message: 'missing note for this NOTE slot' }]);
@@ -758,12 +749,12 @@ describe('collectNoteIssues', () => {
 
   test('a record under another anchor covers nothing, one under the slot\'s own anchor covers it though it is no user record', () => {
     assert.equal(collectNoteIssues({ slots, sections: new Map(), records: [record('elsewhere')] }).length, 1);
-    const modelHeaded = whole(chain([say('a1', 1, 'one'), say('a2', 2, 'two')])).slots;
+    const modelHeaded = capture(chain([say('a1', 1, 'one'), say('a2', 2, 'two')])).slots;
     assert.deepEqual(collectNoteIssues({ slots: modelHeaded, sections: new Map(), records: [record('a1', { uText: '', uOriginalChars: 0 })] }), []);
   });
 
   test('a frozen slot is covered by the note stored at its stored anchor', () => {
-    const frozen = whole(chain([ask('u1', 1, 'ask'), say('a1', 2, 'one')]), { records: [record('u1', { slotEnd: 2 })] }).slots;
+    const frozen = capture(chain([ask('u1', 1, 'ask'), say('a1', 2, 'one')]), { records: [record('u1', { slotEnd: 2 })] }).slots;
     assert.equal(frozen[0].frozen, true);
     assert.deepEqual(collectNoteIssues({ slots: frozen, sections: new Map(), records: [record('u1', { slotEnd: 2 })] }), []);
   });
@@ -782,7 +773,7 @@ describe('collectNoteIssues', () => {
   });
 
   test('storedSlotNotes: the non-empty note stored at each slot\'s anchor, by key', () => {
-    const two = whole(chain([ask('u1', 1, 'a'), say('a1', 2, 'one'), ask('u2', 3, 'b'), say('a2', 4, 'two')]), { params: EVERY_GAP }).slots;
+    const two = capture(chain([ask('u1', 1, 'a'), say('a1', 2, 'one'), ask('u2', 3, 'b'), say('a2', 4, 'two')]), { params: EVERY_GAP }).slots;
     assert.deepEqual([...storedSlotNotes(two, [record('u1', { note: 'n1' }), record('u2', { note: null })])], [['1', 'n1']]);
   });
 });
@@ -790,7 +781,7 @@ describe('collectNoteIssues', () => {
 // ── The snapshot fingerprint ───────────────────────────────────────────────────
 
 describe('snapshotDigest', () => {
-  const digestOf = (entries, input) => snapshotDigest(whole(entries, input));
+  const digestOf = (entries, input) => snapshotDigest(capture(entries, input));
 
   test('is a lowercase sha256 hex digest, the same for the same capture, and an empty capture has one of its own', () => {
     const digest = digestOf(skeletonEntries('回答'));
@@ -802,7 +793,7 @@ describe('snapshotDigest', () => {
 
   test('changes with the text of a row, the slot set staying the same', () => {
     const [a, b] = [skeletonEntries('回答'), skeletonEntries('回荅')];
-    assert.deepEqual(slotKeysOf(whole(a).slots), slotKeysOf(whole(b).slots));
+    assert.deepEqual(slotKeysOf(capture(a).slots), slotKeysOf(capture(b).slots));
     assert.notEqual(digestOf(a), digestOf(b));
   });
 
@@ -819,8 +810,8 @@ describe('snapshotDigest', () => {
 
   test('covers a row that is in no slot and no Turn, and one the host delivered', () => {
     const [x, y] = [chain([ask('ab1', 1, 'ABSORB:one'), say('a1', 2, 'answer')]), chain([ask('ab1', 1, 'ABSORB:another'), say('a1', 2, 'answer')])];
-    assert.deepEqual(slotKeysOf(whole(x).slots), ['2'], 'fixture self-proof: the first row is before the slot');
-    assert.deepEqual(whole(x).turns, [], 'and in no Turn');
+    assert.deepEqual(slotKeysOf(capture(x).slots), ['2'], 'fixture self-proof: the first row is before the slot');
+    assert.deepEqual(capture(x).turns, [], 'and in no Turn');
     assert.notEqual(digestOf(x), digestOf(y));
     // One log with the text of the arriving message swapped, so that nothing else differs between the two captures.
     const log = sessionLog([
@@ -832,7 +823,7 @@ describe('snapshotDigest', () => {
       ? { ...event, data: { ...dshUserMessage({ text, kind: 'subagent-report' }).data, id: event.data.id } }
       : event));
     const dshDigest = text => snapshotDigest(captureCurrentEpochTurns({
-      observations: reduceDshSnapshot(arrival(text)).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }), upTo: Infinity,
+      observations: reduceDshSnapshot(arrival(text)).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
     }));
     assert.equal(dshDigest('first report'), dshDigest('first report'));
     assert.notEqual(dshDigest('first report'), dshDigest('second report'));
@@ -840,18 +831,18 @@ describe('snapshotDigest', () => {
 
   test('changes with the cut of the same rows, and with the stored boundaries that move it', () => {
     const entries = chain([ask('u1', 1, 'a'), say('a1', 2, 'one'), ask('u2', 3, 'b'), say('a2', 4, 'two')]);
-    const [uncut, cut] = [whole(entries), whole(entries, { params: EVERY_GAP })];
+    const [uncut, cut] = [capture(entries), capture(entries, { params: EVERY_GAP })];
     assert.notDeepEqual(slotKeysOf(uncut.slots), slotKeysOf(cut.slots));
     assert.notEqual(snapshotDigest(uncut), snapshotDigest(cut));
-    const frozen = whole(entries, { records: [record('u1', { slotEnd: 2 })] });
+    const frozen = capture(entries, { records: [record('u1', { slotEnd: 2 })] });
     assert.notEqual(snapshotDigest(frozen), snapshotDigest(uncut));
-    assert.notEqual(snapshotDigest(frozen), snapshotDigest(whole(entries, { records: [record('u1', { slotEnd: 3 })] })));
+    assert.notEqual(snapshotDigest(frozen), snapshotDigest(capture(entries, { records: [record('u1', { slotEnd: 3 })] })));
   });
 
   test('is the same under another cue width, which changes what a head prints and no cut', () => {
     const entries = chain([say('a1', 1, 'x'.repeat(100)), say('a2', 2, 'two')]);
     const narrow = { ...SLOT_SEGMENTATION, cueChars: 20 };
-    const [wide, thin] = [whole(entries), whole(entries, { params: narrow })];
+    const [wide, thin] = [capture(entries), capture(entries, { params: narrow })];
     assert.notEqual(buildSkeleton(wide, 's'), buildSkeleton(thin, 's'), 'fixture self-proof: the printed cue is not the same');
     assert.equal(snapshotDigest(wide), snapshotDigest(thin));
   });
@@ -862,7 +853,7 @@ describe('snapshotDigest', () => {
 describe('buildTurnNoteRows', () => {
   const rowsFor = (entries, input = {}) => {
     const { sections = new Map(), records = [], params, resourceKeysOf } = input;
-    const grouped = whole(entries, { params, records, resourceKeysOf });
+    const grouped = capture(entries, { params, records, resourceKeysOf });
     return {
       grouped,
       rows: buildTurnNoteRows({ turns: grouped.turns, slots: grouped.slots, sections, records, sessionId: 'sess-R' }),
@@ -959,10 +950,10 @@ describe('buildTurnNoteRows', () => {
     });
 
     test('a resource key is taken once, a tool name never, and nothing resolved is no term', () => {
-      const terms = buildSearchTerms({ uText: '', note: null, entities: whole(entries, { resourceKeysOf: keysOf({ 'tok-st': ['/project/lib/store.js', '/project/lib/store.js'] }) }).slots[0].entities });
+      const terms = buildSearchTerms({ uText: '', note: null, entities: capture(entries, { resourceKeysOf: keysOf({ 'tok-st': ['/project/lib/store.js', '/project/lib/store.js'] }) }).slots[0].entities });
       assert.equal(terms, '/project/lib/store.js');
       assert.ok(!terms.includes('Read'));
-      assert.equal(buildSearchTerms({ uText: '', note: null, entities: whole(entries).slots[0].entities }), '');
+      assert.equal(buildSearchTerms({ uText: '', note: null, entities: capture(entries).slots[0].entities }), '');
       assert.equal(buildSearchTerms({ uText: '', note: null }), '');
     });
   });
@@ -982,7 +973,7 @@ const keyedCapture = () => {
     assistantToolUse({ uuid: 'kc-t3', messageId: 'kc-m3', toolUseId: 'tok-kc3', name: 'Read', input: { file_path: 'lib/a.js' }, timestamp: ts(4) }),
     toolResult({ uuid: 'kc-r3', toolUseId: 'tok-kc3', content: 'export const a = 1;' }),
     assistantObservation({ uuid: 'kc-a', messageId: 'kc-m4', timestamp: ts(5), blocks: [{ type: 'text', text: 'both read' }] }),
-    userMessage({ uuid: 'kc-cur', text: 'prepare the handoff', timestamp: ts(6) }),
+    pull('kc-cur', 6),
   ]));
   const seen = [];
   const resourceKeysOf = (pair) => {
@@ -1002,7 +993,7 @@ test('keys from an injected resourceKeysOf fill the skeleton row, the search ter
   const { seen, unkeyed, injected, plain } = keyedCapture();
   // Fixture self-proof: the keys came from the injected function, the Adapter having attached none.
   assert.deepEqual(seen.map(pair => pair.toolUseId), ['tok-kc1', 'tok-kc2', 'tok-kc3']);
-  assert.deepEqual(unkeyed.map(pair => pair.resourceKeys), [[], [], []]);
+  assert.deepEqual(unkeyed.map(pair => pair.resourceKeys), [[], [], [], []], 'the three calls and the one that pulls the skeleton');
   assert.equal(buildSkeleton(injected, 'sess'), 'CONTEXT EPOCH  session sess   notes 1\n\nT    1 | U   : read the store and the helper\n'
     + 'T    8 | A   : both read\n      | A×1 · 3 tools: store.js,a.js\n      | NOTE[1]: ____');
   assert.deepEqual(buildSearchTerms({ uText: '', note: null, entities: injected.slots[0].entities }).split(' '),
@@ -1025,7 +1016,7 @@ test('capture hands resourceKeysOf each paired tool pair of the Epoch suffix and
       compactSummary({ uuid: 'sf-sum', timestamp: ts(4) }),
       userMessage({ uuid: 'sf-u', text: 'after the compact', timestamp: ts(5) }),
       ...pairOf('Read', 'tok-post', { file_path: 'lib/new.js' }, 'new', 6),
-      userMessage({ uuid: 'sf-cur', text: 'prepare the handoff', timestamp: ts(8) }),
+      pull('sf-cur', 8),
     ]),
   ]);
   const seen = [];
@@ -1061,7 +1052,7 @@ test('[delta] Turn Head sourceEntryId persists as anchor_uuid', async () => {
     toolResult({ uuid: 'ad-answer', toolUseId: 'ad-tu', content: 'envelope', timestamp: ts(4),
       toolUseResult: { questions: [{ question: 'Q', header: 'H' }], answers: { Q: 'A' } } }),
     assistantObservation({ uuid: 'ad-after', messageId: 'ad-m2', timestamp: ts(5), blocks: [{ type: 'text', text: 'done' }] }),
-    userMessage({ uuid: 'ad-cur', text: 'prepare the handoff', timestamp: ts(6) }),
+    pull('ad-cur', 6),
   ]));
   ctx.switchSource(path);
   const { snapshot_id, notes_path } = await ctx.turnService.getTurnSkeleton();
@@ -1094,7 +1085,7 @@ test('[delta] malformed Turn Head fails before skeleton or notes files are writt
     assistantObservation({ uuid: 'mh-a1', messageId: 'mh-m1', timestamp: ts(2), blocks: [{ type: 'text', text: 'answer one' }] }),
     userMessage({ uuid: 'dup-head', text: 'second ask', timestamp: ts(3) }),
     assistantObservation({ uuid: 'mh-a2', messageId: 'mh-m2', timestamp: ts(4), blocks: [{ type: 'text', text: 'answer two' }] }),
-    userMessage({ uuid: 'mh-cur', text: 'prepare the handoff', timestamp: ts(5) }),
+    pull('mh-cur', 5),
   ]));
   ctx.switchSource(path);
   const before = epochDirs();
@@ -1111,7 +1102,7 @@ test('[delta] malformed Turn Head fails before skeleton or notes files are writt
   const headless = writeEntries(join(dirname(ctx.transcriptPath), 'headless-identity.jsonl'), chain([
     userMessage({ uuid: null, text: 'an ask with no identity', timestamp: ts(1) }),
     assistantObservation({ uuid: 'hi-a', messageId: 'hi-m', timestamp: ts(2), blocks: [{ type: 'text', text: 'answered' }] }),
-    userMessage({ uuid: 'hi-cur', text: 'prepare the handoff', timestamp: ts(3) }),
+    pull('hi-cur', 3),
   ]));
   ctx.switchSource(headless);
   const captured = captureCurrentEpochTurns({
@@ -1125,17 +1116,17 @@ test('[delta] malformed Turn Head fails before skeleton or notes files are writt
   assert.deepEqual(epochDirs(), beforeHeadless);
 });
 
-test('current handoff Turn growth does not change the capture snapshot', async () => {
+test('rows written after the call that pulled the skeleton do not change the capture snapshot', async () => {
   const path = writeEntries(join(dirname(ctx.transcriptPath), 'growth.jsonl'), chain([
     userMessage({ uuid: 'gr-head', text: 'an ask', timestamp: ts(1) }),
     assistantObservation({ uuid: 'gr-a', messageId: 'gr-m', timestamp: ts(2), blocks: [{ type: 'text', text: 'answered' }] }),
-    userMessage({ uuid: 'gr-cur', text: 'prepare the handoff', timestamp: ts(3) }),
+    pull('gr-cur', 3),
   ]));
   ctx.switchSource(path);
   const { snapshot_id, notes_path } = await ctx.turnService.getTurnSkeleton();
   const keys = [...readFileSync(notes_path, 'utf8').matchAll(/^## NOTE\[(\d+)\]$/gm)].map(m => m[1]);
   writeFileSync(notes_path, keys.map(k => `## NOTE[${k}]\n\nbody ${k}\n`).join('\n'));
-  // The asking Turn grows a whole tool pair while the producer writes notes.
+  // The rows after the skeleton call grow a whole tool pair while the producer writes notes.
   writeFileSync(path, readFileSync(path, 'utf8') + serialize(chain([
     { ...assistantToolUse({ uuid: 'gr-tool', messageId: 'gr-tm', toolUseId: 'gr-tu', name: 'Read', input: { file_path: 'lib/store.js' }, timestamp: ts(4) }), parentUuid: 'gr-cur' },
     toolResult({ uuid: 'gr-res', toolUseId: 'gr-tu', content: 'export const x = 1;' }),

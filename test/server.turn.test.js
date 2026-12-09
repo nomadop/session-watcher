@@ -1,5 +1,5 @@
 // test/server.turn.test.js — 生产捕获边界：骨架、snapshot 身份、原子提交。
-// 两个入口共用一条确定性捕获路径（Source 读取 → 当前 epoch → 槽与 turn → 以最后一个 turn 头为上界），
+// 两个入口共用一条确定性捕获路径（Source 读取 → 当前 epoch 止于第一个交接帧 → 槽与 turn），
 // 所以这里的 fixture 全部按物理行号断言，不按数组下标。
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import nodePath, { dirname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { inspect } from 'node:util';
 import { bootTestServer } from './helpers/server-boot.js';
-import { parseNoteSections, readHistorySource, slotKeysOf, snapshotDigest } from '../lib/turn.js';
+import { parseNoteSections, projectHistoryRows, readHistorySource, slotKeysOf, snapshotDigest } from '../lib/turn.js';
 import { captureCurrentEpochTurns } from '../lib/turn-note.js';
 import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialogue-source.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
@@ -20,6 +20,7 @@ import {
   writeTranscript,
 } from './helpers/transcript-fixtures.js';
 import { _seedDeliveredHandoff } from './helpers/handoff-seed.js';
+import { writeKeywords } from '../lib/handoff-keywords.js';
 import { ccRig } from './helpers/attribution-fixtures.js';
 
 const SESSION_ID = 'sess-A';
@@ -30,8 +31,8 @@ const currentHandoffLeafUuid = 'u-cur';
 const LONG_HEAD_U = '一二三四五六七八九十'.repeat(25);
 
 // 物理行依次是：头 U、assistant 正文 + 它的工具行、tool_result（不产出对话行）、打断（被吸收）、
-// assistant 正文、`/model` 与 `/clear` 各自的裸命令 turn、当前 handoff turn。捕获以当前 handoff turn 的头为上界，
-// 上界之前的行落在一个槽里（键为头 U 的行号）：两个裸命令 turn 在这个槽之内，各自落一行无笔记的记录。
+// assistant 正文、`/model` 与 `/clear` 各自的裸命令 turn、请求 handoff 的 turn。日志里没有骨架调用，捕获读到末尾，
+// 所有行落在一个槽里（键为头 U 的行号）：三个短 turn 在这个槽之内，各自落一行无笔记的记录。
 const STORE_JS = 'export const x = 1;';
 const baseEntries = ({ dropTimestamp = false } = {}) => [
   userMessage({ uuid: 'u-one', parentUuid: null, text: LONG_HEAD_U, timestamp: ts(1) }),
@@ -60,6 +61,7 @@ const compactEntries = () => [
   assistantObservation({ uuid: 'a-post', parentUuid: 'u-post', messageId: 'm-post', timestamp: ts(5),
     blocks: [{ type: 'text', text: 'post-compact-a' }] }),
   userMessage({ uuid: 'u-cur2', parentUuid: 'a-post', text: 'current-handoff-u', timestamp: ts(6) }),
+  pullCall('p-cur2', 'u-cur2', 7),
 ];
 
 // 两条可见 U 共用同一 uuid：活跃路径与成员判据都只认 uuid，重复 anchor 只告警不丢弃，所以两个
@@ -71,7 +73,7 @@ const duplicateEntries = () => [
   userMessage({ uuid: 'u-dup', parentUuid: 'a-dup-one', text: 'dup-second', timestamp: ts(3) }),
   assistantObservation({ uuid: 'a-dup-two', parentUuid: 'u-dup', messageId: 'm-dup-two', timestamp: ts(4),
     blocks: [{ type: 'text', text: 'answer two' }] }),
-  userMessage({ uuid: 'u-cur3', parentUuid: 'a-dup-two', text: 'prepare the handoff', timestamp: ts(5) }),
+  pullCall('u-cur3', 'a-dup-two', 5),
 ];
 
 // 一段从未提交过的转录：库里没有它任何一个 anchor 的行。覆盖率由「文件给出这一段」或「库里已经有那
@@ -81,13 +83,13 @@ const uncommittedEntries = () => [
   userMessage({ uuid: 'u-unc', parentUuid: null, text: 'an ask nobody has committed', timestamp: ts(1) }),
   assistantObservation({ uuid: 'a-unc', parentUuid: 'u-unc', messageId: 'm-unc', timestamp: ts(2),
     blocks: [{ type: 'text', text: 'answered' }] }),
-  userMessage({ uuid: 'u-cur-unc', parentUuid: 'a-unc', text: 'prepare the handoff', timestamp: ts(3) }),
+  pullCall('u-cur-unc', 'a-unc', 3),
 ];
 
 // `/exit` 三件套写进 CC 即将丢弃的那个文件；`claude -c` resume 回同一个文件后，CC 补一条 assistant
 // 「No response requested.」parent 到 stdout 行上。物理行依次是：头 U、assistant、caveat（吸收）、
-// `/exit` 回显、stdout（吸收）、那条 assistant、resume 后的头 U、assistant、当前 handoff turn。捕获
-// 去掉末尾那个 handoff turn 后，`/exit` 那个 turn 必须不带槽却仍落一行。
+// `/exit` 回显、stdout（吸收）、那条 assistant、resume 后的头 U、assistant、骨架调用。捕获止于
+// 骨架调用，`/exit` 那个 turn 必须不带槽却仍落一行。
 const exitEchoEntries = () => [
   userMessage({ uuid: 'xu-work', parentUuid: null, text: 'deploy 完了，重启一下', timestamp: ts(1) }),
   assistantObservation({ uuid: 'xa-work', parentUuid: 'xu-work', messageId: 'xm-work', timestamp: ts(2),
@@ -103,8 +105,14 @@ const exitEchoEntries = () => [
   userMessage({ uuid: 'xu-resumed', parentUuid: 'xa-bye', text: 'resume 之后接着干', timestamp: ts(7) }),
   assistantObservation({ uuid: 'xa-resumed', parentUuid: 'xu-resumed', messageId: 'xm-resumed',
     timestamp: ts(8), blocks: [{ type: 'text', text: 'ok' }] }),
-  userMessage({ uuid: 'xu-cur', parentUuid: 'xa-resumed', text: 'prepare the handoff', timestamp: ts(9) }),
+  pullCall('xu-cur', 'xa-resumed', 9),
 ];
+
+// 拉骨架的那次调用：捕获止于它的行，它与之后的行不在捕获里。
+const pullCall = (uuid, parentUuid, second) => assistantToolUse({
+  uuid, parentUuid, messageId: `m-${uuid}`, toolUseId: `tok-${uuid}`,
+  name: 'mcp__plugin_session-watcher_session-watcher__get_turn_skeleton', input: {}, timestamp: ts(second),
+});
 
 const serialize = (entries) => entries.map(e => JSON.stringify(e) + '\n').join('');
 const writeEntries = (path, entries) => { writeFileSync(path, serialize(entries)); return path; };
@@ -219,6 +227,21 @@ test('get_turn_skeleton 成功形状：snapshot_id + 两个路径 + 协议句，
   assert.equal(readFileSync(res.notes_path, 'utf8'), `## NOTE[${headT}]\n`);
 });
 
+test('骨架调用是捕获的界：请求 handoff 的 turn 在捕获里，调用行与其后的行不在，重取仍以第一次调用为界', async (t) => {
+  const path = writeEntries(join(dirname(transcriptPath), 'pulled.jsonl'), [...baseEntries(), pullCall('p-bound', currentHandoffLeafUuid, 8)]);
+  useTranscript(path);
+  t.after(() => useTranscript(transcriptPath));
+  const first = await svc.getTurnSkeleton();
+  assert.ok(readFileSync(first.skeleton_path, 'utf8').includes('prepare the handoff'), '请求 handoff 的 turn 是最后一个槽里的行');
+  appendTranscriptEntries(path, [
+    userMessage({ uuid: 'u-after-pull', parentUuid: 'p-bound', text: 'asked after the call', timestamp: ts(9) }),
+    pullCall('p-bound-again', 'u-after-pull', 10),
+  ]);
+  const again = await svc.getTurnSkeleton();
+  assert.equal(again.snapshot_id, first.snapshot_id, '第二次调用与其前的行都不挪动捕获');
+  assert.ok(!readFileSync(again.skeleton_path, 'utf8').includes('asked after the call'));
+});
+
 test('重取：同键的已写正文带入新文件，新出现的槽补空标题，骨架整份重写', async (t) => {
   t.after(() => writeEntries(transcriptPath, baseEntries()));   // 共享 fixture，失败也要复原
   const first = await produce({ body: () => 'kept body' });
@@ -263,7 +286,7 @@ test('epoch 键里的 anchor 也过文件名净化：越界 uuid 不把路径带
     userMessage({ uuid: escapeUuid, parentUuid: null, text: 'an ask', timestamp: ts(1) }),
     assistantObservation({ uuid: 'a-evil', parentUuid: escapeUuid, messageId: 'm-evil', timestamp: ts(2),
       blocks: [{ type: 'text', text: 'answered' }] }),
-    userMessage({ uuid: 'u-cur-evil', parentUuid: 'a-evil', text: 'prepare the handoff', timestamp: ts(3) }),
+    pullCall('u-cur-evil', 'a-evil', 3),
   ]);
   useTranscript(evilPath);
   t.after(() => useTranscript(transcriptPath));
@@ -350,11 +373,11 @@ test('重取失败不刷新 mtime —— 超龄目录在读失败之后仍清得
   assert.equal(existsSync(epochDir), false);
 });
 
-// 首个用户消息就是 handoff 请求 ⇒ 捕获去掉当前 turn 后一个都不剩。目录名落在 `-empty` 兜底上,提交是
-// 成功的零行:一个没有已闭合 turn 的 epoch 没有什么可记。
+// 骨架调用就是 epoch 的第一行 ⇒ 捕获一个 turn 都没有。目录名落在 `-empty` 兜底上,提交是
+// 成功的零行:一个没有 turn 的 epoch 没有什么可记。
 test('零 turn 捕获：目录名用 empty 兜底,提交成功且落零行', async (t) => {
   const onlyCurrentPath = writeEntries(join(dirname(transcriptPath), 'only-current.jsonl'), [
-    userMessage({ uuid: 'u-only', parentUuid: null, text: 'prepare the handoff', timestamp: ts(1) }),
+    pullCall('p-only', null, 1),
   ]);
   useTranscript(onlyCurrentPath);
   t.after(() => useTranscript(transcriptPath));
@@ -524,7 +547,7 @@ test('骨架只捕获最新 compact epoch，T 仍是文件绝对行号', async (
   const skeleton = readFileSync((await svc.getTurnSkeleton()).skeleton_path, 'utf8');
   assert.ok(!skeleton.includes('pre-compact-u'));
   assert.ok(skeleton.includes('post-compact-u'));
-  assert.ok(!skeleton.includes('current-handoff-u'));
+  assert.ok(skeleton.includes('current-handoff-u'), '请求 handoff 的 turn 在最后一个槽里');
   assert.match(skeleton, /^T +4 \| U/m);               // compact 后不重新起编，T 仍是 grep -n 的行号
 });
 
@@ -677,7 +700,7 @@ describe('Turn page — load 负载形态与 history_* 工具', () => {
     assert.deepEqual(Object.keys(loaded).filter(key => key.includes('before')), []);
     const head = 'Past work, oldest to newest. A line that opens with an address is a row of that session\'s log, readable at that '
       + 'address; a line that opens with | is a note written afterwards about the block it closes. history_notes reads more notes '
-      + 'by range, history_locate finds blocks by what you remember, history_grep finds literal text in the log. Each session '
+      + 'by range, history_locate finds blocks by what you remember, history_grep finds literal text in the log and the notes. Each session '
       + 'header names that session\'s transcript file; a row\'s number is that file\'s line as grep -n numbers it.';
     assert.equal(loaded.history_notes, `${head}\n\n${await ctx.turnReadService.historyNotes({})}`);
     assert.match(loaded.history_notes, /\nolder: S1-S1:\d+$/, 'the budget leaves older notes, named by the last line');
@@ -701,8 +724,8 @@ describe('Turn page — load 负载形态与 history_* 工具', () => {
 
   test('history_grep 的命中行是 Source 序号，写在盖住它的块下', async () => {
     const text = await ctx.turnReadService.historyGrep({ q: ['turn9data'] });
-    const at = (await readHistorySource({ dialogueSource, dialogueProjection },
-      pageTranscriptPath))
+    const { observations } = await readHistorySource({ dialogueSource, dialogueProjection }, pageTranscriptPath);
+    const at = projectHistoryRows(dialogueProjection, observations)
       .folds.find(f => f.sourceEntryId === 'u-tp-9').sourceOrdinal;
     assert.deepEqual(text.split('\n').filter(line => /^S\d+:\d+ [UHACR]: /.test(line)), [`S1:${at} U: turn9data`]);
   });
@@ -876,6 +899,19 @@ describe('Load page construction failure seam', () => {
     assert.equal(res.lineage, undefined);
     assert.equal(res.turn_locate_url, undefined);
     assert.ok(ctx.store._db.prepare('SELECT 1 FROM handoff_load WHERE handoff_id = ?').get(handoffId));
+  });
+
+  test('a handoff that carries keywords answers no field for the table when its page cannot be built either', async () => {
+    const keywordToken = 'tok-tp-fail-keywords';
+    const keywordsId = _seedDeliveredHandoff(store, {
+      sessionId, sourceSessionId: 'session-tf-src', loadToken: keywordToken, transcriptPath: join(dir, 'unread.jsonl'),
+      keywords: writeKeywords([{ topic: 'figures', literals: ['2.36'] }]),
+    });
+    const res = await ctx.request(`/api/handoff/load?load_token=${keywordToken}`, {});
+    assert.equal(res.found, true);
+    assert.equal(res.handoff_id, keywordsId);
+    assert.equal(res.history_notes_error, 'history_notes_unavailable');
+    assert.equal('keywords' in res, false);
   });
 });
 

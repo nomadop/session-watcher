@@ -28,7 +28,7 @@ export const inject = HOST_INJECT;
  * The user's settings, the one authority of their names, values and defaults: every field is volatile, so DSH's settings page and Loader write it in place and the running references answer the saved value at the next read, with no restart.
  * `showCompactionOption` is read by the settings page and the new-session switch alone; the host reads the others.
  * `bucketScoreCalibration` is the global switch of the resource score calibration (`bucket-score.js`), off until saved on and independent of the inner mode.
- * `autoHandoff` is the experimental switch of the automatic handoff, off until saved on: while it is on the calibration counts as on whatever `bucketScoreCalibration` holds, which the save never rewrites, so the saved calibration value stands again once it is off.
+ * `autoHandoff` is the switch of the automatic handoff, off until saved on: while it is on the calibration counts as on whatever `bucketScoreCalibration` holds, which the save never rewrites, so the saved calibration value stands again once it is off.
  * A route is exactly `{ provider, model }`, null while none is chosen; a policy is one of the presets the quote prices.
  * `reminderCadence` is one of the cadences of the wallet reminders (`lib/wallet-cadence.js`), balanced until saved otherwise; a save changes the cadence of the Context Epochs that lock one afterwards, and a locked epoch keeps its own.
  * `carrierResponsesBreakpoint` is the owner's switch for the OpenAI Responses breakpoint of the opt-in pi-ai entry (`pi-ai-index.js`), off until saved on; the host hands it to that entry at each request and the Settings page changes it only beside the carrier cache switch.

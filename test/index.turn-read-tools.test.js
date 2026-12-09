@@ -5,7 +5,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 import { registerTurnReadTools } from '../index.js';
-import { HISTORY_RANGE_PATTERN } from '../lib/history-range.js';
+import { HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS } from '../lib/history-range.js';
+import { HISTORY_GREP_WORDS } from '../lib/history-grep.js';
+import { HISTORY_LOCATE_WORDS } from '../lib/history-locate.js';
+import { HISTORY_NOTES_WORDS } from '../lib/history-notes.js';
 import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from '../lib/turn-tool-recovery.js';
 import { HISTORY_QUERY_LITERALS } from '../lib/turn-history-budget.js';
 
@@ -64,14 +67,14 @@ describe('registerTurnReadTools', () => {
     assert.deepEqual(Object.keys(grepTool.inputSchema.properties), ['q', 'range']);
     assert.equal(grepTool.inputSchema.properties.range.pattern, HISTORY_RANGE_PATTERN.source);
     assert.equal(grepTool.inputSchema.properties.range.description, notes.inputSchema.properties.range.description, 'the one range text');
-    assert.equal(grepTool.inputSchema.properties.q.type, 'array');
-    assert.equal(grepTool.inputSchema.properties.q.items.type, 'string');
+    assert.deepEqual(grepTool.inputSchema.properties.q.anyOf.map(({ type }) => type), ['string', 'array']);
+    assert.equal(grepTool.inputSchema.properties.q.anyOf[1].items.type, 'string');
     assert.deepEqual(grepTool.inputSchema.required, ['q']);
     assert.deepEqual(Object.keys(locate.inputSchema.properties), ['q', 'range']);
     assert.equal(locate.inputSchema.properties.range.pattern, HISTORY_RANGE_PATTERN.source);
     assert.equal(locate.inputSchema.properties.range.description, notes.inputSchema.properties.range.description, 'the one range text');
-    assert.equal(locate.inputSchema.properties.q.type, 'array');
-    assert.equal(locate.inputSchema.properties.q.items.type, 'string');
+    assert.deepEqual(locate.inputSchema.properties.q.anyOf.map(({ type }) => type), ['string', 'array']);
+    assert.equal(locate.inputSchema.properties.q.anyOf[1].items.type, 'string');
     assert.deepEqual(locate.inputSchema.required, ['q']);
     assert.deepEqual(headlines.inputSchema.required, ['k']);
     assert.deepEqual(Object.keys(headlines.inputSchema.properties), ['k']);
@@ -94,6 +97,13 @@ describe('registerTurnReadTools', () => {
       assert.equal(typeof description, 'string', `described[${i}] never reached the client`);
       assert.ok(description.length > 0, `described[${i}] arrived empty`);
     }
+    // The words the client receives are the shared constants' values, which both hosts register from.
+    assert.equal(notes.description, HISTORY_NOTES_WORDS.tool);
+    assert.equal(notes.inputSchema.properties.range.description, HISTORY_RANGE_WORDS);
+    assert.equal(grepTool.description, HISTORY_GREP_WORDS.tool);
+    assert.equal(grepTool.inputSchema.properties.q.description, HISTORY_GREP_WORDS.q);
+    assert.equal(locate.description, HISTORY_LOCATE_WORDS.tool);
+    assert.equal(locate.inputSchema.properties.q.description, HISTORY_LOCATE_WORDS.q);
     for (const tool of tools) {
       assert.equal(tool.inputSchema.properties.lineage_head, undefined, tool.name);
       assert.equal(tool.annotations.readOnlyHint, true, tool.name);
@@ -145,7 +155,7 @@ describe('registerTurnReadTools', () => {
     const count = calls.length;
     const crowd = Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`);
     for (const name of ['history_grep', 'history_locate']) {
-      for (const q of [[], [''], ['   '], ['a', '\n'], crowd, ['x'.repeat(5000)], 'text', [1]]) {
+      for (const q of [[], [''], ['   '], ['a', '\n'], crowd, ['x'.repeat(5000)], '   ', [1]]) {
         const result = await client.callTool({ name, arguments: { q } });
         assert.equal(result.isError, true, `${name} ${JSON.stringify(q)?.slice(0, 40)}`);
         assert.ok(result.content[0].text.includes(HISTORY_QUERY_MESSAGE) || !(Array.isArray(q) && q.every(item => typeof item === 'string')), `${name} ${JSON.stringify(q)?.slice(0, 40)}`);
@@ -153,6 +163,13 @@ describe('registerTurnReadTools', () => {
       assert.equal((await client.callTool({ name, arguments: {} })).isError, true, name);
     }
     assert.equal(calls.length, count);
+  });
+
+  test('a q given as one string reaches the search and the locate as that string', async () => {
+    for (const [name, kind] of [['history_grep', 'grep'], ['history_locate', 'locate']]) {
+      assert.equal((await client.callTool({ name, arguments: { q: 'one literal' } })).isError, undefined, name);
+      assert.deepEqual(calls.at(-1), [kind, { q: 'one literal' }]);
+    }
   });
 
   test('a range of the grep and of the locate schema is the one grammar of the notes schema', async () => {

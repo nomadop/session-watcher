@@ -4,11 +4,7 @@
 
 > Unofficial community plugin, maintained independently of DeepSeek. DeepSeek has not reviewed or endorsed it.
 
-[Session Watcher](https://github.com/nomadop/session-watcher) inside DeepSeek Harness (DSH): it measures whether the context a session carries is still worth carrying, shows the answer in the Web UI, and carries only what you choose across a restart.
-
-![The composer dock's popover open on a live session](assets/dock-popover.png)
-
-The pill below the composer is the **dock**: a lamp, the bill premium and an alert clock. Its popover places the session on the position track and splits the context stock into the rebuild baseline and the work above it.
+[Session Watcher](https://github.com/nomadop/session-watcher) inside DeepSeek Harness (DSH), standing watch over long-running sessions: when carrying the context costs more than rebuilding it, the session hands itself off, clears its context and carries on with the same task in the same session. The history stays in the session log, where the agent can read it back. It does not rewrite the context in place.
 
 ## Install
 
@@ -18,23 +14,19 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 `dsh web` boots the `web` profile; add the plugin to the profile you run. It needs DSH 0.2.2-rc.1 or later.
 
+Once it is installed, turn on **Automatic handoff** under Settings → Session Watcher → Reminders and handoff, and save. It is off until you do, because each check it makes is an extra model call; once it is on, a session that has been reminded decides for itself whether to hand off and carries on. While it is off, the plugin watches and hands off when you say so.
+
 The package registers its own `sw_event_read` tool, which reads one event of a session in the caller's directory back as the verbatim text of its messages, tool calls and tool results; nothing else needs mounting for it. The raw event record stays with DSH's optional native `session_event_read`.
 
-An optional pi-ai adapter entry, `@nomadop/session-watcher-dsh/pi-ai`, marks the end of the last inner-compaction carrier for the provider's prompt cache. It is off unless a profile mounts it in place of the Harness's `llm-pi-ai` plugin. It takes no configuration of its own: it reads the turned-off original adapter row's provider dictionary, as the Loader composes it, once at startup, so the dictionary stays in one place and an edit applies at the next start; the row is found by its package, `@deepseek-ai/dsh-llm-pi-ai`, and not by its id, and has to be the one row of that package in the entry's own Loader group and say `disabled: true` itself (a `!!js` expression does not count), and Session Watcher's Settings page reports when it cannot use that row. While it is mounted the Models page can neither submit edits to its routes nor declare a custom provider; the [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/) give the patch layer to use and how to manage the routes then, and `vendor/dsh-llm-pi-ai/UPSTREAM.md` records what it vendors and how to remove it. A profile that holds the activation as an installed bundle, the official `@nomadop/session-watcher-dsh-carrier-cache` (`carrier-cache/` in the repository) or a local `@local/sw-carrier-cache-web`, can switch it from Session Watcher's Settings, owner only; the switch selects a bundle on its own only when it is the official package of this host (the manager reports its name, its exact version and the spec this host installs it from) and the layout is the stock one (the original row is the root `llm-pi-ai` of the profile); a local, older, linked or substituted bundle and any other layout, a renamed row, one nested in a group or a replacement mounted by hand included, are for the owner to patch and select by hand; Settings can switch off a confirmed takeover, while a pending selection is withdrawn on the Plugins page; the official bundle carries the same adapter entry, its row naming its own package, and a local bundle's row names this package's entry. Where neither is installed, the first switching on installs the official one after a confirmation, and an official bundle installed before it carried the adapter does not update with this package: update it first on the Plugins page, then this package. A second switch sits under it for the OpenAI Responses breakpoint, which is off until chosen and which the endpoint may reject, and the monitor's call overview records what the entry did for each summary request; those docs give both.
+An optional pi-ai adapter entry, `@nomadop/session-watcher-dsh/pi-ai`, marks the end of the last inner-compaction carrier for the provider's prompt cache. It is off unless a profile mounts it in place of the Harness's `llm-pi-ai` plugin. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/), under "Marking the last carrier for the provider's cache", give how to mount it, its switches in Settings, the official bundle and the order to update them in.
 
-## The idea
+## Automatic handoff
 
-A session pays rent on the context it carries with every call, and pays a rebuild fee once when it restarts. The position `u` says which is cheaper: left of the sweet spot the rebuild fee dominates, right of it the rent does. The bill premium `br` indexes how far the bill sits above ideal restart timing, the lamp reads it in four zones (amber and red appear only right of the sweet spot), and the alert clock completes a lap each time enough rent has accumulated.
+**Automatic handoff** is off until you turn it on and save under Settings → Session Watcher → Reminders and handoff. While it is on, the next working step that can be checked makes an extra model call over the latest wallet reminder still pending, to decide whether to hand off; if it does, it replaces the old context and resumes work in the same session, with no command from you. **Calibrate measurement periodically** stays on while it is on. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff) give the check, the handoff and what happens when either fails.
 
-![Session Watcher's model: the bill, the position curve and the readings](assets/model.png)
+![The SW Events tab: alerts, handoff checks and a handoff on the left, the files the segment holds on the right](assets/monitor-handoff.en.webp)
 
-The curve is a schematic, not a measurement. To see real curves without installing anything, the [online demo](https://nomadop.github.io/session-watcher/demo) replays an anonymized session on the standalone dashboard; it is a dashboard replay, not the DSH interface.
-
-## The SW Meter tab
-
-![The SW Meter tab in a conversation](assets/sw-meter-tab.png)
-
-The **SW Meter** tab in the conversation view shows the position chart and its verdict, the carry-rent bars, the usage history and the context buckets. In the bucket panel, choose tiers for files and skills to preview where the session would sit. Click **Apply** to make those tiers take effect.
+This is a session with automatic handoff on. In segment #1 the alert is followed by a handoff check that proceeds, and the session goes on as segment #2 with the files its tiers keep. In segment #2 the check after the next alert says to continue. On the right are the files the segment holds, each with its tier and the lines attributed to it.
 
 ## Hand off and keep going
 
@@ -50,13 +42,27 @@ Clearing does not discard the history. Each turn stays recorded, and the agent c
 
 ![The rotation: what is carried across a restart, and what stays in the lineage](assets/lineage.png)
 
-## Automatic handoff
+## The idea
 
-**Automatic handoff** is an experimental switch, off until you turn it on and save under Settings → Session Watcher → Experimental. While it is on, the next working step that can be checked makes an extra model call over the latest wallet reminder still pending, to decide whether to hand off; if it does, it replaces the old context and resumes work in the same session, with no command from you. **Calibrate measurement periodically** stays on while it is on. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff-experimental) give the check, the handoff and what happens when either fails.
+A session pays rent on the context it carries with every call, and pays a rebuild fee once when it restarts. The position `u` says which is cheaper: left of the sweet spot the rebuild fee dominates, right of it the rent does. The bill premium `br` indexes how far the bill sits above ideal restart timing, the lamp reads it in four zones (amber and red appear only right of the sweet spot), and the alert clock completes a lap each time enough rent has accumulated.
 
-![The SW Events tab: alerts, handoff checks and a handoff on the left, the files the segment holds on the right](assets/monitor-handoff.en.webp)
+![Session Watcher's model: the bill, the position curve and the readings](assets/model.png)
 
-This is a session with automatic handoff on. In segment #1 the alert is followed by a handoff check that proceeds, and the session goes on as segment #2 with the files its tiers keep. In segment #2 the check after the next alert says to continue. On the right are the files the segment holds, each with its tier and the lines attributed to it.
+The curve is a schematic, not a measurement. To see real curves without installing anything, the [online demo](https://nomadop.github.io/session-watcher/demo) replays an anonymized session on the standalone dashboard; it is a dashboard replay, not the DSH interface.
+
+The [main README](https://github.com/nomadop/session-watcher#why-it-quotes-no-savings-multiple) says why this is a guardrail on the bill and not a savings multiple.
+
+## The composer dock
+
+![The composer dock's popover open on a live session](assets/dock-popover.png)
+
+The pill below the composer is the **dock**: a lamp, the bill premium and an alert clock. Its popover places the session on the position track and splits the context stock into the rebuild baseline and the work above it.
+
+## The SW Meter tab
+
+![The SW Meter tab in a conversation](assets/sw-meter-tab.png)
+
+The **SW Meter** tab in the conversation view shows the position chart and its verdict, the carry-rent bars, the usage history and the context buckets. In the bucket panel, choose tiers for files and skills to preview where the session would sit. Click **Apply** to make those tiers take effect.
 
 ## The SW Events tab
 
@@ -64,7 +70,7 @@ The **SW Events** tab in the conversation view lists alerts, handoff checks, han
 
 ## Inner compaction
 
-Inner compaction is experimental. Once **Show compaction option** is on and saved under Settings → Session Watcher → Experimental, a new session's options show an **Enable compaction** switch; it is chosen per session and only before the first turn starts. With it on, once enough completed steps have accumulated in the unsealed work, Session Watcher estimates before a main step what a seal would save, and the compaction policy decides whether to seal: finished work is replaced by one summary, the replaced records stay in the session log, and the agent can read them back by event with `sw_event_read`. Automatic handoff does not depend on it.
+Inner compaction is experimental. Once **Show compaction option** is on and saved under Settings → Session Watcher → Compaction (experimental), a new session's options show an **Enable compaction** switch; it is chosen per session and only before the first turn starts. With it on, once enough completed steps have accumulated in the unsealed work, Session Watcher estimates before a main step what a seal would save, and the compaction policy decides whether to seal: finished work is replaced by one summary, the replaced records stay in the session log, and the agent can read them back by event with `sw_event_read`. Automatic handoff does not depend on it.
 
 ![One compaction expanded: a line per step, a preview of the step's source on the left and the summary's record of it on the right](assets/monitor-log.en.webp)
 

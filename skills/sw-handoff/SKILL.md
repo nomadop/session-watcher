@@ -25,7 +25,7 @@ The next task is the user's stated next step if the arguments give one, otherwis
 
 5. **Write the summary** following [`SUMMARY.md`](SUMMARY.md) exactly. Redact secrets as `[REDACTED]`.
 
-6. **Prepare** via `prepare_handoff` with `summary` and the next task as `next_task`. If it returns an error, report it to the user.
+6. **Prepare** via `prepare_handoff` with `summary`, `keywords` and the next task as `next_task`. If it returns an error, report it to the user.
 
    To revise a handoff, rescore as needed and call `prepare_handoff` with its `load_token`; report whichever `load_token` comes back.
 
