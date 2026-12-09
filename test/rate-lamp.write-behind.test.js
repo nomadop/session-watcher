@@ -227,7 +227,6 @@ test('C5a-1: /api/debug/rate-lamp/:sid accessible from loopback', async (t) => {
     getTerminalSnapshot() { return { b_total: 0, paths: [], model: '', segment: 0 }; },
     getCurrentModel() { return null; },
     getEpochModel() { return null; },
-    setRatioOverride() { return { changed: false, diagnostics: [] }; },
   };
 
   const stateDir = mkdtempSync(join(tmpdir(), 'sw-debug-route-'));
@@ -276,7 +275,6 @@ test('C5a-1: /api/debug/rate-lamp/:sid rejects non-loopback without SW_DEBUG', a
     getTerminalSnapshot() { return { b_total: 0, paths: [], model: '', segment: 0 }; },
     getCurrentModel() { return null; },
     getEpochModel() { return null; },
-    setRatioOverride() { return { changed: false, diagnostics: [] }; },
   };
 
   const stateDir = mkdtempSync(join(tmpdir(), 'sw-debug-route-'));

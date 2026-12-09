@@ -168,7 +168,14 @@ const lampZoneRules = selector => Object.entries(LAMP_ZONE_TOKENS).map(([zone, t
 }`).join('\n');
 
 /**
- * The composer dock's rules, outside every `@scope` wrapper and each starting at a `[data-sw-dock]` element: the pill with its lamp ring, arm arrow and lap badge, and the popover with its header, position track, context stock and alert clock.
+ * The host's amber text token `--dsw-alias-state-warn-label` is the same amber under both schemes, which does not read on a light menu surface; and it has no blue text token, only the fill `--dsw-alias-state-business-primary`.
+ * So each text colour derives from a fill (`--dsw-alias-state-warn-primary`, `--dsw-alias-state-business-primary`), mixed toward the host's primary label colour, which is dark under a light theme and light under a dark one, so one expression darkens under the first and lightens under the second without the dock knowing the scheme.
+ */
+const WARN_TEXT = 'color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-label-primary))';
+const BUSINESS_TEXT = 'color-mix(in srgb, var(--dsw-alias-state-business-primary) 75%, var(--dsw-alias-label-primary))';
+
+/**
+ * The composer dock's rules, outside every `@scope` wrapper and each starting at a `[data-sw-dock]` element: the pill with its lamp ring, arm arrow and lap badge, and the popover with its header, position track, context stock, alert clock and price block. The popover scrolls inside a height cap.
  * The popover carries `data-sw-dock` itself because the portal moves it out of the pill's subtree, and wears the host stat dialog's menu surface, prominent elevation and width.
  * Colour comes from the host's `--dsw-*` tokens. A zone colours its element's `color` and everything the zone paints reads `currentColor`, so one rule per zone serves the ring, the track and the clock bar, and the alert box resets its text to the body colour.
  * The track's lit layer lays the bands again over the track's own with the same gap and radius, so a lit band covers its dim one exactly.
@@ -259,8 +266,12 @@ div[data-sw-dock] {
   position: fixed;
   z-index: 1100;
   box-sizing: border-box;
-  width: min(300px, calc(100vw - 24px));
+  width: 300px;
+  max-width: var(--dsh-anchored-max-width, none);
+  max-height: var(--dsh-anchored-max-height, none);
   padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 0;
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-specific-menu);
@@ -270,6 +281,9 @@ div[data-sw-dock] {
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
+}
+div[data-sw-dock]:focus {
+  outline: none;
 }
 div[data-sw-dock] .sw-title {
   display: flex;
@@ -468,6 +482,314 @@ div[data-sw-dock] .sw-alert {
   border-radius: var(--dsw-radius-sm);
 }
 div[data-sw-dock] .sw-alert p {
+  color: var(--dsw-alias-label-secondary);
+}
+div[data-sw-dock] .sw-pv {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+div[data-sw-dock] .sw-pv-warn {
+  padding: 8px 10px 10px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 50%, transparent);
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 9%, transparent);
+}
+div[data-sw-dock] .sw-pv-sum, div[data-sw-dock] .sw-pv-link {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+div[data-sw-dock] .sw-pv-sum {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  color: var(--dsw-alias-label-tertiary);
+}
+div[data-sw-dock] .sw-pv-sum[data-static] {
+  cursor: default;
+}
+div[data-sw-dock] .sw-pv-sum:focus-visible, div[data-sw-dock] .sw-pv-link:focus-visible {
+  outline: 1px solid var(--dsw-alias-label-secondary);
+  outline-offset: 2px;
+}
+div[data-sw-dock] .sw-pv-chev {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.12s;
+}
+div[data-sw-dock] .sw-pv-chev[data-open] {
+  transform: rotate(90deg);
+}
+div[data-sw-dock] .sw-pv-title {
+  display: inline-flex;
+  align-items: center;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+div[data-sw-dock] .sw-pv-ne {
+  color: ${WARN_TEXT};
+}
+div[data-sw-dock] .sw-pv-preset-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 16px;
+  padding: 0 6px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-chip[data-s="default"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 13%, transparent);
+  color: ${WARN_TEXT};
+}
+div[data-sw-dock] .sw-chip[data-s="saved"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);
+  color: ${BUSINESS_TEXT};
+}
+button[data-sw-dock] .sw-mark, div[data-sw-dock] .sw-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: ${WARN_TEXT};
+}
+div[data-sw-dock] .sw-pv-body {
+  margin-top: 6px;
+}
+div[data-sw-dock] .sw-pv-model {
+  margin-top: 2px;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+div[data-sw-dock] .sw-pv-note {
+  margin-top: 8px;
+}
+div[data-sw-dock] .sw-pv-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+div[data-sw-dock] .sw-pv-field {
+  display: block;
+  min-width: 0;
+}
+div[data-sw-dock] .sw-pv-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+div[data-sw-dock] .sw-pv-in {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+}
+div[data-sw-dock] .sw-pv-in:focus-within {
+  border-color: var(--dsw-alias-label-secondary);
+}
+div[data-sw-dock] .sw-pv-in[data-bad] {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+div[data-sw-dock] .sw-pv-in b {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  font-weight: 400;
+}
+div[data-sw-dock] .sw-pv-in input {
+  all: unset;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+div[data-sw-dock] .sw-pv-in input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+  opacity: 0.6;
+}
+div[data-sw-dock] .sw-pv-in span {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-pv-derived {
+  margin-top: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+div[data-sw-dock] .sw-pv-derived[data-bad], div[data-sw-dock] .sw-pv-error {
+  color: var(--dsw-alias-state-error-primary);
+}
+div[data-sw-dock] .sw-pv-error {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
+div[data-sw-dock] .sw-pv-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+div[data-sw-dock] .sw-pv-preset {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+}
+div[data-sw-dock] .sw-pv-button {
+  height: 24px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-pv-button:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+div[data-sw-dock] .sw-pv-primary {
+  border-color: transparent;
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+div[data-sw-dock] .sw-pv-primary:hover:not(:disabled) {
+  background: var(--dsw-alias-label-primary);
+}
+div[data-sw-dock] .sw-pv-button:disabled, div[data-sw-dock] .sw-pv-preset:disabled {
+  cursor: default;
+  opacity: 0.3;
+}
+div[data-sw-dock] .sw-pv-ref {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-tertiary);
+}
+div[data-sw-dock] dl.sw-pv-ref {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+}
+div[data-sw-dock] .sw-pv-warn .sw-pv-ref {
+  border-top-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 28%, transparent);
+}
+div[data-sw-dock] .sw-pv-cmp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+div[data-sw-dock] .sw-pv-cell {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+}
+div[data-sw-dock] .sw-pv-cell[data-diff] {
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, transparent);
+}
+div[data-sw-dock] .sw-pv-cell small {
+  display: block;
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-pv-cell b {
+  display: block;
+  color: var(--dsw-alias-label-primary);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+div[data-sw-dock] .sw-pv-op {
+  color: ${WARN_TEXT};
+  font-size: 14px;
+}
+div[data-sw-dock] .sw-pv-differs {
+  margin-top: 4px;
+  color: ${WARN_TEXT};
+}
+div[data-sw-dock] .sw-pv-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+div[data-sw-dock] .sw-pv-link:hover {
+  color: var(--dsw-alias-label-secondary);
+}
+div[data-sw-dock] .sw-pv-guide {
+  margin-top: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+div[data-sw-dock] .sw-pv-guide b {
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+div[data-sw-dock] .sw-pv-guide p + p {
+  margin-top: 4px;
+}
+div[data-sw-dock] .sw-pv-warn .sw-pv-link, div[data-sw-dock] .sw-pv-warn .sw-pv-guide, div[data-sw-dock] .sw-pv-warn .sw-pv-ref, div[data-sw-dock] .sw-pv-warn .sw-pv-model, div[data-sw-dock] .sw-pv-warn .sw-pv-label, div[data-sw-dock] .sw-pv-warn .sw-pv-in b, div[data-sw-dock] .sw-pv-warn .sw-pv-in span, div[data-sw-dock] .sw-pv-warn .sw-pv-derived:not([data-bad]) {
   color: var(--dsw-alias-label-secondary);
 }
 `;

@@ -39,7 +39,7 @@ const NO_CARRIER = { not_committed: MONITOR_NOT_COMMITTED };
  * A session the table has not observed goes through `resolvePersisted(sessionId)`, which ensures the persisted record it finds and answers it or null; the request answers what the table then holds for the id, `bootstrapping` for the entry just ensured and `unobserved` when no record was found.
  * A throw from that call is written as a `handler_failed` line under the session and answered as `{ ok: false }` under `handler_failed`, leaving no entry.
  * A `live` entry answers its endpoint's payload, or the route's 4xx as a failure under the route's code and message.
- * A pricing save or delete under the caller's epoch model refreshes the read policies of every live watcher, writes each refresh diagnostic to stderr under its session and publishes each session whose read policies changed.
+ * A pricing read, save or delete is refused as `no_model` while the epoch has no model. A save or delete under the caller's epoch model refreshes the read policies of every live watcher, writes each refresh diagnostic to stderr under its session and publishes each of those sessions.
  * A user-overrides apply publishes the caller's session; no other endpoint publishes, and a refused batch publishes nothing.
  * `score-candidates` answers `{ candidates }`, the watcher's `scoreCandidates()`: each held key with its kind and tier.
  * `inner-mode` and `inner-mode/select` answer from the session mode's access (`innerMode()`, null while none is published) straight after the body check, before the table and the persisted listing, so a bootstrapping, failed or unobserved measurement changes neither: `inner-mode` awaits the access's `display` and answers `{ mode, locked }`, and `inner_mode_unavailable` when no access is published or the session is neither held nor stored with a turn started; a throw or a rejection from the read is one `inner_mode_read_failed` line under the session and the same failure as an envelope, never a failed request. `inner-mode/select` with a boolean `enabled` answers from the held instance alone, synchronously, `{}` once it has appended the record, `inner_mode_locked` once a turn has started, and `inner_mode_unavailable` at once when no access is published or the host holds no such live session. Their notification is the session/event listener's, so neither publishes.
@@ -52,7 +52,7 @@ const NO_CARRIER = { not_committed: MONITOR_NOT_COMMITTED };
  * `carrier-cache/status` and `carrier-cache/set` name no session and answer for the owner of the host alone: the fourth argument of the channel's handler is the `PeerScope` the connection layer admitted the call for, and a call whose `peer.principal.kind` is not `owner` (or that has no peer) is `forbidden` before the switch (`carrierCache()`, null where the host holds none, `carrier_cache_unavailable`) is read. The bundles the switch acts on and the one package it may install are fixed in the switch; the body of `set` is `{ enabled: boolean, confirmInstall?: boolean }` and nothing else is read, `confirmInstall` counting only as the literal `true`.
  * `grammar/status` and `grammar/set` name no session and answer for the owner alone, as the carrier cache's do, from the grammar bundle switch (`grammar-switch.js`) that `grammarSwitch()` answers, null where the host holds none (`grammar_unavailable`). `grammar/status` answers `{ groups }`. The body of `grammar/set` is `{ group: string, enabled: boolean, confirmInstall?: boolean, version?: string }`, a group the host does not know being `invalid_body`: only a first install reads `confirmInstall`, which counts as the literal `true` and only for the `version` of the package the status offered; nothing else is read, and a failure of the switch is one stderr line and an answer that tells none of it.
  * `bucket/file` answers `heldFilePayload` of the watcher's held lines of the body's `path`, read from `workingTree`, with the lines its tier selects (`selectHeldLines`); a `path` that is no string is `invalid_body` and one the watcher has no resource at is `not_held`.
- * `store` is the store the lineage and the turn browse read; `workingTree` is the tree `bucket/file` reads; `now` stamps the buckets payload; `publish(sessionId)` signals that a session's readings changed.
+ * `store` is the store the lineage and the turn browse read; `workingTree` is the tree `bucket/file` reads; `now` stamps the buckets payload; `publish(sessionId)` tells the subscribers of a session to read it again.
  *
  * @param {{ table: { get: Function, live: Function }, store: object, workingTree: object, now?: () => number, publish?: (sessionId: string) => void,
  *   piAiFailure?: () => ({ cause: string }|null),
@@ -74,27 +74,32 @@ export function createRpcHandler({
   // The turn browse shows user texts as the DSH Dialogue Adapter does.
   const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
   // The policy is the one the watcher meters under, priced at the lifetime its entry declares.
-  function pricing({ watcher, cacheTtl }) {
-    const model = watcher.getEpochModel() ?? '';
+  function pricing({ cacheTtl }, model) {
     return pricingResponse({
-      model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl), cliRatio: null,
+      model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl), cacheTtl,
     });
   }
 
+  // A read or a write names the epoch model; an epoch that has none yet, as a new session or a compact checkpoint leaves it, is refused.
+  function atEpochModel(entry, answer) {
+    const model = entry.watcher.getEpochModel() ?? '';
+    return model ? answer(model) : failure('no_model', NO_MODEL_MESSAGE);
+  }
+
+  // A price write may change only the source, which the Engine's `changed` does not cover, so every refreshed session is published.
   function refreshLive() {
     for (const { sessionId, watcher } of table.live()) {
-      const { changed, diagnostics } = watcher.refreshReadPolicies();
-      for (const diagnostic of diagnostics) writeDiagnostic(sessionId, diagnostic);
-      if (changed) publish(sessionId);
+      for (const diagnostic of watcher.refreshReadPolicies().diagnostics) writeDiagnostic(sessionId, diagnostic);
+      publish(sessionId);
     }
   }
 
   function writePricing(entry, write) {
-    const model = entry.watcher.getEpochModel() ?? '';
-    if (!model) return failure('no_model', NO_MODEL_MESSAGE);
-    write(model);
-    refreshLive();
-    return live(pricing(entry));
+    return atEpochModel(entry, (model) => {
+      write(model);
+      refreshLive();
+      return live(pricing(entry, model));
+    });
   }
 
   const endpoints = {
@@ -131,7 +136,7 @@ export function createRpcHandler({
       if (scenario.rejected) return failure('invalid_scores', scoreRejection(scenario.rejected).message);
       return live({ scenario });
     },
-    pricing: entry => live(pricing(entry)),
+    pricing: entry => atEpochModel(entry, model => live(pricing(entry, model))),
     'pricing/save': (entry, { readPrice, writePrice, presetId }) => {
       try {
         validatePricingInput({ readPrice, writePrice });

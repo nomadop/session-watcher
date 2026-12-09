@@ -20,12 +20,11 @@ const response = (ok, status, body) => ({ ok, status, json: async () => body });
  * `request(path, init)` sends the parsed `init.body`, or an empty object, to the path's endpoint through `call`, which carries the session, and answers the Response shape the element reads:
  * a `live` value is `200` with its payload; an `ok: false` envelope is the route's status with the route's `{ error, message }` body; a non-`live` state is `503` with the state as `error`.
  * A rejected call rejects.
- * `bus`, `charts` and `overlayRoot` belong to this instance alone; the shell adds `transport`.
  *
- * @param {{ call: (endpoint: string, payload: object) => Promise<object>, root: Element }} options
+ * @param {(endpoint: string, payload: object) => Promise<object>} call
  */
-export function createTabContext({ call, root }) {
-  async function request(path, init = {}) {
+export function createRequest(call) {
+  return async function request(path, init = {}) {
     const method = init.method ?? 'GET';
     const envelope = await call(ENDPOINTS[`${method} ${path}`], init.body === undefined ? {} : JSON.parse(init.body));
     if (envelope.ok !== true) {
@@ -35,7 +34,15 @@ export function createTabContext({ call, root }) {
     const { state, payload, diagnostic } = envelope.value;
     if (state !== 'live') return response(false, 503, { error: state, message: diagnostic?.message ?? state });
     return response(true, 200, payload);
-  }
+  };
+}
 
-  return { request, bus: new EventTarget(), charts: { hero: null, history: null }, overlayRoot: root };
+/**
+ * The element ctx of one tab instance over `createRequest(call)`.
+ * `bus`, `charts` and `overlayRoot` belong to this instance alone; the shell adds `transport`.
+ *
+ * @param {{ call: (endpoint: string, payload: object) => Promise<object>, root: Element }} options
+ */
+export function createTabContext({ call, root }) {
+  return { request: createRequest(call), bus: new EventTarget(), charts: { hero: null, history: null }, overlayRoot: root };
 }

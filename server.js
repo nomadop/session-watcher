@@ -31,7 +31,7 @@ import { initStore, closeStoreGlobal, getStore } from './lib/store.js';
 import { cleanupLegacyJson, defaultBaseDir } from './lib/legacy-cleanup.js';
 import { modelPolicyFor } from './lib/model-policy.js';
 import {
-  loadPricingOverride, savePricingOverride, deletePricingOverride, validatePricingInput, sanitizePresetId, NO_MODEL_MESSAGE,
+  loadPricingOverride, savePricingOverride, deletePricingOverride, effectiveModelPolicyFor, validatePricingInput, sanitizePresetId, NO_MODEL_MESSAGE,
 } from './lib/pricing-store.js';
 import { sweepStaleState, sweepStalePortFiles, sweepStaleTurnNotes } from './lib/state-reaper.js';
 import {
@@ -265,8 +265,9 @@ export function createWatcherComposition({
     readText,
     // The C ratio is a function of the model AND the prompt-cache lifetime this host declared, and that
     // lifetime is one fact for the whole composition. Binding it here leaves the measured layers below
-    // passing a model id and nothing else, so no cache lifetime enters their vocabulary.
-    modelPolicyFor: (modelId) => modelPolicyFor(modelId, cacheTtl),
+    // passing a model id and nothing else, so no cache lifetime enters their vocabulary. The model's saved
+    // price, if any, is read here too, from the Store at each resolution.
+    modelPolicyFor: (modelId) => effectiveModelPolicyFor(modelId, cacheTtl),
     persistResourceScores,
     now,
   });
@@ -341,11 +342,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // activeWatcher: routes read from this. Normally === watcher; during replay of a
   // different transcript, may point to a temporary fully-processed watcher.
   let activeWatcher = watcher;
-  // Pricing prices the watcher the reads come from, so every switch re-applies the effective ratio to it.
-  const activate = (next) => {
-    activeWatcher = next;
-    applyEffectiveRatio();
-  };
+  const activate = (next) => { activeWatcher = next; };
 
   // Idle auto-shutdown: track last HTTP request time (monotonic)
   let lastRequestMono = performance.now();
@@ -777,12 +774,10 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     return res.json({ sections });
   });
 
-  // §4 Pricing API — priority: saved > CLI > model_default.
+  // §4 Pricing API — the effective ratio is the saved value if there is one, else the table's.
   // `modelPolicyFor` is the sole owner of model-derived policy, PRICING PRESETS INCLUDED, so this route
   // reads `policy.pricing` rather than importing the preset table a second time. That is what keeps the
   // shape described in one place; the member exists for exactly this consumer.
-  const cliRatioAtStartup = ratioOverride;   // the CLI value, captured at construction
-
   const buildPricingResponse = () => {
     // The EPOCH model, not the latest measured one. Pricing is a model-DEPENDENT read: this same value is the
     // key `loadPricingOverride`/`savePricingOverride` store under, so taking the latest identity would move
@@ -791,22 +786,14 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     // The declared prompt-cache TTL as well as the model: the reported model default is the price this host's
     // own composition charges this epoch, resolved under the same TTL.
     return pricingResponse({
-      model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl), cliRatio: cliRatioAtStartup,
+      model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl), cacheTtl,
     });
   };
 
-  // The one runtime ratio mutation. `setRatioOverride` refreshes the Engine's named reads without rebuilding
-  // measurement state, recomputing a prior segment's extrema or touching the Rate Lamp integral, so a price
-  // change is visible immediately and the sample stream stays continuous across it. Host wiring keeps the
-  // saved > CLI > null priority here and maintains no second effective model policy.
-  const applyEffectiveRatio = () => {
-    // Same key as the response builder above: the saved override is looked up under the EPOCH model.
-    const saved = loadPricingOverride(activeWatcher.getEpochModel() ?? '');
-    recordDiagnostics(activeWatcher.setRatioOverride(saved ? saved.ratio : cliRatioAtStartup).diagnostics);
-  };
-
-  // Apply saved pricing at startup (persisted override must take effect without POST)
-  applyEffectiveRatio();
+  // A write to the Store changes what the effective policy answers; the Engine re-reads it on this refresh, without
+  // rebuilding measurement state, recomputing a prior segment's extrema or touching the Rate Lamp integral, so a price
+  // change is visible immediately and the sample stream stays continuous across it.
+  const refreshReadPolicies = () => recordDiagnostics(watcher.refreshReadPolicies().diagnostics);
 
   app.get('/api/pricing', (req, res) => { res.json(buildPricingResponse()); });
 
@@ -814,6 +801,10 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // sent ALL errors as 400 since every Error has .message. Now validation is its own try/catch, I/O errors
   // propagate to the terminal error boundary via next(e).
   app.post('/api/pricing', (req, res, next) => {
+    // Refused during Transcript Playback like the score writes (ADR 0023).
+    if (_replayController) {
+      return res.status(409).json({ error: 'replay_active', message: 'Cannot change pricing during replay' });
+    }
     try {
       const { readPrice, writePrice } = req.body || {};
       validatePricingInput({ readPrice, writePrice });
@@ -825,10 +816,10 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
       const safePresetId = sanitizePresetId(presetId);
       // The WRITE key is the epoch model, so an override lands under the same identity the read looks it up
       // by. A latest-identity key would store under one model and be read back under another mid-epoch.
-      const model = activeWatcher.getEpochModel() ?? '';
+      const model = watcher.getEpochModel() ?? '';
       if (!model) return res.status(409).json({ error: 'no_model', message: NO_MODEL_MESSAGE });  // #9: guard empty model key
       savePricingOverride(model, { readPrice, writePrice, presetId: safePresetId });
-      applyEffectiveRatio();
+      refreshReadPolicies();
       res.json(buildPricingResponse());
     } catch (e) {
       next(e);
@@ -836,10 +827,13 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   });
 
   app.delete('/api/pricing', (req, res) => {
-    const model = activeWatcher.getEpochModel() ?? '';
+    if (_replayController) {
+      return res.status(409).json({ error: 'replay_active', message: 'Cannot change pricing during replay' });
+    }
+    const model = watcher.getEpochModel() ?? '';
     if (!model) return res.status(409).json({ error: 'no_model', message: NO_MODEL_MESSAGE });
     deletePricingOverride(model);
-    applyEffectiveRatio();
+    refreshReadPolicies();
     res.json(buildPricingResponse());
   });
 
@@ -1232,7 +1226,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // startMs goes out as `startedAt` so the CLI writes the SAME timestamp to the state file that
   // /api/health reports — the two report one reading.
   return {
-    app, server, sseClients, startPolling, startedAt: startMs, applyEffectiveRatio, started,
+    app, server, sseClients, startPolling, startedAt: startMs, started,
     stopTimers: () => { stopped = true; clearInterval(pollTimer); clearInterval(pingTimer); if (sweepTimer) clearTimeout(sweepTimer); },
     doRotation, currentSessionId: () => currentSessionId, turnService, turnReadService,
     // Listen-time discovery creation, and every later republication, go through the one writer. It REPORTS
@@ -1361,12 +1355,11 @@ if (typeof __CLI_BUNDLE__ === 'undefined' && process.argv[1] && import.meta.url 
     cacheTtl,
   });
   let failOwner;   // forward-declared: the sink is defined below, beside the shutdown it reuses
-  const { server, startPolling, sseClients, stopTimers, startedAt, applyEffectiveRatio } = createServer({ watcher, pollIntervalMs: 1000, sessionId, hookSessionId, projectsRoot, projectRoot, projectId, sourceLocator: jsonlPath, ratioOverride, cacheTtl, onIdleShutdown: () => shutdown(), onOwnerFatal: (error) => failOwner(error) });
+  const { server, startPolling, sseClients, stopTimers, startedAt } = createServer({ watcher, pollIntervalMs: 1000, sessionId, hookSessionId, projectsRoot, projectRoot, projectId, sourceLocator: jsonlPath, ratioOverride, cacheTtl, onIdleShutdown: () => shutdown(), onOwnerFatal: (error) => failOwner(error) });
   server.listen(wantPort, '127.0.0.1', () => {   // loopback only — never expose local session data
     const port = server.address().port;
     mkdirSync(PORT_DIR, { recursive: true });
     cleanupLegacyJson(defaultBaseDir());
-    applyEffectiveRatio();
     // createServer's startedAt (NOT a fresh Date.now()) so the state file's (pid, startedAt) are the values
     // /api/health reports. Written with wx, so a second launch for the SAME sid hits EEXIST and exits rather
     // than clobbering a live owner's port/pid.

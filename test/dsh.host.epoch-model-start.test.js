@@ -177,6 +177,8 @@ test('a step after a compact checkpoint waits for the name of the model it takes
   const { ctx, call, catalog, session } = await anchoredHost();
   const { first, checkpoint, after } = twoEpochs(OPAQUE_ID, OTHER_ID);
   feed(ctx, session, [...first, checkpoint]);
+  const refused = await call('pricing', { sessionId: session.id });
+  assert.deepEqual([refused.ok, refused.error?.code], [false, 'no_model'], 'the checkpoint cleared the epoch model, so a pricing read has no model to answer for');
 
   const decision = decisionOf();
   const step = preStep(ctx, session, { provider: ROUTE, model: OTHER_ID }, { next: async () => decision });

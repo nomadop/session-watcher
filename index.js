@@ -203,7 +203,6 @@ if (__selfReal === __argvReal) {
 
     server.listen(0, '127.0.0.1', () => {
       mkdirSync(effectiveStateDir, { recursive: true });
-      handle.applyEffectiveRatio();
       // Listen-time discovery creation. Its FAILURE prevents owner startup and runs owner cleanup without
       // finalizing the current segment: an owner no consumer can find is worse than no owner, and the
       // segment it would archive is still intact in the Source for the next one to rebuild.

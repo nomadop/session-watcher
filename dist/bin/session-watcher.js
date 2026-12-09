@@ -67,11 +67,18 @@ var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_P
       { match: /deepseek/i, ratio: 50 }
     ], DEFAULT_C_RATIO = 30, MODEL_PRICING_PRESETS = [
       {
+        id: "opus-5.5",
+        label: "Claude Opus 5.5",
+        readPrice: 0.2,
+        writePrice: 5
+      },
+      {
         id: "opus-4.8",
         label: "Claude Opus 4.8",
         readPrice: 0.5,
         writePrice: 6.25
       },
+      { id: "sonnet-5.5", label: "Claude Sonnet 5.5", readPrice: 0.1, writePrice: 2.5 },
       { id: "sonnet-5", label: "Claude Sonnet 5", readPrice: 0.2, writePrice: 2.5 },
       {
         id: "sonnet-4.6",
@@ -80,12 +87,29 @@ var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_P
         writePrice: 3.75
       },
       {
+        id: "haiku-5.5",
+        label: "Claude Haiku 5.5",
+        readPrice: 0.05,
+        writePrice: 0.625
+      },
+      {
         id: "haiku-4.5",
         label: "Claude Haiku 4.5",
         readPrice: 0.1,
         writePrice: 1.25
       },
+      { id: "fable-5.2", label: "Claude Fable 5.2", readPrice: 0.2, writePrice: 10 },
+      { id: "fable-5.1", label: "Claude Fable 5.1", readPrice: 0.25, writePrice: 12.5 },
       { id: "fable-5", label: "Claude Fable 5", readPrice: 1, writePrice: 12.5 },
+      { id: "gpt-6.2-astra", label: "GPT 6.2 Astra", readPrice: 0.4, writePrice: 10 },
+      { id: "gpt-6-astra", label: "GPT 6 Astra", readPrice: 1, writePrice: 12.5 },
+      { id: "gpt-6.2-sol", label: "GPT 6.2 Sol", readPrice: 0.1, writePrice: 2.5 },
+      { id: "gpt-6-sol", label: "GPT 6 Sol", readPrice: 0.2, writePrice: 2.5 },
+      { id: "gpt-5.6-sol", label: "GPT 5.6 Sol", readPrice: 0.5, writePrice: 6.25 },
+      { id: "gpt-6.1-terra", label: "GPT 6.1 Terra", readPrice: 0.05, writePrice: 1.25 },
+      { id: "gpt-5.6-terra", label: "GPT 5.6 Terra", readPrice: 0.2, writePrice: 2.5 },
+      { id: "gpt-6-luna", label: "GPT 6 Luna", readPrice: 0.01, writePrice: 0.125 },
+      { id: "gpt-5.6-luna", label: "GPT 5.6 Luna", readPrice: 0.02, writePrice: 0.25 },
       {
         id: "deepseek-v4-flash",
         label: "DeepSeek v4 Flash",
@@ -95,8 +119,8 @@ var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_P
       {
         id: "deepseek-v4-pro",
         label: "DeepSeek v4 Pro",
-        readPrice: 0.025,
-        writePrice: 3
+        readPrice: 0.15,
+        writePrice: 4.5
       }
     ], CONTEXT_WINDOW_TABLE = [
       { match: /test-short-window/i, window: 2e5 },
@@ -23600,10 +23624,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         invariant(store !== null && typeof store == "object", "store is required"), invariant(dialogueProjection !== null && typeof dialogueProjection == "object", "dialogueProjection is required"), invariant(
           dialogueSource !== null && typeof dialogueSource == "object" && typeof dialogueSource.read == "function",
           "dialogueSource is required and exposes read"
-        ), invariant(handoffComposition !== null && typeof handoffComposition == "object", "handoffComposition is required"), invariant(typeof loaderVersion == "string" && loaderVersion.length > 0, "loaderVersion is required"), invariant(typeof turnNotesRoot == "string" && turnNotesRoot.length > 0, "turnNotesRoot is required and has no fallback"), invariant(typeof createEngine == "function", "createEngine must be a function"), invariant(typeof createMeasurementProjection2 == "function", "createMeasurementProjection must be a function"), invariant(typeof modelPolicyFor2 == "function", "modelPolicyFor must be a function"), invariant(resourceKeysOf === null || typeof resourceKeysOf == "function", "resourceKeysOf must be a function"), invariant(selectLines === null || typeof selectLines == "function", "selectLines must be a function"), invariant(readText === null || typeof readText == "function", "readText must be a function"), invariant(readWalletCadence === null || typeof readWalletCadence == "function", "readWalletCadence must be a function"), invariant(onBudgetRestamp === null || typeof onBudgetRestamp == "function", "onBudgetRestamp must be a function"), invariant(typeof now == "function", "now must be a function"), this._projectId = projectId, this._projectRoot = projectRoot, this._turnNotesRoot = turnNotesRoot, this._loaderVersion = loaderVersion, this._store = store, this._dialogueSource = dialogueSource, this._dialogueProjection = dialogueProjection, this._handoff = handoffComposition, this._createEngine = createEngine, this._createProjection = createMeasurementProjection2, this._modelPolicyFor = modelPolicyFor2, this._resourceKeysOf = resourceKeysOf, this._selectLines = selectLines, this._readText = readText, this._now = now, this._persistResourceScores = persistResourceScores === !0, this._readWalletCadence = readWalletCadence, this._onBudgetRestamp = onBudgetRestamp, this._startMs = now(), this._sessionId = sessionId, this._sourceLocator = sourceLocator, this._ratioOverride = null, this._hasObservedSource = !1, this._streamRevision = 0, this._qualifiedCalls = null, this._applying = !1, this._prepared = null, this._liveMark = !1, this._epochStart = null, this._scoreSnapshot = null, this._scoresLoaded = !1, this._walletCadence = null, this._readings = /* @__PURE__ */ new Map(), this._resolveModelPolicy = (modelId) => {
-          let policy = readPolicy(this._modelPolicyFor, modelId);
-          return policy === null && (policy = readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null)), this._ratioOverride == null ? policy : { ...policy, cRatio: this._ratioOverride };
-        }, this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy }), this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings);
+        ), invariant(handoffComposition !== null && typeof handoffComposition == "object", "handoffComposition is required"), invariant(typeof loaderVersion == "string" && loaderVersion.length > 0, "loaderVersion is required"), invariant(typeof turnNotesRoot == "string" && turnNotesRoot.length > 0, "turnNotesRoot is required and has no fallback"), invariant(typeof createEngine == "function", "createEngine must be a function"), invariant(typeof createMeasurementProjection2 == "function", "createMeasurementProjection must be a function"), invariant(typeof modelPolicyFor2 == "function", "modelPolicyFor must be a function"), invariant(resourceKeysOf === null || typeof resourceKeysOf == "function", "resourceKeysOf must be a function"), invariant(selectLines === null || typeof selectLines == "function", "selectLines must be a function"), invariant(readText === null || typeof readText == "function", "readText must be a function"), invariant(readWalletCadence === null || typeof readWalletCadence == "function", "readWalletCadence must be a function"), invariant(onBudgetRestamp === null || typeof onBudgetRestamp == "function", "onBudgetRestamp must be a function"), invariant(typeof now == "function", "now must be a function"), this._projectId = projectId, this._projectRoot = projectRoot, this._turnNotesRoot = turnNotesRoot, this._loaderVersion = loaderVersion, this._store = store, this._dialogueSource = dialogueSource, this._dialogueProjection = dialogueProjection, this._handoff = handoffComposition, this._createEngine = createEngine, this._createProjection = createMeasurementProjection2, this._modelPolicyFor = modelPolicyFor2, this._resourceKeysOf = resourceKeysOf, this._selectLines = selectLines, this._readText = readText, this._now = now, this._persistResourceScores = persistResourceScores === !0, this._readWalletCadence = readWalletCadence, this._onBudgetRestamp = onBudgetRestamp, this._startMs = now(), this._sessionId = sessionId, this._sourceLocator = sourceLocator, this._hasObservedSource = !1, this._streamRevision = 0, this._qualifiedCalls = null, this._applying = !1, this._prepared = null, this._liveMark = !1, this._epochStart = null, this._scoreSnapshot = null, this._scoresLoaded = !1, this._walletCadence = null, this._readings = /* @__PURE__ */ new Map(), this._resolveModelPolicy = (modelId) => readPolicy(this._modelPolicyFor, modelId) ?? readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null), this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy }), this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings);
       }
       // ── Frame application ──────────────────────────────────────────────────────
       /**
@@ -23884,11 +23905,15 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       // ── Named reads ────────────────────────────────────────────────────────────
       // The C ratio a read reports. The Engine holds no epoch policy until the epoch's first measured step, so
       // it answers null until then; a read model resolves a policy for the model it is displaying, which is what
-      // makes the ratio finite from the first poll and a runtime override visible before any step has landed.
-      // The effective resolver already substitutes the override's ratio, so one call covers both. It fires ONLY
-      // on a null, so a resolved epoch policy is never masked.
+      // makes the ratio finite from the first poll and a saved price visible before any step has landed.
+      // It fires ONLY on a null, so a resolved epoch policy is never masked.
       _readCRatio(engineCRatio, modelId) {
         return engineCRatio ?? this._resolveModelPolicy(modelId ?? "").cRatio;
+      }
+      // Where the ratio `_readCRatio` reports comes from, resolved for the model that ratio is read for: the epoch model once the
+      // Engine holds an epoch policy, the displayed model until then.
+      _readCRatioSource(engineCRatio, epochModel, latestMeasuredModel) {
+        return this._resolveModelPolicy((engineCRatio != null ? epochModel : latestMeasuredModel) ?? "").cRatioSource;
       }
       getStatus() {
         let status = this._engine.getStatus(), rateLamp = status.rateLamp.reliable ? status.rateLamp : {
@@ -23911,6 +23936,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
           // derive comes from the epoch model.
           model: status.latestMeasuredModel ?? "",
           cRatio: this._readCRatio(status.cRatio, status.latestMeasuredModel),
+          cRatioSource: this._readCRatioSource(status.cRatio, status.model, status.latestMeasuredModel),
           cacheTtl: cacheTtlStateOf(status, now),
           segment: status.segment,
           apiCalls: status.apiCalls,
@@ -24076,15 +24102,11 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       readScenario(scores) {
         return this._engine.readScenario(scores);
       }
-      // The runtime ratio override. It moves the policy signature, so the Engine re-stamps every step of the
-      // open segment under the new price. It recomputes no closed segment's extremum, leaves the Rate Lamp
-      // ledger's integral as it stands and does not move `streamRevision`, so the ledger keeps what it already
-      // integrated and the re-stamped increments reach it with the frames drained after the change. The Engine
-      // finalizer freezes the effective close-time ratio in the closed segment.
-      setRatioOverride(value) {
-        return this._restamp(() => (this._ratioOverride = typeof value == "number" && Number.isFinite(value) && value > 0 ? value : null, this._engine.refreshReadPolicies()));
-      }
-      // The resolver's inputs changed outside the watcher, so the Engine re-reads them; no override value moves.
+      // The resolver's inputs changed outside the watcher, a saved price among them, so the Engine re-reads them. A changed ratio
+      // moves the policy signature, so the Engine re-stamps every step of the open segment under it; it recomputes no closed
+      // segment's extremum, leaves the Rate Lamp ledger's integral as it stands and does not move `streamRevision`, so the ledger
+      // keeps what it already integrated and the re-stamped increments reach it with the frames drained after the change. The
+      // Engine finalizer freezes the close-time ratio in the closed segment.
       refreshReadPolicies() {
         return this._restamp(() => this._engine.refreshReadPolicies());
       }
@@ -26836,19 +26858,21 @@ function isScoreMap(scores) {
 function scoreRejection(rejected) {
   return { error: "invalid_scores", message: `The batch was refused whole: ${rejected.map(({ code, key, value }) => `${code} ${JSON.stringify(key)} ${JSON.stringify(value)}`).join("; ")}`, rejected };
 }
-function pricingResponse({ model, saved, policy, cliRatio }) {
+function pricingResponse({ model, saved, policy, cacheTtl }) {
   let modelRatio = policy.cRatio, presets = policy.pricing.presets, effectiveRatio, source, effectiveRead = null, effectiveWrite = null;
   if (saved) {
     if (effectiveRatio = saved.ratio, source = "saved", effectiveRead = saved.readPrice, effectiveWrite = saved.writePrice, saved.presetId) {
       let preset = presets.find((p) => p.id === saved.presetId);
       preset && preset.readPrice === saved.readPrice && preset.writePrice === saved.writePrice && (source = "preset");
     }
-  } else cliRatio != null ? (effectiveRatio = cliRatio, source = "cli") : (effectiveRatio = modelRatio, source = "model_default");
+  } else
+    effectiveRatio = modelRatio, source = policy.cRatioSource;
   return {
     effective: { ratio: effectiveRatio, readToWrite: 1 / effectiveRatio, source, readPrice: effectiveRead, writePrice: effectiveWrite },
     saved: saved || null,
-    modelDefault: { model, ratio: modelRatio, readPrice: policy.pricing.readPrice, writePrice: policy.pricing.writePrice },
-    presets
+    modelDefault: { model, ratio: modelRatio, source: policy.cRatioSource, readPrice: policy.pricing.readPrice, writePrice: policy.pricing.writePrice },
+    presets,
+    ttl: cacheTtl === "5m" || cacheTtl === "1h" ? cacheTtl : "5m"
   };
 }
 function heldFilePayload(path, lineNumbers, workingTree, { fileBytes }, select = null) {
@@ -26882,6 +26906,7 @@ var quotedTiers, INVALID_SCORES_MESSAGE, APPLY_SCORES_WORDS, INVALID_BUCKET_FILE
     init_working_tree_text();
     init_resource_key();
     init_resource_list();
+    init_constants();
     quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator), INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`, APPLY_SCORES_WORDS = {
       tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it; get_score_candidates lists the resources and the tiers.",
       scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
@@ -26918,7 +26943,7 @@ function ctpFor(modelId) {
 }
 function cRatioFor(modelId, ttl) {
   let hit = C_RATIO_TABLE.find((r) => r.match.test(modelId));
-  return hit ? typeof hit.ratio == "number" ? hit.ratio : Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio["5m"] : DEFAULT_C_RATIO;
+  return hit ? typeof hit.ratio == "number" ? { cRatio: hit.ratio, cRatioSource: "table" } : { cRatio: Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio["5m"], cRatioSource: "table" } : { cRatio: DEFAULT_C_RATIO, cRatioSource: "default" };
 }
 function promptCacheIdleTtlMsFor(modelId, ttl) {
   let tier = ttl === "5m" ? "short" : ttl === "1h" ? "long" : null;
@@ -26941,7 +26966,7 @@ function modelPolicyFor(modelId, ttl) {
   let id = String(modelId ?? "");
   return {
     ctp: ctpFor(id),
-    cRatio: cRatioFor(id, ttl),
+    ...cRatioFor(id, ttl),
     contextCapacity: contextCapacityFor(id),
     promptCacheIdleTtlMs: promptCacheIdleTtlMsFor(modelId, ttl),
     get pricing() {
@@ -26989,9 +27014,14 @@ function loadPricingOverride(model) {
 function deletePricingOverride(model) {
   getStore().deleteConfig(`pricing:${model}`);
 }
+function effectiveModelPolicyFor(modelId, ttl) {
+  let policy = modelPolicyFor(modelId, ttl), saved = loadPricingOverride(String(modelId ?? ""));
+  return saved && (policy.cRatio = saved.ratio, policy.cRatioSource = "saved"), policy;
+}
 var PRESET_ID_MAX_CHARS, NO_MODEL_MESSAGE, init_pricing_store = __esm({
   "lib/pricing-store.js"() {
     init_store();
+    init_model_policy();
     PRESET_ID_MAX_CHARS = 80, NO_MODEL_MESSAGE = "Model not yet detected; retry after first API call";
   }
 });
@@ -27187,7 +27217,7 @@ var package_default, init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.12.4",
+      version: "0.12.5",
       description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
       type: "module",
       license: "MIT",
@@ -28025,10 +28055,7 @@ function composeWatcher({
   readWalletCadence,
   onBudgetRestamp
 }) {
-  let dialogueSource = createDshDialogueSource({ readSession }), dialogueProjection = createDshDialogueProjection({ loadedTokenOf }), { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic }), scratchView = createScratchView(), policyFor = (modelId) => {
-    let policy = modelPolicyFor(modelId, cacheTtl()), saved = loadPricingOverride(modelId);
-    return saved && (policy.cRatio = saved.ratio), policy;
-  }, watcher = new SessionWatcher({
+  let dialogueSource = createDshDialogueSource({ readSession }), dialogueProjection = createDshDialogueProjection({ loadedTokenOf }), { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic }), scratchView = createScratchView(), policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl()), watcher = new SessionWatcher({
     sessionId,
     sourceLocator: sessionId,
     projectId: resolveProjectKey({ cwd }),
@@ -28082,7 +28109,6 @@ var DSH_TURN_NOTES_ROOT, sharedWorkingTree, init_composition = __esm({
     init_handoff();
     init_engine();
     init_held_view();
-    init_model_policy();
     init_pricing_store();
     init_project_key();
     init_version();
@@ -28222,8 +28248,9 @@ function createWatcherComposition({
     readText,
     // The C ratio is a function of the model AND the prompt-cache lifetime this host declared, and that
     // lifetime is one fact for the whole composition. Binding it here leaves the measured layers below
-    // passing a model id and nothing else, so no cache lifetime enters their vocabulary.
-    modelPolicyFor: (modelId) => modelPolicyFor(modelId, cacheTtl),
+    // passing a model id and nothing else, so no cache lifetime enters their vocabulary. The model's saved
+    // price, if any, is read here too, from the Store at each resolution.
+    modelPolicyFor: (modelId) => effectiveModelPolicyFor(modelId, cacheTtl),
     persistResourceScores,
     now
   });
@@ -28249,7 +28276,7 @@ function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId 
     historyNotesBuilder: injectedHistoryNotesBuilder,
     ...history
   }), activeWatcher = watcher, activate = (next) => {
-    activeWatcher = next, applyEffectiveRatio();
+    activeWatcher = next;
   }, lastRequestMono = performance.now();
   app.use((req, res, next) => {
     lastRequestMono = performance.now(), next();
@@ -28487,21 +28514,20 @@ data: ${JSON.stringify({ type: "scan" })}
     let store2 = resolveStore(), lineage = forLoadedHandoff({ store: store2, sessionId: currentSessionId }), { sections } = buildTurnBrowse({ store: store2, lineage, dialogueProjection });
     return res.json({ sections });
   });
-  let cliRatioAtStartup = ratioOverride, buildPricingResponse = () => {
+  let buildPricingResponse = () => {
     let model = activeWatcher.getEpochModel() ?? "";
     return pricingResponse({
       model,
       saved: loadPricingOverride(model),
       policy: modelPolicyFor(model, cacheTtl),
-      cliRatio: cliRatioAtStartup
+      cacheTtl
     });
-  }, applyEffectiveRatio = () => {
-    let saved = loadPricingOverride(activeWatcher.getEpochModel() ?? "");
-    recordDiagnostics(activeWatcher.setRatioOverride(saved ? saved.ratio : cliRatioAtStartup).diagnostics);
-  };
-  applyEffectiveRatio(), app.get("/api/pricing", (req, res) => {
+  }, refreshReadPolicies = () => recordDiagnostics(watcher.refreshReadPolicies().diagnostics);
+  app.get("/api/pricing", (req, res) => {
     res.json(buildPricingResponse());
   }), app.post("/api/pricing", (req, res, next) => {
+    if (_replayController)
+      return res.status(409).json({ error: "replay_active", message: "Cannot change pricing during replay" });
     try {
       let { readPrice, writePrice } = req.body || {};
       validatePricingInput({ readPrice, writePrice });
@@ -28509,16 +28535,18 @@ data: ${JSON.stringify({ type: "scan" })}
       return res.status(400).json({ error: "invalid_input", message: e.message });
     }
     try {
-      let { readPrice, writePrice, presetId } = req.body || {}, safePresetId = sanitizePresetId(presetId), model = activeWatcher.getEpochModel() ?? "";
+      let { readPrice, writePrice, presetId } = req.body || {}, safePresetId = sanitizePresetId(presetId), model = watcher.getEpochModel() ?? "";
       if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
-      savePricingOverride(model, { readPrice, writePrice, presetId: safePresetId }), applyEffectiveRatio(), res.json(buildPricingResponse());
+      savePricingOverride(model, { readPrice, writePrice, presetId: safePresetId }), refreshReadPolicies(), res.json(buildPricingResponse());
     } catch (e) {
       next(e);
     }
   }), app.delete("/api/pricing", (req, res) => {
-    let model = activeWatcher.getEpochModel() ?? "";
+    if (_replayController)
+      return res.status(409).json({ error: "replay_active", message: "Cannot change pricing during replay" });
+    let model = watcher.getEpochModel() ?? "";
     if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
-    deletePricingOverride(model), applyEffectiveRatio(), res.json(buildPricingResponse());
+    deletePricingOverride(model), refreshReadPolicies(), res.json(buildPricingResponse());
   }), app.get("/api/debug/rate-lamp/:sid", (req, res) => {
     let remote = req.socket.remoteAddress || "";
     if (!(remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1") && !process.env.SW_DEBUG) {
@@ -28773,7 +28801,6 @@ data: ${JSON.stringify({ type: "scan" })}
     sseClients,
     startPolling,
     startedAt: startMs,
-    applyEffectiveRatio,
     started,
     stopTimers: () => {
       stopped = !0, clearInterval(pollTimer), clearInterval(pingTimer), sweepTimer && clearTimeout(sweepTimer);
@@ -29096,7 +29123,7 @@ function parseCliArgs(argv) {
 }
 
 // bin/session-watcher.js
-var VERSION = "0.12.4", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
+var VERSION = "0.12.5", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
 if (isMain) {
   let args = parseCliArgs(process.argv.slice(2));
   args.command === "help" && (console.log(`Usage: session-watcher <command> [options]

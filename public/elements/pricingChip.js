@@ -3,7 +3,7 @@
 // Popover: read/write price inputs, ratio display, save/reset/cancel
 // Element contract: mount(root, ctx) → { update(snapshot), destroy() }
 
-import { resolveActivePresetId, isDriftedFromPreset } from '../lib/pricingHelpers.js';
+import { resolveActivePresetId, isDriftedFromPreset, pricingSourceLabel } from '../lib/pricingHelpers.js';
 
 // State machine states
 const STATE = {
@@ -347,7 +347,7 @@ export function mount(root, ctx) {
     effectiveWritePrice = eff.writePrice ?? null;
     effectiveSource = eff.source ?? null;
     effectiveRatio = eff.ratio ?? null;
-    // Store model name for display when source is model_default
+    // Store model name for display when source is table
     if (data.modelDefault?.model) modelName = data.modelDefault.model;
 
     // Presets
@@ -366,8 +366,7 @@ export function mount(root, ctx) {
   }
 
   function sourceLabel() {
-    if (effectiveSource === 'model_default' && modelName) return modelName;
-    return (effectiveSource || '—').replace(/_/g, ' ');
+    return pricingSourceLabel(effectiveSource, modelName);
   }
 
   async function loadInitialPricing() {

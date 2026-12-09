@@ -7,6 +7,7 @@ import {
 } from '../lib/wire.js';
 import { createMemoryWorkingTree } from '../lib/working-tree.js';
 import { FILE_TIERS, SKILL_TIERS } from '../lib/resource-key.js';
+import { DEFAULT_CACHE_TTL, SHORT_CACHE_TTL, LONG_CACHE_TTL } from '../lib/constants.js';
 import { tiersOfText } from './helpers/resource-list-text.js';
 import { formatLine, renderBr, renderU, renderDelta, renderLB, renderMeterV3, renderBackstopProgress } from '../lib/statusline-format.js';
 import { stateKeyForStatus } from '../lib/rate-lamp-store.js';
@@ -211,43 +212,59 @@ test('expandOthers sets every candidate scores leaves out to the tier, and hands
   assert.equal(merged['/nope.js'], 'A');
 });
 
-test('pricingResponse ranks saved over cli over model_default and detects preset drift', () => {
-  const policy = {
-    cRatio: 8,
-    pricing: {
-      readPrice: 1, writePrice: 8,
-      presets: [{ id: 'opus-4.8', label: 'Opus 4.8', readPrice: 0.5, writePrice: 6.25 }],
-    },
-  };
+test('pricingResponse names the source of the effective ratio: saved, preset, table or default', () => {
+  const presets = [{ id: 'opus-4.8', label: 'Opus 4.8', readPrice: 0.5, writePrice: 6.25 }];
+  const policyOf = cRatioSource => ({ cRatio: 8, cRatioSource, pricing: { readPrice: 1, writePrice: 8, presets } });
+  const table = policyOf('table');
 
-  const modelDefaultOnly = pricingResponse({ model: 'm1', saved: null, policy, cliRatio: null });
-  assert.equal(modelDefaultOnly.effective.source, 'model_default');
-  assert.equal(modelDefaultOnly.effective.ratio, 8);
-  assert.equal(modelDefaultOnly.saved, null);
-  assert.deepEqual(modelDefaultOnly.modelDefault, { model: 'm1', ratio: 8, readPrice: 1, writePrice: 8 });
-  assert.equal(modelDefaultOnly.presets, policy.pricing.presets);
+  const fromTable = pricingResponse({ model: 'm1', saved: null, policy: table });
+  assert.equal(fromTable.effective.source, 'table');
+  assert.equal(fromTable.effective.ratio, 8);
+  assert.equal(fromTable.saved, null);
+  assert.deepEqual(fromTable.modelDefault, { model: 'm1', ratio: 8, source: 'table', readPrice: 1, writePrice: 8 });
+  assert.equal(fromTable.presets, presets);
 
-  const cliRanked = pricingResponse({ model: 'm1', saved: null, policy, cliRatio: 15 });
-  assert.equal(cliRanked.effective.source, 'cli');
-  assert.equal(cliRanked.effective.ratio, 15);
+  const fromDefault = pricingResponse({ model: 'm1', saved: null, policy: policyOf('default') });
+  assert.equal(fromDefault.effective.source, 'default');
+  assert.equal(fromDefault.effective.ratio, 8);
+  assert.equal(fromDefault.modelDefault.source, 'default');
 
   // A saved presetId whose prices still match the current preset table → source: 'preset'.
   const matchingPreset = pricingResponse({
-    model: 'm1', saved: { ratio: 12.5, readPrice: 0.5, writePrice: 6.25, presetId: 'opus-4.8' },
-    policy, cliRatio: 15,
+    model: 'm1', saved: { ratio: 12.5, readPrice: 0.5, writePrice: 6.25, presetId: 'opus-4.8' }, policy: table,
   });
   assert.equal(matchingPreset.effective.source, 'preset');
   assert.equal(matchingPreset.effective.ratio, 12.5);
 
   // A saved presetId whose prices have drifted from the current preset table → source stays 'saved'.
   const driftedPreset = pricingResponse({
-    model: 'm1', saved: { ratio: 999, readPrice: 999, writePrice: 999, presetId: 'opus-4.8' },
-    policy, cliRatio: 15,
+    model: 'm1', saved: { ratio: 999, readPrice: 999, writePrice: 999, presetId: 'opus-4.8' }, policy: table,
   });
   assert.equal(driftedPreset.effective.source, 'saved');
   assert.equal(driftedPreset.effective.ratio, 999);
   assert.equal(driftedPreset.effective.readPrice, 999);
   assert.equal(driftedPreset.effective.writePrice, 999);
+
+  // The saved value outranks either source of the table's, and the table's own answer stays beside it.
+  for (const policy of [table, policyOf('default')]) {
+    const saved = pricingResponse({ model: 'm1', saved: { ratio: 12.5, readPrice: 1, writePrice: 12.5 }, policy });
+    assert.equal(saved.effective.source, 'saved');
+    assert.equal(saved.modelDefault.ratio, 8);
+    assert.equal(saved.modelDefault.source, policy.cRatioSource);
+  }
+});
+
+// `ttl` is the lifetime a reader looks the model's cache-write price up under: the declaration where the table
+// knows it as a key, the table's default lifetime otherwise.
+test('pricingResponse reports the lifetime to look the price up under', () => {
+  const policy = { cRatio: 8, cRatioSource: 'table', pricing: { readPrice: null, writePrice: null, presets: [] } };
+  const ttlOf = cacheTtl => pricingResponse({ model: 'm1', saved: null, policy, cacheTtl }).ttl;
+  assert.equal(ttlOf(LONG_CACHE_TTL), LONG_CACHE_TTL);
+  assert.equal(ttlOf(SHORT_CACHE_TTL), SHORT_CACHE_TTL);
+  for (const declaration of [undefined, null, '', 'bogus', '10m', '1H', 'toString', 'constructor', '__proto__']) {
+    assert.equal(ttlOf(declaration), DEFAULT_CACHE_TTL, String(declaration));
+  }
+  assert.notEqual(LONG_CACHE_TTL, DEFAULT_CACHE_TTL, 'the table keys a lifetime other than its default, or the case discriminates nothing');
 });
 
 test('loadedHandoffPayload attaches lineage headlines and the page as history_notes, with no cursor field, and names history_notes_unavailable when the page cannot be built', async () => {

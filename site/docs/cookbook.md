@@ -5,14 +5,14 @@ This page collects operational scenarios and guidance for interpreting Session W
 ## Scope and Limits
 
 - Session Watcher is a **cost-timing guardrail**, not a quality evaluator. A metric says you are overpaying — it cannot say the model is degraded or the output is worse.
-- All conclusions depend on the accuracy of the cache-pricing model (cRatio) for the current provider. If pricing changes, the sweet spot and bp shift accordingly.
+- All conclusions depend on the accuracy of the cache-pricing model (cRatio) for the epoch's model. If pricing changes, the sweet spot and bp shift accordingly.
 - B, g, and all derived quantities (dhat, xSweet, bp, mf) are measured estimates with defined invalid states. When baseline is invalid the system reports fallback values, not guesses.
 - The tool does not decide or execute restarts. It surfaces cost position; the human decides whether to continue, hand off, or restart.
 
 ## Lamp / bp Interpretation
 
 **Scenario: bp stuck at red or amber for many turns.**
-The session has been running beyond the efficient operating zone for an extended period. bp is read from the path the session actually travelled, not from a snapshot of the current L and B: the normalized position behind it only moves forward, so loading more files no longer pulls the session back toward the sweet spot. What can still lower bp is the movable fraction shrinking as the carry grows, or a change of resource scores or provider, which re-folds the whole segment under the new economics. If bp stays elevated for many turns, the session is persistently in an inefficient region. Consider preparing a handoff and restarting. If the task is nearly complete, finishing may cost less than the overhead of a fresh context rebuild.
+The session has been running beyond the efficient operating zone for an extended period. bp is read from the path the session actually travelled, not from a snapshot of the current L and B: the normalized position behind it only moves forward, so loading more files no longer pulls the session back toward the sweet spot. What can still lower bp is the movable fraction shrinking as the carry grows, or a change of resource scores or of the saved price, which re-folds the open segment under the new economics. If bp stays elevated for many turns, the session is persistently in an inefficient region. Consider preparing a handoff and restarting. If the task is nearly complete, finishing may cost less than the overhead of a fresh context rebuild.
 
 **Scenario: White lamp displays throughout the session.**
 White indicates one of three states. (1) `no_transcript` — the watcher cannot locate or open the transcript file; verify the path configuration. (2) `insufficient_data` — the transcript exists but no usage rows have been ingested yet (the first API call has not been folded). The system overhead floor is anchored by the first usage row with a positive context stock, so this state resolves on the first model interaction — no file reads are required — unless that whole stock was already tracked as resident content the scores leave out. (3) Healthy low-pressure zone — measurement is reliable, but the normalized position is still short of the sweet spot and below the mirrored amber boundary, which is the pair of conditions the lamp whitens on. This is a normal, efficient state (the session has not yet grown enough for the penalty function to engage). To distinguish these causes, check the reason or reliability field in the status output rather than interpreting white solely as a data-quality problem.
@@ -28,8 +28,8 @@ The **reminder bar** is the decision reminder, and it is the only bar the status
 **Scenario: bp seems wrong for what you are doing.**
 bp is only as good as B_default. If B_default does not reflect the files you actually need for the current task, bp will be miscalibrated. Common cases: (1) the session loaded many large files early that are no longer relevant — B_default is inflated, bp appears lower than reality. (2) Critical working files or skills are scored N (a skill counts nothing until scored A) — B_default understates the real carry, bp appears higher than warranted. Before trusting an amber/red signal (or an unexpectedly green one), sanity-check the bucket panel: does B_default match what you would actually carry into a new session? If not, adjust the scores first.
 
-**Scenario: Provider switch causes a bp jump.**
-Switching models mid-session changes cRatio (the cache-write-to-cache-read price ratio). Since bp depends on cRatio through mf and dhat, a ratio change recalculates the cost geometry instantly. The jump is not an error — it reflects genuine repricing of the session under new economics. If the new model has a lower cache-write/cache-read ratio, the sweet spot moves inward and the session may enter amber sooner; if higher, the session gets more room before penalty engages.
+**Scenario: A model switch or a saved price changes bp.**
+When a new epoch uses a model with a different [cRatio](concepts.md#cratio-cost-ratio), bp can change: the epoch starts from a different cost geometry. Saving or clearing a price for the epoch's model re-folds the open segment at once while the segments already closed and the rent already integrated keep the ratio they had. The jump is not an error — it reflects genuine repricing of the session under new economics. If the new ratio is lower, the sweet spot moves inward and the session may enter amber sooner; if higher, the session gets more room before penalty engages.
 
 
 ## When to Restart

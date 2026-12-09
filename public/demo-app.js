@@ -5,27 +5,28 @@
 const _realFetch = window.fetch;
 window.fetch = function(url, opts) {
   if (typeof url === 'string' && url.startsWith('/api/')) {
-    // Mock /api/pricing (GET)
-    if (url === '/api/pricing' && (!opts || opts.method === 'GET' || !opts.method)) {
+    // Mock /api/pricing: the body a model the table prices answers with no saved price. A write is refused,
+    // the demo having no Store to keep it in.
+    if (url === '/api/pricing') {
+      if (opts?.method && opts.method !== 'GET') {
+        return Promise.resolve(new Response(JSON.stringify({
+          error: 'demo_readonly', message: 'Prices cannot be changed in the demo.',
+        }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
+      }
       return Promise.resolve(new Response(JSON.stringify({
-        effective: { ratio: 12.5, readToWrite: 0.08, source: 'preset', readPrice: 0.3, writePrice: 3.75 },
+        effective: { ratio: 12.5, readToWrite: 0.08, source: 'table', readPrice: null, writePrice: null },
         saved: null,
-        modelDefault: { model: 'sonnet-4.6', ratio: 12.5, readPrice: null, writePrice: null },
+        modelDefault: { model: 'sonnet-4.6', ratio: 12.5, source: 'table', readPrice: null, writePrice: null },
         presets: [
           { id: 'opus-4.8', label: 'Claude Opus 4.8', readPrice: 0.5, writePrice: 6.25 },
           { id: 'sonnet-5', label: 'Claude Sonnet 5', readPrice: 0.2, writePrice: 2.5 },
           { id: 'sonnet-4.6', label: 'Claude Sonnet 4.6', readPrice: 0.3, writePrice: 3.75 },
           { id: 'haiku-4.5', label: 'Claude Haiku 4.5', readPrice: 0.1, writePrice: 1.25 },
+          { id: 'fable-5', label: 'Claude Fable 5', readPrice: 1.0, writePrice: 12.5 },
+          { id: 'deepseek-v4-flash', label: 'DeepSeek v4 Flash', readPrice: 0.02, writePrice: 1.0 },
+          { id: 'deepseek-v4-pro', label: 'DeepSeek v4 Pro', readPrice: 0.025, writePrice: 3.0 },
         ],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-    }
-    // Mock POST/DELETE to pricing (no-op success)
-    if (url === '/api/pricing') {
-      return Promise.resolve(new Response(JSON.stringify({
-        effective: { ratio: 12.5, readToWrite: 0.08, source: 'preset', readPrice: 0.3, writePrice: 3.75 },
-        saved: null,
-        modelDefault: { model: 'sonnet-4.6', ratio: 12.5, readPrice: null, writePrice: null },
-        presets: [],
+        ttl: '5m',
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
     // Catch-all for any other /api/* — return empty success

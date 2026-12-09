@@ -14,9 +14,10 @@ function pricing() {
 }
 
 // A cRatio magnitude is the provider's to set, so the cases below take the ratio out of the compared policy
-// and assert only that one arrived usable. Which ratio a model and lifetime resolve is the Cache TTL block's.
+// and assert only that one arrived usable. Which ratio a model and lifetime resolve is the Cache TTL block's,
+// and which source it comes from the ratio source block's.
 const withoutRatio = (modelId) => {
-  const { cRatio, ...rest } = modelPolicyFor(modelId);
+  const { cRatio, cRatioSource, ...rest } = modelPolicyFor(modelId);
   assert.ok(Number.isFinite(cRatio) && cRatio > 0, `${String(modelId)} carries a usable ratio: ${cRatio}`);
   return rest;
 };
@@ -90,7 +91,7 @@ test('modelPolicyFor: returned policies are detached — a mutated result never 
   first.cRatio = 99;
   first.pricing.presets.length = 0;
   first.pricing.readPrice = 99;
-  const { cRatio, ...rest } = modelPolicyFor('claude-opus-4-8');
+  const { cRatio, cRatioSource, ...rest } = modelPolicyFor('claude-opus-4-8');
   assert.deepEqual(rest, {
     ctp: CLAUDE_CTP,
     contextCapacity: 1_000_000,
@@ -111,7 +112,7 @@ test('modelPolicyFor: default policy values carry no runtime override', () => {
   const policy = modelPolicyFor('claude-opus-4-8');
   assert.equal(policy.pricing.readPrice, null);
   assert.equal(policy.pricing.writePrice, null);
-  assert.deepEqual(Object.keys(policy).sort(), ['cRatio', 'contextCapacity', 'ctp', 'pricing', 'promptCacheIdleTtlMs']);
+  assert.deepEqual(Object.keys(policy).sort(), ['cRatio', 'cRatioSource', 'contextCapacity', 'ctp', 'pricing', 'promptCacheIdleTtlMs']);
 });
 
 test('modelPolicyFor selects only the declared idle window from the first matching model rule', (t) => {
@@ -246,5 +247,30 @@ test('modelPolicyFor: a later fable and a later gpt-6 id resolve their family ro
         assert.equal(modelPolicyFor(id, ttl).cRatio, expected, `${id} @ ${ttl}`);
       }
     }
+  }
+});
+
+// ── Ratio source ─────────────────────────────────────────────────────────────
+// `cRatioSource` says whether the ratio came from a `C_RATIO_TABLE` row or from the fallback no row matched.
+// A family catch-all row is a row, so it is `table`; the answer follows the match alone, never the lifetime.
+
+test('modelPolicyFor: a model a C_RATIO_TABLE row matches reports the table as its ratio source', () => {
+  for (const modelId of ['claude-opus-4-8', 'claude-fable-5-1', 'deepseek-v4-pro', 'deepseek-v4-flash', 'gpt-6-1-sol', 'us.anthropic.claude-sonnet-4-6']) {
+    assert.equal(modelPolicyFor(modelId).cRatioSource, 'table', modelId);
+  }
+});
+
+test('modelPolicyFor: a model no row matches, and an absent identity, report the fallback as their ratio source', () => {
+  for (const modelId of ['a-model-nobody-has-heard-of', 'gpt-5', '', null, undefined]) {
+    const policy = modelPolicyFor(modelId);
+    assert.equal(policy.cRatioSource, 'default', String(modelId));
+    assert.equal(policy.cRatio, DEFAULT_C_RATIO, String(modelId));
+  }
+});
+
+test('modelPolicyFor: the ratio source follows the match, not the cache lifetime', () => {
+  for (const ttl of ['5m', '1h', 'bogus', null, undefined]) {
+    assert.equal(modelPolicyFor('claude-opus-4-8', ttl).cRatioSource, 'table', String(ttl));
+    assert.equal(modelPolicyFor('gpt-5', ttl).cRatioSource, 'default', String(ttl));
   }
 });

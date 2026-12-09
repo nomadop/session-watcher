@@ -50,7 +50,7 @@ export const WATCHER_OPERATIONS = [
   'getCurrentModel', 'getEpochModel', 'getCurrentCtp',
   'prepareHandoff', 'searchHandoffs', 'deliverHandoff',
   'getTurnSkeleton', 'submitTurnNotes',
-  'readRateLampFrame', 'readScenario', 'applyScores', 'scoreCandidates', 'setRatioOverride',
+  'readRateLampFrame', 'readScenario', 'applyScores', 'scoreCandidates', 'refreshReadPolicies',
   'lockWalletCadence', 'walletIntervalScale',
 ];
 

@@ -85,6 +85,38 @@ var en = {
   "dock.baseline": "Rebuild baseline",
   "dock.effective": "Working context",
   "dock.growth": "Growth per call",
+  "dock.defaultTip": "Price unknown; readings are estimated",
+  "dock.price.title": "Current model price",
+  "dock.price.source.default": "Estimated",
+  "dock.price.source.table": "Built-in",
+  "dock.price.source.saved": "Custom",
+  "dock.price.mismatchTitle": "Differs from built-in",
+  "dock.price.model": "{model} \xB7 {tier} cache",
+  "dock.price.tier.5m": "short",
+  "dock.price.tier.1h": "long",
+  "dock.price.defaultNote": "Model not listed; readings are estimated. Enter prices to calibrate.",
+  "dock.price.read": "Cache read price",
+  "dock.price.write": "Cache write price",
+  "dock.price.derived": "Write is {n}\xD7 read",
+  "dock.price.times": "{n}\xD7",
+  "dock.price.invalid": "Must be above 0",
+  "dock.price.preset": "Pick a model price\u2026",
+  "dock.price.save": "Save",
+  "dock.price.reset": "Restore default",
+  "dock.price.inUse": "In effect",
+  "dock.price.cellInUse": "In effect \xB7 {source}",
+  "dock.price.tableRow": "Built-in ({tier} cache)",
+  "dock.price.tableOnly": "Built-in ({tier} cache) \xB7 {times}",
+  "dock.price.valueFrom": "{times} \xB7 {source}",
+  "dock.price.unlisted": "Not listed \xB7 estimated {times}",
+  "dock.price.unlistedOnly": "Not in built-in \xB7 estimated {times}",
+  "dock.price.differs": "Differs from custom price",
+  "dock.price.guideHow": "Where to find prices",
+  "dock.price.guideLookup": "On the model's pricing page, find the **{tier} cache write price** ({ttl}) and the **cache read price**, in $/1M tokens.",
+  "dock.price.guidePlain": "No separate cache write price (e.g. OpenAI, DeepSeek): enter the input price as write.",
+  "dock.price.unavailable": "Could not load price settings: {message}",
+  "dock.price.noModel": "Available after the first message",
+  "dock.price.invalidInput": "Both must be above 0, and write at least read",
   "mode.toggle": "Enable compaction",
   "mode.toggleHint": "Experimental: let Session Watcher seal accumulated work into a summary while this session runs. The choice is fixed once the first turn starts.",
   "mode.mark": "Enable compaction",
@@ -757,6 +789,38 @@ var zh = {
   "dock.baseline": "\u91CD\u5EFA\u57FA\u7EBF",
   "dock.effective": "\u5DE5\u4F5C\u4E0A\u4E0B\u6587",
   "dock.growth": "\u6BCF\u6B21\u8C03\u7528\u589E\u957F",
+  "dock.defaultTip": "\u4EF7\u683C\u672A\u77E5\uFF0C\u8BFB\u6570\u4E3A\u4F30\u7B97",
+  "dock.price.title": "\u5F53\u524D\u6A21\u578B\u4EF7\u683C",
+  "dock.price.source.default": "\u4F30\u7B97",
+  "dock.price.source.table": "\u5185\u7F6E",
+  "dock.price.source.saved": "\u81EA\u5B9A\u4E49",
+  "dock.price.mismatchTitle": "\u4E0E\u5185\u7F6E\u4E0D\u540C",
+  "dock.price.model": "{model} \xB7 {tier}\u7F13\u5B58",
+  "dock.price.tier.5m": "\u77ED",
+  "dock.price.tier.1h": "\u957F",
+  "dock.price.defaultNote": "\u672A\u6536\u5F55\u8BE5\u6A21\u578B\uFF0C\u8BFB\u6570\u4E3A\u4F30\u7B97\u3002\u586B\u5165\u4EF7\u683C\u53EF\u6821\u51C6\u3002",
+  "dock.price.read": "\u7F13\u5B58\u8BFB\u53D6\u4EF7",
+  "dock.price.write": "\u7F13\u5B58\u5199\u5165\u4EF7",
+  "dock.price.derived": "\u5199\u5165\u4EF7\u662F\u8BFB\u53D6\u4EF7\u7684 {n} \u500D",
+  "dock.price.times": "{n} \u500D",
+  "dock.price.invalid": "\u987B\u5927\u4E8E 0",
+  "dock.price.preset": "\u9009\u62E9\u6A21\u578B\u4EF7\u683C\u2026",
+  "dock.price.save": "\u4FDD\u5B58",
+  "dock.price.reset": "\u6062\u590D\u9ED8\u8BA4",
+  "dock.price.inUse": "\u751F\u6548",
+  "dock.price.cellInUse": "\u751F\u6548 \xB7 {source}",
+  "dock.price.tableRow": "\u5185\u7F6E\uFF08{tier}\u7F13\u5B58\uFF09",
+  "dock.price.tableOnly": "\u5185\u7F6E\uFF08{tier}\u7F13\u5B58\uFF09\xB7 {times}",
+  "dock.price.valueFrom": "{times} \xB7 {source}",
+  "dock.price.unlisted": "\u672A\u6536\u5F55 \xB7 \u4F30\u7B97 {times}",
+  "dock.price.unlistedOnly": "\u5185\u7F6E\u672A\u6536\u5F55 \xB7 \u4F30\u7B97 {times}",
+  "dock.price.differs": "\u4E0E\u81EA\u5B9A\u4E49\u4EF7\u683C\u4E0D\u540C",
+  "dock.price.guideHow": "\u4EF7\u683C\u4ECE\u54EA\u67E5",
+  "dock.price.guideLookup": "\u5728\u6A21\u578B\u5B98\u65B9\u5B9A\u4EF7\u9875\u67E5**{tier}\u7F13\u5B58\u5199\u5165\u4EF7**\uFF08{ttl}\uFF09\u548C**\u7F13\u5B58\u8BFB\u53D6\u4EF7**\uFF0C\u5355\u4F4D $/1M tokens\u3002",
+  "dock.price.guidePlain": "\u65E0\u5355\u72EC\u7F13\u5B58\u5199\u5165\u4EF7\u7684\uFF08\u5982 OpenAI\u3001DeepSeek\uFF09\uFF0C\u5199\u5165\u4EF7\u586B\u8F93\u5165\u4EF7\u3002",
+  "dock.price.unavailable": "\u4EF7\u683C\u8BBE\u7F6E\u52A0\u8F7D\u5931\u8D25\uFF1A{message}",
+  "dock.price.noModel": "\u9996\u6B21\u5BF9\u8BDD\u540E\u53EF\u8BBE\u7F6E",
+  "dock.price.invalidInput": "\u4E24\u9879\u987B\u5927\u4E8E 0\uFF0C\u4E14\u5199\u5165\u4EF7\u4E0D\u4F4E\u4E8E\u8BFB\u53D6\u4EF7",
   "mode.toggle": "\u5F00\u542F\u538B\u7F29",
   "mode.toggleHint": "\u5B9E\u9A8C\u529F\u80FD\uFF1A\u4F1A\u8BDD\u8FD0\u884C\u671F\u95F4\uFF0C\u7531 Session Watcher \u5C06\u7D2F\u79EF\u7684\u5DE5\u4F5C\u5C01\u5B58\u4E3A\u6458\u8981\u3002\u7B2C\u4E00\u8F6E\u5F00\u59CB\u540E\u4E0D\u80FD\u518D\u66F4\u6539\u3002",
   "mode.mark": "\u5F00\u542F\u538B\u7F29",
@@ -1409,9 +1473,9 @@ var ENDPOINTS = {
   "GET /api/turn/browse": "turn/browse"
 };
 var FAILURE_STATUS = { invalid_body: 400, invalid_scores: 400, invalid_input: 400, no_model: 409, not_held: 404, unknown_endpoint: 404 };
-var response = (ok, status, body) => ({ ok, status, json: async () => body });
-function createTabContext({ call, root }) {
-  async function request(path, init = {}) {
+var response = (ok, status, body2) => ({ ok, status, json: async () => body2 });
+function createRequest(call) {
+  return async function request(path, init = {}) {
     const method = init.method ?? "GET";
     const envelope = await call(ENDPOINTS[`${method} ${path}`], init.body === void 0 ? {} : JSON.parse(init.body));
     if (envelope.ok !== true) {
@@ -1421,8 +1485,10 @@ function createTabContext({ call, root }) {
     const { state, payload, diagnostic } = envelope.value;
     if (state !== "live") return response(false, 503, { error: state, message: diagnostic?.message ?? state });
     return response(true, 200, payload);
-  }
-  return { request, bus: new EventTarget(), charts: { hero: null, history: null }, overlayRoot: root };
+  };
+}
+function createTabContext({ call, root }) {
+  return { request: createRequest(call), bus: new EventTarget(), charts: { hero: null, history: null }, overlayRoot: root };
 }
 
 // public/lib/pricingHelpers.js
@@ -1434,6 +1500,12 @@ function isDriftedFromPreset(inputRead, inputWrite, preset) {
   const r = parseFloat(inputRead);
   const w = parseFloat(inputWrite);
   return !Number.isFinite(r) || !Number.isFinite(w) || Math.abs(r - preset.readPrice) > 1e-9 || Math.abs(w - preset.writePrice) > 1e-9;
+}
+function pricingSourceLabel(source, modelName) {
+  if (source === "table") return modelName || "built-in";
+  if (source === "default") return "estimated";
+  if (source === "saved" || source === "preset") return "custom";
+  return source || "\u2014";
 }
 
 // public/elements/pricingChip.js
@@ -1728,8 +1800,7 @@ function mount(root, ctx) {
     resetBtn.style.display = effectiveSource === "saved" || effectiveSource === "preset" ? "" : "none";
   }
   function sourceLabel() {
-    if (effectiveSource === "model_default" && modelName) return modelName;
-    return (effectiveSource || "\u2014").replace(/_/g, " ");
+    return pricingSourceLabel(effectiveSource, modelName);
   }
   async function loadInitialPricing() {
     try {
@@ -1780,7 +1851,7 @@ function mount(root, ctx) {
 function round(v) {
   return v + 0.5 | 0;
 }
-var lim = (v, l, h14) => Math.max(Math.min(v, h14), l);
+var lim = (v, l, h15) => Math.max(Math.min(v, h15), l);
 function p2b(v) {
   return lim(round(v * 2.55), 0, 255);
 }
@@ -1827,17 +1898,17 @@ function hexString(v) {
   return v ? "#" + f(v.r) + f(v.g) + f(v.b) + alpha(v.a, f) : void 0;
 }
 var HUE_RE = /^(hsla?|hwb|hsv)\(\s*([-+.e\d]+)(?:deg)?[\s,]+([-+.e\d]+)%[\s,]+([-+.e\d]+)%(?:[\s,]+([-+.e\d]+)(%)?)?\s*\)$/;
-function hsl2rgbn(h14, s, l) {
+function hsl2rgbn(h15, s, l) {
   const a = s * Math.min(l, 1 - l);
-  const f = (n, k = (n + h14 / 30) % 12) => l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+  const f = (n, k = (n + h15 / 30) % 12) => l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
   return [f(0), f(8), f(4)];
 }
-function hsv2rgbn(h14, s, v) {
-  const f = (n, k = (n + h14 / 60) % 6) => v - v * s * Math.max(Math.min(k, 4 - k, 1), 0);
+function hsv2rgbn(h15, s, v) {
+  const f = (n, k = (n + h15 / 60) % 6) => v - v * s * Math.max(Math.min(k, 4 - k, 1), 0);
   return [f(5), f(3), f(1)];
 }
-function hwb2rgbn(h14, w, b) {
-  const rgb = hsl2rgbn(h14, 1, 0.5);
+function hwb2rgbn(h15, w, b) {
+  const rgb = hsl2rgbn(h15, 1, 0.5);
   let i;
   if (w + b > 1) {
     i = 1 / (w + b);
@@ -1867,29 +1938,29 @@ function rgb2hsl(v) {
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const l = (max + min) / 2;
-  let h14, s, d;
+  let h15, s, d;
   if (max !== min) {
     d = max - min;
     s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    h14 = hueValue(r, g, b, d, max);
-    h14 = h14 * 60 + 0.5;
+    h15 = hueValue(r, g, b, d, max);
+    h15 = h15 * 60 + 0.5;
   }
-  return [h14 | 0, s || 0, l];
+  return [h15 | 0, s || 0, l];
 }
 function calln(f, a, b, c) {
   return (Array.isArray(a) ? f(a[0], a[1], a[2]) : f(a, b, c)).map(n2b);
 }
-function hsl2rgb(h14, s, l) {
-  return calln(hsl2rgbn, h14, s, l);
+function hsl2rgb(h15, s, l) {
+  return calln(hsl2rgbn, h15, s, l);
 }
-function hwb2rgb(h14, w, b) {
-  return calln(hwb2rgbn, h14, w, b);
+function hwb2rgb(h15, w, b) {
+  return calln(hwb2rgbn, h15, w, b);
 }
-function hsv2rgb(h14, s, v) {
-  return calln(hsv2rgbn, h14, s, v);
+function hsv2rgb(h15, s, v) {
+  return calln(hsv2rgbn, h15, s, v);
 }
-function hue(h14) {
-  return (h14 % 360 + 360) % 360;
+function hue(h15) {
+  return (h15 % 360 + 360) % 360;
 }
 function hueParse(str) {
   const m = HUE_RE.exec(str);
@@ -1901,15 +1972,15 @@ function hueParse(str) {
   if (m[5] !== v) {
     a = m[6] ? p2b(+m[5]) : n2b(+m[5]);
   }
-  const h14 = hue(+m[2]);
+  const h15 = hue(+m[2]);
   const p1 = +m[3] / 100;
   const p2 = +m[4] / 100;
   if (m[1] === "hwb") {
-    v = hwb2rgb(h14, p1, p2);
+    v = hwb2rgb(h15, p1, p2);
   } else if (m[1] === "hsv") {
-    v = hsv2rgb(h14, p1, p2);
+    v = hsv2rgb(h15, p1, p2);
   } else {
-    v = hsl2rgb(h14, p1, p2);
+    v = hsl2rgb(h15, p1, p2);
   }
   return {
     r: v[0],
@@ -1919,22 +1990,22 @@ function hueParse(str) {
   };
 }
 function rotate(v, deg) {
-  var h14 = rgb2hsl(v);
-  h14[0] = hue(h14[0] + deg);
-  h14 = hsl2rgb(h14);
-  v.r = h14[0];
-  v.g = h14[1];
-  v.b = h14[2];
+  var h15 = rgb2hsl(v);
+  h15[0] = hue(h15[0] + deg);
+  h15 = hsl2rgb(h15);
+  v.r = h15[0];
+  v.g = h15[1];
+  v.b = h15[2];
 }
 function hslString(v) {
   if (!v) {
     return;
   }
   const a = rgb2hsl(v);
-  const h14 = a[0];
+  const h15 = a[0];
   const s = n2p(a[1]);
   const l = n2p(a[2]);
-  return v.a < 255 ? `hsla(${h14}, ${s}%, ${l}%, ${b2n(v.a)})` : `hsl(${h14}, ${s}%, ${l}%)`;
+  return v.a < 255 ? `hsla(${h15}, ${s}%, ${l}%, ${b2n(v.a)})` : `hsl(${h15}, ${s}%, ${l}%)`;
 }
 var map = {
   x: "dark",
@@ -3579,12 +3650,12 @@ function renderText(ctx, text, x, y, font, opts = {}) {
   ctx.restore();
 }
 function addRoundedRectPath(ctx, rect) {
-  const { x, y, w, h: h14, radius } = rect;
+  const { x, y, w, h: h15, radius } = rect;
   ctx.arc(x + radius.topLeft, y + radius.topLeft, radius.topLeft, 1.5 * PI, PI, true);
-  ctx.lineTo(x, y + h14 - radius.bottomLeft);
-  ctx.arc(x + radius.bottomLeft, y + h14 - radius.bottomLeft, radius.bottomLeft, PI, HALF_PI, true);
-  ctx.lineTo(x + w - radius.bottomRight, y + h14);
-  ctx.arc(x + w - radius.bottomRight, y + h14 - radius.bottomRight, radius.bottomRight, HALF_PI, 0, true);
+  ctx.lineTo(x, y + h15 - radius.bottomLeft);
+  ctx.arc(x + radius.bottomLeft, y + h15 - radius.bottomLeft, radius.bottomLeft, PI, HALF_PI, true);
+  ctx.lineTo(x + w - radius.bottomRight, y + h15);
+  ctx.arc(x + w - radius.bottomRight, y + h15 - radius.bottomRight, radius.bottomRight, HALF_PI, 0, true);
   ctx.lineTo(x + w, y + radius.topRight);
   ctx.arc(x + w - radius.topRight, y + radius.topRight, radius.topRight, 0, -HALF_PI, true);
   ctx.lineTo(x + radius.topLeft, y);
@@ -9030,8 +9101,8 @@ var Scale = class _Scale extends Element {
     const labelSizes = this._getLabelSizes();
     const padding = optionTicks.autoSkipPadding || 0;
     const w = labelSizes ? labelSizes.widest.width + padding : 0;
-    const h14 = labelSizes ? labelSizes.highest.height + padding : 0;
-    return this.isHorizontal() ? h14 * cos > w * sin ? w / cos : h14 / sin : h14 * sin < w * cos ? h14 / cos : w / sin;
+    const h15 = labelSizes ? labelSizes.highest.height + padding : 0;
+    return this.isHorizontal() ? h15 * cos > w * sin ? w / cos : h15 / sin : h15 * sin < w * cos ? h15 / cos : w / sin;
   }
   _isVisible() {
     const display = this.options.display;
@@ -11940,12 +12011,12 @@ function inflateRect(rect, amount, refRect = {}) {
   const x = rect.x !== refRect.x ? -amount : 0;
   const y = rect.y !== refRect.y ? -amount : 0;
   const w = (rect.x + rect.w !== refRect.x + refRect.w ? amount : 0) - x;
-  const h14 = (rect.y + rect.h !== refRect.y + refRect.h ? amount : 0) - y;
+  const h15 = (rect.y + rect.h !== refRect.y + refRect.h ? amount : 0) - y;
   return {
     x: rect.x + x,
     y: rect.y + y,
     w: rect.w + w,
-    h: rect.h + h14,
+    h: rect.h + h15,
     radius: rect.radius
   };
 }
@@ -13770,18 +13841,18 @@ function createTooltipItem(chart, item) {
 }
 function getTooltipSize(tooltip, options) {
   const ctx = tooltip.chart.ctx;
-  const { body, footer, title } = tooltip;
+  const { body: body2, footer, title } = tooltip;
   const { boxWidth, boxHeight } = options;
   const bodyFont = toFont(options.bodyFont);
   const titleFont = toFont(options.titleFont);
   const footerFont = toFont(options.footerFont);
   const titleLineCount = title.length;
   const footerLineCount = footer.length;
-  const bodyLineItemCount = body.length;
+  const bodyLineItemCount = body2.length;
   const padding = toPadding(options.padding);
   let height = padding.height;
   let width = 0;
-  let combinedBodyLength = body.reduce((count, bodyItem) => count + bodyItem.before.length + bodyItem.lines.length + bodyItem.after.length, 0);
+  let combinedBodyLength = body2.reduce((count, bodyItem) => count + bodyItem.before.length + bodyItem.lines.length + bodyItem.after.length, 0);
   combinedBodyLength += tooltip.beforeBody.length + tooltip.afterBody.length;
   if (titleLineCount) {
     height += titleLineCount * titleFont.lineHeight + (titleLineCount - 1) * options.titleSpacing + options.titleMarginBottom;
@@ -13803,7 +13874,7 @@ function getTooltipSize(tooltip, options) {
   ctx.font = bodyFont.string;
   each(tooltip.beforeBody.concat(tooltip.afterBody), maxLineWidth);
   widthPadding = options.displayColors ? boxWidth + 2 + options.boxPadding : 0;
-  each(body, (bodyItem) => {
+  each(body2, (bodyItem) => {
     each(bodyItem.before, maxLineWidth);
     each(bodyItem.lines, maxLineWidth);
     each(bodyItem.after, maxLineWidth);
@@ -14311,7 +14382,7 @@ var Tooltip = class extends Element {
     ctx.fillStyle = this.labelTextColors[i];
   }
   drawBody(pt, ctx, options) {
-    const { body } = this;
+    const { body: body2 } = this;
     const { bodySpacing, bodyAlign, displayColors, boxHeight, boxWidth, boxPadding } = options;
     const bodyFont = toFont(options.bodyFont);
     let bodyLineHeight = bodyFont.lineHeight;
@@ -14330,8 +14401,8 @@ var Tooltip = class extends Element {
     ctx.fillStyle = options.bodyColor;
     each(this.beforeBody, fillLineOfText);
     xLinePadding = displayColors && bodyAlignForCalculation !== "right" ? bodyAlign === "center" ? boxWidth / 2 + boxPadding : boxWidth + 2 + boxPadding : 0;
-    for (i = 0, ilen = body.length; i < ilen; ++i) {
-      bodyItem = body[i];
+    for (i = 0, ilen = body2.length; i < ilen; ++i) {
+      bodyItem = body2[i];
       textColor = this.labelTextColors[i];
       ctx.fillStyle = textColor;
       each(bodyItem.before, fillLineOfText);
@@ -15369,11 +15440,11 @@ function leftForTextAlign(x, w, align) {
   }
   return x;
 }
-function yForAngle(y, h14, angle) {
+function yForAngle(y, h15, angle) {
   if (angle === 90 || angle === 270) {
-    y -= h14 / 2;
+    y -= h15 / 2;
   } else if (angle > 270 || angle < 90) {
-    y -= h14;
+    y -= h15;
   }
   return y;
 }
@@ -15514,10 +15585,10 @@ var RadialLinearScale = class extends LinearScaleBase {
   setDimensions() {
     const padding = this._padding = toPadding(getTickBackdropHeight(this.options) / 2);
     const w = this.width = this.maxWidth - padding.width;
-    const h14 = this.height = this.maxHeight - padding.height;
+    const h15 = this.height = this.maxHeight - padding.height;
     this.xCenter = Math.floor(this.left + w / 2 + padding.left);
-    this.yCenter = Math.floor(this.top + h14 / 2 + padding.top);
-    this.drawingArea = Math.floor(Math.min(w, h14) / 2);
+    this.yCenter = Math.floor(this.top + h15 / 2 + padding.top);
+    this.drawingArea = Math.floor(Math.min(w, h15) / 2);
   }
   determineDataLimits() {
     const { min, max } = this.getMinMax(false);
@@ -16282,8 +16353,8 @@ function computeLandmarkPositions({ domain, xBrAmberL, xSweet, xBrAmberR, xBrRed
   ];
   return { markerPct, brAmberLPct, sweetPct, brAmberRPct, brRedRPct, wallPct, gradientStops, clamped, overflow };
 }
-function projectedX(reference, u) {
-  return reference && Number.isFinite(u) ? reference.a + reference.d * u : null;
+function projectedX(reference2, u) {
+  return reference2 && Number.isFinite(u) ? reference2.a + reference2.d * u : null;
 }
 var LOCK_FRACTION = 0.75;
 function computeEoqViewport({ wallP, xCurrent, previousDomainMax, previewX, origin }) {
@@ -16361,38 +16432,38 @@ function colorWithAlpha(color2, alpha2) {
   }
   return color2;
 }
-function referenceY(x, reference) {
-  const u = (x - reference.a) / reference.d;
+function referenceY(x, reference2) {
+  const u = (x - reference2.a) / reference2.d;
   if (!(u > 0)) return null;
   return 1 + (u - 1) * (u - 1) / (2 * u);
 }
-function sampleReference(reference, minX, maxX, nPoints = SAMPLE_POINTS) {
+function sampleReference(reference2, minX, maxX, nPoints = SAMPLE_POINTS) {
   const start = minX;
-  const span = maxX - reference.a;
+  const span = maxX - reference2.a;
   if (!(span > 0)) return [];
-  const logMin = Math.log(Math.max(start - reference.a, span * 1e-3));
+  const logMin = Math.log(Math.max(start - reference2.a, span * 1e-3));
   const logMax = Math.log(span);
   const points = [];
   for (let i = 0; i < nPoints; i++) {
     const t = i / (nPoints - 1);
-    const x = reference.a + Math.exp(logMin + t * (logMax - logMin));
-    const y = referenceY(x, reference);
+    const x = reference2.a + Math.exp(logMin + t * (logMax - logMin));
+    const y = referenceY(x, reference2);
     if (y !== null) points.push({ x, y });
   }
   return points;
 }
-var chartPoint = (p, reference) => {
-  const x = projectedX(reference, p.u);
+var chartPoint = (p, reference2) => {
+  const x = projectedX(reference2, p.u);
   return x !== null && Number.isFinite(p.pp) ? { x, y: 1 + p.pp } : null;
 };
-function yMaxOf({ reference, xBrAmberL, wallP }) {
+function yMaxOf({ reference: reference2, xBrAmberL, wallP }) {
   const candidates = [];
-  if (reference) {
+  if (reference2) {
     if (Number.isFinite(xBrAmberL)) {
-      const y = referenceY(xBrAmberL, reference);
+      const y = referenceY(xBrAmberL, reference2);
       if (y !== null) candidates.push(y);
     }
-    const yWall = referenceY(wallP, reference);
+    const yWall = referenceY(wallP, reference2);
     if (yWall !== null) candidates.push(yWall);
   }
   if (candidates.length === 0) candidates.push(1);
@@ -16412,13 +16483,13 @@ function positionVerdict(br, u, x, wallP) {
 }
 var fourLandmarks = (src) => src.xSweet == null ? null : { xSweet: src.xSweet, xBrAmberL: src.xBrAmberL, xBrAmberR: src.xBrAmberR, xBrRedR: src.xBrRedR };
 function groupModelFromStatus(rl, available) {
-  const reference = available && rl.reference ? rl.reference : null;
+  const reference2 = available && rl.reference ? rl.reference : null;
   const x = rl.x_display;
-  const dot = chartPoint({ u: rl.u, pp: rl.pp }, reference);
+  const dot = chartPoint({ u: rl.u, pp: rl.pp }, reference2);
   return {
     dot,
     wallP: rl.wallP ?? 1 + rl.C_RATIO,
-    reference,
+    reference: reference2,
     landmarks: available ? fourLandmarks(rl) : null,
     u: rl.u,
     mf: rl.mf,
@@ -16429,13 +16500,13 @@ function groupModelFromStatus(rl, available) {
 }
 function groupModelFromScenario(scenario, wallP) {
   if (!scenario || scenario.reliable !== true) return null;
-  const reference = scenario.reference ?? null;
+  const reference2 = scenario.reference ?? null;
   const last = (scenario.trajectory ?? []).at(-1) ?? null;
-  const dot = last ? chartPoint(last, reference) : null;
+  const dot = last ? chartPoint(last, reference2) : null;
   return {
     dot,
     wallP,
-    reference,
+    reference: reference2,
     landmarks: fourLandmarks(scenario),
     u: scenario.u,
     mf: scenario.mf,
@@ -17769,13 +17840,13 @@ function createDrawerShell({ overlayRoot, title, closeLabel, className = "" }) {
   const titleEl = domH("h2", { className: "sw-drawer-title" }, title);
   const closeBtn = domH("button", { className: "sw-drawer-close", type: "button", "aria-label": closeLabel }, "\xD7");
   const head = domH("header", { className: "sw-drawer-head" }, domH("div", { className: "sw-drawer-title-row" }, titleEl, closeBtn));
-  const body = domH("div", { className: "sw-drawer-body" });
+  const body2 = domH("div", { className: "sw-drawer-body" });
   const drawer = domH("aside", {
     className: `sw-drawer ${className}`.trim(),
     role: "dialog",
     "aria-label": title,
     "aria-modal": "true"
-  }, head, body);
+  }, head, body2);
   overlayRoot.appendChild(scrim);
   overlayRoot.appendChild(drawer);
   function open({ focus = closeBtn, returnFocus: back = null } = {}) {
@@ -17809,7 +17880,7 @@ function createDrawerShell({ overlayRoot, title, closeLabel, className = "" }) {
   document.addEventListener("keydown", onKeydown);
   return {
     head,
-    body,
+    body: body2,
     isOpen: () => isOpen2,
     setTitle(text) {
       titleEl.textContent = text;
@@ -17881,7 +17952,7 @@ ${entry.note ?? ""}`.toLowerCase().includes(needle);
   }
   function createRow(entry, side, key) {
     const isUser = side === "u";
-    const body = isUser ? entry.u_text : entry.note ?? "";
+    const body2 = isUser ? entry.u_text : entry.note ?? "";
     const expanded = expandedKey === key;
     const row2 = document.createElement("article");
     row2.className = "sw-history-row";
@@ -17900,14 +17971,14 @@ ${entry.note ?? ""}`.toLowerCase().includes(needle);
     main.setAttribute("aria-expanded", String(expanded));
     const preview = document.createElement("div");
     preview.className = "sw-history-preview";
-    preview.textContent = body;
+    preview.textContent = body2;
     main.appendChild(preview);
     row2.appendChild(main);
     const detail = document.createElement("div");
     detail.className = "sw-history-detail";
     const copy = document.createElement("div");
     copy.className = "sw-history-copy";
-    copy.textContent = body;
+    copy.textContent = body2;
     detail.appendChild(copy);
     row2.appendChild(detail);
     const toggle = () => {
@@ -18010,8 +18081,8 @@ ${entry.note ?? ""}`.toLowerCase().includes(needle);
     try {
       const res = await ctx.request(BROWSE_URL);
       if (!res.ok) return null;
-      const body = await res.json();
-      return Array.isArray(body?.sections) ? body.sections : null;
+      const body2 = await res.json();
+      return Array.isArray(body2?.sections) ? body2.sections : null;
     } catch {
       return null;
     }
@@ -18117,21 +18188,21 @@ function bodyRowsOf({ skill, text, total, runs, withdrawn, selectedLines }) {
   if (known) gap(next, total);
   return rows;
 }
-function rowOf(h14, row2, key, words) {
+function rowOf(h15, row2, key, words) {
   switch (row2.type) {
     case "gap":
-      return h14("div", { className: "sw-fl-sep", key }, h14("span", null, words.gap(spanText([row2.first, row2.last]))));
+      return h15("div", { className: "sw-fl-sep", key }, h15("span", null, words.gap(spanText([row2.first, row2.last]))));
     case "withdrawn":
-      return h14("div", { className: "sw-fl-wd", key }, h14("span", null, h14("b", { "aria-hidden": "true" }, "\u2212"), words.withdrawn(spanText([row2.first, row2.last]), row2.last - row2.first + 1)));
+      return h15("div", { className: "sw-fl-wd", key }, h15("span", null, h15("b", { "aria-hidden": "true" }, "\u2212"), words.withdrawn(spanText([row2.first, row2.last]), row2.last - row2.first + 1)));
     default:
-      return h14("div", { className: "sw-fl-row", key, ...row2.counted ? { "data-counted": "true" } : {} }, h14("div", { className: "sw-fl-n" }, row2.number), h14("div", { className: "sw-fl-t" }, row2.text));
+      return h15("div", { className: "sw-fl-row", key, ...row2.counted ? { "data-counted": "true" } : {} }, h15("div", { className: "sw-fl-n" }, row2.number), h15("div", { className: "sw-fl-t" }, row2.text));
   }
 }
-function fileRows(h14, rows, words, wrap = true) {
-  return h14(
+function fileRows(h15, rows, words, wrap = true) {
+  return h15(
     "div",
     { className: "sw-fl-scroll", "data-wrap": wrap ? "on" : "off" },
-    h14("div", { className: "sw-fl-rows" }, rows.map((row2, at) => rowOf(h14, row2, at, words)))
+    h15("div", { className: "sw-fl-rows" }, rows.map((row2, at) => rowOf(h15, row2, at, words)))
   );
 }
 
@@ -18149,15 +18220,15 @@ var LOADING = notice("Loading\u2026");
 var UNAVAILABLE = notice("This file is unavailable right now. Close and reopen the drawer to retry.");
 var NOT_HELD = notice("This path is no longer held in the current context.");
 var NO_LINES = notice("No lines of this file are held in the current context.");
-function fileViewOf(body) {
-  if (body === null || typeof body !== "object") return UNAVAILABLE;
-  if (body.error === "not_held") return NOT_HELD;
-  if (typeof body.reason === "string") return notice(`Unreadable: ${REASON_WORDS.get(body.reason) ?? body.reason}`);
-  const { total, runs } = body;
+function fileViewOf(body2) {
+  if (body2 === null || typeof body2 !== "object") return UNAVAILABLE;
+  if (body2.error === "not_held") return NOT_HELD;
+  if (typeof body2.reason === "string") return notice(`Unreadable: ${REASON_WORDS.get(body2.reason) ?? body2.reason}`);
+  const { total, runs } = body2;
   if (!Number.isFinite(total) || !Array.isArray(runs)) return UNAVAILABLE;
   const held = runs.reduce((sum, run) => sum + run.lines.length, 0);
   if (held === 0) return NO_LINES;
-  const selectedLines = Array.isArray(body.selectedLines) ? body.selectedLines : void 0;
+  const selectedLines = Array.isArray(body2.selectedLines) ? body2.selectedLines : void 0;
   const rows = bodyRowsOf({ skill: false, total, runs, withdrawn: [], selectedLines });
   return { kind: "rows", held, total, counted: selectedLines === void 0 ? null : rows.filter((row2) => row2.counted).length, rows };
 }
@@ -18985,10 +19056,10 @@ function mount7(root, ctx) {
       lbl.className = "section-label";
       if (state.sectionCollapsed[label]) lbl.classList.add("collapsed");
       lbl.dataset.section = label;
-      const chevron = document.createElement("span");
-      chevron.className = "section-chevron";
-      chevron.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>';
-      lbl.appendChild(chevron);
+      const chevron2 = document.createElement("span");
+      chevron2.className = "section-chevron";
+      chevron2.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>';
+      lbl.appendChild(chevron2);
       const displayLabel = label === "output" ? "tools" : label;
       lbl.appendChild(document.createTextNode(displayLabel));
       const sectionTokens = nodes.reduce((s, n) => s + (n.tokens ?? 0), 0);
@@ -20095,7 +20166,7 @@ function openSignalStream({ url, EventSource, onFrame, onOpen, onState, setTimeo
 }
 
 // dsh/src/client/dock.js
-var import_react3 = __toESM(require("react"), 1);
+var import_react4 = __toESM(require("react"), 1);
 
 // public/lib/format.js
 var PLACEHOLDER = "\u2014";
@@ -20132,8 +20203,282 @@ function contextStockOf({ L, bDefault, B }) {
   return { baseline, effective: Math.max(0, L - baseline) };
 }
 
-// dsh/src/client/dock.js
+// dsh/src/client/dock-pricing.js
+var import_react3 = __toESM(require("react"), 1);
 var h4 = import_react3.default.createElement;
+var RATIO_EPSILON = 1e-9;
+var PLACEHOLDERS = { read: "0.30", write: "3.75" };
+var formatRatio = (ratio) => String(Number(ratio.toFixed(2)));
+var toPrice = (text) => {
+  const value = Number(text.trim());
+  return text.trim() !== "" && Number.isFinite(value) && value > 0 ? value : NaN;
+};
+function draftOf({ read, write }) {
+  const prices = { read: toPrice(read), write: toPrice(write) };
+  return {
+    ...prices,
+    ok: !Number.isNaN(prices.read) && !Number.isNaN(prices.write),
+    bad: read.trim() !== "" && Number.isNaN(prices.read) || write.trim() !== "" && Number.isNaN(prices.write)
+  };
+}
+var sourceOf = (data) => data.effective.source;
+var differsFromTable = (data) => data.saved !== null && data.modelDefault.source === "table" && Math.abs(data.effective.ratio - data.modelDefault.ratio) > RATIO_EPSILON;
+var isExpanded = ({ expanded, data }) => expanded ?? (data !== null && sourceOf(data) === "default");
+var isGuideOpen = ({ guide: guide2, data }) => guide2 ?? (data !== null && sourceOf(data) === "default");
+var INITIAL = { data: null, loadError: null, expanded: null, guide: null, read: "", write: "", presetId: null, error: null, busy: false };
+var draftFrom = (data) => ({
+  data,
+  read: data.saved ? String(data.saved.readPrice) : "",
+  write: data.saved ? String(data.saved.writePrice) : "",
+  presetId: resolveActivePresetId(sourceOf(data), data.saved?.presetId)
+});
+function createPricing({ request }) {
+  let state = INITIAL;
+  let opening = 0;
+  const listeners = /* @__PURE__ */ new Set();
+  const set2 = (patch) => {
+    state = { ...state, ...patch };
+    for (const listener of [...listeners]) listener();
+  };
+  const restart = () => {
+    opening += 1;
+    set2(INITIAL);
+    return opening;
+  };
+  async function send(path, init) {
+    try {
+      const response2 = await request(path, init);
+      const body2 = await response2.json();
+      return response2.ok ? { body: body2 } : { error: { code: body2.error ?? null, message: body2.message } };
+    } catch (error) {
+      return { error: { code: null, message: String(error?.message ?? error) } };
+    }
+  }
+  async function write(path, init, after) {
+    const mine = opening;
+    set2({ busy: true, error: null });
+    const { body: body2, error } = await send(path, init);
+    if (mine !== opening) return;
+    if (body2) set2({ ...draftFrom(body2), busy: false, ...after });
+    else set2({ busy: false, error });
+  }
+  const writable = () => !state.busy && state.data !== null;
+  return {
+    getSnapshot: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    async open() {
+      const mine = restart();
+      const { body: body2, error } = await send("/api/pricing");
+      if (mine !== opening) return;
+      if (body2) set2({ ...draftFrom(body2), loadError: null });
+      else set2({ loadError: error.message });
+    },
+    close() {
+      restart();
+    },
+    toggle() {
+      set2({ expanded: !isExpanded(state) });
+    },
+    toggleGuide() {
+      set2({ guide: !isGuideOpen(state) });
+    },
+    input(field, value) {
+      const next = { ...state, [field]: value };
+      const preset = state.data?.presets.find((candidate) => candidate.id === state.presetId);
+      set2({ [field]: value, error: null, presetId: state.presetId !== null && !isDriftedFromPreset(next.read, next.write, preset) ? state.presetId : null });
+    },
+    preset(id) {
+      const preset = state.data?.presets.find((candidate) => candidate.id === id);
+      if (!preset) set2({ presetId: null });
+      else set2({ read: String(preset.readPrice), write: String(preset.writePrice), presetId: preset.id, error: null });
+    },
+    async save() {
+      const draft = draftOf(state);
+      if (!writable() || !draft.ok) return;
+      await write("/api/pricing", {
+        method: "POST",
+        body: JSON.stringify({ readPrice: draft.read, writePrice: draft.write, presetId: state.presetId })
+      }, { expanded: isExpanded(state) });
+    },
+    async reset() {
+      if (!writable() || !state.data.saved) return;
+      await write("/api/pricing", { method: "DELETE" }, { expanded: null, guide: null });
+    }
+  };
+}
+var WARN_PATH = "M8 1.8 15 14H1z";
+function warnGlyph(props) {
+  return h4(
+    "svg",
+    { viewBox: "0 0 16 16", "aria-hidden": "true", ...props },
+    h4("path", { d: WARN_PATH, fill: "currentColor", fillOpacity: 0.16, stroke: "currentColor", strokeWidth: 1.3, strokeLinejoin: "round" }),
+    h4("path", { d: "M8 6.3v3.5", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" }),
+    h4("circle", { cx: 8, cy: 11.8, r: 0.85, fill: "currentColor" })
+  );
+}
+var chevron = (open) => h4(
+  "svg",
+  { className: "sw-pv-chev", "data-open": open ? "" : void 0, viewBox: "0 0 16 16", "aria-hidden": "true" },
+  h4("path", { d: "m6 3.5 4.5 4.5L6 12.5" })
+);
+var withBold = (text) => text.split("**").map((part, index2) => index2 % 2 === 1 ? h4("b", { key: index2 }, part) : part);
+function priceField(kind, snapshot, draft, pricing, t, { locked, noteId, refused, errorId }) {
+  const bad = snapshot[kind].trim() !== "" && Number.isNaN(draft[kind]) || refused;
+  return h4(
+    "label",
+    { key: kind, className: "sw-pv-field" },
+    h4("span", { className: "sw-pv-label" }, t(`dock.price.${kind}`)),
+    h4(
+      "span",
+      { className: "sw-pv-in", "data-bad": bad ? "" : void 0 },
+      h4("b", null, "$"),
+      h4("input", {
+        type: "text",
+        inputMode: "decimal",
+        value: snapshot[kind],
+        placeholder: PLACEHOLDERS[kind],
+        disabled: locked,
+        "aria-invalid": bad ? "true" : void 0,
+        "aria-describedby": bad ? refused ? errorId : noteId : void 0,
+        [`data-sw-price-${kind}`]: "",
+        onChange: (event) => pricing.input(kind, event.target.value)
+      }),
+      h4("span", null, "/1M")
+    )
+  );
+}
+function reference(data, t) {
+  const tier = t(`dock.price.tier.${data.ttl}`);
+  const times = (ratio) => t("dock.price.times", { n: formatRatio(ratio) });
+  const tableRatio = times(data.modelDefault.ratio);
+  const listed = data.modelDefault.source === "table";
+  if (!data.saved) {
+    return h4("p", { className: "sw-pv-ref" }, listed ? t("dock.price.tableOnly", { tier, times: tableRatio }) : t("dock.price.unlistedOnly", { times: tableRatio }));
+  }
+  const inUse = times(data.effective.ratio);
+  const savedLabel = t("dock.price.source.saved");
+  if (differsFromTable(data)) {
+    return h4(
+      "div",
+      { className: "sw-pv-ref" },
+      h4(
+        "div",
+        { className: "sw-pv-cmp" },
+        h4("div", { className: "sw-pv-cell" }, h4("small", null, t("dock.price.cellInUse", { source: savedLabel })), h4("b", null, inUse)),
+        h4("span", { className: "sw-pv-op" }, "\u2260"),
+        h4("div", { className: "sw-pv-cell", "data-diff": "" }, h4("small", null, t("dock.price.tableRow", { tier })), h4("b", null, tableRatio))
+      ),
+      h4("p", { className: "sw-pv-differs" }, t("dock.price.differs"))
+    );
+  }
+  return h4(
+    "dl",
+    { className: "sw-pv-ref" },
+    h4("dt", null, t("dock.price.inUse")),
+    h4("dd", null, t("dock.price.valueFrom", { times: inUse, source: savedLabel })),
+    h4("dt", null, t("dock.price.tableRow", { tier })),
+    h4("dd", null, listed ? t("dock.price.valueFrom", { times: tableRatio, source: t("dock.price.source.table") }) : t("dock.price.unlisted", { times: tableRatio }))
+  );
+}
+function guide(data, t) {
+  const tier = t(`dock.price.tier.${data.ttl}`);
+  return h4(
+    "div",
+    { className: "sw-pv-guide" },
+    h4("p", null, withBold(t("dock.price.guideLookup", { tier, ttl: data.ttl }))),
+    h4("p", null, t("dock.price.guidePlain"))
+  );
+}
+var ERROR_KEYS = { no_model: "dock.price.noModel", invalid_input: "dock.price.invalidInput" };
+var errorText = ({ code, message }, t) => ERROR_KEYS[code] ? t(ERROR_KEYS[code]) : message;
+function body(snapshot, pricing, t, noteId, errorId) {
+  const { data } = snapshot;
+  const draft = draftOf(snapshot);
+  const kind = sourceOf(data);
+  const locked = snapshot.busy;
+  const derived = draft.bad ? t("dock.price.invalid") : draft.ok ? t("dock.price.derived", { n: formatRatio(draft.write / draft.read) }) : null;
+  const guideOpen = isGuideOpen(snapshot);
+  const refused = snapshot.error?.code === "invalid_input";
+  const field = { locked, noteId, refused, errorId };
+  return h4(
+    "div",
+    { className: "sw-pv-body" },
+    h4("p", { className: "sw-pv-model" }, t("dock.price.model", { model: data.modelDefault.model, tier: t(`dock.price.tier.${data.ttl}`) })),
+    kind === "default" ? h4("p", { className: "sw-pv-note" }, t("dock.price.defaultNote")) : null,
+    h4("div", { className: "sw-pv-fields" }, priceField("read", snapshot, draft, pricing, t, field), priceField("write", snapshot, draft, pricing, t, field)),
+    derived ? h4("p", { id: noteId, className: "sw-pv-derived", "data-bad": draft.bad ? "" : void 0 }, derived) : null,
+    h4(
+      "div",
+      { className: "sw-pv-actions" },
+      h4("select", {
+        className: "sw-pv-preset",
+        "data-sw-price-preset": "",
+        "aria-label": t("dock.price.preset"),
+        value: snapshot.presetId ?? "",
+        disabled: locked,
+        onChange: (event) => pricing.preset(event.target.value)
+      }, h4("option", { value: "" }, t("dock.price.preset")), data.presets.map((preset) => h4("option", { key: preset.id, value: preset.id }, preset.label))),
+      data.saved ? h4("button", { type: "button", className: "sw-pv-button", "data-sw-price-reset": "", disabled: locked, onClick: () => {
+        void pricing.reset();
+      } }, t("dock.price.reset")) : null,
+      h4("button", { type: "button", className: "sw-pv-button sw-pv-primary", "data-sw-price-save": "", disabled: locked || !draft.ok, onClick: () => {
+        void pricing.save();
+      } }, t("dock.price.save"))
+    ),
+    snapshot.error ? h4("p", { id: errorId, className: "sw-pv-error", role: "alert" }, errorText(snapshot.error, t)) : null,
+    reference(data, t),
+    h4("button", { type: "button", className: "sw-pv-link", "data-sw-price-guide": "", "aria-expanded": guideOpen, onClick: () => {
+      pricing.toggleGuide();
+    } }, t("dock.price.guideHow"), chevron(guideOpen)),
+    guideOpen ? guide(data, t) : null
+  );
+}
+function PricingBlock({ pricing, source, waiting = false, t }) {
+  const snapshot = import_react3.default.useSyncExternalStore(pricing.subscribe, pricing.getSnapshot, pricing.getSnapshot);
+  const noteId = import_react3.default.useId();
+  const errorId = `${noteId}-error`;
+  const data = waiting ? null : snapshot.data;
+  const kind = data ? sourceOf(data) : source;
+  const chip = kind === "preset" ? "saved" : kind;
+  const presetName = kind === "preset" ? data.presets.find((preset) => preset.id === data.saved.presetId)?.label ?? data.saved.presetId : null;
+  const expanded = data !== null && isExpanded(snapshot);
+  const label = [
+    kind === "default" ? warnGlyph({ className: "sw-mark" }) : null,
+    t("dock.price.title")
+  ];
+  const summary = data === null ? h4(
+    "div",
+    { className: "sw-pv-sum", "data-static": "" },
+    h4("span", { className: "sw-pv-title" }, ...label),
+    h4("span", { className: "sw-chip", "data-s": chip }, t(`dock.price.source.${chip}`))
+  ) : h4(
+    "button",
+    { type: "button", className: "sw-pv-sum", "data-sw-price-toggle": "", "aria-expanded": expanded, onClick: () => {
+      pricing.toggle();
+    } },
+    chevron(expanded),
+    h4("span", { className: "sw-pv-title" }, ...label),
+    data !== null && differsFromTable(data) ? h4("span", { className: "sw-pv-ne", title: t("dock.price.mismatchTitle") }, "\u2260") : null,
+    h4("span", { className: "sw-chip", "data-s": chip }, t(`dock.price.source.${chip}`)),
+    presetName ? h4("span", { className: "sw-pv-preset-name" }, presetName) : null
+  );
+  return h4(
+    "div",
+    { "data-sw-price": "", className: kind === "default" ? "sw-pv sw-pv-warn" : "sw-pv" },
+    summary,
+    waiting ? h4("p", { className: "sw-pv-note" }, t("dock.price.noModel")) : null,
+    !waiting && snapshot.loadError ? h4("p", { className: "sw-pv-error", role: "alert" }, t("dock.price.unavailable", { message: snapshot.loadError })) : null,
+    expanded ? body(snapshot, pricing, t, noteId, errorId) : null
+  );
+}
+
+// dsh/src/client/dock.js
+var h5 = import_react4.default.createElement;
 var PANEL_MARGIN = 12;
 var PANEL_GAP = 8;
 var MEASURE_STYLE = { visibility: "hidden", left: 0, top: 0 };
@@ -20142,25 +20487,25 @@ var BADGE_CAP = 99;
 var TRACK_SPAN = 1.25;
 var ARROWS = { left: "M1.5 4.5 5.5 8.5 8 6 13.5 11.5M10 11.5h3.5V8", right: "M1.5 11.5 5.5 7.5 8 10 13.5 4.5M10 4.5h3.5V8" };
 function ring(zone, arc, idle) {
-  return h4(
+  return h5(
     "svg",
     { className: "sw-lamp", "data-zone": zone, "data-idle": idle ? "" : void 0, width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": "true" },
-    h4("circle", { className: "trk", cx: 7, cy: 7, r: 5.5, pathLength: 100 }),
-    arc > 0 ? h4("circle", { className: "arc", cx: 7, cy: 7, r: 5.5, pathLength: 100, transform: "rotate(-90 7 7)", strokeDasharray: `${arc} 100` }) : null,
-    h4("circle", { className: "core", cx: 7, cy: 7, r: 2 })
+    h5("circle", { className: "trk", cx: 7, cy: 7, r: 5.5, pathLength: 100 }),
+    arc > 0 ? h5("circle", { className: "arc", cx: 7, cy: 7, r: 5.5, pathLength: 100, transform: "rotate(-90 7 7)", strokeDasharray: `${arc} 100` }) : null,
+    h5("circle", { className: "core", cx: 7, cy: 7, r: 2 })
   );
 }
-var row = (label, value, swatch) => h4(
-  import_react3.default.Fragment,
+var row = (label, value, swatch) => h5(
+  import_react4.default.Fragment,
   { key: label },
-  h4("dt", null, swatch === void 0 ? null : h4("i", { className: "sw-sw", "data-k": swatch }), label),
-  h4("dd", null, value)
+  h5("dt", null, swatch === void 0 ? null : h5("i", { className: "sw-sw", "data-k": swatch }), label),
+  h5("dd", null, value)
 );
 function track(rateLamp, t) {
-  const { reference, xSweet, xBrAmberL, xBrAmberR, xBrRedR } = rateLamp;
-  const x = projectedX(reference, rateLamp.u);
+  const { reference: reference2, xSweet, xBrAmberL, xBrAmberR, xBrRedR } = rateLamp;
+  const x = projectedX(reference2, rateLamp.u);
   if (![x, xSweet, xBrAmberL, xBrAmberR, xBrRedR].every(Number.isFinite)) return null;
-  const minX = reference.a;
+  const minX = reference2.a;
   const { markerPct, brAmberLPct, sweetPct, brAmberRPct, brRedRPct } = computeLandmarkPositions({
     domain: { minX, maxX: minX + (xBrRedR - minX) * TRACK_SPAN },
     xBrAmberL,
@@ -20170,31 +20515,31 @@ function track(rateLamp, t) {
     wallP: xBrRedR,
     x
   });
-  const bands = [["white", 0, brAmberLPct], ["green", brAmberLPct, brAmberRPct], ["amber", brAmberRPct, brRedRPct], ["red", brRedRPct, 100]].map(([zone, from2, to2]) => h4("i", { key: zone, "data-zone": zone, style: { flex: (to2 - from2).toFixed(2) } }));
+  const bands = [["white", 0, brAmberLPct], ["green", brAmberLPct, brAmberRPct], ["amber", brAmberRPct, brRedRPct], ["red", brRedRPct, 100]].map(([zone, from2, to2]) => h5("i", { key: zone, "data-zone": zone, style: { flex: (to2 - from2).toFixed(2) } }));
   const sweetLeft = `${sweetPct.toFixed(2)}%`;
-  return h4(
-    import_react3.default.Fragment,
+  return h5(
+    import_react4.default.Fragment,
     null,
-    h4(
+    h5(
       "div",
       { className: "sw-track", "aria-hidden": "true" },
       bands,
-      h4("div", { className: "sw-lit", style: { clipPath: `inset(0 ${(100 - markerPct).toFixed(2)}% 0 0)` } }, bands),
-      h4("s", { style: { left: sweetLeft } }),
-      h4("b", { style: { left: `${markerPct.toFixed(2)}%` } })
+      h5("div", { className: "sw-lit", style: { clipPath: `inset(0 ${(100 - markerPct).toFixed(2)}% 0 0)` } }, bands),
+      h5("s", { style: { left: sweetLeft } }),
+      h5("b", { style: { left: `${markerPct.toFixed(2)}%` } })
     ),
-    h4("div", { className: "sw-scale" }, h4("span", { style: { left: sweetLeft } }, t("dock.sweet")))
+    h5("div", { className: "sw-scale" }, h5("span", { style: { left: sweetLeft } }, t("dock.sweet")))
   );
 }
 function contextStock(status, rateLamp, t) {
   const { baseline, effective } = contextStockOf(status);
-  return h4(
+  return h5(
     "div",
     { className: "sw-sec" },
-    h4("div", { className: "sw-ctx-h" }, h4("span", null, t("dock.stock")), h4("span", null, formatTokens(status.L))),
-    h4("div", { className: "sw-stock", "aria-hidden": "true" }, h4("i", { "data-k": "base", style: { flex: baseline } }), h4("i", { "data-k": "eff", style: { flex: effective } })),
-    h4("dl", null, row(t("dock.baseline"), formatTokens(baseline), "base"), row(t("dock.effective"), formatTokens(effective), "eff")),
-    h4("dl", { className: "sw-rows" }, row(t("dock.growth"), formatDelta(rateLamp.gEma)))
+    h5("div", { className: "sw-ctx-h" }, h5("span", null, t("dock.stock")), h5("span", null, formatTokens(status.L))),
+    h5("div", { className: "sw-stock", "aria-hidden": "true" }, h5("i", { "data-k": "base", style: { flex: baseline } }), h5("i", { "data-k": "eff", style: { flex: effective } })),
+    h5("dl", null, row(t("dock.baseline"), formatTokens(baseline), "base"), row(t("dock.effective"), formatTokens(effective), "eff")),
+    h5("dl", { className: "sw-rows" }, row(t("dock.growth"), formatDelta(rateLamp.gEma)))
   );
 }
 function latestAlert(previous, result) {
@@ -20202,15 +20547,18 @@ function latestAlert(previous, result) {
   return event?.message ? event : previous;
 }
 function createDock({ useAnchoredPosition: useAnchoredPosition2, useDismissOnOutsidePointer: useDismissOnOutsidePointer2, createPortal: createPortal2 }) {
-  function DockView({ result, alert, t, open, onOpenChange }) {
-    const rootRef = import_react3.default.useRef(null);
-    const panelRef = import_react3.default.useRef(null);
+  function DockView({ result, alert, pricing, t, open, onOpenChange }) {
+    const rootRef = import_react4.default.useRef(null);
+    const panelRef = import_react4.default.useRef(null);
+    const escaped = import_react4.default.useRef(false);
     const position = useAnchoredPosition2({ open, anchorRef: rootRef, panelRef, side: "top", gap: PANEL_GAP, margin: PANEL_MARGIN });
     useDismissOnOutsidePointer2(rootRef, open, onOpenChange, panelRef);
-    import_react3.default.useEffect(() => {
+    import_react4.default.useEffect(() => {
       if (!open) return void 0;
       const onKeyDown = (event) => {
-        if (event.key === "Escape") onOpenChange(false);
+        if (event.key !== "Escape") return;
+        escaped.current = true;
+        onOpenChange(false);
       };
       document.addEventListener("keydown", onKeyDown);
       return () => {
@@ -20218,22 +20566,44 @@ function createDock({ useAnchoredPosition: useAnchoredPosition2, useDismissOnOut
       };
     }, [open, onOpenChange]);
     const status = result?.kind === "live" ? result.snapshot.status : null;
+    const live = status !== null;
+    const hasModel = live && Boolean(status.model);
+    const placed = position !== null;
+    import_react4.default.useEffect(() => {
+      if (open && placed) panelRef.current?.focus();
+    }, [open, placed]);
+    import_react4.default.useEffect(() => {
+      if (open || !escaped.current) return;
+      escaped.current = false;
+      rootRef.current?.focus();
+    }, [open]);
+    import_react4.default.useEffect(() => {
+      if (!open || !hasModel) return void 0;
+      void pricing.open();
+      return () => {
+        pricing.close();
+      };
+    }, [open, hasModel, pricing]);
     const rateLamp = status?.rateLamp?.reliable === true && Number.isFinite(status.rateLamp.br) ? status.rateLamp : null;
     const meter = rateLamp?.rentMeter;
     const clockActive = meter?.depthActive === true;
     const laps = meter?.backstopLapCount;
     const arm = rateLamp?.u < 1 ? "left" : "right";
-    const word = rateLamp !== null ? null : status !== null ? t("dock.calibrating") : t(`signal.${resultSignalState(result)}`);
+    const estimated = live && status.cRatioSource === "default";
+    const word = rateLamp !== null ? null : live ? t("dock.calibrating") : t(`signal.${resultSignalState(result)}`);
     const clockValue = clockActive ? formatPhase(meter.depthProgress) : t("dock.clockIdle");
-    const summary = rateLamp === null ? word : [
-      `${t("dock.br")} ${formatBr(rateLamp.br)}`,
-      t(arm === "left" ? "dock.armLeft" : "dock.armRight"),
-      `${t("dock.clock")} ${clockValue}`,
-      ...laps > 0 ? [t("dock.laps", { count: laps })] : []
+    const summary = [
+      ...rateLamp === null ? [word] : [
+        `${t("dock.br")} ${formatBr(rateLamp.br)}`,
+        t(arm === "left" ? "dock.armLeft" : "dock.armRight"),
+        `${t("dock.clock")} ${clockValue}`,
+        ...laps > 0 ? [t("dock.laps", { count: laps })] : []
+      ],
+      ...estimated ? [t("dock.defaultTip")] : []
     ].join(t("dock.separator"));
     const name = t("dock.pill", { summary });
     const lamp = ring(rateLamp === null ? "white" : status.lamp, clockActive ? phasePercent(meter.depthProgress) : 0, rateLamp !== null && !clockActive);
-    const pill = h4(
+    const pill = h5(
       "button",
       {
         type: "button",
@@ -20246,58 +20616,62 @@ function createDock({ useAnchoredPosition: useAnchoredPosition2, useDismissOnOut
         onClick: () => onOpenChange(!open)
       },
       lamp,
-      h4("span", null, rateLamp === null ? word : `${t("dock.br")} ${formatBr(Math.min(rateLamp.br, PILL_BR_CAP))}`),
-      rateLamp === null ? null : h4("svg", { className: "sw-arm", "data-arm": arm, viewBox: "0 0 16 16", "aria-hidden": "true" }, h4("path", { d: ARROWS[arm] })),
-      laps > 0 ? h4("span", { className: "sw-count", "data-hot": meter.depthHot ? "" : void 0, role: "img", "aria-label": t("dock.laps", { count: laps }) }, laps > BADGE_CAP ? `${BADGE_CAP}+` : laps) : null
+      h5("span", null, rateLamp === null ? word : `${t("dock.br")} ${formatBr(Math.min(rateLamp.br, PILL_BR_CAP))}`),
+      rateLamp === null ? null : h5("svg", { className: "sw-arm", "data-arm": arm, viewBox: "0 0 16 16", "aria-hidden": "true" }, h5("path", { d: ARROWS[arm] })),
+      estimated ? warnGlyph({ className: "sw-mark", "data-mark": "default" }) : null,
+      laps > 0 ? h5("span", { className: "sw-count", "data-hot": meter.depthHot ? "" : void 0, role: "img", "aria-label": t("dock.laps", { count: laps }) }, laps > BADGE_CAP ? `${BADGE_CAP}+` : laps) : null
     );
     if (!open) return pill;
     const failing = status === null && ["failed", "unreachable"].includes(resultSignalState(result));
     const header = [
-      h4(
+      h5(
         "div",
         { key: "title", className: "sw-title" },
-        h4("span", { className: "sw-title-label" }, lamp, t("dock.title")),
-        h4("span", { className: "sw-title-value", "data-tone": failing ? "error" : void 0 }, rateLamp === null ? word : t(`dock.zone.${status.lamp}`))
+        h5("span", { className: "sw-title-label" }, lamp, t("dock.title")),
+        h5("span", { className: "sw-title-value", "data-tone": failing ? "error" : void 0 }, rateLamp === null ? word : t(`dock.zone.${status.lamp}`))
       ),
-      h4("div", { key: "rule", className: "sw-title-rule" })
+      h5("div", { key: "rule", className: "sw-title-rule" })
     ];
-    const body = rateLamp === null ? h4("p", null, status === null ? stateText(result, t) : t("dock.insufficientData")) : h4(
-      import_react3.default.Fragment,
+    const block = live ? h5(PricingBlock, { pricing, source: status.cRatioSource, waiting: !hasModel, t }) : null;
+    const body2 = rateLamp === null ? h5("p", null, live ? t("dock.insufficientData") : stateText(result, t)) : h5(
+      import_react4.default.Fragment,
       null,
-      h4(
+      h5(
         "div",
         { className: "sw-hero" },
-        h4("div", null, h4("div", { className: "sw-hero-fig" }, formatBr(rateLamp.br)), h4("div", { className: "sw-hero-cap" }, t("dock.br"))),
-        h4("div", { className: "sw-hero-pos" }, h4("span", { className: "sw-hero-fig" }, formatU(rateLamp.u)), h4("small", null, t("dock.u")))
+        h5("div", null, h5("div", { className: "sw-hero-fig" }, formatBr(rateLamp.br)), h5("div", { className: "sw-hero-cap" }, t("dock.br"))),
+        h5("div", { className: "sw-hero-pos" }, h5("span", { className: "sw-hero-fig" }, formatU(rateLamp.u)), h5("small", null, t("dock.u")))
       ),
       track(rateLamp, t),
       contextStock(status, rateLamp, t),
-      h4(
+      h5(
         "div",
         { className: "sw-sec" },
-        h4("div", { className: "sw-ctx-h" }, h4("span", null, t("dock.clock")), h4("span", null, clockValue)),
-        clockActive ? h4("div", { className: "sw-bar", "data-zone": status.lamp, "aria-hidden": "true" }, h4("i", { style: { width: `${phasePercent(meter.depthProgress)}%` } })) : null,
-        alert && laps >= alert.billCount ? h4("div", { className: "sw-alert", "data-zone": status.lamp }, h4("p", null, alert.message)) : null
+        h5("div", { className: "sw-ctx-h" }, h5("span", null, t("dock.clock")), h5("span", null, clockValue)),
+        clockActive ? h5("div", { className: "sw-bar", "data-zone": status.lamp, "aria-hidden": "true" }, h5("i", { style: { width: `${phasePercent(meter.depthProgress)}%` } })) : null,
+        alert && laps >= alert.billCount ? h5("div", { className: "sw-alert", "data-zone": status.lamp }, h5("p", null, alert.message)) : null
       )
     );
-    const panel = h4("div", {
+    const panel = h5("div", {
       ref: panelRef,
       "data-sw-dock": "",
       role: "dialog",
       "aria-label": t("dock.label"),
+      tabIndex: -1,
       style: position ?? MEASURE_STYLE
-    }, header, body);
-    return h4(import_react3.default.Fragment, null, pill, createPortal2(panel, document.body));
+    }, header, body2, block);
+    return h5(import_react4.default.Fragment, null, pill, createPortal2(panel, document.body));
   }
-  function Dock({ store, t }) {
-    const [result, setResult] = import_react3.default.useState(() => store.result);
-    const [alert, setAlert] = import_react3.default.useState(() => latestAlert(null, store.result));
-    const [open, setOpen] = import_react3.default.useState(false);
-    import_react3.default.useEffect(() => store.subscribe((next) => {
+  function Dock({ store, call, t }) {
+    const [pricing] = import_react4.default.useState(() => createPricing({ request: createRequest(call) }));
+    const [result, setResult] = import_react4.default.useState(() => store.result);
+    const [alert, setAlert] = import_react4.default.useState(() => latestAlert(null, store.result));
+    const [open, setOpen] = import_react4.default.useState(false);
+    import_react4.default.useEffect(() => store.subscribe((next) => {
       setResult(next);
       setAlert((previous) => latestAlert(previous, next));
     }), [store]);
-    return h4(DockView, { result, alert, t, open, onOpenChange: setOpen });
+    return h5(DockView, { result, alert, pricing, t, open, onOpenChange: setOpen });
   }
   return { Dock, DockView };
 }
@@ -20344,10 +20718,10 @@ function registerHandoffPicker(child, { call, t }) {
 }
 
 // dsh/src/client/monitor-view.js
-var import_react10 = __toESM(require("react"), 1);
+var import_react11 = __toESM(require("react"), 1);
 
 // dsh/src/client/monitor-drawer.js
-var import_react9 = __toESM(require("react"), 1);
+var import_react10 = __toESM(require("react"), 1);
 
 // public/lib/requestPrice.js
 function requestCostOf(usage, ratio) {
@@ -21331,19 +21705,19 @@ function slotFactsOf(detail, t) {
 }
 
 // dsh/src/client/monitor-files.js
-var import_react4 = __toESM(require("react"), 1);
-var h5 = import_react4.default.createElement;
+var import_react5 = __toESM(require("react"), 1);
+var h6 = import_react5.default.createElement;
 var ICONS = {
   expand: ["M4 6.5 8 3l4 3.5", "M4 9.5 8 13l4-3.5"],
   collapse: ["M4 3 8 6.5 12 3", "M4 13 8 9.5 12 13"],
   wrap: ["M2 3.5h12", "M2 7.5h9.5a2.25 2.25 0 0 1 0 4.5H7.5", "M9.3 10.2 7.3 12l2 1.8", "M2 12h3"]
 };
-var Icon = ({ name }) => h5("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" }, ICONS[name].map((d) => h5("path", { key: d, d })));
-var Chevron = () => h5("i", { className: "sw-fl-chev", "aria-hidden": "true" });
+var Icon = ({ name }) => h6("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" }, ICONS[name].map((d) => h6("path", { key: d, d })));
+var Chevron = () => h6("i", { className: "sw-fl-chev", "aria-hidden": "true" });
 var toneOf = (tone) => tone ?? void 0;
 function Controls({ state, ids, dispatch, t }) {
   const { expandDisabled, collapseDisabled } = controlsOf(state, ids);
-  const button = (name, label, { disabled = false, pressed, title = label, action }) => h5("button", {
+  const button = (name, label, { disabled = false, pressed, title = label, action }) => h6("button", {
     type: "button",
     className: "sw-fl-btn",
     "data-act": name,
@@ -21354,8 +21728,8 @@ function Controls({ state, ids, dispatch, t }) {
     onClick: () => {
       if (!disabled) dispatch(action);
     }
-  }, h5(Icon, { name }));
-  return h5(
+  }, h6(Icon, { name }));
+  return h6(
     "span",
     { className: "sw-fl-ctl", role: "group", "aria-label": t("monitor.files.controls") },
     button("expand", t("monitor.files.expandAll"), { disabled: expandDisabled, action: { type: "expand", ids } }),
@@ -21365,161 +21739,161 @@ function Controls({ state, ids, dispatch, t }) {
 }
 function Path({ item, t }) {
   const { dir, base } = item.name;
-  return h5(
+  return h6(
     "span",
     { className: "sw-fl-path", title: item.path },
-    dir === "" ? null : h5("span", { className: "sw-fl-dir" }, dir),
-    h5("span", { className: "sw-fl-base" }, base),
-    item.tier === void 0 ? null : h5("span", { className: "sw-fl-tier", "data-tier": item.tier, title: t("monitor.files.tier", { tier: item.tier }) }, item.tier)
+    dir === "" ? null : h6("span", { className: "sw-fl-dir" }, dir),
+    h6("span", { className: "sw-fl-base" }, base),
+    item.tier === void 0 ? null : h6("span", { className: "sw-fl-tier", "data-tier": item.tier, title: t("monitor.files.tier", { tier: item.tier }) }, item.tier)
   );
 }
 function Preview({ item: { bar, stat } }) {
-  return h5(
+  return h6(
     "span",
     { className: "sw-fl-pv", "data-nobar": bar === null ? "" : void 0 },
-    bar === null ? null : h5(
+    bar === null ? null : h6(
       "span",
       { className: "sw-fl-bar", title: bar.title, "aria-hidden": "true" },
-      bar.marks.map((mark, at) => h5("i", { key: at, "data-x": mark.withdrawn ? "" : void 0, style: { left: `${mark.left}%`, width: `${mark.width}%` } }))
+      bar.marks.map((mark, at) => h6("i", { key: at, "data-x": mark.withdrawn ? "" : void 0, style: { left: `${mark.left}%`, width: `${mark.width}%` } }))
     ),
-    h5(
+    h6(
       "span",
       { className: "sw-fl-stat", "data-tone": toneOf(stat.empty?.tone) },
-      stat.empty === null ? [stat.segments === null ? null : h5("span", { key: "segments", className: "sw-fl-sg" }, `${stat.segments}${PART_SEPARATOR}`), stat.chars] : stat.empty.text
+      stat.empty === null ? [stat.segments === null ? null : h6("span", { key: "segments", className: "sw-fl-sg" }, `${stat.segments}${PART_SEPARATOR}`), stat.chars] : stat.empty.text
     )
   );
 }
 function FileBody({ item, id, wrap, t }) {
-  const rows = import_react4.default.useMemo(() => bodyRowsOf(item), [item]);
+  const rows = import_react5.default.useMemo(() => bodyRowsOf(item), [item]);
   const words = {
     gap: (range) => t("monitor.files.row.gap", { range }),
     withdrawn: (range, count) => t("monitor.files.row.withdrawn", { range, count })
   };
-  return h5(
+  return h6(
     "div",
     { id },
-    item.name.cut || item.meta !== "" ? h5("div", { className: "sw-fl-meta" }, item.name.cut ? h5("div", { className: "sw-fl-full" }, item.path) : null, item.meta) : null,
-    fileRows(h5, rows, words, wrap)
+    item.name.cut || item.meta !== "" ? h6("div", { className: "sw-fl-meta" }, item.name.cut ? h6("div", { className: "sw-fl-full" }, item.path) : null, item.meta) : null,
+    fileRows(h6, rows, words, wrap)
   );
 }
 function FileItem({ item, open, bodyId, wrap, dispatch, t }) {
-  return h5(
+  return h6(
     "div",
     { className: "sw-fl-item", "data-kind": "file", "data-open": open ? "" : void 0, "data-skill": item.skill ? "" : void 0 },
-    h5(
+    h6(
       "h4",
       { className: "sw-fl-fh" },
-      h5(
+      h6(
         "button",
         { type: "button", className: "sw-fl-fbtn", "aria-expanded": open, "aria-controls": open ? bodyId : void 0, onClick: () => dispatch({ type: "toggle", id: item.id }) },
-        h5(Chevron),
-        h5(Path, { item, t }),
-        h5("span", { className: "sw-fl-cnt" }, item.count.map(({ text, tone }) => h5("span", { key: text, "data-tone": toneOf(tone) }, text))),
-        h5(Preview, { item })
+        h6(Chevron),
+        h6(Path, { item, t }),
+        h6("span", { className: "sw-fl-cnt" }, item.count.map(({ text, tone }) => h6("span", { key: text, "data-tone": toneOf(tone) }, text))),
+        h6(Preview, { item })
       )
     ),
-    open ? h5(FileBody, { item, id: bodyId, wrap, t }) : null
+    open ? h6(FileBody, { item, id: bodyId, wrap, t }) : null
   );
 }
 function PlainItem({ item, t }) {
-  return h5(
+  return h6(
     "div",
     { className: "sw-fl-item", "data-kind": "plain", "data-removed": item.removed ? "" : void 0 },
-    h5(
+    h6(
       "div",
       { className: "sw-fl-plain" },
-      h5(Path, { item, t }),
-      h5("span", { className: "sw-fl-why", "data-tone": toneOf(item.tone), "data-long": item.long ? "" : void 0 }, item.why)
+      h6(Path, { item, t }),
+      h6("span", { className: "sw-fl-why", "data-tone": toneOf(item.tone), "data-long": item.long ? "" : void 0 }, item.why)
     )
   );
 }
 function Group({ group, state, baseId, dispatch, t }) {
   const open = isGroupOpen(state, group.id);
   const bodyId = `${baseId}-group-${group.id}`;
-  return h5(
+  return h6(
     "section",
     { className: "sw-fl-group", "data-group": group.id },
-    h5(
+    h6(
       "h3",
       { className: "sw-fl-gh" },
-      h5(
+      h6(
         "button",
         { type: "button", className: "sw-fl-gbtn", "aria-expanded": open, "aria-controls": open ? bodyId : void 0, onClick: () => dispatch({ type: "group", id: group.id }) },
-        h5(Chevron),
-        h5("span", { className: "sw-fl-lbl" }, group.label),
-        h5("span", { className: "sw-fl-gcnt" }, group.items.length)
+        h6(Chevron),
+        h6("span", { className: "sw-fl-lbl" }, group.label),
+        h6("span", { className: "sw-fl-gcnt" }, group.items.length)
       )
     ),
-    open ? h5("div", { id: bodyId }, group.items.map((item) => item.kind === "file" ? h5(FileItem, { key: item.id, item, open: isFileOpen(state, item.id), bodyId: `${baseId}-file-${item.id}`, wrap: state.wrap, dispatch, t }) : h5(PlainItem, { key: item.id, item, t }))) : null
+    open ? h6("div", { id: bodyId }, group.items.map((item) => item.kind === "file" ? h6(FileItem, { key: item.id, item, open: isFileOpen(state, item.id), bodyId: `${baseId}-file-${item.id}`, wrap: state.wrap, dispatch, t }) : h6(PlainItem, { key: item.id, item, t }))) : null
   );
 }
 function Foot({ foot, state, baseId, dispatch }) {
-  return h5("div", { className: "sw-fl-foot" }, foot.map(({ key, label, text, pre }) => {
+  return h6("div", { className: "sw-fl-foot" }, foot.map(({ key, label, text, pre }) => {
     const open = isFootOpen(state, key);
     const id = `${baseId}-foot-${key}`;
-    return h5(
+    return h6(
       "div",
       { key, className: "sw-fl-fold" },
-      h5("button", { type: "button", className: "sw-fl-foldbtn", "aria-expanded": open, "aria-controls": open ? id : void 0, onClick: () => dispatch({ type: "fold", key }) }, h5(Chevron), label),
-      open ? h5("div", { id, className: "sw-fl-foldbody" }, pre ? h5("pre", { className: "sw-mon-pre" }, text) : h5("p", null, text)) : null
+      h6("button", { type: "button", className: "sw-fl-foldbtn", "aria-expanded": open, "aria-controls": open ? id : void 0, onClick: () => dispatch({ type: "fold", key }) }, h6(Chevron), label),
+      open ? h6("div", { id, className: "sw-fl-foldbody" }, pre ? h6("pre", { className: "sw-mon-pre" }, text) : h6("p", null, text)) : null
     );
   }));
 }
 function FilesView({ model, state, dispatch, baseId = "sw-files", t }) {
   const ids = model.groups.flatMap((group) => group.items).filter((item) => item.kind === "file").map((item) => item.id);
-  return h5(
+  return h6(
     "div",
     { className: "sw-fl", "data-sw-files": model.mode },
-    h5(
+    h6(
       "div",
       { className: "sw-fl-head" },
-      h5("p", { className: "sw-fl-sum" }, model.summary.flatMap(({ text, tone }, at) => [at > 0 ? PART_SEPARATOR : null, h5("span", { key: at, "data-tone": toneOf(tone) }, text)])),
-      h5(Controls, { state, ids, dispatch, t }),
-      model.sub === null ? null : h5("p", { className: "sw-fl-sub" }, model.sub)
+      h6("p", { className: "sw-fl-sum" }, model.summary.flatMap(({ text, tone }, at) => [at > 0 ? PART_SEPARATOR : null, h6("span", { key: at, "data-tone": toneOf(tone) }, text)])),
+      h6(Controls, { state, ids, dispatch, t }),
+      model.sub === null ? null : h6("p", { className: "sw-fl-sub" }, model.sub)
     ),
-    h5("div", { className: "sw-fl-list" }, model.groups.map((group) => h5(Group, { key: group.id, group, state, baseId, dispatch, t }))),
-    model.foot.length === 0 ? null : h5(Foot, { foot: model.foot, state, baseId, dispatch })
+    h6("div", { className: "sw-fl-list" }, model.groups.map((group) => h6(Group, { key: group.id, group, state, baseId, dispatch, t }))),
+    model.foot.length === 0 ? null : h6(Foot, { foot: model.foot, state, baseId, dispatch })
   );
 }
 function CarriedFiles({ carried, t }) {
-  const model = import_react4.default.useMemo(() => carriedFilesOf(carried, t), [carried, t]);
-  const [state, dispatch] = import_react4.default.useReducer(reduceFiles, void 0, createFilesState);
-  return h5(FilesView, { model, state, dispatch, baseId: import_react4.default.useId(), t });
+  const model = import_react5.default.useMemo(() => carriedFilesOf(carried, t), [carried, t]);
+  const [state, dispatch] = import_react5.default.useReducer(reduceFiles, void 0, createFilesState);
+  return h6(FilesView, { model, state, dispatch, baseId: import_react5.default.useId(), t });
 }
 function ReadFiles({ files, tiersByPath, t }) {
-  const model = import_react4.default.useMemo(() => readFilesOf(files, t, { tiersByPath }), [files, tiersByPath, t]);
-  const [state, dispatch] = import_react4.default.useReducer(reduceFiles, void 0, createFilesState);
-  return h5(FilesView, { model, state, dispatch, baseId: import_react4.default.useId(), t });
+  const model = import_react5.default.useMemo(() => readFilesOf(files, t, { tiersByPath }), [files, tiersByPath, t]);
+  const [state, dispatch] = import_react5.default.useReducer(reduceFiles, void 0, createFilesState);
+  return h6(FilesView, { model, state, dispatch, baseId: import_react5.default.useId(), t });
 }
 
 // dsh/src/client/monitor-settlement.js
-var import_react7 = __toESM(require("react"), 1);
+var import_react8 = __toESM(require("react"), 1);
 
 // dsh/src/client/monitor-handle.js
-var import_react5 = __toESM(require("react"), 1);
+var import_react6 = __toESM(require("react"), 1);
 function useResult(handle) {
-  return import_react5.default.useSyncExternalStore(handle.subscribe, () => handle.result, () => handle.result);
+  return import_react6.default.useSyncExternalStore(handle.subscribe, () => handle.result, () => handle.result);
 }
 function useSettlementResult(monitor, handoffId) {
   return useResult(monitor.resource({ endpoint: "inner-monitor/settlement", handoff: handoffId }));
 }
-var h6 = import_react5.default.createElement;
+var h7 = import_react6.default.createElement;
 function Notice({ state, children }) {
-  return h6("p", { className: "sw-mon-notice", "data-sw-monitor-notice": state, role: "status" }, children);
+  return h7("p", { className: "sw-mon-notice", "data-sw-monitor-notice": state, role: "status" }, children);
 }
 function RecallNotice({ evidence, partial, priced = true, pending = false, t }) {
   const state = evidence.state === "pending" ? pending ? "pending" : null : evidence.state !== "ready" ? "unavailable" : !priced ? "unpriced" : partial ? "partial" : null;
-  return state === null ? null : h6(Notice, { state: `recall-${state}` }, t(`monitor.settlement.recall.${state}`));
+  return state === null ? null : h7(Notice, { state: `recall-${state}` }, t(`monitor.settlement.recall.${state}`));
 }
 
 // dsh/src/client/monitor-chart.js
-var import_react6 = __toESM(require("react"), 1);
-var h7 = import_react6.default.createElement;
-var Label = ({ x, y, anchor, className, children }) => h7("text", { className, x, y, textAnchor: anchor }, children);
+var import_react7 = __toESM(require("react"), 1);
+var h8 = import_react7.default.createElement;
+var Label = ({ x, y, anchor, className, children }) => h8("text", { className, x, y, textAnchor: anchor }, children);
 function useElementWidth() {
-  const [width, setWidth] = import_react6.default.useState(DEFAULT_CHART_WIDTH);
-  const observer = import_react6.default.useRef(null);
-  const ref = import_react6.default.useCallback((element) => {
+  const [width, setWidth] = import_react7.default.useState(DEFAULT_CHART_WIDTH);
+  const observer = import_react7.default.useRef(null);
+  const ref = import_react7.default.useCallback((element) => {
     observer.current?.disconnect();
     observer.current = null;
     if (element === null) return;
@@ -21928,87 +22302,87 @@ function reducePayback(state, action) {
 }
 
 // dsh/src/client/monitor-settlement.js
-var h8 = import_react7.default.createElement;
+var h9 = import_react8.default.createElement;
 var KEYS = ["actual", "needed", "missing", "surplus"];
 var percent = (value) => `${value}%`;
-var MarkLabel = ({ label }) => label === null ? null : h8(Label, { className: "sw-pb-lbl sw-pb-halo sw-pb-strong", x: label.x, y: label.y, anchor: label.anchor }, label.text);
+var MarkLabel = ({ label }) => label === null ? null : h9(Label, { className: "sw-pb-lbl sw-pb-halo sw-pb-strong", x: label.x, y: label.y, anchor: label.anchor }, label.text);
 function CurveImage({ geometry: g, label }) {
-  const clip = (id, { x, y, width, height }) => h8("clipPath", { id }, h8("rect", { x, y, width, height }));
-  return h8(
+  const clip = (id, { x, y, width, height }) => h9("clipPath", { id }, h9("rect", { x, y, width, height }));
+  return h9(
     "svg",
     { viewBox: `0 0 ${g.width} ${g.height}`, width: g.width, height: g.height, role: "img", "aria-label": label },
-    h8(
+    h9(
       "defs",
       null,
-      h8("pattern", { id: "sw-pb-hatch", width: 5, height: 5, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, h8("line", { className: "sw-pb-hatch-line", x1: 0, y1: 0, x2: 0, y2: 5 })),
+      h9("pattern", { id: "sw-pb-hatch", width: 5, height: 5, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, h9("line", { className: "sw-pb-hatch-line", x1: 0, y1: 0, x2: 0, y2: 5 })),
       clip("sw-pb-plot-clip", g.clips.plot),
       clip("sw-pb-above-clip", g.clips.above),
       clip("sw-pb-below-clip", g.clips.below)
     ),
-    g.ticks.map((tick) => h8(
-      import_react7.default.Fragment,
+    g.ticks.map((tick) => h9(
+      import_react8.default.Fragment,
       { key: tick.value },
-      tick.grid ? h8("line", { className: "sw-pb-grid", x1: g.gutter, x2: g.gutter + g.plotWidth, y1: tick.y, y2: tick.y }) : null,
-      tick.clip ? h8("line", { className: "sw-pb-clipline", x1: g.gutter, x2: g.gutter + g.plotWidth, y1: tick.y, y2: tick.y }) : null,
-      h8(Label, { className: "sw-pb-lbl", x: g.labelX, y: tick.y + 4, anchor: "end" }, tick.label)
+      tick.grid ? h9("line", { className: "sw-pb-grid", x1: g.gutter, x2: g.gutter + g.plotWidth, y1: tick.y, y2: tick.y }) : null,
+      tick.clip ? h9("line", { className: "sw-pb-clipline", x1: g.gutter, x2: g.gutter + g.plotWidth, y1: tick.y, y2: tick.y }) : null,
+      h9(Label, { className: "sw-pb-lbl", x: g.labelX, y: tick.y + 4, anchor: "end" }, tick.label)
     )),
-    h8(
+    h9(
       "g",
       { clipPath: "url(#sw-pb-plot-clip)" },
-      h8("path", { className: "sw-pb-gain", clipPath: "url(#sw-pb-above-clip)", d: g.area }),
-      h8("path", { className: "sw-pb-loss", fill: "url(#sw-pb-hatch)", clipPath: "url(#sw-pb-below-clip)", d: g.area }),
-      h8("path", { className: "sw-pb-curve", d: g.line })
+      h9("path", { className: "sw-pb-gain", clipPath: "url(#sw-pb-above-clip)", d: g.area }),
+      h9("path", { className: "sw-pb-loss", fill: "url(#sw-pb-hatch)", clipPath: "url(#sw-pb-below-clip)", d: g.area }),
+      h9("path", { className: "sw-pb-curve", d: g.line })
     ),
-    h8("line", { className: "sw-pb-zero", x1: g.gutter, x2: g.gutter + g.plotWidth, y1: g.zeroY, y2: g.zeroY }),
-    h8(Label, { className: "sw-pb-lbl", x: g.labelX, y: g.lane.labelY, anchor: "end" }, g.lane.label),
-    h8("rect", { className: "sw-pb-lane", x: g.gutter, y: g.lane.y, width: g.plotWidth, height: g.lane.height }),
-    g.lane.seals.map((x, at) => h8("line", { key: at, className: "sw-pb-seal", x1: x, x2: x, y1: g.lane.y + 1, y2: g.lane.y + g.lane.height - 1 })),
-    h8("circle", { className: "sw-pb-pt", cx: g.lowest.x, cy: g.lowest.y, r: 3 }),
-    h8(MarkLabel, { label: g.lowest.label }),
-    g.end.above ? h8("path", { className: "sw-pb-pt", d: g.end.arrow }) : h8("circle", { className: "sw-pb-pt", cx: g.end.x, cy: g.end.y, r: 3 }),
-    h8(MarkLabel, { label: g.end.label }),
-    h8(Label, { className: "sw-pb-lbl sw-pb-xlbl", x: g.steps.unitX, y: g.steps.y }, g.steps.unit),
-    g.steps.ticks.map((tick) => h8(Label, { key: tick.label, className: "sw-pb-lbl sw-pb-xlbl", x: tick.x, y: g.steps.y, anchor: "middle" }, tick.label))
+    h9("line", { className: "sw-pb-zero", x1: g.gutter, x2: g.gutter + g.plotWidth, y1: g.zeroY, y2: g.zeroY }),
+    h9(Label, { className: "sw-pb-lbl", x: g.labelX, y: g.lane.labelY, anchor: "end" }, g.lane.label),
+    h9("rect", { className: "sw-pb-lane", x: g.gutter, y: g.lane.y, width: g.plotWidth, height: g.lane.height }),
+    g.lane.seals.map((x, at) => h9("line", { key: at, className: "sw-pb-seal", x1: x, x2: x, y1: g.lane.y + 1, y2: g.lane.y + g.lane.height - 1 })),
+    h9("circle", { className: "sw-pb-pt", cx: g.lowest.x, cy: g.lowest.y, r: 3 }),
+    h9(MarkLabel, { label: g.lowest.label }),
+    g.end.above ? h9("path", { className: "sw-pb-pt", d: g.end.arrow }) : h9("circle", { className: "sw-pb-pt", cx: g.end.x, cy: g.end.y, r: 3 }),
+    h9(MarkLabel, { label: g.end.label }),
+    h9(Label, { className: "sw-pb-lbl sw-pb-xlbl", x: g.steps.unitX, y: g.steps.y }, g.steps.unit),
+    g.steps.ticks.map((tick) => h9(Label, { key: tick.label, className: "sw-pb-lbl sw-pb-xlbl", x: tick.x, y: g.steps.y, anchor: "middle" }, tick.label))
   );
 }
 function Curve({ model, geometry, state, dispatch, chartRef, t }) {
-  return h8(
-    import_react7.default.Fragment,
+  return h9(
+    import_react8.default.Fragment,
     null,
-    h8(
+    h9(
       "div",
       { className: "sw-pb-cap" },
-      h8("span", { className: "sw-pb-cap-k" }, t("monitor.payback.curve")),
-      model.chart.clippable ? h8("button", { type: "button", className: "sw-pb-axisbtn", "aria-pressed": state.full, onClick: () => dispatch({ type: "axis" }) }, t(state.full ? "monitor.payback.axis.full" : "monitor.payback.axis.clipped")) : null
+      h9("span", { className: "sw-pb-cap-k" }, t("monitor.payback.curve")),
+      model.chart.clippable ? h9("button", { type: "button", className: "sw-pb-axisbtn", "aria-pressed": state.full, onClick: () => dispatch({ type: "axis" }) }, t(state.full ? "monitor.payback.axis.full" : "monitor.payback.axis.clipped")) : null
     ),
-    h8("div", { className: "sw-pb-chart", ref: chartRef }, h8(CurveImage, { geometry, label: model.chart.label })),
-    geometry.clipNote === null ? null : h8("p", { className: "sw-pb-note" }, geometry.clipNote)
+    h9("div", { className: "sw-pb-chart", ref: chartRef }, h9(CurveImage, { geometry, label: model.chart.label })),
+    geometry.clipNote === null ? null : h9("p", { className: "sw-pb-note" }, geometry.clipNote)
   );
 }
 function Plot({ plot }) {
-  return h8(
+  return h9(
     "span",
     { className: "sw-pb-plot", "aria-hidden": "true" },
-    h8("i", { className: "sw-pb-line", style: { width: percent(plot.end) } }),
-    plot.surplus === null ? null : h8("i", { className: "sw-pb-surplus", style: { left: percent(plot.surplus.left), width: percent(plot.surplus.width) } }),
-    h8("b", { className: "sw-pb-end", style: { left: percent(plot.end) } }),
-    plot.missing === null ? null : h8("i", { className: "sw-pb-missing", style: { left: percent(plot.missing.left), width: percent(plot.missing.width) } }),
+    h9("i", { className: "sw-pb-line", style: { width: percent(plot.end) } }),
+    plot.surplus === null ? null : h9("i", { className: "sw-pb-surplus", style: { left: percent(plot.surplus.left), width: percent(plot.surplus.width) } }),
+    h9("b", { className: "sw-pb-end", style: { left: percent(plot.end) } }),
+    plot.missing === null ? null : h9("i", { className: "sw-pb-missing", style: { left: percent(plot.missing.left), width: percent(plot.missing.width) } }),
     plot.beyond === null ? null : [
-      h8("i", { key: "run", className: "sw-pb-missing", style: { left: percent(plot.beyond.left), right: "7px" } }),
-      h8("b", { key: "arrow", className: "sw-pb-arrow" }),
-      h8("em", { key: "number", className: "sw-pb-over" }, plot.beyond.label)
+      h9("i", { key: "run", className: "sw-pb-missing", style: { left: percent(plot.beyond.left), right: "7px" } }),
+      h9("b", { key: "arrow", className: "sw-pb-arrow" }),
+      h9("em", { key: "number", className: "sw-pb-over" }, plot.beyond.label)
     ],
-    plot.diamond === null ? null : h8("b", { className: "sw-pb-dia", style: { left: percent(plot.diamond) } }),
-    plot.unbounded ? h8("em", { className: "sw-pb-inf", style: { left: percent(plot.end) } }, UNBOUNDED) : null
+    plot.diamond === null ? null : h9("b", { className: "sw-pb-dia", style: { left: percent(plot.diamond) } }),
+    plot.unbounded ? h9("em", { className: "sw-pb-inf", style: { left: percent(plot.end) } }, UNBOUNDED) : null
   );
 }
 function Row({ row: row2, t }) {
-  const number = (key) => h8("span", { className: "sw-pb-num", "data-muted": row2.unknown ? "" : void 0 }, h8("small", null, t(`monitor.payback.col.${key}`)), row2.cells[key]);
-  return h8(
+  const number = (key) => h9("span", { className: "sw-pb-num", "data-muted": row2.unknown ? "" : void 0 }, h9("small", null, t(`monitor.payback.col.${key}`)), row2.cells[key]);
+  return h9(
     "li",
     { className: "sw-pb-li", "data-unknown": row2.unknown ? "" : void 0, "aria-label": row2.label },
-    h8("span", { className: "sw-pb-id" }, `#${row2.ordinal}`),
-    h8(Plot, { plot: row2.plot }),
+    h9("span", { className: "sw-pb-id" }, `#${row2.ordinal}`),
+    h9(Plot, { plot: row2.plot }),
     number("actual"),
     number("needed"),
     number("gap")
@@ -22016,101 +22390,101 @@ function Row({ row: row2, t }) {
 }
 function Rows({ model, state, dispatch, t }) {
   const { mid, end } = model.axis;
-  return h8(
+  return h9(
     "div",
     { className: "sw-pb-rows" },
-    h8("div", { className: "sw-pb-keys", "aria-hidden": "true" }, KEYS.map((key) => h8("span", { key }, h8("i", { className: "sw-pb-key", "data-key": key }), t(`monitor.payback.legend.${key}`)))),
-    h8(
+    h9("div", { className: "sw-pb-keys", "aria-hidden": "true" }, KEYS.map((key) => h9("span", { key }, h9("i", { className: "sw-pb-key", "data-key": key }), t(`monitor.payback.legend.${key}`)))),
+    h9(
       "div",
       { className: "sw-pb-sort" },
-      h8("span", null, t("monitor.payback.sort")),
-      ["ordinal", "gap"].map((sort) => h8("button", { key: sort, type: "button", className: "sw-pb-sortbtn", "aria-pressed": state.sort === sort, onClick: () => dispatch({ type: "sort", sort }) }, t(`monitor.payback.sort.${sort}`)))
+      h9("span", null, t("monitor.payback.sort")),
+      ["ordinal", "gap"].map((sort) => h9("button", { key: sort, type: "button", className: "sw-pb-sortbtn", "aria-pressed": state.sort === sort, onClick: () => dispatch({ type: "sort", sort }) }, t(`monitor.payback.sort.${sort}`)))
     ),
-    h8(
+    h9(
       "div",
       { className: "sw-pb-axis", role: "presentation" },
-      h8("span", { className: "sw-pb-idh" }, t("monitor.payback.col.ordinal")),
-      h8(
+      h9("span", { className: "sw-pb-idh" }, t("monitor.payback.col.ordinal")),
+      h9(
         "span",
         { className: "sw-pb-ax", "aria-hidden": "true" },
-        h8("span", { className: "sw-pb-tick sw-pb-t0" }, "0"),
-        h8("span", { className: "sw-pb-tick sw-pb-t1" }, mid),
-        h8("span", { className: "sw-pb-tick sw-pb-t2" }, end)
+        h9("span", { className: "sw-pb-tick sw-pb-t0" }, "0"),
+        h9("span", { className: "sw-pb-tick sw-pb-t1" }, mid),
+        h9("span", { className: "sw-pb-tick sw-pb-t2" }, end)
       ),
-      h8("span", { className: "sw-pb-num" }, t("monitor.payback.col.actual")),
-      h8("span", { className: "sw-pb-num" }, t("monitor.payback.col.needed")),
-      h8("span", { className: "sw-pb-num", title: t("monitor.payback.col.gap.title") }, t("monitor.payback.col.gap"))
+      h9("span", { className: "sw-pb-num" }, t("monitor.payback.col.actual")),
+      h9("span", { className: "sw-pb-num" }, t("monitor.payback.col.needed")),
+      h9("span", { className: "sw-pb-num", title: t("monitor.payback.col.gap.title") }, t("monitor.payback.col.gap"))
     ),
-    h8(
+    h9(
       "ul",
       { className: "sw-pb-list", role: "list", "aria-label": t("monitor.payback.list", { epoch: model.epoch }) },
-      sortRows(model.rows, state.sort).map((row2) => h8(Row, { key: row2.ordinal, row: row2, t }))
+      sortRows(model.rows, state.sort).map((row2) => h9(Row, { key: row2.ordinal, row: row2, t }))
     )
   );
 }
 function Appendix({ appendix: { equations, head, rows }, t }) {
-  return h8(
+  return h9(
     "details",
     { className: "sw-pb-table" },
-    h8("summary", null, t("monitor.payback.table")),
-    h8(
+    h9("summary", null, t("monitor.payback.table")),
+    h9(
       "table",
       { className: "sw-pb-equations", "aria-label": t("monitor.payback.table.formula") },
-      h8("tbody", null, equations.map(([left, sign2, right]) => h8(
+      h9("tbody", null, equations.map(([left, sign2, right]) => h9(
         "tr",
         { key: left },
-        h8("th", { scope: "row" }, left),
-        h8("td", null, sign2),
-        h8("td", null, right)
+        h9("th", { scope: "row" }, left),
+        h9("td", null, sign2),
+        h9("td", null, right)
       )))
     ),
-    h8(
+    h9(
       "div",
       { className: "sw-pb-scroll", role: "region", tabIndex: 0, "aria-label": t("monitor.payback.table.label") },
-      h8(
+      h9(
         "table",
         { className: "sw-pb-tbl", "aria-label": t("monitor.payback.table.seals") },
-        h8("thead", null, h8("tr", null, head.map((text) => h8("th", { key: text, scope: "col" }, text)))),
-        h8("tbody", null, rows.map(({ cells: [seal, ...figures], unknown }) => h8(
+        h9("thead", null, h9("tr", null, head.map((text) => h9("th", { key: text, scope: "col" }, text)))),
+        h9("tbody", null, rows.map(({ cells: [seal, ...figures], unknown }) => h9(
           "tr",
           { key: seal, "data-unknown": unknown ? "" : void 0 },
-          h8("th", { scope: "row" }, seal),
-          figures.map((text, at) => h8("td", { key: at }, text))
+          h9("th", { scope: "row" }, seal),
+          figures.map((text, at) => h9("td", { key: at }, text))
         )))
       )
     )
   );
 }
 function PaybackView({ model, state, dispatch, width, chartRef, notice: notice2, t }) {
-  const share = model.evidence.state !== "ready" ? null : h8("p", { className: "sw-pb-share" }, model.share === null ? t("monitor.payback.share.none") : t("monitor.payback.share", { percent: model.share.percent, pure: model.share.pure, judged: model.share.judged }));
-  if (!model.adjusted) return h8("div", { className: "sw-pb" }, notice2, share);
+  const share = model.evidence.state !== "ready" ? null : h9("p", { className: "sw-pb-share" }, model.share === null ? t("monitor.payback.share.none") : t("monitor.payback.share", { percent: model.share.percent, pure: model.share.pure, judged: model.share.judged }));
+  if (!model.adjusted) return h9("div", { className: "sw-pb" }, notice2, share);
   const geometry = curveGeometryOf(model.curve, width, model.chart.clippable && !state.full, t, model.current);
-  return h8(
+  return h9(
     "div",
     { className: "sw-pb" },
-    h8("p", { className: "sw-pb-head" }, model.header.map((text, at) => h8("span", { key: at }, at < model.header.length - 1 ? `${text}${PART_SEPARATOR.trimEnd()}` : text))),
+    h9("p", { className: "sw-pb-head" }, model.header.map((text, at) => h9("span", { key: at }, at < model.header.length - 1 ? `${text}${PART_SEPARATOR.trimEnd()}` : text))),
     notice2,
     share,
-    h8("div", { className: "sw-pb-facts" }, model.facts.map((text, at) => h8("p", { key: at }, text))),
-    h8(Curve, { model, geometry, state, dispatch, chartRef, t }),
-    h8(Rows, { model, state, dispatch, t }),
-    h8(Appendix, { appendix: model.appendix, t }),
-    h8("div", { className: "sw-pb-pin" }, h8("p", { className: "sw-pb-unit" }, t("monitor.settlement.unit")))
+    h9("div", { className: "sw-pb-facts" }, model.facts.map((text, at) => h9("p", { key: at }, text))),
+    h9(Curve, { model, geometry, state, dispatch, chartRef, t }),
+    h9(Rows, { model, state, dispatch, t }),
+    h9(Appendix, { appendix: model.appendix, t }),
+    h9("div", { className: "sw-pb-pin" }, h9("p", { className: "sw-pb-unit" }, t("monitor.settlement.unit")))
   );
 }
 function PaybackPage({ settlement, monitor, handoffId, t }) {
   const result = useSettlementResult(monitor, handoffId);
-  return h8(PaybackReport, { model: settlementPageOf(settlement, t, result), t });
+  return h9(PaybackReport, { model: settlementPageOf(settlement, t, result), t });
 }
 function PaybackReport({ model, t }) {
-  const [state, dispatch] = import_react7.default.useReducer(reducePayback, void 0, createPaybackState);
+  const [state, dispatch] = import_react8.default.useReducer(reducePayback, void 0, createPaybackState);
   const [chartRef, width] = useElementWidth();
-  const notice2 = h8(RecallNotice, { evidence: model.evidence, partial: model.recallPartial, priced: model.priced, pending: true, t });
-  return h8(PaybackView, { model, state, dispatch, width, chartRef, notice: notice2, t });
+  const notice2 = h9(RecallNotice, { evidence: model.evidence, partial: model.recallPartial, priced: model.priced, pending: true, t });
+  return h9(PaybackView, { model, state, dispatch, width, chartRef, notice: notice2, t });
 }
 
 // dsh/src/client/monitor-context.js
-var import_react8 = __toESM(require("react"), 1);
+var import_react9 = __toESM(require("react"), 1);
 
 // dsh/src/client/monitor-context-model.js
 var PERCENT5 = 100;
@@ -22437,13 +22811,13 @@ function reduceContext(state, action) {
 }
 
 // dsh/src/client/monitor-context.js
-var h9 = import_react8.default.createElement;
+var h10 = import_react9.default.createElement;
 var PERCENT6 = 100;
 var SHARE_INPUT_ID = "sw-cx-share";
 var TRACK_HEIGHT = 20;
 var AXIS_HEIGHT = 18;
 var EXCERPT_CHARS = 280;
-var MarkLabel2 = ({ label, className }) => h9(Label, { className: `sw-cx-halo ${className}`, x: label.x, y: label.y, anchor: label.anchor }, label.text);
+var MarkLabel2 = ({ label, className }) => h10(Label, { className: `sw-cx-halo ${className}`, x: label.x, y: label.y, anchor: label.anchor }, label.text);
 function StockChart({ stock, geometry: g, cursor, shown, dispatch, t }) {
   const { series } = stock;
   const place = (event) => {
@@ -22451,7 +22825,7 @@ function StockChart({ stock, geometry: g, cursor, shown, dispatch, t }) {
     return callAtX(g, series, (event.clientX - box.left) * g.width / box.width);
   };
   const marker = cursorOf(g, shown);
-  return h9(
+  return h10(
     "svg",
     {
       className: "sw-cx-svg",
@@ -22472,55 +22846,55 @@ function StockChart({ stock, geometry: g, cursor, shown, dispatch, t }) {
         dispatch({ type: "leave" });
       }
     },
-    h9("rect", { className: "sw-cx-plotbg", x: g.left, y: g.plotTop, width: g.plotWidth, height: g.plotHeight }),
-    g.ticks.map((tick) => h9(
-      import_react8.default.Fragment,
+    h10("rect", { className: "sw-cx-plotbg", x: g.left, y: g.plotTop, width: g.plotWidth, height: g.plotHeight }),
+    g.ticks.map((tick) => h10(
+      import_react9.default.Fragment,
       { key: tick.value },
-      h9("line", { className: "sw-cx-grid", x1: g.left, y1: tick.y, x2: g.left + g.plotWidth, y2: tick.y }),
-      h9(Label, { className: "sw-cx-lbl", x: g.left - 4, y: tick.y + 4, anchor: "end" }, tick.label)
+      h10("line", { className: "sw-cx-grid", x1: g.left, y1: tick.y, x2: g.left + g.plotWidth, y2: tick.y }),
+      h10(Label, { className: "sw-cx-lbl", x: g.left - 4, y: tick.y + 4, anchor: "end" }, tick.label)
     )),
-    h9(Label, { className: "sw-cx-lbl", x: g.left, y: g.plotTop - 4 }, t("monitor.context.chart.y")),
-    g.seals.map((seal) => h9(
-      import_react8.default.Fragment,
+    h10(Label, { className: "sw-cx-lbl", x: g.left, y: g.plotTop - 4 }, t("monitor.context.chart.y")),
+    g.seals.map((seal) => h10(
+      import_react9.default.Fragment,
       { key: seal.at },
-      h9("line", { className: "sw-cx-sealline", x1: seal.x, y1: g.plotTop, x2: seal.x, y2: g.foot }),
-      h9("line", { className: "sw-cx-seal", x1: seal.x, y1: g.foot, x2: seal.x, y2: g.sealTickTop })
+      h10("line", { className: "sw-cx-sealline", x1: seal.x, y1: g.plotTop, x2: seal.x, y2: g.foot }),
+      h10("line", { className: "sw-cx-seal", x1: seal.x, y1: g.foot, x2: seal.x, y2: g.sealTickTop })
     )),
-    g.line === null ? null : h9(
-      import_react8.default.Fragment,
+    g.line === null ? null : h10(
+      import_react9.default.Fragment,
       null,
-      h9("line", { className: "sw-cx-warnline", x1: g.left, y1: g.line.y, x2: g.left + g.plotWidth, y2: g.line.y }),
-      h9(MarkLabel2, { label: g.line.label, className: "sw-cx-warn" })
+      h10("line", { className: "sw-cx-warnline", x1: g.left, y1: g.line.y, x2: g.left + g.plotWidth, y2: g.line.y }),
+      h10(MarkLabel2, { label: g.line.label, className: "sw-cx-warn" })
     ),
-    h9("path", { className: "sw-cx-actual", d: g.actual }),
-    h9(
+    h10("path", { className: "sw-cx-actual", d: g.actual }),
+    h10(
       "svg",
       { x: g.left, y: g.plotTop, width: g.plotWidth, height: g.plotHeight, viewBox: `${g.left} ${g.plotTop} ${g.plotWidth} ${g.plotHeight}`, overflow: "hidden", "aria-hidden": "true" },
-      h9("path", { className: "sw-cx-uncompressed", d: g.uncompressed })
+      h10("path", { className: "sw-cx-uncompressed", d: g.uncompressed })
     ),
-    g.uncompressedCross === null ? null : h9(
-      import_react8.default.Fragment,
+    g.uncompressedCross === null ? null : h10(
+      import_react9.default.Fragment,
       null,
-      h9("path", { className: "sw-cx-xmark", d: g.uncompressedCross.d }),
-      h9(MarkLabel2, { label: g.uncompressedCross.label, className: "sw-cx-biz" })
+      h10("path", { className: "sw-cx-xmark", d: g.uncompressedCross.d }),
+      h10(MarkLabel2, { label: g.uncompressedCross.label, className: "sw-cx-biz" })
     ),
-    g.actualCross === null ? null : h9(
-      import_react8.default.Fragment,
+    g.actualCross === null ? null : h10(
+      import_react9.default.Fragment,
       null,
-      h9("circle", { className: "sw-cx-actualcross", cx: g.actualCross.x, cy: g.actualCross.y, r: 3.5 }),
-      h9(MarkLabel2, { label: g.actualCross.label, className: "sw-cx-ink" })
+      h10("circle", { className: "sw-cx-actualcross", cx: g.actualCross.x, cy: g.actualCross.y, r: 3.5 }),
+      h10(MarkLabel2, { label: g.actualCross.label, className: "sw-cx-ink" })
     ),
-    g.rings.map((ring2) => h9("circle", { key: ring2.at, className: "sw-cx-ring", cx: ring2.x, cy: ring2.y, r: 6, "aria-hidden": "true" })),
-    h9("path", { className: "sw-cx-axis", d: g.axisPath }),
-    g.xTicks.map((tick) => h9(
-      import_react8.default.Fragment,
+    g.rings.map((ring2) => h10("circle", { key: ring2.at, className: "sw-cx-ring", cx: ring2.x, cy: ring2.y, r: 6, "aria-hidden": "true" })),
+    h10("path", { className: "sw-cx-axis", d: g.axisPath }),
+    g.xTicks.map((tick) => h10(
+      import_react9.default.Fragment,
       { key: tick.label },
-      h9("line", { className: "sw-cx-grid", x1: tick.x, y1: g.foot, x2: tick.x, y2: g.xAxis.tickEnd }),
-      h9(Label, { className: "sw-cx-lbl", x: tick.x, y: g.xAxis.labelY, anchor: "middle" }, tick.label)
+      h10("line", { className: "sw-cx-grid", x1: tick.x, y1: g.foot, x2: tick.x, y2: g.xAxis.tickEnd }),
+      h10(Label, { className: "sw-cx-lbl", x: tick.x, y: g.xAxis.labelY, anchor: "middle" }, tick.label)
     )),
-    h9(Label, { className: "sw-cx-lbl", x: g.xUnit.x, y: g.xUnit.y, anchor: "end" }, g.xUnit.text),
-    g.seals.map((seal) => h9("rect", { key: seal.at, className: "sw-cx-sealhit", x: seal.x - g.sealHit.width / 2, y: g.sealHit.y, width: g.sealHit.width, height: g.sealHit.height, onClick: () => dispatch({ type: "cursor", at: seal.land }) })),
-    h9("rect", {
+    h10(Label, { className: "sw-cx-lbl", x: g.xUnit.x, y: g.xUnit.y, anchor: "end" }, g.xUnit.text),
+    g.seals.map((seal) => h10("rect", { key: seal.at, className: "sw-cx-sealhit", x: seal.x - g.sealHit.width / 2, y: g.sealHit.y, width: g.sealHit.width, height: g.sealHit.height, onClick: () => dispatch({ type: "cursor", at: seal.land }) })),
+    h10("rect", {
       className: "sw-cx-hit",
       x: g.hit.x,
       y: g.hit.y,
@@ -22529,138 +22903,138 @@ function StockChart({ stock, geometry: g, cursor, shown, dispatch, t }) {
       onPointerMove: (event) => dispatch({ type: "hover", at: place(event) }),
       onClick: (event) => dispatch({ type: "cursor", at: place(event) })
     }),
-    marker === null ? null : h9(
+    marker === null ? null : h10(
       "g",
       { className: "sw-cx-curg", pointerEvents: "none" },
-      h9("line", { className: "sw-cx-cur", x1: marker.x, y1: g.plotTop, x2: marker.x, y2: g.foot }),
-      marker.uncompressedY === null ? null : h9("circle", { className: "sw-cx-curdot sw-cx-curp", cx: marker.x, cy: marker.uncompressedY, r: 3.2 }),
-      h9("circle", { className: "sw-cx-curdot", cx: marker.x, cy: marker.y, r: 3.2 })
+      h10("line", { className: "sw-cx-cur", x1: marker.x, y1: g.plotTop, x2: marker.x, y2: g.foot }),
+      marker.uncompressedY === null ? null : h10("circle", { className: "sw-cx-curdot sw-cx-curp", cx: marker.x, cy: marker.uncompressedY, r: 3.2 }),
+      h10("circle", { className: "sw-cx-curdot", cx: marker.x, cy: marker.y, r: 3.2 })
     )
   );
 }
 function Legend2({ t }) {
-  const swatch = (width, height, className, d) => h9("svg", { width, height, "aria-hidden": "true" }, h9("path", { className: `sw-cx-sw ${className}`, d }));
-  return h9(
+  const swatch = (width, height, className, d) => h10("svg", { width, height, "aria-hidden": "true" }, h10("path", { className: `sw-cx-sw ${className}`, d }));
+  return h10(
     "ul",
     { className: "sw-cx-legend", "aria-label": t("monitor.context.legend") },
-    h9("li", null, swatch(20, 8, "sw-cx-sw-actual", "M0 4 H20"), t("monitor.context.legend.actual")),
-    h9("li", null, swatch(20, 8, "sw-cx-sw-uncompressed", "M0 4 H20"), t("monitor.context.legend.uncompressed"), " ", h9("span", { className: "sw-cx-assume" }, t("monitor.context.legend.assumption"))),
-    h9("li", null, swatch(14, 12, "sw-cx-sw-seal", "M7 0 V10"), t("monitor.context.seal"))
+    h10("li", null, swatch(20, 8, "sw-cx-sw-actual", "M0 4 H20"), t("monitor.context.legend.actual")),
+    h10("li", null, swatch(20, 8, "sw-cx-sw-uncompressed", "M0 4 H20"), t("monitor.context.legend.uncompressed"), " ", h10("span", { className: "sw-cx-assume" }, t("monitor.context.legend.assumption"))),
+    h10("li", null, swatch(14, 12, "sw-cx-sw-seal", "M7 0 V10"), t("monitor.context.seal"))
   );
 }
 function Readout({ lines }) {
-  return h9(
+  return h10(
     "div",
     { className: "sw-cx-read", "aria-live": "polite" },
-    h9("span", { className: "sw-cx-r sw-cx-r1" }, lines[0]),
-    h9("span", { className: "sw-cx-r" }, lines[1]),
-    h9("span", { className: "sw-cx-r" }, lines[2])
+    h10("span", { className: "sw-cx-r sw-cx-r1" }, lines[0]),
+    h10("span", { className: "sw-cx-r" }, lines[1]),
+    h10("span", { className: "sw-cx-r" }, lines[2])
   );
 }
 function StockBlock({ stock, geometry, cursor, shown, chartRef, dispatch, t }) {
   const step = (direction) => () => {
     dispatch({ type: "cursor", at: sealStepAt(stock.series, shown, direction) });
   };
-  const button = (direction, label, text) => h9("button", { type: "button", className: "sw-cx-btn", "aria-label": t(label), onClick: step(direction) }, text);
-  return h9(
-    import_react8.default.Fragment,
+  const button = (direction, label, text) => h10("button", { type: "button", className: "sw-cx-btn", "aria-label": t(label), onClick: step(direction) }, text);
+  return h10(
+    import_react9.default.Fragment,
     null,
-    h9("div", { className: "sw-cx-h" }, h9("h3", null, t("monitor.context.stock")), h9("span", { className: "sw-cx-tag" }, button(-1, "monitor.context.seal.prev", "\u2039"), ` ${t("monitor.context.seal")} `, button(1, "monitor.context.seal.next", "\u203A"))),
-    h9("div", { className: "sw-cx-facts" }, h9("span", null, stock.facts)),
-    h9("p", { className: "sw-cx-hint" }, t("monitor.context.read.hint")),
-    h9("div", { className: "sw-cx-chartbox", ref: chartRef }, h9(StockChart, { stock, geometry, cursor, shown, dispatch, t })),
-    h9(Legend2, { t })
+    h10("div", { className: "sw-cx-h" }, h10("h3", null, t("monitor.context.stock")), h10("span", { className: "sw-cx-tag" }, button(-1, "monitor.context.seal.prev", "\u2039"), ` ${t("monitor.context.seal")} `, button(1, "monitor.context.seal.next", "\u203A"))),
+    h10("div", { className: "sw-cx-facts" }, h10("span", null, stock.facts)),
+    h10("p", { className: "sw-cx-hint" }, t("monitor.context.read.hint")),
+    h10("div", { className: "sw-cx-chartbox", ref: chartRef }, h10(StockChart, { stock, geometry, cursor, shown, dispatch, t })),
+    h10(Legend2, { t })
   );
 }
 function LamChart({ geometry: g, t }) {
-  return h9(
+  return h10(
     "svg",
     { width: g.width, height: g.height, viewBox: `0 0 ${g.width} ${g.height}`, "aria-hidden": "true" },
-    g.grid.map((tick) => h9(
-      import_react8.default.Fragment,
+    g.grid.map((tick) => h10(
+      import_react9.default.Fragment,
       { key: tick.label },
-      h9("line", { className: "sw-cx-lax", x1: tick.x, y1: g.guide.top, x2: tick.x, y2: g.guide.bottom }),
-      h9(Label, { className: "sw-cx-ll", x: tick.x, y: g.height - 16, anchor: tick.anchor }, tick.label)
+      h10("line", { className: "sw-cx-lax", x1: tick.x, y1: g.guide.top, x2: tick.x, y2: g.guide.bottom }),
+      h10(Label, { className: "sw-cx-ll", x: tick.x, y: g.height - 16, anchor: tick.anchor }, tick.label)
     )),
-    h9(Label, { className: "sw-cx-ll", x: g.title.x, y: g.title.y, anchor: "middle" }, t("monitor.context.cache.axis")),
-    h9("line", { className: "sw-cx-zero", x1: g.zero.x1, y1: g.zero.y, x2: g.zero.x2, y2: g.zero.y }),
-    h9(Label, { className: "sw-cx-ll", x: g.zero.labelX, y: g.zero.labelY }, "0"),
-    g.segments.map((segment) => h9("polyline", { key: segment.tone, className: `sw-cx-net sw-cx-${segment.tone}`, points: segment.points })),
-    g.crossing === null ? null : h9(
-      import_react8.default.Fragment,
+    h10(Label, { className: "sw-cx-ll", x: g.title.x, y: g.title.y, anchor: "middle" }, t("monitor.context.cache.axis")),
+    h10("line", { className: "sw-cx-zero", x1: g.zero.x1, y1: g.zero.y, x2: g.zero.x2, y2: g.zero.y }),
+    h10(Label, { className: "sw-cx-ll", x: g.zero.labelX, y: g.zero.labelY }, "0"),
+    g.segments.map((segment) => h10("polyline", { key: segment.tone, className: `sw-cx-net sw-cx-${segment.tone}`, points: segment.points })),
+    g.crossing === null ? null : h10(
+      import_react9.default.Fragment,
       null,
-      h9("line", { className: "sw-cx-guide", x1: g.crossing.x, y1: g.crossing.y, x2: g.crossing.x, y2: g.guide.bottom }),
-      h9("path", { className: "sw-cx-star", d: g.crossing.d })
+      h10("line", { className: "sw-cx-guide", x1: g.crossing.x, y1: g.crossing.y, x2: g.crossing.x, y2: g.guide.bottom }),
+      h10("path", { className: "sw-cx-star", d: g.crossing.d })
     ),
-    g.ends.map((end) => h9(
-      import_react8.default.Fragment,
+    g.ends.map((end) => h10(
+      import_react9.default.Fragment,
       { key: end.kind },
-      h9("circle", { className: end.kind === "none" ? "sw-cx-pt-m" : "sw-cx-pt-f", cx: end.x, cy: end.y, r: end.r }),
-      h9(Label, { className: "sw-cx-ll sw-cx-pri", x: end.label.x, y: end.label.y, anchor: end.label.anchor }, end.label.text)
+      h10("circle", { className: end.kind === "none" ? "sw-cx-pt-m" : "sw-cx-pt-f", cx: end.x, cy: end.y, r: end.r }),
+      h10(Label, { className: "sw-cx-ll sw-cx-pri", x: end.label.x, y: end.label.y, anchor: end.label.anchor }, end.label.text)
     )),
-    g.cursor === null ? null : h9(
-      import_react8.default.Fragment,
+    g.cursor === null ? null : h10(
+      import_react9.default.Fragment,
       null,
-      h9("line", { className: "sw-cx-guide", x1: g.cursor.x, y1: g.guide.top, x2: g.cursor.x, y2: g.guide.bottom }),
-      h9("circle", { className: "sw-cx-lamcursor", cx: g.cursor.x, cy: g.cursor.y, r: 3.5 })
+      h10("line", { className: "sw-cx-guide", x1: g.cursor.x, y1: g.guide.top, x2: g.cursor.x, y2: g.guide.bottom }),
+      h10("circle", { className: "sw-cx-lamcursor", cx: g.cursor.x, cy: g.cursor.y, r: 3.5 })
     )
   );
 }
 function RowCells({ row: row2 }) {
   return row2.known ? [
-    h9("span", { key: "n" }, `#${row2.ordinal}`),
-    h9("span", { key: "bar", className: "sw-cx-bar", "aria-hidden": "true" }, h9("i", { style: { width: `${row2.bar}%` } })),
-    h9("span", { key: "rebuild" }, row2.rebuild),
-    h9("span", { key: "share", title: row2.share.title }, row2.share.text)
-  ] : [h9("span", { key: "n" }, `#${row2.ordinal}`), h9("span", { key: "bar" }), h9("span", { key: "rebuild" }, NOT_AVAILABLE), h9("span", { key: "share" }, NOT_AVAILABLE)];
+    h10("span", { key: "n" }, `#${row2.ordinal}`),
+    h10("span", { key: "bar", className: "sw-cx-bar", "aria-hidden": "true" }, h10("i", { style: { width: `${row2.bar}%` } })),
+    h10("span", { key: "rebuild" }, row2.rebuild),
+    h10("span", { key: "share", title: row2.share.title }, row2.share.text)
+  ] : [h10("span", { key: "n" }, `#${row2.ordinal}`), h10("span", { key: "bar" }), h10("span", { key: "rebuild" }, NOT_AVAILABLE), h10("span", { key: "share" }, NOT_AVAILABLE)];
 }
 function RebuildList({ list, state, dispatch, t }) {
-  return h9(
+  return h10(
     "details",
     { className: "sw-cx-rows", open: isFoldOpen(state, "rows"), onToggle: (event) => dispatch({ type: "fold", name: "rows", open: event.currentTarget.open }) },
-    h9("summary", null, t("monitor.context.cache.rows")),
-    h9(
+    h10("summary", null, t("monitor.context.cache.rows")),
+    h10(
       "div",
       { className: "sw-cx-rl", role: "list" },
-      h9("div", { className: "sw-cx-rr sw-cx-rh", "aria-hidden": "true" }, h9("span", null, t("monitor.context.cache.rows.ordinal")), h9("span", null), h9("span", null, t("monitor.context.cache.rows.rebuild")), h9("span", null, t("monitor.context.cache.rows.share"))),
-      list.map((row2) => h9("div", { key: row2.ordinal, role: "listitem" }, row2.jump === null ? h9("div", { className: "sw-cx-rr" }, h9(RowCells, { row: row2 })) : h9("button", { type: "button", className: "sw-cx-rr", "aria-label": row2.label, onClick: () => dispatch({ type: "cursor", at: row2.jump }) }, h9(RowCells, { row: row2 }))))
+      h10("div", { className: "sw-cx-rr sw-cx-rh", "aria-hidden": "true" }, h10("span", null, t("monitor.context.cache.rows.ordinal")), h10("span", null), h10("span", null, t("monitor.context.cache.rows.rebuild")), h10("span", null, t("monitor.context.cache.rows.share"))),
+      list.map((row2) => h10("div", { key: row2.ordinal, role: "listitem" }, row2.jump === null ? h10("div", { className: "sw-cx-rr" }, h10(RowCells, { row: row2 })) : h10("button", { type: "button", className: "sw-cx-rr", "aria-label": row2.label, onClick: () => dispatch({ type: "cursor", at: row2.jump }) }, h10(RowCells, { row: row2 }))))
     )
   );
 }
 function CompositionSection({ composition, t }) {
   const { total, items } = composition;
   const bar = items.every(({ share }) => share !== null);
-  return h9(
+  return h10(
     "section",
     { className: "sw-cx-comp", "aria-label": t("monitor.context.comp") },
-    h9("div", { className: "sw-cx-h" }, h9("h3", null, t("monitor.context.comp"))),
-    total === null ? null : h9("p", { className: "sw-cx-comp-total" }, t("monitor.context.comp.total", { value: total.text })),
-    bar ? h9("div", { className: "sw-cx-stack", "aria-hidden": "true" }, items.map(({ key, share }) => h9("i", { key, className: "sw-cx-seg", "data-key": key, style: { width: `${(Math.max(0, share) * PERCENT6).toFixed(2)}%` } }))) : null,
-    h9("ul", { className: "sw-cx-comp-list" }, items.map(({ key, text, percent: percent2 }) => h9(
+    h10("div", { className: "sw-cx-h" }, h10("h3", null, t("monitor.context.comp"))),
+    total === null ? null : h10("p", { className: "sw-cx-comp-total" }, t("monitor.context.comp.total", { value: total.text })),
+    bar ? h10("div", { className: "sw-cx-stack", "aria-hidden": "true" }, items.map(({ key, share }) => h10("i", { key, className: "sw-cx-seg", "data-key": key, style: { width: `${(Math.max(0, share) * PERCENT6).toFixed(2)}%` } }))) : null,
+    h10("ul", { className: "sw-cx-comp-list" }, items.map(({ key, text, percent: percent2 }) => h10(
       "li",
       { key, className: "sw-cx-comp-row", "data-key": key },
-      h9("i", { className: "sw-cx-swatch", "data-key": key, "aria-hidden": "true" }),
-      h9("span", { className: "sw-cx-comp-name" }, t(`monitor.context.comp.${key}`)),
-      h9("span", { className: "sw-cx-comp-value" }, text ?? NOT_AVAILABLE),
-      h9("span", { className: "sw-cx-comp-percent" }, percent2 ?? NOT_AVAILABLE)
+      h10("i", { className: "sw-cx-swatch", "data-key": key, "aria-hidden": "true" }),
+      h10("span", { className: "sw-cx-comp-name" }, t(`monitor.context.comp.${key}`)),
+      h10("span", { className: "sw-cx-comp-value" }, text ?? NOT_AVAILABLE),
+      h10("span", { className: "sw-cx-comp-percent" }, percent2 ?? NOT_AVAILABLE)
     )))
   );
 }
 function TrialSection({ cache, state, dispatch, lamWidth, lamRef, t }) {
   const readout = shareReadoutOf(cache.sums, state.share, t);
-  return h9(
+  return h10(
     "details",
     { className: "sw-cx-trial", open: isFoldOpen(state, "trial"), onToggle: (event) => dispatch({ type: "fold", name: "trial", open: event.currentTarget.open }) },
-    h9("summary", null, t("monitor.context.trial")),
-    h9(
+    h10("summary", null, t("monitor.context.trial")),
+    h10(
       "div",
       { className: "sw-cx-card" },
-      h9("div", { className: "sw-cx-lamchart", role: "img", "aria-label": cache.chart.label, ref: lamRef }, h9(LamChart, { geometry: lamGeometryOf(cache.sums, state.share, lamWidth), t })),
-      h9(
+      h10("div", { className: "sw-cx-lamchart", role: "img", "aria-label": cache.chart.label, ref: lamRef }, h10(LamChart, { geometry: lamGeometryOf(cache.sums, state.share, lamWidth), t })),
+      h10(
         "div",
         { className: "sw-cx-sl" },
-        h9("label", { htmlFor: SHARE_INPUT_ID }, t("monitor.context.cache.slider")),
-        h9("input", {
+        h10("label", { htmlFor: SHARE_INPUT_ID }, t("monitor.context.cache.slider")),
+        h10("input", {
           id: SHARE_INPUT_ID,
           className: "sw-cx-slider",
           type: "range",
@@ -22672,77 +23046,77 @@ function TrialSection({ cache, state, dispatch, lamWidth, lamRef, t }) {
           onChange: (event) => dispatch({ type: "share", value: Number(event.currentTarget.value) })
         })
       ),
-      h9("p", { className: "sw-cx-rd" }, readout),
-      cache.crossing === null ? null : h9("p", { className: "sw-cx-thr" }, cache.crossing)
+      h10("p", { className: "sw-cx-rd" }, readout),
+      cache.crossing === null ? null : h10("p", { className: "sw-cx-thr" }, cache.crossing)
     )
   );
 }
 function TargetTrack({ graph: g, row: row2 }) {
-  return h9(
+  return h10(
     "svg",
     { className: "sw-rc-track", width: g.width, height: TRACK_HEIGHT, viewBox: `0 0 ${g.width} ${TRACK_HEIGHT}`, "aria-hidden": "true" },
-    h9("rect", { className: "sw-rc-zero", x: g.zero.x0, y: 0, width: Math.max(0, g.zero.x1 - g.zero.x0), height: TRACK_HEIGHT }),
-    g.seals.map((seal) => h9("line", { key: seal.ordinal, className: "sw-rc-seal", x1: seal.x, y1: 0, x2: seal.x, y2: TRACK_HEIGHT })),
-    h9("line", { className: "sw-rc-rail", x1: g.plotLeft, y1: TRACK_HEIGHT / 2, x2: g.plotLeft + g.plotWidth, y2: TRACK_HEIGHT / 2 }),
-    row2.dots.map((dot) => h9("circle", { key: dot.at, className: "sw-rc-dot", cx: dot.x, cy: TRACK_HEIGHT / 2, r: 3 })),
-    row2.ring === null ? null : h9("circle", { className: "sw-rc-ring", cx: row2.ring.x, cy: TRACK_HEIGHT / 2, r: 4.5 })
+    h10("rect", { className: "sw-rc-zero", x: g.zero.x0, y: 0, width: Math.max(0, g.zero.x1 - g.zero.x0), height: TRACK_HEIGHT }),
+    g.seals.map((seal) => h10("line", { key: seal.ordinal, className: "sw-rc-seal", x1: seal.x, y1: 0, x2: seal.x, y2: TRACK_HEIGHT })),
+    h10("line", { className: "sw-rc-rail", x1: g.plotLeft, y1: TRACK_HEIGHT / 2, x2: g.plotLeft + g.plotWidth, y2: TRACK_HEIGHT / 2 }),
+    row2.dots.map((dot) => h10("circle", { key: dot.at, className: "sw-rc-dot", cx: dot.x, cy: TRACK_HEIGHT / 2, r: 3 })),
+    row2.ring === null ? null : h10("circle", { className: "sw-rc-ring", cx: row2.ring.x, cy: TRACK_HEIGHT / 2, r: 4.5 })
   );
 }
 function TargetAxis({ graph: g, t }) {
-  return h9(
+  return h10(
     "svg",
     { className: "sw-rc-axis", width: g.width, height: AXIS_HEIGHT, viewBox: `0 0 ${g.width} ${AXIS_HEIGHT}`, "aria-hidden": "true" },
-    h9("rect", { className: "sw-rc-zero", x: g.zero.x0, y: 0, width: Math.max(0, g.zero.x1 - g.zero.x0), height: AXIS_HEIGHT }),
-    g.seals.map((seal) => h9("line", { key: seal.ordinal, className: "sw-rc-seal", x1: seal.x, y1: 0, x2: seal.x, y2: AXIS_HEIGHT })),
-    g.zones.map((zone) => h9(Label, { key: zone.label, className: "sw-rc-lbl", x: zone.x + 3, y: AXIS_HEIGHT - 5 }, zone.label))
+    h10("rect", { className: "sw-rc-zero", x: g.zero.x0, y: 0, width: Math.max(0, g.zero.x1 - g.zero.x0), height: AXIS_HEIGHT }),
+    g.seals.map((seal) => h10("line", { key: seal.ordinal, className: "sw-rc-seal", x1: seal.x, y1: 0, x2: seal.x, y2: AXIS_HEIGHT })),
+    g.zones.map((zone) => h10(Label, { key: zone.label, className: "sw-rc-lbl", x: zone.x + 3, y: AXIS_HEIGHT - 5 }, zone.label))
   );
 }
 function TargetText({ text, expanded, dispatch, t }) {
-  if (text === null) return h9(Notice, { state: "recall-text-loading" }, t("monitor.recall.text.loading"));
-  if (text.kind !== "ready") return h9(Notice, { state: "recall-text-failed" }, text.kind === "unavailable" ? t("monitor.detail.unavailable") : t("monitor.recall.text.failed", { message: text.message }));
+  if (text === null) return h10(Notice, { state: "recall-text-loading" }, t("monitor.recall.text.loading"));
+  if (text.kind !== "ready") return h10(Notice, { state: "recall-text-failed" }, text.kind === "unavailable" ? t("monitor.detail.unavailable") : t("monitor.recall.text.failed", { message: text.message }));
   const excerpt = excerptOf(text.value.text, EXCERPT_CHARS);
-  if (excerpt === null) return h9("p", { className: "sw-mon-note", "data-sw-recall-text": "none" }, t("monitor.recall.text.none"));
+  if (excerpt === null) return h10("p", { className: "sw-mon-note", "data-sw-recall-text": "none" }, t("monitor.recall.text.none"));
   const count = Array.from(excerpt.text).length + excerpt.hidden;
-  return h9(
-    import_react8.default.Fragment,
+  return h10(
+    import_react9.default.Fragment,
     null,
-    h9("pre", { className: "sw-rc-text", "data-sw-recall-text": expanded || excerpt.hidden === 0 ? "whole" : "excerpt" }, expanded || excerpt.hidden === 0 ? text.value.text : `${excerpt.text}\u2026`),
-    excerpt.hidden === 0 ? null : h9("button", { type: "button", className: "sw-rc-more", "aria-expanded": expanded, onClick: () => dispatch({ type: "expand" }) }, t(expanded ? "monitor.recall.text.collapse" : "monitor.recall.text.expand", { count }))
+    h10("pre", { className: "sw-rc-text", "data-sw-recall-text": expanded || excerpt.hidden === 0 ? "whole" : "excerpt" }, expanded || excerpt.hidden === 0 ? text.value.text : `${excerpt.text}\u2026`),
+    excerpt.hidden === 0 ? null : h10("button", { type: "button", className: "sw-rc-more", "aria-expanded": expanded, onClick: () => dispatch({ type: "expand" }) }, t(expanded ? "monitor.recall.text.collapse" : "monitor.recall.text.expand", { count }))
   );
 }
 function TargetPanel({ selection, state, text, dispatch, t }) {
-  return h9(
+  return h10(
     "div",
     { className: "sw-rc-panel", "data-sw-target": selection.seq },
-    h9("h4", { className: "sw-rc-title" }, selection.title),
-    h9("p", { className: "sw-rc-landing" }, selection.landing),
-    h9(TargetText, { text, expanded: state.expanded, dispatch, t }),
-    selection.reads.length === 0 ? null : h9("ul", { className: "sw-rc-reads", "aria-label": t("monitor.recall.reads") }, selection.reads.map((read) => h9(
+    h10("h4", { className: "sw-rc-title" }, selection.title),
+    h10("p", { className: "sw-rc-landing" }, selection.landing),
+    h10(TargetText, { text, expanded: state.expanded, dispatch, t }),
+    selection.reads.length === 0 ? null : h10("ul", { className: "sw-rc-reads", "aria-label": t("monitor.recall.reads") }, selection.reads.map((read) => h10(
       "li",
       { key: read.at },
-      read.call === null ? h9("span", { className: "sw-rc-read" }, read.label) : h9("button", { type: "button", className: "sw-rc-read", "aria-label": t("monitor.recall.read.call", { at: read.at, call: read.call }), onClick: () => dispatch({ type: "cursor", at: read.call }) }, read.label)
+      read.call === null ? h10("span", { className: "sw-rc-read" }, read.label) : h10("button", { type: "button", className: "sw-rc-read", "aria-label": t("monitor.recall.read.call", { at: read.at, call: read.call }), onClick: () => dispatch({ type: "cursor", at: read.call }) }, read.label)
     )))
   );
 }
 function TargetSection({ graph, state, text, dispatch, graphRef, t }) {
   const selection = selectionOf(graph, state.target, t);
-  return h9(
+  return h10(
     "section",
     { className: "sw-rc", "aria-label": t("monitor.recall.heading") },
-    h9(
+    h10(
       "div",
       { className: "sw-cx-h" },
-      h9("h3", null, t("monitor.recall.heading")),
-      h9("span", { className: "sw-cx-tag" }, [t("monitor.recall.count", { count: graph.count }), ...graph.repeated > 0 ? [t("monitor.recall.repeated", { count: graph.repeated })] : []].join(PART_SEPARATOR))
+      h10("h3", null, t("monitor.recall.heading")),
+      h10("span", { className: "sw-cx-tag" }, [t("monitor.recall.count", { count: graph.count }), ...graph.repeated > 0 ? [t("monitor.recall.repeated", { count: graph.repeated })] : []].join(PART_SEPARATOR))
     ),
-    graph.rows.length === 0 ? h9("p", { className: "sw-mon-note", "data-sw-recall": "none" }, t("monitor.recall.none")) : h9(
+    graph.rows.length === 0 ? h10("p", { className: "sw-mon-note", "data-sw-recall": "none" }, t("monitor.recall.none")) : h10(
       "div",
       { className: "sw-rc-chart", ref: graphRef },
-      h9(TargetAxis, { graph, t }),
-      h9("ul", { className: "sw-rc-list", "aria-label": t("monitor.recall.heading") }, graph.rows.map((row2) => h9(
+      h10(TargetAxis, { graph, t }),
+      h10("ul", { className: "sw-rc-list", "aria-label": t("monitor.recall.heading") }, graph.rows.map((row2) => h10(
         "li",
         { key: row2.seq },
-        h9(
+        h10(
           "button",
           {
             type: "button",
@@ -22752,32 +23126,32 @@ function TargetSection({ graph, state, text, dispatch, graphRef, t }) {
             "aria-label": row2.label,
             onClick: () => dispatch({ type: "target", seq: row2.seq })
           },
-          h9("span", { className: "sw-rc-name" }, t("monitor.recall.title", { seq: row2.seq, name: row2.name }), h9("small", null, t("monitor.recall.row.count", { count: row2.count }))),
-          h9(TargetTrack, { graph, row: row2 })
+          h10("span", { className: "sw-rc-name" }, t("monitor.recall.title", { seq: row2.seq, name: row2.name }), h10("small", null, t("monitor.recall.row.count", { count: row2.count }))),
+          h10(TargetTrack, { graph, row: row2 })
         )
       ))),
-      h9(
+      h10(
         "p",
         { className: "sw-rc-keys", "aria-hidden": "true" },
-        h9("i", { className: "sw-rc-key sw-rc-ring-key" }),
+        h10("i", { className: "sw-rc-key sw-rc-ring-key" }),
         t("monitor.recall.legend.original"),
-        h9("i", { className: "sw-rc-key sw-rc-dot-key" }),
+        h10("i", { className: "sw-rc-key sw-rc-dot-key" }),
         t("monitor.recall.legend.read"),
-        h9("i", { className: "sw-rc-key sw-rc-seal-key" }),
+        h10("i", { className: "sw-rc-key sw-rc-seal-key" }),
         t("monitor.recall.legend.seal"),
-        h9("i", { className: "sw-rc-key sw-rc-zero-key" }),
+        h10("i", { className: "sw-rc-key sw-rc-zero-key" }),
         t("monitor.recall.legend.zero")
       )
     ),
-    selection === null ? null : h9(TargetPanel, { selection, state, text, dispatch, t })
+    selection === null ? null : h10(TargetPanel, { selection, state, text, dispatch, t })
   );
 }
 function Note({ state, dispatch, t }) {
-  return h9(
+  return h10(
     "details",
     { className: "sw-cx-note", open: isFoldOpen(state, "note"), onToggle: (event) => dispatch({ type: "fold", name: "note", open: event.currentTarget.open }) },
-    h9("summary", null, t("monitor.context.note")),
-    h9("div", { className: "sw-cx-in" }, h9("p", null, t("monitor.context.note.line")))
+    h10("summary", null, t("monitor.context.note")),
+    h10("div", { className: "sw-cx-in" }, h10("p", null, t("monitor.context.note.line")))
   );
 }
 function ContextView({ model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice: notice2, text = null, t }) {
@@ -22786,107 +23160,107 @@ function ContextView({ model, state, dispatch, width, lamWidth, graphWidth, char
   const shown = state.hover ?? cursor;
   const graph = targetGraphOf(model.view, stock === null ? null : stock.series, graphWidth, t);
   const rings = selectionOf(graph, state.target, t)?.reads.flatMap(({ call }) => call === null ? [] : [call]) ?? [];
-  return h9(
+  return h10(
     "div",
     { className: "sw-cx" },
-    stock === null ? null : h9(Readout, { lines: readoutOf(stock.series, stock.line, shown, t) }),
-    h9("p", { className: "sw-cx-ctx" }, [model.count, model.calls].filter((value) => value !== null).join(PART_SEPARATOR)),
-    model.loading ? h9(Notice, { state: "context-loading" }, t("monitor.detail.loading")) : null,
-    stock === null ? null : h9(StockBlock, { stock, geometry: stockGeometryOf(stock.series, stock.line, width, t, rings), cursor, shown, chartRef, dispatch, t }),
+    stock === null ? null : h10(Readout, { lines: readoutOf(stock.series, stock.line, shown, t) }),
+    h10("p", { className: "sw-cx-ctx" }, [model.count, model.calls].filter((value) => value !== null).join(PART_SEPARATOR)),
+    model.loading ? h10(Notice, { state: "context-loading" }, t("monitor.detail.loading")) : null,
+    stock === null ? null : h10(StockBlock, { stock, geometry: stockGeometryOf(stock.series, stock.line, width, t, rings), cursor, shown, chartRef, dispatch, t }),
     notice2,
-    model.composition === null ? null : h9(CompositionSection, { composition: model.composition, t }),
-    model.cache.list === null ? null : h9(RebuildList, { list: model.cache.list, state, dispatch, t }),
-    graph === null ? null : h9(TargetSection, { graph, state, text, dispatch, graphRef, t }),
-    model.cache.chart === null ? null : h9(TrialSection, { cache: model.cache, state, dispatch, lamWidth, lamRef, t }),
-    stock === null || stock.line === null ? null : h9(Note, { state, dispatch, t }),
-    h9("div", { className: "sw-cx-pin" }, h9("p", { className: "sw-cx-unit" }, t("monitor.settlement.unit")))
+    model.composition === null ? null : h10(CompositionSection, { composition: model.composition, t }),
+    model.cache.list === null ? null : h10(RebuildList, { list: model.cache.list, state, dispatch, t }),
+    graph === null ? null : h10(TargetSection, { graph, state, text, dispatch, graphRef, t }),
+    model.cache.chart === null ? null : h10(TrialSection, { cache: model.cache, state, dispatch, lamWidth, lamRef, t }),
+    stock === null || stock.line === null ? null : h10(Note, { state, dispatch, t }),
+    h10("div", { className: "sw-cx-pin" }, h10("p", { className: "sw-cx-unit" }, t("monitor.settlement.unit")))
   );
 }
 function useAmberLine(session, epoch) {
   const read = () => amberLineOf(session.result, epoch);
-  return import_react8.default.useSyncExternalStore(session.subscribe, read, read);
+  return import_react9.default.useSyncExternalStore(session.subscribe, read, read);
 }
 var NO_TARGET = Object.freeze({ selected: null, result: null });
 var noSubscription = () => () => {
 };
 function useTargetReader(monitor, cut) {
-  const reader = import_react8.default.useMemo(
+  const reader = import_react9.default.useMemo(
     () => monitor === void 0 || !Number.isSafeInteger(cut?.segment) || !Number.isSafeInteger(cut?.through) ? null : monitor.settlementTarget({ segment: cut.segment, through: cut.through }),
     [monitor, cut?.segment, cut?.through]
   );
   const read = () => reader?.state ?? NO_TARGET;
-  return { reader, read: import_react8.default.useSyncExternalStore(reader?.subscribe ?? noSubscription, read, read) };
+  return { reader, read: import_react9.default.useSyncExternalStore(reader?.subscribe ?? noSubscription, read, read) };
 }
 function ContextPage({ settlement, handoffId, monitor, session, t }) {
   const result = useSettlementResult(monitor, handoffId);
   const line = useAmberLine(session, settlement.epoch);
-  return h9(ContextReport, { model: contextPageOf(settlement, result, line, t), monitor, t });
+  return h10(ContextReport, { model: contextPageOf(settlement, result, line, t), monitor, t });
 }
 function ContextReport({ model, current, monitor, t }) {
-  const [state, dispatch] = import_react8.default.useReducer(reduceContext, void 0, createContextState);
+  const [state, dispatch] = import_react9.default.useReducer(reduceContext, void 0, createContextState);
   const [chartRef, width] = useElementWidth();
   const [lamRef, lamWidth] = useElementWidth();
   const [graphRef, graphWidth] = useElementWidth();
   const { reader, read } = useTargetReader(monitor, model.view.response?.cut);
   const graph = targetGraphOf(model.view, model.stock === null ? null : model.stock.series, graphWidth, t);
   const chosen = selectionOf(graph, state.target, t) === null ? null : state.target;
-  import_react8.default.useEffect(() => {
+  import_react9.default.useEffect(() => {
     reader?.select(chosen);
   }, [reader, chosen]);
-  const notice2 = h9(
-    import_react8.default.Fragment,
+  const notice2 = h10(
+    import_react9.default.Fragment,
     null,
-    current && model.stock === null ? h9(Notice, { state: "current-stock-unavailable" }, t("monitor.settlement.current.stockUnavailable")) : null,
-    h9(RecallNotice, { evidence: model.view.evidence, partial: model.recallPartial, priced: model.priced, t })
+    current && model.stock === null ? h10(Notice, { state: "current-stock-unavailable" }, t("monitor.settlement.current.stockUnavailable")) : null,
+    h10(RecallNotice, { evidence: model.view.evidence, partial: model.recallPartial, priced: model.priced, t })
   );
-  return h9(ContextView, { model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice: notice2, text: read.selected === chosen ? read.result : null, t });
+  return h10(ContextView, { model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice: notice2, text: read.selected === chosen ? read.result : null, t });
 }
 
 // dsh/src/client/monitor-drawer.js
-var h10 = import_react9.default.createElement;
+var h11 = import_react10.default.createElement;
 var SLOTS_ENDPOINT = "inner-monitor/slots";
 function Missing({ t }) {
-  return h10("span", { className: "sw-mon-missing" }, t("monitor.notRecorded"));
+  return h11("span", { className: "sw-mon-missing" }, t("monitor.notRecorded"));
 }
 function Facts({ entries }) {
-  return h10("dl", { className: "sw-mon-facts" }, entries.map(([term, description], at) => h10(import_react9.default.Fragment, { key: at }, h10("dt", null, term), h10("dd", null, description))));
+  return h11("dl", { className: "sw-mon-facts" }, entries.map(([term, description], at) => h11(import_react10.default.Fragment, { key: at }, h11("dt", null, term), h11("dd", null, description))));
 }
-var Pre = ({ children }) => h10("pre", { className: "sw-mon-pre" }, children);
-var Json = ({ value }) => h10(Pre, null, jsonText(value));
-var Section = ({ name, title, children, ...attributes }) => h10("section", { className: "sw-mon-section", "data-sw-section": name, ...attributes }, title === void 0 ? null : h10("h3", { className: "sw-mon-heading" }, title), children);
-var WholeText = ({ text, t }) => text === "" ? h10("p", { className: "sw-mon-empty", "data-sw-empty": "" }, t("monitor.slot.empty")) : h10(Pre, null, text);
+var Pre = ({ children }) => h11("pre", { className: "sw-mon-pre" }, children);
+var Json = ({ value }) => h11(Pre, null, jsonText(value));
+var Section = ({ name, title, children, ...attributes }) => h11("section", { className: "sw-mon-section", "data-sw-section": name, ...attributes }, title === void 0 ? null : h11("h3", { className: "sw-mon-heading" }, title), children);
+var WholeText = ({ text, t }) => text === "" ? h11("p", { className: "sw-mon-empty", "data-sw-empty": "" }, t("monitor.slot.empty")) : h11(Pre, null, text);
 function Block({ part: { kind, label, text, json, error, children } }) {
-  return h10(
+  return h11(
     "div",
     { className: "sw-mon-block", "data-block": kind, "data-error": error === true ? "" : void 0 },
-    label === void 0 ? null : h10("span", { className: "sw-mon-label" }, label),
-    text === void 0 ? null : h10(Pre, null, text),
-    json === void 0 ? null : h10(Pre, null, json),
-    children === void 0 ? null : children.map((child, at) => h10(Block, { key: at, part: child }))
+    label === void 0 ? null : h11("span", { className: "sw-mon-label" }, label),
+    text === void 0 ? null : h11(Pre, null, text),
+    json === void 0 ? null : h11(Pre, null, json),
+    children === void 0 ? null : children.map((child, at) => h11(Block, { key: at, part: child }))
   );
 }
 function Blocks({ blocks, t }) {
-  return h10(import_react9.default.Fragment, null, blockListParts(blocks, t).map((part, at) => h10(Block, { key: at, part })));
+  return h11(import_react10.default.Fragment, null, blockListParts(blocks, t).map((part, at) => h11(Block, { key: at, part })));
 }
 function Message({ message, t }) {
-  return h10("div", { className: "sw-mon-message" }, h10("span", { className: "sw-mon-label" }, message?.role ?? t("monitor.notRecorded")), Array.isArray(message?.content) ? h10(Blocks, { blocks: message.content, t }) : h10(Json, { value: message }));
+  return h11("div", { className: "sw-mon-message" }, h11("span", { className: "sw-mon-label" }, message?.role ?? t("monitor.notRecorded")), Array.isArray(message?.content) ? h11(Blocks, { blocks: message.content, t }) : h11(Json, { value: message }));
 }
 function CarrierCache({ evidence, t }) {
   if (evidence === void 0 || evidence === null) return t("monitor.carrierCache.unobserved");
-  return h10(
+  return h11(
     "ol",
     { className: "sw-mon-cache", "data-sw-carrier-cache": "" },
-    evidence.results.map(({ result, reason }, at) => h10(
+    evidence.results.map(({ result, reason }, at) => h11(
       "li",
       { key: at, "data-result": result },
       result === "skipped" ? t("monitor.carrierCache.skipped", { reason: t(`monitor.carrierCache.reason.${reason}`) }) : t(`monitor.carrierCache.${result}`)
     )),
-    evidence.omitted > 0 ? h10("li", { key: "omitted", className: "sw-mon-note", "data-result": "omitted" }, t("monitor.carrierCache.omitted", { count: evidence.omitted })) : null
+    evidence.omitted > 0 ? h11("li", { key: "omitted", className: "sw-mon-note", "data-result": "omitted" }, t("monitor.carrierCache.omitted", { count: evidence.omitted })) : null
   );
 }
-var seqText = (seq, t) => seq === null || seq === void 0 ? h10(Missing, { t }) : t("monitor.overview.seq", { seq });
+var seqText = (seq, t) => seq === null || seq === void 0 ? h11(Missing, { t }) : t("monitor.overview.seq", { seq });
 var selectionOf2 = (request) => request.options ?? {};
-var statusFactOf = (status, t) => [t("monitor.overview.status"), h10("span", { className: "sw-mon-status", "data-status": status }, t(`monitor.status.${status}`))];
+var statusFactOf = (status, t) => [t("monitor.overview.status"), h11("span", { className: "sw-mon-status", "data-status": status }, t(`monitor.status.${status}`))];
 var callStateFactOf = (call, t) => [t("monitor.overview.callState"), t(`monitor.callState.${call.state}`)];
 var recordFactsOf = (ids, startLabel, t) => [
   [t(startLabel), seqText(ids.start, t)],
@@ -22896,16 +23270,16 @@ var recordFactsOf = (ids, startLabel, t) => [
 function selectionFactsOf(request, t) {
   const { provider, model, reasoningEffort } = selectionOf2(request);
   return [
-    [t("monitor.overview.provider"), provider ?? h10(Missing, { t })],
-    [t("monitor.overview.model"), model ?? h10(Missing, { t })],
+    [t("monitor.overview.provider"), provider ?? h11(Missing, { t })],
+    [t("monitor.overview.model"), model ?? h11(Missing, { t })],
     ...reasoningEffort == null ? [] : [[t("monitor.overview.effort"), reasoningEffort]]
   ];
 }
 var outcomeFactsOf = (row2, t) => [
-  ...row2.reason === null ? [] : [[t("monitor.overview.endReason"), h10(Pre, null, row2.reason)]],
-  ...row2.call.thrown === null ? [] : [[t("monitor.overview.thrown"), h10(Pre, null, row2.call.thrown)]]
+  ...row2.reason === null ? [] : [[t("monitor.overview.endReason"), h11(Pre, null, row2.reason)]],
+  ...row2.call.thrown === null ? [] : [[t("monitor.overview.thrown"), h11(Pre, null, row2.call.thrown)]]
 ];
-var finishFactOf = (call, t) => [t("monitor.overview.finish"), call.finish ?? h10(Missing, { t })];
+var finishFactOf = (call, t) => [t("monitor.overview.finish"), call.finish ?? h11(Missing, { t })];
 function OverviewPage({ detail, payback = /* @__PURE__ */ new Map(), t }) {
   const { row: row2, ids, request } = detail;
   const status = shownStatusOf(row2, payback);
@@ -22914,7 +23288,7 @@ function OverviewPage({ detail, payback = /* @__PURE__ */ new Map(), t }) {
     statusFactOf(status, t),
     ...row2.status === "committed" ? [[t("monitor.overview.payback"), Number.isFinite(progress) ? `${progress}%` : NOT_AVAILABLE]] : [],
     callStateFactOf(row2.call, t),
-    [t("monitor.overview.carrierCache"), h10(CarrierCache, { evidence: row2.call.carrierCache, t })],
+    [t("monitor.overview.carrierCache"), h11(CarrierCache, { evidence: row2.call.carrierCache, t })],
     ...recordFactsOf(ids, "monitor.overview.recordStart", t),
     [t("monitor.overview.recordCarrier"), seqText(ids.carrier, t)],
     ...row2.slots === null ? [] : [[t("monitor.overview.slots"), row2.slots]],
@@ -22923,66 +23297,66 @@ function OverviewPage({ detail, payback = /* @__PURE__ */ new Map(), t }) {
     finishFactOf(row2.call, t),
     ...outcomeFactsOf(row2, t)
   ];
-  return h10(Facts, { entries });
+  return h11(Facts, { entries });
 }
 function ToolsSection({ tools, t }) {
-  return h10(
+  return h11(
     Section,
     { name: "tools", title: t("monitor.request.tools", { count: tools.count }) },
-    Array.isArray(tools.definitions) ? h10("details", { className: "sw-mon-fold" }, h10("summary", null, t("monitor.request.definitions")), h10(Json, { value: tools.definitions })) : h10("p", { className: "sw-mon-note" }, tools.reason)
+    Array.isArray(tools.definitions) ? h11("details", { className: "sw-mon-fold" }, h11("summary", null, t("monitor.request.definitions")), h11(Json, { value: tools.definitions })) : h11("p", { className: "sw-mon-note" }, tools.reason)
   );
 }
 function RequestPage({ detail, t }) {
   const { request } = detail;
   const options = Object.entries(selectionOf2(request)).map(([name, value]) => [name, stringOf(value)]);
   const updates = request.toolHistory?.updates;
-  return h10(
-    import_react9.default.Fragment,
+  return h11(
+    import_react10.default.Fragment,
     null,
-    h10(Section, { name: "options", title: t("monitor.request.options") }, h10(Facts, { entries: options })),
-    h10(
+    h11(Section, { name: "options", title: t("monitor.request.options") }, h11(Facts, { entries: options })),
+    h11(
       Section,
       { name: "messages", title: t("monitor.request.tail") },
-      h10("p", { className: "sw-mon-note" }, t("monitor.request.messages", { count: request.messages.count })),
-      h10(Message, { message: request.messages.tail, t })
+      h11("p", { className: "sw-mon-note" }, t("monitor.request.messages", { count: request.messages.count })),
+      h11(Message, { message: request.messages.tail, t })
     ),
-    h10(Section, { name: "sequence", title: t("monitor.request.sequence") }, h10(Facts, { entries: [[t("monitor.request.throughSeq"), request.throughSeq ?? h10(Missing, { t })], [t("monitor.request.headerSeq"), request.headerSeq ?? h10(Missing, { t })]] })),
-    request.tools === void 0 ? null : h10(ToolsSection, { tools: request.tools, t }),
-    updates === void 0 ? null : h10(
+    h11(Section, { name: "sequence", title: t("monitor.request.sequence") }, h11(Facts, { entries: [[t("monitor.request.throughSeq"), request.throughSeq ?? h11(Missing, { t })], [t("monitor.request.headerSeq"), request.headerSeq ?? h11(Missing, { t })]] })),
+    request.tools === void 0 ? null : h11(ToolsSection, { tools: request.tools, t }),
+    updates === void 0 ? null : h11(
       Section,
       { name: "toolHistory", title: t("monitor.request.toolHistory") },
-      h10(Facts, { entries: updates.map(({ messageId, additions }) => [messageId, additions.join(", ")]) })
+      h11(Facts, { entries: updates.map(({ messageId, additions }) => [messageId, additions.join(", ")]) })
     )
   );
 }
 function ResponsePage({ detail, t }) {
   const { row: row2, response: response2 } = detail;
   const outcome = outcomeFactsOf(row2, t);
-  const outcomeSection = outcome.length === 0 ? null : h10(Section, { name: "outcome", title: t("monitor.response.outcome") }, h10(Facts, { entries: outcome }));
-  const body = response2 === null ? h10("p", { className: "sw-mon-note" }, t("monitor.response.none")) : h10(
-    import_react9.default.Fragment,
+  const outcomeSection = outcome.length === 0 ? null : h11(Section, { name: "outcome", title: t("monitor.response.outcome") }, h11(Facts, { entries: outcome }));
+  const body2 = response2 === null ? h11("p", { className: "sw-mon-note" }, t("monitor.response.none")) : h11(
+    import_react10.default.Fragment,
     null,
-    h10(
+    h11(
       Section,
       { name: "assembled", title: t("monitor.response.assembled") },
-      response2.blocks === null ? h10("p", { className: "sw-mon-note" }, t("monitor.response.assembleError", { message: response2.error })) : response2.blocks.length === 0 ? h10("p", { className: "sw-mon-note" }, t("monitor.response.noBlocks")) : h10(Blocks, { blocks: response2.blocks, t })
+      response2.blocks === null ? h11("p", { className: "sw-mon-note" }, t("monitor.response.assembleError", { message: response2.error })) : response2.blocks.length === 0 ? h11("p", { className: "sw-mon-note" }, t("monitor.response.noBlocks")) : h11(Blocks, { blocks: response2.blocks, t })
     ),
-    h10(Section, { name: "finish", title: t("monitor.response.finish") }, response2.finish === null ? h10(Missing, { t }) : h10(Json, { value: response2.finish })),
-    h10(
+    h11(Section, { name: "finish", title: t("monitor.response.finish") }, response2.finish === null ? h11(Missing, { t }) : h11(Json, { value: response2.finish })),
+    h11(
       Section,
       { name: "raw", title: t("monitor.response.rawTitle") },
-      h10("details", { className: "sw-mon-fold" }, h10("summary", null, t("monitor.response.raw", { count: response2.stream.length })), h10(Json, { value: response2.stream }))
+      h11("details", { className: "sw-mon-fold" }, h11("summary", null, t("monitor.response.raw", { count: response2.stream.length })), h11(Json, { value: response2.stream }))
     )
   );
-  return h10(
-    import_react9.default.Fragment,
+  return h11(
+    import_react10.default.Fragment,
     null,
     outcomeSection,
-    body
+    body2
   );
 }
 function FoldedUsage({ usage, t }) {
-  return h10(Section, { name: "folded", title: t("monitor.usage.folded") }, usage == null ? h10(Missing, { t }) : h10(Facts, { entries: [
+  return h11(Section, { name: "folded", title: t("monitor.usage.folded") }, usage == null ? h11(Missing, { t }) : h11(Facts, { entries: [
     [t("monitor.usage.input"), tokensOf(usage.input)],
     [t("monitor.usage.output"), tokensOf(usage.output)],
     [t("monitor.usage.cacheRead"), tokensOf(usage.cacheRead)],
@@ -22993,21 +23367,21 @@ function UsagePage({ detail, context = true, t }) {
   const usage = detail.usage;
   const { folded, raw } = usage ?? {};
   const change = detail.row?.contextChange;
-  return h10(
-    import_react9.default.Fragment,
+  return h11(
+    import_react10.default.Fragment,
     null,
-    h10(FoldedUsage, { usage: folded, t }),
-    context ? h10(Section, { name: "context", title: t("monitor.usage.context") }, h10(Facts, { entries: [
+    h11(FoldedUsage, { usage: folded, t }),
+    context ? h11(Section, { name: "context", title: t("monitor.usage.context") }, h11(Facts, { entries: [
       [t("monitor.context.before"), tokensOf(change?.before)],
       [t("monitor.context.after"), tokensOf(change?.after)],
       [t("monitor.context.change"), contextChangeText(change, t, TOKEN_UNIT)],
       [t("monitor.context.miss"), tokensOf(change?.miss)]
     ] })) : null,
-    h10(Section, { name: "raw", title: t("monitor.usage.raw") }, raw === void 0 || raw === null ? h10(Missing, { t }) : h10(Json, { value: raw }))
+    h11(Section, { name: "raw", title: t("monitor.usage.raw") }, raw === void 0 || raw === null ? h11(Missing, { t }) : h11(Json, { value: raw }))
   );
 }
 function timeText(ms, t) {
-  if (ms === null || ms === void 0) return h10(Missing, { t });
+  if (ms === null || ms === void 0) return h11(Missing, { t });
   const date = new Date(ms);
   return Number.isNaN(date.getTime()) ? String(ms) : date.toISOString();
 }
@@ -23015,9 +23389,9 @@ function TimingPage({ detail, now, t }) {
   const { row: row2, timing, response: response2 } = detail;
   const span = (part) => {
     const ms = elapsedOf(row2, part, now);
-    return ms === null ? h10(Missing, { t }) : formatElapsed(ms);
+    return ms === null ? h11(Missing, { t }) : formatElapsed(ms);
   };
-  return h10(Facts, { entries: [
+  return h11(Facts, { entries: [
     [t("monitor.timing.attemptStart"), timeText(timing.attempt.startedAt, t)],
     [t("monitor.timing.attemptEnd"), timeText(timing.attempt.endedAt, t)],
     [t("monitor.timing.attemptElapsed"), span("attempt")],
@@ -23028,74 +23402,74 @@ function TimingPage({ detail, now, t }) {
   ] });
 }
 function SlotSummary({ slot, number, t }) {
-  return h10(
+  return h11(
     Section,
     { title: t("monitor.summaries.heading", { number, title: slotTitleOf(slot, t), seq: slot.key }), "data-sw-slot-summary": slot.key },
-    h10(WholeText, { text: slot.output, t })
+    h11(WholeText, { text: slot.output, t })
   );
 }
 function SlotSummaries({ monitor, attemptId, t }) {
   const result = useResult(monitor.resource({ endpoint: SLOTS_ENDPOINT, attempt: attemptId }));
-  return h10(DetailBody, { result, t, render: ({ slots }) => h10(import_react9.default.Fragment, null, slots.map((slot, at) => h10(SlotSummary, { key: slot.key, slot, number: at + 1, t }))) });
+  return h11(DetailBody, { result, t, render: ({ slots }) => h11(import_react10.default.Fragment, null, slots.map((slot, at) => h11(SlotSummary, { key: slot.key, slot, number: at + 1, t }))) });
 }
 function SummariesPage({ detail, monitor, attemptId, t }) {
-  if (detail.row.status !== "committed") return h10(Notice, { state: "summaries-pending" }, t("monitor.summaries.pending"));
-  return h10(SlotSummaries, { monitor, attemptId, t });
+  if (detail.row.status !== "committed") return h11(Notice, { state: "summaries-pending" }, t("monitor.summaries.pending"));
+  return h11(SlotSummaries, { monitor, attemptId, t });
 }
 function CarriedPage({ detail, t }) {
-  if (detail.row.status !== "committed") return h10(Notice, { state: "carried-pending" }, t("monitor.carried.pending"));
-  if (detail.carried === null) return h10(Notice, { state: "carried-none" }, t("monitor.carried.none"));
-  return h10(CarriedFiles, { carried: detail.carried, t });
+  if (detail.row.status !== "committed") return h11(Notice, { state: "carried-pending" }, t("monitor.carried.pending"));
+  if (detail.carried === null) return h11(Notice, { state: "carried-none" }, t("monitor.carried.none"));
+  return h11(CarriedFiles, { carried: detail.carried, t });
 }
 function QuotePage({ detail, t }) {
-  if (detail.quote === null || detail.quote === void 0) return h10(Notice, { state: "quote-none" }, t("monitor.quote.none"));
-  return h10(
-    import_react9.default.Fragment,
+  if (detail.quote === null || detail.quote === void 0) return h11(Notice, { state: "quote-none" }, t("monitor.quote.none"));
+  return h11(
+    import_react10.default.Fragment,
     null,
-    h10("p", { className: "sw-mon-note" }, t("monitor.quote.note")),
-    h10(Facts, { entries: quoteFactsOf(detail.quote, t).map(([term, value]) => [term, value ?? h10(Missing, { t })]) })
+    h11("p", { className: "sw-mon-note" }, t("monitor.quote.note")),
+    h11(Facts, { entries: quoteFactsOf(detail.quote, t).map(([term, value]) => [term, value ?? h11(Missing, { t })]) })
   );
 }
 function SourceEvent({ event, opened, t }) {
   const { seq, type, visible, blocks, raw } = event;
-  const ref = import_react9.default.useRef(null);
-  import_react9.default.useEffect(() => {
+  const ref = import_react10.default.useRef(null);
+  import_react10.default.useEffect(() => {
     if (opened) ref.current.querySelector("summary").focus();
   }, [opened]);
-  return h10(
+  return h11(
     "details",
     { ref, className: "sw-mon-event", "data-sw-event": "", "data-seq": seq, "data-visible": String(visible), "data-sw-opened": opened ? "" : void 0, open: visible || opened },
-    h10(
+    h11(
       "summary",
       null,
       t("monitor.slot.event", { seq, type }),
-      h10("span", { className: "sw-mon-tag", "data-tag": visible ? "surface" : "earlier" }, t(visible ? "monitor.slot.surface" : "monitor.slot.earlier"))
+      h11("span", { className: "sw-mon-tag", "data-tag": visible ? "surface" : "earlier" }, t(visible ? "monitor.slot.surface" : "monitor.slot.earlier"))
     ),
-    blocks.length === 0 ? h10("p", { className: "sw-mon-note" }, t("monitor.slot.noBlocks")) : h10(Blocks, { blocks, t }),
-    h10(
+    blocks.length === 0 ? h11("p", { className: "sw-mon-note" }, t("monitor.slot.noBlocks")) : h11(Blocks, { blocks, t }),
+    h11(
       "details",
       { className: "sw-mon-fold", "data-sw-raw": "" },
-      h10("summary", null, t("monitor.slot.raw")),
-      h10(Json, { value: raw })
+      h11("summary", null, t("monitor.slot.raw")),
+      h11(Json, { value: raw })
     )
   );
 }
 function SlotOverviewPage({ detail, t }) {
-  return h10(Facts, { entries: slotFactsOf(detail, t).map(([term, value]) => [term, value ?? h10(Missing, { t })]) });
+  return h11(Facts, { entries: slotFactsOf(detail, t).map(([term, value]) => [term, value ?? h11(Missing, { t })]) });
 }
 function SlotSummaryPage({ detail, t }) {
-  return h10(Section, { name: "c" }, h10(WholeText, { text: detail.c, t }));
+  return h11(Section, { name: "c" }, h11(WholeText, { text: detail.c, t }));
 }
 function SlotSourcePage({ detail, opened = null, t }) {
-  return h10(
+  return h11(
     Section,
     { name: "sources", title: t("monitor.slot.sources") },
-    detail.events.map((event) => h10(SourceEvent, { key: event.seq, event, opened: opened?.seq === event.seq, t }))
+    detail.events.map((event) => h11(SourceEvent, { key: event.seq, event, opened: opened?.seq === event.seq, t }))
   );
 }
 function CallUsage({ name, title, usage, marked, t }) {
-  const count = (field, value) => marked === field ? h10("span", { "data-sw-usage": field }, tokensOf(value)) : tokensOf(value);
-  return h10(Section, { name, title }, usage === null || usage === void 0 ? h10(Missing, { t }) : h10(Facts, { entries: [
+  const count = (field, value) => marked === field ? h11("span", { "data-sw-usage": field }, tokensOf(value)) : tokensOf(value);
+  return h11(Section, { name, title }, usage === null || usage === void 0 ? h11(Missing, { t }) : h11(Facts, { entries: [
     [t("monitor.slotUsage.input"), tokensOf(usage.input)],
     [t("monitor.usage.output"), count("output", usage.output)],
     [t("monitor.usage.cacheRead"), tokensOf(usage.cacheRead)],
@@ -23104,16 +23478,16 @@ function CallUsage({ name, title, usage, marked, t }) {
 }
 function SlotUsagePage({ detail, t }) {
   const { current, next, sourceTokens } = detail.usage;
-  return h10(
-    import_react9.default.Fragment,
+  return h11(
+    import_react10.default.Fragment,
     null,
-    current === null ? null : h10(CallUsage, { name: "current", title: t("monitor.slotUsage.current", { seq: current.seq }), usage: current.usage, marked: "output", t }),
-    current === null ? null : next === null ? h10(Section, { name: "next", title: t("monitor.slotUsage.next") }, h10("p", { className: "sw-mon-note", "data-sw-unconfirmed": "" }, t("monitor.slotUsage.unconfirmed"))) : h10(CallUsage, { name: "next", title: t(next.kind === "summary" ? "monitor.slotUsage.nextSummary" : "monitor.slotUsage.nextMain", { seq: next.seq }), usage: next.usage, marked: "cacheWrite", t }),
-    h10(
+    current === null ? null : h11(CallUsage, { name: "current", title: t("monitor.slotUsage.current", { seq: current.seq }), usage: current.usage, marked: "output", t }),
+    current === null ? null : next === null ? h11(Section, { name: "next", title: t("monitor.slotUsage.next") }, h11("p", { className: "sw-mon-note", "data-sw-unconfirmed": "" }, t("monitor.slotUsage.unconfirmed"))) : h11(CallUsage, { name: "next", title: t(next.kind === "summary" ? "monitor.slotUsage.nextSummary" : "monitor.slotUsage.nextMain", { seq: next.seq }), usage: next.usage, marked: "cacheWrite", t }),
+    h11(
       Section,
       { name: "source", title: t("monitor.slotUsage.source") },
-      h10("p", { className: "sw-mon-note" }, t("monitor.slotUsage.sourceNote")),
-      sourceTokens === null ? h10(Missing, { t }) : h10("p", null, t("monitor.slotUsage.approx", { tokens: tokensOf(Math.round(sourceTokens)) }))
+      h11("p", { className: "sw-mon-note" }, t("monitor.slotUsage.sourceNote")),
+      sourceTokens === null ? h11(Missing, { t }) : h11("p", null, t("monitor.slotUsage.approx", { tokens: tokensOf(Math.round(sourceTokens)) }))
     )
   );
 }
@@ -23138,60 +23512,60 @@ function toolStatesOf({ input, result }) {
   ];
 }
 function ToolCard({ card: { id, name, input, result, pruned, warnings }, events, open, t }) {
-  return h10(
+  return h11(
     "article",
     { className: "sw-mon-tool", "data-sw-tool": id },
-    h10(
+    h11(
       "div",
       { className: "sw-mon-tool-head" },
-      h10("span", { className: "sw-mon-tool-name" }, name ?? t("monitor.notRecorded")),
-      toolStatesOf({ input, result }).map(([state, key]) => h10("span", { key: state, className: "sw-mon-tool-state", "data-state": state }, t(key)))
+      h11("span", { className: "sw-mon-tool-name" }, name ?? t("monitor.notRecorded")),
+      toolStatesOf({ input, result }).map(([state, key]) => h11("span", { key: state, className: "sw-mon-tool-state", "data-state": state }, t(key)))
     ),
-    warnings.length === 0 ? null : h10(
+    warnings.length === 0 ? null : h11(
       "ul",
       { className: "sw-mon-tool-warnings" },
-      warnings.map((warning) => h10("li", { key: warning.kind, className: "sw-mon-tool-warning", "data-sw-warning": warning.kind, "data-sw-attention": "" }, cardWarningText(warning, t)))
+      warnings.map((warning) => h11("li", { key: warning.kind, className: "sw-mon-tool-warning", "data-sw-warning": warning.kind, "data-sw-attention": "" }, cardWarningText(warning, t)))
     ),
-    pruned === null ? null : h10(
+    pruned === null ? null : h11(
       "p",
       { className: "sw-mon-tool-pruned", "data-sw-pruned": "" },
       t("monitor.tool.pruned"),
       " ",
-      h10("button", { type: "button", className: "sw-mon-link", "data-sw-open-source": pruned.seq, onClick: () => {
+      h11("button", { type: "button", className: "sw-mon-link", "data-sw-open-source": pruned.seq, onClick: () => {
         open?.(pruned.seq);
       } }, t("monitor.tool.openPruned", { seq: pruned.seq }))
     ),
-    input === null ? null : h10("details", { className: "sw-mon-fold", "data-sw-tool-section": "input" }, h10("summary", null, t("monitor.tool.input")), h10(WholeText, { text: input, t })),
-    result === null || result.empty ? null : h10(
+    input === null ? null : h11("details", { className: "sw-mon-fold", "data-sw-tool-section": "input" }, h11("summary", null, t("monitor.tool.input")), h11(WholeText, { text: input, t })),
+    result === null || result.empty ? null : h11(
       "details",
       { className: "sw-mon-fold", "data-sw-tool-section": "output" },
-      h10("summary", null, t("monitor.tool.output")),
-      h10(Blocks, { blocks: resultBlocksOf(events, result.seq), t })
+      h11("summary", null, t("monitor.tool.output")),
+      h11(Blocks, { blocks: resultBlocksOf(events, result.seq), t })
     )
   );
 }
 function SlotToolsPage({ detail, open, t }) {
   const { warnings, calls } = detail.tools;
-  return h10(
-    import_react9.default.Fragment,
+  return h11(
+    import_react10.default.Fragment,
     null,
-    warnings.length === 0 ? null : h10(
+    warnings.length === 0 ? null : h11(
       Section,
       { name: "warnings" },
-      h10(
+      h11(
         "ul",
         { className: "sw-mon-tool-warnings" },
-        warnings.map((kind) => h10("li", { key: kind, className: "sw-mon-tool-warning", "data-sw-warning": kind, "data-sw-attention": "" }, warningText(kind, t)))
+        warnings.map((kind) => h11("li", { key: kind, className: "sw-mon-tool-warning", "data-sw-warning": kind, "data-sw-attention": "" }, warningText(kind, t)))
       )
     ),
-    calls.map((card, at) => h10(ToolCard, { key: at, card, events: detail.events, open, t }))
+    calls.map((card, at) => h11(ToolCard, { key: at, card, events: detail.events, open, t }))
   );
 }
 function HandoffOverviewPage({ detail, t }) {
   const { row: row2 } = detail;
-  const present = (value) => value === void 0 || value === null ? h10(Missing, { t }) : value;
-  return h10(Facts, { entries: [
-    [t("monitor.handoff.overview.type"), h10("span", { "data-type": row2.type }, t(`monitor.handoff.type.${row2.type}`))],
+  const present = (value) => value === void 0 || value === null ? h11(Missing, { t }) : value;
+  return h11(Facts, { entries: [
+    [t("monitor.handoff.overview.type"), h11("span", { "data-type": row2.type }, t(`monitor.handoff.type.${row2.type}`))],
     [t("monitor.handoff.overview.token"), row2.token],
     [t("monitor.handoff.overview.createdAt"), timeText(row2.createdAt, t)],
     [t("monitor.handoff.overview.deliveredAt"), timeText(row2.time, t)],
@@ -23204,33 +23578,33 @@ function HandoffOverviewPage({ detail, t }) {
   ] });
 }
 function HandoffSummaryPage({ detail, t }) {
-  return h10(Section, { name: "summary" }, h10(WholeText, { text: detail.summary, t }));
+  return h11(Section, { name: "summary" }, h11(WholeText, { text: detail.summary, t }));
 }
 function HandoffFilesPage({ detail, t }) {
-  return detail.files.length === 0 ? h10("p", { className: "sw-mon-note" }, t("monitor.handoff.files.none")) : h10(ReadFiles, { files: detail.files, t });
+  return detail.files.length === 0 ? h11("p", { className: "sw-mon-note" }, t("monitor.handoff.files.none")) : h11(ReadFiles, { files: detail.files, t });
 }
 function CurrentFilesDetail({ result, t }) {
-  return h10(DetailBody, { result, t, render: ({ files, tiersByPath }) => files.length === 0 ? h10(Notice, { state: "current-files-empty" }, t("monitor.files.current.empty")) : h10(ReadFiles, { files, tiersByPath, t }) });
+  return h11(DetailBody, { result, t, render: ({ files, tiersByPath }) => files.length === 0 ? h11(Notice, { state: "current-files-empty" }, t("monitor.files.current.empty")) : h11(ReadFiles, { files, tiersByPath, t }) });
 }
 function HandoffTurnsPage({ detail, t }) {
-  return h10(Section, { name: "turns" }, detail.historyNotes === null ? h10(Missing, { t }) : h10(Pre, null, detail.historyNotes));
+  return h11(Section, { name: "turns" }, detail.historyNotes === null ? h11(Missing, { t }) : h11(Pre, null, detail.historyNotes));
 }
 function HandoffLineagePage({ detail, t }) {
-  if (detail.lineage === null) return h10(Missing, { t });
-  return h10(Facts, { entries: detail.lineage.map((member) => [member.label, member.omitted === true ? t("monitor.handoff.lineage.omitted") : member.headline]) });
+  if (detail.lineage === null) return h11(Missing, { t });
+  return h11(Facts, { entries: detail.lineage.map((member) => [member.label, member.omitted === true ? t("monitor.handoff.lineage.omitted") : member.headline]) });
 }
 function TurnDetail({ turn, t }) {
   const { users, note } = turn;
-  return h10(
-    import_react9.default.Fragment,
+  return h11(
+    import_react10.default.Fragment,
     null,
-    users.length === 0 ? null : h10(Section, { name: "user", title: t("monitor.handoff.turn.user") }, users.map((text, at) => h10("div", { key: at, className: "sw-mon-block" }, h10(WholeText, { text, t })))),
-    h10(Section, { name: "note", title: t("monitor.handoff.turn.note") }, h10(WholeText, { text: note, t }))
+    users.length === 0 ? null : h11(Section, { name: "user", title: t("monitor.handoff.turn.user") }, users.map((text, at) => h11("div", { key: at, className: "sw-mon-block" }, h11(WholeText, { text, t })))),
+    h11(Section, { name: "note", title: t("monitor.handoff.turn.note") }, h11(WholeText, { text: note, t }))
   );
 }
 function AuxiliaryOverview({ detail, startLabel, extra, t }) {
   const { row: row2, ids, request } = detail;
-  return h10(Facts, { entries: [
+  return h11(Facts, { entries: [
     statusFactOf(row2.status, t),
     ...extra,
     callStateFactOf(row2.call, t),
@@ -23241,7 +23615,7 @@ function AuxiliaryOverview({ detail, startLabel, extra, t }) {
   ] });
 }
 function ScoreOverviewPage({ detail, t }) {
-  return h10(AuxiliaryOverview, { detail, startLabel: "monitor.score.overview.recordStart", t, extra: [
+  return h11(AuxiliaryOverview, { detail, startLabel: "monitor.score.overview.recordStart", t, extra: [
     [t("monitor.score.overview.calls"), t("monitor.meta.score.calls", { count: detail.row.calls })]
   ] });
 }
@@ -23252,32 +23626,32 @@ function GateOverviewPage({ detail, walletAlerts, t }) {
     const alert = walletAlerts.find(({ id }) => id === alertSeq);
     extra.push([t("monitor.gate.alert"), alert === void 0 ? seqText(alertSeq, t) : t("monitor.gate.alertLap", { lap: alert.lap, seq: alertSeq })]);
   }
-  return h10(AuxiliaryOverview, { detail, startLabel: "monitor.gate.recordStart", extra, t });
+  return h11(AuxiliaryOverview, { detail, startLabel: "monitor.gate.recordStart", extra, t });
 }
 function ScoreChangesPage({ detail, t }) {
   const { change } = detail.row;
-  if (change === null) return h10("p", { className: "sw-mon-note" }, t("monitor.score.changes.none"));
+  if (change === null) return h11("p", { className: "sw-mon-note" }, t("monitor.score.changes.none"));
   const readings = [
     ...change.resources == null ? [] : [[t("monitor.meta.score.resources"), scoreResourceText(change.resources)]],
     ...change.u === null ? [] : [[t("dock.u"), scorePositionText(change.u)]]
   ];
-  return h10(
-    import_react9.default.Fragment,
+  return h11(
+    import_react10.default.Fragment,
     null,
-    h10(
+    h11(
       Section,
       { name: "tiers", title: t("monitor.score.changes.tiers", { count: change.tiers.length }) },
-      h10("ul", { className: "sw-mon-score-tiers", role: "list" }, change.tiers.map(({ key, from: from2, to: to2 }) => h10(
+      h11("ul", { className: "sw-mon-score-tiers", role: "list" }, change.tiers.map(({ key, from: from2, to: to2 }) => h11(
         "li",
         { key },
-        h10("span", { className: "sw-mon-score-tier" }, t("monitor.score.tier", { from: from2, to: to2 })),
-        h10("code", { className: "sw-mon-pre" }, key)
+        h11("span", { className: "sw-mon-score-tier" }, t("monitor.score.tier", { from: from2, to: to2 })),
+        h11("code", { className: "sw-mon-pre" }, key)
       )))
     ),
-    readings.length === 0 ? null : h10(Section, { name: "readings", title: t("monitor.score.changes.readings") }, h10(Facts, { entries: readings }))
+    readings.length === 0 ? null : h11(Section, { name: "readings", title: t("monitor.score.changes.readings") }, h11(Facts, { entries: readings }))
   );
 }
-var AuxiliaryUsagePage = (props) => h10(UsagePage, { ...props, context: false });
+var AuxiliaryUsagePage = (props) => h11(UsagePage, { ...props, context: false });
 var CALL_PAGES = { overview: OverviewPage, request: RequestPage, response: ResponsePage, summaries: SummariesPage, carried: CarriedPage, quote: QuotePage, usage: UsagePage, timing: TimingPage };
 var AUXILIARY_PAGES = { request: RequestPage, response: ResponsePage, usage: AuxiliaryUsagePage, timing: TimingPage };
 var SCORE_PAGES = { overview: ScoreOverviewPage, changes: ScoreChangesPage, ...AUXILIARY_PAGES };
@@ -23286,14 +23660,14 @@ var SLOT_PAGES = { overview: SlotOverviewPage, summary: SlotSummaryPage, source:
 var HANDOFF_PAGES = { overview: HandoffOverviewPage, summary: HandoffSummaryPage, files: HandoffFilesPage, turns: HandoffTurnsPage, lineage: HandoffLineagePage };
 var SETTLEMENT_PAGES = { payback: PaybackPage, context: ContextPage };
 function PagedDetail({ pages, first, labels, page: given, onPage, ...props }) {
-  const [own, setOwn] = import_react9.default.useState(first);
+  const [own, setOwn] = import_react10.default.useState(first);
   const page = pages[given ?? own] === void 0 ? first : given ?? own;
   const select = onPage ?? setOwn;
   const Page = pages[page];
-  return h10(
-    import_react9.default.Fragment,
+  return h11(
+    import_react10.default.Fragment,
     null,
-    h10("div", { className: "sw-mon-tabs", role: "tablist" }, Object.keys(pages).map((name) => h10("button", {
+    h11("div", { className: "sw-mon-tabs", role: "tablist" }, Object.keys(pages).map((name) => h11("button", {
       key: name,
       type: "button",
       role: "tab",
@@ -23304,17 +23678,17 @@ function PagedDetail({ pages, first, labels, page: given, onPage, ...props }) {
         select(name);
       }
     }, props.t(`${labels}.${name}`)))),
-    h10("div", { className: "sw-mon-page", role: "tabpanel", "data-page": page }, h10(Page, props))
+    h11("div", { className: "sw-mon-page", role: "tabpanel", "data-page": page }, h11(Page, props))
   );
 }
 function CallDetail({ detail, monitor, attemptId, payback, now, t }) {
-  return h10(PagedDetail, { pages: CALL_PAGES, first: "overview", labels: "monitor.page", detail, monitor, attemptId, payback, now, t });
+  return h11(PagedDetail, { pages: CALL_PAGES, first: "overview", labels: "monitor.page", detail, monitor, attemptId, payback, now, t });
 }
 var hasTools = ({ tools }) => tools !== void 0 && (tools.calls.length > 0 || tools.warnings.length > 0);
 var hasUsage = ({ usage }) => usage !== void 0 && (usage.current !== null || usage.sourceTokens !== null);
 function SlotDetail({ detail, t }) {
-  const [page, setPage] = import_react9.default.useState("summary");
-  const [opened, setOpened] = import_react9.default.useState(null);
+  const [page, setPage] = import_react10.default.useState("summary");
+  const [opened, setOpened] = import_react10.default.useState(null);
   const pages = { ...SLOT_PAGES, ...hasUsage(detail) ? { usage: SlotUsagePage } : {}, ...hasTools(detail) ? { tools: SlotToolsPage } : {} };
   const select = (name) => {
     setOpened(null);
@@ -23324,47 +23698,47 @@ function SlotDetail({ detail, t }) {
     setOpened({ seq });
     setPage("source");
   };
-  return h10(PagedDetail, { pages, first: "summary", page, onPage: select, labels: "monitor.slotPage", detail, opened, open, t });
+  return h11(PagedDetail, { pages, first: "summary", page, onPage: select, labels: "monitor.slotPage", detail, opened, open, t });
 }
 function ScoreDetail({ detail, now, t }) {
-  return h10(PagedDetail, { pages: SCORE_PAGES, first: "overview", labels: "monitor.page", detail, now, t });
+  return h11(PagedDetail, { pages: SCORE_PAGES, first: "overview", labels: "monitor.page", detail, now, t });
 }
 function GateDetail({ detail, walletAlerts, now, t }) {
-  return h10(PagedDetail, { pages: GATE_PAGES, first: "overview", labels: "monitor.page", detail, walletAlerts, now, t });
+  return h11(PagedDetail, { pages: GATE_PAGES, first: "overview", labels: "monitor.page", detail, walletAlerts, now, t });
 }
 function HandoffDetail({ detail, t }) {
   const pages = detail.row.type === "load" ? HANDOFF_PAGES : Object.fromEntries(Object.entries(HANDOFF_PAGES).filter(([name]) => name !== "lineage"));
-  return h10(PagedDetail, { pages, first: "overview", labels: "monitor.handoffPage", detail, t });
+  return h11(PagedDetail, { pages, first: "overview", labels: "monitor.handoffPage", detail, t });
 }
 function SettlementDetail({ settlement, handoffId, monitor, session, t }) {
-  return settlement === void 0 ? null : h10(PagedDetail, { pages: SETTLEMENT_PAGES, first: "payback", labels: "monitor.settlementPage", settlement, handoffId, monitor, session, t });
+  return settlement === void 0 ? null : h11(PagedDetail, { pages: SETTLEMENT_PAGES, first: "payback", labels: "monitor.settlementPage", settlement, handoffId, monitor, session, t });
 }
 var CURRENT_SETTLEMENT_PAGES = {
-  payback: ({ view, t }) => h10(PaybackReport, { model: paybackPageOf(view, t, true), t }),
-  context: ({ view, monitor, t }) => h10(ContextReport, { model: contextModelOf(view, null, t), current: true, monitor, t })
+  payback: ({ view, t }) => h11(PaybackReport, { model: paybackPageOf(view, t, true), t }),
+  context: ({ view, monitor, t }) => h11(ContextReport, { model: contextModelOf(view, null, t), current: true, monitor, t })
 };
 function CurrentSettlementDetail({ result, monitor, t }) {
-  return h10(DetailBody, { result, t, render: () => {
+  return h11(DetailBody, { result, t, render: () => {
     const view = settlementViewOf(null, result);
-    if (view.base.count === 0) return h10(Notice, { state: "current-empty" }, t("monitor.settlement.current.empty"));
-    if (!view.priced) return h10(Notice, { state: "current-pending" }, t("monitor.settlement.recall.unpriced"));
-    return h10(
-      import_react9.default.Fragment,
+    if (view.base.count === 0) return h11(Notice, { state: "current-empty" }, t("monitor.settlement.current.empty"));
+    if (!view.priced) return h11(Notice, { state: "current-pending" }, t("monitor.settlement.recall.unpriced"));
+    return h11(
+      import_react10.default.Fragment,
       null,
-      view.base.rows.some((row2) => row2.saved === null) ? h10(Notice, { state: "current-partial" }, t("monitor.settlement.current.partial")) : null,
-      h10(PagedDetail, { pages: CURRENT_SETTLEMENT_PAGES, first: "payback", labels: "monitor.settlementPage", view, monitor, t })
+      view.base.rows.some((row2) => row2.saved === null) ? h11(Notice, { state: "current-partial" }, t("monitor.settlement.current.partial")) : null,
+      h11(PagedDetail, { pages: CURRENT_SETTLEMENT_PAGES, first: "payback", labels: "monitor.settlementPage", view, monitor, t })
     );
   } });
 }
 function DetailBody({ result, t, render }) {
-  if (result === null) return h10(Notice, { state: "detail-loading" }, t("monitor.detail.loading"));
-  if (result.kind === "unavailable") return h10(Notice, { state: "detail-unavailable" }, t("monitor.detail.unavailable"));
-  if (result.kind === "unreachable") return h10(Notice, { state: "detail-unreachable" }, t("monitor.detail.unreachable", { message: result.message }));
+  if (result === null) return h11(Notice, { state: "detail-loading" }, t("monitor.detail.loading"));
+  if (result.kind === "unavailable") return h11(Notice, { state: "detail-unavailable" }, t("monitor.detail.unavailable"));
+  if (result.kind === "unreachable") return h11(Notice, { state: "detail-unreachable" }, t("monitor.detail.unreachable", { message: result.message }));
   return render(result.value);
 }
 
 // dsh/src/client/monitor-view.js
-var h11 = import_react10.default.createElement;
+var h12 = import_react11.default.createElement;
 var CLOCK_TICK_MS = 1e3;
 var ROW_LEVELS = { attempt: 1, call: 2, slot: 2, handoff: 1, settlement: 1, score: 1, gate: 1, "wallet-alert": 1, content: 2, turn: 2, placeholder: 2 };
 function gateTitle(position, t) {
@@ -23408,32 +23782,32 @@ function Preview2({ preview: { input, output }, empty }) {
   const shown = empty ?? output;
   if (input === void 0 && shown === null) return null;
   const paired = input !== void 0;
-  return h11(
+  return h12(
     "div",
     { className: "sw-mon-preview", title: paired ? shown === null ? input : `${input} \u2192 ${shown}` : shown },
-    paired ? h11("span", { className: "sw-mon-in" }, input) : null,
-    paired && shown !== null ? h11("span", { className: "sw-mon-arrow", "aria-hidden": "true" }, "\u2192") : null,
-    shown === null ? null : h11("span", empty === null ? { className: "sw-mon-out" } : { className: "sw-mon-out sw-mon-empty", "data-sw-empty": "" }, shown)
+    paired ? h12("span", { className: "sw-mon-in" }, input) : null,
+    paired && shown !== null ? h12("span", { className: "sw-mon-arrow", "aria-hidden": "true" }, "\u2192") : null,
+    shown === null ? null : h12("span", empty === null ? { className: "sw-mon-out" } : { className: "sw-mon-out sw-mon-empty", "data-sw-empty": "" }, shown)
   );
 }
 function RowHead({ title, open, status, parts = [], placeholder, t }) {
   const leading = open === void 0 ? { className: "sw-mon-leading" } : { type: "button", className: "sw-mon-leading sw-mon-toggle", "aria-expanded": open };
   const icon = open !== void 0 ? "sw-mon-chevron" : placeholder === "loading" ? "sw-mon-spinner" : null;
-  return h11(
+  return h12(
     "div",
     { className: "sw-mon-head" },
-    h11(
+    h12(
       open === void 0 ? "span" : "button",
       leading,
-      icon === null ? null : h11("span", { className: icon, "aria-hidden": "true" }),
-      h11("span", { className: "sw-mon-title", "data-part": placeholder === void 0 ? "title" : "text", title }, title)
+      icon === null ? null : h12("span", { className: icon, "aria-hidden": "true" }),
+      h12("span", { className: "sw-mon-title", "data-part": placeholder === void 0 ? "title" : "text", title }, title)
     ),
-    status === void 0 ? null : h11("span", { className: "sw-mon-status", "data-part": "status", "data-status": status }, t(`monitor.status.${status}`)),
-    parts.map(({ part, text, title: title2, attention, type, zone, badge }) => h11(
+    status === void 0 ? null : h12("span", { className: "sw-mon-status", "data-part": "status", "data-status": status }, t(`monitor.status.${status}`)),
+    parts.map(({ part, text, title: title2, attention, type, zone, badge }) => h12(
       "span",
       { key: part, className: "sw-mon-meta-item", "data-part": part, "data-sw-attention": attention ? "" : void 0, "data-type": type, "data-zone": zone, title: title2 },
       text,
-      badge === void 0 ? null : h11("span", { className: "sw-mon-badge", role: "img", title: badge.title, "aria-label": badge.title }, badge.text)
+      badge === void 0 ? null : h12("span", { className: "sw-mon-badge", role: "img", title: badge.title, "aria-label": badge.title }, badge.text)
     ))
   );
 }
@@ -23442,34 +23816,34 @@ function MonitorRow({ row: row2, selected, now, dispatch, t }) {
   const props = { className: "sw-mon-row", role: "treeitem", "data-sw-row": kind, "data-identity": row2.identity, "aria-level": ROW_LEVELS[kind] };
   if (kind === "placeholder") {
     const what = t(handoff === void 0 ? "monitor.leaves.summaries" : "monitor.leaves.turns");
-    return h11(
+    return h12(
       "div",
       { ...props, "data-sw-placeholder": row2.state },
-      h11(RowHead, { title: t(`monitor.leaves.${row2.state}`, { what }), placeholder: row2.state, t })
+      h12(RowHead, { title: t(`monitor.leaves.${row2.state}`, { what }), placeholder: row2.state, t })
     );
   }
   const title = titleOf(row2, t);
   if (kind === "wallet-alert") {
     if (isWalletAlertWarned(row2.walletAlert)) props["data-sw-attention"] = "";
-    return h11("div", props, h11(RowHead, { title, parts: walletAlertMetaParts(row2.walletAlert, t), t }));
+    return h12("div", props, h12(RowHead, { title, parts: walletAlertMetaParts(row2.walletAlert, t), t }));
   }
-  const preview = row2.preview === void 0 ? null : h11(Preview2, { preview: row2.preview, empty: emptyMarkerOf(row2, t) });
+  const preview = row2.preview === void 0 ? null : h12(Preview2, { preview: row2.preview, empty: emptyMarkerOf(row2, t) });
   if (kind === "attempt") {
     props["aria-expanded"] = row2.open;
     props.onClick = () => dispatch({ type: "toggle", attemptId: attempt.id, open: row2.open });
     const parts = parentMetaParts(attempt, now, t, row2.missWarned);
     if (hasSlotWarnings(attempt) || parts.some(({ attention }) => attention)) props["data-sw-attention"] = "";
-    return h11(
+    return h12(
       "div",
       props,
-      h11(RowHead, { title, open: row2.open, status: row2.shownStatus, parts, t }),
+      h12(RowHead, { title, open: row2.open, status: row2.shownStatus, parts, t }),
       row2.open ? null : preview
     );
   }
   if (kind === "handoff") {
     props["aria-expanded"] = row2.open;
     props.onClick = () => dispatch({ type: "toggle", handoffId: handoff.id, open: row2.open });
-    return h11("div", props, h11(RowHead, { title, open: row2.open, parts: handoffMetaParts(handoff, t), t }), row2.open ? null : preview);
+    return h12("div", props, h12(RowHead, { title, open: row2.open, parts: handoffMetaParts(handoff, t), t }), row2.open ? null : preview);
   }
   const warningKeys = kind === "slot" ? attempt.slotWarnings?.[row2.slot.key]?.map((warning) => `monitor.warning.${warning}`) : row2.warningKeys;
   if (warningKeys?.length > 0) {
@@ -23486,27 +23860,27 @@ function MonitorRow({ row: row2, selected, now, dispatch, t }) {
     event.preventDefault();
     select();
   };
-  if (kind === "settlement") return h11("div", props, h11(RowHead, { title, parts: settlementMetaParts(row2.settlement, t), t }));
+  if (kind === "settlement") return h12("div", props, h12(RowHead, { title, parts: settlementMetaParts(row2.settlement, t), t }));
   if (kind === "score") {
     if (isScoreWarned(score)) props["data-sw-attention"] = "";
-    return h11("div", props, h11(RowHead, { title, status: score.status, parts: scoreMetaParts(score, now, t), t }));
+    return h12("div", props, h12(RowHead, { title, status: score.status, parts: scoreMetaParts(score, now, t), t }));
   }
   if (kind === "gate") {
     if (isGateWarned(gate)) props["data-sw-attention"] = "";
-    return h11("div", props, h11(RowHead, { title, status: gate.status, parts: gateMetaParts(gate, now, t), t }));
+    return h12("div", props, h12(RowHead, { title, status: gate.status, parts: gateMetaParts(gate, now, t), t }));
   }
-  return h11("div", props, h11(RowHead, { title, t }), preview);
+  return h12("div", props, h12(RowHead, { title, t }), preview);
 }
 function MonitorList({ rows, selected, now, dispatch, t }) {
-  return h11(
+  return h12(
     "div",
     { className: "sw-mon-list", role: "tree" },
-    rows.map((row2) => h11(MonitorRow, { key: row2.identity, row: row2, selected: row2.identity === selected, now, dispatch, t }))
+    rows.map((row2) => h12(MonitorRow, { key: row2.identity, row: row2, selected: row2.identity === selected, now, dispatch, t }))
   );
 }
 function ResizeHandle({ width, dispatch, t }) {
-  const drag = import_react10.default.useRef(null);
-  return h11("div", {
+  const drag = import_react11.default.useRef(null);
+  return h12("div", {
     className: "sw-mon-handle",
     role: "separator",
     "aria-orientation": "vertical",
@@ -23555,32 +23929,32 @@ var SCORE_ENDPOINT = "inner-monitor/score";
 var GATE_ENDPOINT = "inner-monitor/gate";
 function CallDrawerBody({ monitor, attemptId, payback, now, t }) {
   const result = useResult(monitor.resource({ endpoint: CALL_ENDPOINT, attempt: attemptId }));
-  return h11(DetailBody, { result, t, render: (detail) => h11(CallDetail, { detail, monitor, attemptId, payback, now, t }) });
+  return h12(DetailBody, { result, t, render: (detail) => h12(CallDetail, { detail, monitor, attemptId, payback, now, t }) });
 }
 function SlotDrawerBody({ monitor, attemptId, slotKey, t }) {
   const result = useResult(monitor.resource({ endpoint: SLOT_ENDPOINT, attempt: attemptId, slot: slotKey }));
-  return h11(DetailBody, { result, t, render: (value) => h11(SlotDetail, { detail: value, t }) });
+  return h12(DetailBody, { result, t, render: (value) => h12(SlotDetail, { detail: value, t }) });
 }
 function HandoffDrawerBody({ monitor, handoffId, t }) {
   const result = useResult(monitor.resource({ endpoint: HANDOFF_ENDPOINT, handoff: handoffId }));
-  return h11(DetailBody, { result, t, render: (detail) => h11(HandoffDetail, { detail, t }) });
+  return h12(DetailBody, { result, t, render: (detail) => h12(HandoffDetail, { detail, t }) });
 }
 function ScoreDrawerBody({ monitor, scoreId, now, t }) {
   const result = useResult(monitor.resource({ endpoint: SCORE_ENDPOINT, score: scoreId }));
-  return h11(DetailBody, { result, t, render: (detail) => h11(ScoreDetail, { detail, now, t }) });
+  return h12(DetailBody, { result, t, render: (detail) => h12(ScoreDetail, { detail, now, t }) });
 }
 function GateDrawerBody({ monitor, gateId, walletAlerts, now, t }) {
   const result = useResult(monitor.resource({ endpoint: GATE_ENDPOINT, gate: gateId }));
-  return h11(DetailBody, { result, t, render: (detail) => h11(GateDetail, { detail, walletAlerts, now, t }) });
+  return h12(DetailBody, { result, t, render: (detail) => h12(GateDetail, { detail, walletAlerts, now, t }) });
 }
 function TurnDrawerBody({ monitor, handoffId, turn, t }) {
   const result = useResult(monitor.resource({ endpoint: HANDOFF_ENDPOINT, handoff: handoffId }));
-  return h11(DetailBody, { result, t, render: (detail) => h11(TurnDetail, { turn: detail.turns[turn], t }) });
+  return h12(DetailBody, { result, t, render: (detail) => h12(TurnDetail, { turn: detail.turns[turn], t }) });
 }
 function TurnSubtitle({ monitor, handoffId, turn }) {
   const result = useResult(monitor.resource({ endpoint: HANDOFF_ENDPOINT, handoff: handoffId }));
   const address = result?.kind === "ready" ? result.value.turns[turn].address : null;
-  return address === null ? null : h11("p", { className: "sw-mon-drawer-sub" }, address);
+  return address === null ? null : h12("p", { className: "sw-mon-drawer-sub" }, address);
 }
 function MonitorDrawer({ state, monitor, session, ordinals, payback, handoffs = [], scores = [], gates = [], walletAlerts = [], settlements, now, dispatch, t }) {
   const { selected, drawerWidth } = state;
@@ -23588,52 +23962,52 @@ function MonitorDrawer({ state, monitor, session, ordinals, payback, handoffs = 
   const { kind, identity, attemptId, slotKey, handoffId, turn, scoreId, gateId } = selected;
   let title;
   let subtitle;
-  let body;
+  let body2;
   if (kind === "current-settlement") {
     const { base } = selected.result?.kind === "ready" ? settlementViewOf(null, selected.result) : { base: null };
     title = base === null ? t("monitor.toolbar.currentSettlement") : t("monitor.drawer.settlement", { epoch: base.epoch });
-    subtitle = base === null ? null : h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.settlement.current.through", { step: base.steps }));
-    body = h11(CurrentSettlementDetail, { key: identity, result: selected.result, monitor, t });
+    subtitle = base === null ? null : h12("p", { className: "sw-mon-drawer-sub" }, t("monitor.settlement.current.through", { step: base.steps }));
+    body2 = h12(CurrentSettlementDetail, { key: identity, result: selected.result, monitor, t });
   } else if (kind === "current-files") {
     title = t("monitor.toolbar.currentFiles");
-    body = h11(CurrentFilesDetail, { key: identity, result: selected.result, t });
+    body2 = h12(CurrentFilesDetail, { key: identity, result: selected.result, t });
   } else if (kind === "settlement") {
     const settlement = settlements.get(handoffId);
     title = t("monitor.drawer.settlement", { epoch: settlement === void 0 ? NOT_AVAILABLE : settlement.epoch });
-    subtitle = h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.handoffId", { id: handoffId }));
-    body = h11(SettlementDetail, { key: identity, settlement, handoffId, monitor, session, t });
+    subtitle = h12("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.handoffId", { id: handoffId }));
+    body2 = h12(SettlementDetail, { key: identity, settlement, handoffId, monitor, session, t });
   } else if (kind === "score") {
     title = scoreTitle(ordinalsOf(scores)[scoreId], t);
-    subtitle = h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.scoreId", { id: scoreId }));
-    body = h11(ScoreDrawerBody, { key: identity, monitor, scoreId, now, t });
+    subtitle = h12("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.scoreId", { id: scoreId }));
+    body2 = h12(ScoreDrawerBody, { key: identity, monitor, scoreId, now, t });
   } else if (kind === "gate") {
     title = gateTitle(ordinalsOf(gates)[gateId], t);
-    subtitle = h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.overview.seq", { seq: gateId }));
-    body = h11(GateDrawerBody, { key: identity, monitor, gateId, walletAlerts, now, t });
+    subtitle = h12("p", { className: "sw-mon-drawer-sub" }, t("monitor.overview.seq", { seq: gateId }));
+    body2 = h12(GateDrawerBody, { key: identity, monitor, gateId, walletAlerts, now, t });
   } else if (kind === "content" || kind === "turn") {
     const listed = handoffs.find((handoff) => handoff.id === handoffId);
     title = t(kind === "turn" ? "monitor.drawer.handoffTurn" : "monitor.drawer.handoff", { epoch: listed === void 0 ? NOT_AVAILABLE : displaySegmentOf(listed) });
-    subtitle = kind === "turn" ? h11(TurnSubtitle, { key: identity, monitor, handoffId, turn }) : h11("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.handoffId", { id: handoffId }));
-    body = kind === "turn" ? h11(TurnDrawerBody, { key: identity, monitor, handoffId, turn, t }) : h11(HandoffDrawerBody, { key: identity, monitor, handoffId, t });
+    subtitle = kind === "turn" ? h12(TurnSubtitle, { key: identity, monitor, handoffId, turn }) : h12("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.handoffId", { id: handoffId }));
+    body2 = kind === "turn" ? h12(TurnDrawerBody, { key: identity, monitor, handoffId, turn, t }) : h12(HandoffDrawerBody, { key: identity, monitor, handoffId, t });
   } else {
     const call = kind === "call";
     const { epoch, ordinal } = ordinals[attemptId] ?? { epoch: NOT_AVAILABLE, ordinal: NOT_AVAILABLE };
     title = t(call ? "monitor.drawer.call" : "monitor.drawer.slot", { epoch, ordinal });
-    subtitle = h11("p", { className: "sw-mon-drawer-sub" }, call ? t("monitor.drawer.attemptId", { id: attemptId }) : t("monitor.drawer.slotKey", { id: slotKey }));
-    body = call ? h11(CallDrawerBody, { key: identity, monitor, attemptId, payback, now, t }) : h11(SlotDrawerBody, { key: identity, monitor, attemptId, slotKey, t });
+    subtitle = h12("p", { className: "sw-mon-drawer-sub" }, call ? t("monitor.drawer.attemptId", { id: attemptId }) : t("monitor.drawer.slotKey", { id: slotKey }));
+    body2 = call ? h12(CallDrawerBody, { key: identity, monitor, attemptId, payback, now, t }) : h12(SlotDrawerBody, { key: identity, monitor, attemptId, slotKey, t });
   }
-  return h11(
+  return h12(
     "aside",
     { className: "sw-mon-drawer", "data-sw-monitor-drawer": "", "data-kind": kind, "aria-label": t("monitor.drawer.label"), style: { width: drawerWidth } },
-    h11(ResizeHandle, { width: drawerWidth, dispatch, t }),
-    h11(
+    h12(ResizeHandle, { width: drawerWidth, dispatch, t }),
+    h12(
       "div",
       { className: "sw-mon-drawer-head" },
-      h11("h2", { className: "sw-mon-drawer-title" }, title),
+      h12("h2", { className: "sw-mon-drawer-title" }, title),
       subtitle,
-      h11("button", { type: "button", className: "sw-mon-close", "aria-label": t("monitor.drawer.close"), onClick: () => dispatch({ type: "clear" }) }, "\xD7")
+      h12("button", { type: "button", className: "sw-mon-close", "aria-label": t("monitor.drawer.close"), onClick: () => dispatch({ type: "clear" }) }, "\xD7")
     ),
-    h11("div", { className: "sw-mon-drawer-body" }, body)
+    h12("div", { className: "sw-mon-drawer-body" }, body2)
   );
 }
 var leavesOf = (result, list) => result === null ? LEAVES_LOADING : result.kind === "ready" ? result.value[list] : LEAVES_FAILED;
@@ -23660,18 +24034,18 @@ function listFeed(monitor, { endpoint, address, list }, ids) {
 var SLOT_LISTS = { endpoint: SLOTS_ENDPOINT, address: "attempt", list: "slots" };
 var TURN_LISTS = { endpoint: HANDOFF_ENDPOINT, address: "handoff", list: "turns" };
 function useLists(monitor, source, ids) {
-  const feed = import_react10.default.useMemo(() => listFeed(monitor, source, ids), [monitor, source, ids.join()]);
-  return import_react10.default.useSyncExternalStore(feed.subscribe, feed.snapshot, feed.snapshot);
+  const feed = import_react11.default.useMemo(() => listFeed(monitor, source, ids), [monitor, source, ids.join()]);
+  return import_react11.default.useSyncExternalStore(feed.subscribe, feed.snapshot, feed.snapshot);
 }
 function MonitorToolbar({ filter, dispatch, openCurrent, currentOpen = false, openCurrentFiles, currentFilesOpen = false, t }) {
-  const button = (props, text) => h11("button", { type: "button", className: "sw-mon-fbtn", ...props }, text);
-  return h11(
+  const button = (props, text) => h12("button", { type: "button", className: "sw-mon-fbtn", ...props }, text);
+  return h12(
     "div",
     { className: "sw-mon-toolbar", role: "toolbar", "aria-label": t("monitor.toolbar.label") },
-    filter === null ? null : h11(
-      import_react10.default.Fragment,
+    filter === null ? null : h12(
+      import_react11.default.Fragment,
       null,
-      h11(
+      h12(
         "div",
         { className: "sw-mon-filter", role: "group", "aria-label": t("monitor.filter.category") },
         FILTER_CATEGORIES.map((category) => button({ key: category, "aria-pressed": filter.category === category, onClick: () => dispatch({ type: "category", category }) }, t(`monitor.filter.${category}`)))
@@ -23686,8 +24060,8 @@ function MonitorToolbar({ filter, dispatch, openCurrent, currentOpen = false, op
 var hasSelectableEvents = ({ attempts, handoffs, scores, gates }) => attempts.length > 0 || handoffs.length > 0 || scores.length > 0 || gates.length > 0;
 var hasAnyEvent = (rows) => rows.walletAlerts.length > 0 || hasSelectableEvents(rows);
 function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlerts = [], listNotice = null, monitor, session, state, dispatch, t }) {
-  const paneRef = import_react10.default.useRef(null);
-  const placed = import_react10.default.useRef(false);
+  const paneRef = import_react11.default.useRef(null);
+  const placed = import_react11.default.useRef(false);
   const groups = { attempts, handoffs, scores, gates, walletAlerts };
   const hasEvents = hasAnyEvent(groups);
   const currentOpen = state.selected?.kind === "current-settlement";
@@ -23707,14 +24081,14 @@ function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlert
     if (!request.signal.aborted) dispatch({ type: "current-files-result", request, result });
   }
   const filesRequest = currentFilesOpen ? state.selected.request : null;
-  import_react10.default.useEffect(() => {
+  import_react11.default.useEffect(() => {
     if (filesRequest !== null) return () => {
       filesRequest.abort();
     };
   }, [filesRequest]);
-  const [now, setNow] = import_react10.default.useState(() => Date.now());
+  const [now, setNow] = import_react11.default.useState(() => Date.now());
   const running = [...attempts, ...scores, ...gates].some(({ status }) => ACTIVE_STATUSES.includes(status));
-  import_react10.default.useEffect(() => {
+  import_react11.default.useEffect(() => {
     if (!running) return void 0;
     setNow(Date.now());
     const timer = setInterval(() => {
@@ -23724,7 +24098,7 @@ function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlert
       clearInterval(timer);
     };
   }, [running]);
-  import_react10.default.useLayoutEffect(() => {
+  import_react11.default.useLayoutEffect(() => {
     if (!hasEvents || placed.current) return;
     const pane = paneRef.current;
     pane.scrollTop = pane.scrollHeight;
@@ -23734,14 +24108,14 @@ function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlert
   const expanded = shown.attempts.filter((attempt) => isOpen(state, attempt.id) && attempt.status === "committed" && (!state.filter.warned || hasSlotWarnings(attempt))).map((attempt) => attempt.id);
   const expandedHandoffs = shown.handoffs.filter((handoff) => isOpen(state, handoff.id)).map((handoff) => handoff.id);
   const rows = flattenRows(attempts, useLists(monitor, SLOT_LISTS, expanded), state, handoffs, useLists(monitor, TURN_LISTS, expandedHandoffs), scores, walletAlerts, gates);
-  return h11(
-    import_react10.default.Fragment,
+  return h12(
+    import_react11.default.Fragment,
     null,
-    h11(MonitorToolbar, { filter: hasEvents ? state.filter : null, dispatch, openCurrent, currentOpen, openCurrentFiles, currentFilesOpen, t }),
-    h11(
+    h12(MonitorToolbar, { filter: hasEvents ? state.filter : null, dispatch, openCurrent, currentOpen, openCurrentFiles, currentFilesOpen, t }),
+    h12(
       "div",
       { className: "sw-mon-split", "data-sw-monitor-split": "" },
-      h11("div", {
+      h12("div", {
         className: "sw-mon-pane",
         ref: paneRef,
         role: "region",
@@ -23750,25 +24124,25 @@ function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlert
         onClick(event) {
           if (event.target === event.currentTarget) dispatch({ type: "clear" });
         }
-      }, listNotice ?? (rows.length === 0 ? h11(Notice, { state: "filter-empty" }, t("monitor.filter.empty")) : h11(MonitorList, { rows, selected: state.selected?.identity ?? null, now, dispatch, t }))),
-      hasSelectableEvents(groups) || currentOpen || currentFilesOpen ? h11(MonitorDrawer, { state, monitor, session, ordinals: ordinalsOf(attempts), payback: paybackOf(attempts, handoffs), handoffs, scores, gates, walletAlerts, settlements: settlementsOf(attempts, handoffs), now, dispatch, t }) : null
+      }, listNotice ?? (rows.length === 0 ? h12(Notice, { state: "filter-empty" }, t("monitor.filter.empty")) : h12(MonitorList, { rows, selected: state.selected?.identity ?? null, now, dispatch, t }))),
+      hasSelectableEvents(groups) || currentOpen || currentFilesOpen ? h12(MonitorDrawer, { state, monitor, session, ordinals: ordinalsOf(attempts), payback: paybackOf(attempts, handoffs), handoffs, scores, gates, walletAlerts, settlements: settlementsOf(attempts, handoffs), now, dispatch, t }) : null
     )
   );
 }
 function MonitorContent({ monitor, session, t }) {
-  const [state, dispatch] = import_react10.default.useReducer(reduceView, void 0, createViewState);
+  const [state, dispatch] = import_react11.default.useReducer(reduceView, void 0, createViewState);
   const rows = useResult(monitor.rows);
   const { attempts = [], handoffs = [], scores = [], gates = [], walletAlerts = [] } = rows ?? {};
   const groups = { attempts, handoffs, scores, gates, walletAlerts };
   const notice2 = rows?.kind === "ready" ? hasAnyEvent(groups) ? null : "empty" : rows?.kind ?? "loading";
-  const listNotice = notice2 === null ? null : h11(Notice, { state: `rows-${notice2}` }, t(`monitor.rows.${notice2}`, notice2 === "unreachable" ? { message: rows.message } : void 0));
-  return h11(MonitorSplit, { ...groups, listNotice, monitor, session, state, dispatch, t });
+  const listNotice = notice2 === null ? null : h12(Notice, { state: `rows-${notice2}` }, t(`monitor.rows.${notice2}`, notice2 === "unreachable" ? { message: rows.message } : void 0));
+  return h12(MonitorSplit, { ...groups, listNotice, monitor, session, state, dispatch, t });
 }
 function InnerCompactionView({ sessionId, monitor, session, t }) {
-  return h11(
+  return h12(
     "div",
     { className: "sw-mon", "data-sw-monitor": "", "data-conversation-composer-overlay": "" },
-    h11(MonitorContent, { key: sessionId, monitor, session, t })
+    h12(MonitorContent, { key: sessionId, monitor, session, t })
   );
 }
 
@@ -23787,13 +24161,13 @@ function registerMonitorView(child, { monitors, sessions, t }) {
 }
 
 // dsh/src/client/settings.js
-var import_react12 = __toESM(require("react"), 1);
+var import_react13 = __toESM(require("react"), 1);
 
 // dsh/src/client/switch.js
-var import_react11 = __toESM(require("react"), 1);
-var h12 = import_react11.default.createElement;
+var import_react12 = __toESM(require("react"), 1);
+var h13 = import_react12.default.createElement;
 function Switch({ checked, onChange, label, disabled = false }) {
-  return h12("button", {
+  return h13("button", {
     type: "button",
     role: "switch",
     "aria-checked": checked,
@@ -23803,11 +24177,11 @@ function Switch({ checked, onChange, label, disabled = false }) {
     onClick: () => {
       onChange(!checked);
     }
-  }, h12("span", { className: "sw-set-switch-thumb" }));
+  }, h13("span", { className: "sw-set-switch-thumb" }));
 }
 
 // dsh/src/client/settings.js
-var h13 = import_react12.default.createElement;
+var h14 = import_react13.default.createElement;
 var SETTINGS_ENTRY = "session-watcher";
 function bindSettingsForm(child) {
   const entry = child.configForms.get(SETTINGS_ENTRY);
@@ -23958,9 +24332,9 @@ function createCarrierCacheStore({ call }) {
       });
     }
   }
-  async function change(body) {
+  async function change(body2) {
     publish({ ...snapshot, busy: true, outcome: null });
-    const reply = await ask("carrier-cache/set", body);
+    const reply = await ask("carrier-cache/set", body2);
     if (forbidden(reply)) {
       publish({ state: "hidden", busy: false, outcome: null });
       return;
@@ -24025,14 +24399,14 @@ function createGrammarStore({ call }) {
       publish({ state: "ready", groups, ...open ? { confirming: snapshot.confirming } : {}, busy: snapshot.busy, outcome: null });
     }
   }
-  async function change(body) {
+  async function change(body2) {
     publish({ ...snapshot, busy: true, outcome: null });
-    const reply = await ask("grammar/set", body);
+    const reply = await ask("grammar/set", body2);
     if (forbidden(reply)) {
       hidden();
       return;
     }
-    const outcome = { group: body.group, ...reply?.ok === true ? reply.value : { outcome: "failed" } };
+    const outcome = { group: body2.group, ...reply?.ok === true ? reply.value : { outcome: "failed" } };
     await load();
     const { confirming, ...settled } = snapshot;
     publish({ ...settled, busy: false, outcome });
@@ -24111,8 +24485,8 @@ function createResponsesBreakpointStore({ entry }) {
   };
 }
 function useSnapshot(form) {
-  const [snapshot, setSnapshot] = import_react12.default.useState(() => form.getSnapshot());
-  import_react12.default.useEffect(() => {
+  const [snapshot, setSnapshot] = import_react13.default.useState(() => form.getSnapshot());
+  import_react13.default.useEffect(() => {
     setSnapshot(form.getSnapshot());
     return form.subscribe(() => {
       setSnapshot(form.getSnapshot());
@@ -24122,13 +24496,13 @@ function useSnapshot(form) {
 }
 function IntegrationFailure({ failure, t }) {
   if (failure === null) return null;
-  return h13(
+  return h14(
     "div",
     { className: "sw-set-note sw-set-error sw-set-integration", role: "alert", "data-sw-integration": "" },
-    h13("strong", null, t("settings.integration.title")),
-    h13("p", null, t(`settings.integration.cause.${failure.cause}`)),
-    h13("p", null, t("settings.integration.consequence")),
-    h13("p", null, t("settings.integration.recovery"))
+    h14("strong", null, t("settings.integration.title")),
+    h14("p", null, t(`settings.integration.cause.${failure.cause}`)),
+    h14("p", null, t("settings.integration.consequence")),
+    h14("p", null, t("settings.integration.recovery"))
   );
 }
 var outcomeKey = ({ outcome, native, installed }) => {
@@ -24138,28 +24512,28 @@ var outcomeKey = ({ outcome, native, installed }) => {
 function CarrierCacheRow({ carrier, responses, id, t }) {
   const { state, cause, reason, install, confirming, busy, outcome } = useSnapshot(carrier);
   const breakpoint = useSnapshot(responses);
-  import_react12.default.useEffect(() => {
+  import_react13.default.useEffect(() => {
     void carrier.load();
   }, [carrier]);
   if (state === "loading" || state === "hidden") return null;
   const notes = [
-    state === "unavailable" ? h13("p", { key: "unavailable", className: "sw-set-note", role: "status" }, t(reason === void 0 ? "settings.carrier.unavailable" : `settings.carrier.unavailable.${reason}`)) : null,
-    state === "not-installed" ? h13("p", { key: "not-installed", className: "sw-set-note", role: "status" }, t("settings.carrier.notInstalled", install)) : null,
-    state === "not-installed" && confirming === true ? h13(
+    state === "unavailable" ? h14("p", { key: "unavailable", className: "sw-set-note", role: "status" }, t(reason === void 0 ? "settings.carrier.unavailable" : `settings.carrier.unavailable.${reason}`)) : null,
+    state === "not-installed" ? h14("p", { key: "not-installed", className: "sw-set-note", role: "status" }, t("settings.carrier.notInstalled", install)) : null,
+    state === "not-installed" && confirming === true ? h14(
       "div",
       { key: "install", className: "sw-set-note sw-set-integration", role: "alertdialog", "aria-label": t("settings.carrier.install.accept"), "data-sw-carrier-install": "" },
-      h13("p", null, t("settings.carrier.install.confirm", install)),
-      busy ? h13("p", { role: "status" }, t("settings.carrier.install.running")) : null,
-      h13("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-carrier-install-accept": "", onClick: () => {
+      h14("p", null, t("settings.carrier.install.confirm", install)),
+      busy ? h14("p", { role: "status" }, t("settings.carrier.install.running")) : null,
+      h14("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-carrier-install-accept": "", onClick: () => {
         void carrier.confirmInstall();
       } }, t("settings.carrier.install.accept")),
-      h13("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-carrier-install-cancel": "", onClick: () => {
+      h14("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-carrier-install-cancel": "", onClick: () => {
         carrier.cancelInstall();
       } }, t("settings.carrier.install.cancel"))
     ) : null,
-    state === "pending" ? h13("p", { key: "pending", className: "sw-set-note sw-set-error", role: "status" }, t("settings.carrier.pending"), cause === void 0 ? null : ` ${t(`settings.integration.cause.${cause}`)}`) : null,
-    h13("p", { key: "caveat", className: "sw-set-note" }, t("settings.carrier.caveat")),
-    outcome === null ? null : h13(
+    state === "pending" ? h14("p", { key: "pending", className: "sw-set-note sw-set-error", role: "status" }, t("settings.carrier.pending"), cause === void 0 ? null : ` ${t(`settings.integration.cause.${cause}`)}`) : null,
+    h14("p", { key: "caveat", className: "sw-set-note" }, t("settings.carrier.caveat")),
+    outcome === null ? null : h14(
       "p",
       { key: "outcome", className: "sw-set-note", role: "status", "data-sw-carrier-outcome": outcome.outcome },
       t(`settings.carrier.outcome.${outcomeKey(outcome)}`),
@@ -24168,31 +24542,31 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
       outcome.installed === true && outcome.outcome !== "enabled" ? ` ${t("settings.carrier.installedNote")}` : null
     )
   ];
-  return h13(
+  return h14(
     "div",
     { "data-sw-carrier": "" },
-    h13("h3", { className: "sw-set-group" }, t("settings.group.cache")),
-    h13("p", { className: "sw-set-note" }, t("settings.saveOnSwitch")),
-    h13(
+    h14("h3", { className: "sw-set-group" }, t("settings.group.cache")),
+    h14("p", { className: "sw-set-note" }, t("settings.saveOnSwitch")),
+    h14(
       Row2,
       { id: `${id}-carrier`, title: t("settings.carrier.title"), description: t("settings.carrier.description"), notes },
-      h13(Switch, { checked: state === "on", label: t("settings.carrier.title"), disabled: busy || state === "unavailable", onChange: (next) => {
+      h14(Switch, { checked: state === "on", label: t("settings.carrier.title"), disabled: busy || state === "unavailable", onChange: (next) => {
         void carrier.set(next);
       } })
     ),
-    h13(
+    h14(
       Row2,
       {
         id: `${id}-carrier-responses`,
         title: t("settings.carrier.responses.title"),
         description: t("settings.carrier.responses.description"),
         notes: [
-          h13("p", { key: "warning", className: "sw-set-note" }, t("settings.carrier.responses.warning")),
-          state === "on" ? null : h13("p", { key: "held", className: "sw-set-note", role: "status" }, t("settings.carrier.responses.held")),
-          breakpoint.failed ? h13("p", { key: "failed", className: "sw-set-note sw-set-error", role: "status" }, t("settings.carrier.responses.failed")) : null
+          h14("p", { key: "warning", className: "sw-set-note" }, t("settings.carrier.responses.warning")),
+          state === "on" ? null : h14("p", { key: "held", className: "sw-set-note", role: "status" }, t("settings.carrier.responses.held")),
+          breakpoint.failed ? h14("p", { key: "failed", className: "sw-set-note sw-set-error", role: "status" }, t("settings.carrier.responses.failed")) : null
         ]
       },
-      h13(Switch, {
+      h14(Switch, {
         checked: breakpoint.on,
         label: t("settings.carrier.responses.title"),
         disabled: state !== "on" || busy || breakpoint.status !== "ready" || !breakpoint.writable || breakpoint.saving,
@@ -24212,12 +24586,12 @@ function GrammarReading({ group, t }) {
   const running = state === "ready" || state === "loading" || state === "failed";
   const failure = state === "failed" ? [" ", t(`settings.grammar.reason.${reason}`, { asset })] : [];
   if (selected !== true && running) {
-    return h13("p", { className: "sw-set-note", role: "status", "data-sw-grammar-reading": "off-running" }, t(state === "ready" ? "settings.grammar.offRunning.ready" : "settings.grammar.offRunning.unusable"), ...failure);
+    return h14("p", { className: "sw-set-note", role: "status", "data-sw-grammar-reading": "off-running" }, t(state === "ready" ? "settings.grammar.offRunning.ready" : "settings.grammar.offRunning.unusable"), ...failure);
   }
   if (selected !== true) return null;
   const key = { ready: "ready", loading: "loading", pending: "pending", "plugin-failed": "pluginFailed", failed: "failed" }[state];
   if (key === void 0) return null;
-  return h13("p", { className: state === "ready" || state === "loading" ? "sw-set-note" : "sw-set-note sw-set-error", role: "status", "data-sw-grammar-reading": state }, t(`settings.grammar.${key}`), ...failure);
+  return h14("p", { className: state === "ready" || state === "loading" ? "sw-set-note" : "sw-set-note sw-set-error", role: "status", "data-sw-grammar-reading": state }, t(`settings.grammar.${key}`), ...failure);
 }
 function GrammarRow({ group, grammars, confirming, busy, outcome, id, t }) {
   const { state, install } = group;
@@ -24225,64 +24599,64 @@ function GrammarRow({ group, grammars, confirming, busy, outcome, id, t }) {
   const title = t(`settings.grammar.${group.id}.title`);
   const asking = state === "not-installed" && confirming === group.id;
   const notes = [
-    state === "not-installed" ? h13("p", { key: "not-installed", className: "sw-set-note", role: "status" }, t("settings.grammar.notInstalled", install)) : null,
-    asking ? h13(
+    state === "not-installed" ? h14("p", { key: "not-installed", className: "sw-set-note", role: "status" }, t("settings.grammar.notInstalled", install)) : null,
+    asking ? h14(
       "div",
       { key: "install", className: "sw-set-note sw-set-integration", role: "alertdialog", "aria-label": t("settings.grammar.install.accept"), "data-sw-grammar-install": "" },
-      h13("p", null, t("settings.grammar.install.confirm", install)),
-      busy ? h13("p", { role: "status" }, t("settings.grammar.install.running")) : null,
-      h13("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-grammar-install-accept": "", onClick: () => {
+      h14("p", null, t("settings.grammar.install.confirm", install)),
+      busy ? h14("p", { role: "status" }, t("settings.grammar.install.running")) : null,
+      h14("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-grammar-install-accept": "", onClick: () => {
         void grammars.confirmInstall();
       } }, t("settings.grammar.install.accept")),
-      h13("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-grammar-install-cancel": "", onClick: () => {
+      h14("button", { type: "button", className: "sw-set-button", disabled: busy, "data-sw-grammar-install-cancel": "", onClick: () => {
         grammars.cancelInstall();
       } }, t("settings.grammar.install.cancel"))
     ) : null,
-    h13(GrammarReading, { key: "reading", group, t }),
-    state === "unavailable" ? h13("p", { key: "unavailable", className: "sw-set-note", role: "status" }, t(group.reason === void 0 ? "settings.grammar.unavailable" : `settings.grammar.unavailable.${group.reason}`)) : null,
-    outcome?.group === group.id ? h13(
+    h14(GrammarReading, { key: "reading", group, t }),
+    state === "unavailable" ? h14("p", { key: "unavailable", className: "sw-set-note", role: "status" }, t(group.reason === void 0 ? "settings.grammar.unavailable" : `settings.grammar.unavailable.${group.reason}`)) : null,
+    outcome?.group === group.id ? h14(
       "p",
       { key: "outcome", className: "sw-set-note", role: "status", "data-sw-grammar-outcome": outcome.outcome },
       t(`settings.grammar.outcome.${grammarOutcomeKey(outcome)}`, { reason: outcome.reason }),
       outcome.outcome === "asset-failed" ? ` ${t(`settings.grammar.reason.${outcome.reason}`, { asset: outcome.asset })}` : null
     ) : null
   ];
-  return h13(
+  return h14(
     Row2,
     { id: rowId, title, notes },
-    h13(Switch, { checked: group.selected === true, label: title, disabled: busy || state === "unavailable", onChange: (next) => {
+    h14(Switch, { checked: group.selected === true, label: title, disabled: busy || state === "unavailable", onChange: (next) => {
       void grammars.set(group.id, next);
     } })
   );
 }
 function GrammarRows({ grammars, id, t }) {
   const { state, groups, confirming, busy, outcome } = useSnapshot(grammars);
-  import_react12.default.useEffect(() => {
+  import_react13.default.useEffect(() => {
     void grammars.load();
   }, [grammars]);
   if (state === "loading" || state === "hidden") return null;
-  return h13(
+  return h14(
     "div",
     { "data-sw-grammar": "" },
-    h13("h3", { className: "sw-set-group" }, t("settings.group.grammar")),
-    h13("p", { className: "sw-set-note" }, t("settings.saveOnSwitch")),
-    h13("p", { className: "sw-set-note" }, t("settings.grammar.description")),
-    ...groups.map((group) => h13(GrammarRow, { key: group.id, group, grammars, confirming, busy, outcome, id, t }))
+    h14("h3", { className: "sw-set-group" }, t("settings.group.grammar")),
+    h14("p", { className: "sw-set-note" }, t("settings.saveOnSwitch")),
+    h14("p", { className: "sw-set-note" }, t("settings.grammar.description")),
+    ...groups.map((group) => h14(GrammarRow, { key: group.id, group, grammars, confirming, busy, outcome, id, t }))
   );
 }
 var NOTICE_TEXT = { loading: "settings.loading", unavailable: "settings.unavailable" };
 function Row2({ id, title, description, notes, children }) {
-  return h13(
+  return h14(
     "div",
     { className: "sw-set-row", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": description === void 0 ? void 0 : `${id}-text` },
-    h13(
+    h14(
       "div",
       { className: "sw-set-text" },
-      h13("div", { className: "sw-set-title", id: `${id}-title` }, title),
-      description === void 0 ? null : h13("div", { className: "sw-set-desc", id: `${id}-text` }, description),
+      h14("div", { className: "sw-set-title", id: `${id}-title` }, title),
+      description === void 0 ? null : h14("div", { className: "sw-set-desc", id: `${id}-text` }, description),
       ...notes
     ),
-    h13("div", { className: "sw-set-control" }, children)
+    h14("div", { className: "sw-set-control" }, children)
   );
 }
 function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
@@ -24294,16 +24668,16 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
     const choice = byKey.get(event.target.value);
     form.set("summaryFallbackModel", choice === void 0 ? null : { provider: choice.provider, model: choice.model });
   };
-  return h13(
+  return h14(
     "select",
     { id, className: "sw-set-select", value, disabled: !snapshot.writable || snapshot.saving, onChange, "aria-labelledby": labelledBy, "data-sw-backup-model": "" },
-    h13("option", { value: "" }, t("settings.backup.none")),
-    ...choices.groups.map((group) => h13(
+    h14("option", { value: "" }, t("settings.backup.none")),
+    ...choices.groups.map((group) => h14(
       "optgroup",
       { key: group.id, label: group.name },
-      ...group.models.map((model) => h13("option", { key: model.key, value: model.key }, model.name))
+      ...group.models.map((model) => h14("option", { key: model.key, value: model.key }, model.name))
     )),
-    choices.saved === null ? null : h13(
+    choices.saved === null ? null : h14(
       "option",
       { key: choices.saved.key, value: choices.saved.key },
       `${choices.saved.model} \xB7 ${choices.saved.provider}${choices.saved.unavailable ? ` (${t("settings.backup.unavailableTag")})` : ""}`
@@ -24311,7 +24685,7 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
   );
 }
 function CadenceSelect({ labelledBy, values, locked, form, t }) {
-  return h13("select", {
+  return h14("select", {
     className: "sw-set-select",
     value: values.reminderCadence,
     disabled: locked,
@@ -24319,67 +24693,67 @@ function CadenceSelect({ labelledBy, values, locked, form, t }) {
     onChange: (event) => {
       form.set("reminderCadence", event.target.value);
     }
-  }, ...CADENCE_IDS.map((cadence) => h13("option", { key: cadence, value: cadence }, t(`settings.cadence.${cadence}`))));
+  }, ...CADENCE_IDS.map((cadence) => h14("option", { key: cadence, value: cadence }, t(`settings.cadence.${cadence}`))));
 }
 function CompactionSettings({ form, integration, calibrated, carrier, responses, grammars, t }) {
   const snapshot = useSnapshot(form);
   const { failure } = useSnapshot(integration);
   const { families } = useSnapshot(calibrated);
-  const id = import_react12.default.useId();
-  import_react12.default.useEffect(() => {
+  const id = import_react13.default.useId();
+  import_react13.default.useEffect(() => {
     void form.loadModels();
     return () => {
       form.cancel();
     };
   }, [form]);
-  import_react12.default.useEffect(() => {
+  import_react13.default.useEffect(() => {
     void integration.load();
   }, [integration]);
-  import_react12.default.useEffect(() => {
+  import_react13.default.useEffect(() => {
     void calibrated.load();
   }, [calibrated]);
-  const heading = h13("h2", { className: "sw-set-heading" }, t("settings.title"));
+  const heading = h14("h2", { className: "sw-set-heading" }, t("settings.title"));
   if (snapshot.status !== "ready") {
-    return h13("section", { className: "sw-set" }, heading, h13(IntegrationFailure, { failure, t }), h13("p", { className: "sw-set-note", role: "status" }, t(NOTICE_TEXT[snapshot.status])), h13(GrammarRows, { grammars, id, t }), h13(CarrierCacheRow, { carrier, responses, id, t }));
+    return h14("section", { className: "sw-set" }, heading, h14(IntegrationFailure, { failure, t }), h14("p", { className: "sw-set-note", role: "status" }, t(NOTICE_TEXT[snapshot.status])), h14(GrammarRows, { grammars, id, t }), h14(CarrierCacheRow, { carrier, responses, id, t }));
   }
   const { values, catalog, choices } = snapshot;
   const locked = !snapshot.writable || snapshot.saving;
-  const toggle = (field, title) => h13(Switch, { checked: values[field], label: title, disabled: locked, onChange: (next) => {
+  const toggle = (field, title) => h14(Switch, { checked: values[field], label: title, disabled: locked, onChange: (next) => {
     form.set(field, next);
   } });
   const modelNotes = [
-    catalog.status === "loading" ? h13("p", { key: "loading", className: "sw-set-note", role: "status" }, t("settings.backup.loading")) : null,
-    catalog.status === "error" ? h13(
+    catalog.status === "loading" ? h14("p", { key: "loading", className: "sw-set-note", role: "status" }, t("settings.backup.loading")) : null,
+    catalog.status === "error" ? h14(
       "p",
       { key: "error", className: "sw-set-note sw-set-error", role: "alert" },
       t("settings.backup.loadFailed"),
-      h13("button", { type: "button", className: "sw-set-link", disabled: snapshot.saving, onClick: () => {
+      h14("button", { type: "button", className: "sw-set-link", disabled: snapshot.saving, onClick: () => {
         void form.loadModels();
       } }, t("settings.backup.retry"))
     ) : null,
-    catalog.partial.length > 0 ? h13("p", { key: "partial", className: "sw-set-note", role: "status" }, t("settings.backup.partial", { providers: catalog.partial.join(", ") })) : null,
-    choices.saved?.unavailable ? h13("p", { key: "gone", className: "sw-set-note sw-set-error", role: "status" }, t("settings.backup.unavailable")) : null
+    catalog.partial.length > 0 ? h14("p", { key: "partial", className: "sw-set-note", role: "status" }, t("settings.backup.partial", { providers: catalog.partial.join(", ") })) : null,
+    choices.saved?.unavailable ? h14("p", { key: "gone", className: "sw-set-note sw-set-error", role: "status" }, t("settings.backup.unavailable")) : null
   ];
-  return h13(
+  return h14(
     "section",
     { className: "sw-set", "data-sw-settings": "" },
     heading,
-    h13(IntegrationFailure, { failure, t }),
-    snapshot.writable ? null : h13("p", { className: "sw-set-note", role: "status" }, t("settings.readOnly")),
-    h13("h3", { className: "sw-set-group" }, t("settings.group.reminders")),
-    h13(
+    h14(IntegrationFailure, { failure, t }),
+    snapshot.writable ? null : h14("p", { className: "sw-set-note", role: "status" }, t("settings.readOnly")),
+    h14("h3", { className: "sw-set-group" }, t("settings.group.reminders")),
+    h14(
       Row2,
       { id: `${id}-cadence`, title: t("settings.cadence.title"), description: t("settings.cadence.description"), notes: [] },
-      h13(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })
+      h14(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })
     ),
-    h13(Row2, { id: `${id}-handoff`, title: t("settings.autoHandoff.title"), description: t("settings.autoHandoff.description"), notes: [] }, toggle("autoHandoff", t("settings.autoHandoff.title"))),
+    h14(Row2, { id: `${id}-handoff`, title: t("settings.autoHandoff.title"), description: t("settings.autoHandoff.description"), notes: [] }, toggle("autoHandoff", t("settings.autoHandoff.title"))),
     // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
-    h13(Row2, {
+    h14(Row2, {
       id: `${id}-score`,
       title: t("settings.score.title"),
       description: t("settings.score.description"),
-      notes: values.autoHandoff ? [h13("p", { key: "locked", className: "sw-set-note", role: "status" }, t("settings.score.lockedByAutoHandoff"))] : []
-    }, h13(Switch, {
+      notes: values.autoHandoff ? [h14("p", { key: "locked", className: "sw-set-note", role: "status" }, t("settings.score.lockedByAutoHandoff"))] : []
+    }, h14(Switch, {
       checked: values.bucketScoreCalibration || values.autoHandoff === true,
       label: t("settings.score.title"),
       disabled: locked || values.autoHandoff === true,
@@ -24387,10 +24761,10 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
         form.set("bucketScoreCalibration", next);
       }
     })),
-    families.length > 0 ? h13("p", { className: "sw-set-note", "data-sw-calibrated": "" }, t("settings.policy.calibrated", { models: families.join("/") })) : null,
-    h13("h3", { className: "sw-set-group" }, t("settings.group.preferences")),
-    h13(Row2, { id: `${id}-show`, title: t("settings.show.title"), description: t("settings.show.description"), notes: [] }, toggle("showCompactionOption", t("settings.show.title"))),
-    h13(
+    families.length > 0 ? h14("p", { className: "sw-set-note", "data-sw-calibrated": "" }, t("settings.policy.calibrated", { models: families.join("/") })) : null,
+    h14("h3", { className: "sw-set-group" }, t("settings.group.preferences")),
+    h14(Row2, { id: `${id}-show`, title: t("settings.show.title"), description: t("settings.show.description"), notes: [] }, toggle("showCompactionOption", t("settings.show.title"))),
+    h14(
       Row2,
       {
         id: `${id}-policy`,
@@ -24398,7 +24772,7 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
         description: t("settings.policy.description"),
         notes: []
       },
-      h13("select", {
+      h14("select", {
         className: "sw-set-select",
         value: values.compactionPreset,
         disabled: locked,
@@ -24406,22 +24780,22 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
         onChange: (event) => {
           form.set("compactionPreset", event.target.value);
         }
-      }, ...PRESET_IDS.map((preset) => h13("option", { key: preset, value: preset }, t(`monitor.quote.preset.${preset}`))))
+      }, ...PRESET_IDS.map((preset) => h14("option", { key: preset, value: preset }, t(`monitor.quote.preset.${preset}`))))
     ),
-    h13(
+    h14(
       Row2,
       { id: `${id}-backup`, title: t("settings.backup.title"), description: t("settings.backup.description"), notes: modelNotes },
-      h13(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })
+      h14(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })
     ),
-    h13(Row2, { id: `${id}-inherit`, title: t("settings.inherit.title"), description: t("settings.inherit.description"), notes: [] }, toggle("subagentsInheritCompaction", t("settings.inherit.title"))),
-    h13(
+    h14(Row2, { id: `${id}-inherit`, title: t("settings.inherit.title"), description: t("settings.inherit.description"), notes: [] }, toggle("subagentsInheritCompaction", t("settings.inherit.title"))),
+    h14(
       "div",
       { className: "sw-set-footer" },
-      snapshot.failed ? h13("p", { className: "sw-set-failed", role: "status" }, t("settings.saveFailed")) : null,
-      h13("button", { type: "button", className: "sw-set-button", disabled: !snapshot.dirty || snapshot.saving, onClick: () => {
+      snapshot.failed ? h14("p", { className: "sw-set-failed", role: "status" }, t("settings.saveFailed")) : null,
+      h14("button", { type: "button", className: "sw-set-button", disabled: !snapshot.dirty || snapshot.saving, onClick: () => {
         form.cancel();
       } }, t("settings.cancel")),
-      h13(
+      h14(
         "button",
         { type: "button", className: "sw-set-button sw-set-save", disabled: !snapshot.dirty || snapshot.saving || !snapshot.writable, onClick: () => {
           void form.save();
@@ -24429,8 +24803,8 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
         t(snapshot.saving ? "settings.saving" : "settings.save")
       )
     ),
-    h13(GrammarRows, { grammars, id, t }),
-    h13(CarrierCacheRow, { carrier, responses, id, t })
+    h14(GrammarRows, { grammars, id, t }),
+    h14(CarrierCacheRow, { carrier, responses, id, t })
   );
 }
 var SETTINGS_SECTION_ORDER = 30;
@@ -24560,7 +24934,10 @@ function applyClient(ctx, { tabCss, useAnchoredPosition: useAnchoredPosition2, u
     id: "session-watcher",
     order: 10,
     locale: NS,
-    inject: (sessionId) => ({ store: sessions.for(sessionId) })
+    inject: (sessionId) => ({
+      store: sessions.for(sessionId),
+      call: (endpoint, payload) => ctx.connection.rpc.call(CHANNEL, endpoint, { ...payload, sessionId })
+    })
   }, Dock));
   const selectIn = (sessionId) => (enabled) => call("inner-mode/select", { sessionId, enabled });
   ctx.slots.inject("conversation.hero.options", () => ctx.slots.register({
@@ -26369,6 +26746,8 @@ var LAMP_ZONE_TOKENS = {
 var lampZoneRules = (selector) => Object.entries(LAMP_ZONE_TOKENS).map(([zone, token]) => `${selector}[data-zone="${zone}"] {
   color: var(${token});
 }`).join("\n");
+var WARN_TEXT = "color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-label-primary))";
+var BUSINESS_TEXT = "color-mix(in srgb, var(--dsw-alias-state-business-primary) 75%, var(--dsw-alias-label-primary))";
 var DOCK_CSS = `button[data-sw-dock] {
   position: relative;
   display: inline-flex;
@@ -26452,8 +26831,12 @@ div[data-sw-dock] {
   position: fixed;
   z-index: 1100;
   box-sizing: border-box;
-  width: min(300px, calc(100vw - 24px));
+  width: 300px;
+  max-width: var(--dsh-anchored-max-width, none);
+  max-height: var(--dsh-anchored-max-height, none);
   padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 0;
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-specific-menu);
@@ -26463,6 +26846,9 @@ div[data-sw-dock] {
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
+}
+div[data-sw-dock]:focus {
+  outline: none;
 }
 div[data-sw-dock] .sw-title {
   display: flex;
@@ -26661,6 +27047,314 @@ div[data-sw-dock] .sw-alert {
   border-radius: var(--dsw-radius-sm);
 }
 div[data-sw-dock] .sw-alert p {
+  color: var(--dsw-alias-label-secondary);
+}
+div[data-sw-dock] .sw-pv {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+div[data-sw-dock] .sw-pv-warn {
+  padding: 8px 10px 10px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 50%, transparent);
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 9%, transparent);
+}
+div[data-sw-dock] .sw-pv-sum, div[data-sw-dock] .sw-pv-link {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+div[data-sw-dock] .sw-pv-sum {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  color: var(--dsw-alias-label-tertiary);
+}
+div[data-sw-dock] .sw-pv-sum[data-static] {
+  cursor: default;
+}
+div[data-sw-dock] .sw-pv-sum:focus-visible, div[data-sw-dock] .sw-pv-link:focus-visible {
+  outline: 1px solid var(--dsw-alias-label-secondary);
+  outline-offset: 2px;
+}
+div[data-sw-dock] .sw-pv-chev {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.12s;
+}
+div[data-sw-dock] .sw-pv-chev[data-open] {
+  transform: rotate(90deg);
+}
+div[data-sw-dock] .sw-pv-title {
+  display: inline-flex;
+  align-items: center;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+div[data-sw-dock] .sw-pv-ne {
+  color: ${WARN_TEXT};
+}
+div[data-sw-dock] .sw-pv-preset-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 16px;
+  padding: 0 6px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-chip[data-s="default"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 13%, transparent);
+  color: ${WARN_TEXT};
+}
+div[data-sw-dock] .sw-chip[data-s="saved"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);
+  color: ${BUSINESS_TEXT};
+}
+button[data-sw-dock] .sw-mark, div[data-sw-dock] .sw-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: ${WARN_TEXT};
+}
+div[data-sw-dock] .sw-pv-body {
+  margin-top: 6px;
+}
+div[data-sw-dock] .sw-pv-model {
+  margin-top: 2px;
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+div[data-sw-dock] .sw-pv-note {
+  margin-top: 8px;
+}
+div[data-sw-dock] .sw-pv-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+div[data-sw-dock] .sw-pv-field {
+  display: block;
+  min-width: 0;
+}
+div[data-sw-dock] .sw-pv-label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+div[data-sw-dock] .sw-pv-in {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+}
+div[data-sw-dock] .sw-pv-in:focus-within {
+  border-color: var(--dsw-alias-label-secondary);
+}
+div[data-sw-dock] .sw-pv-in[data-bad] {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+div[data-sw-dock] .sw-pv-in b {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  font-weight: 400;
+}
+div[data-sw-dock] .sw-pv-in input {
+  all: unset;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+div[data-sw-dock] .sw-pv-in input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+  opacity: 0.6;
+}
+div[data-sw-dock] .sw-pv-in span {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-pv-derived {
+  margin-top: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+div[data-sw-dock] .sw-pv-derived[data-bad], div[data-sw-dock] .sw-pv-error {
+  color: var(--dsw-alias-state-error-primary);
+}
+div[data-sw-dock] .sw-pv-error {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
+div[data-sw-dock] .sw-pv-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+div[data-sw-dock] .sw-pv-preset {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+}
+div[data-sw-dock] .sw-pv-button {
+  height: 24px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-pv-button:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+div[data-sw-dock] .sw-pv-primary {
+  border-color: transparent;
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+div[data-sw-dock] .sw-pv-primary:hover:not(:disabled) {
+  background: var(--dsw-alias-label-primary);
+}
+div[data-sw-dock] .sw-pv-button:disabled, div[data-sw-dock] .sw-pv-preset:disabled {
+  cursor: default;
+  opacity: 0.3;
+}
+div[data-sw-dock] .sw-pv-ref {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-tertiary);
+}
+div[data-sw-dock] dl.sw-pv-ref {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+}
+div[data-sw-dock] .sw-pv-warn .sw-pv-ref {
+  border-top-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 28%, transparent);
+}
+div[data-sw-dock] .sw-pv-cmp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+div[data-sw-dock] .sw-pv-cell {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+}
+div[data-sw-dock] .sw-pv-cell[data-diff] {
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, transparent);
+}
+div[data-sw-dock] .sw-pv-cell small {
+  display: block;
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+div[data-sw-dock] .sw-pv-cell b {
+  display: block;
+  color: var(--dsw-alias-label-primary);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+div[data-sw-dock] .sw-pv-op {
+  color: ${WARN_TEXT};
+  font-size: 14px;
+}
+div[data-sw-dock] .sw-pv-differs {
+  margin-top: 4px;
+  color: ${WARN_TEXT};
+}
+div[data-sw-dock] .sw-pv-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+div[data-sw-dock] .sw-pv-link:hover {
+  color: var(--dsw-alias-label-secondary);
+}
+div[data-sw-dock] .sw-pv-guide {
+  margin-top: 8px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+div[data-sw-dock] .sw-pv-guide b {
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+div[data-sw-dock] .sw-pv-guide p + p {
+  margin-top: 4px;
+}
+div[data-sw-dock] .sw-pv-warn .sw-pv-link, div[data-sw-dock] .sw-pv-warn .sw-pv-guide, div[data-sw-dock] .sw-pv-warn .sw-pv-ref, div[data-sw-dock] .sw-pv-warn .sw-pv-model, div[data-sw-dock] .sw-pv-warn .sw-pv-label, div[data-sw-dock] .sw-pv-warn .sw-pv-in b, div[data-sw-dock] .sw-pv-warn .sw-pv-in span, div[data-sw-dock] .sw-pv-warn .sw-pv-derived:not([data-bad]) {
   color: var(--dsw-alias-label-secondary);
 }
 `;

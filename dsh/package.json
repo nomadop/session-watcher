@@ -1,6 +1,6 @@
 {
   "name": "@nomadop/session-watcher-dsh",
-  "version": "0.12.4",
+  "version": "0.12.5",
   "description": "Session Watcher for DeepSeek Harness: stands watch over long-running agent sessions and hands them off in time, without rewriting the context",
   "keywords": [
     "deepseek-harness",

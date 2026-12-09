@@ -24,7 +24,7 @@ const EVENTS_URL = 'api/session-watcher.events';
  * Turning hidden closes the stream and turning visible opens another; a connection generation whose number differs from the last one seen closes a held stream and opens another, while a lost generation changes nothing and the first one seen only records its number.
  * A hidden page leaves the last state in place: the tab is not shown, and the stream that opens on turning visible restarts from `connecting`.
  * The view entry's `inject(sessionId)` hands the session's store, the stream's connection state as `signalState` (one subscribable `connecting`, `live` or `disconnected` for every session), a call that binds the session into every RPC call the tab's elements make, and the theme as the `useTheme` hook;
- * the dock entry's hands the same store, and the dock is built from the handed placement hooks and portal.
+ * the dock entry's hands the same store and the same call, from which the dock makes its price block controller (`dock-pricing.js`), and the dock is built from the handed placement hooks and portal.
  * The session mode's `ModeToggle` registers in `conversation.hero.options` and `ModeMark` in `conversation.session.header.actions` for every declaration lifetime of each slot; both entries' `inject(sessionId)` hand the session's mode reader (`mode-reader.js`), and the toggle also a call that binds the session into `inner-mode/select`.
  * The `/sw-load` picker (`handoff-picker.js`) registers under its own `ctx.inject` on `commandUi`, `sessions` and `conversation`, so the view and the dock do not wait for those services.
  * The monitor view (`monitor-register.js`) registers in `conversation.view` under its own `ctx.inject` on `slots`, for every session whatever its inner mode; its `inject(sessionId)` hands the session's monitor stores and its session store, whose frames and opens signal as above while a handle has subscribers.
@@ -128,7 +128,10 @@ export function applyClient(ctx, { tabCss, useAnchoredPosition, useDismissOnOuts
     id: 'session-watcher',
     order: 10,
     locale: NS,
-    inject: sessionId => ({ store: sessions.for(sessionId) }),
+    inject: sessionId => ({
+      store: sessions.for(sessionId),
+      call: (endpoint, payload) => ctx.connection.rpc.call(CHANNEL, endpoint, { ...payload, sessionId }),
+    }),
   }, Dock));
   // The mode's two entries read the session's mode reader; a selection is the channel's call and sets no mode.
   const selectIn = sessionId => enabled => call('inner-mode/select', { sessionId, enabled });

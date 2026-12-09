@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.5 (2026-12-09) — A saved price per model, where the ratio comes from, and the price block in the DSH dock
+
+### DSH plugin and Claude Code
+
+- **A saved price applies to the model it was saved for** — the saved price is keyed by the context epoch's model, replaces the table's ratio at every cache lifetime, and is read the same way by both hosts; a call on another model mid-epoch changes nothing until the next epoch. Saving or clearing re-prices the open segment at once and leaves closed segments and the rent already integrated as they were. A Transcript Playback refuses a price write. The status carries `cRatioSource`, `table`, `default` or `saved`, so a reading built on a stand-in price can be told from one built on a looked-up or a saved price. The `--ratio` flag is still parsed and no longer prices anything. [cRatio](https://nomadop.github.io/session-watcher/docs/concepts/#cratio-cost-ratio) defines it.
+- **More model prices to pick from, and DeepSeek v4 Pro repriced** — the pricing preset menu gains the Claude Opus, Sonnet, Haiku and Fable 5.x rows and the GPT 5.6 and 6.x Astra, Sol, Terra and Luna rows, and DeepSeek v4 Pro's preset carries its current prices.
+- **The Claude Code pricing chip names the source plainly** — a model the table prices shows its name, a model it does not list shows `estimated`, and a saved or preset price shows `custom`.
+
+### DSH plugin
+
+- **The composer dock shows where the price comes from, and takes the model's price** — while the session's price is estimated, a warning triangle follows the pill's arrow and its name says the price is unknown. The popover ends with a price block: a row with the source (Estimated, Built-in or Custom), open and amber under the estimate, and below it the cache read and write price inputs, a model price menu, Save and Restore default, the built-in value for comparison and a guide to the price to look up for the model's short or long cache. The block waits for the first message while the model is unknown. [The dock](https://nomadop.github.io/session-watcher/docs/dsh/#the-composer-dock) describes it.
+
 ## 0.12.4 (2026-12-09) — Handoff keywords that outlive a segment, `history_grep` over notes, a load only in a new session, and a settings page grouped by what acts on what
 
 ### DSH plugin and Claude Code

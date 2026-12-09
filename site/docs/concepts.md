@@ -180,11 +180,11 @@ If mf is small, even bad timing costs little. If mf is large, timing matters sig
 
 ### cRatio (Cost Ratio)
 
-**API field.** `cRatio`
+**API field.** `cRatio`, with where it comes from in `cRatioSource`
 
 **Units.** dimensionless ratio
 
-**Definition.** The ratio of cache-write price to cache-read price for the current model (C_write / C_read). Determined from a model lookup table — keyed by the model and, where the provider prices cache lifetimes apart, by the prompt-cache lifetime the host declares — or from a user override. "How many reads does one write cost?" A higher cRatio means restarts are more expensive, pushing the sweet spot further out.
+**Definition.** The ratio of cache-write price to cache-read price for the context epoch's model, the model of its first measured call (C_write / C_read). Determined from a model lookup table — keyed by the model and, where the provider prices cache lifetimes apart, by the prompt-cache lifetime the host declares — or from the prices the user saved for the model, which replace the table's ratio at every lifetime. A save or a clear re-prices the open segment at once and leaves the closed segments as they were; a call on another model mid-epoch changes nothing until the next context epoch. A model the table has no row for is priced at a default ratio. `cRatioSource` is `table`, `default` or `saved` accordingly. "How many reads does one write cost?" A higher cRatio means restarts are more expensive, pushing the sweet spot further out.
 
 **Validity.** Always positive.
 

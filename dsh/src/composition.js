@@ -6,8 +6,7 @@ import { SessionWatcher } from '../../lib/session-watcher.js';
 import { createHandoffComposition } from '../../lib/handoff.js';
 import { createMeasurementEngine } from '../../lib/measurement/engine.js';
 import { createHeldView } from '../../lib/held-view.js';
-import { modelPolicyFor } from '../../lib/model-policy.js';
-import { loadPricingOverride } from '../../lib/pricing-store.js';
+import { effectiveModelPolicyFor } from '../../lib/pricing-store.js';
 import { resolveProjectKey } from '../../lib/project-key.js';
 import { PLUGIN_VERSION } from '../../lib/version.js';
 import {
@@ -73,7 +72,7 @@ function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
  * `persistResourceScores` makes the store keep the user's resource scores of the session's open epoch and restore them (`CONTEXT.md` Resource Score); the host passes it for every session it composes, the replay route does not.
  * `readWalletCadence()` answers the id of the wallet cadence the user's settings name now (`lib/wallet-cadence.js`), which the watcher reads where it locks an epoch's cadence (`SessionWatcher.lockWalletCadence`); a composition that passes none, the replay route's, leaves the wallet at the default cadence and records nothing.
  * `onBudgetRestamp({ before, after, scale })` is the watcher's outlet for a restamp of the open segment (`SessionWatcher` `onBudgetRestamp`): the host binds the wallet's follower to it, and a composition that passes none, the replay route's, follows none.
- * The model policy takes `cacheTtl()` as the landed route's declaration, and replaces only `cRatio` when the store has a saved pricing override.
+ * The model policy is `effectiveModelPolicyFor` (`lib/pricing-store.js`), the resolver the Claude Code composition shares, under `cacheTtl()` as the landed route's declaration: a saved pricing override sets the ratio and names its source.
  * A call's text is attributed to the lines of the files it holds, matched against `workingTree` (the Node tree of the DSH namespace the process shares, unless one is handed over), and each live call keeps its record.
  * `symbols` is the port the file estimates take their structure model from (`createFileValues`), and `onDiagnostic` the callback a composition given one must pass beside it: the valuation reports through it each tree the port could not give, as a measurement point and as a reader's selection alike.
  *
@@ -96,12 +95,7 @@ export function composeWatcher({
   const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   // Only the watcher's own Projection is observed: the held view's passes each build a scratch of their own.
   const scratchView = createScratchView();
-  const policyFor = (modelId) => {
-    const policy = modelPolicyFor(modelId, cacheTtl());
-    const saved = loadPricingOverride(modelId);
-    if (saved) policy.cRatio = saved.ratio;
-    return policy;
-  };
+  const policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
   const watcher = new SessionWatcher({
     sessionId,
     sourceLocator: sessionId,

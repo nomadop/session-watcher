@@ -22,7 +22,7 @@ A session that is not running, because it has settled or has not run again since
 
 If a session's watcher fails, it stops measuring that session and keeps the diagnostic that made it fail. The tab, the dock and the tools report that diagnostic, and other sessions are not affected.
 
-The plugin shares the store under `~/.session-watcher` with the Claude Code plugin: the archived segments, the Rate Lamp ledger, the handoffs and turn records, and the pricing overrides. A pricing override saved from the tab reprices at once every session of the host that runs that model.
+The plugin shares the store under `~/.session-watcher` with the Claude Code plugin: the archived segments, the Rate Lamp ledger, the handoffs and turn records, and the pricing overrides. A pricing override saved from the dock reprices at once every session of the host that runs that model, at either cache lifetime, and the sessions' readings are published again whether or not the price moved them. A session's status reports where its ratio comes from in `cRatioSource`, which [cRatio](https://nomadop.github.io/session-watcher/docs/concepts/#cratio-cost-ratio) defines.
 
 The host measures a model call under the `name` its `llm` model catalog gives the call's provider and model id, and under the id where the catalog has none. The model-keyed state follows that name: a pricing override is saved and looked up under it, so one saved under an id has to be saved again under the name, and a name that lacks the model family prices under the defaults.
 
@@ -41,7 +41,7 @@ The DSH Web UI provides the page chrome and the theme. The dashboard's chrome ba
 
 ### Refresh
 
-The tab refreshes from a change signal. The host sends a signal naming a session on an event stream whenever that session's watcher goes live, applies new events, fails or is removed, and after a pricing write changes its readings or a score batch applies to it. A page holds one stream while it is visible. A signal makes that session's tab and dock pull the session's readings over the plugin's `/session-watcher` RPC channel. A stream that closes reopens after a growing wait, and a reopened stream makes every open session pull once. A failed pull is not retried; the next signal pulls again.
+The tab refreshes from a change signal. The host sends a signal naming a session on an event stream whenever that session's watcher goes live, applies new events, fails or is removed, after a pricing write refreshes it, and after a score batch applies to it. A page holds one stream while it is visible. A signal makes that session's tab and dock pull the session's readings over the plugin's `/session-watcher` RPC channel. A stream that closes reopens after a growing wait, and a reopened stream makes every open session pull once. A failed pull is not retried; the next signal pulls again.
 
 ### The badge
 
@@ -61,7 +61,7 @@ The tab keeps its panel on screen under every state, with the elements at their 
 
 The dock is a pill below the composer.
 
-With a reading, the pill shows a lamp ring with the bill premium beside it. The ring's core is the lamp's zone and its arc the progress of the alert clock, the dock's label for the reminder bar's meter. An arrow names the arm the session is on, falling on the left arm, where the bill premium falls as the session goes on, and rising on the right arm, where it rises. A badge at the pill's corner counts the alert clock's laps once there is one. The bill premium printed on the pill is capped to keep the pill short; the pill's hover text and its accessible name carry the real figure, the arm, the clock and the lap count.
+With a reading, the pill shows a lamp ring with the bill premium beside it. The ring's core is the lamp's zone and its arc the progress of the alert clock, the dock's label for the reminder bar's meter. An arrow names the arm the session is on, falling on the left arm, where the bill premium falls as the session goes on, and rising on the right arm, where it rises. A badge at the pill's corner counts the alert clock's laps once there is one. While the session's ratio is the [default](https://nomadop.github.io/session-watcher/docs/concepts/#cratio-cost-ratio), because the built-in table has no row for the model and no price is saved, a warning triangle follows the arrow, or the word when there is no reading; it stays for as long as that holds. The bill premium printed on the pill is capped to keep the pill short; the pill's hover text and its accessible name carry the real figure, the arm, the clock, the lap count and, under the triangle, that the model's price is unknown.
 
 Without a reading, the pill is a white ring and one word: `Calibrating` while the lamp has not enough data, otherwise the state of the read: reading, unobserved, failed or unreachable.
 
@@ -71,8 +71,11 @@ Clicking the pill opens a popover above it. Its header names the lamp's zone. Be
 - the position track, once there are landmarks to draw: the four zone bands lit up to where the session stands on the dashboard's axis, with the sweet spot marked
 - the context stock, split into the rebuild baseline and the effective context above it, with the growth per call
 - the alert clock, and under it the latest alert while the clock's laps have reached that alert's bill count
+- the current model's price, below
 
-Without a reading, the popover holds one line: the state of the read, or that there is not enough data yet. Escape or a click outside closes it.
+The price block is one row: the source's label (estimated, built-in or custom) and, where a custom price differs from a row the built-in table has, a `≠`. A custom price from a preset adds the preset's name beside the label. The row opens to the editor: the model and the cache lifetime (short or long) to look up, the cache read and write price inputs with the write price as a multiple of the read price, a model price menu, Save, and Restore default while a custom price is saved. Under the estimate the block is open and tinted amber. The inputs start empty unless a price is saved, because the table holds a multiple and no prices. Below the editor, the built-in multiple stands for comparison, side by side with the custom one when the two differ, and a lookup guide says which cache-write price to find on the model's pricing page; where a provider charges no separate cache-write price, enter its plain input price as the write price. Save and Restore default write the price under the current model's name. The block reads the price once the status names a model; until then its row shows the status's source and a line says the price can be set after the first message, with no controls. A read that meets a new context epoch whose model is not known yet is refused and shows as a message under the row. The popover scrolls inside the viewport once the open block makes it tall.
+
+Without a reading, the popover holds one line: the state of the read, or that there is not enough data yet; a live session's popover ends with the price block either way. Opening the popover moves focus into it, and Escape returns focus to the pill; a click outside closes it.
 
 ## SW Events
 

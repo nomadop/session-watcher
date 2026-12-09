@@ -118,9 +118,21 @@ test('applyClient registers the locale, the stylesheet, the view and the dock, a
   assert.equal(options.locale, NS);
   assert.equal(typeof component, 'function');
   const face = options.inject('s1');
-  assert.deepEqual(Object.keys(face), ['store']);
+  assert.deepEqual(Object.keys(face), ['store', 'call']);
   assert.equal(face.store, viewEntry(fake).options.inject('s1').store, 'the dock and the view share the session\'s store');
   assert.notEqual(options.inject('s2').store, face.store);
+});
+
+test('the dock\'s inject hands a call that binds its session, over a sessionId the payload carries', async (t) => {
+  stubDocument(t);
+  const fake = fakeCtx();
+  applyClient(fake.ctx, OPTIONS);
+  fake.declare();
+  const [{ options }] = entriesOf(fake, 'conversation.composer.dock');
+  await options.inject('s2').call('pricing', { sessionId: 'other' });
+  assert.deepEqual(fake.log.filter(e => e.call === 'rpc.call').map(({ channel, endpoint, payload }) => ({ channel, endpoint, payload })), [
+    { channel: '/session-watcher', endpoint: 'pricing', payload: { sessionId: 's2' } },
+  ]);
 });
 
 test('the registered dock is built from the hooks applyClient was handed', (t) => {
@@ -129,10 +141,10 @@ test('the registered dock is built from the hooks applyClient was handed', (t) =
   const { calls, ...hooks } = hookFakes();
   applyClient(fake.ctx, { tabCss: TAB_CSS, ...hooks });
   fake.declare();
-  const [{ component: Dock }] = entriesOf(fake, 'conversation.composer.dock');
+  const [{ options, component: Dock }] = entriesOf(fake, 'conversation.composer.dock');
   const status = { lamp: 'green', L: 1000, B: 2000, rateLamp: { reliable: true, br: 0.1, u: 1, gEma: 10, rentMeter: { depthActive: true, depthProgress: 0.5 } } };
   const store = { result: { kind: 'live', snapshot: { status, history: [], capabilities: {}, bucketData: {} } }, subscribe: () => () => {} };
-  const html = renderToString(React.createElement(Dock, { store, t: key => key }));
+  const html = renderToString(React.createElement(Dock, { store, call: options.inject('s1').call, t: key => key }));
   assert.ok(html.includes('data-zone="green"'), html);
   assert.equal(calls.anchored.length, 1, 'the handed useAnchoredPosition runs');
   assert.equal(calls.dismiss.length, 1, 'the handed useDismissOnOutsidePointer runs');

@@ -190,11 +190,11 @@ If mf is small, even bad timing costs little. If mf is large, timing matters sig
 
 #### cRatio (Cost Ratio)
 
-**API field.** `cRatio`
+**API field.** `cRatio`, with where it comes from in `cRatioSource`
 
 **Units.** dimensionless ratio
 
-**Definition.** The ratio of cache-write price to cache-read price for the current model (C_write / C_read). Determined from a model lookup table — keyed by the model and, where the provider prices cache lifetimes apart, by the prompt-cache lifetime the host declares — or from a user override. "How many reads does one write cost?" A higher cRatio means restarts are more expensive, pushing the sweet spot further out.
+**Definition.** The ratio of cache-write price to cache-read price for the context epoch's model, the model of its first measured call (C_write / C_read). Determined from a model lookup table — keyed by the model and, where the provider prices cache lifetimes apart, by the prompt-cache lifetime the host declares — or from the prices the user saved for the model, which replace the table's ratio at every lifetime. A save or a clear re-prices the open segment at once and leaves the closed segments as they were; a call on another model mid-epoch changes nothing until the next context epoch. A model the table has no row for is priced at a default ratio. `cRatioSource` is `table`, `default` or `saved` accordingly. "How many reads does one write cost?" A higher cRatio means restarts are more expensive, pushing the sweet spot further out.
 
 **Validity.** Always positive.
 
@@ -296,14 +296,14 @@ This page collects operational scenarios and guidance for interpreting Session W
 ### Scope and Limits
 
 - Session Watcher is a **cost-timing guardrail**, not a quality evaluator. A metric says you are overpaying — it cannot say the model is degraded or the output is worse.
-- All conclusions depend on the accuracy of the cache-pricing model (cRatio) for the current provider. If pricing changes, the sweet spot and bp shift accordingly.
+- All conclusions depend on the accuracy of the cache-pricing model (cRatio) for the epoch's model. If pricing changes, the sweet spot and bp shift accordingly.
 - B, g, and all derived quantities (dhat, xSweet, bp, mf) are measured estimates with defined invalid states. When baseline is invalid the system reports fallback values, not guesses.
 - The tool does not decide or execute restarts. It surfaces cost position; the human decides whether to continue, hand off, or restart.
 
 ### Lamp / bp Interpretation
 
 **Scenario: bp stuck at red or amber for many turns.**
-The session has been running beyond the efficient operating zone for an extended period. bp is read from the path the session actually travelled, not from a snapshot of the current L and B: the normalized position behind it only moves forward, so loading more files no longer pulls the session back toward the sweet spot. What can still lower bp is the movable fraction shrinking as the carry grows, or a change of resource scores or provider, which re-folds the whole segment under the new economics. If bp stays elevated for many turns, the session is persistently in an inefficient region. Consider preparing a handoff and restarting. If the task is nearly complete, finishing may cost less than the overhead of a fresh context rebuild.
+The session has been running beyond the efficient operating zone for an extended period. bp is read from the path the session actually travelled, not from a snapshot of the current L and B: the normalized position behind it only moves forward, so loading more files no longer pulls the session back toward the sweet spot. What can still lower bp is the movable fraction shrinking as the carry grows, or a change of resource scores or of the saved price, which re-folds the open segment under the new economics. If bp stays elevated for many turns, the session is persistently in an inefficient region. Consider preparing a handoff and restarting. If the task is nearly complete, finishing may cost less than the overhead of a fresh context rebuild.
 
 **Scenario: White lamp displays throughout the session.**
 White indicates one of three states. (1) `no_transcript` — the watcher cannot locate or open the transcript file; verify the path configuration. (2) `insufficient_data` — the transcript exists but no usage rows have been ingested yet (the first API call has not been folded). The system overhead floor is anchored by the first usage row with a positive context stock, so this state resolves on the first model interaction — no file reads are required — unless that whole stock was already tracked as resident content the scores leave out. (3) Healthy low-pressure zone — measurement is reliable, but the normalized position is still short of the sweet spot and below the mirrored amber boundary, which is the pair of conditions the lamp whitens on. This is a normal, efficient state (the session has not yet grown enough for the penalty function to engage). To distinguish these causes, check the reason or reliability field in the status output rather than interpreting white solely as a data-quality problem.
@@ -319,8 +319,8 @@ The **reminder bar** is the decision reminder, and it is the only bar the status
 **Scenario: bp seems wrong for what you are doing.**
 bp is only as good as B_default. If B_default does not reflect the files you actually need for the current task, bp will be miscalibrated. Common cases: (1) the session loaded many large files early that are no longer relevant — B_default is inflated, bp appears lower than reality. (2) Critical working files or skills are scored N (a skill counts nothing until scored A) — B_default understates the real carry, bp appears higher than warranted. Before trusting an amber/red signal (or an unexpectedly green one), sanity-check the bucket panel: does B_default match what you would actually carry into a new session? If not, adjust the scores first.
 
-**Scenario: Provider switch causes a bp jump.**
-Switching models mid-session changes cRatio (the cache-write-to-cache-read price ratio). Since bp depends on cRatio through mf and dhat, a ratio change recalculates the cost geometry instantly. The jump is not an error — it reflects genuine repricing of the session under new economics. If the new model has a lower cache-write/cache-read ratio, the sweet spot moves inward and the session may enter amber sooner; if higher, the session gets more room before penalty engages.
+**Scenario: A model switch or a saved price changes bp.**
+When a new epoch uses a model with a different [cRatio](concepts.md#cratio-cost-ratio), bp can change: the epoch starts from a different cost geometry. Saving or clearing a price for the epoch's model re-folds the open segment at once while the segments already closed and the rent already integrated keep the ratio they had. The jump is not an error — it reflects genuine repricing of the session under new economics. If the new ratio is lower, the sweet spot moves inward and the session may enter amber sooner; if higher, the session gets more room before penalty engages.
 
 
 ### When to Restart
@@ -665,7 +665,7 @@ A session that is not running, because it has settled or has not run again since
 
 If a session's watcher fails, it stops measuring that session and keeps the diagnostic that made it fail. The tab, the dock and the tools report that diagnostic, and other sessions are not affected.
 
-The plugin shares the store under `~/.session-watcher` with the Claude Code plugin: the archived segments, the Rate Lamp ledger, the handoffs and turn records, and the pricing overrides. A pricing override saved from the tab reprices at once every session of the host that runs that model.
+The plugin shares the store under `~/.session-watcher` with the Claude Code plugin: the archived segments, the Rate Lamp ledger, the handoffs and turn records, and the pricing overrides. A pricing override saved from the dock reprices at once every session of the host that runs that model, at either cache lifetime, and the sessions' readings are published again whether or not the price moved them. A session's status reports where its ratio comes from in `cRatioSource`, which [cRatio](https://nomadop.github.io/session-watcher/docs/concepts/#cratio-cost-ratio) defines.
 
 The host measures a model call under the `name` its `llm` model catalog gives the call's provider and model id, and under the id where the catalog has none. The model-keyed state follows that name: a pricing override is saved and looked up under it, so one saved under an id has to be saved again under the name, and a name that lacks the model family prices under the defaults.
 
@@ -684,7 +684,7 @@ The DSH Web UI provides the page chrome and the theme. The dashboard's chrome ba
 
 #### Refresh
 
-The tab refreshes from a change signal. The host sends a signal naming a session on an event stream whenever that session's watcher goes live, applies new events, fails or is removed, and after a pricing write changes its readings or a score batch applies to it. A page holds one stream while it is visible. A signal makes that session's tab and dock pull the session's readings over the plugin's `/session-watcher` RPC channel. A stream that closes reopens after a growing wait, and a reopened stream makes every open session pull once. A failed pull is not retried; the next signal pulls again.
+The tab refreshes from a change signal. The host sends a signal naming a session on an event stream whenever that session's watcher goes live, applies new events, fails or is removed, after a pricing write refreshes it, and after a score batch applies to it. A page holds one stream while it is visible. A signal makes that session's tab and dock pull the session's readings over the plugin's `/session-watcher` RPC channel. A stream that closes reopens after a growing wait, and a reopened stream makes every open session pull once. A failed pull is not retried; the next signal pulls again.
 
 #### The badge
 
@@ -704,7 +704,7 @@ The tab keeps its panel on screen under every state, with the elements at their 
 
 The dock is a pill below the composer.
 
-With a reading, the pill shows a lamp ring with the bill premium beside it. The ring's core is the lamp's zone and its arc the progress of the alert clock, the dock's label for the reminder bar's meter. An arrow names the arm the session is on, falling on the left arm, where the bill premium falls as the session goes on, and rising on the right arm, where it rises. A badge at the pill's corner counts the alert clock's laps once there is one. The bill premium printed on the pill is capped to keep the pill short; the pill's hover text and its accessible name carry the real figure, the arm, the clock and the lap count.
+With a reading, the pill shows a lamp ring with the bill premium beside it. The ring's core is the lamp's zone and its arc the progress of the alert clock, the dock's label for the reminder bar's meter. An arrow names the arm the session is on, falling on the left arm, where the bill premium falls as the session goes on, and rising on the right arm, where it rises. A badge at the pill's corner counts the alert clock's laps once there is one. While the session's ratio is the [default](https://nomadop.github.io/session-watcher/docs/concepts/#cratio-cost-ratio), because the built-in table has no row for the model and no price is saved, a warning triangle follows the arrow, or the word when there is no reading; it stays for as long as that holds. The bill premium printed on the pill is capped to keep the pill short; the pill's hover text and its accessible name carry the real figure, the arm, the clock, the lap count and, under the triangle, that the model's price is unknown.
 
 Without a reading, the pill is a white ring and one word: `Calibrating` while the lamp has not enough data, otherwise the state of the read: reading, unobserved, failed or unreachable.
 
@@ -714,8 +714,11 @@ Clicking the pill opens a popover above it. Its header names the lamp's zone. Be
 - the position track, once there are landmarks to draw: the four zone bands lit up to where the session stands on the dashboard's axis, with the sweet spot marked
 - the context stock, split into the rebuild baseline and the effective context above it, with the growth per call
 - the alert clock, and under it the latest alert while the clock's laps have reached that alert's bill count
+- the current model's price, below
 
-Without a reading, the popover holds one line: the state of the read, or that there is not enough data yet. Escape or a click outside closes it.
+The price block is one row: the source's label (estimated, built-in or custom) and, where a custom price differs from a row the built-in table has, a `≠`. A custom price from a preset adds the preset's name beside the label. The row opens to the editor: the model and the cache lifetime (short or long) to look up, the cache read and write price inputs with the write price as a multiple of the read price, a model price menu, Save, and Restore default while a custom price is saved. Under the estimate the block is open and tinted amber. The inputs start empty unless a price is saved, because the table holds a multiple and no prices. Below the editor, the built-in multiple stands for comparison, side by side with the custom one when the two differ, and a lookup guide says which cache-write price to find on the model's pricing page; where a provider charges no separate cache-write price, enter its plain input price as the write price. Save and Restore default write the price under the current model's name. The block reads the price once the status names a model; until then its row shows the status's source and a line says the price can be set after the first message, with no controls. A read that meets a new context epoch whose model is not known yet is refused and shows as a message under the row. The popover scrolls inside the viewport once the open block makes it tall.
+
+Without a reading, the popover holds one line: the state of the read, or that there is not enough data yet; a live session's popover ends with the price block either way. Opening the popover moves focus into it, and Escape returns focus to the pill; a click outside closes it.
 
 ### SW Events
 

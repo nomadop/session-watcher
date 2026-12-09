@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { applyHost } from '../dsh/src/host.js';
 import { composeWatcher } from '../dsh/src/composition.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
-import { closeStoreGlobal, openStore, closeStore } from '../lib/store.js';
+import { closeStoreGlobal, initStore, openStore, closeStore } from '../lib/store.js';
+import { savePricingOverride, deletePricingOverride } from '../lib/pricing-store.js';
 import { cadencedWalletInterval, DEFAULT_WALLET_SCALE, WALLET_CADENCES } from '../lib/wallet-cadence.js';
 import { advanceRateLampToCurrent, getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { createFakeContext, fakeSession } from './helpers/dsh-fake-context.js';
@@ -42,6 +43,12 @@ const log = () => {
 };
 const PRICE = 40;
 
+// The restamp these cases drive: a price saved under the session's model, which the watcher then re-reads. The saved row is the Store's, so a case that composes more than one watcher on the same Store clears it between them.
+const reprice = (watcher, writePrice) => {
+  savePricingOverride(watcher.getEpochModel(), { readPrice: 1, writePrice });
+  return watcher.refreshReadPolicies();
+};
+
 // A host over the saved `settings`, one session whose calls the manager has read, and the watcher the host composed for it.
 async function readSession(settings) {
   const session = fakeSession({ id: 's-follow' });
@@ -61,8 +68,9 @@ async function readSession(settings) {
 
 const debtAfterRestamp = async (settings) => {
   const { ctx, watcher, id } = await readSession(settings);
-  assert.equal(watcher.setRatioOverride(PRICE).changed, true, 'precondition: the price moved the settled calls');
+  assert.equal(reprice(watcher, PRICE).changed, true, 'precondition: the price moved the settled calls');
   const debt = getLiveLedger(id).walletDebt;
+  deletePricingOverride(watcher.getEpochModel());
   ctx.dispose();
   return debt;
 };
@@ -87,14 +95,14 @@ test('a restamp is followed while the auto handoff holds the calibration on over
 test('the switch is read at each restamp, and a debt that was taken is kept when it turns off', async () => {
   const settings = { bucketScoreCalibration: false };
   const { ctx, watcher, id } = await readSession(settings);
-  watcher.setRatioOverride(PRICE);
+  reprice(watcher, PRICE);
   assert.equal(getLiveLedger(id).walletDebt, undefined, 'a restamp made while it is off owes nothing');
   settings.bucketScoreCalibration = true;
-  watcher.setRatioOverride(PRICE * 2);
+  reprice(watcher, PRICE * 2);
   const owed = getLiveLedger(id).walletDebt;
   assert.ok(Number.isFinite(owed) && owed !== 0, 'the next restamp, with the switch on, is owed');
   settings.bucketScoreCalibration = false;
-  watcher.setRatioOverride(PRICE * 3);
+  reprice(watcher, PRICE * 3);
   assert.equal(getLiveLedger(id).walletDebt, owed, 'a restamp made after it turns off adds nothing and the debt stands');
   ctx.dispose();
 });
@@ -106,7 +114,7 @@ test('a restamp is followed at the cadence the epoch locked, not the one the set
   assert.equal(watcher.walletIntervalScale(), locked, 'precondition: the epoch locked the non-default cadence');
   settings.reminderCadence = 'F050';
   const before = watcher.readRateLampFrame(0);
-  assert.equal(watcher.setRatioOverride(PRICE).changed, true, 'precondition: the price moved the settled calls');
+  assert.equal(reprice(watcher, PRICE).changed, true, 'precondition: the price moved the settled calls');
   const after = watcher.readRateLampFrame(0);
   const cursor = getLiveLedger(id).lastAppliedFoldedCallSeq;
   const owedAt = (scale) => {
@@ -127,6 +135,7 @@ test('a restamp is followed at the cadence the epoch locked, not the one the set
 });
 
 test('the composition the replay route makes, handed no outlet, hands a restamp to nobody, and one handed an outlet hands it the reads around the restamp', () => {
+  initStore(join(dir, 'pricing.sqlite'));
   const store = openStore(join(dir, 'composition.sqlite'));
   try {
     const events = log();
@@ -146,12 +155,14 @@ test('the composition the replay route makes, handed no outlet, hands a restamp 
       return watcher;
     };
 
-    compose().setRatioOverride(PRICE);
+    const composed = compose();
+    reprice(composed, PRICE);
     assert.equal(getLiveLedger('s-composed').walletDebt, undefined, 'a composition with no outlet records no debt');
+    deletePricingOverride(composed.getEpochModel());
 
     _resetRateLampManagerForTest();
     const handed = [];
-    compose(restamp => handed.push(restamp)).setRatioOverride(PRICE);
+    reprice(compose(restamp => handed.push(restamp)), PRICE);
     assert.equal(handed.length, 1);
     const [{ before, after, scale }] = handed;
     assert.deepEqual([typeof scale, before.samples.length, after.samples.length], ['number', CALLS, CALLS]);

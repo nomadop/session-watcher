@@ -462,7 +462,8 @@ test('a dsh replay\'s pricing answers the log\'s model and its model default', a
     const pricing = await (await fetch(`${instance.url}/api/pricing`)).json();
     assert.ok(status.model, 'the replay measured a model');
     assert.equal(pricing.modelDefault.model, status.model);
-    assert.equal(pricing.effective.source, 'model_default');
+    assert.equal(pricing.effective.source, 'table');
+    assert.equal(status.cRatioSource, pricing.effective.source, 'the status names the source the route reports');
     assert.equal(pricing.effective.ratio, status.cRatio, 'the reported ratio is the one the replay charges');
     assert.equal(pricing.effective.ratio, pricing.modelDefault.ratio);
   } finally {
@@ -514,26 +515,25 @@ test('a dsh replay uses the process declaration for both pricing and expiry, kee
   }
 });
 
-test('a price saved and cleared during a dsh replay is keyed by the log\'s model', async () => {
+test('a price saved or cleared during a dsh replay is refused and prices nothing', async () => {
   const log = writeDshLog();
   const instance = await startReplayServer({ transcriptPath: log.path, speed: 100, port: 0 });
   const pricing = (method, body) => fetch(`${instance.url}/api/pricing`, {
     method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  const cRatio = async () => (await (await fetch(`${instance.url}/api/status`)).json()).cRatio;
+  const statusOf = async () => (await fetch(`${instance.url}/api/status`)).json();
   try {
     await untilDone(instance.url);
-    const measured = await cRatio();
+    const measured = await statusOf();
 
-    const saved = await pricing('POST', { readPrice: 1, writePrice: 12 });
-    assert.equal(saved.status, 200, 'the write found the playback\'s model');
-    assert.equal((await saved.json()).effective.source, 'saved');
-    assert.equal(await cRatio(), 12, 'the saved ratio prices the playback');
-
-    const cleared = await pricing('DELETE');
-    assert.equal(cleared.status, 200);
-    assert.equal((await cleared.json()).effective.source, 'model_default');
-    assert.equal(await cRatio(), measured, 'clearing it restores the playback\'s own price');
+    for (const [method, body] of [['POST', { readPrice: 1, writePrice: 12 }], ['DELETE', undefined]]) {
+      const refused = await pricing(method, body);
+      assert.equal(refused.status, 409, method);
+      assert.equal((await refused.json()).error, 'replay_active', method);
+    }
+    const after = await statusOf();
+    assert.equal(after.cRatio, measured.cRatio);
+    assert.equal(after.cRatioSource, measured.cRatioSource);
   } finally {
     await instance.stop();
     rmSync(log.dir, { recursive: true, force: true });

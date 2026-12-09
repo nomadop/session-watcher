@@ -1,4 +1,4 @@
-// The wallet follower through the shared SessionWatcher over the real Engine and the Rate Lamp manager: the watcher's three public operations that restamp the open segment hand their reads before and after to the host's outlet, which the test wires to the manager as a host would, and the clock then follows the restamped budget.
+// The wallet follower through the shared SessionWatcher over the real Engine and the Rate Lamp manager: the watcher's public operations that restamp the open segment hand their reads before and after to the host's outlet, which the test wires to the manager as a host would, and the clock then follows the restamped budget.
 import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -182,16 +182,6 @@ test('calls the budget has not reached yet are no part of the debt: they settle 
   }
   near(wallet(ledger) - wallet(owing), moved, 'the calls past the cursor settle at their new stamps');
   near(ledger.walletDebt, debt, 'and pay the debt down');
-});
-
-test('a ratio override restamps through the same outlet and owes the same way', () => {
-  const sid = 'sid-ratio';
-  const arm = restampedArm({ sessionId: sid, operation: w => w.setRatioOverride(4) });
-  assert.equal(arm.result.changed, true);
-  const debt = owed(arm.before, arm.after, arm.held.lastAppliedFoldedCallSeq);
-  assert.notEqual(debt, 0, 'precondition: the ratio moves the rent of the calls passed');
-  near(arm.ledger.walletDebt, debt, 'the debt');
-  assert.equal(arm.host.handed.length, 1);
 });
 
 test('a refresh of the read policies restamps through the same outlet and owes the same way', () => {

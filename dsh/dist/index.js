@@ -9543,11 +9543,18 @@ var C_RATIO_TABLE = [
 var DEFAULT_C_RATIO = 30;
 var MODEL_PRICING_PRESETS = [
   {
+    id: "opus-5.5",
+    label: "Claude Opus 5.5",
+    readPrice: 0.2,
+    writePrice: 5
+  },
+  {
     id: "opus-4.8",
     label: "Claude Opus 4.8",
     readPrice: 0.5,
     writePrice: 6.25
   },
+  { id: "sonnet-5.5", label: "Claude Sonnet 5.5", readPrice: 0.1, writePrice: 2.5 },
   { id: "sonnet-5", label: "Claude Sonnet 5", readPrice: 0.2, writePrice: 2.5 },
   {
     id: "sonnet-4.6",
@@ -9556,12 +9563,29 @@ var MODEL_PRICING_PRESETS = [
     writePrice: 3.75
   },
   {
+    id: "haiku-5.5",
+    label: "Claude Haiku 5.5",
+    readPrice: 0.05,
+    writePrice: 0.625
+  },
+  {
     id: "haiku-4.5",
     label: "Claude Haiku 4.5",
     readPrice: 0.1,
     writePrice: 1.25
   },
+  { id: "fable-5.2", label: "Claude Fable 5.2", readPrice: 0.2, writePrice: 10 },
+  { id: "fable-5.1", label: "Claude Fable 5.1", readPrice: 0.25, writePrice: 12.5 },
   { id: "fable-5", label: "Claude Fable 5", readPrice: 1, writePrice: 12.5 },
+  { id: "gpt-6.2-astra", label: "GPT 6.2 Astra", readPrice: 0.4, writePrice: 10 },
+  { id: "gpt-6-astra", label: "GPT 6 Astra", readPrice: 1, writePrice: 12.5 },
+  { id: "gpt-6.2-sol", label: "GPT 6.2 Sol", readPrice: 0.1, writePrice: 2.5 },
+  { id: "gpt-6-sol", label: "GPT 6 Sol", readPrice: 0.2, writePrice: 2.5 },
+  { id: "gpt-5.6-sol", label: "GPT 5.6 Sol", readPrice: 0.5, writePrice: 6.25 },
+  { id: "gpt-6.1-terra", label: "GPT 6.1 Terra", readPrice: 0.05, writePrice: 1.25 },
+  { id: "gpt-5.6-terra", label: "GPT 5.6 Terra", readPrice: 0.2, writePrice: 2.5 },
+  { id: "gpt-6-luna", label: "GPT 6 Luna", readPrice: 0.01, writePrice: 0.125 },
+  { id: "gpt-5.6-luna", label: "GPT 5.6 Luna", readPrice: 0.02, writePrice: 0.25 },
   {
     id: "deepseek-v4-flash",
     label: "DeepSeek v4 Flash",
@@ -9571,8 +9595,8 @@ var MODEL_PRICING_PRESETS = [
   {
     id: "deepseek-v4-pro",
     label: "DeepSeek v4 Pro",
-    readPrice: 0.025,
-    writePrice: 3
+    readPrice: 0.15,
+    writePrice: 4.5
   }
 ];
 var CONTEXT_WINDOW_TABLE = [
@@ -14690,9 +14714,9 @@ function ctpFor(modelId) {
 }
 function cRatioFor(modelId, ttl) {
   const hit = C_RATIO_TABLE.find((r) => r.match.test(modelId));
-  if (!hit) return DEFAULT_C_RATIO;
-  if (typeof hit.ratio === "number") return hit.ratio;
-  return Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio[DEFAULT_CACHE_TTL];
+  if (!hit) return { cRatio: DEFAULT_C_RATIO, cRatioSource: "default" };
+  if (typeof hit.ratio === "number") return { cRatio: hit.ratio, cRatioSource: "table" };
+  return { cRatio: Object.hasOwn(hit.ratio, ttl) ? hit.ratio[ttl] : hit.ratio[DEFAULT_CACHE_TTL], cRatioSource: "table" };
 }
 function promptCacheIdleTtlMsFor(modelId, ttl) {
   const tier = ttl === SHORT_CACHE_TTL ? "short" : ttl === LONG_CACHE_TTL ? "long" : null;
@@ -14716,7 +14740,7 @@ function modelPolicyFor(modelId, ttl) {
   const id = String(modelId ?? "");
   return {
     ctp: ctpFor(id),
-    cRatio: cRatioFor(id, ttl),
+    ...cRatioFor(id, ttl),
     contextCapacity: contextCapacityFor(id),
     promptCacheIdleTtlMs: promptCacheIdleTtlMsFor(modelId, ttl),
     get pricing() {
@@ -15439,7 +15463,6 @@ var SessionWatcher = class {
     this._startMs = now();
     this._sessionId = sessionId;
     this._sourceLocator = sourceLocator;
-    this._ratioOverride = null;
     this._hasObservedSource = false;
     this._streamRevision = 0;
     this._qualifiedCalls = null;
@@ -15452,10 +15475,8 @@ var SessionWatcher = class {
     this._walletCadence = null;
     this._readings = /* @__PURE__ */ new Map();
     this._resolveModelPolicy = (modelId) => {
-      let policy = readPolicy(this._modelPolicyFor, modelId);
-      if (policy === null) policy = readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null);
-      if (this._ratioOverride == null) return policy;
-      return { ...policy, cRatio: this._ratioOverride };
+      const policy = readPolicy(this._modelPolicyFor, modelId);
+      return policy ?? readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null);
     };
     this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy });
     this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings);
@@ -15833,12 +15854,16 @@ var SessionWatcher = class {
   // ── Named reads ────────────────────────────────────────────────────────────
   // The C ratio a read reports. The Engine holds no epoch policy until the epoch's first measured step, so
   // it answers null until then; a read model resolves a policy for the model it is displaying, which is what
-  // makes the ratio finite from the first poll and a runtime override visible before any step has landed.
-  // The effective resolver already substitutes the override's ratio, so one call covers both. It fires ONLY
-  // on a null, so a resolved epoch policy is never masked.
+  // makes the ratio finite from the first poll and a saved price visible before any step has landed.
+  // It fires ONLY on a null, so a resolved epoch policy is never masked.
   _readCRatio(engineCRatio, modelId) {
     if (engineCRatio != null) return engineCRatio;
     return this._resolveModelPolicy(modelId ?? "").cRatio;
+  }
+  // Where the ratio `_readCRatio` reports comes from, resolved for the model that ratio is read for: the epoch model once the
+  // Engine holds an epoch policy, the displayed model until then.
+  _readCRatioSource(engineCRatio, epochModel, latestMeasuredModel) {
+    return this._resolveModelPolicy((engineCRatio != null ? epochModel : latestMeasuredModel) ?? "").cRatioSource;
   }
   getStatus() {
     const status = this._engine.getStatus();
@@ -15863,6 +15888,7 @@ var SessionWatcher = class {
       // derive comes from the epoch model.
       model: status.latestMeasuredModel ?? "",
       cRatio: this._readCRatio(status.cRatio, status.latestMeasuredModel),
+      cRatioSource: this._readCRatioSource(status.cRatio, status.model, status.latestMeasuredModel),
       cacheTtl: cacheTtlStateOf(status, now),
       segment: status.segment,
       apiCalls: status.apiCalls,
@@ -16042,18 +16068,11 @@ var SessionWatcher = class {
   readScenario(scores) {
     return this._engine.readScenario(scores);
   }
-  // The runtime ratio override. It moves the policy signature, so the Engine re-stamps every step of the
-  // open segment under the new price. It recomputes no closed segment's extremum, leaves the Rate Lamp
-  // ledger's integral as it stands and does not move `streamRevision`, so the ledger keeps what it already
-  // integrated and the re-stamped increments reach it with the frames drained after the change. The Engine
-  // finalizer freezes the effective close-time ratio in the closed segment.
-  setRatioOverride(value) {
-    return this._restamp(() => {
-      this._ratioOverride = typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
-      return this._engine.refreshReadPolicies();
-    });
-  }
-  // The resolver's inputs changed outside the watcher, so the Engine re-reads them; no override value moves.
+  // The resolver's inputs changed outside the watcher, a saved price among them, so the Engine re-reads them. A changed ratio
+  // moves the policy signature, so the Engine re-stamps every step of the open segment under it; it recomputes no closed
+  // segment's extremum, leaves the Rate Lamp ledger's integral as it stands and does not move `streamRevision`, so the ledger
+  // keeps what it already integrated and the re-stamped increments reach it with the frames drained after the change. The
+  // Engine finalizer freezes the close-time ratio in the closed segment.
   refreshReadPolicies() {
     return this._restamp(() => this._engine.refreshReadPolicies());
   }
@@ -17731,6 +17750,15 @@ function loadPricingOverride(model) {
 function deletePricingOverride(model) {
   getStore().deleteConfig(`pricing:${model}`);
 }
+function effectiveModelPolicyFor(modelId, ttl) {
+  const policy = modelPolicyFor(modelId, ttl);
+  const saved = loadPricingOverride(String(modelId ?? ""));
+  if (saved) {
+    policy.cRatio = saved.ratio;
+    policy.cRatioSource = "saved";
+  }
+  return policy;
+}
 
 // lib/project-key.js
 import { resolve } from "node:path";
@@ -17743,7 +17771,7 @@ function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
 // package.json
 var package_default2 = {
   name: "@nomadop/session-watcher",
-  version: "0.12.4",
+  version: "0.12.5",
   description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
   type: "module",
   license: "MIT",
@@ -19642,12 +19670,7 @@ function composeWatcher({
   const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
   const { interpretToolUse, completeToolResult, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   const scratchView = createScratchView();
-  const policyFor = (modelId) => {
-    const policy = modelPolicyFor(modelId, cacheTtl());
-    const saved = loadPricingOverride(modelId);
-    if (saved) policy.cRatio = saved.ratio;
-    return policy;
-  };
+  const policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
   const watcher = new SessionWatcher({
     sessionId,
     sourceLocator: sessionId,
@@ -20898,7 +20921,7 @@ function scoreRejection(rejected) {
   const detail = rejected.map(({ code, key, value }) => `${code} ${JSON.stringify(key)} ${JSON.stringify(value)}`).join("; ");
   return { error: "invalid_scores", message: `The batch was refused whole: ${detail}`, rejected };
 }
-function pricingResponse({ model, saved, policy, cliRatio }) {
+function pricingResponse({ model, saved, policy, cacheTtl }) {
   const modelRatio = policy.cRatio;
   const presets = policy.pricing.presets;
   let effectiveRatio, source, effectiveRead = null, effectiveWrite = null;
@@ -20913,18 +20936,16 @@ function pricingResponse({ model, saved, policy, cliRatio }) {
         source = "preset";
       }
     }
-  } else if (cliRatio != null) {
-    effectiveRatio = cliRatio;
-    source = "cli";
   } else {
     effectiveRatio = modelRatio;
-    source = "model_default";
+    source = policy.cRatioSource;
   }
   return {
     effective: { ratio: effectiveRatio, readToWrite: 1 / effectiveRatio, source, readPrice: effectiveRead, writePrice: effectiveWrite },
     saved: saved || null,
-    modelDefault: { model, ratio: modelRatio, readPrice: policy.pricing.readPrice, writePrice: policy.pricing.writePrice },
-    presets
+    modelDefault: { model, ratio: modelRatio, source: policy.cRatioSource, readPrice: policy.pricing.readPrice, writePrice: policy.pricing.writePrice },
+    presets,
+    ttl: cacheTtl === SHORT_CACHE_TTL || cacheTtl === LONG_CACHE_TTL ? cacheTtl : DEFAULT_CACHE_TTL
   };
 }
 var INVALID_BUCKET_FILE_MESSAGE = "Body must contain { path: string }";
@@ -21444,28 +21465,30 @@ function createRpcHandler({
   grammarSwitch = () => null
 }) {
   const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
-  function pricing({ watcher, cacheTtl }) {
-    const model = watcher.getEpochModel() ?? "";
+  function pricing({ cacheTtl }, model) {
     return pricingResponse({
       model,
       saved: loadPricingOverride(model),
       policy: modelPolicyFor(model, cacheTtl),
-      cliRatio: null
+      cacheTtl
     });
+  }
+  function atEpochModel(entry, answer) {
+    const model = entry.watcher.getEpochModel() ?? "";
+    return model ? answer(model) : failure("no_model", NO_MODEL_MESSAGE);
   }
   function refreshLive() {
     for (const { sessionId, watcher } of table.live()) {
-      const { changed: changed2, diagnostics } = watcher.refreshReadPolicies();
-      for (const diagnostic4 of diagnostics) writeDiagnostic(sessionId, diagnostic4);
-      if (changed2) publish(sessionId);
+      for (const diagnostic4 of watcher.refreshReadPolicies().diagnostics) writeDiagnostic(sessionId, diagnostic4);
+      publish(sessionId);
     }
   }
   function writePricing(entry, write) {
-    const model = entry.watcher.getEpochModel() ?? "";
-    if (!model) return failure("no_model", NO_MODEL_MESSAGE);
-    write(model);
-    refreshLive();
-    return live(pricing(entry));
+    return atEpochModel(entry, (model) => {
+      write(model);
+      refreshLive();
+      return live(pricing(entry, model));
+    });
   }
   const endpoints = {
     status: ({ watcher }, { sessionId }) => live(statusWireWithLedger(watcher.getStatus(), getLiveLedger(sessionId), watcher.walletIntervalScale())),
@@ -21504,7 +21527,7 @@ function createRpcHandler({
       if (scenario.rejected) return failure("invalid_scores", scoreRejection(scenario.rejected).message);
       return live({ scenario });
     },
-    pricing: (entry) => live(pricing(entry)),
+    pricing: (entry) => atEpochModel(entry, (model) => live(pricing(entry, model))),
     "pricing/save": (entry, { readPrice, writePrice, presetId }) => {
       try {
         validatePricingInput({ readPrice, writePrice });

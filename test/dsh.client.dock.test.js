@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { createDock, latestAlert } from '../dsh/src/client/dock.js';
+import { createPricing } from '../dsh/src/client/dock-pricing.js';
 import { en, zh } from '../dsh/src/client/locales.js';
 
 const translate = dictionary => (key, params = {}) => dictionary[key].replace(/\{(\w+)\}/g, (_, name) => params[name]);
@@ -40,7 +41,7 @@ function liveResult({ rateLamp = {}, ...status } = {}) {
     kind: 'live',
     snapshot: {
       status: {
-        lamp: 'amber', L: 120000, B: 150000, bDefault: 100000,
+        lamp: 'amber', L: 120000, B: 150000, bDefault: 100000, cRatioSource: 'table',
         rateLamp: {
           reliable: true, br: 0.129, u: 1.5, gEma: 450.4,
           reference: { a: 0.5, d: 2, provisional: false }, xSweet: 2.5, xBrAmberL: 1.5, xBrAmberR: 4.5, xBrRedR: 8.5,
@@ -62,11 +63,17 @@ const alertEvent = (billCount, message = `Carry rent reminder ${billCount}: accu
 /** A live result whose alert clock has rolled `backstopLapCount` laps. */
 const withLaps = backstopLapCount => liveResult({ rateLamp: { rentMeter: { depthActive: true, depthProgress: 0.379, backstopLapCount, depthHot: backstopLapCount >= 3 } } });
 
-const render = (DockView, props) => renderToString(React.createElement(DockView, { t: tEn, open: false, onOpenChange: () => {}, alert: null, ...props }));
+/** A price block controller whose pricing has not been read, so the block shows its row alone. */
+const unread = () => createPricing({ request: () => new Promise(() => {}) });
+const render = (DockView, props) => renderToString(React.createElement(DockView, { t: tEn, open: false, onOpenChange: () => {}, alert: null, pricing: unread(), ...props }));
 
 const CLOSE = '</button>';
-/** The markup of the popover that follows the pill button. */
-const panelOf = html => html.slice(html.indexOf(CLOSE) + CLOSE.length);
+/** The markup of the popover that follows the pill button, without the price block that closes it (`test/dsh.client.dock-pricing.test.js`). */
+const panelOf = (html) => {
+  const panel = html.slice(html.indexOf(CLOSE) + CLOSE.length);
+  const block = panel.lastIndexOf('<div data-sw-price');
+  return block === -1 ? panel : panel.slice(0, block);
+};
 /** The visible text fragments of some markup, in order. */
 const texts = html => html.replace(/<[^>]*>/g, '\n').split('\n').map(part => part.trim()).filter(Boolean);
 const attr = (html, name) => new RegExp(`\\b${name}="([^"]*)"`).exec(html)?.[1];

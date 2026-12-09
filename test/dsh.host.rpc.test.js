@@ -232,9 +232,12 @@ test('every listed endpoint answers a live session with the value its express ro
   const longRow = modelPolicyFor(CLAUDE_MODEL, LONG_CACHE_TTL);
   assert.notEqual(longRow.cRatio, modelPolicyFor(CLAUDE_MODEL, DEFAULT_CACHE_TTL).cRatio, 'the rows price apart');
   assert.equal(watcher.getEpochModel(), CLAUDE_MODEL);
-  assert.deepEqual(await call(handler, 'pricing', { sessionId }), live(pricingResponse({
-    model: CLAUDE_MODEL, saved: loadPricingOverride(CLAUDE_MODEL), policy: longRow, cliRatio: null,
+  const priced = await call(handler, 'pricing', { sessionId });
+  assert.deepEqual(priced, live(pricingResponse({
+    model: CLAUDE_MODEL, saved: loadPricingOverride(CLAUDE_MODEL), policy: longRow, cacheTtl: LONG_CACHE_TTL,
   })));
+  assert.equal(priced.value.payload.ttl, LONG_CACHE_TTL, 'the lifetime the entry declared is the one to look the price up under');
+  assert.equal(priced.value.payload.effective.source, 'table');
   ctx.dispose();
 });
 
@@ -424,24 +427,50 @@ test('a pricing write under one session\'s epoch model restamps every live watch
     snapshots: { 's-pro-a': proLog, 's-pro-b': proLog, 's-flash': logUnder({ model: FLASH_MODEL }), 's-pro-late': proLog },
   });
   await settled();
-  const ratioOf = sessionId => table.get(sessionId).watcher.getStatus().cRatio;
+  const ids = ['s-pro-a', 's-pro-b', 's-flash'];
+  // What a session's own status endpoint answers of the price, the way a page reads it.
+  const priceOf = async sessionId => {
+    const { cRatio, cRatioSource } = (await call(handler, 'status', { sessionId })).value.payload;
+    return [cRatio, cRatioSource];
+  };
   const proRow = modelPolicyFor(PRO_MODEL, DEFAULT_CACHE_TTL).cRatio;
   const flashRow = modelPolicyFor(FLASH_MODEL, DEFAULT_CACHE_TTL).cRatio;
-  assert.deepEqual(['s-pro-a', 's-pro-b', 's-flash'].map(ratioOf), [proRow, proRow, flashRow]);
+  assert.deepEqual(await Promise.all(ids.map(priceOf)), [[proRow, 'table'], [proRow, 'table'], [flashRow, 'table']]);
 
   const saved = await call(handler, 'pricing/save', { sessionId: 's-pro-a', readPrice: 1, writePrice: 7 });
   assert.equal(saved.ok, true);
   assert.equal(saved.value.payload.effective.source, 'saved');
-  assert.deepEqual(['s-pro-a', 's-pro-b', 's-flash'].map(ratioOf), [7, 7, flashRow]);
+  assert.equal(saved.value.payload.ttl, DEFAULT_CACHE_TTL, 'a session whose route declared nothing is looked up under the default lifetime');
+  assert.deepEqual(await Promise.all(ids.map(priceOf)), [[7, 'saved'], [7, 'saved'], [flashRow, 'table']]);
 
   ctx.emit('session/created', fakeSession({ id: 's-pro-late' }));
   await settled();
-  assert.equal(ratioOf('s-pro-late'), 7, 'a watcher composed after the write resolves the override');
+  assert.deepEqual(await priceOf('s-pro-late'), [7, 'saved'], 'a watcher composed after the write resolves the override');
 
   const deleted = await call(handler, 'pricing/delete', { sessionId: 's-pro-b' });
   assert.equal(deleted.ok, true);
-  assert.equal(deleted.value.payload.effective.source, 'model_default');
-  assert.deepEqual(['s-pro-a', 's-pro-b', 's-pro-late', 's-flash'].map(ratioOf), [proRow, proRow, proRow, flashRow]);
+  assert.equal(deleted.value.payload.effective.source, 'table');
+  assert.deepEqual(await Promise.all(['s-pro-a', 's-pro-b', 's-pro-late', 's-flash'].map(priceOf)),
+    [[proRow, 'table'], [proRow, 'table'], [proRow, 'table'], [flashRow, 'table']]);
+  assert.equal(table.get('s-pro-a').watcher.getStatus().cRatio, proRow);
+  ctx.dispose();
+});
+
+test('a saved price for a model no table row matches reads as saved, and as the default again once deleted', async () => {
+  const UNLISTED = 'an-unlisted-model';
+  const { ctx, handler } = mountHost({
+    sessions: [fakeSession({ id: 's-unlisted' })], snapshots: { 's-unlisted': logUnder({ model: UNLISTED }) },
+  });
+  await settled();
+  const statusOf = async () => (await call(handler, 'status', { sessionId: 's-unlisted' })).value.payload;
+  assert.equal((await statusOf()).cRatioSource, 'default');
+  assert.equal((await call(handler, 'pricing', { sessionId: 's-unlisted' })).value.payload.effective.source, 'default');
+
+  assert.equal((await call(handler, 'pricing/save', { sessionId: 's-unlisted', readPrice: 1, writePrice: 9 })).ok, true);
+  assert.deepEqual([(await statusOf()).cRatio, (await statusOf()).cRatioSource], [9, 'saved']);
+
+  assert.equal((await call(handler, 'pricing/delete', { sessionId: 's-unlisted' })).ok, true);
+  assert.equal((await statusOf()).cRatioSource, 'default');
   ctx.dispose();
 });
 
@@ -452,7 +481,7 @@ function publishingHandler(table) {
   return { handler, published };
 }
 
-test('a pricing save publishes only the live sessions whose read policies changed', async () => {
+test('a pricing write publishes every live session it refreshed, a save or a delete that leaves a session\'s ratio where it was included', async () => {
   const proLog = logUnder({ model: PRO_MODEL });
   let release;
   const pending = new Promise((resolve) => { release = resolve; });
@@ -465,16 +494,37 @@ test('a pricing save publishes only the live sessions whose read policies change
   await settled();
   assert.equal(table.get('s-boot').state, 'bootstrapping');
   const { handler, published } = publishingHandler(table);
+  const proRow = modelPolicyFor(PRO_MODEL, DEFAULT_CACHE_TTL).cRatio;
+  const priceOf = async sessionId => {
+    const { cRatio, cRatioSource } = (await call(handler, 'status', { sessionId })).value.payload;
+    return [cRatio, cRatioSource];
+  };
+  const proWatcher = table.get('s-pro-a').watcher;
+  const engineReports = [];
+  const refresh = proWatcher.refreshReadPolicies.bind(proWatcher);
+  proWatcher.refreshReadPolicies = () => { const result = refresh(); engineReports.push(result.changed); return result; };
+  const live = ['s-pro-a', 's-pro-b', 's-flash'];
 
   assert.equal((await call(handler, 'pricing/save', { sessionId: 's-pro-a', readPrice: 1, writePrice: 7 })).ok, true);
-  assert.deepEqual(published, ['s-pro-a', 's-pro-b'], 'the watchers of the saved model, not the other model\'s or a bootstrapping one');
-
-  published.length = 0;
-  assert.equal((await call(handler, 'pricing/save', { sessionId: 's-pro-b', readPrice: 1, writePrice: 7 })).ok, true);
-  assert.deepEqual(published, [], 'a save that changes no read policy publishes nothing');
+  assert.deepEqual(published, live, 'every live session, not a bootstrapping one');
+  assert.deepEqual(engineReports, [true]);
 
   assert.equal((await call(handler, 'pricing/delete', { sessionId: 's-pro-b' })).ok, true);
-  assert.deepEqual(published, ['s-pro-a', 's-pro-b']);
+  assert.deepEqual(published, [...live, ...live]);
+  assert.deepEqual(await priceOf('s-pro-a'), [proRow, 'table']);
+
+  published.length = 0;
+  engineReports.length = 0;
+  assert.equal((await call(handler, 'pricing/save', { sessionId: 's-pro-a', readPrice: 1, writePrice: proRow })).ok, true);
+  assert.deepEqual(engineReports, [false], 'the Engine sees no change in a ratio that stayed');
+  assert.deepEqual(published, live, 'the source moved from the table to the saved value, so the session is published');
+  assert.deepEqual(await priceOf('s-pro-b'), [proRow, 'saved']);
+
+  published.length = 0;
+  assert.equal((await call(handler, 'pricing/delete', { sessionId: 's-pro-a' })).ok, true);
+  assert.deepEqual(engineReports, [false, false]);
+  assert.deepEqual(published, live);
+  assert.deepEqual(await priceOf('s-pro-b'), [proRow, 'table']);
   release({ session: {}, inheritedEventCount: 0, events: [] });
   await settled();
   ctx.dispose();
@@ -783,12 +833,13 @@ test('before a point has stock, a valid preview waits for the reading and a mixe
   ctx.dispose();
 });
 
-test('a pricing write with no epoch model answers no_model', async () => {
+test('a pricing read or write with no epoch model answers no_model', async () => {
   const sessionId = 's-unmeasured';
   const { ctx, table, handler } = mountHost({ sessions: [fakeSession({ id: sessionId })] });
   await settled();
   assert.equal(table.get(sessionId).state, 'live');
   const noModel = failure('no_model', 'Model not yet detected; retry after first API call');
+  assert.deepEqual(await call(handler, 'pricing', { sessionId }), noModel);
   assert.deepEqual(await call(handler, 'pricing/save', { sessionId, readPrice: 1, writePrice: 7 }), noModel);
   assert.deepEqual(await call(handler, 'pricing/delete', { sessionId }), noModel);
   assert.equal(loadPricingOverride(''), null, 'nothing was saved under the empty key');

@@ -685,7 +685,7 @@ describe('named reads', () => {
     assert.equal(status.model, 'latest-model');
     assert.deepEqual(Object.keys(status), [
       'L', 'B', 'bDefault', 'g', 'x', 'dhat', 'xSweet', 'u', 'pp', 'mf', 'br',
-      'model', 'cRatio', 'cacheTtl', 'segment', 'apiCalls', 'uptime', 'rateLamp', 'sourceLocator',
+      'model', 'cRatio', 'cRatioSource', 'cacheTtl', 'segment', 'apiCalls', 'uptime', 'rateLamp', 'sourceLocator',
     ]);
   });
 
@@ -823,15 +823,16 @@ describe('named reads', () => {
     assert.deepEqual(kept.map(point => point.foldedSeq), [2]);
   });
 
-  test('cRatio is finite before the first measured step and follows a ratio override immediately', () => {
+  test('cRatio and its source are the displayed model\'s from the first poll and follow the resolver\'s answer', () => {
     // The Engine has no epoch policy until a step lands, so it reports null; the read model resolves the
     // displayed model's own policy, which is what the C ratio has always been from the first poll.
     const DEFAULT_RATIO = 11;
-    const OVERRIDE_RATIO = 47;
+    const SAVED_RATIO = 47;
+    let saved = false;
     const watcher = build({
       modelPolicyFor: (modelId) => ({
         ctp: { ascii: 3, cjk: 1, version: 1 },
-        cRatio: modelId ? 99 : DEFAULT_RATIO,
+        ...(saved ? { cRatio: SAVED_RATIO, cRatioSource: 'saved' } : { cRatio: modelId ? 99 : DEFAULT_RATIO, cRatioSource: modelId ? 'table' : 'default' }),
         contextCapacity: 200000, pricing: {},
       }),
       createEngine: () => makeEngine({
@@ -839,12 +840,28 @@ describe('named reads', () => {
       }),
     });
     assert.equal(watcher.getStatus().cRatio, DEFAULT_RATIO);
+    assert.equal(watcher.getStatus().cRatioSource, 'default');
     assert.equal(watcher.getTerminalSnapshot().c_ratio, DEFAULT_RATIO);
-    watcher.setRatioOverride(OVERRIDE_RATIO);
-    assert.equal(watcher.getStatus().cRatio, OVERRIDE_RATIO, 'an override is visible before any step');
-    assert.equal(watcher.getTerminalSnapshot().c_ratio, OVERRIDE_RATIO);
-    watcher.setRatioOverride(null);
-    assert.equal(watcher.getStatus().cRatio, DEFAULT_RATIO);
+    saved = true;
+    assert.equal(watcher.getStatus().cRatio, SAVED_RATIO, 'a saved value is visible before any step');
+    assert.equal(watcher.getStatus().cRatioSource, 'saved');
+    assert.equal(watcher.getTerminalSnapshot().c_ratio, SAVED_RATIO);
+  });
+
+  // The source is the resolver's answer for the model the ratio itself comes from: the epoch model once the Engine
+  // holds an epoch policy, the displayed model until then.
+  test('cRatioSource names the source of the model the cRatio is read for', () => {
+    const sourceByModel = { 'epoch-model': 'saved', 'latest-model': 'table' };
+    const modelPolicyFor = modelId => ({
+      ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 11, cRatioSource: sourceByModel[modelId] ?? 'default', contextCapacity: 1, pricing: {},
+    });
+    const statusUnder = status => build({ modelPolicyFor, createEngine: () => makeEngine({ status }) }).getStatus();
+    assert.equal(statusUnder({ cRatio: 12.5, model: 'epoch-model', latestMeasuredModel: 'latest-model' }).cRatioSource, 'saved',
+      'with an epoch policy, the epoch model\'s');
+    assert.equal(statusUnder({ cRatio: null, model: 'epoch-model', latestMeasuredModel: 'latest-model' }).cRatioSource, 'table',
+      'without one, the displayed model\'s');
+    assert.equal(statusUnder({ cRatio: null, model: null, latestMeasuredModel: null }).cRatioSource, 'default',
+      'with no model at all, the fallback\'s');
   });
 
   test('refreshReadPolicies re-resolves the epoch policy when the resolver\'s answer changed', () => {
@@ -1010,19 +1027,19 @@ describe('named reads', () => {
     }
   });
 
-  test('setRatioOverride refreshes Engine reads without rebuilding state or moving streamRevision', () => {
+  test('refreshReadPolicies refreshes Engine reads without rebuilding state or moving streamRevision', () => {
     const engines = [];
     const watcher = build({ createEngine: () => { const e = makeEngine(); engines.push(e); return e; } });
     const before = watcher.readRateLampFrame(0).streamRevision;
-    watcher.setRatioOverride(50);
+    watcher.refreshReadPolicies();
     assert.equal(engines.length, 1, 'no measurement rebuild');
     assert.equal(engines[0].refreshes, 1);
     assert.equal(watcher.readRateLampFrame(0).streamRevision, before);
-    watcher.setRatioOverride(null);
+    watcher.refreshReadPolicies();
     assert.equal(engines[0].refreshes, 2);
   });
 
-  test('the effective model-policy resolver replaces only cRatio and is shared with every Projection', () => {
+  test('the model-policy resolver hands the composition\'s policy as it is and is shared with every Projection', () => {
     const resolvers = [];
     let engineResolver = null;
     const watcher = build({
@@ -1033,9 +1050,6 @@ describe('named reads', () => {
     assert.equal(resolvers.length, 1);
     assert.equal(resolvers[0], engineResolver, 'Engine and Projection share one resolver');
     assert.deepEqual(engineResolver('m'), { ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 111, pricing: { model: 'm' } });
-    watcher.setRatioOverride(77);
-    assert.equal(engineResolver('m').cRatio, 77, 'only cRatio changes');
-    assert.equal(engineResolver('m').contextCapacity, 111);
     watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl'));
     assert.equal(resolvers[1], engineResolver, 'the replacement Projection gets the same resolver');
   });
@@ -1110,7 +1124,7 @@ describe('named reads', () => {
       'applyHarnessFrame', 'applyScores', 'closeCurrentSegment', 'deliverHandoff', 'getBucketData', 'getCurrentCtp',
       'getCurrentModel', 'getEpochModel', 'getHeldLines', 'getHistory', 'getStatus', 'getTerminalSnapshot', 'getTurnSkeleton',
       'listHandoffCandidates', 'lockWalletCadence', 'prepareHandoff', 'prepareHarnessFrame', 'readRateLampFrame', 'readScenario', 'refreshReadPolicies', 'scoreCandidates', 'searchHandoffs',
-      'selectHeldLines', 'setRatioOverride', 'submitTurnNotes', 'walletIntervalScale',
+      'selectHeldLines', 'submitTurnNotes', 'walletIntervalScale',
     ]);
   });
 });

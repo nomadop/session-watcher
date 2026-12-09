@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveActivePresetId, isDriftedFromPreset } from '../public/lib/pricingHelpers.js';
+import { resolveActivePresetId, isDriftedFromPreset, pricingSourceLabel } from '../public/lib/pricingHelpers.js';
 
 // ── activePresetId resolution ──────────────────────────────────────────────────────────────────
 // Rule: only set activePresetId when effectiveSource === 'preset' AND data.saved?.presetId exists.
@@ -43,12 +43,14 @@ test('activePresetId: source=saved (drift state) → null, even with presetId st
   assert.equal(resolveActivePresetIdFromData(data), null);
 });
 
-test('activePresetId: source=model_default → null', () => {
-  const data = {
-    effective: { source: 'model_default', readPrice: 3, writePrice: 15 },
-    saved: null,
-  };
-  assert.equal(resolveActivePresetIdFromData(data), null);
+test('activePresetId: source=table or default → null', () => {
+  for (const source of ['table', 'default']) {
+    const data = {
+      effective: { source, readPrice: 3, writePrice: 15 },
+      saved: null,
+    };
+    assert.equal(resolveActivePresetIdFromData(data), null, source);
+  }
 });
 
 test('activePresetId: source=cli → null', () => {
@@ -57,6 +59,23 @@ test('activePresetId: source=cli → null', () => {
     saved: null,
   };
   assert.equal(resolveActivePresetIdFromData(data), null);
+});
+
+// ── The chip's source label ────────────────────────────────────────────────────────────────────
+// A model the fixed table prices is named; a model it does not is labelled as the default, so the chip
+// never shows a model name beside a ratio the table did not give it.
+
+test('source label: the table\'s answer shows the model name, the default shows estimated', () => {
+  assert.equal(pricingSourceLabel('table', 'claude-opus-4-8'), 'claude-opus-4-8');
+  assert.equal(pricingSourceLabel('default', 'a-model-nobody-has-heard-of'), 'estimated');
+});
+
+test('source label: saved and preset show custom, a table answer with no model name shows built-in, other sources their own name', () => {
+  assert.equal(pricingSourceLabel('saved', 'claude-opus-4-8'), 'custom');
+  assert.equal(pricingSourceLabel('preset', 'claude-opus-4-8'), 'custom');
+  assert.equal(pricingSourceLabel('cli', null), 'cli');
+  assert.equal(pricingSourceLabel('table', null), 'built-in');
+  assert.equal(pricingSourceLabel(null, null), '—');
 });
 
 test('activePresetId: null data → null', () => {
