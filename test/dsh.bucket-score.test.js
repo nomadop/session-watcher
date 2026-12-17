@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { BUCKET_SCORE_INTERVAL_CALLS, createBucketScore, scoreTailOf } from '../dsh/src/bucket-score.js';
+import { BUCKET_SCORE_INNER_INTERVAL_CALLS, BUCKET_SCORE_INTERVAL_CALLS, clockReadingOf, createBucketScore, scoreTailOf } from '../dsh/src/bucket-score.js';
 import { createInnerMonitor } from '../dsh/src/inner-monitor.js';
 import { INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE } from '../dsh/src/inner-seal.js';
 import { createSessionCall } from '../dsh/src/session-call.js';
@@ -14,6 +14,9 @@ import { BUCKET_SCORE_PURPOSE } from '../lib/inner-seal/call-record.js';
 import { scoreCandidatesText } from '../lib/wire.js';
 import { assistantMessage, continueCheckpoint, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall, toolResult, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
 import { symlinkedDirectory } from './helpers/symlink-alias.js';
+import { build, usage } from './helpers/restatement-rig.js';
+import { closeStore } from '../lib/store.js';
+import { A, B, LINES_A, LINES_B, READ_B, callOf, item, prunedAway, source, wrote } from './helpers/surface-frames.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const SESSION_LIB = 'packages/core/session/lib/index.js';
@@ -80,18 +83,20 @@ const statusOf = ({ L, bDefault, cRatio, mfLocal }) => ({
 const NO_STAMP = { L: 0, bDefault: 0, dead: 400, cRatio: 2 };
 
 /**
- * One calibration over a fake watcher whose candidates are `CANDIDATES` (or the `watcher` given): the listener, its requests, the batches the watcher was handed and the sessions published. `answer(options)` is the stream a request gets.
+ * One calibration over a fake watcher whose candidates are `CANDIDATES` (or the `watcher` given),: the listener, its requests, the batches the watcher was handed and the sessions published. `answer(options)` is the stream a request gets.
  * The watcher answers the reads the policy takes and no other, `getStatus` and `getBucketData`, in the shape the Engine gives them: with `reading`, an object the case moves between steps, they state its `L`, `bDefault`, `dead`, `cRatio` and `mfLocal` as a measured step does, and without it the step of a baseline with no stamp yet (`NO_STAMP`), which gives no reading to pace the clock by.
+ * `seal({ before, after })` records a seal at the calls the epoch stands at, as the watcher table does: the readings the clock takes (`clockReadingOf`) of a watcher that states `before` and of one that states `after`, each a reading as the fixture's own, `NO_STAMP` for none; `state.seals` is what `progressOf` answers, which a case empties as the table does at a new epoch.
  * `checkpoint()` runs the listener twice, once at the epoch's start, where the counting begins, and once as many calls on as the interval asks. `index` is the `seq → eventFactOf` Map the host's feed keeps for the session, which a case adds the facts of a handoff's events to (`addSkeleton`, `addReady`); `restart()` mounts the listener again, as a host process that starts over the same session does.
  */
 function calibration({ answer = replyOf('null'), result = { changed: true, rejected: [] }, candidates = CANDIDATES, enabled = () => true, watcher: given, reading, ...extra } = {}) {
   const { session, index } = loggedSession();
-  const state = { epoch: 0, calls: 0, live: true };
+  const state = { epoch: 0, calls: 0, live: true, seals: [] };
   const requests = [];
   const applied = [];
   const published = [];
   const watcher = given ?? {
     scoreCandidates: () => candidates,
+    scoreChoices: () => ({ held: candidates, listed: candidates }),
     getStatus: () => ({ u: 0.5, ...statusOf(reading ?? NO_STAMP) }),
     getBucketData: () => {
       const { bDefault, dead } = reading ?? NO_STAMP;
@@ -103,7 +108,7 @@ function calibration({ answer = replyOf('null'), result = { changed: true, rejec
   const kit = kitOf();
   const sessionCall = createSessionCall({ llm, kit, monitor: createInnerMonitor({ appendPluginRecord: sessionPackage.appendPluginRecord, publish: () => {} }) });
   const mount = () => createBucketScore({
-    enabled, progressOf: () => (state.live ? { watcher, epoch: state.epoch, calls: state.calls } : null), eventFacts: () => index, sessionCall, kit, publish: id => published.push(id), ...extra,
+    enabled, innerModeOn: () => false, progressOf: () => (state.live ? { watcher, epoch: state.epoch, calls: state.calls, seals: state.seals } : null), eventFacts: () => index, sessionCall, kit, publish: id => published.push(id), ...extra,
   });
   let listener = mount();
   const step = ({ calls = state.calls, signal = new AbortController().signal, next = async () => ENTER, messages = [] } = {}) => {
@@ -116,8 +121,12 @@ function calibration({ answer = replyOf('null'), result = { changed: true, rejec
     await step({ calls: 0 });
     return step({ ...options, calls: BUCKET_SCORE_INTERVAL_CALLS });
   };
-  return { session, index, state, requests, applied, published, step, checkpoint, restart };
+  const seal = ({ before, after }) => state.seals.push({ calls: state.calls, before: readingAt(before), after: readingAt(after) });
+  return { session, index, state, requests, applied, published, step, seal, checkpoint, restart };
 }
+
+// The clock's reading of a watcher that states `reading` as the fixture's does.
+const readingAt = reading => clockReadingOf({ getStatus: () => ({ u: 0.5, ...statusOf(reading) }), getBucketData: () => ({ bDefault: reading.bDefault, dead: reading.dead }) });
 
 test('a reply of sparse scores with others N is handed the formal score as the batch of every candidate, the keys it names at its tiers and every other at N, and a change signals the session', { skip }, async () => {
   const rig = calibration({ answer: replyOf('{"scores":{"/repo/a.js":"S","skill:tdd":"A"},"others":"N"}') });
@@ -201,6 +210,7 @@ test('a calibration records the tiers, resource tokens and position around its o
   const held = { tiers: { '/repo/a.js': 'A', '/repo/b.js': 'A', 'skill:tdd': 'N' }, bDefault: 1000, dead: 400, u: 0 };
   const watcher = {
     scoreCandidates: () => Object.entries(held.tiers).map(([key, tier]) => ({ key, kind: key.startsWith('skill:') ? 'skill' : 'file', tier })),
+    scoreChoices() { const all = this.scoreCandidates(); return { held: all, listed: all }; },
     getStatus: () => ({ u: held.u }),
     getBucketData: () => ({ bDefault: held.bDefault, dead: held.dead }),
     applyScores(batch) {
@@ -247,6 +257,7 @@ test('a reading around the apply that cannot be taken costs the record\'s change
     let reads = null;
     const watcher = {
       scoreCandidates: () => CANDIDATES,
+      scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }),
       getStatus: () => ({ u: 0.5 }),
       getBucketData: () => {
         if (reads !== null) reads += 1;
@@ -406,6 +417,35 @@ test('a switch that is off makes no request, and the first observation with it o
   assert.equal(rejected.requests.length, 0);
 });
 
+test('over a watcher that holds a file with no line the tail lists the others, a reply\'s others sets only the resources the tail lists, and a bucket holding no other makes no request', { skip }, async (t) => {
+  const SKILL_TDD = { name: 'skill', args: { name: 'tdd' }, text: 'TDD body', callId: 's' };
+  const held = build();
+  t.after(() => closeStore(held.store));
+  held.apply([callOf(SKILL_TDD, 1, 2), [usage(3, 1000)], callOf(READ_B, 4, 5)]);
+  held.apply([[usage(8, 1200)]], [item(5, [{ ...source(wrote(A, LINES_A), prunedAway(B, LINES_B.length)), skills: [{ name: 'tdd', text: 'TDD body' }] }], { rebase: true })]);
+  const tiersOf = () => Object.fromEntries(held.watcher.scoreCandidates().map(({ key, tier }) => [key, tier]));
+  assert.deepEqual(tiersOf(), { [A]: 'A', [B]: 'A', 'skill:tdd': 'N' }, 'the precondition: the watcher holds the file that holds no line');
+
+  const rig = calibration({ watcher: held.watcher, answer: replyOf('{"scores":{},"others":"S"}') });
+  await rig.checkpoint();
+  const text = rig.requests[0].messages.at(-1).content[0].text;
+  assert.ok(text.includes(`${A.slice('/repo/'.length)}  [A]`) && !text.includes(B.slice('/repo/'.length)), 'the tail lists a.js and not b.js');
+  assert.deepEqual(tiersOf(), { [A]: 'S', [B]: 'A', 'skill:tdd': 'N' }, 'others sets the listed file and leaves the one that holds no line');
+
+  const named = calibration({ watcher: held.watcher, answer: replyOf('{"scores":{"src/b.js":"B"}}') });
+  await named.checkpoint();
+  assert.equal(tiersOf()[B], 'B', 'a reply may name the file that holds no line, by the key it was written from');
+
+  const bare = build();
+  t.after(() => closeStore(bare.store));
+  bare.apply([callOf(READ_B, 1, 2), [usage(3, 1000)]]);
+  bare.apply([[usage(8, 1200)]], [item(5, [source(prunedAway(B, LINES_B.length))], { rebase: true })]);
+  assert.deepEqual(bare.watcher.scoreCandidates().map(({ key }) => key), [B], 'the precondition: the one resource held holds no line');
+  const none = calibration({ watcher: bare.watcher });
+  await none.checkpoint();
+  assert.equal(none.requests.length, 0);
+});
+
 test('a bucket with no candidate makes no request and the attempt is spent, and a main agent and a subagent each keep their own count', { skip }, async () => {
   const I = BUCKET_SCORE_INTERVAL_CALLS;
   const held = [];
@@ -420,13 +460,13 @@ test('a bucket with no candidate makes no request and the attempt is spent, and 
 
   const sessions = { 'main-agent': loggedSession('main-agent'), subagent: loggedSession('subagent') };
   const calls = { 'main-agent': 0, subagent: 0 };
-  const watcher = { scoreCandidates: () => CANDIDATES, getStatus: () => ({ u: 0 }), getBucketData: () => ({ bDefault: 0, dead: 0 }) };
+  const watcher = { scoreCandidates: () => CANDIDATES, scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }), getStatus: () => ({ u: 0 }), getBucketData: () => ({ bDefault: 0, dead: 0 }) };
   const watchers = { 'main-agent': { ...watcher }, subagent: { ...watcher } };
   const asked = [];
   const llm = { stream: (options) => { asked.push(options.sessionId); return replyOf('null')(); } };
   const kit = kitOf();
   const listener = createBucketScore({
-    enabled: () => true, progressOf: id => ({ watcher: watchers[id], epoch: 0, calls: calls[id] }), eventFacts: id => sessions[id].index,
+    enabled: () => true, innerModeOn: () => false, progressOf: id => ({ watcher: watchers[id], epoch: 0, calls: calls[id], seals: [] }), eventFacts: id => sessions[id].index,
     sessionCall: createSessionCall({ llm, kit, monitor: createInnerMonitor({ appendPluginRecord: sessionPackage.appendPluginRecord, publish: () => {} }) }), kit, publish: () => {},
   });
   const step = id => listener({ agent: { session: sessions[id].session }, signal: new AbortController().signal, modelSelection: SELECTION }, async () => ENTER);
@@ -466,7 +506,59 @@ test('with no resource growth the request comes exactly at the interval of main 
   await rig.step({ calls: I });
   assert.equal(rig.requests.length, 1);
   const [start] = recordsOf(rig.session, INNER_ATTEMPT_RECORD_TYPE);
-  assert.deepEqual(start.score, { calls: I, rule: 'clock' }, 'the start record names the rule');
+  assert.equal(start.score.calls, I);
+  assert.equal(start.score.rule, 'clock', 'the start record names the rule');
+});
+
+test('the interval is the longer one while the session\'s inner mode is on, and the mode is the one the judgement finds: a switch of it moves the request without a restart', { skip }, async () => {
+  const II = BUCKET_SCORE_INNER_INTERVAL_CALLS;
+  let on = true;
+  const rig = calibration({ reading: { ...READ }, innerModeOn: () => on });
+  await rig.step({ calls: 0 });
+  assert.equal(await firstAskedAt(rig, 0, II - 1), null, 'nothing before the longer interval while the mode is on');
+  await rig.step({ calls: II });
+  assert.equal(rig.requests.length, 1);
+  // The mode turns off after the attempt: the shorter interval counts from the attempt, though the mode stood on when it was started.
+  on = false;
+  assert.equal(await firstAskedAt(rig, II, II + I), II + I, 'the mode off asks at the shorter interval');
+  // And on again: the count since that attempt is past the shorter interval and short of the longer, so the mode on asks nothing.
+  on = true;
+  assert.equal(await firstAskedAt(rig, II + I, II + I + II - 1), null, 'the mode on stands the longer interval again');
+
+  let late = false;
+  const joined = calibration({ reading: { ...READ }, innerModeOn: () => late });
+  await joined.step({ calls: 0 });
+  assert.equal(await firstAskedAt(joined, 0, I - 1), null);
+  late = true;
+  await joined.step({ calls: I });
+  assert.equal(joined.requests.length, 0, 'a mode that came on after the first sight is read at the judgement that finds it');
+  assert.equal(await firstAskedAt(joined, I, II), II);
+});
+
+test('a clock attempt\'s start record carries the clock as it stood at the trigger, with the interval it was judged by and the figures of the reading, null where there was none', { skip }, async () => {
+  const quiet = calibration({ reading: { ...READ }, innerModeOn: () => true });
+  await quiet.step({ calls: 0 });
+  await quiet.step({ calls: BUCKET_SCORE_INNER_INTERVAL_CALLS });
+  const [start] = recordsOf(quiet.session, INNER_ATTEMPT_RECORD_TYPE);
+  assert.deepEqual(start.score.clock, { interval: BUCKET_SCORE_INNER_INTERVAL_CALLS, anchor: 0, unscored: 0, extra: 0, B: READ.bDefault, L: READ.L, watermark: null });
+
+  const reading = { ...READ };
+  const grown = calibration({ reading });
+  await grown.step({ calls: 0 });
+  await grown.step({ calls: 1 });
+  Object.assign(reading, { bDefault: 3000, L: 3000 });
+  await grown.step({ calls: 2 });
+  await grown.step({ calls: 3 });
+  const [early] = recordsOf(grown.session, INNER_ATTEMPT_RECORD_TYPE);
+  const { extra, ...rest } = early.score.clock;
+  assert.deepEqual(rest, { interval: I, anchor: 0, unscored: 2000, B: 3000, L: 3000, watermark: null }, 'the growth the attempt is about to judge, read before the restart wipes it');
+  assert.ok(extra > 0, `the error the clock had added: ${extra}`);
+
+  const unread = calibration({ reading: { ...READ, bDefault: 0 } });
+  await unread.step({ calls: 0 });
+  await unread.step({ calls: I });
+  const [bare] = recordsOf(unread.session, INNER_ATTEMPT_RECORD_TYPE);
+  assert.deepEqual(bare.score.clock, { interval: I, anchor: 0, unscored: 0, extra: 0, B: null, L: null, watermark: null });
 });
 
 test('a step that reads in a lot of new content fills the clock before the interval, asks once there, and the clock starts from zero after the attempt', { skip }, async () => {
@@ -484,7 +576,8 @@ test('a step that reads in a lot of new content fills the clock before the inter
   await rig.step({ calls: 3 + I });
   assert.equal(rig.requests.length, 2, 'the clock counts the interval again from the attempt');
   const [first] = recordsOf(rig.session, INNER_ATTEMPT_RECORD_TYPE);
-  assert.deepEqual(first.score, { calls: 3, rule: 'clock' });
+  assert.equal(first.score.calls, 3);
+  assert.equal(first.score.rule, 'clock');
 });
 
 test('content read after half the interval brings the request before the step either would alone: the interval alone is at its end, the growth alone seven calls after it is read', { skip }, async () => {
@@ -501,6 +594,7 @@ test('the error the clock adds is measured in laps of the wallet\'s own clock at
   // The watcher a host locks a cadence on answers the scale it holds beside the reads the policy takes; a policy that scaled its lap by it would move the step.
   const cadenced = (scale, reading) => ({
     scoreCandidates: () => CANDIDATES,
+    scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }),
     getStatus: () => ({ u: 0.5, ...statusOf(reading) }),
     getBucketData: () => ({ bDefault: reading.bDefault, dead: reading.dead }),
     applyScores: () => ({ changed: true, rejected: [] }),
@@ -528,6 +622,201 @@ test('a contribution that grows and then shrinks leaves the unscored growth as i
   assert.equal(await firstAskedAt(rig, 1, 10), 5);
 });
 
+// ── The fall of an inner seal ────────────────────────────────────────────────────────────────────────────────
+// A seal the watcher table recorded lowers the baseline the watcher reads, and the file the model reads again afterwards raises it back: the rise is no growth the calibration has not judged. The ruling is the clock paragraph of `createBucketScore` (`dsh/src/bucket-score.js`) and `CONTEXT.md` Resource Calibration; the cases give the clock the seals as the table answers them, `test/dsh.bucket-score.seal-rebound.test.js` runs the whole chain from a log.
+
+// The held reading all of them start from: 2600 of resources over a baseline of 3000, the stock at it. A seal leaves `FALLEN`, the dead alone.
+const HELD = { ...READ, bDefault: 3000, L: 3000 };
+const FALLEN = { ...READ, bDefault: 400, L: 400 };
+
+test('the level is what the resources stood at when the seal landed, which the clock may never have read: a rise to it is no growth, though it is above every reading the clock took', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  assert.equal(await firstAskedAt(rig, 0, 4), null);
+  // Content read in at the step before the seal is measured by the call the seal follows, so the clock never read it: the seal's own reading shows 5600 of resources over the 2600 the clock last read.
+  const BEFORE = { ...READ, bDefault: 6000, L: 6000 };
+  Object.assign(reading, FALLEN);
+  rig.state.calls = 5;
+  rig.seal({ before: BEFORE, after: FALLEN });
+  await rig.step({ calls: 5 });
+  // 5000 of resources read again: over the 2600 the clock read and under the 5600 the seal left, so none of it is growth; judged from the clock's last reading it would be 2400.
+  Object.assign(reading, { bDefault: 5400, L: 5400 });
+  await rig.step({ calls: 6 });
+  assert.equal(rig.requests.length, 0, 'the step that reads the files again');
+  assert.equal(await firstAskedAt(rig, 6, I - 1), null, 'nothing is growth up to the level');
+  await rig.step({ calls: I });
+  assert.equal(rig.requests.length, 1);
+  const [start] = recordsOf(rig.session, INNER_ATTEMPT_RECORD_TYPE);
+  assert.equal(start.score.clock.watermark, 5600, 'the level the attempt found standing is the seal\'s reading, not the clock\'s');
+  assert.equal(start.score.clock.unscored, 0);
+});
+
+test('the steps no main call past the seal stands behind move nothing: the growth unjudged before it and the baseline the seal left add no error, and the calls still count in the interval', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  // 300 of resources read in and not judged; the stock stands at the baseline without them, so no error yet.
+  Object.assign(reading, { bDefault: 3300 });
+  await rig.step({ calls: 1 });
+  // The seal: the stock at the dead is above what the baseline holds without the growth, which a step priced as any other would charge as error.
+  Object.assign(reading, FALLEN);
+  rig.state.calls = 2;
+  rig.seal({ before: { ...HELD, bDefault: 3300 }, after: FALLEN });
+  await rig.step({ calls: 2 });
+  assert.equal(rig.requests.length, 0);
+  // Read again, the file stands under the level it fell from, and the stock stays at or under the baseline without the growth.
+  Object.assign(reading, { bDefault: 3000, L: 2000 });
+  assert.equal(await firstAskedAt(rig, 2, I - 1), null);
+  await rig.step({ calls: I });
+  assert.equal(rig.requests.length, 1);
+});
+
+test('an attempt that starts at a step of the seal leaves the level standing: what the model reads again afterwards is still no growth, and the attempt\'s start record carries the level', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  assert.equal(await firstAskedAt(rig, 0, I - 1), null);
+  // The seal lands at the step the interval fills at.
+  Object.assign(reading, FALLEN);
+  rig.seal({ before: HELD, after: FALLEN });
+  rig.state.calls = I;
+  await rig.step({ calls: I });
+  assert.equal(rig.requests.length, 1, 'the interval asks at the step of the seal');
+  const [start] = recordsOf(rig.session, INNER_ATTEMPT_RECORD_TYPE);
+  assert.equal(start.score.clock.watermark, 2600, 'the level the seal left, standing when the clock was full');
+  Object.assign(reading, HELD);
+  await rig.step({ calls: I + 1 });
+  assert.equal(rig.requests.length, 1, 'the file read again at the step after the seal');
+  assert.equal(await firstAskedAt(rig, I + 1, 2 * I - 1), null);
+  await rig.step({ calls: 2 * I });
+  assert.equal(rig.requests.length, 2);
+});
+
+test('a second seal before the resources recover keeps the level of the first: what is read again to that level is no growth', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  Object.assign(reading, FALLEN);
+  rig.state.calls = 3;
+  rig.seal({ before: HELD, after: FALLEN });
+  await rig.step({ calls: 3 });
+  // Part of what fell is read again, under the level, and falls again.
+  const PART = { ...READ, bDefault: 1400, L: 1000 };
+  Object.assign(reading, PART);
+  await rig.step({ calls: 4 });
+  rig.state.calls = 5;
+  Object.assign(reading, FALLEN);
+  rig.seal({ before: PART, after: FALLEN });
+  await rig.step({ calls: 5 });
+  Object.assign(reading, HELD);
+  await rig.step({ calls: 6 });
+  assert.equal(rig.requests.length, 0, 'the steps of the seals and of the read back');
+  assert.equal(await firstAskedAt(rig, 6, I - 1), null, 'back at the first level, not above it');
+});
+
+test('the level a seal left holds only until a reading reaches it: the resources that shrink after it and rise again are growth', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  Object.assign(reading, FALLEN);
+  rig.state.calls = 3;
+  rig.seal({ before: HELD, after: FALLEN });
+  await rig.step({ calls: 3 });
+  // Read again to the level the seal left from, which ends its hold; the resources then shrink with no seal, and rise back to that level.
+  Object.assign(reading, HELD);
+  await rig.step({ calls: 4 });
+  Object.assign(reading, { bDefault: 1400, L: 1400 });
+  await rig.step({ calls: 5 });
+  Object.assign(reading, HELD);
+  await rig.step({ calls: 6 });
+  assert.equal(rig.requests.length, 0, 'the steps up to the rise');
+  assert.equal(await firstAskedAt(rig, 6, I - 1), 7, '1600 of resources read in, none of it under a level that no longer holds');
+});
+
+test('what is read above the level a seal left is growth, counted from the higher of that level and the clock\'s last reading, and not from what the seal left', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  // 1000 of resources read in that no attempt has judged: the clock's last reading stands at 3600 of resources.
+  Object.assign(reading, { bDefault: 4000, L: 4000 });
+  await rig.step({ calls: 1 });
+  // They shrink with no seal before the seal comes, so the seal leaves from 2800, a level under that reading.
+  Object.assign(reading, FALLEN);
+  rig.state.calls = 2;
+  rig.seal({ before: { ...READ, bDefault: 3200, L: 3200 }, after: FALLEN });
+  await rig.step({ calls: 2 });
+  // 4000 of resources read again: 1200 over the level, 400 over what the clock last read, and 4000 over what the seal left. The growth is the 400 added to the 1000.
+  Object.assign(reading, { bDefault: 4400, L: 4400 });
+  await rig.step({ calls: 3 });
+  await firstAskedAt(rig, 3, I);
+  assert.equal(rig.requests.length, 1);
+  const [start] = recordsOf(rig.session, INNER_ATTEMPT_RECORD_TYPE);
+  assert.equal(start.score.clock.unscored, 1400);
+  assert.equal(start.score.clock.watermark, null, 'the reading reached the level');
+});
+test('a seal whose readings show no lower baseline leaves no level: what is read in after it is growth', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  // The seal pruned what the resources held and the baseline stands as high as it did: the 2600 read in afterwards over what the clock last read is growth.
+  Object.assign(reading, { bDefault: 5600, L: 5600 });
+  rig.state.calls = 1;
+  rig.seal({ before: HELD, after: HELD });
+  await rig.step({ calls: 1 });
+  assert.equal(await firstAskedAt(rig, 1, I - 1), 3, 'the 2600 read in at the step fills the clock two steps after it');
+});
+
+test('a seal with no reading on either side leaves no level, and none is taken from an earlier reading in its place: the rise after it is growth', { skip }, async () => {
+  for (const [name, seal] of [['before', { before: NO_STAMP, after: FALLEN }], ['after', { before: HELD, after: NO_STAMP }]]) {
+    const reading = { ...HELD };
+    const rig = calibration({ reading });
+    await rig.step({ calls: 0 });
+    Object.assign(reading, FALLEN);
+    rig.state.calls = 3;
+    rig.seal(seal);
+    await rig.step({ calls: 3 });
+    Object.assign(reading, HELD);
+    const askedAt = await firstAskedAt(rig, 3, I - 1);
+    assert.ok(askedAt !== null && askedAt < I - 1, `no reading ${name} the seal: the rise of 2600 is read as growth, asked at ${askedAt}`);
+  }
+});
+
+test('a process that starts over has no level for the seals behind it: the clock reads from the epoch as the first step finds it', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  Object.assign(reading, FALLEN);
+  rig.state.calls = 3;
+  rig.seal({ before: HELD, after: FALLEN });
+  rig.restart();
+  await rig.step({ calls: 4 });
+  Object.assign(reading, HELD);
+  const askedAt = await firstAskedAt(rig, 4, I - 1);
+  assert.ok(askedAt !== null && askedAt < I - 1, `what is read back to the level is growth to a process that does not hold it: asked at ${askedAt}`);
+});
+
+test('a new epoch drops the level of the one before and takes in the seals of its own from the first: the seals the table keeps are those of the open epoch', { skip }, async () => {
+  const reading = { ...HELD };
+  const rig = calibration({ reading });
+  await rig.step({ calls: 0 });
+  Object.assign(reading, FALLEN);
+  rig.state.calls = 3;
+  rig.seal({ before: HELD, after: FALLEN });
+  await rig.step({ calls: 3 });
+  // The new epoch's first seal lands before the step that first judges it, from a level under the old epoch's, and is the first of the seals the table answers.
+  Object.assign(rig.state, { epoch: 1, seals: [] });
+  rig.state.calls = 3;
+  rig.seal({ before: { ...READ, bDefault: 1400, L: 1400 }, after: FALLEN });
+  await rig.step({ calls: 3 });
+  // 1800 of resources read again: 800 over the new epoch's level, which is the growth; none under the old epoch's level, and all of it where the new epoch's seal is not taken in.
+  Object.assign(reading, { bDefault: 2200, L: 2200 });
+  await rig.step({ calls: 4 });
+  await firstAskedAt(rig, 4, I);
+  assert.equal(rig.requests.length, 1);
+  const [start] = recordsOf(rig.session, INNER_ATTEMPT_RECORD_TYPE);
+  assert.equal(start.score.clock.unscored, 800);
+});
 test('the reading after an attempt settles is the clock\'s new base: a rise of the resources across the settlement is not unscored growth at the next step, and the content a later step reads in is', { skip }, async () => {
   // The stub's apply raises the reading whatever the reply says; what is checked is the base taken after the settlement, not a tier change.
   const calibrated = (reading) => calibration({
@@ -666,6 +955,7 @@ test('the policy takes its readings of the watcher\'s `getStatus` and `getBucket
   const lines = captureStderr(t);
   const watcher = {
     scoreCandidates: () => CANDIDATES,
+    scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }),
     getStatus: () => { throw new Error('status unavailable'); },
     getBucketData: () => ({ bDefault: 1000, dead: 400 }),
   };

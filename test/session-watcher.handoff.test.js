@@ -278,6 +278,23 @@ describe('prepareHandoff', () => {
     assert.deepEqual(payloadOf(handoffRow(store, bounded.load_token)).entries.map(entry => entry.path), [abs('src/a.js'), abs('src/render.js')]);
   });
 
+  test('a file the surface view holds with no line is held by neither the selection nor the contribution, in a new handoff and in its revision, while a file held with one line its tier selects none of is kept without ranges and counted', async () => {
+    // `reports/2026-12-17-prune-shape-regression-scan.md` item 2: a pause's cut can hold a path with an empty line list, which the selection keeps no entry for.
+    const view = {
+      known: true,
+      heldPaths: () => new Map([[abs('src/a.js'), [1, 2]], [abs('src/render.js'), []], [abs('src/wide.js'), [1]]]),
+      heldSkills: () => new Map(),
+    };
+    const { watcher, store } = compose({ measurement: PATHS() });
+    const created = await watcher.prepareHandoff({ summary: 'zero lines', held: view });
+    assert.deepEqual(payloadOf(handoffRow(store, created.load_token)).entries.map(entry => [entry.path, entry.selected_line_count]), [[abs('src/a.js'), 2], [abs('src/wide.js'), 0]]);
+    assert.equal(created.kept_paths, 2);
+    assert.equal(created.kept_tokens, 400 + 30, 'a.js and wide.js, and not the 150 render.js contributes now');
+    const revised = await watcher.prepareHandoff({ loadToken: created.load_token, held: view });
+    assert.equal(revised.kept_tokens, created.kept_tokens);
+    assert.equal(revised.kept_paths, 2);
+  });
+
   test('each file that is not at N is read from the disk once', async () => {
     const { watcher } = compose({ measurement: PATHS() });
     diskReads = [];

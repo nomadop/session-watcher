@@ -54,7 +54,7 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.13.0",
+      version: "0.13.1",
       description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
       type: "module",
       license: "MIT",
@@ -34060,11 +34060,11 @@ function expandOthers(scores, others, candidates) {
   for (const { key } of candidates) if (!Object.hasOwn(scores, key)) batch[key] = others;
   return batch;
 }
-function scoreBatchOf(scores, others, candidates, places, realOf) {
+function scoreBatchOf(scores, others, { listed, held }, places, realOf) {
   if (!isScoreMap(scores)) return { batch: scores, refusal: scoreRejection };
-  const { scores: resolved, submittedKey } = resolveScoreKeys(scores, candidates.map(({ key }) => key), places, realOf);
+  const { scores: resolved, submittedKey } = resolveScoreKeys(scores, held.map(({ key }) => key), places, realOf);
   return {
-    batch: expandOthers(resolved, others, candidates),
+    batch: expandOthers(resolved, others, listed),
     refusal: (rejected) => scoreRejection(rejected.map((entry) => ({ ...entry, key: submittedKey(entry.key) })))
   };
 }
@@ -81156,9 +81156,13 @@ var init_session_watcher = __esm({
           this._scoreSnapshot = snapshot;
         }));
       }
-      // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among.
+      // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among: a file held with no line included, which the monitor's file list reads.
       scoreCandidates() {
         return this._engine.scoreCandidates();
+      }
+      // What a model scores from, `{ held, listed }`: `held` is `scoreCandidates()`, every key a write may name, and `listed` the held resources that hold a line, the ones the model is shown and `others` covers (a skill holds its text as line key 1, so it is listed). A file an inner prune left with no line is held and not listed.
+      scoreChoices() {
+        return this._engine.scoreChoices();
       }
       // The same fold under a CANDIDATE batch. It validates through the same parse Apply does and mutates nothing, so the
       // position a consumer previews is the position the Apply it may follow with then reads.
@@ -81189,13 +81193,13 @@ var init_session_watcher = __esm({
       // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A; and
       // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
       // moved since that point, so the selection and the contribution can differ.
-      // Only the resources the surface view holds count, in the selection and in the contribution alike; a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
+      // Only the resources the surface view holds count, in the selection and in the contribution alike: a file the view holds at no line is not held, and a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
       // `held` is the view of an earlier point of the log (a pause's cut, `surfaceAt` of the composition), else the one the last applied frame left; one that is unknown throws (`_readableView`).
       _keptByTiers(held = null) {
         const view = this._readableView(held ?? this._surfaceView);
         const lines = view.heldPaths();
         const heldSkills = view.heldSkills();
-        const inView = (key) => isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : lines.has(key);
+        const inView = (key) => isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : (lines.get(key)?.length ?? 0) > 0;
         const files = [];
         const skills = [];
         for (const { key, kind, tier } of this._engine.scoreCandidates()) {
@@ -82826,8 +82830,19 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     }
     return { changed: changed2, rejected };
   }
+  const candidateOf = (key) => ({ key, kind: isSkillKey(key) ? "skill" : "file", tier: tierIn(tiers, key) });
   function scoreCandidates() {
-    return [...heldLines().keys()].map((key) => ({ key, kind: isSkillKey(key) ? "skill" : "file", tier: tierIn(tiers, key) }));
+    return [...heldLines().keys()].map(candidateOf);
+  }
+  function scoreChoices() {
+    const held = [];
+    const listed = [];
+    for (const [key, lines] of heldLines()) {
+      const candidate = candidateOf(key);
+      held.push(candidate);
+      if (lines.length > 0) listed.push(candidate);
+    }
+    return { held, listed };
   }
   function refreshReadPolicies() {
     const diagnostics = [];
@@ -82862,6 +82877,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     getBucketData,
     heldLines,
     scoreCandidates,
+    scoreChoices,
     getHandoffMeasurement,
     readRateLampFrame,
     readScenario,
@@ -87448,7 +87464,8 @@ function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId 
     if (_replayController) {
       return res.status(409).json({ error: "replay_active", message: "Cannot read score candidates during replay" });
     }
-    res.json({ candidates: watcher.scoreCandidates() });
+    const { listed, held } = watcher.scoreChoices();
+    res.json({ candidates: listed, held });
   });
   app.post("/api/bucket/file", (req, res) => {
     const { path } = req.body || {};
@@ -93165,9 +93182,9 @@ if (__selfReal === __argvReal) {
       annotations: { readOnlyHint: false }
     }, async ({ scores, others }) => {
       probeCall("apply_scores");
-      const held = await inprocFetch("/api/score-candidates");
-      if (held.error) return reply(held);
-      const { batch, refusal } = scoreBatchOf(scores, others, held.candidates, places, realPathOf);
+      const choices = await inprocFetch("/api/score-candidates");
+      if (choices.error) return reply(choices);
+      const { batch, refusal } = scoreBatchOf(scores, others, { listed: choices.candidates, held: choices.held }, places, realPathOf);
       const body2 = await inprocFetch("/api/user-overrides", {
         method: "POST",
         headers: { "content-type": "application/json" },

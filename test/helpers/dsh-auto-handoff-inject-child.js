@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
 import { handoffPhaseOf } from '../../dsh/src/handoff-gate.js';
-import { BUCKET_SCORE_INTERVAL_CALLS } from '../../dsh/src/bucket-score.js';
+import { BUCKET_SCORE_INNER_INTERVAL_CALLS } from '../../dsh/src/bucket-score.js';
 import {
   fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShippedLoop, pinCRatio, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SEAL_WAIT_TURNS, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
@@ -592,9 +592,9 @@ const SCENARIOS = {
     const callsIn = session => typed(session, 'assistant/message').length;
     const scores = () => requestsOf(rig.adapter, 'score').filter(request => request.sessionId === sessionId);
     await turnOf(agent, rig.llm, `tool:read ${JSON.stringify({ file_path: file })}`);
-    // The plain turns of the mode seal at the steps `SEAL_STEPS` calls apart, the first after `SEAL_STEPS` calls: `quotedAt` is one of them, and the clock of a host process that begins `BUCKET_SCORE_INTERVAL_CALLS` calls before it is due exactly there.
-    const quotedAt = SEAL_STEPS * 4 + 1;
-    const startAt = quotedAt - BUCKET_SCORE_INTERVAL_CALLS;
+    // The plain turns of the mode seal at the steps `SEAL_STEPS` calls apart, the first after `SEAL_STEPS` calls: `quotedAt` is one of them, past the interval the mode's clock holds, and the clock of a host process that begins `BUCKET_SCORE_INNER_INTERVAL_CALLS` calls before it is due exactly there.
+    const quotedAt = SEAL_STEPS * Math.ceil(BUCKET_SCORE_INNER_INTERVAL_CALLS / SEAL_STEPS + 1) + 1;
+    const startAt = quotedAt - BUCKET_SCORE_INNER_INTERVAL_CALLS;
     while (callsIn(agent.session) < startAt) await turnOf(agent, rig.llm, 'a plain turn');
     assert.equal(callsIn(agent.session), startAt);
     await rig.ctx.sessions.flush(agent.session);
@@ -619,7 +619,10 @@ const SCENARIOS = {
     await turnOf(resumed, llm, 'the step whose quote hands off');
     assert.deepEqual(kindsFrom(adapter, resumed.session, from), ['gate', 'score', 'main', 'summary', 'score', 'main'], 'one calibration at the HANDOFF step after its gate, one at the skeleton\'s step beside the pause\'s summary');
     const starts = typed(resumed.session, INNER_ATTEMPT_RECORD_TYPE).filter(event => event.data.request.options.purpose === 'bucket-score').map(event => event.data.score);
-    assert.deepEqual(starts, [{ calls: quotedAt, rule: 'clock' }, { calls: quotedAt + 1, rule: 'pause' }]);
+    assert.deepEqual(starts.map(({ calls, rule }) => ({ calls, rule })), [{ calls: quotedAt, rule: 'clock' }, { calls: quotedAt + 1, rule: 'pause' }]);
+    // The clock record is the one the host's mode gave the judgement, and the pause's carries none.
+    assert.equal(starts[0].clock.interval, BUCKET_SCORE_INNER_INTERVAL_CALLS);
+    assert.equal(starts[1].clock, undefined);
     state.script = null;
     const next = adapter.requests.length;
     await turnOf(resumed, llm, 'one more message');

@@ -294,9 +294,9 @@ if (__selfReal === __argvReal) {
       annotations: { readOnlyHint: false },
     }, async ({ scores, others }) => {
       probeCall('apply_scores');
-      const held = await inprocFetch('/api/score-candidates');
-      if (held.error) return reply(held);
-      const { batch, refusal } = scoreBatchOf(scores, others, held.candidates, places, realPathOf);
+      const choices = await inprocFetch('/api/score-candidates');
+      if (choices.error) return reply(choices);
+      const { batch, refusal } = scoreBatchOf(scores, others, { listed: choices.candidates, held: choices.held }, places, realPathOf);
       const body = await inprocFetch('/api/user-overrides', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

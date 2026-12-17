@@ -1,6 +1,6 @@
 # Session Watcher Auto Handoff
 
-The host decided to hand off the current work. Prepare the handoff; leave task work to the new context.
+The host decided to hand off the current work. Prepare the handoff in the steps below before continuing the task or replying to the user's latest message.
 
 Send no messages to subagents that are already started while the handoff is prepared, and do not wait for their reports.
 
@@ -18,10 +18,8 @@ The next task is the line of work the user's requests are on, not a single step 
 
 4. **Write the summary** following [`SUMMARY.md`](SUMMARY.md) exactly. Redact secrets as `[REDACTED]`.
 
-5. **Prepare** via `prepare_handoff` with `summary`, `keywords` and the next task as `next_task`. If any `prepare_handoff` call returns an error, report it and stop.
+5. **Prepare** via `prepare_handoff` with `summary`, `keywords` and the next task as `next_task`. If it returns an error, report it and stop.
 
-6. **Confirm preparation.** Reply in one short line saying the handoff is prepared and task work is paused until it is loaded.
+6. **End the turn** with one short line telling the user the handoff is prepared.
 
-**Messages after confirmation.** If new input follows your confirmation with no message saying this handoff was loaded in between, use that input only to decide whether to revise the handoff. If it changes what the next context needs to know or do, call `prepare_handoff` with the same `load_token` and the fields to update. Otherwise, reply in one short line without calling tools.
-
-If the user asks you to continue after preparation stopped on an error, resume the handoff at the failed step.
+When a step failed and the user asks you to continue, carry on with the handoff from that step and finish its preparation before you return to the original work.

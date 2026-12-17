@@ -184,7 +184,7 @@ export function createTools({
       check: assertScoringAvailable,
       run: (_args, { watcher, cwd }) => {
         assertScoringAvailable();
-        return scoreCandidatesText(watcher.scoreCandidates(), { cwd });
+        return scoreCandidatesText(watcher.scoreChoices().listed, { cwd });
       },
     }),
     tool({
@@ -197,7 +197,7 @@ export function createTools({
       check: assertScoringAvailable,
       run: ({ scores, others }, { watcher, sessionId, cwd }) => {
         assertScoringAvailable();
-        const { batch, refusal } = scoreBatchOf(scores, others, watcher.scoreCandidates(), { cwd }, realPathOf);
+        const { batch, refusal } = scoreBatchOf(scores, others, watcher.scoreChoices(), { cwd }, realPathOf);
         const { changed, rejected } = watcher.applyScores(batch);
         if (rejected.length > 0) return refusal(rejected);
         if (changed) publish(sessionId);

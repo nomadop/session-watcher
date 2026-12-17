@@ -2,67 +2,16 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SessionWatcher } from '../lib/session-watcher.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
-import { createDshMeasurementProjection } from '../lib/harness/dsh/measurement-projection.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
-import { openStore, closeStore } from '../lib/store.js';
-import { CWD, MODEL, OTHER_MODEL, dshRig, resolveModelPolicy, watchedTree } from './helpers/attribution-fixtures.js';
-import { A, B, FILES, LINES_A, LINES_B, READ_A, READ_B, callOf, item, rows, source, wrote } from './helpers/surface-frames.js';
+import { closeStore } from '../lib/store.js';
+import { MODEL, OTHER_MODEL, resolveModelPolicy, watchedTree } from './helpers/attribution-fixtures.js';
+import { build, usage } from './helpers/restatement-rig.js';
+import { A, B, FILES, LINES_A, LINES_B, READ_A, READ_B, callOf, item, prunedAway, rows, source, wrote } from './helpers/surface-frames.js';
 
-const usage = (sourceOrdinal, stock, model = MODEL) => ({
-  type: 'usage', messageId: `usage-${sourceOrdinal}`, model, usage: { input: 3, output: 4, cacheRead: stock - 100, cacheWrite: 100 },
-  sourceOrdinal, sourceEntryId: String(sourceOrdinal), timestamp: 1, provenance: 'assistant',
-});
 const LINES_A_CHANGED = [LINES_A[0], 'export const BETA = 20;', ...LINES_A.slice(2)];
 // The seal that leaves a.js in changed lines and drops b.js.
 const SEAL = source(wrote(A, LINES_A_CHANGED));
-
-function build({ files = FILES, workingTree } = {}) {
-  const rig = dshRig({ files, workingTree });
-  const store = openStore(':memory:');
-  const ingested = [];
-  const watcher = new SessionWatcher({
-    sessionId: 'sid-restate', sourceLocator: 'sid-restate', projectId: CWD, projectRoot: CWD, turnNotesRoot: '/state/turn-notes',
-    handoffComposition: {}, loaderVersion: '1.0.0', store,
-    dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) }, dialogueProjection: {},
-    createEngine: ({ resolveModelPolicy }) => {
-      const engine = createMeasurementEngine({ resolveModelPolicy });
-      return new Proxy(engine, {
-        get(target, property) {
-          if (property === 'ingest') return (records) => { ingested.push(...records); return target.ingest(records); };
-          const member = target[property];
-          return typeof member === 'function' ? member.bind(target) : member;
-        },
-      });
-    },
-    createMeasurementProjection: (_locator, resolveModelPolicy, readings) => createDshMeasurementProjection({
-      resolveModelPolicy, ...rig.interpreters, valueFiles: rig.valueFiles, lazyValues: rig.lazyValues, readings,
-    }),
-    createSurfaceProjection: rig.createSurfaceProjection,
-    // The ctp of each model of the rig, with the calibration version the watcher asks of a policy.
-    modelPolicyFor: (model) => {
-      const policy = modelPolicyFor(model);
-      return { ...policy, ctp: { ...policy.ctp, ...resolveModelPolicy(model).ctp } };
-    },
-    now: () => 1000,
-  });
-  const frame = (batches, surface = []) => ({ transition: 'append', batches, surface, sourceObserved: true, captureMode: 'live' });
-  // What the Engine took while `run` applied one frame, in order.
-  const recordsOf = async (run) => {
-    const before = ingested.length;
-    await run();
-    return ingested.slice(before);
-  };
-  // A frame applied at once, or prepared and committed as the host does with a frame whose points may wait for a grammar.
-  const apply = (batches, surface) => watcher.applyHarnessFrame(frame(batches, surface));
-  const applyPrepared = async (batches, surface) => {
-    const { wait, commit } = watcher.prepareHarnessFrame(frame(batches, surface));
-    await wait;
-    return commit();
-  };
-  return { watcher, store, rig, ingested, frame, recordsOf, apply, applyPrepared };
-}
 
 // The first frame of the cases: a.js read at ordinals 1–2, a point at 3, b.js read at 4–5 and a point at 6.
 const OPENING = [[...callOf(READ_A, 1, 2)], [usage(3, 1000)], [...callOf(READ_B, 4, 5)], [usage(6, 1100)]];
@@ -227,5 +176,26 @@ describe('the points after a restatement', () => {
     none.apply([[usage(8, 1200)]]);
     none.apply(FOLLOWING);
     assert.notDeepEqual(readingOf(rig.watcher._engine).history.map(({ x, u }) => [x, u]), readingOf(none.watcher._engine).history.map(({ x, u }) => [x, u]));
+  });
+});
+
+describe('the candidates a model scores from', () => {
+  // a.js keeps its lines, b.js is restated with none, and the Skill is read at the start.
+  const zeroLine = async (t) => {
+    const rig = build();
+    t.after(() => closeStore(rig.store));
+    rig.apply([callOf(SKILL_TDD, 1, 2), [usage(3, 1000)]]);
+    const seal = { ...source(wrote(A, LINES_A), prunedAway(B, LINES_B.length)), skills: [{ name: 'tdd', text: 'TDD new body' }] };
+    rig.apply([[usage(8, 1200)]], [item(5, [seal], { rebase: true })]);
+    return rig.watcher;
+  };
+
+  test('leave out a file held with no line, which the full list still holds, and keep a Skill', async (t) => {
+    const watcher = await zeroLine(t);
+    const keys = candidates => candidates.map(({ key }) => key).sort();
+    const { held, listed } = watcher.scoreChoices();
+    assert.deepEqual(keys(held), [A, B, 'skill:tdd'].sort(), 'the restatement keeps the resource that holds no line');
+    assert.deepEqual(keys(listed), [A, 'skill:tdd'].sort());
+    assert.deepEqual(held, watcher.scoreCandidates());
   });
 });

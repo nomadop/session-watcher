@@ -56,7 +56,8 @@ const PASS_THROUGH_NAMES = {
  * `surfaceBefore(sessionId, seq)` reads the session's log once through `readSession` and answers the view the entry's composition `surfaceAt` gives of the events ahead of `seq`, in every state of the entry's measurement and a view that may be unknown (`known` false), and null when the entry is gone once the log has been read; a read that fails rejects. The entry's composition is the one that builds it, with the `surfaceKit` its driver translates the live log through, so the cut reads as the live view read there.
  * `surfaceView(sessionId)` answers the view the entry's watcher last committed (`SessionWatcher.surfaceView`) for an entry that is `live`, has no frame in flight and holds a known view, and null for any other entry or session: a frame that waits for its grammar is out of sight until it lands, so a reader of the table is answered nothing meanwhile, where the watcher's own `surfaceView()` already answers the view committed before it.
  * `surfaceKit` is `{ foldSurface, projections }`, the host's surface fold and the message projections it folds with (`createSurfaceFacts`): each entry's driver takes the surface facts of its own log through a translation built over it, so the frames carry them. A table with none states none, and every view it reads is known.
- * `epochProgress(sessionId)` answers `{ watcher, epoch, calls }` for an entry that is `live` and null for any other state or session: the entry's watcher beside how far its Source's open epoch has come (`progress` of the driver), as of the last frame that landed while one waits. It reads what the fold has taken and waits for nothing.
+ * `epochProgress(sessionId)` answers `{ watcher, epoch, calls, seals }` for an entry that is `live` and null for any other state or session: the entry's watcher beside how far its Source's open epoch has come (`progress` of the driver), as of the last frame that landed while one waits, and the `seals` the open epoch has taken, in order. It reads what the fold has taken and waits for nothing.
+ * A seal is a `rewind` frame, a carrier that changed a batch. Once it has landed it is recorded as `{ calls, before, after }`: `calls` the main calls the driver had taken when the frame was made, which a seal never lowers, and `before` what `sealReading` read of the watcher as the frame was prepared, which is once the frames ahead of it have landed, `after` what it read as the frame had landed, each null where none could be taken. A reading that throws is one `seal_reading_failed` line and the frame goes on. The two moments are the only ones at which the watcher shows the state on either side of a seal; a new epoch drops the seals of the one before.
  * `onChange(listener)` adds a listener the table calls with the session id once each when an entry turns `live`, when a fed event applies a frame, when an entry fails and when it is removed; the frames the snapshot install drains are covered by the `live` call, and a listener's throw is a `handler_failed` line.
  * `onWalletReminders(sessionId, fired)` receives each non-empty batch of reminders the Rate Lamp just committed for an entry that has not been disposed, and the entry keeps the batch until `recordReminders(sessionId, append)` has appended each of its reminders: `append` runs on them in the order they were committed, a reminder leaves the entry once its append has returned, and an `append` that throws stops the run with that reminder and the later ones kept for the next call and its throw propagating. A session the table lacks has none. A reminder not yet appended when the entry is disposed, or the process ends, is lost.
  *
@@ -67,10 +68,11 @@ const PASS_THROUGH_NAMES = {
  *   innerModeOn?: (sessionId: string) => boolean, onWalletReminders?: (sessionId: string, fired: object[]) => void,
  *   modelNames?: { warm: (pairs: object[]) => Promise<unknown>, pairsOf: (events: object[]) => object[],
  *     mapEvent: (event: object) => object },
- *   surfaceKit?: { foldSurface: (events: object[], projections: object[]) => { nodes: number[] }, projections: object[] } }} options
+ *   surfaceKit?: { foldSurface: (events: object[], projections: object[]) => { nodes: number[] }, projections: object[] },
+ *   sealReading?: (watcher: object) => (object|null) }} options
  */
 export function createWatcherTable({
-  compose, readSession, cacheTtlFor = () => null, innerModeOn = () => false, modelNames = PASS_THROUGH_NAMES, onWalletReminders, surfaceKit,
+  compose, readSession, cacheTtlFor = () => null, innerModeOn = () => false, modelNames = PASS_THROUGH_NAMES, onWalletReminders, surfaceKit, sealReading = () => null,
 }) {
   const entries = new Map();
   const listeners = new Set();
@@ -126,10 +128,33 @@ export function createWatcherTable({
   // The entry is still the table's and has not failed: a frame that waited finds it so, or finds nothing left to do.
   const current = entry => entry.state === 'bootstrapping' || entry.state === 'live';
 
-  // A frame lands under the lifetime of its own route: the entry's `cacheTtl`, which the composition prices by and the readers see, moves with it and never ahead of it.
-  function landing(entry, prepared, ttl) {
+  // The reading of the entry's watcher on one side of a seal's frame, null where none can be taken: a failed reading is one line and costs that seal its reading, never the frame.
+  function sealReadingOf(entry) {
+    try {
+      return sealReading(entry.watcher);
+    } catch (error) {
+      writeDiagnostic(entry.sessionId, hostDiagnostic('seal_reading_failed', error));
+      return null;
+    }
+  }
+
+  // The seal a `rewind` frame makes, the readings on its two sides still to be taken; null for any other frame.
+  const sealOf = (frame, progress) => (frame.transition === 'rewind' ? { epoch: progress.epoch, calls: progress.calls, before: null, after: null } : null);
+
+  const prepare = (entry, frame, seal) => {
+    if (seal !== null) seal.before = sealReadingOf(entry);
+    return entry.watcher.prepareHarnessFrame(frame);
+  };
+
+  // A frame lands under the lifetime of its own route: the entry's `cacheTtl`, which the composition prices by and the readers see, moves with it and never ahead of it. A seal is recorded as it lands.
+  function landing(entry, prepared, ttl, seal) {
     entry.cacheTtl = ttl;
-    return prepared.commit();
+    const result = prepared.commit();
+    if (seal !== null) {
+      seal.after = sealReadingOf(entry);
+      entry.seals.push(seal);
+    }
+    return result;
   }
 
   // What follows a frame that has landed: its diagnostics, the Rate Lamp, the cut it stands at, and the announcement of a frame an event made.
@@ -150,10 +175,10 @@ export function createWatcherTable({
   }
 
   // The rest of a frame that waits for its grammars: it lands, or fails its entry, and the entry's count of frames in flight goes down by it. Never rejects.
-  async function finish(entry, prepared, progress, announce, ttl) {
+  async function finish(entry, prepared, progress, announce, ttl, seal) {
     try {
       if (prepared.wait !== null) await prepared.wait;
-      if (current(entry)) landed(entry, landing(entry, prepared, ttl), progress, announce);
+      if (current(entry)) landed(entry, landing(entry, prepared, ttl, seal), progress, announce);
     } catch (error) {
       if (current(entry)) fail(entry, hostDiagnostic('frame_application_failed', error));
     } finally {
@@ -164,14 +189,15 @@ export function createWatcherTable({
   // One frame of the entry, in the order the frames were made. With none in flight it is prepared and, when no point of it waits, committed in the same turn; else it is prepared after the one before it has landed, the watcher taking one frame at a time.
   function submit(entry, frame, announce, ttl) {
     const progress = entry.driver.progress();
+    const seal = sealOf(frame, progress);
     if (entry.inflight === 0) {
-      const prepared = entry.watcher.prepareHarnessFrame(frame);
+      const prepared = prepare(entry, frame, seal);
       if (prepared.wait === null) {
-        landed(entry, landing(entry, prepared, ttl), progress, announce);
+        landed(entry, landing(entry, prepared, ttl, seal), progress, announce);
         return;
       }
       entry.inflight = 1;
-      entry.tail = finish(entry, prepared, progress, announce, ttl);
+      entry.tail = finish(entry, prepared, progress, announce, ttl, seal);
       return;
     }
     entry.inflight += 1;
@@ -182,13 +208,13 @@ export function createWatcherTable({
       }
       let prepared;
       try {
-        prepared = entry.watcher.prepareHarnessFrame(frame);
+        prepared = prepare(entry, frame, seal);
       } catch (error) {
         entry.inflight -= 1;
         fail(entry, hostDiagnostic('frame_application_failed', error));
         return undefined;
       }
-      return finish(entry, prepared, progress, announce, ttl);
+      return finish(entry, prepared, progress, announce, ttl, seal);
     });
   }
 
@@ -286,6 +312,8 @@ export function createWatcherTable({
       unrecorded: [],
       // The frames of the entry in flight, the promise of the last of them, whether its disposal waits behind them, and the cut of the last frame that landed.
       inflight: 0, tail: Promise.resolve(), closing: false, committedProgress: null,
+      // The seals that have landed, in order, each of the epoch it was made in (`sealOf`); `epochProgress` answers those of the open one.
+      seals: [],
     };
     const { watcher, dialogueSource, dialogueProjection, surfaceAt } = compose({
       sessionId, cwd: session.header.cwd, cacheTtl: () => entry.cacheTtl,
@@ -423,7 +451,9 @@ export function createWatcherTable({
   function epochProgress(sessionId) {
     const entry = entries.get(sessionId);
     if (entry?.state !== 'live') return null;
-    return { watcher: entry.watcher, ...(entry.inflight > 0 ? entry.committedProgress : entry.driver.progress()) };
+    const progress = entry.inflight > 0 ? entry.committedProgress : entry.driver.progress();
+    const seals = entry.seals.filter(({ epoch }) => epoch === progress.epoch).map(({ calls, before, after }) => ({ calls, before, after }));
+    return { watcher: entry.watcher, ...progress, seals };
   }
 
   // Unlike `epochProgress`, the gate's display count does not depend on a measurement frame having landed.

@@ -87,7 +87,7 @@ test('the Engine exposes exactly its named operations, and getCurrentCtp is not 
   const engine = makeEngine();
   assert.deepEqual(Object.keys(engine).sort(), [
     'applyScores', 'closeCurrentSegment', 'getBucketData', 'getHandoffMeasurement', 'getHistory', 'getStatus', 'heldLines',
-    'ingest', 'readRateLampFrame', 'readScenario', 'refreshReadPolicies', 'rewindEpoch', 'scoreCandidates',
+    'ingest', 'readRateLampFrame', 'readScenario', 'refreshReadPolicies', 'rewindEpoch', 'scoreCandidates', 'scoreChoices',
   ]);
   assert.equal(engine.getCurrentCtp, undefined);
 });

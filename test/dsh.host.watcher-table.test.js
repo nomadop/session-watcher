@@ -22,7 +22,7 @@ import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL } from '../lib/constants.js';
 import {
   reusedCallIdAcrossSteps, FIRST_STEP_END, sessionLog,
   turnStart, userMessage, requestHeader, stepStart, assistantMessage, stepEnd, turnEnd, loadMessage,
-  innerSealCarrier, loadReads,
+  innerSealCarrier, loadReads, continueCheckpoint,
 } from './helpers/dsh-events.js';
 import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
 import { dshCallLog, editableTree, readResultText } from './helpers/attribution-fixtures.js';
@@ -62,7 +62,7 @@ function fakeReader() {
 }
 
 // A table over `composeWatcher` and the temporary store, under the handed `modelNames` or the table's own default; `composed` keeps what each `compose` returned, by session id, and `adapt` may replace members of the composition before the table receives it.
-function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree, surfaceKit } = {}) {
+function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree, surfaceKit, sealReading } = {}) {
   const reader = fakeReader();
   const composed = new Map();
   const table = createWatcherTable({
@@ -70,6 +70,7 @@ function buildTable({ cacheTtlFor, modelNames, adapt = composition => compositio
     ...(cacheTtlFor ? { cacheTtlFor } : {}),
     ...(modelNames ? { modelNames } : {}),
     ...(surfaceKit ? { surfaceKit } : {}),
+    ...(sealReading ? { sealReading } : {}),
     compose: ({ sessionId, cwd, cacheTtl }) => {
       const composition = adapt(composeWatcher({
         sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, symbols, workingTree, surfaceKit,
@@ -1184,4 +1185,69 @@ test('a path a carrier states empty is held with no line, and where the fold can
   assert.throws(() => unreadable.getHeldLines('/repo/src/a.js'), /surface/);
   assert.throws(() => unreadable.selectHeldLines('/repo/src/a.js', 'x'), /surface/);
   assert.equal(unreadable.getHeldLines('skill:tdd'), null);
+});
+
+// ── The seals of the open epoch ──────────────────────────────────────────────
+
+// A table over the authored log's session, live with nothing fed; the stand-in `sealReading` of a case reads what the watcher has measured.
+async function liveSealed(options = {}) {
+  const built = buildTable({ workingTree: editableTree(seals.DISK).workingTree, surfaceKit: SURFACE_KIT, ...options });
+  built.table.ensure(sessionOf('s-sealed'));
+  built.reader.settle('s-sealed', []);
+  await settled();
+  return built;
+}
+const pointsOf = watcher => ({ points: watcher.getHistory().length });
+
+test('a seal is recorded once its frame has landed, with the reading of the watcher as the frame was prepared and as it landed and the calls the epoch had taken behind the carrier, and no other event records one', WITH_KIT, async (t) => {
+  captureStderr(t);
+  const { table } = await liveSealed({ sealReading: pointsOf });
+  const counts = AUTHORED.events.map((event) => {
+    table.feed('s-sealed', event);
+    return table.epochProgress('s-sealed').seals.length;
+  });
+  assert.deepEqual([counts[FIRST_CARRIER - 1], counts[FIRST_CARRIER], counts[SECOND_CARRIER - 1], counts[SECOND_CARRIER], counts.at(-1)], [0, 1, 1, 2, 2]);
+  assert.deepEqual(table.epochProgress('s-sealed').seals, [
+    { calls: 3, before: { points: 3 }, after: { points: 1 } },
+    { calls: 5, before: { points: 3 }, after: { points: 2 } },
+  ]);
+
+  const bare = await liveSealed();
+  for (const event of AUTHORED.events.slice(0, FIRST_CARRIER + 1)) bare.table.feed('s-sealed', event);
+  assert.deepEqual(bare.table.epochProgress('s-sealed').seals, [{ calls: 3, before: null, after: null }], 'a table with no reading records the seal with none');
+});
+
+test('a seal whose frame waits behind frames that wait for a grammar is recorded when it lands, its first reading that of the watcher after the frames before it', WITH_KIT, async (t) => {
+  captureStderr(t);
+  await prepareSymbolGrammars();
+  const port = gatedPort();
+  const { table } = await liveSealed({ symbols: port, sealReading: pointsOf });
+  for (const event of AUTHORED.events.slice(0, FIRST_CARRIER + 2)) table.feed('s-sealed', event);
+  assert.ok(port.asked.length > 0, 'the points behind wait for the grammar');
+  assert.deepEqual(table.epochProgress('s-sealed').seals, [], 'out of sight until it lands, with the cut of the frames that have');
+  port.release();
+  await settled();
+  assert.deepEqual(table.epochProgress('s-sealed').seals, [{ calls: 3, before: { points: 3 }, after: { points: 1 } }]);
+});
+
+test('a reading of a seal that throws is one line each and the seal is recorded with none: the frame lands as it would have and the entry stays live', WITH_KIT, async (t) => {
+  const lines = captureStderr(t);
+  const { table } = await liveSealed({ sealReading: () => { throw new Error('reading refused'); } });
+  for (const event of AUTHORED.events.slice(0, FIRST_CARRIER + 1)) table.feed('s-sealed', event);
+  assert.deepEqual(table.epochProgress('s-sealed').seals, [{ calls: 3, before: null, after: null }]);
+  assert.equal(table.get('s-sealed').state, 'live');
+  assert.equal(table.get('s-sealed').watcher.getHistory().length, 1, 'the seal was applied');
+  assert.deepEqual(linesFor(lines, 's-sealed').map(({ scope, code, message }) => ({ scope, code, message })),
+    [1, 2].map(() => ({ scope: 'dsh-host', code: 'seal_reading_failed', message: 'reading refused' })));
+});
+
+test('a new epoch answers none of the seals of the one before', WITH_KIT, async (t) => {
+  captureStderr(t);
+  const { table } = await liveSealed({ sealReading: pointsOf });
+  for (const event of AUTHORED.events.slice(0, FIRST_CARRIER + 1)) table.feed('s-sealed', event);
+  const { epoch } = table.epochProgress('s-sealed');
+  assert.equal(table.epochProgress('s-sealed').seals.length, 1);
+  table.feed('s-sealed', { ...continueCheckpoint(), seq: FIRST_CARRIER + 1 });
+  const next = table.epochProgress('s-sealed');
+  assert.deepEqual({ epoch: next.epoch, calls: next.calls, seals: next.seals }, { epoch: epoch + 1, calls: 0, seals: [] });
 });

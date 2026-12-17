@@ -43,6 +43,10 @@ test('a host with no working directory service continues nothing and fails nothi
   runShippedScenario(t, 'continue-no-directory', CHECKOUT, CONTINUE);
 });
 
+test('from the ready result to its load every tool but prepare_handoff is refused with the settled reason in the call\'s error result, prepare_handoff with the token goes through and the handoff stays ready, the tools of the work after the load run, and with the switch off at the stop point the ready handoff stays and refuses nothing', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-prepared-gate', CHECKOUT, CONTINUE);
+});
+
 test('a session forked from a log holding a ready handoff the parent had not continued continues nothing of the parent\'s: no delivery, load or clear at its first message, and the handoff the fork prepares itself is continued with its own token', SHIPPED, (t) => {
   runShippedScenario(t, 'continue-fork', CHECKOUT, CONTINUE);
 });

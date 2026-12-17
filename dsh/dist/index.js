@@ -45911,9 +45911,13 @@ var SessionWatcher = class {
       this._scoreSnapshot = snapshot;
     }));
   }
-  // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among.
+  // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among: a file held with no line included, which the monitor's file list reads.
   scoreCandidates() {
     return this._engine.scoreCandidates();
+  }
+  // What a model scores from, `{ held, listed }`: `held` is `scoreCandidates()`, every key a write may name, and `listed` the held resources that hold a line, the ones the model is shown and `others` covers (a skill holds its text as line key 1, so it is listed). A file an inner prune left with no line is held and not listed.
+  scoreChoices() {
+    return this._engine.scoreChoices();
   }
   // The same fold under a CANDIDATE batch. It validates through the same parse Apply does and mutates nothing, so the
   // position a consumer previews is the position the Apply it may follow with then reads.
@@ -45944,13 +45948,13 @@ var SessionWatcher = class {
   // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A; and
   // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
   // moved since that point, so the selection and the contribution can differ.
-  // Only the resources the surface view holds count, in the selection and in the contribution alike; a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
+  // Only the resources the surface view holds count, in the selection and in the contribution alike: a file the view holds at no line is not held, and a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
   // `held` is the view of an earlier point of the log (a pause's cut, `surfaceAt` of the composition), else the one the last applied frame left; one that is unknown throws (`_readableView`).
   _keptByTiers(held = null) {
     const view = this._readableView(held ?? this._surfaceView);
     const lines = view.heldPaths();
     const heldSkills = view.heldSkills();
-    const inView = (key) => isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : lines.has(key);
+    const inView = (key) => isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : (lines.get(key)?.length ?? 0) > 0;
     const files = [];
     const skills = [];
     for (const { key, kind, tier } of this._engine.scoreCandidates()) {
@@ -47547,8 +47551,19 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     }
     return { changed: changed2, rejected };
   }
+  const candidateOf = (key) => ({ key, kind: isSkillKey(key) ? "skill" : "file", tier: tierIn(tiers, key) });
   function scoreCandidates() {
-    return [...heldLines().keys()].map((key) => ({ key, kind: isSkillKey(key) ? "skill" : "file", tier: tierIn(tiers, key) }));
+    return [...heldLines().keys()].map(candidateOf);
+  }
+  function scoreChoices() {
+    const held = [];
+    const listed = [];
+    for (const [key, lines] of heldLines()) {
+      const candidate = candidateOf(key);
+      held.push(candidate);
+      if (lines.length > 0) listed.push(candidate);
+    }
+    return { held, listed };
   }
   function refreshReadPolicies() {
     const diagnostics = [];
@@ -47583,6 +47598,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     getBucketData,
     heldLines,
     scoreCandidates,
+    scoreChoices,
     getHandoffMeasurement,
     readRateLampFrame,
     readScenario,
@@ -47654,7 +47670,7 @@ function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
 // package.json
 var package_default2 = {
   name: "@nomadop/session-watcher",
-  version: "0.13.0",
+  version: "0.13.1",
   description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
   type: "module",
   license: "MIT",
@@ -49893,7 +49909,8 @@ function createWatcherTable({
   innerModeOn = () => false,
   modelNames = PASS_THROUGH_NAMES,
   onWalletReminders,
-  surfaceKit
+  surfaceKit,
+  sealReading = () => null
 }) {
   const entries = /* @__PURE__ */ new Map();
   const listeners = /* @__PURE__ */ new Set();
@@ -49941,9 +49958,27 @@ function createWatcherTable({
     notify(entry.sessionId);
   }
   const current = (entry) => entry.state === "bootstrapping" || entry.state === "live";
-  function landing(entry, prepared, ttl) {
+  function sealReadingOf(entry) {
+    try {
+      return sealReading(entry.watcher);
+    } catch (error) {
+      writeDiagnostic(entry.sessionId, hostDiagnostic("seal_reading_failed", error));
+      return null;
+    }
+  }
+  const sealOf = (frame, progress) => frame.transition === "rewind" ? { epoch: progress.epoch, calls: progress.calls, before: null, after: null } : null;
+  const prepare = (entry, frame, seal) => {
+    if (seal !== null) seal.before = sealReadingOf(entry);
+    return entry.watcher.prepareHarnessFrame(frame);
+  };
+  function landing(entry, prepared, ttl, seal) {
     entry.cacheTtl = ttl;
-    return prepared.commit();
+    const result = prepared.commit();
+    if (seal !== null) {
+      seal.after = sealReadingOf(entry);
+      entry.seals.push(seal);
+    }
+    return result;
   }
   function landed(entry, result, progress, announce) {
     writeAll(entry.sessionId, result.diagnostics);
@@ -49960,10 +49995,10 @@ function createWatcherTable({
     entry.committedProgress = progress;
     if (announce) notify(entry.sessionId);
   }
-  async function finish2(entry, prepared, progress, announce, ttl) {
+  async function finish2(entry, prepared, progress, announce, ttl, seal) {
     try {
       if (prepared.wait !== null) await prepared.wait;
-      if (current(entry)) landed(entry, landing(entry, prepared, ttl), progress, announce);
+      if (current(entry)) landed(entry, landing(entry, prepared, ttl, seal), progress, announce);
     } catch (error) {
       if (current(entry)) fail(entry, hostDiagnostic("frame_application_failed", error));
     } finally {
@@ -49972,14 +50007,15 @@ function createWatcherTable({
   }
   function submit(entry, frame, announce, ttl) {
     const progress = entry.driver.progress();
+    const seal = sealOf(frame, progress);
     if (entry.inflight === 0) {
-      const prepared = entry.watcher.prepareHarnessFrame(frame);
+      const prepared = prepare(entry, frame, seal);
       if (prepared.wait === null) {
-        landed(entry, landing(entry, prepared, ttl), progress, announce);
+        landed(entry, landing(entry, prepared, ttl, seal), progress, announce);
         return;
       }
       entry.inflight = 1;
-      entry.tail = finish2(entry, prepared, progress, announce, ttl);
+      entry.tail = finish2(entry, prepared, progress, announce, ttl, seal);
       return;
     }
     entry.inflight += 1;
@@ -49990,13 +50026,13 @@ function createWatcherTable({
       }
       let prepared;
       try {
-        prepared = entry.watcher.prepareHarnessFrame(frame);
+        prepared = prepare(entry, frame, seal);
       } catch (error) {
         entry.inflight -= 1;
         fail(entry, hostDiagnostic("frame_application_failed", error));
         return void 0;
       }
-      return finish2(entry, prepared, progress, announce, ttl);
+      return finish2(entry, prepared, progress, announce, ttl, seal);
     });
   }
   function onFramePath(entry, run) {
@@ -50095,7 +50131,9 @@ function createWatcherTable({
       inflight: 0,
       tail: Promise.resolve(),
       closing: false,
-      committedProgress: null
+      committedProgress: null,
+      // The seals that have landed, in order, each of the epoch it was made in (`sealOf`); `epochProgress` answers those of the open one.
+      seals: []
     };
     const { watcher, dialogueSource, dialogueProjection, surfaceAt } = compose({
       sessionId,
@@ -50220,7 +50258,9 @@ function createWatcherTable({
   function epochProgress(sessionId) {
     const entry = entries.get(sessionId);
     if (entry?.state !== "live") return null;
-    return { watcher: entry.watcher, ...entry.inflight > 0 ? entry.committedProgress : entry.driver.progress() };
+    const progress = entry.inflight > 0 ? entry.committedProgress : entry.driver.progress();
+    const seals = entry.seals.filter(({ epoch }) => epoch === progress.epoch).map(({ calls, before, after }) => ({ calls, before, after }));
+    return { watcher: entry.watcher, ...progress, seals };
   }
   function sourceCalls(sessionId) {
     const entry = entries.get(sessionId);
@@ -50555,11 +50595,11 @@ function expandOthers(scores, others, candidates) {
   for (const { key } of candidates) if (!Object.hasOwn(scores, key)) batch[key] = others;
   return batch;
 }
-function scoreBatchOf(scores, others, candidates, places, realOf) {
+function scoreBatchOf(scores, others, { listed, held }, places, realOf) {
   if (!isScoreMap(scores)) return { batch: scores, refusal: scoreRejection };
-  const { scores: resolved, submittedKey } = resolveScoreKeys(scores, candidates.map(({ key }) => key), places, realOf);
+  const { scores: resolved, submittedKey } = resolveScoreKeys(scores, held.map(({ key }) => key), places, realOf);
   return {
-    batch: expandOthers(resolved, others, candidates),
+    batch: expandOthers(resolved, others, listed),
     refusal: (rejected) => scoreRejection(rejected.map((entry) => ({ ...entry, key: submittedKey(entry.key) })))
   };
 }
@@ -50920,6 +50960,7 @@ function createHandoffGate({ enabled, eventFacts, sourceCalls, sessionCall, kit 
 
 // dsh/src/bucket-score.js
 var BUCKET_SCORE_INTERVAL_CALLS = 20;
+var BUCKET_SCORE_INNER_INTERVAL_CALLS = 40;
 var BUCKET_SCORE_CLOCK_TOLERANCE = 0.1;
 var TAIL_TEMPLATE = `Scoring checkpoint. Do not continue the work and call no tool: decide from this conversation which tier each resource listed below needs.
 
@@ -50965,26 +51006,41 @@ function clockReadingOf(watcher) {
   const usable = [L, bDefault, dead, cRatio].every(Number.isFinite) && bDefault > 0 && bDefault >= dead && cRatio > 0;
   return usable ? { B: bDefault, resources: bDefault - dead, L, cRatio, mfLocal: rateLamp.mfLocal } : null;
 }
-var freshState = (epoch, calls) => ({ epoch, anchor: calls, judged: calls, extra: 0, unscored: 0, base: null, paused: null });
-function createBucketScore({ enabled, progressOf, eventFacts, sessionCall, kit, publish }) {
+var freshState = (epoch, calls, noted) => ({ epoch, anchor: calls, judged: calls, extra: 0, unscored: 0, base: null, paused: null, noted, sealed: null });
+function createBucketScore({ enabled, innerModeOn, progressOf, eventFacts, sessionCall, kit, publish }) {
   const states = /* @__PURE__ */ new WeakMap();
+  const intervalOf = (sessionId) => innerModeOn(sessionId) ? BUCKET_SCORE_INNER_INTERVAL_CALLS : BUCKET_SCORE_INTERVAL_CALLS;
+  function noteSeals(state, seals) {
+    for (const { calls, before, after } of seals.slice(state.noted)) {
+      if (before !== null && after !== null && after.B < before.B) state.sealed = { level: Math.max(state.sealed?.level ?? -Infinity, before.resources), calls };
+    }
+    state.noted = seals.length;
+  }
+  function priced3(state, { resources }, calls) {
+    const { sealed } = state;
+    if (sealed !== null && calls <= sealed.calls) return false;
+    const floor = sealed === null ? state.base : Math.max(sealed.level, state.base ?? sealed.level);
+    if (floor !== null) state.unscored += Math.max(0, resources - floor);
+    if (sealed !== null && resources >= sealed.level) state.sealed = null;
+    state.base = resources;
+    return true;
+  }
   function judge(session) {
     const read = progressOf(session.id);
     if (read === null) return null;
-    const { watcher, epoch, calls } = read;
+    const { watcher, epoch, calls, seals } = read;
     let state = states.get(watcher);
     if (state === void 0 || state.epoch !== epoch) {
-      state = freshState(epoch, state === void 0 ? calls : 0);
+      state = state === void 0 ? freshState(epoch, calls, seals.length) : freshState(epoch, 0, 0);
       states.set(watcher, state);
     }
+    noteSeals(state, seals);
     const { phase, pauseSeq } = handoffPhaseOf(eventFacts(session.id), session.surface.nodes);
     if (phase === "paused" || phase === "ready") return state.paused === pauseSeq ? null : started(state, read, PAUSE_RULE, pauseSeq);
     const delta = calls - state.judged;
     state.judged = calls;
     const reading = clockReadingOf(watcher);
-    if (reading !== null) {
-      if (state.base !== null) state.unscored += Math.max(0, reading.resources - state.base);
-      state.base = reading.resources;
+    if (reading !== null && priced3(state, reading, calls)) {
       const { B: B2, L, cRatio, mfLocal } = reading;
       const held = B2 - state.unscored;
       if (held > 0) {
@@ -50992,14 +51048,17 @@ function createBucketScore({ enabled, progressOf, eventFacts, sessionCall, kit, 
         state.extra += delta * missed / walletIntervalFor(mfLocal, BR_AMBER) / BUCKET_SCORE_CLOCK_TOLERANCE;
       }
     }
-    return (calls - state.anchor) / BUCKET_SCORE_INTERVAL_CALLS + state.extra >= 1 ? started(state, read, CLOCK_RULE) : null;
+    const interval = intervalOf(session.id);
+    if ((calls - state.anchor) / interval + state.extra < 1) return null;
+    const clock = { interval, anchor: state.anchor, unscored: state.unscored, extra: state.extra, B: reading?.B ?? null, L: reading?.L ?? null, watermark: state.sealed?.level ?? null };
+    return started(state, read, CLOCK_RULE, state.paused, clock);
   }
-  function started(state, { watcher, epoch, calls }, rule, pauseSeq = state.paused) {
+  function started(state, { watcher, epoch, calls }, rule, pauseSeq = state.paused, clock) {
     Object.assign(state, { anchor: calls, judged: calls, extra: 0, unscored: 0, base: null, paused: pauseSeq });
-    return { state, rule, watcher, epoch, calls };
+    return { state, rule, watcher, epoch, calls, clock };
   }
-  function attempt({ rule, watcher, epoch, calls, session, signal, modelSelection, claimedMessages }) {
-    const candidates = watcher.scoreCandidates();
+  function attempt({ rule, clock, watcher, epoch, calls, session, signal, modelSelection, claimedMessages }) {
+    const candidates = watcher.scoreChoices().listed;
     if (candidates.length === 0) return null;
     const { cwd } = session.header;
     return sessionCall({
@@ -51010,7 +51069,7 @@ function createBucketScore({ enabled, progressOf, eventFacts, sessionCall, kit, 
       purpose: BUCKET_SCORE_PURPOSE,
       signal,
       claimedMessages,
-      start: { score: { calls, rule } }
+      start: { score: clock === void 0 ? { calls, rule } : { calls, rule, clock } }
     }, (call, callSignal) => {
       const { usage, recording } = call;
       const closed = (end) => {
@@ -51037,7 +51096,7 @@ function createBucketScore({ enabled, progressOf, eventFacts, sessionCall, kit, 
       let change;
       try {
         const before = read();
-        applied = watcher.applyScores(scoreBatchOf(reply.scores, reply.others, candidates, { cwd }, realPathOf).batch);
+        applied = watcher.applyScores(scoreBatchOf(reply.scores, reply.others, { listed: candidates, held: watcher.scoreCandidates() }, { cwd }, realPathOf).batch);
         const after = applied.changed && before !== null ? read() : null;
         if (after !== null) change = changeOf(before, after);
       } catch (error) {
@@ -51174,7 +51233,7 @@ function createRpcHandler({
       publish(sessionId);
       return reply;
     },
-    // The keys the session's epoch holds with the tier each is scored at, the choice a score batch is made from.
+    // The keys the session's epoch holds with the tier each is scored at, which the monitor's file list reads.
     "score-candidates": ({ watcher }) => live({ candidates: watcher.scoreCandidates() }),
     preview: ({ watcher }, { scores }) => {
       if (!isScoreMap(scores)) return failure("invalid_body", INVALID_SCORES_MESSAGE);
@@ -52048,7 +52107,7 @@ function createTools({
       check: assertScoringAvailable,
       run: (_args, { watcher, cwd }) => {
         assertScoringAvailable();
-        return scoreCandidatesText(watcher.scoreCandidates(), { cwd });
+        return scoreCandidatesText(watcher.scoreChoices().listed, { cwd });
       }
     }),
     tool({
@@ -52061,7 +52120,7 @@ function createTools({
       check: assertScoringAvailable,
       run: ({ scores, others }, { watcher, sessionId, cwd }) => {
         assertScoringAvailable();
-        const { batch, refusal } = scoreBatchOf(scores, others, watcher.scoreCandidates(), { cwd }, realPathOf);
+        const { batch, refusal } = scoreBatchOf(scores, others, watcher.scoreChoices(), { cwd }, realPathOf);
         const { changed: changed2, rejected } = watcher.applyScores(batch);
         if (rejected.length > 0) return refusal(rejected);
         if (changed2) publish(sessionId);
@@ -53476,12 +53535,15 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
 }
 
 // dsh/src/auto-continue.js
+function autoReadyHandoffOf({ eventFacts, session }) {
+  const index = eventFacts(session.id);
+  return index === null ? null : autoReadyOf(index, session.surface.nodes, (seq) => session.isOwnSeq(seq));
+}
 function createAutoContinuation({ eventFacts, enabled, deliver, readFile, kit, meter, cwdOf }) {
   return async function continuation({ agent, signal, turn }) {
     if (!enabled() || signal.aborted) return;
     const { session } = agent;
-    const index = eventFacts(session.id);
-    const ready = index === null ? null : autoReadyOf(index, session.surface.nodes, (seq) => session.isOwnSeq(seq));
+    const ready = autoReadyHandoffOf({ eventFacts, session });
     if (ready === null) return;
     const outcome = await loadHandoffInto({ agent, session, readFile, deliver, kit, signal, token: ready.token, cwdOf });
     if (signal.aborted) throw signal.reason;
@@ -53491,6 +53553,22 @@ function createAutoContinuation({ eventFacts, enabled, deliver, readFile, kit, m
     const batch = [...loaded.messages, followupMessageOf(loaded, { resume: true })];
     clearSurface({ session, meter, kit, token: ready.token, turn });
     agent.inbox.splice("next-step", agent.inbox.nextStep.length, 0, batch);
+  };
+}
+
+// dsh/src/prepared-handoff-guard.js
+var PREPARED_HANDOFF_DENIAL = "A handoff is prepared and not yet loaded: end the turn with one short line. To revise it, call prepare_handoff with the same load_token.";
+function createPreparedHandoffGuard({ eventFacts, active }) {
+  return async function preExecute(exec, next) {
+    const session = exec.agent?.session;
+    let prepared = false;
+    try {
+      prepared = session !== void 0 && exec.name !== PREPARE_HANDOFF_TOOL && active() && autoReadyHandoffOf({ eventFacts, session }) !== null;
+    } catch (error) {
+      writeDiagnostic(session?.id ?? null, hostDiagnostic("prepared_handoff_guard_failed", error));
+    }
+    if (!prepared) return next();
+    return { kind: "deny", reason: PREPARED_HANDOFF_DENIAL };
   };
 }
 
@@ -55255,6 +55333,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
   const modelNames = createModelNames({ resolve: async (provider, id) => ctx.llm.resolveModelInfo(provider, id) });
   const workingTree = nodeWorkingTree();
   let modeAccess = null;
+  const innerModeOn = (sessionId) => modeAccess?.read(sessionId)?.mode === "on";
   const table = createWatcherTable({
     readSession,
     modelNames,
@@ -55262,8 +55341,9 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     onWalletReminders: innerKit === void 0 ? void 0 : (sessionId) => {
       queueMicrotask(() => guarded(sessionId, () => recordReminders(sessionId)));
     },
-    // The mode the child's projection answers, the one authority of whether a session's budget counts the qualified prefix; a host without the child has no mode to read.
-    innerModeOn: (sessionId) => modeAccess?.read(sessionId)?.mode === "on",
+    innerModeOn,
+    // The calibration clock's own reading, on either side of each inner seal.
+    sealReading: clockReadingOf,
     cacheTtlFor: (route) => cacheTtlForRetention(readCacheRetention(route)),
     // A host that passes neither `symbols` nor `grammars` has no port, so every file is valued as one with no tree and no entry waits.
     compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
@@ -55309,6 +55389,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
   const autoHandoffEnabled = () => readSettings?.().autoHandoff === true;
   const bucketScore = innerKit === void 0 ? null : createBucketScore({
     enabled: bucketScoreEnabled,
+    innerModeOn,
     progressOf: (sessionId) => table.epochProgress(sessionId),
     eventFacts: (sessionId) => table.eventFacts(sessionId),
     sessionCall,
@@ -55493,6 +55574,10 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
             cwdOf: (session) => directory.get(session)
           })(payload);
         });
+        child.on("tools/pre-execute", createPreparedHandoffGuard({
+          eventFacts: (sessionId) => table.eventFacts(sessionId),
+          active: () => autoHandoffEnabled() && ctx.get("workingDirectory") !== void 0
+        }));
       }
       const readGuard = createReadGuard({
         readMode: (session) => handle.stateOf(session),

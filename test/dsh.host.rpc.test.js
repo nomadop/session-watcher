@@ -36,6 +36,7 @@ import {
   INHERITING_SETTINGS,
 } from './helpers/dsh-mode-kit.js';
 import { loadedTokenOf } from '../dsh/src/handoff-text.js';
+import { item, prunedAway, source, wrote } from './helpers/surface-frames.js';
 import { MIXED_ACTIVITY, PRUNED_FILE, REPO, mixedLog } from './helpers/dsh-settlement.js';
 import { realReadSession } from './helpers/dsh-real-session.js';
 const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
@@ -288,6 +289,24 @@ test('a score through user-overrides is in force for the host that next opens th
 
   assert.deepEqual(await tiers(second.handler), { [files.a]: 'A', [files.b]: 'N' });
   second.ctx.dispose();
+});
+
+test('score-candidates still lists a file held with no line, which the monitor\'s file list reads', async () => {
+  const { sessionId, files, mount, tiers } = keptSession();
+  const { ctx, table, handler } = mount();
+  try {
+    await settled();
+    // An inner prune restates the second file as held with no line.
+    const { watcher } = table.get(sessionId);
+    watcher.applyHarnessFrame({
+      transition: 'append', batches: [], surface: [item(1000, [source(wrote(files.a, ['export const a = 1;']), prunedAway(files.b, 3))], { rebase: true })],
+      sourceObserved: true, captureMode: 'live',
+    });
+    assert.deepEqual(watcher.getHeldLines(files.b), [], 'the precondition: the second file holds no line');
+    assert.deepEqual(await tiers(handler), { [files.a]: 'A', [files.b]: 'A' });
+  } finally {
+    ctx.dispose();
+  }
 });
 
 test('a pricing write under one session\'s epoch model restamps every live watcher of that model and leaves another model\'s watcher unchanged', async () => {

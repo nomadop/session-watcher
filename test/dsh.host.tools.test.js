@@ -36,6 +36,8 @@ import { dshCallLog, filesUnder, readResultText, watchedTree, writeFilesUnder } 
 import { symlinkedDirectory } from './helpers/symlink-alias.js';
 import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
 import { carriedOf } from '../lib/carried-evidence.js';
+import { pruneChanges } from '../lib/inner-seal/prune.js';
+import { item, prunedAway, source, wrote } from './helpers/surface-frames.js';
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
 const NODE_MODULES = fileURLToPath(new URL('../node_modules/', import.meta.url));
@@ -784,6 +786,35 @@ test('apply_scores with others sets every candidate scores leaves out, as one ba
   }
 });
 
+test('the scoring tools list no file held with no line and others does not set it, while a batch may name it, by the key it was listed under or by its whole path, and an unknown key is still refused', async () => {
+  const { table, tool, tiers } = await scoredTools();
+  try {
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'A', [SCORED_B]: 'A', [SCORED_SKILL]: 'N' }, 'the precondition: the file is listed');
+    // An inner prune then restates b.js as held with no line.
+    const seal = { ...source(wrote(SCORED_A, SCORED_FILES['src/a.js']), prunedAway(SCORED_B, SCORED_FILES['src/b.js'].length)), skills: [{ name: 'tdd', text: 'Red, then green.' }] };
+    const { watcher } = table.get('s-scored');
+    watcher.applyHarnessFrame({ transition: 'append', batches: [], surface: [item(1000, [seal], { rebase: true })], sourceObserved: true, captureMode: 'live' });
+    const tierOf = key => watcher.scoreCandidates().find(candidate => candidate.key === key)?.tier;
+    assert.equal(tierOf(SCORED_B), 'A', 'the file is still held');
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'A', [SCORED_SKILL]: 'N' });
+
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'R' }, others: 'N' }, 's-scored'), { changed: true });
+    assert.deepEqual(await tiers(), { [SCORED_A]: 'R', [SCORED_SKILL]: 'N' });
+    assert.equal(tierOf(SCORED_B), 'A', 'others covers the listed resources alone');
+
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { 'src/b.js': 'S', 'src/a.js': 'B' }, others: 'N' }, 's-scored'), { changed: true }, 'the key it was listed under still names it, in the batch of a listed one');
+    assert.deepEqual([tierOf(SCORED_B), tierOf(SCORED_A)], ['S', 'B']);
+    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_B]: 'N' } }, 's-scored'), { changed: true }, 'the whole path names it too');
+    assert.equal(tierOf(SCORED_B), 'N');
+
+    const refused = await run(tool('apply_scores'), { scores: { 'src/nope.js': 'N', 'src/b.js': 'A' } }, 's-scored');
+    assert.deepEqual(refused, scoreRejection([{ code: 'unknown_resource', key: 'src/nope.js', value: 'N' }]));
+    assert.equal(tierOf(SCORED_B), 'N', 'a refused batch applies none of it');
+  } finally {
+    table.disposeAll();
+  }
+});
+
 test('prepare_handoff maps its snake-case input, keeps what the tiers set and returns an error result as data', async () => {
   const { table, tool } = mountAttributedTable({
     snapshots: { 's-src': scoredEvents() }, workingTree: watchedTree(filesUnder('/repo', SCORED_FILES)).workingTree,
@@ -970,7 +1001,7 @@ test('a handoff the log of the pause cannot be read for is no handoff: the tool 
   }
 });
 
-// A session whose seal restates what it holds before the pause. Three files are read by a call each: a.js, which has grown two lines at its head since, b.js and c.js; the carrier states a.js as the file reads now, the last two lines of b.js and no c.js. The turn skeleton is called behind the carrier and c.js read again after it; with `ghost` the carrier replaces a node the surface does not hold, which no fold can read.
+// A session whose seal restates what it holds before the pause. Three files are read by a call each: a.js, which has grown two lines at its head since, b.js and c.js; the carrier states a.js as the file reads now, the last two lines of b.js and c.js with every line pruned (`pruneChanges`), which it holds at no line. The turn skeleton is called behind the carrier and c.js read again after it; with `ghost` the carrier replaces a node the surface does not hold, which no fold can read.
 const SEALED_FILES = {
   'src/a.js': ['// header', '// notes', 'a one', 'a two', 'a three', 'a four'],
   'src/b.js': ['b one', 'b two', 'b three'],
@@ -995,10 +1026,16 @@ function sealedPauseLog(cwd, { ghost = false } = {}) {
   const kept = sealedView([
     { path: join(cwd, 'src/a.js'), lines: SEALED_FILES['src/a.js'], totalLines: 6 },
     { path: join(cwd, 'src/b.js'), lines: SEALED_FILES['src/b.js'].slice(1), from: 2, totalLines: 3 },
+    { path: join(cwd, 'src/c.js'), lines: SEALED_FILES['src/c.js'], totalLines: 2 },
   ]);
+  // The seal prunes every line it would newly write of c.js and none of the others.
+  const { changes, pruned } = pruneChanges({
+    changes: carriedOf([], kept), current: { paths: new Map() },
+    strategy: ({ entry }) => (entry.path === join(cwd, 'src/c.js') ? { keep: [], tier: 'S' } : null),
+  });
   const carrier = innerSealCarrier({
     sourceEventSeqs: nodes.map(({ seq }) => seq), startSeq: ghost ? 9999 : nodes[0].seq, endSeq: ghost ? 9999 : nodes.at(-1).seq,
-    slots: [{ seqs: [] }], changes: carriedOf([], kept),
+    slots: [{ seqs: [] }], changes, data: { pruned },
   });
   const skeleton = toolCall({ callId: 'call_4', name: 'get_turn_skeleton', step: 4, arguments: '{}' });
   return sessionLog([
@@ -1032,6 +1069,28 @@ test('a handoff prepared in a pause behind a seal that changed the base keeps wh
     assert.equal(reply.kept_tokens, contributionOf(watcher, [a, b]), 'the contribution of what was held then');
     assert.equal(kept.keptTokens, reply.kept_tokens);
     assert.ok(contributionOf(watcher, [c]) > 0, 'precondition: what the pause leaves out has a contribution to leave out');
+  } finally {
+    ctx.dispose();
+  }
+});
+
+test('the host\'s watcher table takes the calibration clock\'s own reading of the watcher on either side of a seal fed live, so the seal comes with both', SEALED_PAUSE, async () => {
+  const sessionId = 's-sealed-reading';
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, SEALED_FILES);
+  const log = sealedPauseLog(cwd);
+  const at = log.findIndex(event => event.data?.source?.kind === 'session-watcher-inner-seal');
+  const session = fakeSession({ id: sessionId, cwd });
+  const { ctx, table } = mountHost({ sessions: [session], snapshots: { [sessionId]: log.slice(0, at) }, surfaceKit: SURFACE_KIT });
+  try {
+    await settled();
+    assert.deepEqual(table.epochProgress(sessionId).seals, [], 'the seal is not in the snapshot');
+    for (const event of log.slice(at, at + 1)) ctx.emit('session/event', session, event);
+    await settled();
+    const { seals } = table.epochProgress(sessionId);
+    assert.equal(seals.length, 1);
+    const [{ before, after }] = seals;
+    assert.deepEqual([before, after].map(reading => Object.keys(reading ?? {}).sort()), [['B', 'L', 'cRatio', 'mfLocal', 'resources'], ['B', 'L', 'cRatio', 'mfLocal', 'resources']], 'a reading on each side, the figures the clock judges by');
   } finally {
     ctx.dispose();
   }

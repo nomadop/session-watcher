@@ -569,13 +569,14 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   });
 
   // ── Score candidates ─────────────────────────────────────────────────────────
-  // The keys the live watcher's epoch holds with the tier each is scored at, the choice a score batch is made from.
+  // What a model's scoring tools choose from (`scoreChoices`): `candidates`, the resources that hold a line with the tier each is scored at, which the tools list and `others` covers, and `held`, every resource the epoch holds, which a key a batch names resolves against.
   // Refused during Transcript Playback like the writes, which reach the live watcher while the dashboard shows the playback.
   app.get('/api/score-candidates', (req, res) => {
     if (_replayController) {
       return res.status(409).json({ error: 'replay_active', message: 'Cannot read score candidates during replay' });
     }
-    res.json({ candidates: watcher.scoreCandidates() });
+    const { listed, held } = watcher.scoreChoices();
+    res.json({ candidates: listed, held });
   });
 
   // ── Held file ────────────────────────────────────────────────────────────────

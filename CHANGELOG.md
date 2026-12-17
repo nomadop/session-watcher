@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.13.1 (2026-12-18) — The host gates prepared handoffs, and calibration looks past seal rebounds
+
+### DSH plugin and Claude Code
+
+- **Scoring candidates omit resources with no held lines** — `others` in `apply_scores` changes only listed resources. A held resource that is not listed can still be scored by name. [Scoring tools](https://nomadop.github.io/session-watcher/docs/guarantees/#mcp-tools) describe the distinction.
+
+### DSH plugin
+
+- **The host gates tools after automatic handoff preparation** — while automatic handoff is active and the session owns a ready handoff, the host refuses tool calls other than `prepare_handoff`. The model can revise the handoff with the same token, and the host loads it at a qualifying turn stop. [Automatic handoff](https://nomadop.github.io/session-watcher/docs/dsh/#the-handoff) describes when the guard applies and how to recover from a failed load.
+- **Calibration uses a longer interval in Inner Mode** — when a seal lowers the held baseline, a rebound up to the pre-seal level does not count as new growth for the calibration clock. [Scoring at checkpoints](https://nomadop.github.io/session-watcher/docs/dsh/#scoring-resources-at-checkpoints-opt-in) describes the triggers.
+- **Handoff size excludes files held with no lines** — a file already cut to no lines at the handoff pause no longer contributes to the kept-token estimate.
+
 ## 0.13.0 (2026-12-17) — A directory for handoff topics and recall by what tools return
 
 ### DSH plugin and Claude Code

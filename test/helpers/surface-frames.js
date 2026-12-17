@@ -42,6 +42,8 @@ export const boundaryAt = sourceOrdinal => ({
 
 /** A source of carried evidence over the path entries given. */
 export const source = (...paths) => ({ kind: INNER_SEAL_KIND, v: 1, slots: [], paths });
+/** The entry of a file an inner prune kept no line of: the lines it was read in, and no `write`. */
+export const prunedAway = (path, totalLines) => ({ path, displayPath: path, totalLines, state: 'readable' });
 /** A path entry that writes `lines` from line 1, `extra` adding to it or replacing a field. */
 export const wrote = (path, lines, extra = {}) => ({ path, displayPath: path, totalLines: lines.length, state: 'readable', write: rows(lines), ...extra });
 /** The item of `frame.surface` that states `sources` after the event at `at`; `rebase` marks the replacement of an inner seal's carrier, `removed` the ordinals of the rows of calls and results the item took off the surface, none where it is not given. */

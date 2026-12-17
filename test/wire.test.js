@@ -146,13 +146,14 @@ test('scoreBatchOf lengthens the keys against the candidates before others is la
   const candidates = [
     { key: '/r/lib/a.js', kind: 'file', tier: 'A' }, { key: '/r/b.js', kind: 'file', tier: 'S' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' },
   ];
-  const { batch, refusal } = scoreBatchOf({ 'lib/a.js': 'R', 'skill:tdd': 'A' }, 'N', candidates, PLACES);
+  const choices = { listed: candidates, held: candidates };
+  const { batch, refusal } = scoreBatchOf({ 'lib/a.js': 'R', 'skill:tdd': 'A' }, 'N', choices, PLACES);
   assert.deepEqual(batch, { '/r/lib/a.js': 'R', 'skill:tdd': 'A', '/r/b.js': 'N' }, 'the written key counts as the candidate scores names, so others does not set it again');
   const body = refusal([{ code: 'invalid_tier', key: '/r/lib/a.js', value: 'include' }, { code: 'unknown_resource', key: 'nope.js', value: 'N' }]);
   assert.deepEqual(body, scoreRejection([{ code: 'invalid_tier', key: 'lib/a.js', value: 'include' }, { code: 'unknown_resource', key: 'nope.js', value: 'N' }]));
-  assert.deepEqual(scoreBatchOf({ 'lib/a.js': 'R' }, undefined, candidates, PLACES).batch, { '/r/lib/a.js': 'R' }, 'without others the batch is the lengthened scores alone');
-  for (const notMap of [undefined, null, [], 'N']) assert.equal(scoreBatchOf(notMap, 'N', candidates, PLACES).batch, notMap, 'a scores the route refuses is left for it to refuse');
-  const collided = scoreBatchOf({ 'lib/a.js': 'N', '/r/lib/a.js': 'A' }, undefined, candidates, PLACES);
+  assert.deepEqual(scoreBatchOf({ 'lib/a.js': 'R' }, undefined, choices, PLACES).batch, { '/r/lib/a.js': 'R' }, 'without others the batch is the lengthened scores alone');
+  for (const notMap of [undefined, null, [], 'N']) assert.equal(scoreBatchOf(notMap, 'N', choices, PLACES).batch, notMap, 'a scores the route refuses is left for it to refuse');
+  const collided = scoreBatchOf({ 'lib/a.js': 'N', '/r/lib/a.js': 'A' }, undefined, choices, PLACES);
   assert.deepEqual(collided.batch, { 'lib/a.js': 'N', '/r/lib/a.js': 'A' });
 });
 
@@ -160,18 +161,19 @@ test('scoreBatchOf hands the keys the resolver it is given, so a symlink alias i
   const candidates = [
     { key: '/link/lib/a.js', kind: 'file', tier: 'A' }, { key: '/link/b.js', kind: 'file', tier: 'S' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' },
   ];
+  const choices = { listed: candidates, held: candidates };
   const realOf = (path) => {
     const real = { '/real/lib/a.js': '/real/lib/a.js', '/link/lib/a.js': '/real/lib/a.js', '/link/b.js': '/real/b.js' }[path];
     if (real === undefined) throw new Error(`ENOENT: ${path}`);
     return real;
   };
-  const { batch, refusal } = scoreBatchOf({ '/real/lib/a.js': 'R' }, 'N', candidates, { cwd: '/link' }, realOf);
+  const { batch, refusal } = scoreBatchOf({ '/real/lib/a.js': 'R' }, 'N', choices, { cwd: '/link' }, realOf);
   assert.deepEqual(batch, { '/link/lib/a.js': 'R', '/link/b.js': 'N', 'skill:tdd': 'N' }, 'the alias is the candidate scores names, so others does not set it again');
   assert.deepEqual(refusal([{ code: 'invalid_tier', key: '/link/lib/a.js', value: 'include' }]), scoreRejection([{ code: 'invalid_tier', key: '/real/lib/a.js', value: 'include' }]));
-  assert.deepEqual(scoreBatchOf({ '/real/lib/a.js': 'R' }, 'N', candidates, { cwd: '/link' }).batch, { '/real/lib/a.js': 'R', '/link/lib/a.js': 'N', '/link/b.js': 'N', 'skill:tdd': 'N' }, 'without a resolver the alias is no candidate, and the Engine refuses it');
-  const collided = scoreBatchOf({ '/real/lib/a.js': 'N', '/link/lib/a.js': 'A' }, undefined, candidates, { cwd: '/link' }, realOf);
+  assert.deepEqual(scoreBatchOf({ '/real/lib/a.js': 'R' }, 'N', choices, { cwd: '/link' }).batch, { '/real/lib/a.js': 'R', '/link/lib/a.js': 'N', '/link/b.js': 'N', 'skill:tdd': 'N' }, 'without a resolver the alias is no candidate, and the Engine refuses it');
+  const collided = scoreBatchOf({ '/real/lib/a.js': 'N', '/link/lib/a.js': 'A' }, undefined, choices, { cwd: '/link' }, realOf);
   assert.deepEqual(collided.batch, { '/real/lib/a.js': 'N', '/link/lib/a.js': 'A' }, 'a key that also is the candidate literally is refused whole with it');
-  for (const notMap of [undefined, null, [], 'N']) assert.equal(scoreBatchOf(notMap, 'N', candidates, {}, realOf).batch, notMap);
+  for (const notMap of [undefined, null, [], 'N']) assert.equal(scoreBatchOf(notMap, 'N', choices, {}, realOf).batch, notMap);
 });
 
 test('scoreRejection names each rejected entry and carries them as the route\'s error body', () => {

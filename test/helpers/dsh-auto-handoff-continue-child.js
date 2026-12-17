@@ -725,10 +725,73 @@ const SCENARIOS = {
     await turnOf(agent, llm, 'and on');
     assert.equal(endedAs(agent, atNext).kind, 'completed');
     assert.deepEqual(kindsFrom(adapter, agent.session, next), ['main', 'main'], 'one request for each message and no gate');
+    // Nothing would load the handoff, so no tool is refused on its account.
+    await turnOf(agent, llm, 'tool:watcher_status {}');
+    assert.equal(typed(agent.session, 'tool/result').at(-1).data.message.isError, false, 'a tool call runs');
     assert.deepEqual(deliveredTokens(), []);
     assert.equal(typed(agent.session, 'compaction/start').length, 0);
     assert.equal(entriesOf(agent.session).length, 1);
     console.log(JSON.stringify({ ended: ended.kind, kinds: kindsFrom(adapter, agent.session, from), next: kindsFrom(adapter, agent.session, next) }));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // From the ready result to the load every tool but `prepare_handoff` is refused with the settled reason, which reaches the model as the call's error result; `prepare_handoff` with the token goes through and the handoff stays ready; once the continuation has loaded it the tools run again, the work after the load among them. With the switch off at the stop point the ready handoff stays on the surface and nothing is refused.
+  async 'continue-prepared-gate'() {
+    const DENIAL = 'A handoff is prepared and not yet loaded: end the turn with one short line. To revise it, call prepare_handoff with the same load_token.';
+    const rig = await rigOf();
+    const { adapter, state, llm } = rig;
+    state.behave = () => 'DO HANDOFF';
+    const { agent } = await rig.session('prepared-gate');
+    const reading = { file_path: join(ROOT, 'kept.txt') };
+    const seen = {};
+    handoffScript(state);
+    const carryOn = state.script;
+    state.script = (n, options) => {
+      const result = pendingResult(options);
+      if (result?.toolCallId === PREPARE_CALL) return { toolCalls: [{ id: 'refused-call', name: 'read', arguments: JSON.stringify(reading) }] };
+      if (result?.toolCallId === 'refused-call') {
+        seen.refused = textsIn(result);
+        const { load_token: token } = JSON.parse(textsIn(resultOf(agent.session, PREPARE_CALL)));
+        return { toolCalls: [{ id: 'revise-call', name: 'prepare_handoff', arguments: JSON.stringify({ load_token: token }) }] };
+      }
+      if (result?.toolCallId === 'revise-call') return 'the handoff is prepared';
+      return carryOn(n, options);
+    };
+    const from = adapter.requests.length;
+    await turnOf(agent, llm, 'the step the gate hands off');
+
+    const prepared = JSON.parse(textsIn(resultOf(agent.session, PREPARE_CALL)));
+    assert.equal(prepared.status, 'ready');
+    const refused = resultOf(agent.session, 'refused-call');
+    assert.equal(refused.isError, true, 'the call is refused');
+    assert.ok(seen.refused?.includes(DENIAL), `the model's request carries the reason: ${seen.refused}`);
+    assert.ok(textsIn(refused).includes(DENIAL), 'and so does the log\'s result');
+    const revised = resultOf(agent.session, 'revise-call');
+    assert.equal(revised.isError, false, 'prepare_handoff is not refused');
+    assert.equal(JSON.parse(textsIn(revised)).load_token, prepared.load_token, 'the revision keeps the token');
+    assert.equal(JSON.parse(textsIn(revised)).status, 'ready', 'and the handoff stays ready');
+    assert.deepEqual(deliveredTokens(), [prepared.load_token], 'it is loaded under that token');
+    assert.equal(typed(agent.session, 'compaction/start').length, 1, 'one clear');
+    assert.equal(resultOf(agent.session, 'write-call').isError, false, 'a tool of the continued work runs once the handoff is loaded');
+    const calls = typed(agent.session, 'tool/call').map(event => event.data.callId);
+    assert.deepEqual(calls.slice(-4), [PREPARE_CALL, 'refused-call', 'revise-call', 'write-call'], 'the refused call stands between the preparation, its revision and the work after the load');
+    assert.equal(agent.session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1).data.reason.kind, 'completed');
+
+    // The switch off at the stop point leaves the handoff ready and unloaded, and no tool is refused on its account.
+    const { agent: off } = await rig.session('prepared-gate-off');
+    handoffScript(state);
+    const stopOff = offAtStop(rig, off);
+    stopOff.arm();
+    await turnOf(off, llm, 'the step the gate hands off');
+    stopOff.stop();
+    assert.equal(stopOff.fired(), true, 'the switch went off at the stop point');
+    assert.equal(typed(off.session, 'compaction/start').length, 0, 'the handoff stays ready');
+    state.behave = () => 'DO NOT HANDOFF';
+    state.script = null;
+    await turnOf(off, llm, `tool:read ${JSON.stringify(reading)}`);
+    const read = typed(off.session, 'tool/result').map(event => event.data.message).findLast(message => message.toolCallId !== PREPARE_CALL);
+    assert.equal(read.isError, false, 'with the switch off a tool call runs');
+    console.log(JSON.stringify({ kinds: kindsFrom(adapter, agent.session, from), refused: seen.refused }));
     await rig.ctx.fiber.dispose();
   },
 

@@ -17,6 +17,7 @@ import { CC_HOME, treeOf } from './helpers/attribution-fixtures.js';
 import { assistantObservation, assistantToolUse, skillPayloadRow, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
 import { lampZone } from '../lib/bill-regret.js';
 import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
+import { item, prunedAway, source, wrote } from './helpers/surface-frames.js';
 
 // Both paths become resident the way production makes them resident: real Read tool pairs in the Source,
 // under the project root, so the route's validation sees the Engine's own resource keys. A Skill call is the
@@ -233,18 +234,30 @@ test('POST /api/user-overrides broadcasts SSE scan event', async () => {
 const candidatesOf = async port => (await fetch(`http://127.0.0.1:${port}/api/score-candidates`)).json();
 const byKey = rows => [...rows].sort((a, b) => a.key.localeCompare(b.key));
 
-test('GET /api/score-candidates answers every held key with its kind and tier and nothing more, a key scored out included', async () => {
+test('GET /api/score-candidates answers each resource that holds a line with its kind and tier, a key scored out included, beside the keys held', async () => {
   await withServer(async (port, w) => {
     const first = await candidatesOf(port);
-    assert.deepEqual(Object.keys(first), ['candidates']);
+    assert.deepEqual(Object.keys(first), ['candidates', 'held']);
     assert.deepEqual(byKey(first.candidates), byKey([
       { key: APP, kind: 'file', tier: 'A' }, { key: BUNDLE, kind: 'file', tier: 'A' }, { key: SKILL, kind: 'skill', tier: 'N' },
     ]));
-    assert.deepEqual(first.candidates, w.scoreCandidates(), 'the watcher\'s own answer, passed through whole');
 
     await post(port, { scores: { [APP]: 'N', [BUNDLE]: 'R', [SKILL]: 'A' } });
     assert.deepEqual(byKey((await candidatesOf(port)).candidates), byKey([
       { key: APP, kind: 'file', tier: 'N' }, { key: BUNDLE, kind: 'file', tier: 'R' }, { key: SKILL, kind: 'skill', tier: 'A' },
     ]), 'the scored-out keys stay candidates, each at the tier it is scored at');
+  });
+});
+
+test('GET /api/score-candidates lists no file held with no line and still holds its key, for a batch to name', async () => {
+  await withServer(async (port, w) => {
+    // An inner prune restates the bundle as held with no line, and the skill as held whole.
+    w.applyHarnessFrame({
+      transition: 'append', batches: [], surface: [item(1000, [{ ...source(wrote(APP, ['const app = 1;', 'const more = 2;', 'const last = 3;']), prunedAway(BUNDLE, 12)), skills: [{ name: 'tdd', text: 'Red, then green.' }] }], { rebase: true })],
+      sourceObserved: true, captureMode: 'live',
+    });
+    const { candidates, held } = await candidatesOf(port);
+    assert.deepEqual(byKey(candidates).map(({ key }) => key), byKey([{ key: APP }, { key: SKILL }]).map(({ key }) => key));
+    assert.deepEqual(byKey(held).map(({ key }) => key), byKey([{ key: APP }, { key: BUNDLE }, { key: SKILL }]).map(({ key }) => key));
   });
 });

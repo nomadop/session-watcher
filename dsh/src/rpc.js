@@ -43,7 +43,7 @@ const NO_CARRIER = { not_committed: MONITOR_NOT_COMMITTED };
  * A `live` entry answers its endpoint's payload, or the route's 4xx as a failure under the route's code and message.
  * A pricing read, save or delete is refused as `no_model` while the epoch has no model. A save or delete under the caller's epoch model refreshes the read policies of every live watcher, writes each refresh diagnostic to stderr under its session and publishes each of those sessions.
  * A user-overrides apply publishes the caller's session; no other endpoint publishes, and a refused batch publishes nothing.
- * `score-candidates` answers `{ candidates }`, the watcher's `scoreCandidates()`: each held key with its kind and tier.
+ * `score-candidates` answers `{ candidates }`, the watcher's `scoreCandidates()`: each held key with its kind and tier, a file held with no line included, for the monitor's file list.
  * `inner-mode` and `inner-mode/select` answer from the session mode's access (`innerMode()`, null while none is published) straight after the body check, before the table and the persisted listing, so a bootstrapping, failed or unobserved measurement changes neither: `inner-mode` awaits the access's `display` and answers `{ mode, locked }`, and `inner_mode_unavailable` when no access is published or the session is neither held nor stored with a turn started; a throw or a rejection from the read is one `inner_mode_read_failed` line under the session and the same failure as an envelope, never a failed request. `inner-mode/select` with a boolean `enabled` answers from the held instance alone, synchronously, `{}` once it has appended the record, `inner_mode_locked` once a turn has started, and `inner_mode_unavailable` at once when no access is published or the host holds no such live session. Their notification is the session/event listener's, so neither publishes.
  * `inner-monitor` answers from the monitor's access (`innerMonitor()`, null while none is published) at the same place, so the measurement's state changes nothing there either: it answers the access's `rows` as `{ attempts, handoffs, scores, gates, walletAlerts, payback, settlements }`, and `inner_monitor_unavailable` when no access is published or the access answers `undefined` for a session that is neither held nor stored. Every method of the access is awaited, and a throw or a rejection from it is one `inner_monitor_read_failed` line under the session and the same failure as an envelope, never a failed request. It publishes nothing.
  * The monitor's detail endpoints read the named `attempt`, `slot`, `score`, `gate` or `handoff` by seq. An address that is not a non-negative safe integer is `invalid_body` without consulting the access. An absent address or record in the log is `inner_monitor_read_failed`; an absent access or a session neither held nor stored is `inner_monitor_unavailable`. A slots read for an attempt without a carrier is `inner_monitor_not_committed`.
@@ -137,7 +137,7 @@ export function createRpcHandler({
       publish(sessionId);
       return reply;
     },
-    // The keys the session's epoch holds with the tier each is scored at, the choice a score batch is made from.
+    // The keys the session's epoch holds with the tier each is scored at, which the monitor's file list reads.
     'score-candidates': ({ watcher }) => live({ candidates: watcher.scoreCandidates() }),
     preview: ({ watcher }, { scores }) => {
       if (!isScoreMap(scores)) return failure('invalid_body', INVALID_SCORES_MESSAGE);

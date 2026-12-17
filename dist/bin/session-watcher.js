@@ -25191,9 +25191,13 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
           this._keepsScores() && this._store.save(this._sessionId, RESOURCE_SCORES_KEY, snapshot), this._scoreSnapshot = snapshot;
         }));
       }
-      // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among.
+      // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among: a file held with no line included, which the monitor's file list reads.
       scoreCandidates() {
         return this._engine.scoreCandidates();
+      }
+      // What a model scores from, `{ held, listed }`: `held` is `scoreCandidates()`, every key a write may name, and `listed` the held resources that hold a line, the ones the model is shown and `others` covers (a skill holds its text as line key 1, so it is listed). A file an inner prune left with no line is held and not listed.
+      scoreChoices() {
+        return this._engine.scoreChoices();
       }
       // The same fold under a CANDIDATE batch. It validates through the same parse Apply does and mutates nothing, so the
       // position a consumer previews is the position the Apply it may follow with then reads.
@@ -25222,10 +25226,10 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A; and
       // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
       // moved since that point, so the selection and the contribution can differ.
-      // Only the resources the surface view holds count, in the selection and in the contribution alike; a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
+      // Only the resources the surface view holds count, in the selection and in the contribution alike: a file the view holds at no line is not held, and a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
       // `held` is the view of an earlier point of the log (a pause's cut, `surfaceAt` of the composition), else the one the last applied frame left; one that is unknown throws (`_readableView`).
       _keptByTiers(held = null) {
-        let view = this._readableView(held ?? this._surfaceView), lines = view.heldPaths(), heldSkills = view.heldSkills(), inView = (key) => isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : lines.has(key), files = [], skills = [];
+        let view = this._readableView(held ?? this._surfaceView), lines = view.heldPaths(), heldSkills = view.heldSkills(), inView = (key) => isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : (lines.get(key)?.length ?? 0) > 0, files = [], skills = [];
         for (let { key, kind, tier } of this._engine.scoreCandidates()) {
           if (tier === "N" || !inView(key)) continue;
           if (kind === "skill") {
@@ -26424,8 +26428,17 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     let changed2 = next.size !== tiers.size || [...next].some(([key, tier]) => tiers.get(key) !== tier);
     return changed2 && (tiers = next, restampSegment()), { changed: changed2, rejected };
   }
+  let candidateOf = (key) => ({ key, kind: isSkillKey(key) ? "skill" : "file", tier: tierIn(tiers, key) });
   function scoreCandidates() {
-    return [...heldLines().keys()].map((key) => ({ key, kind: isSkillKey(key) ? "skill" : "file", tier: tierIn(tiers, key) }));
+    return [...heldLines().keys()].map(candidateOf);
+  }
+  function scoreChoices() {
+    let held = [], listed = [];
+    for (let [key, lines] of heldLines()) {
+      let candidate = candidateOf(key);
+      held.push(candidate), lines.length > 0 && listed.push(candidate);
+    }
+    return { held, listed };
   }
   function refreshReadPolicies() {
     let diagnostics = [], before = foldPolicySignature(), previousTtl = epochPolicy?.promptCacheIdleTtlMs;
@@ -26457,6 +26470,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     getBucketData,
     heldLines,
     scoreCandidates,
+    scoreChoices,
     getHandoffMeasurement,
     readRateLampFrame,
     readScenario,
@@ -27698,7 +27712,7 @@ var package_default, init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.13.0",
+      version: "0.13.1",
       description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
       type: "module",
       license: "MIT",
@@ -46902,7 +46916,8 @@ function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId 
   }), app.get("/api/score-candidates", (req, res) => {
     if (_replayController)
       return res.status(409).json({ error: "replay_active", message: "Cannot read score candidates during replay" });
-    res.json({ candidates: watcher.scoreCandidates() });
+    let { listed, held } = watcher.scoreChoices();
+    res.json({ candidates: listed, held });
   }), app.post("/api/bucket/file", (req, res) => {
     let { path } = req.body || {};
     if (typeof path != "string") return res.status(400).json({ error: "invalid_body", message: INVALID_BUCKET_FILE_MESSAGE });
@@ -47646,7 +47661,7 @@ function parseCliArgs(argv) {
 }
 
 // bin/session-watcher.js
-var VERSION2 = "0.13.0", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
+var VERSION2 = "0.13.1", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
 if (isMain) {
   let args = parseCliArgs(process.argv.slice(2));
   args.command === "help" && (console.log(`Usage: session-watcher <command> [options]
