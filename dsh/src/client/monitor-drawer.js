@@ -2,9 +2,9 @@
 // The detail pages show the host's payloads as data, with text and JSON escaped by React rather than parsed or run.
 import React from 'react';
 import { elapsedOf, formatElapsed, slotTitleOf, contextChangeText, tokensOf, NOT_AVAILABLE, TOKEN_UNIT } from './monitor-state.js';
-import { shownStatusOf } from '../../../public/lib/compactionEconomics.js';
+import { shownStatusOf } from '../../../lib/compaction-display.js';
 import { blockListParts, quoteFactsOf, slotFactsOf, jsonText, stringOf, scoreResourceText, scorePositionText } from './monitor-model.js';
-import { CarriedFiles, ReadFiles } from './monitor-files.js';
+import { CarriedFiles, ReadFiles, SelectionFiles } from './monitor-files.js';
 import { PaybackPage, PaybackReport } from './monitor-settlement.js';
 import { paybackPageOf } from './monitor-settlement-model.js';
 import { ContextPage, ContextReport } from './monitor-context.js';
@@ -95,12 +95,12 @@ const finishFactOf = (call, t) => [t('monitor.overview.finish'), call.finish ?? 
 
 /**
  * The overview of a call: the attempt's status and, for a committed one, its payback progress, what the carrier cache did for its request (`CarrierCache`), which of its records exist, the count of slots its carrier committed (zero included, none without a carrier), the selection it asked for, the events it summarizes, how its stream finished and the reason its end record recorded.
- * `detail` is the `inner-monitor/call` payload, `payback` the `paybackOf` of all the attempts and handoffs: the attempt's progress is shown in percent, the neutral marker where it is not known, and it reads `paid` in place of its status once it reaches `PAID_BACK_PERCENT`.
+ * `detail` is the `inner-monitor/call` payload, `payback` the host's progress by attempt id (the `inner-monitor` rows' `payback`): the attempt's progress is shown in percent, the neutral marker where it is not known, and it reads `paid` in place of its status once it reaches `PAID_BACK_PERCENT`.
  */
-export function OverviewPage({ detail, payback = new Map(), t }) {
+export function OverviewPage({ detail, payback = {}, t }) {
   const { row, ids, request } = detail;
   const status = shownStatusOf(row, payback);
-  const progress = payback.get(row.id);
+  const progress = payback[row.id];
   const entries = [
     statusFactOf(status, t),
     ...(row.status === 'committed' ? [[t('monitor.overview.payback'), Number.isFinite(progress) ? `${progress}%` : NOT_AVAILABLE]] : []),
@@ -238,15 +238,18 @@ export function SummariesPage({ detail, monitor, attemptId, t }) {
 }
 
 /**
- * The evidence the carrier changes beyond the carriers before it, the file text, removals and skills, as the host answers it in structure: a list of files, each folded to its path, the lines it writes and withdraws and its statistics, and the carrier's wording and B's whole text folded at its foot.
- * Only a committed attempt has a carrier; one whose carrier changed no evidence says so instead of showing an empty list.
+ * The evidence the carrier changes beyond the carriers before it, the file text, removals and skills, as the host answers it in structure: a list of files, each folded to its path, the lines it writes and withdraws and its statistics, and the carrier's wording and B's whole text folded at its foot; after it the line view of what the seal wrote and what it pruned, each file with its written lines marked.
+ * The two are judged apart: the evidence leaves out the lines B does not print, which the line view still shows. Only a committed attempt has a carrier; one with neither says so instead of showing an empty list.
  * `detail` is the `inner-monitor/call` payload.
  */
 export function CarriedPage({ detail, t }) {
   if (detail.row.status !== 'committed') return h(Notice, { state: 'carried-pending' }, t('monitor.carried.pending'));
-  if (detail.carried === null) return h(Notice, { state: 'carried-none' }, t('monitor.carried.none'));
-  return h(CarriedFiles, { carried: detail.carried, t });
+  if (detail.carried === null && detail.carriedLines === null) return h(Notice, { state: 'carried-none' }, t('monitor.carried.none'));
+  return h(React.Fragment, null,
+    detail.carried === null ? null : h(CarriedFiles, { carried: detail.carried, t }),
+    detail.carriedLines === null ? null : h(Section, { name: 'selection', title: t('monitor.carried.lines.title') }, h(SelectionFiles, { carriedLines: detail.carriedLines, t })));
 }
+
 
 /**
  * The quote the attempt triggered on, as its attempt record keeps it: the estimate taken before the summary, which the carried page's committed B does not replace, and the compaction policy it was priced under; a value it holds none of reads as not recorded.
@@ -515,7 +518,7 @@ export function PagedDetail({ pages, first, labels, page: given, onPage, ...prop
     h('div', { className: 'sw-mon-page', role: 'tabpanel', 'data-page': page }, h(Page, props)));
 }
 
-/** The eight pages of a call's detail behind a tab strip, the overview first. `detail` is the `inner-monitor/call` payload, `monitor` the monitor's resource handles and `attemptId` the attempt the detail is of, which the summaries page reads the slots of, `payback` the `paybackOf` of all the attempts and handoffs, which the overview reads, and `now` the display clock a running span reads. */
+/** The eight pages of a call's detail behind a tab strip, the overview first. `detail` is the `inner-monitor/call` payload, `monitor` the monitor's resource handles and `attemptId` the attempt the detail is of, which the summaries page reads the slots of, `payback` the host's progress by attempt id, which the overview reads, and `now` the display clock a running span reads. */
 export function CallDetail({ detail, monitor, attemptId, payback, now, t }) {
   return h(PagedDetail, { pages: CALL_PAGES, first: 'overview', labels: 'monitor.page', detail, monitor, attemptId, payback, now, t });
 }
@@ -555,7 +558,7 @@ export function HandoffDetail({ detail, t }) {
 
 /**
  * The settlement of a segment cleared for a handoff behind a tab strip, the payback page first and the context page after it. A settlement the list no longer holds shows nothing.
- * `settlement` is an entry of `settlementsOf`, undefined where there is none, and `handoffId` the handoff that cleared the segment. Both pages read the same settlement resource; only the context page reads the amber line from the session store.
+ * `settlement` is the list's settlement of the segment the host sent (the `inner-monitor` rows' `settlements` entry of the handoff), undefined where there is none, and `handoffId` the handoff that cleared the segment. Both pages read the same settlement resource; only the context page reads the amber line from the session store.
  */
 export function SettlementDetail({ settlement, handoffId, monitor, session, t }) {
   return settlement === undefined ? null : h(PagedDetail, { pages: SETTLEMENT_PAGES, first: 'payback', labels: 'monitor.settlementPage', settlement, handoffId, monitor, session, t });
@@ -573,10 +576,10 @@ export const CURRENT_SETTLEMENT_PAGES = {
 export function CurrentSettlementDetail({ result, monitor, t }) {
   return h(DetailBody, { result, t, render: () => {
     const view = settlementViewOf(null, result);
-    if (view.base.count === 0) return h(Notice, { state: 'current-empty' }, t('monitor.settlement.current.empty'));
-    if (!view.priced) return h(Notice, { state: 'current-pending' }, t('monitor.settlement.recall.unpriced'));
+    if (!view.status.sealed) return h(Notice, { state: 'current-empty' }, t('monitor.settlement.current.empty'));
+    if (!view.status.priced) return h(Notice, { state: 'current-pending' }, t('monitor.settlement.recall.unpriced'));
     return h(React.Fragment, null,
-      view.base.rows.some(row => row.saved === null) ? h(Notice, { state: 'current-partial' }, t('monitor.settlement.current.partial')) : null,
+      view.status.partial ? h(Notice, { state: 'current-partial' }, t('monitor.settlement.current.partial')) : null,
       h(PagedDetail, { pages: CURRENT_SETTLEMENT_PAGES, first: 'payback', labels: 'monitor.settlementPage', view, monitor, t }));
   } });
 }

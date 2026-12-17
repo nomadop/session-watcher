@@ -262,7 +262,7 @@ var en = {
   "monitor.warning.handoff-recall": "Direct handoff payload read",
   "monitor.warning.carrier-recall": "Direct compaction carrier read",
   "monitor.warning.read-block": "Read blocked: the lines were already in context word for word",
-  "monitor.warning.read-overlap": "Most lines the read returned were already in context",
+  "monitor.warning.read-overlap": "Most file lines this call returned were already in context or pruned by a seal",
   "monitor.filter.collapseAll": "Collapse all",
   "monitor.filter.empty": "No events match the filter",
   "monitor.object.attempt": "Segment #{epoch} Compaction #{ordinal}",
@@ -324,6 +324,8 @@ var en = {
   "monitor.meta.miss": "Cache rebuild {count}",
   "monitor.meta.miss.title": "Tokens rebuilt in the cache by the first call after compaction",
   "monitor.meta.miss.unexpected": "The cache rebuild exceeds the context growth: an unexpected cache miss occurred",
+  "monitor.meta.pruned": "Pruned {rows} lines, read back {read}",
+  "monitor.meta.pruned.title": "Lines of files this seal left out of its carrier, and how many of them a later tool call in the same epoch returned",
   "monitor.meta.call.cold": "The call read far less from the cache than the context before it held",
   "monitor.meta.call.short": "The summary call answered with very few tokens",
   "monitor.drawer.label": "Details",
@@ -380,6 +382,11 @@ var en = {
   "monitor.summaries.pending": "The carrier's summaries exist once the compaction has committed.",
   "monitor.carried.pending": "The evidence exists once the compaction has committed.",
   "monitor.carried.none": "This compaction changed no evidence.",
+  "monitor.carried.lines.title": "Lines written and pruned",
+  "monitor.files.group.selection": "Files",
+  "monitor.files.selection": "Highlighted lines are the ones this compaction wrote, including those left out because an earlier summary already carries them; the other lines were pruned.",
+  "monitor.files.skill.written": "Skill text written",
+  "monitor.files.skill.pruned": "Skill text pruned",
   "monitor.files.group.changed": "Changed files",
   "monitor.files.group.bare": "Files with no text",
   "monitor.files.group.gone": "Removed",
@@ -430,6 +437,7 @@ var en = {
   "monitor.quote.none": "This compaction recorded no estimate.",
   "monitor.quote.note": "An estimate taken before the summary was requested; the evidence actually committed is on the Evidence page.",
   "monitor.quote.n": "Steps",
+  "monitor.quote.pureN": "Recall-only steps",
   "monitor.quote.lA": "Tokens to compact",
   "monitor.quote.bEst": "Estimated evidence tokens",
   "monitor.quote.cEst": "Estimated summary tokens",
@@ -623,7 +631,7 @@ var en = {
   "monitor.payback.chart.recallTail": "The curve includes adjustments on the steps affected by recall.",
   "monitor.payback.formula.net": "Saved {saved} \u2212 Cost {cost}",
   "monitor.payback.formula.saved": "Base savings {base} \u2212 Recall-step savings {withdrawn} \u2212 Resident recall results {residence} \u2212 Later-seal savings adjustment {cut}",
-  "monitor.payback.formula.cost": "Base cost {base} + Recall request cost {requests} \u2212 Cache rebuild already counted {overlap}",
+  "monitor.payback.formula.cost": "Base cost {base} + Recall request cost {requests} \u2212 Cache rebuild already counted {overlap} + Recall copy write cost {writes}",
   "monitor.payback.legend.actual": "Steps taken",
   "monitor.payback.legend.needed": "Steps needed",
   "monitor.payback.legend.missing": "Steps still missing",
@@ -705,6 +713,12 @@ var en = {
   "monitor.recall.name.developer": "Developer message",
   "monitor.recall.row.label": "Event #{seq} {name}, read back in {count} steps",
   "monitor.recall.title": "Event #{seq} {name}",
+  "monitor.recall.title.file": "File {path}, pruned by seal #{ordinal}",
+  "monitor.recall.title.skill": "Skill {name}, pruned by seal #{ordinal}",
+  "monitor.recall.row.label.file": "File {path}, pruned by seal #{ordinal}, read back in {count} steps",
+  "monitor.recall.row.label.skill": "Skill {name}, pruned by seal #{ordinal}, read back in {count} steps",
+  "monitor.recall.landing.sealed": "Pruned by seal #{ordinal} at step {at}",
+  "monitor.recall.lines": "Lines read back",
   "monitor.recall.landing.zero": "Original at step {at} (#0, before the first seal)",
   "monitor.recall.landing.at": "Original at step {at} (#{zone})",
   "monitor.recall.landing.unknown": "Original position unknown",
@@ -718,7 +732,9 @@ var en = {
   "monitor.recall.legend.read": "Read back",
   "monitor.recall.legend.seal": "Seal",
   "monitor.recall.legend.zero": "#0 before the first seal",
+  "monitor.recall.legend.pruned": "Pruned by a seal",
   "monitor.recall.reads": "Steps that read this event",
+  "monitor.recall.reads.pruned": "Steps that read this back",
   "monitor.recall.read.call": "Step {at}, go to call {call} on the chart",
   "monitor.recall.text.loading": "Loading the text\u2026",
   "monitor.recall.text.failed": "Could not read the text: {message}",
@@ -729,7 +745,7 @@ var en = {
   "monitor.context.comp.total": "Total {value}",
   "monitor.context.comp.summary": "Compaction summaries",
   "monitor.context.comp.rebuild": "Cache rebuild",
-  "monitor.context.comp.recall": "Recall requests, net",
+  "monitor.context.comp.recall": "Recall requests and copy writes, net",
   "monitor.context.trial": "Rebuild overpay trial",
   "monitor.payback.share": "Pure recall steps {percent} ({pure} of {judged})",
   "monitor.payback.share.none": "Pure recall step share \u2014",
@@ -966,7 +982,7 @@ var zh = {
   "monitor.warning.handoff-recall": "\u76F4\u8BFB\u4EA4\u63A5\u8F7D\u8377",
   "monitor.warning.carrier-recall": "\u76F4\u8BFB\u538B\u7F29\u8F7D\u4F53",
   "monitor.warning.read-block": "\u5DF2\u62E6\u622A\u8BFB\u53D6\uFF1A\u8FD9\u4E9B\u884C\u5DF2\u9010\u5B57\u5728\u4E0A\u4E0B\u6587\u4E2D",
-  "monitor.warning.read-overlap": "\u8BFB\u53D6\u7ED3\u679C\u7684\u5927\u90E8\u5206\u884C\u5DF2\u5728\u4E0A\u4E0B\u6587\u4E2D",
+  "monitor.warning.read-overlap": "\u8FD9\u6B21\u8C03\u7528\u8FD4\u56DE\u7684\u6587\u4EF6\u884C\u91CC\uFF0C\u5927\u90E8\u5206\u5DF2\u5728\u4E0A\u4E0B\u6587\u4E2D\uFF0C\u6216\u662F\u6B64\u524D\u5C01\u5B58\u526A\u6389\u7684\u884C",
   "monitor.filter.collapseAll": "\u5168\u90E8\u6298\u53E0",
   "monitor.filter.empty": "\u6CA1\u6709\u7B26\u5408\u7B5B\u9009\u6761\u4EF6\u7684\u4E8B\u4EF6",
   "monitor.object.attempt": "\u5206\u6BB5 #{epoch} \u538B\u7F29 #{ordinal}",
@@ -1028,6 +1044,8 @@ var zh = {
   "monitor.meta.miss": "\u7F13\u5B58\u91CD\u5EFA {count}",
   "monitor.meta.miss.title": "\u538B\u7F29\u540E\u7B2C\u4E00\u6B21\u8C03\u7528\u91CD\u5EFA\u7F13\u5B58\u7684 token",
   "monitor.meta.miss.unexpected": "\u7F13\u5B58\u91CD\u5EFA\u91CF\u8D85\u51FA\u4E0A\u4E0B\u6587\u589E\u957F\uFF1A\u53D1\u751F\u4E86\u975E\u9884\u671F\u7684\u7F13\u5B58\u672A\u547D\u4E2D",
+  "monitor.meta.pruned": "\u88AB\u526A {rows} \u884C\uFF0C\u8BFB\u56DE {read} \u884C",
+  "monitor.meta.pruned.title": "\u8FD9\u6B21\u5C01\u5B58\u6CA1\u6709\u5199\u5165\u8F7D\u4F53\u7684\u6587\u4EF6\u884C\u6570\uFF0C\u4EE5\u53CA\u5176\u4E2D\u4E4B\u540E\u5728\u540C\u4E00 Epoch \u5185\u88AB\u4EFB\u4E00\u5DE5\u5177\u8C03\u7528\u518D\u6B21\u8FD4\u56DE\u7684\u884C\u6570",
   "monitor.meta.call.cold": "\u8BE5\u8C03\u7528\u4ECE\u7F13\u5B58\u8BFB\u53D6\u7684\u91CF\u8FDC\u4F4E\u4E8E\u5176\u524D\u7684\u4E0A\u4E0B\u6587",
   "monitor.meta.call.short": "\u6458\u8981\u8C03\u7528\u7684\u8F93\u51FA\u5F88\u5C11",
   "monitor.drawer.label": "\u8BE6\u60C5",
@@ -1084,6 +1102,11 @@ var zh = {
   "monitor.summaries.pending": "\u63D0\u4EA4\u540E\u624D\u6709\u8F7D\u4F53\u7684\u6458\u8981\u3002",
   "monitor.carried.pending": "\u63D0\u4EA4\u540E\u624D\u6709\u8BC1\u636E\u3002",
   "monitor.carried.none": "\u8FD9\u6B21\u8BC1\u636E\u6CA1\u6709\u53D8\u5316\u3002",
+  "monitor.carried.lines.title": "\u5199\u5165\u4E0E\u88AB\u526A\u7684\u884C",
+  "monitor.files.group.selection": "\u6587\u4EF6",
+  "monitor.files.selection": "\u9AD8\u4EAE\u884C\u662F\u8FD9\u6B21\u538B\u7F29\u5199\u5165\u7684\u884C\uFF0C\u542B\u56E0\u524D\u9762\u7684\u6458\u8981\u5DF2\u643A\u5E26\u800C\u7701\u5199\u7684\u884C\uFF1B\u5176\u4F59\u7684\u884C\u5DF2\u88AB\u526A\u6389\u3002",
+  "monitor.files.skill.written": "\u6280\u80FD\u6587\u672C\u5DF2\u5199\u5165",
+  "monitor.files.skill.pruned": "\u6280\u80FD\u6587\u672C\u5DF2\u88AB\u526A",
   "monitor.files.group.changed": "\u53D8\u66F4\u7684\u6587\u4EF6",
   "monitor.files.group.bare": "\u65E0\u6587\u672C\u7684\u6587\u4EF6",
   "monitor.files.group.gone": "\u5DF2\u79FB\u9664",
@@ -1134,6 +1157,7 @@ var zh = {
   "monitor.quote.none": "\u6B64\u538B\u7F29\u6CA1\u6709\u8BB0\u5F55\u4F30\u7B97\u3002",
   "monitor.quote.note": "\u8BF7\u6C42\u6458\u8981\u524D\u7684\u4F30\u7B97\uFF1B\u5B9E\u9645\u63D0\u4EA4\u7684\u8BC1\u636E\u89C1\u300C\u8BC1\u636E\u300D\u9875\u3002",
   "monitor.quote.n": "\u6B65\u6570",
+  "monitor.quote.pureN": "\u7EAF\u53EC\u56DE\u6B65\u6570",
   "monitor.quote.lA": "\u5F85\u538B\u7F29 token",
   "monitor.quote.bEst": "\u4F30\u7B97\u8BC1\u636E token",
   "monitor.quote.cEst": "\u4F30\u7B97\u6458\u8981 token",
@@ -1327,7 +1351,7 @@ var zh = {
   "monitor.payback.chart.recallTail": "\u66F2\u7EBF\u5DF2\u5728\u53D7\u53EC\u56DE\u5F71\u54CD\u7684\u6B65\u9AA4\u8BA1\u5165\u4FEE\u6B63\u3002",
   "monitor.payback.formula.net": "\u8282\u7701 {saved} \u2212 \u6210\u672C {cost}",
   "monitor.payback.formula.saved": "\u539F\u538B\u7F29\u8282\u7701 {base} \u2212 \u53EC\u56DE\u6B65\u8282\u7701 {withdrawn} \u2212 \u7ED3\u679C\u9A7B\u7559\u51B2\u51CF {residence} \u2212 \u540E\u7EE7\u5C01\u5B58\u8282\u7701\u4FEE\u6B63 {cut}",
-  "monitor.payback.formula.cost": "\u539F\u538B\u7F29\u6210\u672C {base} + \u53EC\u56DE\u8BF7\u6C42\u6210\u672C {requests} \u2212 \u5DF2\u8BA1\u5165\u7684\u7F13\u5B58\u91CD\u5EFA {overlap}",
+  "monitor.payback.formula.cost": "\u539F\u538B\u7F29\u6210\u672C {base} + \u53EC\u56DE\u8BF7\u6C42\u6210\u672C {requests} \u2212 \u5DF2\u8BA1\u5165\u7684\u7F13\u5B58\u91CD\u5EFA {overlap} + \u53EC\u56DE\u526F\u672C\u5199\u5165 {writes}",
   "monitor.payback.legend.actual": "\u5B9E\u9645\u6B65\u6570",
   "monitor.payback.legend.needed": "\u9700\u8981\u6B65\u6570",
   "monitor.payback.legend.missing": "\u5C1A\u7F3A\u7684\u6B65",
@@ -1409,6 +1433,12 @@ var zh = {
   "monitor.recall.name.developer": "\u5F00\u53D1\u8005\u6D88\u606F",
   "monitor.recall.row.label": "\u4E8B\u4EF6 #{seq} {name}\uFF0C\u56DE\u8BFB {count} \u6B65",
   "monitor.recall.title": "\u4E8B\u4EF6 #{seq} {name}",
+  "monitor.recall.title.file": "\u6587\u4EF6 {path}\uFF0C\u88AB\u5C01\u5B58 #{ordinal} \u526A\u6389",
+  "monitor.recall.title.skill": "skill {name}\uFF0C\u88AB\u5C01\u5B58 #{ordinal} \u526A\u6389",
+  "monitor.recall.row.label.file": "\u6587\u4EF6 {path}\uFF0C\u88AB\u5C01\u5B58 #{ordinal} \u526A\u6389\uFF0C\u56DE\u8BFB {count} \u6B65",
+  "monitor.recall.row.label.skill": "skill {name}\uFF0C\u88AB\u5C01\u5B58 #{ordinal} \u526A\u6389\uFF0C\u56DE\u8BFB {count} \u6B65",
+  "monitor.recall.landing.sealed": "\u5C01\u5B58 #{ordinal} \u5728\u7B2C {at} \u6B65\u526A\u6389",
+  "monitor.recall.lines": "\u88AB\u8BFB\u56DE\u7684\u884C",
   "monitor.recall.landing.zero": "\u539F\u4E8B\u4EF6\u5728\u7B2C {at} \u6B65\uFF08#0 \u9996\u5C01\u5B58\u524D\uFF09",
   "monitor.recall.landing.at": "\u539F\u4E8B\u4EF6\u5728\u7B2C {at} \u6B65\uFF08#{zone}\uFF09",
   "monitor.recall.landing.unknown": "\u539F\u4E8B\u4EF6\u4F4D\u7F6E\u4E0D\u660E",
@@ -1422,7 +1452,9 @@ var zh = {
   "monitor.recall.legend.read": "\u56DE\u8BFB",
   "monitor.recall.legend.seal": "\u5C01\u5B58",
   "monitor.recall.legend.zero": "#0 \u9996\u5C01\u5B58\u524D",
+  "monitor.recall.legend.pruned": "\u88AB\u5C01\u5B58\u526A\u6389",
   "monitor.recall.reads": "\u56DE\u8BFB\u8BE5\u4E8B\u4EF6\u7684\u6B65",
+  "monitor.recall.reads.pruned": "\u56DE\u8BFB\u5B83\u7684\u6B65",
   "monitor.recall.read.call": "\u7B2C {at} \u6B65\uFF0C\u5B9A\u4F4D\u5230\u56FE\u4E0A\u7B2C {call} \u6B21\u8C03\u7528",
   "monitor.recall.text.loading": "\u6B63\u5728\u8BFB\u53D6\u539F\u6587\u2026",
   "monitor.recall.text.failed": "\u539F\u6587\u8BFB\u53D6\u5931\u8D25\uFF1A{message}",
@@ -1433,7 +1465,7 @@ var zh = {
   "monitor.context.comp.total": "\u5408\u8BA1 {value}",
   "monitor.context.comp.summary": "\u538B\u7F29\u6458\u8981",
   "monitor.context.comp.rebuild": "\u7F13\u5B58\u91CD\u5EFA",
-  "monitor.context.comp.recall": "\u53EC\u56DE\u8BF7\u6C42\u51C0\u589E",
+  "monitor.context.comp.recall": "\u53EC\u56DE\u8BF7\u6C42\u4E0E\u526F\u672C\u5199\u5165\u51C0\u589E",
   "monitor.context.trial": "\u91CD\u5EFA\u8BD5\u7B97",
   "monitor.payback.share": "\u7EAF\u53EC\u56DE\u6B65\u5360\u6BD4 {percent}\uFF08{pure}/{judged} \u6B65\uFF09",
   "monitor.payback.share.none": "\u7EAF\u53EC\u56DE\u6B65\u5360\u6BD4 \u2014",
@@ -1472,7 +1504,7 @@ var ENDPOINTS = {
   "POST /api/bucket/file": "bucket/file",
   "GET /api/turn/browse": "turn/browse"
 };
-var FAILURE_STATUS = { invalid_body: 400, invalid_scores: 400, invalid_input: 400, no_model: 409, not_held: 404, unknown_endpoint: 404 };
+var FAILURE_STATUS = { invalid_body: 400, invalid_scores: 400, invalid_input: 400, no_model: 409, not_held: 404, surface_unavailable: 503, unknown_endpoint: 404 };
 var response = (ok, status, body2) => ({ ok, status, json: async () => body2 });
 function createRequest(call) {
   return async function request(path, init = {}) {
@@ -18744,7 +18776,6 @@ function mount7(root, ctx) {
   }
   const card = document.createElement("div");
   card.className = "bucket-card";
-  card.id = "sw-buckets";
   const header = document.createElement("div");
   header.className = "bucket-header";
   const donutWrap = document.createElement("div");
@@ -19833,15 +19864,24 @@ function fold3(reply, ready) {
 function foldRows(reply) {
   return fold3(reply, (value) => {
     if (!Array.isArray(value?.attempts)) throw new Error("the inner monitor answered no attempts");
-    return { kind: "ready", attempts: value.attempts, handoffs: value.handoffs ?? [], scores: value.scores ?? [], gates: value.gates ?? [], walletAlerts: value.walletAlerts ?? [] };
+    return {
+      kind: "ready",
+      attempts: value.attempts,
+      handoffs: value.handoffs ?? [],
+      scores: value.scores ?? [],
+      gates: value.gates ?? [],
+      walletAlerts: value.walletAlerts ?? [],
+      payback: value.payback ?? {},
+      settlements: value.settlements ?? {}
+    };
   });
 }
 var foldResource = (reply) => fold3(reply, (value) => ({ kind: "ready", value }));
 var foldLive = (reply, read) => fold3(reply, ({ state, payload }) => state === "live" ? { kind: "ready", value: read(payload) } : UNAVAILABLE3);
 function foldCurrentSettlement(reply) {
   return fold3(reply, (value) => {
-    const { epoch, tailCalls, attempts, calls } = value ?? {};
-    if (!Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(tailCalls) || tailCalls < 0 || !Array.isArray(attempts) || !Array.isArray(calls)) {
+    const { epoch, calls, base, status } = value ?? {};
+    if (!Number.isSafeInteger(epoch) || epoch < 1 || !Array.isArray(calls) || base === void 0 || status === void 0) {
       throw new Error("the inner monitor answered an incomplete settlement snapshot");
     }
     return { kind: "ready", value };
@@ -19899,14 +19939,14 @@ function createTargetReader(read) {
     get state() {
       return state;
     },
-    select(seq) {
-      if (seq === state.selected) return;
+    select(key, address = key) {
+      if (key === state.selected) return;
       turn += 1;
       const mine = turn;
-      move({ selected: seq, result: null });
-      if (seq === null) return;
-      void read(seq).then((result) => {
-        if (mine === turn) move({ selected: seq, result });
+      move({ selected: key, result: null });
+      if (key === null) return;
+      void read(address).then((result) => {
+        if (mine === turn) move({ selected: key, result });
       });
     },
     subscribe(listener) {
@@ -20024,6 +20064,9 @@ function createMonitorStores({ call }) {
         readCurrentFiles,
         settlementTarget({ segment, through }) {
           return createTargetReader((seq) => settle(() => call("inner-monitor/settlement/target", { sessionId, segment, through, seq }), foldResource));
+        },
+        settlementPruned({ segment, through }) {
+          return createTargetReader(({ carrier, file }) => settle(() => call("inner-monitor/settlement/pruned", { sessionId, segment, through, carrier, file }), foldResource));
         },
         resource({ endpoint, attempt, handoff, score, gate, slot }) {
           const address = gate !== void 0 ? { gate } : score !== void 0 ? { score } : handoff !== void 0 ? { handoff } : slot === void 0 ? { attempt } : { attempt, slot };
@@ -20723,17 +20766,8 @@ var import_react11 = __toESM(require("react"), 1);
 // dsh/src/client/monitor-drawer.js
 var import_react10 = __toESM(require("react"), 1);
 
-// public/lib/requestPrice.js
-function requestCostOf(usage, ratio) {
-  const { input, cacheRead, cacheWrite } = usage ?? {};
-  if (![input, cacheRead, cacheWrite, ratio].every(Number.isFinite)) return null;
-  return cacheRead + ratio * (input + cacheWrite);
-}
-var rebuildPremiumOf = (miss, ratio) => (ratio - 1) * miss;
-
-// public/lib/compactionEconomics.js
+// lib/compaction-display.js
 var segmentOf = ({ epoch }) => epoch ?? 0;
-var countOf = (value) => Number.isFinite(value) ? value : 0;
 function ordinalsOf(attempts) {
   const counts = /* @__PURE__ */ new Map();
   return Object.fromEntries(attempts.map((attempt) => {
@@ -20747,159 +20781,6 @@ function ordinalsOf(attempts) {
 var PAID_BACK_PERCENT = 100;
 var PERCENT = 100;
 var paybackPercent = (saved, cost) => Math.floor(saved * PERCENT / cost);
-function clearingsOf(handoffs) {
-  const seen = /* @__PURE__ */ new Set();
-  return [...handoffs].sort((a, b) => a.id - b.id).flatMap(({ id, type, epoch, tailCalls }) => {
-    const segment = epoch - 1;
-    if (type !== "continue" || seen.has(segment)) return [];
-    seen.add(segment);
-    return [{ id, epoch, segment, tailCalls: countOf(tailCalls) }];
-  });
-}
-function followOf(committed, at, tail) {
-  const segment = segmentOf(committed[at]);
-  const later = committed.slice(at + 1).filter((next) => segmentOf(next) === segment).reduce((sum, { stepN }) => sum + countOf(stepN), 0);
-  return later + tail;
-}
-var neededOf = (cut, cost) => cost === null || cut === null ? null : cut > 0 ? Math.ceil(Math.round(cost) / cut) : Infinity;
-var gapOf = (needed, follow) => Number.isFinite(needed) ? needed - follow : null;
-function figuresOf({ contextChange, call, cRatio }, follow, cut) {
-  const { miss } = contextChange ?? {};
-  const summary = requestCostOf(call.usage, cRatio);
-  if (!Number.isFinite(cut) || !Number.isFinite(miss) || summary === null) return null;
-  const rebuild = rebuildPremiumOf(miss, cRatio);
-  const cost = summary + rebuild;
-  return cost > 0 ? { saved: Math.max(0, follow * cut), cost, rebuild } : null;
-}
-function paybackOf(attempts, handoffs = []) {
-  const committed = attempts.filter(({ status }) => status === "committed").sort((a, b) => a.id - b.id);
-  const tails = new Map(clearingsOf(handoffs).map(({ segment, tailCalls }) => [segment, tailCalls]));
-  return new Map(committed.map((attempt, at) => {
-    const follow = followOf(committed, at, tails.get(segmentOf(attempt)) ?? 0);
-    const delta = attempt.contextChange?.delta;
-    const figures = figuresOf(attempt, follow, Number.isFinite(delta) ? -delta : null);
-    return [attempt.id, figures === null ? null : paybackPercent(figures.saved, figures.cost)];
-  }));
-}
-function settlementsOf(attempts, handoffs) {
-  const ordinals = ordinalsOf(attempts);
-  const settlements = /* @__PURE__ */ new Map();
-  for (const { id, epoch, tailCalls } of clearingsOf(handoffs)) {
-    const settlement = settlementForSegment(attempts, { epoch, tailCalls }, ordinals);
-    if (settlement.rows.some(({ saved }) => saved !== null)) settlements.set(id, settlement);
-  }
-  return settlements;
-}
-function settlementForSegment(attempts, { epoch, tailCalls }, ordinals = ordinalsOf(attempts)) {
-  const compactions = attempts.filter((attempt) => attempt.status === "committed" && segmentOf(attempt) === epoch - 1).sort((a, b) => a.id - b.id);
-  const steps2 = compactions.reduce((sum, { stepN }) => sum + countOf(stepN), tailCalls);
-  const rows = compactions.map((attempt, at) => {
-    const { before: rawBefore, after, delta } = attempt.contextChange ?? {};
-    const estimated = rawBefore === null && Number.isFinite(attempt.estimatedBefore);
-    const before = estimated ? attempt.estimatedBefore : rawBefore;
-    const cut = Number.isFinite(before) && Number.isFinite(after) ? before - after : null;
-    const follow = followOf(compactions, at, tailCalls);
-    const figures = figuresOf(attempt, follow, estimated ? cut : Number.isFinite(delta) ? -delta : null);
-    const needed = neededOf(cut, figures?.cost ?? null);
-    return {
-      id: attempt.id,
-      ordinal: ordinals[attempt.id].ordinal,
-      saved: figures?.saved ?? null,
-      cost: figures?.cost ?? null,
-      before: Number.isFinite(before) ? before : null,
-      after: Number.isFinite(after) ? after : null,
-      cut,
-      follow,
-      sealAt: steps2 - follow,
-      costRebuild: figures?.rebuild ?? null,
-      needed,
-      gap: gapOf(needed, follow)
-    };
-  });
-  const known = rows.filter(({ saved }) => saved !== null);
-  return { epoch, count: rows.length, steps: steps2, saved: known.reduce((sum, row2) => sum + row2.saved, 0), cost: known.reduce((sum, row2) => sum + row2.cost, 0), rows };
-}
-function settlementWithRecall(settlement, recall) {
-  if (recall === void 0) return settlement;
-  const cuts = new Map(recall.cuts.map(({ id, tokens }) => [id, tokens]));
-  let cutCredit = 0;
-  const rows = settlement.rows.map((row2) => {
-    if (!cuts.has(row2.id) || row2.cut === null) return row2;
-    const cut = row2.cut - cuts.get(row2.id);
-    const saved = row2.saved === null ? null : row2.follow * Math.max(0, cut);
-    cutCredit += (row2.saved ?? 0) - (saved ?? 0);
-    const needed = neededOf(cut, row2.cost);
-    return { ...row2, cut, saved, needed, gap: gapOf(needed, row2.follow) };
-  });
-  const known = rows.filter((row2) => row2.saved !== null);
-  const byId = new Map(known.map((row2) => [row2.id, row2]));
-  const adjustments = /* @__PURE__ */ new Map();
-  let requests = 0;
-  let overlap = 0;
-  let withdrawn = 0;
-  let residence = 0;
-  let partial = Boolean(recall.partial);
-  for (const step of recall.steps) {
-    if ("resident" in step) {
-      residence += step.resident;
-      adjustments.set(step.at, { saving: step.resident, cost: 0 });
-      continue;
-    }
-    const saving = known.reduce((sum, row2) => sum + (row2.sealAt < step.at ? Math.max(0, row2.cut ?? 0) : 0), 0);
-    const cost = requestCostOf(step.usage, step.ratio);
-    const rebuild = cost === null ? 0 : byId.get(step.post)?.costRebuild ?? 0;
-    if (cost === null) partial = true;
-    requests += cost ?? 0;
-    overlap += rebuild;
-    withdrawn += saving;
-    adjustments.set(step.at, { saving, cost: (cost ?? 0) - rebuild });
-  }
-  return {
-    ...settlement,
-    rows,
-    adjustments,
-    saved: settlement.saved - cutCredit - withdrawn - residence,
-    cost: settlement.cost + requests - overlap,
-    recall: { requests, overlap, withdrawn, residence, cutCredit, partial }
-  };
-}
-var MEDIAN_MIN_COUNT = 3;
-function paybackCurveOf({ steps: steps2, rows, adjustments }) {
-  const known = rows.filter(({ saved }) => saved !== null).sort((a, b) => a.sealAt - b.sealAt);
-  const net = [];
-  let earnedPerStep = 0;
-  let earned = 0;
-  let spent = 0;
-  let next = 0;
-  for (let step = 0; step <= steps2; step += 1) {
-    earned += earnedPerStep;
-    while (next < known.length && known[next].sealAt <= step) {
-      spent += known[next].cost;
-      earnedPerStep += Math.max(0, known[next].cut ?? 0);
-      next += 1;
-    }
-    const adjustment = adjustments?.get(step);
-    earned -= adjustment?.saving ?? 0;
-    spent += adjustment?.cost ?? 0;
-    net.push(earned - spent);
-  }
-  let lowest = { value: net[0], at: 0 };
-  const below = [];
-  let first = null;
-  net.forEach((value, step) => {
-    if (value < lowest.value) lowest = { value, at: step };
-    if (value < 0) first ??= step;
-    else if (first !== null) {
-      below.push([first, step - 1]);
-      first = null;
-    }
-  });
-  if (first !== null) below.push([first, steps2]);
-  const needed = rows.map((row2) => row2.needed).filter(Number.isFinite).sort((a, b) => a - b);
-  const middle = Math.floor(needed.length / 2);
-  const medianNeeded = needed.length < MEDIAN_MIN_COUNT ? null : needed.length % 2 === 1 ? needed[middle] : (needed[middle - 1] + needed[middle]) / 2;
-  return { steps: steps2, net, seals: rows.map((row2) => row2.sealAt).sort((a, b) => a - b), lowest, below, medianNeeded };
-}
 var MISS_WARNING_PERCENT = 30;
 function unexpectedMissOf(attempts) {
   const committed = attempts.filter(({ status }) => status === "committed").sort((a, b) => a.id - b.id);
@@ -20919,7 +20800,7 @@ function isColdCall(usage, before) {
   if (usage === null) return false;
   return before > 0 ? (before - usage.cacheRead) * PERCENT > MISS_WARNING_PERCENT * before : usage.cacheRead === 0;
 }
-var shownStatusOf = (attempt, payback) => attempt.status === "committed" && payback.get(attempt.id) >= PAID_BACK_PERCENT ? "paid" : attempt.status;
+var shownStatusOf = (attempt, payback) => attempt.status === "committed" && payback[attempt.id] >= PAID_BACK_PERCENT ? "paid" : attempt.status;
 
 // dsh/src/client/monitor-state.js
 var DRAWER_DEFAULT_WIDTH = 420;
@@ -21069,13 +20950,11 @@ function visibleScores(scores, { category, warned }) {
 }
 var isGateWarned = ({ status }) => status === "failed";
 var isWalletAlertWarned = ({ lamp }) => lamp !== "green";
-function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}, scores = [], walletAlerts = [], gates = []) {
+function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}, scores = [], walletAlerts = [], gates = [], { payback = {}, settlements = {} } = {}) {
   const ordinals = ordinalsOf(attempts);
   const scoreOrdinals = ordinalsOf(scores);
   const gateOrdinals = ordinalsOf(gates);
   const walletOrdinals = ordinalsOf(walletAlerts);
-  const payback = paybackOf(attempts, handoffs);
-  const settlements = settlementsOf(attempts, handoffs);
   const unexpectedMiss = unexpectedMissOf(attempts);
   const shown = visibleGroups(attempts, handoffs, state.filter);
   const { category, warned } = state.filter;
@@ -21104,7 +20983,7 @@ function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHand
     }
     const open = isOpen(state, id);
     if (handoff !== void 0) {
-      const settlement = settlements.get(id);
+      const settlement = settlements[id];
       if (settlement !== void 0) rows.push({ identity: rowIdentity({ kind: "settlement", handoffId: id }), kind: "settlement", handoff, settlement });
       const preview2 = wholePreview(handoff.nextTask);
       rows.push({ identity: rowIdentity({ kind: "handoff", handoffId: id }), kind: "handoff", handoff, open, preview: preview2 });
@@ -21343,29 +21222,44 @@ function readNoteOf({ total }, t) {
   if (total === null) return t("monitor.files.unrecorded");
   return t(total === 0 ? "monitor.files.empty" : "monitor.files.noLines");
 }
-function readFilesOf(files, t, { tiersByPath } = {}) {
+function readFilesOf(files, t, { tiersByPath, tierOf, note: marksNote } = {}) {
   const root = commonRoot(files.map((file) => file.path));
+  const marked = tiersByPath !== void 0 || tierOf !== void 0;
+  const tierFor = tierOf ?? ((file) => tiersByPath === void 0 ? "A" : tiersByPath[file.path]);
   const items = files.map((file, at) => {
     const { total = null, runs = [], reason, selectedLines } = file;
     const id = `read:${at}`;
     const path = file.path.slice(root.length);
-    const tier = tiersByPath === void 0 ? "A" : tiersByPath[file.path];
+    const tier = tierFor(file);
     if (runLines(runs) === 0) {
       const note = reason === void 0 ? { text: readNoteOf({ total }, t), tone: null } : reason === "unavailable" ? { text: t("monitor.files.unavailable"), tone: "err" } : stateNoteOf({ state: "unreadable", reason }, t);
       return { ...plainItem(id, path, note.text, note.tone, false), tier };
     }
-    return { ...fileItem({ id, path, total, runs, withdrawn: [], verb: "read", note: null }, t), tier, selectedLines: tiersByPath === void 0 ? "all" : selectedLines };
+    return { ...fileItem({ id, path, total, runs, withdrawn: [], verb: "read", note: null }, t), tier, selectedLines: marked ? selectedLines : "all" };
   });
   return {
     mode: "read",
-    groups: items.length === 0 ? [] : [groupOf(tiersByPath === void 0 ? "read" : "held", t, items)],
+    groups: items.length === 0 ? [] : [groupOf(marked ? "held" : "read", t, items)],
     summary: [
       { text: t("monitor.files.summary.files", { count: files.length }), tone: null },
       { text: t("monitor.files.lines", { count: files.reduce((sum, file) => sum + runLines(file.runs ?? []), 0) }), tone: null },
       { text: t("monitor.files.segments", { count: files.reduce((sum, file) => sum + (file.runs?.length ?? 0), 0) }), tone: null }
     ],
-    sub: [rootNoteOf(root, t), tiersByPath === void 0 ? null : t("monitor.files.counted")].filter((part) => part !== null).join(PART_SEPARATOR) || null,
+    sub: [rootNoteOf(root, t), marked ? marksNote ?? t("monitor.files.counted") : null].filter((part) => part !== null).join(PART_SEPARATOR) || null,
     foot: []
+  };
+}
+function selectionFilesOf({ files, skills }, t) {
+  const listed = readFilesOf(files.map((file) => ({ ...file, path: file.displayPath })), t, { tierOf: (file) => file.tier ?? void 0, note: t("monitor.files.selection") });
+  const skillItems = skills.map(({ name, state }, at) => plainItem(`skills:${at}`, name, t(`monitor.files.skill.${state}`), null, false));
+  return {
+    ...listed,
+    mode: "selection",
+    groups: [
+      ...files.length === 0 ? [] : [groupOf("selection", t, listed.groups[0].items)],
+      ...skills.length === 0 ? [] : [groupOf("skills", t, skillItems)]
+    ],
+    summary: skills.length === 0 ? listed.summary : [...listed.summary, { text: t("monitor.files.sub.skills", { count: skills.length }), tone: null }]
   };
 }
 function createFilesState() {
@@ -21557,6 +21451,7 @@ function estimatePart({ trigger }, t) {
     title: Number.isFinite(kappa) ? t("monitor.meta.estimate.kappa.title", { kappa: kappa.toFixed(DECIMALS) }) : t("monitor.meta.estimate.title")
   };
 }
+var prunedParts = ({ pruned }, t) => pruned == null ? [] : [{ part: "pruned", text: t("monitor.meta.pruned", { rows: pruned.rows, read: pruned.read }), title: t("monitor.meta.pruned.title") }];
 function parentMetaParts(attempt, now, t, missWarned = false) {
   const elapsed = elapsedOf(attempt, "attempt", now);
   const { usage } = attempt.call;
@@ -21574,6 +21469,7 @@ function parentMetaParts(attempt, now, t, missWarned = false) {
     { part: "range", text: contextRangeText(attempt.contextChange, t), title: t("monitor.meta.range.title") },
     warnings.context ? { part: "context", text: contextChangeText(attempt.contextChange, t), title: t(warnings.context), attention: true } : { part: "context", text: contextChangeText(attempt.contextChange, t), title: t("monitor.meta.context") },
     warnings.miss ? { part: "miss", text: contextMissText(attempt.contextChange, t), title: t(warnings.miss), attention: true } : { part: "miss", text: contextMissText(attempt.contextChange, t), title: t("monitor.meta.miss.title") },
+    ...prunedParts(attempt, t),
     { part: "seq", text: t("monitor.overview.seq", { seq: attempt.id }) }
   ];
 }
@@ -21652,12 +21548,13 @@ function settlementMetaParts(settlement, t, format = compactCount) {
   ];
 }
 var quantityText = (value) => value === null || value === void 0 ? null : Number.isInteger(value) ? String(value) : String(Number(value.toFixed(3)));
-var QUANTITIES_BEFORE_PRESET = ["n", "lA", "bEst", "cEst", "sEst", "cRatio", "fee", "summaryReadCost"];
+var QUANTITIES_BEFORE_PRESET = ["n", "pureN", "lA", "bEst", "cEst", "sEst", "cRatio", "fee", "summaryReadCost"];
 var QUANTITIES_AFTER_PRESET = ["kappa", "q"];
+var OPTIONAL_QUANTITIES = ["pureN", "summaryReadCost"];
 function quoteFactsOf(quote, t) {
   const quantity = (key) => [t(`monitor.quote.${key}`), quantityText(quote[key])];
   return [
-    ...QUANTITIES_BEFORE_PRESET.filter((key) => key !== "summaryReadCost" || quote.summaryReadCost !== void 0).map(quantity),
+    ...QUANTITIES_BEFORE_PRESET.filter((key) => !OPTIONAL_QUANTITIES.includes(key) || quote[key] !== void 0).map(quantity),
     [t("monitor.quote.preset"), PRESET_IDS.includes(quote.preset) ? t(`monitor.quote.preset.${quote.preset}`) : null],
     ...QUANTITIES_AFTER_PRESET.map(quantity),
     [t("monitor.quote.arm"), quote.arm === null ? null : t(`monitor.quote.arm.${quote.arm}`)]
@@ -21860,6 +21757,11 @@ function CarriedFiles({ carried, t }) {
   const [state, dispatch] = import_react5.default.useReducer(reduceFiles, void 0, createFilesState);
   return h6(FilesView, { model, state, dispatch, baseId: import_react5.default.useId(), t });
 }
+function SelectionFiles({ carriedLines, t }) {
+  const model = import_react5.default.useMemo(() => selectionFilesOf(carriedLines, t), [carriedLines, t]);
+  const [state, dispatch] = import_react5.default.useReducer(reduceFiles, void 0, createFilesState);
+  return h6(FilesView, { model, state, dispatch, baseId: import_react5.default.useId(), t });
+}
 function ReadFiles({ files, tiersByPath, t }) {
   const model = import_react5.default.useMemo(() => readFilesOf(files, t, { tiersByPath }), [files, tiersByPath, t]);
   const [state, dispatch] = import_react5.default.useReducer(reduceFiles, void 0, createFilesState);
@@ -21909,40 +21811,46 @@ function useElementWidth() {
 // dsh/src/client/monitor-recall-model.js
 var PERCENT3 = 100;
 var percentText = (ratio) => `${(Math.round(ratio * PERCENT3 * 10) / 10).toFixed(1)}%`;
-var isCount = (value) => Number.isSafeInteger(value) && value >= 0;
-var isRead = (value) => value !== null && typeof value === "object" && isCount(value.at) && isCount(value.seq);
-var isTarget = (value) => value !== null && typeof value === "object" && isCount(value.seq) && typeof value.type === "string" && (value.at === null || isCount(value.at)) && Array.isArray(value.reads) && value.reads.every(isRead);
-var isActivity = (value) => value !== null && typeof value === "object" && typeof value.covered === "boolean" && isCount(value.judged) && isCount(value.pure) && Array.isArray(value.targets) && value.targets.every(isTarget);
 function evidenceOf(result) {
   if (result === null || result === void 0) return { state: "pending" };
   if (result.kind !== "ready") return { state: "unavailable" };
-  const { activity, recall } = result.value ?? {};
-  return isActivity(activity) ? { state: "ready", activity, recall } : { state: "old" };
+  return { state: "ready", activity: result.value?.activity };
 }
 var hasFigures = (settlement) => settlement.rows.some((row2) => row2.saved !== null);
-var isPricing = (response2) => Array.isArray(response2?.attempts) && Number.isSafeInteger(response2.epoch) && response2.epoch >= 1 && isCount(response2.tailCalls);
 function settlementViewOf(listed, result) {
   const evidence = evidenceOf(result);
-  const response2 = result?.kind === "ready" ? result.value : void 0;
-  const base = isPricing(response2) ? settlementForSegment(response2.attempts, { epoch: response2.epoch, tailCalls: response2.tailCalls }) : listed ?? null;
-  const priced = base !== null && hasFigures(base);
-  const adjusted = priced && evidence.state === "ready";
-  const report = adjusted ? settlementWithRecall(base, evidence.recall) : base;
+  const answer = result?.kind === "ready" ? result.value : void 0;
+  if (answer === void 0) {
+    const base2 = listed ?? null;
+    return {
+      base: base2,
+      evidence,
+      report: base2,
+      priced: base2 !== null && hasFigures(base2),
+      adjusted: false,
+      curve: null,
+      response: null,
+      status: null
+    };
+  }
+  const { base, status } = answer;
+  const adjusted = status.priced && answer.report !== null;
   return {
     base,
     evidence,
-    report,
-    priced,
+    report: adjusted && answer.report.recall !== null ? answer.report : base,
+    priced: status.priced,
     adjusted,
-    curve: adjusted ? paybackCurveOf(report) : null,
-    response: response2 ?? null
+    curve: adjusted ? answer.curve : null,
+    response: answer,
+    status
   };
 }
 function compositionOf(report, adjusted) {
   const known = report.rows.filter((row2) => row2.saved !== null);
   const rebuild = known.reduce((sum, row2) => sum + row2.costRebuild, 0);
   const summary = known.reduce((sum, row2) => sum + row2.cost - row2.costRebuild, 0);
-  const recall = adjusted ? (report.recall?.requests ?? 0) - (report.recall?.overlap ?? 0) : null;
+  const recall = adjusted ? (report.recall?.requests ?? 0) - (report.recall?.overlap ?? 0) + (report.recall?.writes ?? 0) : null;
   const total = adjusted ? report.cost : null;
   const trusted = adjusted && Number.isFinite(total) && total > 0 && !report.recall?.partial;
   const shown = { rebuild: Math.round(rebuild), recall: recall === null ? null : Math.round(recall) };
@@ -21960,7 +21868,7 @@ function compositionOf(report, adjusted) {
   };
 }
 function shareOf(evidence) {
-  if (evidence.state !== "ready") return null;
+  if (evidence.state !== "ready" || evidence.activity === void 0) return null;
   const { covered, judged, pure } = evidence.activity;
   return covered && judged > 0 ? { pure, judged, percent: percentText(pure / judged) } : null;
 }
@@ -21982,7 +21890,7 @@ function linkOf(read, series) {
   return series?.calls.find((call) => call.seq === read.seq && call.stock !== null)?.at ?? null;
 }
 function targetGraphOf({ evidence, report }, series, width, t) {
-  if (evidence.state !== "ready" || report === null || report.rows.length === 0) return null;
+  if (evidence.state !== "ready" || evidence.activity === void 0 || report === null || report.rows.length === 0) return null;
   const plotWidth = Math.max(PLOT_WIDTH_MIN, width - 2 * PAD);
   const span = Math.max(1, report.steps);
   const stepX = (step) => round12(PAD + Math.max(step - 0.5, 0) / span * plotWidth);
@@ -21995,19 +21903,53 @@ function targetGraphOf({ evidence, report }, series, width, t) {
     const last = zones.at(-1);
     if (last === void 0 || zone.x - last.x >= last.label.length * CHAR_PX + LABEL_PAD) zones.push(zone);
   }
-  const rows = evidence.activity.targets.map((target) => {
+  const dotsOf = (reads) => {
+    const steps2 = /* @__PURE__ */ new Map();
+    for (const read of reads) if (!steps2.has(read.at)) steps2.set(read.at, { at: read.at, seq: read.seq, x: stepX(read.at), call: linkOf(read, series) });
+    return [...steps2.values()];
+  };
+  const events = evidence.activity.targets.map((target) => {
     const name = nameOf(target.type, t);
+    const dots = dotsOf(target.reads);
     return {
+      key: target.seq,
+      kind: "event",
       seq: target.seq,
       type: target.type,
       name,
-      count: target.reads.length,
+      title: t("monitor.recall.title", { seq: target.seq, name }),
+      count: dots.length,
       ring: target.at === null ? null : { at: target.at, x: stepX(target.at), zero: target.at <= firstEnd },
-      dots: target.reads.map((read) => ({ at: read.at, seq: read.seq, x: stepX(read.at), call: linkOf(read, series) })),
-      label: t("monitor.recall.row.label", { seq: target.seq, name, count: target.reads.length })
+      dots,
+      label: t("monitor.recall.row.label", { seq: target.seq, name, count: dots.length })
     };
   });
-  const repeated = evidence.activity.targets.filter((target) => new Set(target.reads.map((read) => zoneOf(read.at))).size > 1).length;
+  const pruned = (evidence.activity.pruned ?? []).flatMap((each2) => {
+    const ordinal = report.rows.find((row2) => row2.id === each2.attempt)?.ordinal;
+    const seal = seals.find((line) => line.ordinal === ordinal);
+    if (seal === void 0) return [];
+    const isFile = each2.kind === "file";
+    const name = isFile ? each2.path : each2.name;
+    const dots = dotsOf(each2.reads);
+    const params = isFile ? { path: name, ordinal } : { name, ordinal };
+    return [{
+      key: `${each2.kind}:${each2.carrier}:${each2.index}`,
+      kind: each2.kind,
+      name,
+      carrier: each2.carrier,
+      index: each2.index,
+      ordinal,
+      at: seal.at,
+      ...isFile ? { lines: each2.lines } : {},
+      count: dots.length,
+      ring: { at: seal.at, x: seal.x, zero: false },
+      dots,
+      label: t(`monitor.recall.row.label.${each2.kind}`, { ...params, count: dots.length }),
+      title: t(`monitor.recall.title.${each2.kind}`, params)
+    }];
+  });
+  const rows = [...events, ...pruned];
+  const repeated = rows.filter((row2) => new Set(row2.dots.map((dot) => zoneOf(dot.at))).size > 1).length;
   return {
     count: rows.length,
     repeated,
@@ -22020,16 +21962,32 @@ function targetGraphOf({ evidence, report }, series, width, t) {
     rows
   };
 }
+var rowOf2 = (graph, key) => graph?.rows.find((row2) => row2.key === key);
 function selectionOf(graph, seq, t) {
-  const row2 = graph?.rows.find((each2) => each2.seq === seq);
+  const row2 = rowOf2(graph, seq);
   if (row2 === void 0) return null;
+  const reads = row2.dots.map(({ at, call }) => ({ at, label: t("monitor.recall.read", { at }), call }));
+  if (row2.kind !== "event") {
+    return {
+      seq,
+      title: row2.title,
+      landing: t("monitor.recall.landing.sealed", { ordinal: row2.ordinal, at: row2.at }),
+      reads,
+      ...row2.kind === "file" ? { lines: { label: t("monitor.recall.lines"), numbers: row2.lines } } : {}
+    };
+  }
   let landing = t("monitor.recall.landing.unknown");
   if (row2.ring !== null) {
     const { at } = row2.ring;
     const zone = graph.seals.filter((seal) => seal.at < at).length;
     landing = row2.ring.zero ? t("monitor.recall.landing.zero", { at }) : t("monitor.recall.landing.at", { at, zone: graph.seals[zone - 1].ordinal });
   }
-  return { seq, title: t("monitor.recall.title", { seq, name: row2.name }), landing, reads: row2.dots.map(({ at, call }) => ({ at, label: t("monitor.recall.read", { at }), call })) };
+  return { seq, title: row2.title, landing, reads };
+}
+function linesTextOf(lines) {
+  if (!Array.isArray(lines) || lines.length === 0) return null;
+  const width = Math.max(...lines.map(({ number }) => String(number).length));
+  return lines.map(({ number, text }) => `${String(number).padStart(width)}  ${text}`).join("\n");
 }
 function excerptOf(text, limit) {
   if (typeof text !== "string" || text === "") return null;
@@ -22080,14 +22038,15 @@ function plotOf(row2, steps2) {
   const end = share(row2.follow);
   const plot = { end, diamond: null, surplus: null, missing: null, beyond: null, unbounded: false };
   const { needed } = row2;
-  if (needed === null) return plot;
-  if (needed === Infinity) return { ...plot, unbounded: true };
-  if (needed > steps2) return { ...plot, beyond: { left: end, label: String(needed) } };
-  const diamond = share(needed);
-  if (needed < row2.follow) return { ...plot, diamond, surplus: { left: diamond, width: roundTo(end - diamond, 3) } };
-  return { ...plot, diamond, missing: needed > row2.follow ? { left: end, width: roundTo(diamond - end, 3) } : null };
+  if (needed.state === "unknown") return plot;
+  if (needed.state === "never") return { ...plot, unbounded: true };
+  const count = needed.steps;
+  if (count > steps2) return { ...plot, beyond: { left: end, label: String(count) } };
+  const diamond = share(count);
+  if (count < row2.follow) return { ...plot, diamond, surplus: { left: diamond, width: roundTo(end - diamond, 3) } };
+  return { ...plot, diamond, missing: count > row2.follow ? { left: end, width: roundTo(diamond - end, 3) } : null };
 }
-var neededText = (row2) => row2.needed === null ? NOT_AVAILABLE : row2.needed === Infinity ? UNBOUNDED : String(row2.needed);
+var neededText = ({ needed }) => needed.state === "unknown" ? NOT_AVAILABLE : needed.state === "never" ? UNBOUNDED : String(needed.steps);
 var gapText = (row2) => row2.gap === null ? NOT_AVAILABLE : signedText(row2.gap, String);
 function shownCostOf(row2) {
   const cost = Math.round(row2.cost);
@@ -22095,10 +22054,10 @@ function shownCostOf(row2) {
   return { cost, summary: cost - rebuild, rebuild };
 }
 function labelOf(row2, t) {
-  const params = { ordinal: row2.ordinal, actual: t("monitor.payback.steps", { count: row2.follow }), needed: row2.needed === null || row2.needed === Infinity ? neededText(row2) : t("monitor.payback.steps", { count: row2.needed }) };
+  const params = { ordinal: row2.ordinal, actual: t("monitor.payback.steps", { count: row2.follow }), needed: row2.needed.state === "finite" ? t("monitor.payback.steps", { count: row2.needed.steps }) : neededText(row2) };
   return row2.gap === null ? t("monitor.payback.row.labelNoGap", params) : t("monitor.payback.row.label", { ...params, gap: signedText(row2.gap, String) });
 }
-function rowOf2(row2, steps2, t) {
+function rowOf3(row2, steps2, t) {
   return {
     ordinal: row2.ordinal,
     unknown: row2.saved === null,
@@ -22139,7 +22098,7 @@ function formulaRowsOf(base, { saved, cost, recall }, t, format) {
   ];
   const rows = [line("net", net, { saved: shownSaved, cost: shownCost })];
   if (recall === void 0) return rows;
-  const { withdrawn, residence, cutCredit, requests, overlap } = recall;
+  const { withdrawn, residence, cutCredit, requests, overlap, writes } = recall;
   const cut = Math.round(cutCredit);
   rows.push(
     line("saved", shownSaved, {
@@ -22151,8 +22110,9 @@ function formulaRowsOf(base, { saved, cost, recall }, t, format) {
     line("cost", shownCost, {
       base: format(base.cost),
       requests: format(requests),
-      overlap: format(overlap)
-    }, [base.cost, requests, overlap])
+      overlap: format(overlap),
+      writes: format(writes)
+    }, [base.cost, requests, overlap, writes])
   );
   return rows;
 }
@@ -22189,7 +22149,7 @@ function paybackModelOf(base, settlement, curve, t, current, evidence) {
     ],
     chart: { label: chartLabelOf(curve, recall, t, current), clippable: lowest.value < 0 && topOf(net) > CLIP_DEPTH_RATIO * -lowest.value },
     axis: { mid: String(Math.round(steps2 / 2)), end: t("monitor.payback.steps", { count: steps2 }) },
-    rows: settlement.rows.map((row2) => rowOf2(row2, steps2, t)),
+    rows: settlement.rows.map((row2) => rowOf3(row2, steps2, t)),
     appendix: {
       equations,
       head: TABLE_COLUMNS.map((column) => t(`monitor.payback.col.${column}`)),
@@ -23059,7 +23019,7 @@ function TargetTrack({ graph: g, row: row2 }) {
     g.seals.map((seal) => h10("line", { key: seal.ordinal, className: "sw-rc-seal", x1: seal.x, y1: 0, x2: seal.x, y2: TRACK_HEIGHT })),
     h10("line", { className: "sw-rc-rail", x1: g.plotLeft, y1: TRACK_HEIGHT / 2, x2: g.plotLeft + g.plotWidth, y2: TRACK_HEIGHT / 2 }),
     row2.dots.map((dot) => h10("circle", { key: dot.at, className: "sw-rc-dot", cx: dot.x, cy: TRACK_HEIGHT / 2, r: 3 })),
-    row2.ring === null ? null : h10("circle", { className: "sw-rc-ring", cx: row2.ring.x, cy: TRACK_HEIGHT / 2, r: 4.5 })
+    row2.ring === null ? null : h10("circle", { className: row2.kind === "event" ? "sw-rc-ring" : "sw-rc-ring sw-rc-pruned", cx: row2.ring.x, cy: TRACK_HEIGHT / 2, r: 4.5 })
   );
 }
 function TargetAxis({ graph: g, t }) {
@@ -23071,27 +23031,36 @@ function TargetAxis({ graph: g, t }) {
     g.zones.map((zone) => h10(Label, { key: zone.label, className: "sw-rc-lbl", x: zone.x + 3, y: AXIS_HEIGHT - 5 }, zone.label))
   );
 }
-function TargetText({ text, expanded, dispatch, t }) {
+function TargetText({ text, bodyOf, none, expanded, dispatch, t }) {
   if (text === null) return h10(Notice, { state: "recall-text-loading" }, t("monitor.recall.text.loading"));
   if (text.kind !== "ready") return h10(Notice, { state: "recall-text-failed" }, text.kind === "unavailable" ? t("monitor.detail.unavailable") : t("monitor.recall.text.failed", { message: text.message }));
-  const excerpt = excerptOf(text.value.text, EXCERPT_CHARS);
-  if (excerpt === null) return h10("p", { className: "sw-mon-note", "data-sw-recall-text": "none" }, t("monitor.recall.text.none"));
+  const body2 = bodyOf(text.value);
+  const excerpt = excerptOf(body2, EXCERPT_CHARS);
+  if (excerpt === null) return none === null ? null : h10("p", { className: "sw-mon-note", "data-sw-recall-text": "none" }, t(none));
   const count = Array.from(excerpt.text).length + excerpt.hidden;
   return h10(
     import_react9.default.Fragment,
     null,
-    h10("pre", { className: "sw-rc-text", "data-sw-recall-text": expanded || excerpt.hidden === 0 ? "whole" : "excerpt" }, expanded || excerpt.hidden === 0 ? text.value.text : `${excerpt.text}\u2026`),
+    h10("pre", { className: "sw-rc-text", "data-sw-recall-text": expanded || excerpt.hidden === 0 ? "whole" : "excerpt" }, expanded || excerpt.hidden === 0 ? body2 : `${excerpt.text}\u2026`),
     excerpt.hidden === 0 ? null : h10("button", { type: "button", className: "sw-rc-more", "aria-expanded": expanded, onClick: () => dispatch({ type: "expand" }) }, t(expanded ? "monitor.recall.text.collapse" : "monitor.recall.text.expand", { count }))
   );
 }
-function TargetPanel({ selection, state, text, dispatch, t }) {
+var eventText = (value) => value.text;
+var fileLines = (value) => linesTextOf(value.lines);
+function TargetPanel({ selection, kind, state, text, dispatch, t }) {
   return h10(
     "div",
     { className: "sw-rc-panel", "data-sw-target": selection.seq },
     h10("h4", { className: "sw-rc-title" }, selection.title),
     h10("p", { className: "sw-rc-landing" }, selection.landing),
-    h10(TargetText, { text, expanded: state.expanded, dispatch, t }),
-    selection.reads.length === 0 ? null : h10("ul", { className: "sw-rc-reads", "aria-label": t("monitor.recall.reads") }, selection.reads.map((read) => h10(
+    kind === "event" ? h10(TargetText, { text, bodyOf: eventText, none: "monitor.recall.text.none", expanded: state.expanded, dispatch, t }) : null,
+    kind === "file" ? h10(
+      import_react9.default.Fragment,
+      null,
+      h10("p", { className: "sw-rc-landing" }, selection.lines.label),
+      h10(TargetText, { text, bodyOf: fileLines, none: null, expanded: state.expanded, dispatch, t })
+    ) : null,
+    selection.reads.length === 0 ? null : h10("ul", { className: "sw-rc-reads", "aria-label": t(kind === "event" ? "monitor.recall.reads" : "monitor.recall.reads.pruned") }, selection.reads.map((read) => h10(
       "li",
       { key: read.at },
       read.call === null ? h10("span", { className: "sw-rc-read" }, read.label) : h10("button", { type: "button", className: "sw-rc-read", "aria-label": t("monitor.recall.read.call", { at: read.at, call: read.call }), onClick: () => dispatch({ type: "cursor", at: read.call }) }, read.label)
@@ -23100,6 +23069,7 @@ function TargetPanel({ selection, state, text, dispatch, t }) {
 }
 function TargetSection({ graph, state, text, dispatch, graphRef, t }) {
   const selection = selectionOf(graph, state.target, t);
+  const pruned = graph.rows.some((row2) => row2.kind !== "event");
   return h10(
     "section",
     { className: "sw-rc", "aria-label": t("monitor.recall.heading") },
@@ -23115,18 +23085,18 @@ function TargetSection({ graph, state, text, dispatch, graphRef, t }) {
       h10(TargetAxis, { graph, t }),
       h10("ul", { className: "sw-rc-list", "aria-label": t("monitor.recall.heading") }, graph.rows.map((row2) => h10(
         "li",
-        { key: row2.seq },
+        { key: row2.key },
         h10(
           "button",
           {
             type: "button",
             className: "sw-rc-row",
-            "data-seq": row2.seq,
-            "aria-pressed": state.target === row2.seq,
+            [row2.kind === "event" ? "data-seq" : "data-key"]: row2.key,
+            "aria-pressed": state.target === row2.key,
             "aria-label": row2.label,
-            onClick: () => dispatch({ type: "target", seq: row2.seq })
+            onClick: () => dispatch({ type: "target", seq: row2.key })
           },
-          h10("span", { className: "sw-rc-name" }, t("monitor.recall.title", { seq: row2.seq, name: row2.name }), h10("small", null, t("monitor.recall.row.count", { count: row2.count }))),
+          h10("span", { className: "sw-rc-name" }, row2.title, h10("small", null, t("monitor.recall.row.count", { count: row2.count }))),
           h10(TargetTrack, { graph, row: row2 })
         )
       ))),
@@ -23140,10 +23110,11 @@ function TargetSection({ graph, state, text, dispatch, graphRef, t }) {
         h10("i", { className: "sw-rc-key sw-rc-seal-key" }),
         t("monitor.recall.legend.seal"),
         h10("i", { className: "sw-rc-key sw-rc-zero-key" }),
-        t("monitor.recall.legend.zero")
+        t("monitor.recall.legend.zero"),
+        ...pruned ? [h10("i", { className: "sw-rc-key sw-rc-pruned-key" }), t("monitor.recall.legend.pruned")] : []
       )
     ),
-    selection === null ? null : h10(TargetPanel, { selection, state, text, dispatch, t })
+    selection === null ? null : h10(TargetPanel, { selection, kind: rowOf2(graph, state.target).kind, state, text, dispatch, t })
   );
 }
 function Note({ state, dispatch, t }) {
@@ -23183,10 +23154,10 @@ function useAmberLine(session, epoch) {
 var NO_TARGET = Object.freeze({ selected: null, result: null });
 var noSubscription = () => () => {
 };
-function useTargetReader(monitor, cut) {
+function useRowReader(monitor, cut, method) {
   const reader = import_react9.default.useMemo(
-    () => monitor === void 0 || !Number.isSafeInteger(cut?.segment) || !Number.isSafeInteger(cut?.through) ? null : monitor.settlementTarget({ segment: cut.segment, through: cut.through }),
-    [monitor, cut?.segment, cut?.through]
+    () => monitor === void 0 || !Number.isSafeInteger(cut?.segment) || !Number.isSafeInteger(cut?.through) ? null : monitor[method]({ segment: cut.segment, through: cut.through }),
+    [monitor, method, cut?.segment, cut?.through]
   );
   const read = () => reader?.state ?? NO_TARGET;
   return { reader, read: import_react9.default.useSyncExternalStore(reader?.subscribe ?? noSubscription, read, read) };
@@ -23201,19 +23172,28 @@ function ContextReport({ model, current, monitor, t }) {
   const [chartRef, width] = useElementWidth();
   const [lamRef, lamWidth] = useElementWidth();
   const [graphRef, graphWidth] = useElementWidth();
-  const { reader, read } = useTargetReader(monitor, model.view.response?.cut);
+  const cut = model.view.response?.cut;
+  const texts = useRowReader(monitor, cut, "settlementTarget");
+  const lines = useRowReader(monitor, cut, "settlementPruned");
   const graph = targetGraphOf(model.view, model.stock === null ? null : model.stock.series, graphWidth, t);
-  const chosen = selectionOf(graph, state.target, t) === null ? null : state.target;
+  const row2 = rowOf2(graph, state.target);
+  const event = row2?.kind === "event" ? row2 : null;
+  const file = row2?.kind === "file" ? row2 : null;
   import_react9.default.useEffect(() => {
-    reader?.select(chosen);
-  }, [reader, chosen]);
+    texts.reader?.select(event?.key ?? null);
+  }, [texts.reader, event?.key]);
+  import_react9.default.useEffect(() => {
+    lines.reader?.select(file?.key ?? null, file === null ? void 0 : { carrier: file.carrier, file: file.index });
+  }, [lines.reader, file?.key]);
+  const chosen = event ?? file;
+  const reader = event === null ? lines : texts;
   const notice2 = h10(
     import_react9.default.Fragment,
     null,
     current && model.stock === null ? h10(Notice, { state: "current-stock-unavailable" }, t("monitor.settlement.current.stockUnavailable")) : null,
     h10(RecallNotice, { evidence: model.view.evidence, partial: model.recallPartial, priced: model.priced, t })
   );
-  return h10(ContextView, { model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice: notice2, text: read.selected === chosen ? read.result : null, t });
+  return h10(ContextView, { model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice: notice2, text: chosen !== null && reader.read.selected === chosen.key ? reader.read.result : null, t });
 }
 
 // dsh/src/client/monitor-drawer.js
@@ -23280,10 +23260,10 @@ var outcomeFactsOf = (row2, t) => [
   ...row2.call.thrown === null ? [] : [[t("monitor.overview.thrown"), h11(Pre, null, row2.call.thrown)]]
 ];
 var finishFactOf = (call, t) => [t("monitor.overview.finish"), call.finish ?? h11(Missing, { t })];
-function OverviewPage({ detail, payback = /* @__PURE__ */ new Map(), t }) {
+function OverviewPage({ detail, payback = {}, t }) {
   const { row: row2, ids, request } = detail;
   const status = shownStatusOf(row2, payback);
-  const progress = payback.get(row2.id);
+  const progress = payback[row2.id];
   const entries = [
     statusFactOf(status, t),
     ...row2.status === "committed" ? [[t("monitor.overview.payback"), Number.isFinite(progress) ? `${progress}%` : NOT_AVAILABLE]] : [],
@@ -23418,8 +23398,13 @@ function SummariesPage({ detail, monitor, attemptId, t }) {
 }
 function CarriedPage({ detail, t }) {
   if (detail.row.status !== "committed") return h11(Notice, { state: "carried-pending" }, t("monitor.carried.pending"));
-  if (detail.carried === null) return h11(Notice, { state: "carried-none" }, t("monitor.carried.none"));
-  return h11(CarriedFiles, { carried: detail.carried, t });
+  if (detail.carried === null && detail.carriedLines === null) return h11(Notice, { state: "carried-none" }, t("monitor.carried.none"));
+  return h11(
+    import_react10.default.Fragment,
+    null,
+    detail.carried === null ? null : h11(CarriedFiles, { carried: detail.carried, t }),
+    detail.carriedLines === null ? null : h11(Section, { name: "selection", title: t("monitor.carried.lines.title") }, h11(SelectionFiles, { carriedLines: detail.carriedLines, t }))
+  );
 }
 function QuotePage({ detail, t }) {
   if (detail.quote === null || detail.quote === void 0) return h11(Notice, { state: "quote-none" }, t("monitor.quote.none"));
@@ -23720,12 +23705,12 @@ var CURRENT_SETTLEMENT_PAGES = {
 function CurrentSettlementDetail({ result, monitor, t }) {
   return h11(DetailBody, { result, t, render: () => {
     const view = settlementViewOf(null, result);
-    if (view.base.count === 0) return h11(Notice, { state: "current-empty" }, t("monitor.settlement.current.empty"));
-    if (!view.priced) return h11(Notice, { state: "current-pending" }, t("monitor.settlement.recall.unpriced"));
+    if (!view.status.sealed) return h11(Notice, { state: "current-empty" }, t("monitor.settlement.current.empty"));
+    if (!view.status.priced) return h11(Notice, { state: "current-pending" }, t("monitor.settlement.recall.unpriced"));
     return h11(
       import_react10.default.Fragment,
       null,
-      view.base.rows.some((row2) => row2.saved === null) ? h11(Notice, { state: "current-partial" }, t("monitor.settlement.current.partial")) : null,
+      view.status.partial ? h11(Notice, { state: "current-partial" }, t("monitor.settlement.current.partial")) : null,
       h11(PagedDetail, { pages: CURRENT_SETTLEMENT_PAGES, first: "payback", labels: "monitor.settlementPage", view, monitor, t })
     );
   } });
@@ -23972,7 +23957,7 @@ function MonitorDrawer({ state, monitor, session, ordinals, payback, handoffs = 
     title = t("monitor.toolbar.currentFiles");
     body2 = h12(CurrentFilesDetail, { key: identity, result: selected.result, t });
   } else if (kind === "settlement") {
-    const settlement = settlements.get(handoffId);
+    const settlement = settlements[handoffId];
     title = t("monitor.drawer.settlement", { epoch: settlement === void 0 ? NOT_AVAILABLE : settlement.epoch });
     subtitle = h12("p", { className: "sw-mon-drawer-sub" }, t("monitor.drawer.handoffId", { id: handoffId }));
     body2 = h12(SettlementDetail, { key: identity, settlement, handoffId, monitor, session, t });
@@ -24059,7 +24044,7 @@ function MonitorToolbar({ filter, dispatch, openCurrent, currentOpen = false, op
 }
 var hasSelectableEvents = ({ attempts, handoffs, scores, gates }) => attempts.length > 0 || handoffs.length > 0 || scores.length > 0 || gates.length > 0;
 var hasAnyEvent = (rows) => rows.walletAlerts.length > 0 || hasSelectableEvents(rows);
-function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlerts = [], listNotice = null, monitor, session, state, dispatch, t }) {
+function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlerts = [], computed = { payback: {}, settlements: {} }, listNotice = null, monitor, session, state, dispatch, t }) {
   const paneRef = import_react11.default.useRef(null);
   const placed = import_react11.default.useRef(false);
   const groups = { attempts, handoffs, scores, gates, walletAlerts };
@@ -24107,7 +24092,7 @@ function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlert
   const shown = visibleGroups(attempts, handoffs, state.filter);
   const expanded = shown.attempts.filter((attempt) => isOpen(state, attempt.id) && attempt.status === "committed" && (!state.filter.warned || hasSlotWarnings(attempt))).map((attempt) => attempt.id);
   const expandedHandoffs = shown.handoffs.filter((handoff) => isOpen(state, handoff.id)).map((handoff) => handoff.id);
-  const rows = flattenRows(attempts, useLists(monitor, SLOT_LISTS, expanded), state, handoffs, useLists(monitor, TURN_LISTS, expandedHandoffs), scores, walletAlerts, gates);
+  const rows = flattenRows(attempts, useLists(monitor, SLOT_LISTS, expanded), state, handoffs, useLists(monitor, TURN_LISTS, expandedHandoffs), scores, walletAlerts, gates, computed);
   return h12(
     import_react11.default.Fragment,
     null,
@@ -24125,18 +24110,18 @@ function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlert
           if (event.target === event.currentTarget) dispatch({ type: "clear" });
         }
       }, listNotice ?? (rows.length === 0 ? h12(Notice, { state: "filter-empty" }, t("monitor.filter.empty")) : h12(MonitorList, { rows, selected: state.selected?.identity ?? null, now, dispatch, t }))),
-      hasSelectableEvents(groups) || currentOpen || currentFilesOpen ? h12(MonitorDrawer, { state, monitor, session, ordinals: ordinalsOf(attempts), payback: paybackOf(attempts, handoffs), handoffs, scores, gates, walletAlerts, settlements: settlementsOf(attempts, handoffs), now, dispatch, t }) : null
+      hasSelectableEvents(groups) || currentOpen || currentFilesOpen ? h12(MonitorDrawer, { state, monitor, session, ordinals: ordinalsOf(attempts), payback: computed.payback, handoffs, scores, gates, walletAlerts, settlements: computed.settlements, now, dispatch, t }) : null
     )
   );
 }
 function MonitorContent({ monitor, session, t }) {
   const [state, dispatch] = import_react11.default.useReducer(reduceView, void 0, createViewState);
   const rows = useResult(monitor.rows);
-  const { attempts = [], handoffs = [], scores = [], gates = [], walletAlerts = [] } = rows ?? {};
+  const { attempts = [], handoffs = [], scores = [], gates = [], walletAlerts = [], payback = {}, settlements = {} } = rows ?? {};
   const groups = { attempts, handoffs, scores, gates, walletAlerts };
   const notice2 = rows?.kind === "ready" ? hasAnyEvent(groups) ? null : "empty" : rows?.kind ?? "loading";
   const listNotice = notice2 === null ? null : h12(Notice, { state: `rows-${notice2}` }, t(`monitor.rows.${notice2}`, notice2 === "unreachable" ? { message: rows.message } : void 0));
-  return h12(MonitorSplit, { ...groups, listNotice, monitor, session, state, dispatch, t });
+  return h12(MonitorSplit, { ...groups, computed: { payback, settlements }, listNotice, monitor, session, state, dispatch, t });
 }
 function InnerCompactionView({ sessionId, monitor, session, t }) {
   return h12(
@@ -26591,6 +26576,7 @@ body {
 /* \u2500\u2500 Reduced motion \u2500\u2500\u2500 */
 @media (prefers-reduced-motion: reduce) {
   .sw-drawer,
+  .sw-drawer.sw-drawer-open,
   .sw-drawer-scrim {
     transition: none;
   }
@@ -29375,6 +29361,10 @@ ${lampZoneRules("[data-sw-monitor] .sw-mon-meta-item")}
 [data-sw-monitor] .sw-rc-dot {
   fill: var(--dsw-alias-label-primary);
 }
+[data-sw-monitor] .sw-rc-ring.sw-rc-pruned {
+  stroke: var(--dsw-alias-label-tertiary);
+  stroke-dasharray: 2.5 2;
+}
 [data-sw-monitor] .sw-rc-list {
   margin: 2px 0 0;
   padding: 0;
@@ -29440,6 +29430,10 @@ ${lampZoneRules("[data-sw-monitor] .sw-mon-meta-item")}
 [data-sw-monitor] .sw-rc-dot-key {
   border-radius: 50%;
   background: var(--dsw-alias-label-primary);
+}
+[data-sw-monitor] .sw-rc-pruned-key {
+  border: 1.75px dashed var(--dsw-alias-label-tertiary);
+  border-radius: 50%;
 }
 [data-sw-monitor] .sw-rc-seal-key {
   width: 1px;

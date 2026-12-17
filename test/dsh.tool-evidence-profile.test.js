@@ -9,15 +9,30 @@ import { bashFeature } from '../lib/bash-feature.js';
 import { createResourceAttribution } from '../lib/resource-attribution.js';
 import { fingerprintOf, normalizeLine } from '../lib/line-align.js';
 import {
-  CWD, LIMITS, OTHER_MODEL, resolveModelPolicy, dshRig, dshObservations, treeOf, makeEngine, stepOf, rowOf,
+  CWD, LIMITS, OTHER_MODEL, dshRig, dshObservations, treeOf, makeEngine, stepOf, rowOf,
 } from './helpers/attribution-fixtures.js';
 
-// The same call through the interpreter over a tree that holds nothing, so no line is matched.
-function currentOf({ use, result }, rigOptions) {
-  const { interpreter, context } = dshRig(rigOptions);
-  const used = interpreter.interpretToolUse(use, context, {});
-  return { used, done: interpreter.completeToolResult(used.pending, result, context, {}) };
+// One call through the Surface Projection of `rig` and the Measurement Projection beside it: what the Engine takes of it (`effects`, `residuals`),
+// the completion the surface stated (`fact`) and the Segment Telemetry the call gave its step (`telemetry`, `used` that of the use alone).
+// `options` are those of `rig.paired`: the store of the surface.
+function runCall({ use, result }, rig, options) {
+  const alone = rig.paired();
+  alone.project(use);
+  const paired = rig.paired(options);
+  const projected = [use, result].map(observation => paired.project(observation));
+  const records = projected.flatMap(({ records: stated }) => stated);
+  const strip = type => records.filter(record => record.type === type).map(({ type: _type, ...rest }) => rest);
+  return {
+    effects: strip('effect'),
+    residuals: strip('residual'),
+    fact: projected.flatMap(({ facts }) => facts).find(({ kind }) => kind === 'completion'),
+    used: alone.sidecarOf(use.messageId),
+    telemetry: paired.sidecarOf(use.messageId),
+  };
 }
+
+// The same call over the rig `rigOptions` make: with no files, a tree that holds nothing, so no line is matched.
+const currentOf = (call, rigOptions) => runCall(call, dshRig(rigOptions));
 
 const SKILL_TEXT = [
   '<skill_content name="tdd">', '<skill_resources>', '</skill_resources>', '',
@@ -34,50 +49,45 @@ describe('the skill call', () => {
     impacts: [{ resourceKey: 'skill:tdd', mutation: { kind: 'replace-fragments', fragments: [{ key: 1, tokens }] } }],
   }];
 
-  test('is priced from its result text with the framing overhead, gets its path event and arms no continuation', () => {
+  test('is priced from its result text with the framing overhead and gets its path event', () => {
     const call = dshObservations({ name: 'skill', args: { name: 'tdd' }, text: SKILL_TEXT });
     const current = currentOf(call);
-    assert.equal(current.done.effects[0].impacts[0].resourceKey, 'skill:tdd');
-    assert.deepEqual(current.done.effects, SKILL_EFFECT(41.75, 81.75));
-    assert.deepEqual(current.done.residuals, []);
-    assert.deepEqual(current.done.telemetry, {
-      toolUseId: call.use.toolUseId,
-      issuingStepId: call.use.messageId,
+    assert.equal(current.effects[0].impacts[0].resourceKey, 'skill:tdd');
+    assert.deepEqual(current.effects, SKILL_EFFECT(41.75, 81.75));
+    assert.deepEqual(current.residuals, []);
+    assert.deepEqual([current.fact.toolUseId, current.fact.issuingStepId], [call.use.toolUseId, call.use.messageId]);
+    assert.deepEqual(current.telemetry, {
+      toolCalls: 1,
       loadToken: null,
       pathEvents: [{ path: 'skill:tdd', rawPath: 'skill:tdd', toolType: 'skill', isFullRead: 1 }],
     });
-    assert.deepEqual(current.used.telemetry, {
-      toolUseId: call.use.toolUseId, issuingStepId: call.use.messageId, loadToken: null, pathEvents: [],
-    });
-    assert.equal(current.done.skillContinuation, null);
+    assert.deepEqual(current.used, { toolCalls: 1, loadToken: null, pathEvents: [] });
   });
 
   test('is priced under the policy of the model that issued it', () => {
     const call = dshObservations({ name: 'skill', args: { name: 'tdd' }, text: SKILL_TEXT, model: OTHER_MODEL });
-    assert.deepEqual(currentOf(call).done.effects, SKILL_EFFECT(83.5, 123.5));
+    assert.deepEqual(currentOf(call).effects, SKILL_EFFECT(83.5, 123.5));
   });
 
-  test('an errored skill call produces no effect, residual or continuation', () => {
+  test('an errored skill call produces no effect or residual', () => {
     const call = dshObservations({
       name: 'skill', args: { name: 'nope' }, text: 'Error: skill "nope" is unknown or no longer available', isError: true,
     });
-    const nothing = { effects: [], residuals: [], skillContinuation: null };
-    const { done } = currentOf(call);
-    assert.deepEqual({ effects: done.effects, residuals: done.residuals, skillContinuation: done.skillContinuation }, nothing);
-    assert.deepEqual(done.telemetry.pathEvents, []);
+    const current = currentOf(call);
+    assert.deepEqual([current.effects, current.residuals], [[], []]);
+    assert.deepEqual(current.telemetry.pathEvents, []);
   });
 
   test('never reaches the matcher and neither recalls nor writes a record', () => {
     const asked = [];
-    const { interpreter, context } = dshRig({ attribute: (args) => { asked.push(args); throw new Error('the matcher was asked'); } });
+    const rig = dshRig({ attribute: (args) => { asked.push(args); throw new Error('the matcher was asked'); } });
     const touched = [];
-    const frameCtx = {
+    const call = dshObservations({ name: 'skill', args: { name: 'tdd' }, text: SKILL_TEXT });
+    const current = runCall(call, rig, {
       recall: (toolUseId) => { touched.push(['recall', toolUseId]); return null; },
       remember: (toolUseId) => touched.push(['remember', toolUseId]),
-    };
-    const { use, result } = dshObservations({ name: 'skill', args: { name: 'tdd' }, text: SKILL_TEXT });
-    const { pending } = interpreter.interpretToolUse(use, context, { frameCtx });
-    interpreter.completeToolResult(pending, result, context, { frameCtx });
+    });
+    assert.equal(current.effects.length, 1, 'the call is completed');
     assert.deepEqual([asked, touched], [[], []]);
   });
 
@@ -90,21 +100,6 @@ describe('the skill call', () => {
     );
   });
 
-  test('a profile that reads the payload gets a continuation from a successful call and none from an errored one', () => {
-    const profile = { ...dshToolEvidenceProfile, interpretSkillPayload: () => null };
-    const { interpreter, context } = dshRig({ profile });
-    const run = (call) => {
-      const { pending } = interpreter.interpretToolUse(call.use, context, {});
-      return interpreter.completeToolResult(pending, call.result, context, {});
-    };
-    const ok = run(dshObservations({ name: 'skill', args: { name: 'tdd' }, text: SKILL_TEXT }));
-    assert.deepEqual(Object.keys(ok.skillContinuation).sort(), ['issuingPolicy', 'resourceKey']);
-    assert.equal(ok.skillContinuation.resourceKey, 'skill:tdd');
-    assert.deepEqual(ok.skillContinuation.issuingPolicy, resolveModelPolicy('model-a'));
-    assert.equal(run(dshObservations({ name: 'skill', args: { name: 'tdd' }, text: 'Error: gone', isError: true })).skillContinuation, null);
-    assert.equal(run(dshObservations({ name: 'bash', args: { command: 'ls' }, text: 'a' })).skillContinuation, null);
-  });
-
   test('a result given as content blocks is priced like the string of the same text', () => {
     const call = dshObservations({ name: 'skill', args: { name: 'tdd' }, text: 'first half\n\nsecond half' });
     const blocks = [
@@ -113,13 +108,13 @@ describe('the skill call', () => {
       { type: 'text', text: 'second half' },
     ];
     const fromBlocks = currentOf({ use: call.use, result: { ...call.result, content: blocks } });
-    assert.deepEqual(fromBlocks.done.effects, currentOf(call).done.effects);
+    assert.deepEqual(fromBlocks.effects, currentOf(call).effects);
   });
 
   test('a skill call that names no skill has no resource, so its text is residual like any other tool\'s', () => {
-    const { done } = currentOf(dshObservations({ name: 'skill', args: {}, text: 'no such skill' }));
-    assert.deepEqual(done.effects, []);
-    assert.deepEqual(done.residuals, [{
+    const current = currentOf(dshObservations({ name: 'skill', args: {}, text: 'no such skill' }));
+    assert.deepEqual(current.effects, []);
+    assert.deepEqual(current.residuals, [{
       groupKey: 'skill', weight: '{}'.length + 'no such skill'.length, hadError: false, meta: { kind: 'tool', detail: '' },
     }]);
   });
@@ -165,12 +160,13 @@ describe('residual naming', () => {
       const observations = dshObservations(call);
       const current = currentOf(observations);
       const label = `${call.name}: ${JSON.stringify(call.args)}`;
-      assert.deepEqual(current.done.residuals, [expected], label);
-      assert.deepEqual(current.done.effects, [], label);
+      assert.deepEqual(current.residuals, [expected], label);
+      assert.deepEqual(current.effects, [], label);
       const { toolUseId, messageId } = observations.use;
-      const telemetry = { toolUseId, issuingStepId: messageId, loadToken: null, pathEvents: [] };
-      assert.deepEqual(current.done.telemetry, telemetry, label);
-      assert.deepEqual(current.used.telemetry, telemetry, label);
+      assert.deepEqual([current.fact.toolUseId, current.fact.issuingStepId], [toolUseId, messageId], label);
+      const telemetry = { toolCalls: 1, loadToken: null, pathEvents: [] };
+      assert.deepEqual(current.telemetry, telemetry, label);
+      assert.deepEqual(current.used, telemetry, label);
       // The interpreter, not the profile, reads an input that is null as an empty one.
       assert.deepEqual(
         dshToolEvidenceProfile.residualIdentity(call.name, observations.use.input ?? {}),
@@ -196,17 +192,17 @@ describe('residual naming', () => {
 
   test('arguments that are raw text are named from the tool alone and weigh as the text they are', () => {
     const raw = '{"command": "npm te';
-    const { done } = currentOf(dshObservations({ name: 'bash', args: raw, text: 'ok' }));
-    assert.deepEqual(done.residuals, [{
+    const { residuals } = currentOf(dshObservations({ name: 'bash', args: raw, text: 'ok' }));
+    assert.deepEqual(residuals, [{
       groupKey: '(bash)', weight: raw.length + 'ok'.length, hadError: false, meta: { kind: 'bash', detail: '' },
     }]);
   });
 
   test('an errored call keeps its residual and marks hadError', () => {
     const call = dshObservations({ name: 'bash', args: { command: 'npm test' }, text: 'Error: spawn /bin/bash ENOENT', isError: true });
-    const [residual] = currentOf(call).done.residuals;
+    const [residual] = currentOf(call).residuals;
     assert.equal(residual.hadError, true);
-    assert.deepEqual(currentOf(call).done.residuals, [{
+    assert.deepEqual(currentOf(call).residuals, [{
       groupKey: 'npm test', weight: 51, hadError: true, meta: { kind: 'bash', detail: '' },
     }]);
   });
@@ -227,7 +223,7 @@ describe('load handoff', () => {
       const observations = dshObservations(call);
       const current = currentOf(observations);
       const label = `${call.name}: ${call.text}`;
-      assert.deepEqual({ atUse: current.used.telemetry.loadToken, atResult: current.done.telemetry.loadToken }, expected, label);
+      assert.deepEqual({ atUse: current.used.loadToken, atResult: current.fact.loadToken }, expected, label);
     }
   });
 
@@ -238,8 +234,8 @@ describe('load handoff', () => {
       { type: 'image', source: { data: 'x'.repeat(64) } },
       { type: 'text', text: '"paths":[]}' },
     ];
-    assert.equal(currentOf(call).done.telemetry.loadToken, 'lt-block');
-    assert.equal(currentOf({ use: call.use, result: { ...call.result, content: blocks } }).done.telemetry.loadToken, 'lt-block');
+    assert.equal(currentOf(call).fact.loadToken, 'lt-block');
+    assert.equal(currentOf({ use: call.use, result: { ...call.result, content: blocks } }).fact.loadToken, 'lt-block');
   });
 
   test('isLoadHandoffTool takes the bare tool and a namespaced one', () => {
@@ -272,10 +268,9 @@ describe('over the real matcher', () => {
 
   // The read call run once against `rig`, offering what it records to `kept`.
   function readOnce(rig, kept = [], recalled = null) {
-    const frameCtx = { recall: () => recalled, remember: (toolUseId, record) => kept.push([toolUseId, record]) };
-    const { use, result } = dshObservations({ name: 'read', args: READ_ARGS, text: READ_TEXT });
-    const { pending } = rig.interpreter.interpretToolUse(use, rig.context, { frameCtx });
-    return rig.interpreter.completeToolResult(pending, result, rig.context, { frameCtx });
+    const call = dshObservations({ name: 'read', args: READ_ARGS, text: READ_TEXT });
+    const current = runCall(call, rig, { recall: () => recalled, remember: (toolUseId, record) => kept.push([toolUseId, record]) });
+    return { ...current, pathEvents: current.telemetry.pathEvents };
   }
 
   test('a read result attributes to the lines of the file it names, the envelope and the input staying residual', () => {
@@ -294,7 +289,7 @@ describe('over the real matcher', () => {
       hadError: false,
       meta: { kind: 'tool', detail: '' },
     }]);
-    assert.deepEqual(done.telemetry.pathEvents, [{ path: A_JS, rawPath: A_JS, toolType: 'read', isFullRead: 1 }]);
+    assert.deepEqual(done.pathEvents, [{ path: A_JS, rawPath: A_JS, toolType: 'read', isFullRead: 1 }]);
     const [fpOne, fpTwo] = ['const a = 1;', 'export default a;'].map(line => fingerprintOf(normalizeLine(line)));
     assert.deepEqual(kept[0][1].effects, [{
       access: 'read',
@@ -325,7 +320,7 @@ describe('over the real matcher', () => {
     assert.deepEqual(reads, []);
     assert.deepEqual(replayed.effects, live.effects);
     assert.deepEqual(replayed.residuals, live.residuals);
-    assert.deepEqual(replayed.telemetry.pathEvents, live.telemetry.pathEvents);
+    assert.deepEqual(replayed.pathEvents, live.pathEvents);
 
     // Without the record the same rig matches against the tree it has, which no longer holds the file.
     const unrecorded = readOnce(rebuilt);

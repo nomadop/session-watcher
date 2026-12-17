@@ -119,11 +119,13 @@ test('GC 同事务：turn_note 清理失败时，过期 handoff 的删除随之�
   store.insertHandoff(handoff({ sessionId: 'sess-B', loadToken: 'tok-b-expired', createdAt: expiredAt }));
   store.upsertTurnNotes([row({ sourceSessionId: 'sess-B', anchorUuid: 'b1', note: 'gone 词' })]);
   const orig = store._stmts.deleteTurnNotesIfNoHandoff;
-  // The stub stands in for a prepared statement deleteSession runs too, so it is not scoped to the
-  // sweep's retirement seam. This case is safe only because no sessions row is seeded here, so the
-  // sweep's expired-session loop never reaches _cascadeDelete; a case that seeds an expired session
-  // would break this one over a path it does not test.
-  store._stmts.deleteTurnNotesIfNoHandoff = { run() { throw new Error('injected turn_note GC failure'); } };
+  // The failure lands after the real delete has removed the note, so the note's survival below can
+  // only come from the rollback. The wrapper stands in for a prepared statement deleteSession runs too;
+  // this case is safe only because no sessions row is seeded here, so the sweep's expired-session loop
+  // never reaches _cascadeDelete.
+  store._stmts.deleteTurnNotesIfNoHandoff = {
+    run(...args) { orig.run(...args); throw new Error('injected turn_note GC failure'); },
+  };
   try {
     store.sweep(maxAgeMs, { now });     // swallowed by sweep's own guard — GC never aborts a sweep
   } finally {

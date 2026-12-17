@@ -142,7 +142,7 @@ export function PaybackView({ model, state, dispatch, width, chartRef, notice, t
 }
 
 /**
- * The payback page reads the same answer as the context page from the closed segment's settlement resource and prices from it (`settlementViewOf`); the list's settlement stands only where the answer holds no pricing inputs, and only an adjusted report has figures.
+ * The payback page reads the same answer as the context page from the closed segment's settlement resource and shows what the host priced in it (`settlementViewOf`); the list's settlement stands only until the answer comes, and only an adjusted report has figures.
  */
 export function PaybackPage({ settlement, monitor, handoffId, t }) {
   const result = useSettlementResult(monitor, handoffId);

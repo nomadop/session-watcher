@@ -25,6 +25,12 @@ test('the host floor is the one `engines.dsh` declares, every @deepseek-ai/dsh-*
   }
 });
 
+test('the host folds the surface of a log through @deepseek-ai/dsh-session-format-catalog, a required peer at the host floor', () => {
+  const name = '@deepseek-ai/dsh-session-format-catalog';
+  assert.equal(manifest.peerDependencies[name], manifest.engines.dsh);
+  assert.equal(manifest.peerDependenciesMeta?.[name], undefined, 'the host has no surface without it');
+});
+
 test("the version is the root package's", () => {
   assert.equal(manifest.version, rootManifest.version);
 });

@@ -25,7 +25,7 @@ const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
 
 // The Claude Code set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
 const EXPECTED_TOOLS = [
-  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'history_grep', 'history_locate', 'history_notes', 'lineage_headlines', 'prepare_handoff',
+  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'history_grep', 'history_locate', 'history_notes', 'history_topics', 'lineage_headlines', 'prepare_handoff',
   'submit_turn_notes',
   'watcher_status',
 ];
@@ -267,7 +267,9 @@ test('the plugin loads on a real context, measures an appended session, serves i
 // ── The shipped entry on a real Cordis context ───────────────────────────────
 
 const shippedSkip = skip || shippedEntrySkip(CHECKOUT);
-const runShipped = (t, scenario) => runShippedScenario(t, scenario, CHECKOUT);
+// The child asserts the host wrote nothing to stderr; a Node that still warns on `node:sqlite` writes its
+// ExperimentalWarning there, which is no host diagnostic.
+const runShipped = (t, scenario) => runShippedScenario(t, scenario, CHECKOUT, { env: { NODE_OPTIONS: '--disable-warning=ExperimentalWarning' } });
 
 const SHIPPED = { skip: shippedSkip, timeout: 90_000 };
 
@@ -293,6 +295,10 @@ test('disposing the mode\'s child clears the reader and removes the listeners it
 
 test('publishing the mode reader and clearing it each emit every listed session\'s id on the events route, a session whose measurement failed among them, and turn/start emits its session\'s id without a measurement frame', SHIPPED, (t) => {
   runShipped(t, 'frames');
+});
+
+test('the built entry\'s table, told the surface kit, emits a frame for an event that changes only the surface: a single-node system replacement signals its session', SHIPPED, (t) => {
+  runShipped(t, 'surface-kit');
 });
 
 test('on the real projection registry and sessions, blank selections emit their session frame and the reads show off, on, off, unlocked, while a locked, unavailable or malformed selection answers its failure with no record appended and no frame emitted', SHIPPED, (t) => {

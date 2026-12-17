@@ -16,6 +16,7 @@ export async function targetOf(fs, key, signal) {
  * The version is taken before the read: a file rewritten in between fails a later `edit` as stale, where a version taken after it would let the edit overwrite lines the agent never saw.
  * A key the backend does not map, a `resolve` or `stat` that throws or finds nothing, and an unreadable file record no observation; the read is answered all the same, as the tree answers it.
  * `displayPath` is the path the `read` tool prints for the target (`fs.processPath`), or `key` when `fs` resolved none.
+ * A readable `read` carries `text`, the whole file text its windows were cut from by this one read of the tree (`readTreeWindows`).
  *
  * @returns {Promise<{ read: ReturnType<typeof readTreeWindows>, displayPath: string }>}
  */
@@ -40,7 +41,7 @@ export async function readObserved({ fs, emit, agent, tree, key, ranges, fileByt
 }
 
 /**
- * The read `readObserved` answers for the same arguments, its `read` and `displayPath`, with no version stated and no observation recorded: a key the backend does not map or a `resolve` that throws is displayed as `key`.
+ * The read `readObserved` answers for the same arguments, its `read` (with its `text`) and `displayPath`, with no version stated and no observation recorded: a key the backend does not map or a `resolve` that throws is displayed as `key`.
  *
  * @returns {Promise<{ read: ReturnType<typeof readTreeWindows>, displayPath: string }>}
  */

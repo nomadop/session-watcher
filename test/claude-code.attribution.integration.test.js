@@ -318,7 +318,9 @@ describe('the Attribution Records a session keeps', () => {
   test('a result that reaches the Projection before its call is judged by the frame that completes it', () => {
     const observations = observationsOf(SESSION_LOG.entries.slice(0, SESSION_LOG.cuts[0]));
     const result = observations.find(observation => observation.type === 'tool-result');
-    const call = observations.filter(observation => observation.type === 'tool-use' || observation.type === 'usage');
+    // The ordinals say where each row stands in the log: a result that reaches the Projection first is one whose row stands above the call's.
+    const call = observations.filter(observation => observation.type === 'tool-use' || observation.type === 'usage')
+      .map(observation => ({ ...observation, sourceOrdinal: result.sourceOrdinal + 1 }));
     const frame = (batch, captureMode) => ({
       transition: 'append', batches: [batch], sourceObserved: true, captureMode,
     });

@@ -41,6 +41,26 @@ test('a path the watcher does not hold, a Skill key included, is 404 not_held', 
   }
 });
 
+test('a watcher whose surface cannot be read answers 503 surface_unavailable, which is no refusal of the path: not_held is for a surface that holds no such path', async () => {
+  const unreadable = await bootTestServer({ sessionId: 'sess-bucket-unreadable', symbols: symbolPort });
+  try {
+    const [path] = unreadable.touchBucketPaths(['src/held.js'], { content: CONTENT });
+    const request = body => unreadable.requestRaw('/api/bucket/file', { method: 'POST', body });
+    assert.equal((await request({ path })).status, 200, 'the surface reads before it fails');
+    // A frame that fails on its way retires the watcher's view, which stays unknown until a frame builds the surface again: here an observation with no ordinal.
+    assert.throws(() => unreadable.watcher.applyHarnessFrame({ transition: 'append', batches: [[{ type: 'epoch-boundary' }]] }));
+    for (const asked of [path, `${path}.other`]) {
+      const response = await request({ path: asked });
+      assert.equal(response.status, 503, asked);
+      assert.deepEqual(await response.json(), { error: 'surface_unavailable', message: 'What the current context holds could not be read.' }, asked);
+    }
+    // A Skill key is no file whatever the surface holds, so it is refused before the view is read.
+    const skill = await request({ path: 'skill:tdd' });
+    assert.equal(skill.status, 404);
+    assert.equal((await skill.json()).error, 'not_held');
+  } finally { await unreadable.teardown(); }
+});
+
 test('a body without a string path is 400 invalid_body', async () => {
   for (const body of [{}, { path: 7 }, { path: null }, []]) {
     const response = await post(body);

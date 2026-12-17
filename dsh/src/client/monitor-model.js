@@ -3,7 +3,7 @@
 import { NOT_AVAILABLE, elapsedOf, formatElapsed, displaySegmentOf, contextChangeText, contextRangeText, contextMissText, costWarningsOf, slotWarningCount } from './monitor-state.js';
 import { compactCount } from './monitor-files-model.js';
 import { contextStockOf } from './dock-readings.js';
-import { paybackPercent } from '../../../public/lib/compactionEconomics.js';
+import { paybackPercent } from '../../../lib/compaction-display.js';
 import { PRESET_IDS } from '../../../public/lib/compactionSettings.js';
 import { formatBr, formatU } from '../../../public/lib/format.js';
 
@@ -41,8 +41,11 @@ function estimatePart({ trigger }, t) {
   };
 }
 
+// The pruned slot: the file lines the seal left out of its carrier and how many of them a later read of the epoch returned, where the seal pruned any; a row with none, or from a host that sends no field, has no slot.
+const prunedParts = ({ pruned }, t) => (pruned == null ? [] : [{ part: 'pruned', text: t('monitor.meta.pruned', { rows: pruned.rows, read: pruned.read }), title: t('monitor.meta.pruned.title') }]);
+
 /**
- * The parts of a parent row's meta in the order the row shows them, each `{ part, text, title?, attention?, badge? }`: its own `time`, the `step` count of the range it summarizes (with a `badge` `{ text, title }` where slots have warnings, which the row floats over the count's corner and the Markdown export, reading `text` alone, never shows), the `estimate` deviation of the quote it triggered on, the `usage` of its call (the output alone; the input is the drawer's usage page alone), the `range` of the context before and after the seal and the `context` change in words, the cache `miss` of the next call (the tokens it rebuilt), and the attempt's own `seq`.
+ * The parts of a parent row's meta in the order the row shows them, each `{ part, text, title?, attention?, badge? }`: its own `time`, the `step` count of the range it summarizes (with a `badge` `{ text, title }` where slots have warnings, which the row floats over the count's corner and the Markdown export, reading `text` alone, never shows), the `estimate` deviation of the quote it triggered on, the `usage` of its call (the output alone; the input is the drawer's usage page alone), the `range` of the context before and after the seal and the `context` change in words, the cache `miss` of the next call (the tokens it rebuilt), the `pruned` reading (the file lines the seal left out of its carrier and how many of them a later tool call in the same epoch returned, present only for a row whose `pruned` is not null), and the attempt's own `seq`.
  * `text` is what the part reads and `title` the tooltip the row gives it, absent where the part has none; what the row has none of reads as `NOT_AVAILABLE`. `attention` marks the readings the row draws as a warning, none of them a status, failure or loss: a context that grew in the context slot; where `missWarned` says the rebuild was unexpected (`unexpectedMissOf`), the cache rebuild slot; and a cold (`isColdCall`) or short summary call, the usage slot. Each keeps the text it has unmarked; the context and rebuild slots say the reason in their titles, the usage slot keeps its own title, the call row alone wording that warning. `attempt` is a row of `rowsOf`, `now` the display clock a running span reads.
  */
 export function parentMetaParts(attempt, now, t, missWarned = false) {
@@ -68,6 +71,7 @@ export function parentMetaParts(attempt, now, t, missWarned = false) {
     warnings.miss
       ? { part: 'miss', text: contextMissText(attempt.contextChange, t), title: t(warnings.miss), attention: true }
       : { part: 'miss', text: contextMissText(attempt.contextChange, t), title: t('monitor.meta.miss.title') },
+    ...prunedParts(attempt, t),
     { part: 'seq', text: t('monitor.overview.seq', { seq: attempt.id }) },
   ];
 }
@@ -160,7 +164,7 @@ export function settlementFigures(saved, cost, format) {
 
 /**
  * The parts of a settlement row's meta in the order the row shows them, each `{ part, text, title }`: the `count` of the committed compactions of the segment, the `steps` the segment ran, what the compactions `saved`, what they `cost`, the `net` of the two with its sign and the `payback`, the share of the cost saved. The saved, cost and net figures are the whole numbers they round to, rounded before they are subtracted, as `format` writes them (compact counts of read-price tokens for a row of the list); no part is marked as a warning, a loss being signed and no more.
- * `settlement` is an entry of `settlementsOf`.
+ * `settlement` is a settlement the host priced: an entry of the `inner-monitor` rows' `settlements`, or the `base` or `report` of a detail answer.
  */
 export function settlementMetaParts(settlement, t, format = compactCount) {
   const figures = settlementFigures(settlement.saved, settlement.cost, format);
@@ -178,17 +182,19 @@ export function settlementMetaParts(settlement, t, format = compactCount) {
 const quantityText = value => (value === null || value === undefined ? null : Number.isInteger(value) ? String(value) : String(Number(value.toFixed(3))));
 
 // The quantities the page lists before the compaction policy and after it.
-const QUANTITIES_BEFORE_PRESET = ['n', 'lA', 'bEst', 'cEst', 'sEst', 'cRatio', 'fee', 'summaryReadCost'];
+const QUANTITIES_BEFORE_PRESET = ['n', 'pureN', 'lA', 'bEst', 'cEst', 'sEst', 'cRatio', 'fee', 'summaryReadCost'];
 const QUANTITIES_AFTER_PRESET = ['kappa', 'q'];
+// The quantities a quote lists only where it recorded them: a quote taken before the member has none.
+const OPTIONAL_QUANTITIES = ['pureN', 'summaryReadCost'];
 
 /**
- * The facts of a quote as `[term, value]` in the order its page lists them: its inputs and parameters, the `summaryReadCost` only where the quote holds it, the compaction policy it was priced under, its tolerance kappa, its result q and the arm, `value` a text, null where the quote holds none, a quote that lacks `preset` and a preset id the client has no name for included; the renderers word that themselves. The reference's own intermediates (`nRef`, `N`, `jRef`) stay in the snapshot and are not listed.
+ * The facts of a quote as `[term, value]` in the order its page lists them: its inputs and parameters, the `pureN` and `summaryReadCost` only where the quote holds them, the compaction policy it was priced under, its tolerance kappa, its result q and the arm, `value` a text, null where the quote holds none, a quote that lacks `preset` and a preset id the client has no name for included; the renderers word that themselves. The reference's own intermediates (`nRef`, `N`, `jRef`) stay in the snapshot and are not listed.
  * `quote` is the `innerQuote` snapshot the attempt record keeps.
  */
 export function quoteFactsOf(quote, t) {
   const quantity = key => [t(`monitor.quote.${key}`), quantityText(quote[key])];
   return [
-    ...QUANTITIES_BEFORE_PRESET.filter(key => key !== 'summaryReadCost' || quote.summaryReadCost !== undefined).map(quantity),
+    ...QUANTITIES_BEFORE_PRESET.filter(key => !OPTIONAL_QUANTITIES.includes(key) || quote[key] !== undefined).map(quantity),
     [t('monitor.quote.preset'), PRESET_IDS.includes(quote.preset) ? t(`monitor.quote.preset.${quote.preset}`) : null],
     ...QUANTITIES_AFTER_PRESET.map(quantity),
     [t('monitor.quote.arm'), quote.arm === null ? null : t(`monitor.quote.arm.${quote.arm}`)],

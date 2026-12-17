@@ -24,6 +24,10 @@ import {
   assistantMessage, header, sessionLog, stepEnd, stepStart, toolCall, toolResult as dshToolResult, turnStart,
   userMessage as dshUserMessage,
 } from './helpers/dsh-events.js';
+import { ccRig } from './helpers/attribution-fixtures.js';
+
+// The factory a watcher takes to project the surface.
+const { createSurfaceProjection } = ccRig();
 
 const SESSION = 'sess-slots';
 const roots = [];
@@ -94,6 +98,7 @@ function claudeCodeRig() {
     dialogueSource: { read: async () => { await gate.pass(); return { status: 'ok', observations: observations() }; } },
     dialogueProjection,
     createEngine: () => ({}),
+    createSurfaceProjection,
     createMeasurementProjection: () => ({}),
     modelPolicyFor: () => ({ ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 1, pricing: {} }),
     now: () => 4242,

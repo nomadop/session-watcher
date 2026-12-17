@@ -487,3 +487,17 @@ test('close failure throws and prevents later Source reads', () => {
   assert.throws(() => driver.advance(), /EBADF/);
   assert.equal(calls.read, readsAfterFailure, 'no Source read follows a close failure');
 });
+
+// --- No lane ---
+
+test('the frames of the Claude Code driver, replace and append alike, state no lane: only the DSH Source has entries to carry', () => {
+  const path = newSource([ORIGIN, FIRST_CALL]);
+  const driver = createClaudeCodeSourceDriver({ sourceLocator: path });
+  const first = driver.advance();
+  appendFileSync(path, line(usageRow({ uuid: 'a2', parentUuid: 'a1', messageId: 'msg_2', timestamp: ts(3) })));
+  const next = driver.advance();
+
+  assert.deepEqual([first.transition, next.transition], ['replace', 'append']);
+  assert.equal('lane' in first, false);
+  assert.equal('lane' in next, false);
+});

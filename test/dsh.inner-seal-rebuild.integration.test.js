@@ -11,6 +11,10 @@ import { join } from 'node:path';
 import { composeWatcher } from '../dsh/src/composition.js';
 import { createWatcherTable } from '../dsh/src/watcher-table.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
+import { createSurfaceFacts } from '../lib/harness/dsh/surface-facts.js';
+import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
+import { DISK as AUTHORED_DISK, restatedSession } from './helpers/dsh-authored-seals.js';
+import { spyIngests } from './helpers/ingest-spy.js';
 import { closeStore, closeStoreGlobal, getStore, initStore, openStore } from '../lib/store.js';
 import { advanceRateLampToCurrent, getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import {
@@ -168,7 +172,8 @@ const stockOfStep = (step) => { const { inputTokens, cacheReadTokens = 0, cacheW
 
 // A watcher over `store` and `workingTree`, fed as the host feeds it: `snapshot(events)` a bootstrap, and
 // `feed(events)` live events after it, each frame and its capture mode kept.
-function watch({ store, workingTree, sessionId = SESSION }) {
+// With `surfaced` the driver states the surface facts through the checkout's own fold, for the logs whose carriers carry evidence.
+function watch({ store, workingTree, sessionId = SESSION, surfaced = false }) {
   const { watcher } = composeWatcher({
     sessionId, cwd: CWD, store, turnNotesRoot: join(dir, 'turn-notes'),
     readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree,
@@ -184,7 +189,9 @@ function watch({ store, workingTree, sessionId = SESSION }) {
   return {
     watcher, diagnostics, frames,
     snapshot(events) {
-      driver = createDshSourceDriver({ sessionId, onDiagnostics: reported => diagnostics.push(...reported) });
+      driver = createDshSourceDriver({
+        sessionId, onDiagnostics: reported => diagnostics.push(...reported), surface: surfaced ? createSurfaceFacts(SURFACE_KIT) : undefined,
+      });
       apply(driver.install(events));
       for (const frame of driver.drain()) apply(frame);
     },
@@ -904,5 +911,41 @@ describe('a seal rewinds over the readings the live run made of the files', () =
     assert.equal(bDefaultAt(2), undefined, 'the second point is gone');
     // The first file was valued at the second point, the second file at the third; the third point of the rewind holds both.
     assert.equal(bDefaultAt(3), before.third);
+  });
+});
+
+// ── A seal that states evidence ──────────────────────────────────────────────
+
+describe('a seal that states evidence replaces what the replaced reads held, within its epoch', { skip: SURFACE_KIT === null ? 'SW_DSH_CHECKOUT is unset' : false }, () => {
+  const log = restatedSession();
+  const stripped = sessionLog(log.events.filter(event => !isCarrier(event)));
+  const feedAll = (events, { surfaced }) => {
+    const rig = watch({ store: newStore(), workingTree: editableTree(AUTHORED_DISK).workingTree, surfaced });
+    const ingested = spyIngests(rig.watcher);
+    rig.snapshot([]);
+    for (const event of events) rig.feed(event);
+    return { rig, ingested };
+  };
+  const linesOfRows = watcher => Object.fromEntries(watcher._engine.getBucketData().paths.map(row => [row.path.split('/').pop(), row.lineNumbers]));
+
+  test('each carrier is one replay rewind, and the epoch holds the lines the carriers state where the log without them holds what its calls read', () => {
+    const sealed = feedAll(log.events, { surfaced: true });
+    const off = feedAll(stripped, { surfaced: true });
+
+    assert.equal(sealed.rig.frames.filter(frame => frame.transition === 'rewind').length, 2);
+    assert.deepEqual(sealed.rig.diagnostics, []);
+    assert.equal(sealed.ingested.filter(record => record.type === 'restate-resident').length > 0, true, 'the premise: the Engine takes a restatement');
+    assert.equal(off.ingested.some(record => record.type === 'restate-resident'), false);
+    assert.deepEqual(linesOfRows(sealed.rig.watcher), { 'a.js': [1, 2, 3, 4, 5, 6, 7, 8], 'b.js': [1, 2, 3, 4, 5, 6], 'c.js': [1, 2, 3, 4] });
+    assert.deepEqual(linesOfRows(off.rig.watcher), linesOfRows(sealed.rig.watcher), 'the lines the carriers state are the lines the calls read, here');
+    const tokensOf = watcher => Object.fromEntries(watcher._engine.getBucketData().paths.map(row => [row.path.split('/').pop(), row.tokens]));
+    assert.notDeepEqual(tokensOf(sealed.rig.watcher), tokensOf(off.rig.watcher), 'a.js and c.js are held in the changed text the carriers state, whose rows are priced as the carrier renders them');
+  });
+
+  test('without the facts of the surface the same log restates nothing, and the rebuild is the replay it was', () => {
+    const plain = feedAll(log.events, { surfaced: false });
+    assert.equal(plain.ingested.some(record => record.type === 'restate-resident'), false);
+    assert.deepEqual(plain.rig.diagnostics, []);
+    assert.equal(plain.rig.frames.filter(frame => frame.transition === 'rewind').length, 2);
   });
 });

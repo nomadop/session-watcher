@@ -155,18 +155,20 @@ test('a frame whose point needs a grammar that is not loaded is applied whole on
   const changes = [];
   table.onChange(sessionId => changes.push(sessionId));
   const stood = () => ({
-    points: watcher.getHistory().length, calls: table.epochProgress('s-gated').calls, files: [...table.heldScratch('s-gated').keys()],
+    points: watcher.getHistory().length, calls: table.epochProgress('s-gated').calls, files: [...watcher.surfaceView().heldPaths().keys()],
     ledger: JSON.stringify(getLiveLedger('s-gated')),
   });
   const was = stood();
   assert.equal(was.points, 1);
   assert.equal(was.files.length, 1);
+  assert.equal(table.surfaceView('s-gated'), watcher.surfaceView(), 'with no frame in flight the table answers the committed view');
 
   emitLog(ctx, session, log.slice(SNAPSHOT_END, SNAPSHOT_END + 1));
   emitLog(ctx, session, log.slice(SNAPSHOT_END + 1));
   await settled();
   assert.ok(port.asked.includes('.js'));
   assert.deepEqual(stood(), was, 'nothing of the waiting frame nor of the events behind it is in sight');
+  assert.equal(table.surfaceView('s-gated'), null, 'the read guard is answered no view while a frame waits');
   assert.deepEqual(changes, [], 'nothing is announced');
   assert.equal(table.get('s-gated').state, 'live');
 
@@ -174,7 +176,8 @@ test('a frame whose point needs a grammar that is not loaded is applied whole on
   await settled();
   const path = join(dir, 's-gated', 'src', 'a.js');
   const stock = watcher.getHistory()[0].bDefault;
-  assert.deepEqual({ points: watcher.getHistory().length, calls: table.epochProgress('s-gated').calls, files: table.heldScratch('s-gated').size }, { points: 2, calls: 2, files: 2 }, 'the point and the result behind it landed');
+  assert.deepEqual({ points: watcher.getHistory().length, calls: table.epochProgress('s-gated').calls, files: watcher.surfaceView().heldPaths().size }, { points: 2, calls: 2, files: 2 }, 'the point and the result behind it landed');
+  assert.equal(table.surfaceView('s-gated'), watcher.surfaceView(), 'and the table answers the view they left');
   assert.ok(changes.length >= 2 && changes.every(id => id === 's-gated'), 'each applied frame is announced when it lands');
   near(baselineUnder(table, 's-gated', 'R'), stock + costOf(rText(path, HEADED['src/a.js'], true)));
   ctx.dispose();

@@ -18,6 +18,10 @@ import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
 import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 import { assistantMessage, sessionLog, systemMessage, toolResult, userMessage } from './helpers/dsh-events.js';
+import { ccRig } from './helpers/attribution-fixtures.js';
+
+// The factory a watcher takes to project the surface.
+const { createSurfaceProjection } = ccRig();
 
 const PROJECT = 'proj-keywords';
 const PARENT_AT = Date.UTC(2026, 9, 1);
@@ -84,6 +88,7 @@ function watcherOf({ sessionId = 'sid-child', projectId = PROJECT, now = () => N
     dialogueSource,
     dialogueProjection,
     createEngine: fakeEngine,
+    createSurfaceProjection,
     createMeasurementProjection: () => ({ project: () => ({ records: [], diagnostics: [] }), finishSegment: () => ({ artifact: null, diagnostics: [] }) }),
     modelPolicyFor,
     now: () => NOW,

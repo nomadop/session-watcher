@@ -13,7 +13,7 @@
 //     createServer handed over can read;
 //   * submit_turn_notes accepts that same snapshot_id as current, so both capture tools are bound to one
 //     service instance rather than to two independent captures;
-//   * history_notes, history_grep and history_locate throw the no-handoff sentence and lineage_headlines answers
+//   * history_notes, history_grep, history_locate and history_topics throw the no-handoff sentence and lineage_headlines answers
 //     no_handoff_loaded, which is turnReadService's own precondition result;
 //   * load_handoff's degradation reply carries a `recovery` sentence the HTTP route does not add —
 //     withLoadRecovery lives in the index.js handler, and this file asserts both sides of that seam;
@@ -38,7 +38,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { userMessage, assistantObservation, usage, ts } from './helpers/transcript-fixtures.js';
 import { ccCallLog, ccReadResultText } from './helpers/attribution-fixtures.js';
 import { scoreCandidatesText, statusDigest } from '../lib/wire.js';
-import { NO_HANDOFF_MESSAGE } from '../lib/turn-tool-recovery.js';
+import { GREP_EXCLUSIVE_MESSAGE, NO_HANDOFF_MESSAGE, TOPICS_EXCLUSIVE_MESSAGE, folderNotFoundMessage, topicNotFoundMessage } from '../lib/turn-tool-recovery.js';
 import { KEYWORD_REASONS, KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
 import { partsOfLine, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
 
@@ -64,7 +64,7 @@ const TRANSCRIPT_ENTRIES = [
 
 const EXPECTED_TOOLS = [
   'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'lineage_headlines', 'load_handoff', 'prepare_handoff', 'rotate_session',
-  'submit_turn_notes', 'history_grep', 'history_locate', 'history_notes',
+  'submit_turn_notes', 'history_grep', 'history_locate', 'history_notes', 'history_topics',
   'watcher_status',
 ];
 
@@ -214,6 +214,11 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     const locateRefused = await callTool('history_locate', { q: ['nothing-in-this-fixture'] });
     assert.equal(locateRefused.isError, true);
     assert.equal(locateRefused.content[0].text, NO_HANDOFF_MESSAGE);
+    for (const args of [{ query: ['nothing-in-this-fixture'] }, { folder: 'nothing/' }]) {
+      const topicsRefused = await callTool('history_topics', args);
+      assert.equal(topicsRefused.isError, true, JSON.stringify(args));
+      assert.equal(topicsRefused.content[0].text, NO_HANDOFF_MESSAGE, JSON.stringify(args));
+    }
     const payload = await call('lineage_headlines', { k: '1' }, 'lineage_headlines');
     assert.equal(payload.error, 'no_handoff_loaded');
     assert.equal(typeof payload.recovery, 'string');
@@ -311,16 +316,54 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     assert.equal(loaded.recovery, undefined);
   });
 
-  test('load_handoff of a handoff that carries keywords leaves a topic its notes show off its page and answers no field for the table', async () => {
+  test('load_handoff of a handoff that carries keywords lists the topic in the section before its notes, though the notes show the block that holds its literal, and answers no field for the table', async () => {
     const prepared = await call('prepare_handoff', { summary: 'wiring load keywords summary', keywords: [{ topic: 'the first ask', literals: ['first instruction'] }] });
     assert.equal(prepared.keywords.added, 1, JSON.stringify(prepared));
 
     const loaded = await call('load_handoff', { load_token: prepared.load_token });
 
     assert.equal(loaded.found, true);
-    assert.match(loaded.history_notes, /\nS1:\d+ U: first instruction\n/, 'the block that holds the literal is on the page');
-    assert.equal(loaded.history_notes.includes('Topics settled in earlier sessions.'), false);
+    const [, section] = loaded.history_notes.split('\n\n');
+    assert.equal(section.split('\n')[1], 'the first ask');
+    assert.match(loaded.history_notes, /\nS1:\d+ U: first instruction\n/, 'the block that holds the literal is on the page, and the topic is listed beside it');
     assert.equal('keywords' in loaded, false);
+    assert.equal('next_task' in loaded, false);
+  });
+
+  test('history_topics takes a query or a folder of the loaded handoff through the real server: a title is found by the words of its literal, a handle that is no folder and a call of both or neither are the sentences for them', async () => {
+    const prepared = await call('prepare_handoff', { summary: 'wiring topics summary', keywords: [{ topic: 'the first ask', literals: ['first instruction'] }] });
+    assert.equal((await call('load_handoff', { load_token: prepared.load_token })).found, true);
+
+    const found = await callTool('history_topics', { query: ['instruction'] });
+    assert.equal(found.isError, undefined);
+    assert.equal(found.content[0].text, 'the first ask');
+    const missing = await callTool('history_topics', { folder: 'nowhere/' });
+    assert.equal(missing.isError, true);
+    assert.equal(missing.content[0].text, folderNotFoundMessage({ folder: 'nowhere/' }));
+    for (const args of [{}, { folder: 'a/', query: ['x'] }]) {
+      const refused = await callTool('history_topics', args);
+      assert.equal(refused.isError, true, JSON.stringify(args));
+      assert.equal(refused.content[0].text, TOPICS_EXCLUSIVE_MESSAGE, JSON.stringify(args));
+    }
+  });
+
+  test('history_grep takes only a topic of the loaded handoff through the real server: its literals are found, a topic the table lacks and a call of both or neither are the sentences for them', async () => {
+    const prepared = await call('prepare_handoff', { summary: 'wiring grep topic summary', keywords: [{ topic: 'the first ask', literals: ['first instruction'] }] });
+    assert.equal((await call('load_handoff', { load_token: prepared.load_token })).found, true);
+
+    const found = await callTool('history_grep', { topic: 'The  First ask' });
+    assert.equal(found.isError, undefined);
+    assert.match(found.content[0].text, /\nS1:\d+ U: first instruction\n/);
+    assert.equal(found.content[0].text, (await callTool('history_grep', { q: ['first instruction'] })).content[0].text);
+
+    const missing = await callTool('history_grep', { topic: 'no such topic' });
+    assert.equal(missing.isError, true);
+    assert.equal(missing.content[0].text, topicNotFoundMessage({ topic: 'no such topic' }));
+    for (const args of [{}, { topic: 'the first ask', q: ['first instruction'] }]) {
+      const refused = await callTool('history_grep', args);
+      assert.equal(refused.isError, true, JSON.stringify(args));
+      assert.equal(refused.content[0].text, GREP_EXCLUSIVE_MESSAGE, JSON.stringify(args));
+    }
   });
 
   test('withLoadRecovery adds the delivery-failure sentence at the tool boundary, not in the route', async (t) => {

@@ -300,8 +300,8 @@ test('loadedHandoffPayload attaches lineage headlines and the page as history_no
     { ...core, history_notes_error: 'history_notes_unavailable' });
 });
 
-// The keyword table the delivered core carries is the page's alone: the builder takes it and the reply, the page built or the error, holds no field of it.
-test('loadedHandoffPayload hands the table the delivered core carries to the page builder and answers no field for it, nor when the page cannot be built', async () => {
+// The keyword table and the next task the delivered core carries are the page's alone: the builder takes them and the reply, the page built or the error, holds no field of either.
+test('loadedHandoffPayload hands the table and the next task the delivered core carries to the page builder and answers no field for them, nor when the page cannot be built', async () => {
   const store = {
     getHandoff: id => (id === 7 ? { handoffId: 7, projectId: 'p', sessionId: 's-a', transcriptPath: '/t/a.jsonl', createdAt: 1 } : null),
     findParentDelivery: () => null,
@@ -309,12 +309,12 @@ test('loadedHandoffPayload hands the table the delivered core carries to the pag
   };
   const history = { dialogueSource: { read: async () => ({}) }, dialogueProjection: createClaudeCodeDialogueProjection(), notice: 'notice' };
   const keywords = [{ topic: 'figures', literals: ['2.36', '9417.58'] }];
-  const core = { found: true, handoff_id: 7, summary: 's', keywords };
+  const core = { found: true, handoff_id: 7, summary: 's', keywords, next_task: 'the task of the handoff' };
   const built = [];
   const historyNotesBuilder = async (args) => { built.push(args); return 'page'; };
 
   const loaded = await loadedHandoffPayload(core, { store, historyNotesBuilder, ...history });
-  assert.deepEqual(built.map(args => args.keywords), [keywords]);
+  assert.deepEqual(built.map(args => [args.keywords, args.nextTask]), [[keywords, 'the task of the handoff']]);
   assert.deepEqual(loaded, { found: true, handoff_id: 7, summary: 's', lineage: [{ label: 'S1', headline: 'open the work' }], history_notes: 'page' });
 
   const failing = async () => { throw new Error('transcript unreadable'); };
@@ -326,7 +326,7 @@ test('loadedHandoffPayload hands the table the delivered core carries to the pag
 
   built.length = 0;
   await loadedHandoffPayload({ found: true, handoff_id: 7, summary: 's' }, { store, historyNotesBuilder, ...history });
-  assert.deepEqual(built.map(args => args.keywords), [[]], 'a core with no table asks the page for no section');
+  assert.deepEqual(built.map(args => [args.keywords, args.nextTask]), [[[], null]], 'a core with no table and no task asks the page for no section');
 });
 
 // Three sessions that all hold turn_note rows (a session without rows is a gap, not a member of the

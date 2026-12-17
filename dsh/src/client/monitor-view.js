@@ -6,7 +6,7 @@ import { Notice, useResult } from './monitor-handle.js';
 import {
   createViewState, reduceView, flattenRows, visibleGroups, isOpen, hasSlotWarnings, isScoreWarned, isGateWarned, isWalletAlertWarned, FILTER_CATEGORIES, LEAVES_LOADING, LEAVES_FAILED, slotTitleOf, displaySegmentOf, NOT_AVAILABLE, PART_SEPARATOR, DRAWER_MIN_WIDTH, DRAWER_MAX_WIDTH, DRAWER_KEY_STEP,
 } from './monitor-state.js';
-import { ordinalsOf, paybackOf, settlementsOf } from '../../../public/lib/compactionEconomics.js';
+import { ordinalsOf } from '../../../lib/compaction-display.js';
 import { settlementViewOf } from './monitor-recall-model.js';
 import { parentMetaParts, handoffMetaParts, handoffTitle, settlementMetaParts, scoreMetaParts, gateMetaParts, walletAlertMetaParts } from './monitor-model.js';
 
@@ -238,8 +238,9 @@ function TurnSubtitle({ monitor, handoffId, turn }) {
 /**
  * The detail drawer of the selected identity, nothing while none is selected.
  * What a call, slot, content or turn drawer shows depends on the identity alone: `monitor.resource` hands the detail of the selected item, so a selection under a collapsed parent keeps its drawer and a selection the rows do not list keeps it too.
- * `ordinals` is `ordinalsOf` over all the attempts: the title names the attempt by its segment and ordinal, the neutral marker for both where it has none, and the raw seq the drawer is addressed by is the id beside it in the header line, as plain text: a call's attempt id, a slot's first event id. `payback` is `paybackOf` over all the attempts and handoffs, from which the overview of a call reads its progress and its shown status.
- * A settlement row opens a drawer titled by the segment it settles (`settlements` is `settlementsOf` over the attempts and handoffs, and the segment reads as the neutral marker where it holds none), with the handoff's id beside it and the page tabs of the settlement: the selected page reads the settlement's resource through `monitor`, and the context page also reads the amber line through `session`, the session's store; another settlement opens at the first page.
+ * `ordinals` is `ordinalsOf` over all the attempts: the title names the attempt by its segment and ordinal, the neutral marker for both where it has none, and the raw seq the drawer is addressed by is the id beside it in the header line, as plain text: a call's attempt id, a slot's first event id. `payback` is the host's progress by attempt id (the rows' answer), from which the overview of a call reads its progress and its shown status.
+ * A settlement row opens a drawer titled by the segment it settles (`settlements` is the host's list settlement by the id of the handoff that cleared the segment, and the segment reads as the neutral marker where it holds none), with the handoff's id beside it and the page tabs of the settlement: the selected page reads the settlement's resource through `monitor`, and the context page also reads the amber line through `session`, the session's store; another settlement opens at the first page.
+ * The current settlement's drawer is titled by the segment and the step of the `base` its answer sent, the neutral title of the toolbar while it has none.
  * A calibration's row opens a drawer titled as the row is, by the segment its row in `scores` (the host's rows) names, the neutral marker where it lists none, with the calibration's id beside the title, and the pages of its detail through `monitor`.
  * A handoff's content row and its turn rows open their own drawers, titled by the handoff's segment, which `handoffs` (the host's rows) names, the neutral marker where it lists no such handoff; the content row's by the handoff's id beside the title, a turn's by the turn's address, once the detail has it.
  * A handoff check's drawer reads its detail by seq and shows the listed reminder its verdict references.
@@ -260,7 +261,7 @@ export function MonitorDrawer({ state, monitor, session, ordinals, payback, hand
     title = t('monitor.toolbar.currentFiles');
     body = h(CurrentFilesDetail, { key: identity, result: selected.result, t });
   } else if (kind === 'settlement') {
-    const settlement = settlements.get(handoffId);
+    const settlement = settlements[handoffId];
     title = t('monitor.drawer.settlement', { epoch: settlement === undefined ? NOT_AVAILABLE : settlement.epoch });
     subtitle = h('p', { className: 'sw-mon-drawer-sub' }, t('monitor.drawer.handoffId', { id: handoffId }));
     body = h(SettlementDetail, { key: identity, settlement, handoffId, monitor, session, t });
@@ -350,8 +351,9 @@ const hasAnyEvent = rows => rows.walletAlerts.length > 0 || hasSelectableEvents(
  * A click on the pane's blank space clears the selection.
  * The clock ticks only while an attempt, calibration or handoff check is in progress.
  * The list subscribes to slots only for open, shown, committed attempts. The summaries page uses the same slots handle; an open, shown handoff and its drawers use the handoff handle.
+ * `computed` is what the host priced in the rows' answer, `{ payback, settlements }`, which the list and the drawer read alike and nothing here prices again.
  */
-export function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlerts = [], listNotice = null, monitor, session, state, dispatch, t }) {
+export function MonitorSplit({ attempts, handoffs, scores = [], gates = [], walletAlerts = [], computed = { payback: {}, settlements: {} }, listNotice = null, monitor, session, state, dispatch, t }) {
   const paneRef = React.useRef(null);
   const placed = React.useRef(false);
   const groups = { attempts, handoffs, scores, gates, walletAlerts };
@@ -393,7 +395,7 @@ export function MonitorSplit({ attempts, handoffs, scores = [], gates = [], wall
   const shown = visibleGroups(attempts, handoffs, state.filter);
   const expanded = shown.attempts.filter(attempt => isOpen(state, attempt.id) && attempt.status === 'committed' && (!state.filter.warned || hasSlotWarnings(attempt))).map(attempt => attempt.id);
   const expandedHandoffs = shown.handoffs.filter(handoff => isOpen(state, handoff.id)).map(handoff => handoff.id);
-  const rows = flattenRows(attempts, useLists(monitor, SLOT_LISTS, expanded), state, handoffs, useLists(monitor, TURN_LISTS, expandedHandoffs), scores, walletAlerts, gates);
+  const rows = flattenRows(attempts, useLists(monitor, SLOT_LISTS, expanded), state, handoffs, useLists(monitor, TURN_LISTS, expandedHandoffs), scores, walletAlerts, gates, computed);
   return h(React.Fragment, null,
     h(MonitorToolbar, { filter: hasEvents ? state.filter : null, dispatch, openCurrent, currentOpen, openCurrentFiles, currentFilesOpen, t }),
     h('div', { className: 'sw-mon-split', 'data-sw-monitor-split': '' },
@@ -408,18 +410,18 @@ export function MonitorSplit({ attempts, handoffs, scores = [], gates = [], wall
         ? h(Notice, { state: 'filter-empty' }, t('monitor.filter.empty'))
         : h(MonitorList, { rows, selected: state.selected?.identity ?? null, now, dispatch, t }))),
       hasSelectableEvents(groups) || currentOpen || currentFilesOpen
-        ? h(MonitorDrawer, { state, monitor, session, ordinals: ordinalsOf(attempts), payback: paybackOf(attempts, handoffs), handoffs, scores, gates, walletAlerts, settlements: settlementsOf(attempts, handoffs), now, dispatch, t })
+        ? h(MonitorDrawer, { state, monitor, session, ordinals: ordinalsOf(attempts), payback: computed.payback, handoffs, scores, gates, walletAlerts, settlements: computed.settlements, now, dispatch, t })
         : null));
 }
 
 function MonitorContent({ monitor, session, t }) {
   const [state, dispatch] = React.useReducer(reduceView, undefined, createViewState);
   const rows = useResult(monitor.rows);
-  const { attempts = [], handoffs = [], scores = [], gates = [], walletAlerts = [] } = rows ?? {};
+  const { attempts = [], handoffs = [], scores = [], gates = [], walletAlerts = [], payback = {}, settlements = {} } = rows ?? {};
   const groups = { attempts, handoffs, scores, gates, walletAlerts };
   const notice = rows?.kind === 'ready' ? (hasAnyEvent(groups) ? null : 'empty') : rows?.kind ?? 'loading';
   const listNotice = notice === null ? null : h(Notice, { state: `rows-${notice}` }, t(`monitor.rows.${notice}`, notice === 'unreachable' ? { message: rows.message } : undefined));
-  return h(MonitorSplit, { ...groups, listNotice, monitor, session, state, dispatch, t });
+  return h(MonitorSplit, { ...groups, computed: { payback, settlements }, listNotice, monitor, session, state, dispatch, t });
 }
 
 /**

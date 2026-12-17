@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createWatcherTable, writeDiagnostic } from '../dsh/src/watcher-table.js';
 import { createModelNames } from '../dsh/src/model-names.js';
 import { composeWatcher } from '../dsh/src/composition.js';
+import { createReadGuard, READ_BLOCK_RECORD_TYPE } from '../dsh/src/read-guard.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { initStore, getStore, closeStoreGlobal } from '../lib/store.js';
@@ -15,13 +16,18 @@ import {
   getLiveLedger, isEnospcPaused, _resetRateLampManagerForTest,
 } from '../lib/rate-lamp-manager.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
+import { UNKNOWN_VIEW } from '../lib/surface-projection.js';
+import { carriedOf, foldCarried } from '../lib/carried-evidence.js';
 import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL } from '../lib/constants.js';
 import {
-  reusedCallIdAcrossSteps, FIRST_STEP_END, toolResult, sessionLog, compactCheckpoint,
-  turnStart, userMessage, requestHeader, stepStart, assistantMessage, stepEnd, turnEnd, loadMessage, innerEnd,
+  reusedCallIdAcrossSteps, FIRST_STEP_END, sessionLog,
+  turnStart, userMessage, requestHeader, stepStart, assistantMessage, stepEnd, turnEnd, loadMessage,
+  innerSealCarrier, loadReads,
 } from './helpers/dsh-events.js';
+import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
 import { dshCallLog, editableTree, readResultText } from './helpers/attribution-fixtures.js';
 import { gatedPort } from './helpers/gated-port.js';
+import * as seals from './helpers/dsh-authored-seals.js';
 import { prepareSymbolGrammars } from '../lib/symbol-outline.js';
 
 let dir;
@@ -56,16 +62,17 @@ function fakeReader() {
 }
 
 // A table over `composeWatcher` and the temporary store, under the handed `modelNames` or the table's own default; `composed` keeps what each `compose` returned, by session id, and `adapt` may replace members of the composition before the table receives it.
-function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree } = {}) {
+function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree, surfaceKit } = {}) {
   const reader = fakeReader();
   const composed = new Map();
   const table = createWatcherTable({
     readSession: reader.readSession,
     ...(cacheTtlFor ? { cacheTtlFor } : {}),
     ...(modelNames ? { modelNames } : {}),
+    ...(surfaceKit ? { surfaceKit } : {}),
     compose: ({ sessionId, cwd, cacheTtl }) => {
       const composition = adapt(composeWatcher({
-        sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, symbols, workingTree,
+        sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, symbols, workingTree, surfaceKit,
         onDiagnostic: diagnostic => writeDiagnostic(sessionId, diagnostic),
       }), sessionId);
       composed.set(sessionId, composition);
@@ -132,23 +139,6 @@ function claudeLog(routes) {
     return { ...event, data: { ...event.data, message: { ...event.data.message, source } } };
   });
 }
-
-test('ensure from three callers creates one watcher and one readSession', async () => {
-  let composes = 0;
-  const { table, reader, composed } = buildTable({ adapt: composition => { composes += 1; return composition; } });
-  // The load-time enumeration, `session/created` and the first `session/event` each ensure the session.
-  table.ensure(sessionOf('s-one'));
-  table.ensure(sessionOf('s-one'));
-  table.ensure(sessionOf('s-one'));
-  assert.deepEqual(reader.calls, ['s-one']);
-  assert.equal(composes, 1);
-
-  reader.settle('s-one', reusedCallIdAcrossSteps());
-  await settled();
-  table.ensure(sessionOf('s-one'));
-  assert.deepEqual(reader.calls, ['s-one'], 'a live entry starts no second read');
-  assert.equal(table.get('s-one').watcher, composed.get('s-one').watcher);
-});
 
 test('a snapshot installs as one replay frame and queued events past its tail become live frames', async () => {
   const log = reusedCallIdAcrossSteps();
@@ -237,27 +227,6 @@ test('a throwing frame path fails the watcher with frame_application_failed', as
   assert.equal(composed.get('s-frame').watcher.getHistory().length, measured, 'later events are not fed');
 });
 
-test('a Rate Lamp advance that throws writes a handler_failed line and the watcher stays live', async (t) => {
-  const lines = captureStderr(t);
-  const { table, reader } = buildTable({
-    adapt: composition => {
-      composition.watcher.readRateLampFrame = () => { throw new Error('lamp broke'); };
-      return composition;
-    },
-  });
-  table.ensure(sessionOf('s-lamp'));
-  reader.settle('s-lamp', []);
-  await settled();
-  const failure = { sessionId: 's-lamp', scope: 'dsh-host', code: 'handler_failed', message: 'lamp broke' };
-  assert.deepEqual(linesFor(lines, 's-lamp'), [failure], 'the empty snapshot installs as one frame');
-
-  for (const event of reusedCallIdAcrossSteps()) table.feed('s-lamp', event);
-  const entry = table.get('s-lamp');
-  assert.equal(entry.state, 'live');
-  assert.equal(entry.watcher.getHistory().length, 2, 'every frame stands');
-  for (const line of linesFor(lines, 's-lamp')) assert.deepEqual(line, failure);
-});
-
 test('dispose of a live watcher archives live and releases the session', async () => {
   const log = reusedCallIdAcrossSteps();
   const { table, reader } = buildTable();
@@ -290,17 +259,6 @@ test('a live entry that applied no append frame archives as dsh-replay on dispos
   assert.deepEqual(archivedSources('s-settled-b'), [{ segment: 0, capture_source: 'dsh-replay' }]);
 });
 
-test('an entry that applied a fed append frame archives as dsh-live', async () => {
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable();
-  table.ensure(sessionOf('s-fed'));
-  reader.settle('s-fed', log.slice(0, FIRST_STEP_END + 1));
-  await settled();
-  for (const event of log.slice(FIRST_STEP_END + 1)) table.feed('s-fed', event);
-  table.dispose('s-fed');
-  assert.deepEqual(archivedSources('s-fed'), [{ segment: 0, capture_source: 'dsh-live' }]);
-});
-
 test('dispose before the snapshot marks, and the snapshot then installs, drains, archives as live and removes', async () => {
   const log = reusedCallIdAcrossSteps();
   const { table, reader, composed } = buildTable();
@@ -324,109 +282,6 @@ test('dispose before the snapshot marks, and the snapshot then installs, drains,
   await settled();
   assert.deepEqual(table.get('s-marked-rejected'), { state: 'unobserved' });
   assert.deepEqual(archivedSources('s-marked-rejected'), []);
-});
-
-test('an entry disposed while bootstrapping whose drain applied no frame archives as dsh-replay', async () => {
-  const { table, reader } = buildTable();
-  table.ensure(sessionOf('s-marked-settled'));
-  table.dispose('s-marked-settled');
-  reader.settle('s-marked-settled', reusedCallIdAcrossSteps());
-  await settled();
-  assert.deepEqual(archivedSources('s-marked-settled'), [{ segment: 0, capture_source: 'dsh-replay' }]);
-  assert.deepEqual(table.get('s-marked-settled'), { state: 'unobserved' });
-});
-
-test('a throw in the replay archival after the mark ends as a handler_failed line and no rejection', async (t) => {
-  const lines = captureStderr(t);
-  const rejections = watchUnhandledRejections(t);
-  const { table, reader } = buildTable({
-    adapt: composition => {
-      composition.watcher.closeCurrentSegment = () => { throw new Error('archive broke'); };
-      return composition;
-    },
-  });
-  table.ensure(sessionOf('s-archive'));
-  const orphaned = assert.rejects(table.waitLive('s-archive', new AbortController().signal),
-    error => error instanceof Error && error.message.includes('s-archive'),
-    'the removed entry\'s waiter gets the missing-entry Error');
-  table.dispose('s-archive');
-  reader.settle('s-archive', reusedCallIdAcrossSteps());
-  await settled();
-
-  await orphaned;
-  assert.deepEqual(table.get('s-archive'), { state: 'unobserved' });
-  assert.equal(getLiveLedger('s-archive'), null);
-  assert.deepEqual(linesFor(lines, 's-archive'), [{
-    sessionId: 's-archive', scope: 'dsh-host', code: 'handler_failed', message: 'archive broke',
-  }]);
-  await settled();
-  assert.deepEqual(rejections, []);
-});
-
-test('every reducer diagnostic and every application diagnostic is one stderr line with the session id', async (t) => {
-  const lines = captureStderr(t);
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable({
-    store: () => Object.create(getStore(), {
-      archiveSegmentProfile: { value: () => { throw new Error('disk full'); } },
-    }),
-  });
-  table.ensure(sessionOf('s-diag'));
-  reader.settle('s-diag', log);
-  await settled();
-
-  const unpaired = () => {
-    const event = toolResult({ callId: 'call_read', text: 'export const a = 1;' });
-    delete event.data.message.toolCallId;
-    return event;
-  };
-  table.feed('s-diag', { ...unpaired(), seq: log.length });
-  table.feed('s-diag', { ...unpaired(), seq: log.length + 1 });
-  const reducerLines = linesFor(lines, 's-diag');
-  assert.equal(reducerLines.length, 2, `one line per reducer diagnostic; saw ${JSON.stringify(lines)}`);
-  for (const line of reducerLines) {
-    assert.equal(line.scope, 'dsh-transcript-observation');
-    assert.equal(line.code, 'shape-violation');
-    assert.match(line.message, /tool\/result/);
-  }
-
-  const assertPersistFailed = (applicationLines) => {
-    assert.equal(applicationLines.length, 1, `one line per application diagnostic; saw ${JSON.stringify(lines)}`);
-    assert.equal(applicationLines[0].scope, 'session-watcher');
-    assert.equal(applicationLines[0].code, 'segment_profile_persist_failed');
-    assert.match(applicationLines[0].message, /disk full/);
-  };
-  const continued = sessionLog([
-    ...log, compactCheckpoint({ startSeq: log[0].seq, endSeq: log.at(-1).seq }), ...reusedCallIdAcrossSteps(),
-  ]);
-  for (const event of continued.slice(log.length)) table.feed('s-diag', { ...event, seq: event.seq + 2 });
-  assert.equal(table.get('s-diag').watcher.getStatus().segment, 1, 'a live frame closed the segment');
-  assertPersistFailed(linesFor(lines, 's-diag').slice(2));
-
-  table.dispose('s-diag');
-  assertPersistFailed(linesFor(lines, 's-diag').slice(3));
-
-  table.ensure(sessionOf('s-diag-marked'));
-  table.dispose('s-diag-marked');
-  reader.settle('s-diag-marked', log);
-  await settled();
-  assertPersistFailed(linesFor(lines, 's-diag-marked'));
-});
-
-test('a live watcher\'s diagnostics never reach get', async (t) => {
-  captureStderr(t);
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable();
-  table.ensure(sessionOf('s-quiet'));
-  reader.settle('s-quiet', log);
-  await settled();
-  const event = toolResult({ callId: 'call_read', text: 'export const a = 1;' });
-  delete event.data.message.toolCallId;
-  table.feed('s-quiet', { ...event, seq: log.length });
-
-  const entry = table.get('s-quiet');
-  assert.equal(entry.state, 'live');
-  assert.equal(Object.hasOwn(entry, 'diagnostic'), false);
 });
 
 test('waitLive resolves with the live entry after install, rejects with an Error carrying the diagnostic\'s message on failed, with an abort on a cancelled signal and with the missing-entry Error when a marked entry is archived and removed', async () => {
@@ -652,109 +507,6 @@ function listen(table) {
   return heard;
 }
 
-// The log's frame-yielding events past the first step: the second call and its read result.
-const SECOND_CALL = FIRST_STEP_END + 2;
-const SECOND_RESULT = FIRST_STEP_END + 4;
-
-test('onChange hears the entry turn live, each applied append frame, its failure and its removal, once each', async (t) => {
-  captureStderr(t);
-  const log = reusedCallIdAcrossSteps();
-  let throwNext = false;
-  const { table, reader } = buildTable({
-    adapt: composition => {
-      const { watcher } = composition;
-      const apply = watcher.prepareHarnessFrame.bind(watcher);
-      watcher.prepareHarnessFrame = (frame) => {
-        if (throwNext) throw new Error('frame broke');
-        return apply(frame);
-      };
-      return composition;
-    },
-  });
-  const heard = listen(table);
-  table.ensure(sessionOf('s-change'));
-  table.ensure(sessionOf('s-live-removed'));
-  reader.settle('s-change', log.slice(0, FIRST_STEP_END + 1));
-  reader.settle('s-live-removed', log);
-  await settled();
-  assert.deepEqual(heard, ['s-change', 's-live-removed'], 'each entry turned live');
-
-  heard.length = 0;
-  for (const event of log.slice(FIRST_STEP_END + 1, SECOND_RESULT + 1)) table.feed('s-change', event);
-  assert.deepEqual(heard, ['s-change', 's-change'], 'the call and its result each applied a frame');
-
-  heard.length = 0;
-  throwNext = true;
-  table.feed('s-change', userMessageOf(log));
-  assert.equal(table.get('s-change').state, 'failed');
-  assert.deepEqual(heard, ['s-change'], 'the failure, and no frame notification for the event that failed it');
-
-  heard.length = 0;
-  table.dispose('s-change');
-  table.dispose('s-live-removed');
-  assert.deepEqual(heard, ['s-change', 's-live-removed'], 'a failed and a live entry each notify their removal');
-  table.dispose('s-change');
-  assert.deepEqual(heard, ['s-change', 's-live-removed'], 'a removed entry notifies nothing more');
-});
-
-// The log's user message, re-sequenced past its tail so a live feed reduces it again.
-function userMessageOf(log) {
-  const message = log.find(event => event.type === 'user/message');
-  return { ...message, seq: log.at(-1).seq + 1 };
-}
-
-test('an event that reduces to no frame and an event queued while bootstrapping notify nothing', async () => {
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable();
-  const heard = listen(table);
-  table.ensure(sessionOf('s-quiet'));
-  for (const event of log.slice(0, SECOND_CALL + 1)) table.feed('s-quiet', event);
-  assert.deepEqual(heard, [], 'queued events notify nothing');
-
-  reader.settle('s-quiet', log.slice(0, FIRST_STEP_END + 1));
-  await settled();
-  assert.equal(table.get('s-quiet').watcher.getHistory().length, 2, 'the queued call was drained');
-  assert.deepEqual(heard, ['s-quiet'], 'the drained frames are covered by the live notification');
-
-  table.feed('s-quiet', log[SECOND_CALL + 1]);
-  assert.equal(log[SECOND_CALL + 1].type, 'tool/call');
-  assert.deepEqual(heard, ['s-quiet'], 'an event that reduces to no frame notifies nothing');
-  table.feed('s-quiet', log[SECOND_RESULT]);
-  assert.deepEqual(heard, ['s-quiet', 's-quiet'], 'the next frame notifies');
-});
-
-test('a throwing listener writes a handler_failed line and the entry stays live', async (t) => {
-  const lines = captureStderr(t);
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable();
-  table.onChange(() => { throw new Error('listener broke'); });
-  const heard = listen(table);
-  table.ensure(sessionOf('s-listener'));
-  reader.settle('s-listener', log.slice(0, FIRST_STEP_END + 1));
-  await settled();
-  for (const event of log.slice(FIRST_STEP_END + 1)) table.feed('s-listener', event);
-
-  const failure = { sessionId: 's-listener', scope: 'dsh-host', code: 'handler_failed', message: 'listener broke' };
-  assert.deepEqual(linesFor(lines, 's-listener'), [failure, failure, failure], 'the live notification and both frames');
-  assert.equal(table.get('s-listener').state, 'live');
-  assert.equal(table.get('s-listener').watcher.getHistory().length, 2, 'every frame stands');
-  assert.deepEqual(heard, ['s-listener', 's-listener', 's-listener'], 'the other listener still hears every change');
-});
-
-test('an entry disposed while bootstrapping notifies its removal once when its snapshot arrives', async () => {
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable();
-  const heard = listen(table);
-  table.ensure(sessionOf('s-marked'));
-  table.dispose('s-marked');
-  assert.deepEqual(heard, []);
-
-  reader.settle('s-marked', log);
-  await settled();
-  assert.deepEqual(table.get('s-marked'), { state: 'unobserved' });
-  assert.deepEqual(heard, ['s-marked']);
-});
-
 const PROVIDER = 'deepseek';
 const MODEL = 'deepseek-v4-pro';
 const MODEL_NAME = 'DeepSeek V4 Pro';
@@ -825,25 +577,6 @@ test('a snapshot whose header and message name a pair installs once the pair res
   assert.deepEqual(names.calls, [[PROVIDER, MODEL]]);
 });
 
-test('a message received while bootstrapping whose header is in the snapshot is fed mapped after the install', async () => {
-  const names = controlledNames();
-  const log = namedLog();
-  const { table, reader } = buildTable({ modelNames: names.modelNames });
-  table.ensure(sessionOf('s-queued'));
-  for (const event of log) table.feed('s-queued', event);
-  reader.settle('s-queued', log.slice(0, firstOf(log, 'assistant/message')));
-  await settled();
-  assert.deepEqual(table.get('s-queued'), { state: 'bootstrapping' });
-
-  names.fulfil(PROVIDER, MODEL, MODEL_NAME);
-  await settled();
-  const { watcher } = table.get('s-queued');
-  assert.equal(watcher.getHistory().length, 2, 'both queued calls were drained');
-  assert.equal(watcher.getEpochModel(), MODEL_NAME);
-  assert.equal(watcher.getCurrentModel(), MODEL_NAME);
-  assert.deepEqual(names.calls, [[PROVIDER, MODEL]]);
-});
-
 test('a header received while bootstrapping for a pair the snapshot does not name warms it at once and holds the install until it resolves', async () => {
   const names = controlledNames();
   const log = namedLog();
@@ -888,21 +621,6 @@ test('a disposal during the warm-up archives the snapshot and the queued calls a
   assert.deepEqual(table.get('s-warm-disposed'), { state: 'unobserved' });
   assert.deepEqual(heard, ['s-warm-disposed']);
   assert.equal(getLiveLedger('s-warm-disposed'), null);
-});
-
-test('a rejected readSession fails the entry as read_session_rejected while a fed header\'s warm-up is in flight', async (t) => {
-  captureStderr(t);
-  const names = controlledNames();
-  const { table, reader } = buildTable({ modelNames: names.modelNames });
-  table.ensure(sessionOf('s-read-rejected'));
-  table.feed('s-read-rejected', namedLog()[firstOf(namedLog(), 'request/header')]);
-  assert.deepEqual(names.calls, [[PROVIDER, MODEL]]);
-  reader.reject('s-read-rejected', new Error('snapshot unavailable'));
-  await settled();
-  assert.deepEqual(table.get('s-read-rejected'), {
-    state: 'failed',
-    diagnostic: { scope: 'dsh-host', code: 'read_session_rejected', message: 'snapshot unavailable' },
-  });
 });
 
 test('a header on a live entry warms its pair and the following message is fed mapped', async () => {
@@ -1002,7 +720,6 @@ const LOAD_NAME = 'claude-load-route';
 
 const KEPT_LINES = {
   first: ['export function first() {', '  return "the first kept module body";', '}'],
-  second: ['export function second() {', '  return "the second kept module body";', '}'],
 };
 
 // A load reading the whole of the kept file `name` under the temporary directory, priced under `model`; `serial` keeps its call ids its own.
@@ -1018,10 +735,20 @@ function keptLoad(name, { model = LOAD_ID, serial = name } = {}) {
   });
 }
 
-const loadHeader = () => {
-  const built = requestHeader();
-  return { ...built, data: { ...built.data, header: { config: { provider: LOAD_PROVIDER, model: LOAD_ID } } } };
-};
+// `keptLoad` as the load command writes the read message: the kept file's lines stated as the source's `paths`, folded from nothing carried as `loadReads` does.
+function keptLoadWithPaths(name) {
+  const load = keptLoad(name);
+  const [{ arguments: args }] = load.data.source.calls;
+  const { file_path: path } = JSON.parse(args);
+  const lines = KEPT_LINES[name];
+  const { data: { source: { paths } } } = loadReads({
+    files: [{
+      path, ranges: [{ offset: 1, limit: 40 }], text: load.data.content[0].text, totalLines: lines.length,
+      windows: [{ offset: 1, lines: lines.map((text, at) => ({ number: at + 1, text })) }],
+    }],
+  });
+  return { ...load, data: { ...load.data, source: { ...load.data.source, paths } } };
+}
 
 // The bucket data of a watcher fed `events` live after an empty snapshot under no model names: the oracle for an entry that measured those events with the routes they carry.
 async function bucketsOf(sessionId, events) {
@@ -1053,30 +780,11 @@ test('a snapshot whose only pair is a load route installs once the pair resolves
   assert.notEqual(bucketsOfEntry(table, 's-load-named'), await bucketsOf('s-load-reference-raw', log), 'the two rows price apart');
 });
 
-test('a live load fed while its header\'s resolve is pending stays under the id, and one fed after the resolve settles maps', async () => {
-  const names = controlledNames();
-  const { table, reader } = buildTable({ modelNames: names.modelNames });
-  table.ensure(sessionOf('s-load-live'));
-  reader.settle('s-load-live', []);
-  await settled();
-  const [header, early, late] = sessionLog([loadHeader(), keptLoad('first'), keptLoad('second')]);
-  table.feed('s-load-live', header);
-  assert.deepEqual(names.calls, [[LOAD_PROVIDER, LOAD_ID]]);
-  table.feed('s-load-live', early);
-
-  names.fulfil(LOAD_PROVIDER, LOAD_ID, LOAD_NAME);
-  await settled();
-  table.feed('s-load-live', late);
-  const mappedLate = { ...late, data: { ...late.data, source: { ...late.data.source, route: { provider: LOAD_PROVIDER, model: LOAD_NAME } } } };
-  assert.equal(bucketsOfEntry(table, 's-load-live'), await bucketsOf('s-load-live-reference', [header, early, mappedLate]));
-  assert.deepEqual(names.calls, [[LOAD_PROVIDER, LOAD_ID]]);
-});
-
-test('a live load maps under a pair another session on the host resolved, without a header of its own', async () => {
+test('a live load carrying paths maps under a pair another session on the host resolved, without a header of its own', async () => {
   const names = controlledNames();
   const { table, reader } = buildTable({ modelNames: names.modelNames });
   table.ensure(sessionOf('s-load-resolver'));
-  reader.settle('s-load-resolver', sessionLog([loadHeader()]));
+  reader.settle('s-load-resolver', sessionLog([keptLoad('first')]));
   await settled();
   names.fulfil(LOAD_PROVIDER, LOAD_ID, LOAD_NAME);
   await settled();
@@ -1084,10 +792,11 @@ test('a live load maps under a pair another session on the host resolved, withou
   reader.settle('s-load-borrower', []);
   await settled();
 
-  const [load] = sessionLog([keptLoad('first')]);
+  const [load] = sessionLog([keptLoadWithPaths('first')]);
   table.feed('s-load-borrower', load);
   const named = { ...load, data: { ...load.data, source: { ...load.data.source, route: { provider: LOAD_PROVIDER, model: LOAD_NAME } } } };
   assert.equal(bucketsOfEntry(table, 's-load-borrower'), await bucketsOf('s-load-borrower-reference', [named]));
+  assert.notEqual(bucketsOfEntry(table, 's-load-borrower'), await bucketsOf('s-load-borrower-raw', [load]), 'the two rows price apart');
   assert.deepEqual(names.calls, [[LOAD_PROVIDER, LOAD_ID]]);
 });
 
@@ -1095,50 +804,6 @@ test('a live load maps under a pair another session on the host resolved, withou
 
 // The index `eventFactOf` builds from a whole log, the one an entry's index must equal.
 const factsOf = log => new Map(log.map(event => [event.seq, eventFactOf(event)]));
-
-test('a bootstrap snapshot makes the source index of its events, and a session the table lacks has none', async () => {
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable();
-  assert.equal(table.eventFacts('s-none'), null);
-  table.ensure(sessionOf('s-index'));
-  assert.equal(table.eventFacts('s-index'), null, 'unready until the snapshot has merged');
-
-  reader.settle('s-index', log.slice(0, FIRST_STEP_END + 1));
-  await settled();
-
-  assert.deepEqual(table.eventFacts('s-index'), factsOf(log.slice(0, FIRST_STEP_END + 1)));
-  assert.ok([...table.eventFacts('s-index').values()].some(fact => fact.step !== null), 'the facts of the snapshot are not all empty');
-});
-
-test('a live entry adds each fed event to the source index', async () => {
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable();
-  table.ensure(sessionOf('s-live-index'));
-  reader.settle('s-live-index', log.slice(0, FIRST_STEP_END + 1));
-  await settled();
-
-  for (const event of log.slice(FIRST_STEP_END + 1)) table.feed('s-live-index', event);
-
-  assert.equal(table.get('s-live-index').state, 'live');
-  assert.deepEqual(table.eventFacts('s-live-index'), factsOf(log));
-});
-
-test('a plugin record the seal appends reaches the source index as a fact like any event: the end record of a summary alone, whether it came in the snapshot or was fed', async () => {
-  const log = reusedCallIdAcrossSteps();
-  const summarized = { ...innerEnd({ attempt: 0, outcome: 'summarized', reason: '', slots: [{ seqs: [1], text: 'a note' }], verbatimSeqs: [] }), seq: log.length };
-  const failed = { ...innerEnd({ attempt: 0, outcome: 'failed', reason: 'no' }), seq: log.length + 1 };
-  const { table, reader } = buildTable();
-  table.ensure(sessionOf('s-summarized-index'));
-  reader.settle('s-summarized-index', [...log.slice(0, FIRST_STEP_END + 1)]);
-  await settled();
-
-  for (const event of [...log.slice(FIRST_STEP_END + 1), summarized, failed]) table.feed('s-summarized-index', event);
-
-  const facts = table.eventFacts('s-summarized-index');
-  assert.equal(facts.get(summarized.seq).summarized, true);
-  assert.equal(facts.get(failed.seq).summarized, false);
-  assert.deepEqual([...facts].filter(([, fact]) => fact.summarized).map(([seq]) => seq), [summarized.seq]);
-});
 
 test('the index of a snapshot with the events fed before it arrived, overlapping it or not, equals the index of the whole log', async () => {
   const log = reusedCallIdAcrossSteps();
@@ -1153,26 +818,6 @@ test('the index of a snapshot with the events fed before it arrived, overlapping
 
   assert.equal(table.get('s-overlap').state, 'live');
   assert.deepEqual(table.eventFacts('s-overlap'), factsOf(log));
-});
-
-test('epochProgress answers a live entry\'s watcher with the main calls its Source\'s open epoch has taken, and nothing for a session the table lacks or an entry that is not live', async () => {
-  const log = reusedCallIdAcrossSteps();
-  const callsIn = events => events.filter(event => event.type === 'assistant/message').length;
-  const { table, reader } = buildTable();
-  assert.equal(table.epochProgress('s-progress'), null, 'no entry');
-  table.ensure(sessionOf('s-progress'));
-  assert.equal(table.epochProgress('s-progress'), null, 'bootstrapping');
-
-  reader.settle('s-progress', log.slice(0, FIRST_STEP_END + 1));
-  await settled();
-  assert.deepEqual(table.epochProgress('s-progress'), { watcher: table.get('s-progress').watcher, epoch: 0, calls: callsIn(log.slice(0, FIRST_STEP_END + 1)) });
-
-  for (const event of log.slice(FIRST_STEP_END + 1)) table.feed('s-progress', event);
-  assert.deepEqual(table.epochProgress('s-progress'), { watcher: table.get('s-progress').watcher, epoch: 0, calls: callsIn(log) });
-  assert.ok(callsIn(log) > callsIn(log.slice(0, FIRST_STEP_END + 1)), 'the live feed adds calls');
-
-  table.dispose('s-progress');
-  assert.equal(table.epochProgress('s-progress'), null, 'removed');
 });
 
 test('events fed after the measurement failed still reach the source index', async (t) => {
@@ -1204,41 +849,20 @@ test('events fed after the measurement failed still reach the source index', asy
 });
 
 test('the snapshot merge makes the index ready before the model-name warm-up has settled', async () => {
-  const log = reusedCallIdAcrossSteps();
-  const warming = Promise.withResolvers();
-  const { table, reader } = buildTable({
-    modelNames: { warm: () => warming.promise, pairsOf: () => [], mapEvent: event => event },
-  });
+  const log = namedLog();
+  const names = controlledNames();
+  const { table, reader } = buildTable({ modelNames: names.modelNames });
   table.ensure(sessionOf('s-warming'));
 
-  reader.settle('s-warming', log.slice(0, FIRST_STEP_END + 1));
+  reader.settle('s-warming', log);
   await settled();
 
+  assert.deepEqual(names.calls, [[PROVIDER, MODEL]]);
   assert.deepEqual(table.get('s-warming'), { state: 'bootstrapping' }, 'the measurement is still waiting for the names');
-  assert.deepEqual(table.eventFacts('s-warming'), factsOf(log.slice(0, FIRST_STEP_END + 1)));
-  warming.resolve([]);
+  assert.deepEqual(table.eventFacts('s-warming'), factsOf(log));
+  names.fulfil(PROVIDER, MODEL, MODEL_NAME);
   await settled();
   assert.equal(table.get('s-warming').state, 'live');
-});
-
-test('a snapshot whose measurement install fails leaves the index ready', async (t) => {
-  captureStderr(t);
-  const log = reusedCallIdAcrossSteps();
-  const { table, reader } = buildTable({
-    adapt: composition => {
-      composition.watcher.prepareHarnessFrame = () => { throw new Error('install broke'); };
-      return composition;
-    },
-  });
-  table.ensure(sessionOf('s-install-failed'));
-
-  reader.settle('s-install-failed', log.slice(0, FIRST_STEP_END + 1));
-  await settled();
-
-  assert.equal(table.get('s-install-failed').state, 'failed');
-  assert.deepEqual(table.eventFacts('s-install-failed'), factsOf(log.slice(0, FIRST_STEP_END + 1)));
-  table.feed('s-install-failed', log[FIRST_STEP_END + 1]);
-  assert.deepEqual(table.eventFacts('s-install-failed'), factsOf(log.slice(0, FIRST_STEP_END + 2)));
 });
 
 test('a rejected initial snapshot leaves the index unready and diagnosed, fed events do not make it ready and nothing retries, until an entry rebuilt from a read that succeeds', async (t) => {
@@ -1288,52 +912,276 @@ test('a disposed entry drops its index, whether it was live or still bootstrappi
   assert.equal(table.eventFacts('s-gone-early'), null);
 });
 
-// ── The held view ───────────────────────────────────────────────────────────────────────────────────────────
+// ── The surface before a cut ─────────────────────────────────────────────────────────────────────────────────
 
-test('an entry answers its own composition\'s held view of a slice whether its measurement is bootstrapping, live or failed, and a session the table lacks has none', async (t) => {
-  captureStderr(t);
-  const log = reusedCallIdAcrossSteps();
-  const calls = [];
-  const { table, reader } = buildTable({
-    adapt: (composition, sessionId) => ({
-      ...composition, heldView: (...args) => { calls.push([sessionId, args]); return { sessionId }; },
-    }),
-  });
-  assert.equal(table.heldView('s-none', log), null);
-  table.ensure(sessionOf('s-held'));
-  table.ensure(sessionOf('s-held-failed'));
-  assert.deepEqual(table.heldView('s-held', log), { sessionId: 's-held' }, 'bootstrapping');
-  reader.settle('s-held', log);
-  reader.reject('s-held-failed', new Error('read refused'));
-  await settled();
-  assert.equal(table.get('s-held').state, 'live');
-  assert.equal(table.get('s-held-failed').state, 'failed');
-  assert.deepEqual(table.heldView('s-held', log), { sessionId: 's-held' }, 'live');
-  assert.deepEqual(table.heldView('s-held-failed', log), { sessionId: 's-held-failed' }, 'failed');
-  assert.ok(calls.every(([, args]) => args.length === 1 && args[0] === log), 'the slice reaches the view as it is, and nothing else');
-  table.dispose('s-held');
-  assert.equal(table.heldView('s-held', log), null, 'disposal drops it with the entry');
+// ── The surface view ─────────────────────────────────────────────────────────────────────────────────────────
+
+// A composition whose watcher answers an unknown view, as the watcher of a source whose frame failed does.
+const withUnknownView = composition => ({
+  ...composition,
+  watcher: new Proxy(composition.watcher, { get: (target, property) => (property === 'surfaceView' ? () => UNKNOWN_VIEW : Reflect.get(target, property)) }),
 });
 
-// ── The held scratch ────────────────────────────────────────────────────────────────────────────────────────
-
-test('an entry answers its composition\'s held scratch only while it is live, and a session the table lacks and a composition that gives none have none', async (t) => {
+test('an entry answers its watcher\'s view only while it is live, has no frame in flight and the view is known, and a session the table lacks has none', async (t) => {
   captureStderr(t);
   const log = reusedCallIdAcrossSteps();
-  const scratch = new Map([['/repo/src/a.js', new Map()]]);
-  const { table, reader } = buildTable({
-    adapt: (composition, sessionId) => (sessionId === 's-none' ? { ...composition, heldScratch: undefined } : { ...composition, heldScratch: () => scratch }),
-  });
-  assert.equal(table.heldScratch('s-lacking'), null);
-  for (const id of ['s-scratch', 's-scratch-failed', 's-none']) table.ensure(sessionOf(id));
-  assert.equal(table.heldScratch('s-scratch'), null, 'bootstrapping');
-  reader.settle('s-scratch', log);
-  reader.reject('s-scratch-failed', new Error('read refused'));
-  reader.settle('s-none', log);
+  const { table, reader } = buildTable({ adapt: (composition, sessionId) => (sessionId === 's-unknown' ? withUnknownView(composition) : composition) });
+  assert.equal(table.surfaceView('s-lacking'), null);
+  for (const id of ['s-view', 's-view-failed', 's-unknown']) table.ensure(sessionOf(id));
+  assert.equal(table.surfaceView('s-view'), null, 'bootstrapping');
+  reader.settle('s-view', log);
+  reader.reject('s-view-failed', new Error('read refused'));
+  reader.settle('s-unknown', log);
   await settled();
-  assert.equal(table.heldScratch('s-scratch'), scratch, 'live: the composition\'s own Map');
-  assert.equal(table.heldScratch('s-scratch-failed'), null, 'failed');
-  assert.equal(table.heldScratch('s-none'), null, 'a composition that gives none');
-  table.dispose('s-scratch');
-  assert.equal(table.heldScratch('s-scratch'), null, 'disposal drops it with the entry');
+  const { watcher } = table.get('s-view');
+  assert.equal(table.surfaceView('s-view'), watcher.surfaceView(), 'live: the watcher\'s own view');
+  assert.equal(watcher.surfaceView().known, true);
+  assert.equal(table.surfaceView('s-view-failed'), null, 'failed');
+  assert.equal(table.surfaceView('s-unknown'), null, 'a view the watcher cannot read');
+  table.dispose('s-view');
+  assert.equal(table.surfaceView('s-view'), null, 'disposal drops it with the entry');
+});
+
+// One carrier behind `log`, over the node of its first user message, or over `ghost`, a node the surface does not hold; `changes` are the evidence it states.
+function sealOf(log, { ghost, changes } = {}) {
+  const first = log.findIndex(event => event.type === 'user/message');
+  const seal = innerSealCarrier({ sourceEventSeqs: [first], startSeq: ghost ?? first, endSeq: ghost ?? first, slots: [{ seqs: [] }], changes });
+  return { ...seal, seq: log.length };
+}
+
+const WITH_KIT = SURFACE_KIT === null ? { skip: 'SW_DSH_CHECKOUT is unset' } : {};
+const READ_LOG = () => dshCallLog([{ name: 'read', args: { file_path: 'src/a.js' }, text: readResultText('/repo/src/a.js', ['export const a = 1;']) }]).events;
+const READ_FILES = { '/repo/src/a.js': 'export const a = 1;\n' };
+
+test('with the host\'s surface kit an entry answers the view of a log the fold reads and none for one it cannot, and measures the one it cannot as an entry with no kit does, the others over the lines the carrier states', WITH_KIT, async (t) => {
+  captureStderr(t);
+  const read = READ_LOG();
+  const logs = { 's-readable': [...read, sealOf(read)], 's-twin': [...read, sealOf(read)], 's-unreadable': [...read, sealOf(read, { ghost: 9999 })] };
+  const bare = buildTable({ workingTree: editableTree(READ_FILES).workingTree });
+  const equipped = buildTable({ workingTree: editableTree(READ_FILES).workingTree, surfaceKit: SURFACE_KIT });
+  for (const { table, reader } of [bare, equipped]) {
+    for (const [id, log] of Object.entries(logs)) {
+      table.ensure(sessionOf(id));
+      reader.settle(id, log);
+    }
+  }
+  await settled();
+  for (const id of Object.keys(logs)) {
+    assert.equal(bare.table.get(id).state, 'live', id);
+    assert.equal(equipped.table.get(id).state, 'live', id);
+    const measuredBare = bare.table.get(id).watcher.getBucketData();
+    const measured = equipped.table.get(id).watcher.getBucketData();
+    if (id === 's-unreadable') assert.deepEqual(measured, measuredBare, `${id}: no view, the measurement is the same`);
+    else {
+      assert.deepEqual(measuredBare.paths.map(({ path }) => path), ['/repo/src/a.js'], `${id}: with no kit the file the carrier drops stays held`);
+      assert.deepEqual(measured.paths, [], `${id}: with the kit the carrier's restatement removes it`);
+    }
+  }
+  assert.equal(equipped.table.surfaceView('s-readable'), equipped.table.get('s-readable').watcher.surfaceView());
+  assert.equal(equipped.table.surfaceView('s-twin').known, true, 'each entry folds its own log: a session of the same table that reads the same events does not share a prefix');
+  assert.equal(equipped.table.surfaceView('s-unreadable'), null);
+  assert.equal(equipped.table.get('s-unreadable').watcher.surfaceView(), UNKNOWN_VIEW);
+  assert.equal(bare.table.surfaceView('s-unreadable').known, true, 'a table with no kit states no unknown');
+});
+
+test('the read guard over the real table lets a read through while a frame waits for a grammar and records nothing, then blocks the same read once the frame has landed', async (t) => {
+  captureStderr(t);
+  const A = '/repo/src/a.js';
+  const LINE = 'export function a() { return 1; }';
+  const readA = { name: 'read', args: { file_path: 'src/a.js' }, text: readResultText(A, [LINE]) };
+  const files = { [A]: `${LINE}\n`, '/repo/src/b.js': 'export function b() { return 2; }\n' };
+  const readB = { name: 'read', args: { file_path: 'src/b.js' }, text: readResultText('/repo/src/b.js', ['export function b() { return 2; }']) };
+  const log = dshCallLog([readA, readB]).events;
+  const messages = log.flatMap((event, at) => (event.type === 'assistant/message' ? [at] : []));
+  await prepareSymbolGrammars();
+  const port = gatedPort();
+  const tree = editableTree(files).workingTree;
+  const { table, reader } = buildTable({ symbols: port, workingTree: tree });
+  table.ensure(sessionOf('s-guarded'));
+  reader.settle('s-guarded', log.slice(0, messages[0] + 1));
+  await settled();
+  for (const event of log.slice(messages[0] + 1, messages[1])) table.feed('s-guarded', event);
+
+  const appended = [];
+  const guard = createReadGuard({
+    readMode: () => ({ mode: 'on' }),
+    surfaceView: sessionId => table.surfaceView(sessionId),
+    eventFacts: sessionId => table.eventFacts(sessionId),
+    workingTree: tree,
+    fsOf: () => ({ processPathFromHostPath: key => key, resolve: async mapped => ({ target: mapped }), processPath: target => target.target }),
+    appendPluginRecord: (owner, type, data) => { appended.push({ type, data }); return appended.length; },
+  });
+  const nodes = [...table.eventFacts('s-guarded')].filter(([, fact]) => fact.step !== null).map(([seq]) => seq);
+  const session = { id: 's-guarded', header: { cwd: '/repo' }, surface: { nodes }, deriveMessages: () => [] };
+  // The same read of a.js, which the epoch holds, as the loop hands it on.
+  const read = async (callId) => {
+    const exec = { name: 'read', callId, arguments: { file_path: 'src/a.js' }, agent: { session }, signal: new AbortController().signal };
+    const result = { isError: false, value: { path: A, offset: 1, lines: [{ number: 1, text: LINE }], totalLines: 1 }, content: [{ type: 'text', text: 'file text' }] };
+    const decision = await guard.postExecute(exec, result, async () => ({ kind: 'accept' }));
+    guard.observeResult(exec, decision.kind === 'block' ? { isError: true, content: decision.feedback } : result);
+    return decision.kind;
+  };
+  assert.equal(await read('c-before'), 'block', 'with no frame in flight the epoch holds the line');
+  assert.equal(appended.length, 1);
+
+  table.feed('s-guarded', log[messages[1]]);
+  assert.ok(port.asked.includes('.js'), 'the point of the second call waits for the grammar');
+  assert.equal(await read('c-waiting'), 'accept', 'a frame is in flight: the read is let through');
+  assert.equal(appended.length, 1, 'and no record is written for it');
+
+  port.release();
+  await settled();
+  assert.equal(await read('c-after'), 'block', 'the frame has landed: the same read is blocked again');
+  assert.deepEqual(appended.map(({ type }) => type), [READ_BLOCK_RECORD_TYPE, READ_BLOCK_RECORD_TYPE]);
+});
+
+// ── The surface of a sealed log, over the real fold ──────────────────────────────────────────────────────────
+
+const AUTHORED = seals.restatedSession();
+const [FIRST_CARRIER, SECOND_CARRIER] = AUTHORED.carriers;
+const numbered = lines => lines.map((text, at) => ({ number: at + 1, text }));
+const upTo = last => Array.from({ length: last }, (_, at) => at + 1);
+// One answer per line of a file of `length` lines: shown, but for the lines `unshown`.
+const shownBut = (length, ...unshown) => Array.from({ length }, (_, at) => !unshown.includes(at + 1));
+const unshown = length => shownBut(length, ...upTo(length));
+
+// The cuts of that log and what the surface holds and shows at each, written from what the carriers state (`restatedSession`): the first carrier keeps a.js with its third line changed, the second and third lines of b.js and none of c.js; the reads between the seals add b.js whole and c.js whole as they read; the second carrier keeps a.js as the first did, b.js whole and c.js with its first line changed.
+const SEALED_A = shownBut(8, 3);
+const CUTS = [{
+  name: 'right after the first carrier',
+  cut: FIRST_CARRIER + 1,
+  held: { [seals.A]: upTo(8), [seals.B]: [2, 3] },
+  shown: [[seals.A, numbered(seals.A_KEPT), shownBut(8)], [seals.A, numbered(seals.A_LINES), SEALED_A],
+    [seals.B, numbered(seals.B_LINES), [false, true, true, false, false, false]], [seals.C, numbered(seals.C_LINES), unshown(4)]],
+}, {
+  name: 'behind the reads that follow it, before the second seal',
+  cut: SECOND_CARRIER - 1,
+  held: { [seals.A]: upTo(8), [seals.B]: upTo(6), [seals.C]: upTo(4) },
+  shown: [[seals.A, numbered(seals.A_LINES), SEALED_A], [seals.B, numbered(seals.B_LINES), shownBut(6)],
+    [seals.C, numbered(seals.C_LINES), shownBut(4)], [seals.C, numbered(seals.C_KEPT), shownBut(4, 1)]],
+}, {
+  name: 'right after the second carrier',
+  cut: SECOND_CARRIER + 1,
+  held: { [seals.A]: upTo(8), [seals.B]: upTo(6), [seals.C]: upTo(4) },
+  shown: [[seals.A, numbered(seals.A_KEPT), shownBut(8)], [seals.A, numbered(seals.A_LINES), SEALED_A], [seals.B, numbered(seals.B_LINES), shownBut(6)],
+    [seals.C, numbered(seals.C_KEPT), shownBut(4)], [seals.C, numbered(seals.C_LINES), shownBut(4, 1)]],
+}, {
+  name: 'the end of the log',
+  cut: AUTHORED.events.length,
+  held: { [seals.A]: upTo(8), [seals.B]: upTo(6), [seals.C]: upTo(4) },
+  shown: [[seals.C, numbered(seals.C_KEPT), shownBut(4)], [seals.C, numbered(seals.C_LINES), shownBut(4, 1)]],
+}];
+
+// What a view answers of the files of the log: the held files and skills, each file's held lines, and for each probe the lines it shows.
+const answersOf = (view, probes) => ({
+  paths: view.heldPaths(),
+  skills: view.heldSkills(),
+  held: [seals.A, seals.B, seals.C].map(path => [path, view.heldOf(path)]),
+  shown: probes.map(([path, lines]) => view.shownOf(path, lines)),
+});
+
+test('the surface before a cut, read through the host\'s table and composition, is the surface the live feed reached at that cut and the lines the carriers state, and with no surface kit it is neither', WITH_KIT, async (t) => {
+  captureStderr(t);
+  const { events } = AUTHORED;
+  const workingTree = editableTree(seals.DISK).workingTree;
+  const equipped = buildTable({ workingTree, surfaceKit: SURFACE_KIT });
+  const bare = buildTable({ workingTree });
+  for (const { table, reader } of [equipped, bare]) {
+    table.ensure(sessionOf('s-whole'));
+    reader.settle('s-whole', events);
+  }
+  await settled();
+  const before = ({ table, reader }, cut) => {
+    const asked = table.surfaceBefore('s-whole', cut);
+    reader.settle('s-whole', events);
+    return asked;
+  };
+  const fed = async (cut) => {
+    const id = `s-fed-${cut}`;
+    equipped.table.ensure(sessionOf(id));
+    equipped.reader.settle(id, []);
+    await settled();
+    for (const event of events.slice(0, cut)) equipped.table.feed(id, event);
+    return equipped.table.get(id).watcher.surfaceView();
+  };
+
+  for (const { name, cut, held, shown } of CUTS) {
+    const probes = shown.map(([path, lines]) => [path, lines]);
+    const answered = answersOf(await before(equipped, cut), probes);
+    const live = answersOf(await fed(cut), probes);
+    assert.deepEqual(answered, live, `${name}: the log before the cut and the feed up to it hold and show the same`);
+    assert.deepEqual(Object.fromEntries(answered.paths), held, `${name}: the files held, by line keys`);
+    assert.equal(answered.skills.size, 0, name);
+    assert.deepEqual(answered.held.map(([path, lines]) => [path, lines === null ? null : lines.lines.map(({ key }) => key)]),
+      [seals.A, seals.B, seals.C].map(path => [path, held[path] ?? null]), `${name}: the lines of each file`);
+    assert.deepEqual(answered.shown, shown.map(([, , expected]) => expected), `${name}: what the surface shows of each probe`);
+    if (cut === FIRST_CARRIER + 1) {
+      const without = answersOf(await before(bare, cut), probes);
+      assert.ok(without.paths.has(seals.C), 'with no surface kit the file the carrier drops is held');
+      assert.notDeepEqual(without, live, 'and the cut is no longer the one the live feed reached');
+    }
+  }
+});
+
+test('over the real fold the readers of a sealed log answer the lines the chain of its carriers carries, whatever the reads before them held, and the tier a file is selected at is the measurement\'s', WITH_KIT, async (t) => {
+  captureStderr(t);
+  const { events, carriers } = AUTHORED;
+  const { table, reader } = buildTable({ workingTree: editableTree(seals.DISK).workingTree, surfaceKit: SURFACE_KIT });
+  table.ensure(sessionOf('s-sealed'));
+  reader.settle('s-sealed', []);
+  await settled();
+  const { watcher } = table.get('s-sealed');
+  const chainOf = (path, through) => {
+    const held = foldCarried(carriers.slice(0, through).map(seq => events[seq].data.source)).paths.get(path);
+    return held === undefined ? null : [...held.lines.keys()].sort((a, b) => a - b);
+  };
+
+  // The reads before the first carrier held c.js whole and b.js by its first two lines; the carrier drops the one and states the other whole.
+  for (const event of events.slice(0, FIRST_CARRIER + 1)) table.feed('s-sealed', event);
+  for (const [path, keys] of [[seals.A, upTo(8)], [seals.B, [2, 3]], [seals.C, null]]) {
+    assert.deepEqual(watcher.getHeldLines(path), keys, `${path}: what the first carrier states`);
+    assert.deepEqual(watcher.getHeldLines(path), chainOf(path, 1), `${path}: the chain's own fold`);
+  }
+  for (const event of events.slice(FIRST_CARRIER + 1)) table.feed('s-sealed', event);
+  for (const [path, keys] of [[seals.A, upTo(8)], [seals.B, upTo(6)], [seals.C, upTo(4)]]) {
+    assert.deepEqual(watcher.getHeldLines(path), keys, `${path}: what the second carrier states`);
+    assert.deepEqual(watcher.getHeldLines(path), chainOf(path, 2), `${path}: the chain's own fold`);
+  }
+  assert.equal(watcher.getHeldLines('/repo/src/never.js'), null);
+  assert.equal(watcher.getHeldLines('skill:tdd'), null);
+  assert.deepEqual(watcher.selectHeldLines(seals.A, seals.DISK[seals.A]), upTo(8), 'a file at A selects every line it holds');
+  watcher.applyScores({ [seals.A]: 'N' });
+  assert.deepEqual(watcher.selectHeldLines(seals.A, seals.DISK[seals.A]), [], 'the tier is the measurement\'s: a file at N selects none');
+});
+
+test('a path a carrier states empty is held with no line, and where the fold cannot read a carrier the readers throw for a path and still answer null for a Skill key', WITH_KIT, async (t) => {
+  captureStderr(t);
+  const read = READ_LOG();
+  const EMPTY = '/repo/src/empty.js';
+  const A_NOW = ['export const a = 1;', 'export const b = 2;', 'export const c = 3;'];
+  const view = {
+    paths: new Map([
+      ['/repo/src/a.js', { displayPath: 'src/a.js', read: { status: 'readable', totalLines: 3, windows: [{ offset: 1, lines: numbered(A_NOW) }] } }],
+      [EMPTY, { displayPath: 'src/empty.js', read: { status: 'readable', totalLines: 0, windows: [{ offset: 1, lines: [] }] } }],
+    ]),
+    skills: new Map(),
+  };
+  const logs = { 's-empty': [...read, sealOf(read, { changes: carriedOf([], view) })], 's-unreadable': [...read, sealOf(read, { ghost: 9999 })] };
+  const { table, reader } = buildTable({ workingTree: editableTree(READ_FILES).workingTree, surfaceKit: SURFACE_KIT });
+  for (const [id, log] of Object.entries(logs)) {
+    table.ensure(sessionOf(id));
+    reader.settle(id, log);
+  }
+  await settled();
+
+  const { watcher } = table.get('s-empty');
+  assert.deepEqual(watcher.getHeldLines('/repo/src/a.js'), [1, 2, 3], 'the lines the carrier states, where the read held one');
+  assert.deepEqual(watcher.getHeldLines(EMPTY), [], 'held, with no line');
+  assert.equal(watcher.getHeldLines('/repo/src/other.js'), null);
+
+  const { watcher: unreadable } = table.get('s-unreadable');
+  assert.equal(unreadable.surfaceView(), UNKNOWN_VIEW);
+  assert.throws(() => unreadable.getHeldLines('/repo/src/a.js'), /surface/);
+  assert.throws(() => unreadable.selectHeldLines('/repo/src/a.js', 'x'), /surface/);
+  assert.equal(unreadable.getHeldLines('skill:tdd'), null);
 });

@@ -9,6 +9,7 @@ import { reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
 import { hasDshFixture, readDshFixture } from './helpers/dsh-fixtures.js';
 import * as E from './helpers/dsh-events.js';
 import { SESSION, opening, readCall, stepOf } from './helpers/dsh-settlement.js';
+import { verdictsOf } from './helpers/recall-stated.js';
 
 const SESSION_ID = 'session-playback';
 const FIXTURES = ['compaction-prune', 'plain-ask', 'subagent'];
@@ -185,6 +186,5 @@ test('a played log states no recall and no verdict on its main calls, however ma
   const mainCalls = played.batches.flat().filter(observation => observation.type === 'main-call');
   assert.equal(mainCalls.length, 2);
   assert.deepEqual(mainCalls.filter(observation => 'recall' in observation || 'verdict' in observation), []);
-  const installed = createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {} }).install(log).batches.flat();
-  assert.equal(installed.some(observation => observation.type === 'main-call' && 'verdict' in observation), true, 'control: the Source of the same log states them');
+  assert.deepEqual(verdictsOf([createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {} }).install(log)]), [[post.request.seq, 'pure']], 'control: the recall projection classifies the requests of the same log from the lane of the Source');
 });

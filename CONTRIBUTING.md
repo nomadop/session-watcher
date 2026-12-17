@@ -15,14 +15,13 @@
   decision), not WHAT. `.serena/memories/conventions.md` also carries the resolvable form a comment or
   test title must cite in.
 
-## Testing (TDD is mandatory)
+## Testing
 
 - Tests use `node:test` + `node:assert/strict`; `npm test` runs the suite and reports the count.
 - A suite is named after the module or Interface it drives, so search for that name rather than
-  consulting a list here. Pure functions are tested directly; stateful pieces — the application
-  `SessionWatcher`, the server, the store — get integration tests over temporary fixtures.
+  consulting a list here.
 - `server.js` and `index.js` stay single-file.
-- Browser cases run under Playwright (`npm run e2e`) and need a browser binary installed.
+- Browser cases run under Playwright (`npm run e2e`) and need Google Chrome installed.
 
 ## Domain vocabulary
 

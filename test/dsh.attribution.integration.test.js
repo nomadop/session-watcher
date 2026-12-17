@@ -10,10 +10,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { composeWatcher } from '../dsh/src/composition.js';
+import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { reduceDshEvent, reduceDshSnapshot } from '../lib/harness/dsh/transcript-observation.js';
 import { openStore, closeStore } from '../lib/store.js';
 import { countsToTokens } from '../lib/token-estimate.js';
+import { loadReads } from './helpers/dsh-events.js';
 import {
   CWD, SILENT_TREE, assertEstimateReads, assertValuedApart, bucketWithoutBaseline, contributionsOf, dshCallLog, editableTree, linesText, readResultText,
   toolUseIdOf, watchedTree,
@@ -255,6 +257,10 @@ describe('the Attribution Records a session keeps', () => {
     const frame = (observations, captureMode) => ({
       transition: 'append', batches: [observations], sourceObserved: true, captureMode,
     });
+    // The ordinals say where each row stands in the log: a result that reaches the Projection first is one whose row stands above the call's.
+    const resulted = reduceDshEvent(result).observations;
+    const called = reduceDshEvent(assistant).observations
+      .map(observation => ({ ...observation, sourceOrdinal: Math.max(...resulted.map(item => item.sourceOrdinal)) + 1 }));
     const cases = [
       ['the call arrives in a replay frame', 'live', 'replay', 0],
       ['the call arrives in a live frame', 'replay', 'live', 1],
@@ -263,9 +269,9 @@ describe('the Attribution Records a session keeps', () => {
     for (const [name, resultMode, callMode, written] of cases) {
       const store = newStore();
       const rig = watch({ store, workingTree: editableTree(TREE).workingTree });
-      rig.apply(frame(reduceDshEvent(result).observations, resultMode));
+      rig.apply(frame(resulted, resultMode));
       assert.equal(recordCount(store, SESSION), 0, `${name}: a held result completes nothing`);
-      rig.apply(frame(reduceDshEvent(assistant).observations, callMode));
+      rig.apply(frame(called, callMode));
       assert.equal(recordCount(store, SESSION), written, name);
       assert.deepEqual(pathKeysOf(rig.watcher), [A], `${name}: the result is folded either way`);
     }
@@ -636,6 +642,165 @@ describe('Source Reconstruction', () => {
   });
 });
 
+// ── A native read whose path holds spaces ───────────────────────────────────
+
+describe('a native read whose file_path holds spaces', () => {
+  const SPACED = '/repo/my docs/guide notes.js';
+  const COPY = '/repo/copy docs/guide notes.js';
+  const SPACED_LINES = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'].map((name, index) => `export const ${name}Guide = ${index + 1};`);
+  const SPACED_TEXT = linesText(SPACED_LINES);
+  const SPACED_ARGUMENT = 'my docs/guide notes.js';
+  const FILES = { [SPACED]: SPACED_TEXT, [COPY]: SPACED_TEXT };
+  const spacedRead = (overrides = {}) => ({
+    name: 'read', args: { file_path: SPACED_ARGUMENT }, text: readResultText(SPACED, SPACED_LINES), ...overrides,
+  });
+  const heldOf = (rig, key) => rig.watcher.surfaceView().heldOf(key)?.lines.map(line => line.key) ?? null;
+  const read = (calls, files = FILES) => {
+    const store = newStore();
+    const { events } = dshCallLog(calls);
+    const { rig, final } = runLive({ store, workingTree: editableTree(files).workingTree, events });
+    return { store, rig, final, events };
+  };
+
+  test('is attributed to the file it names, held by the surface and kept in the call\'s record, though the copy of the same text is not', () => {
+    const { store, rig } = read([spacedRead()]);
+
+    assert.deepEqual(pathKeysOf(rig.watcher), [SPACED]);
+    assert.deepEqual(heldOf(rig, SPACED), numbers(1, 6));
+    assert.equal(heldOf(rig, COPY), null);
+    const record = store.recallAttribution(SESSION, toolUseIdOf(1));
+    assert.deepEqual(record.effects.map(effect => effect.impacts.map(impact => [effect.access, impact.resourceKey, impact.entries.map(entry => entry.key)])),
+      [[['read', SPACED, numbers(1, 6)]]]);
+    assert.deepEqual(rig.diagnostics, []);
+  });
+
+  test('a cold replay takes the record over a tree that is emptied or rewritten, and a session with no record matches the same lines afresh', () => {
+    const { store, final, events } = read([spacedRead()]);
+
+    for (const [name, files] of Object.entries({ emptied: {}, rewritten: { [SPACED]: 'unrelated\n', [COPY]: 'other\n' } })) {
+      const rebuilt = watch({ store, workingTree: watchedTree(files).workingTree });
+      rebuilt.snapshot(events);
+      assert.deepEqual(stateOf(rebuilt.watcher), final, name);
+      assert.deepEqual(heldOf(rebuilt, SPACED), numbers(1, 6), name);
+      assert.equal(heldOf(rebuilt, COPY), null, name);
+    }
+
+    const afresh = watch({ store: newStore(), workingTree: editableTree(FILES).workingTree, sessionId: ELSEWHERE });
+    afresh.snapshot(events);
+    assert.deepEqual(stateOf(afresh.watcher), final);
+    assert.deepEqual(heldOf(afresh, SPACED), numbers(1, 6));
+    assert.equal(heldOf(afresh, COPY), null);
+  });
+
+  test('a valid record of the call, though it has no effect, is replayed as it is and the read is not matched again', () => {
+    const { store, final, events } = read([spacedRead()], {});
+    assert.deepEqual(store.recallAttribution(SESSION, toolUseIdOf(1)).effects, []);
+
+    const rebuilt = watch({ store, workingTree: editableTree(FILES).workingTree });
+    rebuilt.snapshot(events);
+    assert.deepEqual(stateOf(rebuilt.watcher), final);
+    assert.equal(heldOf(rebuilt, SPACED), null);
+    assert.deepEqual(pathsOf(rebuilt.watcher), []);
+  });
+
+  test('takes what the argument carries as no evidence of a write', () => {
+    const { store } = read([spacedRead({ args: { file_path: SPACED_ARGUMENT, note: SPACED_LINES.join('\n') } })]);
+    assert.deepEqual(store.recallAttribution(SESSION, toolUseIdOf(1)).effects.map(effect => effect.access), ['read']);
+  });
+
+  test('holds the rows the model saw and no line that only the footer of its window repeats, and the wrapper stays in the residual', () => {
+    const CUT = ['export const alphaGuide = 1;', '(Showing lines 1-1 of 2. Use offset=2 to continue.)'];
+    const args = { file_path: SPACED_ARGUMENT, limit: 1 };
+    const text = readResultText(SPACED, CUT, { from: 1, to: 1 });
+    const cut = read([spacedRead({ args, text })], { [SPACED]: linesText(CUT) });
+    assert.deepEqual(heldOf(cut.rig, SPACED), [1]);
+    assert.equal(cut.store.recallAttribution(SESSION, toolUseIdOf(1)).residual.weight, JSON.stringify(args).length + text.length - `1: ${CUT[0]}`.length);
+
+    const TAIL = ['(End of file - total 3 lines)', 'export const betaGuide = 2;', 'export const gammaGuide = 3;'];
+    const tail = read([spacedRead({ args: { file_path: SPACED_ARGUMENT, offset: 3 }, text: readResultText(SPACED, TAIL, { from: 3, to: 3 }) })], { [SPACED]: linesText(TAIL) });
+    assert.deepEqual(heldOf(tail.rig, SPACED), [3]);
+
+    const QUOTING = [`<path>${SPACED}</path>`, '<type>file</type>', '<content>', 'export const deltaGuide = 4;', 'export const epsilonGuide = 5;'];
+    const quoting = read([spacedRead({ args: { file_path: SPACED_ARGUMENT, offset: 4 }, text: readResultText(SPACED, QUOTING, { from: 4, to: 5 }) })], { [SPACED]: linesText(QUOTING) });
+    assert.deepEqual(heldOf(quoting.rig, SPACED), [4, 5]);
+  });
+
+  test('places the rows of a file that has moved on by their own lines, with neither the opening tag nor the blank line before the footer among them', () => {
+    const MOVED = ['<content>', ...SPACED_LINES.slice(0, 3), '', 'export const deltaGuide = 4;'];
+    const { rig } = read([spacedRead({ text: readResultText(SPACED, SPACED_LINES.slice(0, 3)) })], { [SPACED]: linesText(MOVED) });
+    assert.deepEqual(heldOf(rig, SPACED), [2, 3, 4]);
+  });
+
+  test('is attributed to nothing where the call or its result does not say so with the one key', () => {
+    const sealed = text => text.replace('<type>file</type>', '<type>image</type>');
+    const within = '/repo/' + 'x '.repeat(20_000) + '.js';
+    const long = Array.from({ length: 4_000 }, (_, index) => `export const item${index}Guide = ${index};`);
+    const cases = {
+      'a failed read': { calls: [spacedRead({ isError: true })] },
+      'a result of another tool': { calls: [spacedRead({ name: 'fetch_file' })] },
+      'a result that is not a file read': { calls: [spacedRead({ text: sealed(readResultText(SPACED, SPACED_LINES)) })] },
+      'a path the result reports for another file': { calls: [spacedRead({ text: readResultText(COPY, SPACED_LINES) })] },
+      'a relative path in the result': { calls: [spacedRead({ text: readResultText(SPACED_ARGUMENT, SPACED_LINES) })] },
+      'a path the tool-private meta disagrees on': {
+        calls: [spacedRead({ meta: { path: COPY, offset: 1, lines: [], totalLines: SPACED_LINES.length } })],
+      },
+      'a path the argument leaves out': { calls: [spacedRead({ args: { limit: 6 } })] },
+      'a directory': { calls: [spacedRead({ args: { file_path: 'my docs' } })], files: { ...FILES } },
+      'an input over the side limit': { calls: [spacedRead({ args: { file_path: SPACED_ARGUMENT, note: 'x'.repeat(100_001) } })] },
+      'a result over the side limit': { calls: [spacedRead({ text: readResultText(SPACED, long) })], files: { ...FILES, [SPACED]: linesText(long) } },
+      'a body whose rows carry no line numbers': { calls: [spacedRead({ text: readResultText(SPACED, SPACED_LINES).replace(/^\d+: /gm, '') })] },
+      'a body with no blank line before its footer': { calls: [spacedRead({ text: readResultText(SPACED, SPACED_LINES).replace('\n\n(', '\n(') })] },
+      'a body whose footer is not the host\'s': { calls: [spacedRead({ text: readResultText(SPACED, SPACED_LINES).replace('(End of file', '(Nothing more') })] },
+    };
+    for (const [name, { calls, files = FILES }] of Object.entries(cases)) {
+      const { rig } = read(calls, files);
+      assert.deepEqual(pathsOf(rig.watcher), [], name);
+    }
+    const control = read([{ name: 'read', args: { file_path: within }, text: readResultText(within, SPACED_LINES) }], { [within]: SPACED_TEXT });
+    assert.equal(pathKeysOf(control.rig.watcher).length, 1, 'the same call inside the limit is attributed');
+    const inside = read([spacedRead({ text: readResultText(SPACED, long, { from: 1, to: 100 }) })], { ...FILES, [SPACED]: linesText(long) });
+    assert.deepEqual(heldOf(inside.rig, SPACED), numbers(1, 100), 'a window of the same file inside the limit is attributed');
+  });
+
+  test('leaves a full collection of old candidates as it is, the last of them keeping the lines its text holds', () => {
+    const siblings = Array.from({ length: ATTRIBUTION_LIMITS.candidates }, (_, index) => `/repo/sibling/part${String(index + 1).padStart(2, '0')}.js`);
+    const files = {
+      ...FILES,
+      ...Object.fromEntries(siblings.map((key, index) => [key, index === siblings.length - 1 ? SPACED_TEXT : linesText([`const part${index} = ${index};`])])),
+    };
+    const { rig } = read([spacedRead({ args: { file_path: SPACED_ARGUMENT, siblings: siblings.join('\n') } })], files);
+    assert.deepEqual(pathKeysOf(rig.watcher), [siblings.at(-1)]);
+  });
+
+  test('is left to the old candidates when the old collection holds one, though it is unreadable or matches no line', () => {
+    const NOTES_FILE = '/repo/notes.js';
+    const cases = {
+      'a file the old tokens name': { [NOTES_FILE]: linesText(['unrelated one', 'unrelated two', 'unrelated three']) },
+      'a file over the byte limit': { [NOTES_FILE]: `${'x'.repeat(1_000_001)}\n` },
+    };
+    for (const [name, files] of Object.entries(cases)) {
+      const { rig } = read([spacedRead()], { ...FILES, ...files });
+      assert.deepEqual(pathsOf(rig.watcher), [], name);
+    }
+  });
+
+  test('is attributed from the rows the model saw, and a read the load replayed is not given the path', () => {
+    const replayed = loadReads({ files: [{
+      path: SPACED, ranges: [{ offset: 1, limit: 6 }], text: readResultText(SPACED, SPACED_LINES),
+      totalLines: SPACED_LINES.length, windows: [{ offset: 1, lines: SPACED_LINES.map((text, index) => ({ number: index + 1, text })) }],
+    }] });
+    const rig = watch({ store: newStore(), workingTree: editableTree(FILES).workingTree });
+    rig.snapshot([replayed]);
+    assert.deepEqual(pathsOf(rig.watcher), []);
+
+    const partial = read([spacedRead({ args: { file_path: SPACED_ARGUMENT, offset: 2, limit: 2 }, text: readResultText(SPACED, SPACED_LINES, { from: 2, to: 3 }) })]);
+    assert.deepEqual(heldOf(partial.rig, SPACED), [2, 3]);
+
+    const cappedText = readResultText(SPACED, SPACED_LINES, { from: 1, to: 2 }).replace(/\(Showing[^)]*\)/, '(Output capped. Showing lines 1-2. Use offset=3 to continue.)');
+    assert.deepEqual(heldOf(read([spacedRead({ text: cappedText })]).rig, SPACED), [1, 2], 'a window cut by the byte cap');
+  });
+});
+
 // ── Turn History ─────────────────────────────────────────────────────────────
 
 describe('Turn History at capture', () => {
@@ -697,6 +862,30 @@ describe('Turn History at capture', () => {
     assert.match(row, /· 3 tools: a\.js,b\.js,skill:tdd$/);
     assert.deepEqual(committed, { committed: true });
     assert.deepEqual(searchTermsOf(store, SESSION), [[A, B, 'skill:tdd']]);
+  });
+
+  test('a read of a path with spaces, with no record, has the Engine resource and the committed search terms on its one key, and a valid record with no effect still wins', async () => {
+    const SPACED = '/repo/my docs/guide notes.js';
+    const SPACED_LINES = ['alpha', 'beta', 'gamma', 'delta'].map((name, index) => `export const ${name}Guide = ${index + 1};`);
+    const spaced = dshCallLog([
+      { name: 'read', args: { file_path: 'my docs/guide notes.js' }, text: readResultText(SPACED, SPACED_LINES) },
+    ], { pulled: true });
+    const files = { [SPACED]: linesText(SPACED_LINES) };
+
+    const store = newStore();
+    const rig = watch({ store, workingTree: editableTree(files).workingTree, readable: spaced.events });
+    rig.snapshot(spaced.events);
+    assert.deepEqual(pathKeysOf(rig.watcher), [SPACED]);
+    const { committed } = await capture(rig.watcher);
+    assert.deepEqual(committed, { committed: true });
+    assert.deepEqual(store.listTurnNotes(SESSION).map(note => note.searchTerms), [SPACED], 'the terms are the key, joined with nothing else');
+
+    const recorded = newStore();
+    runLive({ store: recorded, workingTree: editableTree({}).workingTree, events: spaced.events });
+    assert.deepEqual(recorded.recallAttribution(SESSION, toolUseIdOf(1)).effects, []);
+    const later = watch({ store: recorded, workingTree: editableTree(files).workingTree, readable: spaced.events });
+    await capture(later.watcher);
+    assert.deepEqual(recorded.listTurnNotes(SESSION).map(note => note.searchTerms), ['']);
   });
 
   test('a relative-path read folded by a replace frame, with no record, has the Engine resource and the committed search terms on one key', async () => {

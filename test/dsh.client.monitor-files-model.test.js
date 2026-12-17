@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  compactCount, commonRoot, compactPath, carriedFilesOf, readFilesOf, createFilesState, reduceFiles, isFileOpen, isGroupOpen, isFootOpen, controlsOf,
+  compactCount, commonRoot, compactPath, carriedFilesOf, readFilesOf, selectionFilesOf, createFilesState, reduceFiles, isFileOpen, isGroupOpen, isFootOpen, controlsOf,
 } from '../dsh/src/client/monitor-files-model.js';
 import { bodyRowsOf } from '../public/lib/fileRows.js';
 
@@ -332,6 +332,89 @@ test('the files page sums its files, the lines of the ones read and their segmen
   assert.equal(readFilesOf([{ path: '/a.js', total: 1, runs: [run(1, 1)] }], t).sub, null);
   assert.equal(readFilesOf([{ path: 'a.js', total: 1, runs: [run(1, 1)] }, { path: '/b.js', total: 1, runs: [run(1, 1)] }], t).sub, null);
   assert.deepEqual(readFilesOf([], t).groups, []);
+});
+
+// ── selectionFilesOf ──────────────────────────────────────────────────────────
+
+const lineAt = (number, text = `text ${number}`) => ({ number, text });
+const selectionFile = (overrides = {}) => ({
+  path: '/r/a.txt', displayPath: '/shown/src/a.txt', total: 9, tier: null, runs: [{ offset: 1, lines: [lineAt(1), lineAt(2)] }], selectedLines: [1, 2], ...overrides,
+});
+// The `counted` mark of each line row an item's body shows, by line number.
+const countedOf = item => bodyRowsOf(item).filter(row => row.type === 'line').map(row => [row.number, row.counted === true]);
+
+test('a seal that pruned every candidate lists the pruned lines under the tier of the pruned record, with no line marked, and the badge shows', () => {
+  const model = selectionFilesOf({
+    files: [selectionFile({ tier: 'S', runs: [{ offset: 3, lines: [lineAt(3), lineAt(4)] }], selectedLines: [] })],
+    skills: [],
+  }, t);
+  assert.equal(model.mode, 'selection');
+  assert.deepEqual(model.groups.map(({ id, label }) => [id, label]), [['selection', 'monitor.files.group.selection']]);
+  const [item] = model.groups[0].items;
+  assert.deepEqual([item.kind, item.path, item.tier, item.selectedLines], ['file', 'a.txt', 'S', []]);
+  assert.deepEqual(countedOf(item), [[3, false], [4, false]]);
+  assert.equal(item.total, 9);
+  assert.deepEqual(model.summary, [
+    { text: 'monitor.files.summary.files(count=1)', tone: null }, { text: 'monitor.files.lines(count=2)', tone: null }, { text: 'monitor.files.segments(count=1)', tone: null },
+  ]);
+  assert.equal(model.sub, 'monitor.files.sub.root(root=/shown/src) · monitor.files.selection', 'the root of the paths and the wording of the marks, not the current settings\'');
+  assert.deepEqual(model.foot, []);
+});
+
+test('a file whose lines are all written, the ones left out as already carried among them, marks every line and has no tier, with or without a pruned record', () => {
+  const [item] = selectionFilesOf({ files: [selectionFile({ selectedLines: [1, 2] })], skills: [] }, t).groups[0].items;
+  assert.equal(item.tier, undefined, 'no pruned record names a tier, so no badge');
+  assert.deepEqual(countedOf(item), [[1, true], [2, true]]);
+});
+
+test('a file with written and pruned lines marks only the written ones among the lines of its runs, the gap between runs kept', () => {
+  const file = selectionFile({
+    tier: 'R', total: 9, runs: [{ offset: 1, lines: [lineAt(1), lineAt(2), lineAt(3)] }, { offset: 6, lines: [lineAt(6)] }], selectedLines: [1, 6],
+  });
+  const [item] = selectionFilesOf({ files: [file], skills: [] }, t).groups[0].items;
+  assert.deepEqual(countedOf(item), [[1, true], [2, false], [3, false], [6, true]]);
+  assert.deepEqual(bodyRowsOf(item).filter(row => row.type === 'gap').map(({ first, last }) => [first, last]), [[4, 5], [7, 9]]);
+});
+
+test('two files shown under one display path each keep their own tier and lines: the display path is only what they are named by', () => {
+  const model = selectionFilesOf({
+    files: [
+      selectionFile({ path: '/r/x/a.txt', displayPath: 'a.txt', tier: 'B', runs: [{ offset: 1, lines: [lineAt(1, 'x one')] }], selectedLines: [] }),
+      selectionFile({ path: '/r/y/a.txt', displayPath: 'a.txt', tier: null, runs: [{ offset: 1, lines: [lineAt(1, 'y one')] }], selectedLines: [1] }),
+    ],
+    skills: [],
+  }, t);
+  const [first, second] = model.groups[0].items;
+  assert.deepEqual([first.id, second.id], ['read:0', 'read:1']);
+  assert.deepEqual([first.path, second.path], ['a.txt', 'a.txt']);
+  assert.deepEqual([first.tier, second.tier], ['B', undefined]);
+  assert.deepEqual([countedOf(first), countedOf(second)], [[[1, false]], [[1, true]]]);
+  assert.deepEqual([first.runs[0].lines[0].text, second.runs[0].lines[0].text], ['x one', 'y one']);
+});
+
+test('the skills a seal wrote and pruned are one row each in a group of their own, worded by their state, and counted beside the files', () => {
+  const model = selectionFilesOf({
+    files: [selectionFile()],
+    skills: [{ name: 'tdd', state: 'written' }, { name: 'lint', state: 'pruned' }],
+  }, t);
+  assert.deepEqual(model.groups.map(group => group.id), ['selection', 'skills']);
+  assert.deepEqual(model.groups[1].items.map(({ kind, path, why, tone }) => [kind, path, why, tone]), [
+    ['plain', 'tdd', 'monitor.files.skill.written', null],
+    ['plain', 'lint', 'monitor.files.skill.pruned', null],
+  ]);
+  assert.deepEqual(model.summary.at(-1), { text: 'monitor.files.sub.skills(count=2)', tone: null });
+
+  const alone = selectionFilesOf({ files: [], skills: [{ name: 'tdd', state: 'pruned' }] }, t);
+  assert.deepEqual(alone.groups.map(group => group.id), ['skills'], 'no empty group of files');
+  assert.equal(alone.sub, 'monitor.files.selection');
+});
+
+test('the files page keeps its wording where it is given none, and a note given replaces the wording of the current settings alone', () => {
+  const files = [{ path: '/work/src/a.js', total: 100, runs: [run(1, 2)], selectedLines: [1] }];
+  const scored = { tiersByPath: { '/work/src/a.js': 'S' } };
+  assert.equal(readFilesOf(files, t, scored).sub, 'monitor.files.sub.root(root=/work/src) · monitor.files.counted');
+  assert.equal(readFilesOf(files, t, { ...scored, note: 'a note' }).sub, 'monitor.files.sub.root(root=/work/src) · a note');
+  assert.equal(readFilesOf(files, t, { note: 'a note' }).sub, 'monitor.files.sub.root(root=/work/src)', 'a note is for the lists that mark lines');
 });
 
 // ── the view state ────────────────────────────────────────────────────────────

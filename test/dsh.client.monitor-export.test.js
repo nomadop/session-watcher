@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { exportSession, exportAttempt } from '../dsh/src/client/monitor-export.js';
+import { listWireOf } from '../lib/compaction-wire.js';
 import { handoffRow } from './helpers/dsh-monitor-wire.js';
 
 const t = (key, params) => (params === undefined ? key : `${key}(${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(',')})`);
@@ -74,10 +75,17 @@ const SHOT = slotDetail(14, 3, {
   events: [eventOf(14, 'user/message', true, [{ type: 'image', attachment: { name: 'shot.png' } }])],
 });
 
-/** A stub reader over `rows`, and the `slots` list, `details` and the `scores` of the call by attempt id, none where an attempt has no entry: the calls it answers are recorded into `calls`. */
-function readerOf({ rows, handoffs, slots = {}, details = {}, scores = {} }, calls = []) {
+/**
+ * A stub reader over `rows`, and the `slots` list, `details` and the `scores` of the call by attempt id, none where an attempt has no entry: the calls it answers are recorded into `calls`.
+ * Its rows answer with the `payback` and `settlements` the host prices of them (`listWireOf`), or the ones `computed` gives.
+ */
+function readerOf({ rows, handoffs, slots = {}, details = {}, scores = {}, computed }, calls = []) {
   return {
-    rows: async () => { calls.push(['rows']); return handoffs === undefined ? { attempts: rows } : { attempts: rows, handoffs }; },
+    rows: async () => {
+      calls.push(['rows']);
+      const priced = computed ?? listWireOf(rows, handoffs ?? []);
+      return handoffs === undefined ? { attempts: rows, ...priced } : { attempts: rows, handoffs, ...priced };
+    },
     slots: async (attempt) => { calls.push(['slots', attempt]); return { slots: slots[attempt].map(({ key }) => slotRow(key)) }; },
     call: async (attempt) => { calls.push(['call', attempt]); return { scores: scores[attempt] ?? null }; },
     slot: async (attempt, key) => { calls.push(['slot', attempt, key]); return details[attempt].find(detail => detail.key === key); },
@@ -98,6 +106,17 @@ test('the session is a list with a line per attempt in the monitor\'s order: its
     `- monitor.object.attempt(epoch=1,ordinal=1) · ${FAILED_LINE}`,
     `- monitor.object.attempt(epoch=1,ordinal=2) · ${COMMITTED_LINE}`,
   ]));
+});
+
+test('the meta of a seal that pruned file lines carries the reading ahead of its seq, in the list line and in the document of the attempt, and one with none does not', async () => {
+  const row = attemptRow(8, { pruned: { rows: 12, read: 5 } });
+  const reading = 'monitor.meta.pruned(rows=12,read=5)';
+  const reader = readerOf({ rows: [COMMITTED, row], slots: { 8: [] } });
+
+  const listed = (await exportSession({ reader, t, now: NOW })).trimEnd().split('\n');
+  assert.equal(listed[0], `- monitor.object.attempt(epoch=1,ordinal=1) · ${COMMITTED_LINE}`, 'no reading, no part');
+  assert.equal(listed[1], `- monitor.object.attempt(epoch=1,ordinal=2) · ${COMMITTED_LINE.replace('· monitor.overview.seq(seq=7)', `· ${reading} · monitor.overview.seq(seq=8)`)}`);
+  assert.ok((await exportAttempt({ reader, attemptId: 8, t, now: NOW })).split('\n')[2].endsWith(`${reading} · monitor.overview.seq(seq=8)`));
 });
 
 const LOAD_LINE = 'monitor.handoff.type.load · tok-abc · monitor.handoff.meta.files(read=3,kept=5) · monitor.handoff.meta.skills(count=2) · monitor.handoff.meta.lineage(count=4) · — · — · monitor.overview.seq(seq=';
@@ -169,6 +188,27 @@ test('a load and a segment with no figures export no settlement line, and the do
   const reader = readerOf({ rows, handoffs: [handoffRow(5, { type: 'continue', epoch: 1, tailCalls: 2 })], slots: { 2: [] } });
   assert.match(await exportAttempt({ reader, attemptId: 2, t, now: NOW }), /^# monitor\.object\.attempt\(epoch=1,ordinal=2\) · monitor\.status\.paid\n/);
   assert.match(await exportAttempt({ reader: readerOf({ rows, slots: { 2: [] } }), attemptId: 2, t, now: NOW }), /^# monitor\.object\.attempt\(epoch=1,ordinal=2\) · monitor\.status\.committed\n/, 'without the clear the last compaction has no step after it');
+});
+
+test('the export reads the progress and the settlements the rows hold and prices none of its own: a compaction is paid and a segment settled where the rows say so', async () => {
+  // Rows with no price ratio: nothing in them prices to a progress or a settlement.
+  const rows = [attemptRow(1), attemptRow(2)];
+  const handoffs = [handoffRow(5, { type: 'continue', epoch: 1, tailCalls: 2 })];
+  const settlement = {
+    epoch: 1, count: 2, steps: 11, saved: 370_000, cost: 179_600, rows: [],
+  };
+  const reader = readerOf({ rows, handoffs, slots: { 2: [] }, computed: { payback: { 1: 100, 2: 40 }, settlements: { 5: settlement } } });
+
+  const exported = (await exportSession({ reader, t, now: NOW })).trimEnd().split('\n');
+  assert.deepEqual(exported.map(line => line.split(' · ').slice(0, 2).join(' · ')), [
+    '- monitor.object.attempt(epoch=1,ordinal=1) · monitor.status.paid',
+    '- monitor.object.attempt(epoch=1,ordinal=2) · monitor.status.committed',
+    '- monitor.object.settlement(epoch=1) · monitor.settlement.count(count=2)',
+    '- monitor.object.handoff(epoch=2) · monitor.handoff.type.continue',
+  ]);
+  assert.equal(exported[2], SETTLEMENT_LINE);
+  assert.match(await exportAttempt({ reader, attemptId: 2, t, now: NOW }), /^# monitor\.object\.attempt\(epoch=1,ordinal=2\) · monitor\.status\.committed\n/);
+  assert.match(await exportAttempt({ reader: readerOf({ rows, handoffs, slots: { 1: [] }, computed: { payback: { 1: 100 }, settlements: {} } }), attemptId: 1, t, now: NOW }), /^# monitor\.object\.attempt\(epoch=1,ordinal=1\) · monitor\.status\.paid\n/);
 });
 
 test('an attempt in progress reads its time from the clock the export is given', async () => {

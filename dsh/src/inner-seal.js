@@ -1,6 +1,7 @@
-// dsh/src/inner-seal.js — the inner seal: the `agent/pre-step` listener that summarizes the unsealed source before the step and, for a range worth sealing, replaces it with an inner-seal carrier, a finished answer that ends the range staying on the surface behind the carrier for the next seal; a handoff's pause takes one summary of the whole range that replaces nothing and stands in an end record. The same listener, outermost, goes on with an auto handoff the log holds: behind the downstream listeners, the handoff's entry.
+// dsh/src/inner-seal.js — the inner seal: the `agent/pre-step` listener that summarizes the unsealed source before the step and, for a range worth sealing, replaces it with an inner-seal carrier, a finished answer that ends the range staying on the surface behind the carrier for the next seal; the carrier writes of the held lines and skills it would newly state only those the commit's prune keeps, by the seal's own summary scores or, for files under a developer experiment's mechanical arm, by a score-free rule (`pruneSetting`), a prune that takes nothing back from the earlier carriers and is no write of the formal Resource Score; a handoff's pause takes one summary of the whole range that replaces nothing and stands in an end record. The same listener, outermost, goes on with an auto handoff the log holds: behind the downstream listeners, the handoff's entry.
 // It knows no Cordis and imports no DSH package: the services and the DSH values reach it by parameter.
-import { eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
+import { epochStartOf, eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
+import { recallReadOf } from '../../lib/harness/dsh/recall-entries.js';
 import { pluginRecordType } from '../../lib/harness/dsh/plugin-record.js';
 import { innerSource, skeletonSlots } from '../../lib/inner-seal/source.js';
 import { ASK_TOOL_NAME } from '../../lib/harness/dsh/history-turn-rules.js';
@@ -11,10 +12,14 @@ import { labelSlots } from '../../lib/harness/dsh/slot-labels.js';
 import { assembleCarrierSource, renderCarrier, sourceEventSeqsOf } from '../../lib/inner-seal/carrier.js';
 import { carryState } from '../../lib/inner-seal/state-block.js';
 import { GIT_STATE_ITEM } from '../../lib/inner-seal/git-state.js';
-import { carriedOf, renderCarried, runsOf } from '../../lib/carried-evidence.js';
+import { carriedOf, runsOf } from '../../lib/carried-evidence.js';
+import { pruneChanges, scoringStrategy, zeroKeptOf } from '../../lib/inner-seal/prune.js';
+import { mechanicalStrategy } from '../../lib/inner-seal/mechanical-prune.js';
+import { pruneArmOf } from '../../lib/inner-seal/prune-arm.js';
 import { stockOf, uncachedOf } from '../../lib/measurement/usage.js';
-import { touchedOf } from '../../lib/inner-seal/touched.js';
-import { estimateInnerA, INNER_QUOTE, innerQuote } from '../../lib/inner-seal/quote.js';
+import { touchedOf, withoutPaths } from '../../lib/inner-seal/touched.js';
+import { INNER_QUOTE, innerQuote } from '../../lib/inner-seal/quote.js';
+import { quoteEstimateOf } from '../../lib/inner-seal/quote-input.js';
 import { ATTEMPT_RECORD_NAME } from '../../lib/inner-seal/attempt-record.js';
 import { CALL_RECORD_NAME, UNCACHED_SHARE_ALERT } from '../../lib/inner-seal/call-record.js';
 import { END_RECORD_NAME, SUMMARIZED_OUTCOME } from '../../lib/inner-seal/end-record.js';
@@ -132,6 +137,15 @@ function questionsOf({ slots, bySeq }) {
   });
 }
 
+// The live view of the session's surface where it can be read, else null: the service answers null for a session it has no known view of, and a view that is not known holds no answer, which is no empty held set.
+const readableViewOf = (surfaceView, sessionId) => {
+  const view = surfaceView(sessionId);
+  return view !== null && view.known ? view : null;
+};
+
+// The held set of a view as the carrier's builders read it: the files with their line keys and the skills with their text.
+const heldOf = view => ({ paths: view.heldPaths(), skills: view.heldSkills() });
+
 const holdsEvidence = event => event?.type === 'user/message' && carriesEvidence(event.data?.source);
 
 // The held files read through `read`, each over its held lines, beside the held skills: what a carrier built now states.
@@ -144,7 +158,7 @@ async function currentOf(held, read, agent, signal) {
   return current;
 }
 
-// The carrier sources the surface holds outside `range`, in surface order, which the next request still holds ahead of the carrier being built (the carriers, and the read message a load showed its kept lines in). Evidence inside the range is known by its message id from the slice, the range's nodes being unchanged, and is withdrawn with the range, so it is no baseline.
+// The carrier sources the surface holds outside `range`, in surface order, which the next request still holds ahead of the carrier being built (the carriers, and the read message a load showed its kept lines in). Evidence inside the range is known by its message id from the slice, the range's nodes being unchanged, and is withdrawn with the range, so it is no baseline. B leaves out of them the sources that are not in the shape of carried evidence (`carriedOf`), as the surface does; the state block reads them all.
 function retainedSources(session, range, bySeq) {
   const inside = new Set(range.map(seq => bySeq.get(seq)).filter(holdsEvidence).map(event => event.data.id));
   return session.deriveMessages()
@@ -186,21 +200,41 @@ function historyReadOf(meter, session) {
   }
 }
 
-// The quote of sealing `range` now, with the pair it read, null where it read none (`ctp`), over the request texts of the messages the session derives from the frozen slice and the text `renderCarried` renders for B, priced under the pair `ctpOf` reads for the session, with the one read of the history the summary call makes (`historyReadOf`) at the cache-read price: the held files are read through `readUnobserved`, which records no observation, and whatever the estimate, the ratio or the history read throws, a session with no pair included, leaves that input missing, one diagnostic line naming why.
-async function quoteOf({ session, agent, signal, range, stepN, held, bySeq, readUnobserved, ctpOf, cRatio, preset, history }) {
+// The quote of sealing `range` now, with the pair it read, null where it read none (`ctp`), over the request texts of the messages the session derives from the frozen slice and the B text of the changes the held files make against the retained carriers (`quoteEstimateOf`), priced under the pair `ctpOf` reads for the session, with the one read of the history the summary call makes (`historyReadOf`) at the cache-read price: the held files are read through `readUnobserved`, which records no observation, and whatever the estimate, the ratio or the history read throws, a session with no pair included, leaves that input missing, one diagnostic line naming why.
+// Under the mechanical arm the estimate's B is the one of the changes that arm's strategy leaves (the strategy the commit prunes by, over the same carriers and this read of the held files), and `zero` the files that strategy keeps no candidate line of, which the held list leaves out; any other arm or none has no `zero`, and nothing is selected at the quote, where the estimate failed there is none either.
+// The quote is recall-neutral: the judge reads the open epoch of `events` (`recallReadOf`, the Attribution Record the recall feed's gate asks for read by `attributionOf`), the request texts leave out what it omits (a recall call's result, a pure request's own message), and the steps `sealSteps` maps whose counting message it judges `pure` are `pureN`, which the estimate and the formula take out of the steps (`innerQuote`); the snapshot keeps the actual steps. A read that fails leaves the estimate missing and `pureN` zero.
+async function quoteOf({ session, agent, signal, range, stepN, sealSteps, events, attributionOf, held, bySeq, readUnobserved, ctpOf, cRatio, preset, history, arm, selectLinesFor }) {
   let estimate = null;
   let ctp = null;
+  let pureN = 0;
+  let zero = [];
   try {
     const read = ctpOf(session.id);
     if (read === null) throw new Error(`session ${session.id} has no model policy to price its range under`);
     ctp = read;
     const current = await currentOf(held, readUnobserved, agent, signal);
-    const carried = carriedOf(retainedSources(session, range, bySeq), current);
+    const earlier = retainedSources(session, range, bySeq);
+    const recall = recallReadOf(events, { sessionId: session.id, recordOf: attributionOf(session.id) });
     const texts = range.flatMap((seq) => {
-      const message = session.deriveEventMessage(bySeq.get(seq));
+      const event = bySeq.get(seq);
+      if (recall.omits(event)) return [];
+      const message = session.deriveEventMessage(event);
       return message === null ? [] : [requestTextOf(message)];
     });
-    estimate = estimateInnerA({ n: stepN, texts, bText: renderCarried(carried), ctp });
+    const pure = [...sealSteps.values()].filter(seq => recall.verdictOf(seq) === 'pure').length;
+    let prune;
+    let zeroed = [];
+    if (arm === 'mechanical') {
+      const strategy = mechanicalStrategy({ earlier, selectLines: selectLinesFor(session.id) });
+      prune = (changes) => {
+        const { changes: left, pruned } = pruneChanges({ changes, current, strategy });
+        zeroed = zeroKeptOf(changes, pruned);
+        return left;
+      };
+    }
+    estimate = quoteEstimateOf({ n: stepN - pure, texts, earlier, current, ctp, prune });
+    pureN = pure;
+    zero = zeroed;
   } catch (error) {
     writeDiagnostic(session.id, hostDiagnostic('inner_quote_failed', error));
   }
@@ -211,16 +245,17 @@ async function quoteOf({ session, agent, signal, range, stepN, held, bySeq, read
     writeDiagnostic(session.id, hostDiagnostic('inner_quote_failed', error));
   }
   if (history.error !== undefined) writeDiagnostic(session.id, hostDiagnostic('inner_quote_failed', history.error));
-  return { quote: innerQuote({ n: stepN, estimate, cRatio: ratio, preset, summaryReadCost: history.tokens }), ctp };
+  return { quote: innerQuote({ n: stepN, pureN, estimate, cRatio: ratio, preset, summaryReadCost: history.tokens }), ctp, zero };
 }
 
 // Each request owns its scope until either its summary is committed or its attempt is closed. The step's original signal is the authority for dispatching another request.
-async function requestSummary({ sessionCall, session, range, quote, ctp, index, events, selection, fallback, slots, held, signal, kit }, commit) {
+// A request appends, in this order, the attempt record (at dispatch), the call record (at most once, `settle`) and, for a seal, the prune and the carrier. A throw inside the callback ends the attempt as failed or cancelled, and a committed seal has no end record. A refused attempt record stops nothing after it and leaves the attempt with no end, a refused end is a diagnostic, and nothing appended is taken back or repaired, so the log's readers meet a subset of these records, in that order.
+async function requestSummary({ sessionCall, session, range, quote, pruneRule, ctp, index, events, selection, fallback, slots, held, signal, kit }, commit) {
   const ladder = createRetryLadder({ selection, fallback });
   for (;;) {
     let retry;
     try {
-      return await summarizeSlots({ sessionCall, session, index, events, selection: ladder.current(), slots, range, held, signal, kit, ctp, quote }, async (summary, callSignal) => {
+      return await summarizeSlots({ sessionCall, session, index, events, selection: ladder.current(), slots, range, held, signal, kit, ctp, quote, pruneRule }, async (summary, callSignal) => {
         const attempt = summary.recording;
         let recordSeq;
         let recorded = false;
@@ -271,25 +306,28 @@ function summarizedAfter(facts, seq) {
  * @param {{ readMode: (session: object) => { mode: string },
  *   eventFacts: (sessionId: string) => (Map<number, object>|null),
  *   readSession: (sessionId: string) => Promise<{ events: object[] }>,
- *   heldView: (sessionId: string, events: object[]) => { paths: Map<string, number[]>, skills: Map<string, string>, effects: { seq: number, kind: 'path'|'skill', key: string }[] },
+ *   surfaceView: (sessionId: string) => (object|null),
  *   readFile: (agent: object, key: string, ranges: { offset: number, limit: number }[], signal: AbortSignal) => Promise<{ read: object, displayPath: string }>,
  *   readUnobserved: (agent: object, key: string, ranges: { offset: number, limit: number }[], signal: AbortSignal) => Promise<{ read: object, displayPath: string }>,
+ *   selectLinesFor: (sessionId: string) => ((request: { resourceKey: string, text: string, lines: number[], tier: string }) => (number[]|null)),
  *   readState: (session: object) => { asOfSeq: number, items: Record<string, () => unknown> },
  *   readGit?: (session: object, signal: AbortSignal) => Promise<(string|null)>,
  *   cRatio: (sessionId: string) => (number|null),
  *   ctpOf: (sessionId: string) => ({ ascii: number, cjk: number }|null),
+ *   attributionOf?: (sessionId: string) => ((toolUseId: string) => (object|null)),
  *   attachments: object, meter: object, kit: object,
  *   sessionCall: Function,
  *   gate: (request: { session: object, signal: AbortSignal, modelSelection: object, claimedMessages: object[] }) => Promise<({ decision: string }|null)>,
  *   autoHandoffEnabled: () => boolean,
  *   recordReminders: (sessionId: string) => void,
  *   autoEntryText: () => string,
- *   readSettings: () => { preset: string, fallbackModel: ({ provider: string, model: string }|null) } }} services `sessionCall` is the host's production entry for auxiliary calls (`createSessionCall`), through which each summary request goes: it takes the carrier cache's scope around the stream and records the request's attempt, `{ range, quote }` with the quote this seal triggered on, or `{ range }` alone for a pause's summary, whose end and whose call record this seal settles
+ *   pruneSetting?: ('split'|'score'|'mechanical'),
+ *   readSettings: () => { preset: string, fallbackModel: ({ provider: string, model: string }|null) } }} services `sessionCall` is the host's production entry for auxiliary calls (`createSessionCall`), through which each summary request goes: it takes the carrier cache's scope around the stream and records the request's attempt, `{ range, quote }` with the quote this seal triggered on and, while an arm applies, `pruneRule`, or `{ range }` alone for a pause's summary, whose end and whose call record this seal settles
  * `recordReminders(sessionId)` is called first at each step, before anything the step asks, and tries to append the wallet reminders of the session still held: a refused append is a diagnostic and the step goes on as it would.
  * What a step does is read from the phase of the handoff the log holds (`handoffPhaseOf`) before the source. In a pause (`paused` or `ready`), whatever the switch, nothing is quoted or sealed and the gate is not asked; under the mode the pause takes one summary of the range as it stands while no end record of a summary stands behind its skeleton call. A `judged` handoff, the switch on, takes neither a quote nor a seal; with the switch off, and in every other phase, the source decides. Under the mode the gate asks at the step whose quote triggers, ahead of its summary, and asks nothing while a handoff is under way; a `HANDOFF` it writes with the switch still on once it is back leaves the step to go on with no seal and no summary, and with the switch off by then the quote's seal goes on as it was, the verdict standing. Outside the mode the gate asks once the downstream listeners have let the step in. Once the downstream listeners have decided (`admitted`), an entered step that is still uncancelled, with the switch on and the handoff `judged` in the log as it is then, enters with the entry (`autoEntryText`) after the messages it came with; a step that is rejected or cancelled, whose downstream wrote a new epoch, or whose handoff is in any other phase enters as it was. An `entered` handoff holds the seals back no more: a seal that takes its entry off the surface ends it. This listener does not continue a ready handoff: the host's `agent/turn-stopping` listener does (`createAutoContinuation`).
- * From `INNER_QUOTE.minSteps` counted steps of the seal range on (`innerSource`: the range less a finished answer that ends it), a slice outside a pause is quoted before anything is summarized (`innerQuote`), and a seal replaces the seal range alone. A pause's summary is taken over the whole range, whatever its count of steps, with no quote: the pair the slots' estimates are priced under is `ctpOf`'s, none where it reads none, the attempt ends `summarized` carrying the slots and their verbatim seqs, and nothing is pruned, replaced or read again, so the step goes on over the range; the requests, the retries and the failures are the seal's own. `readSettings` is read once when the pre-step asks for a quote or a pause's summary, before its first await, so the compaction policy the quote is priced under and the backup model the ladder ends on are that one read's for the quote, every attempt and every retry, whatever the settings become meanwhile; the backup model is a route with no effort of its own, so the model's default controls apply. The quote prices the request texts of the seal range's messages and the text of the B its carrier would render now (`carriedOf`), its held files read through `readUnobserved`, which records no observation, under the pair `ctpOf` reads for the session and the C ratio `cRatio` reads, and pays the one read of the active history its summary call makes: the `meter`'s request pressure taken beside the settings and the surface cut, at the cache-read price (`historyReadOf`); a meter that throws or answers no finite non-negative total leaves the step quoted as it was priced without the read, the throw with one `inner_quote_failed` line. A quote with no trigger permits the step unsealed; a triggered one is every attempt's of the seal, handed to the call entry as the attempt's `start`. The summary call's tail names the held files and skills the replaced events touched (`touchedOf` over the effects of the held view), where the quote and the carrier read the whole held view. Its requests follow the ladder (`createRetryLadder`) over the session's `modelSelection` and the backup model, each its own attempt, closed as failed before the next begins, its call record naming the selection it took; a failure the ladder does not ask again, a cancel, and every other failure end the turn. The commit reads the held files again through `readFile`, which records the observation, and builds B from that read against the carriers its own surface retains, so the quote's B is the estimate at its decision point. The session state is read at the commit alone, in the synchronous stretch of its checks and appends, and is no term of the quote: `readState` answers the cut and the reads of the items the host can read (`carryState`), the session's tools being those its request header lists; an item that fails is left out with one `inner_state_failed` line naming it, a state that cannot be read as a whole leaves the block out with one such line, and the seal goes on. The git state is the one item whose read takes an await, so `readGit(session, signal)` reads it beside the attachments and the held files, just ahead of that stretch, and `readState`'s items are joined by it as one more read, which stands for no tool of the session: a host with no `readGit`, and a `readGit` answering null for a directory that is no repository, leave it out without a line, and one that rejects fails the item as a read that throws does, while a cancel ends the turn at the check behind it. The carrier's source is assembled from the values taken (`assembleCarrierSource`). Each slot keeps, as metadata for the monitor alone, `sourceTokens`, the estimate of its original text the committing summary call saw, priced under the very pair the quote read (`quoteOf` answers it, so no retry or read asks again) and answered by `summarizeSlots`; it decides nothing of the quote, the trigger, the commit or the prune. Beside the note of each step it holds the questions its slot's frozen events asked the user through `ask_user_question`, each with the user's own answer and the seq of the event that holds it (`questionsOf`): a supplement the summary call is neither asked to leave out nor shown. The prune's `shadowedTokenCount` stays the meter's own heuristic of the seal range's nodes, the unit of the host's protocol, whatever the quote priced.
+ * From `INNER_QUOTE.minSteps` counted steps of the seal range on (`innerSource`: the range less a finished answer that ends it), a slice outside a pause is quoted before anything is summarized (`innerQuote`), and a seal replaces the seal range alone. A pause's summary is taken over the whole range, whatever its count of steps, with no quote: the pair the slots' estimates are priced under is `ctpOf`'s, none where it reads none, the attempt ends `summarized` carrying the slots and their verbatim seqs, and nothing is pruned, replaced or read again, so the step goes on over the range; the requests, the retries and the failures are the seal's own. `readSettings` is read once when the pre-step asks for a quote or a pause's summary, before its first await, so the compaction policy the quote is priced under and the backup model the ladder ends on are that one read's for the quote, every attempt and every retry, whatever the settings become meanwhile; the backup model is a route with no effort of its own, so the model's default controls apply. The quote prices the request texts of the seal range's messages, less what the recall judge reads back over the log's open epoch (`recallReadOf`: a recall call's result and a pure request's own message; a call of any tool but an event read, a skill load or a call a Read Block took is a recall by its Attribution Record, which `attributionOf` reads, and where it is not given or reads none no such call is a recall), and the text of the B its carrier would render now (`carriedOf`), still over all the held files, which it reads through `readUnobserved`, which records no observation, under the pair `ctpOf` reads for the session and the C ratio `cRatio` reads. Under the mechanical arm that B is the text of the changes the arm's strategy leaves of them (`pruneChanges` with `mechanicalStrategy` over the quote's own read and the selector `selectLinesFor` hands for the session), the skills still in it. The steps its estimate of C, its tolerance, its results and its `minSteps` gate take are the net steps, the actual steps less `pureN`, the steps whose counting message the judge reads as a pure recall; a request still unknown is an ordinary step, and the snapshot's `n` stays the actual steps beside `pureN`, as the early exit `askOf` takes them. A recall read that fails leaves the estimate missing with `pureN` zero, one `inner_quote_failed` line. The quote also pays the one read of the active history its summary call makes: the `meter`'s request pressure taken beside the settings and the surface cut, at the cache-read price (`historyReadOf`); a meter that throws or answers no finite non-negative total leaves the step quoted as it was priced without the read, the throw with one `inner_quote_failed` line. A quote with no trigger permits the step unsealed; a triggered one is every attempt's of the seal, handed to the call entry as the attempt's `start`. `surfaceView(sessionId)` answers the session's live Surface Projection view or null where there is none to read (the table's, which answers null for a session that is not live, one with a frame waiting for its grammar and one whose view is unknown); a view that is not known counts as none. The step reads it once ahead of the quote and of a pause's summary request: where there is none, the step asks for neither, writes one `inner_surface_unavailable` line and goes on as it would. The summary call's tail names the held files and skills the replaced events touched (`touchedOf` over the resources `resourcesOf` of the view names for the replaced seqs), where the quote reads the whole held view; under the mechanical arm it also leaves out a file that has candidate lines of which the strategy keeps none at the quote (`zeroKeptOf`, `withoutPaths`), the list taken once and every request of the seal given it, while a pause's summary lists every file touched. Its requests follow the ladder (`createRetryLadder`) over the session's `modelSelection` and the backup model, each its own attempt, closed as failed before the next begins, its call record naming the selection it took; a failure the ladder does not ask again, a cancel, and every other failure end the turn. The commit takes the view again and reads the files it holds through `readFile`, which records the observation, and builds B from that read against the carriers its own surface retains, so the quote's B is the estimate at its decision point; a commit that finds no view to read writes no prune and no carrier and fails its attempt as any other failure of the commit does, which ends the turn. The session state is read at the commit alone, in the synchronous stretch of its checks and appends, and is no term of the quote: `readState` answers the cut and the reads of the items the host can read (`carryState`), the session's tools being those its request header lists; an item that fails is left out with one `inner_state_failed` line naming it, a state that cannot be read as a whole leaves the block out with one such line, and the seal goes on. The git state is the one item whose read takes an await, so `readGit(session, signal)` reads it beside the attachments and the held files, just ahead of that stretch, and `readState`'s items are joined by it as one more read, which stands for no tool of the session: a host with no `readGit`, and a `readGit` answering null for a directory that is no repository, leave it out without a line, and one that rejects fails the item as a read that throws does, while a cancel ends the turn at the check behind it. The commit prunes what the carrier would newly write by the strategy of the seal's arm (`pruneChanges`): the seal's own scoring (`scoringStrategy`), or under the mechanical arm the score-free rule (`mechanicalStrategy`) over the carriers the commit's own surface retains, which records every pruned line at tier `S`. The scores of the committing summary call (`summary.call.scores`) are read against the tiers of the formal Resource Score and are never written to it, and prune the skills in both arms; `selectLinesFor(sessionId)`, taken for the session at each commit, selects by a file's tier among its candidate lines, the lines of its `write` its `omit` does not leave out, over the whole text the commit read of the file, as the handoff's tiers select (`pruneChanges`). The lines not selected stay out of the carrier's `write`, and with the skills scored `N` they stand in the pruned record the carrier's event holds beside its source (the extras of `createUserMessage`, none where nothing was pruned), which no rendering of the carrier reads. Under the seal's own scoring a file with no score or an illegal tier carries every candidate, and so does a file the selector answers null for under either strategy; nothing is taken back of what the earlier carriers hold; the files are read before they are selected, so a file whose every candidate is pruned stays observed; and a throw of the factory or of the selector fails the commit as any other failure of it does. The carrier's source is assembled from the values taken (`assembleCarrierSource`). Each slot keeps, as metadata for the monitor alone, `sourceTokens`, the estimate of its original text the committing summary call saw, priced under the very pair the quote read (`quoteOf` answers it, so no retry or read asks again) and answered by `summarizeSlots`; it decides nothing of the quote, the trigger, the commit or the prune. Beside the note of each step it holds the questions its slot's frozen events asked the user through `ask_user_question`, each with the user's own answer and the seq of the event that holds it (`questionsOf`): a supplement the summary call is neither asked to leave out nor shown. `pruneSetting` is the value of the developer experiment's variable the host hands over, `undefined` or one of `PRUNE_ARM_SETTINGS` (`lib/inner-seal/prune-arm.js` says how it is turned on), and the seal reads no environment. Once a step asks for a seal its arm is `pruneArmOf` of the setting, the session id and the seq of the open Context Epoch's start boundary in the frozen events (`epochStartOf`), taken once so the quote, the held list and the commit never straddle two arms; with the setting unset, or read as unset, there is none and the seal is as it is without the experiment, and a pause's summary has none. An arm, a forced `score` included, is named as `pruneRule` on the attempt record of every request of the seal. The prune's `shadowedTokenCount` stays the meter's own heuristic of the seal range's nodes, the unit of the host's protocol, whatever the quote priced.
  */
-export function createInnerSeal({ readMode, eventFacts, readSession, heldView, readFile, readUnobserved, readState, readGit, cRatio, ctpOf, attachments, meter, kit, sessionCall, readSettings, gate, autoHandoffEnabled, recordReminders, autoEntryText }) {
+export function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readFile, readUnobserved, selectLinesFor, readState, readGit, cRatio, ctpOf, attributionOf = () => () => null, attachments, meter, kit, sessionCall, readSettings, gate, autoHandoffEnabled, recordReminders, autoEntryText, pruneSetting }) {
   // The ids of the sessions whose invalid mode has been reported: the mode is locked by then, so one line says it for the session while this seal lives; a seal mounted again reports it again.
   const reportedInvalid = new Set();
   // What the step asks of the session under the mode: a pause's one summary (`'summarize'`) while none stands behind its skeleton call, nothing else in a pause; nothing for a judged handoff with the switch on; otherwise the quote's seal (`'seal'`) from `INNER_QUOTE.minSteps` counted steps of the seal range.
@@ -341,15 +379,25 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
     const source = innerSource(facts, nodes);
     const ask = askOf(facts, nodes, source);
     if (ask === null) return onward(payload, next);
+    // The arm is settled once for the seal, so the quote, the held list and the commit never straddle two arms; a pause's summary prunes nothing and has none.
+    const arm = ask === 'seal' ? pruneArmOf(pruneSetting, { sessionId: session.id, epochStart: () => epochStartOf(events, facts) }) : null;
 
+    // The live view is read before the quote and the call, so the quote's input is the whole of what it holds and the tail names the files and skills of it the replaced events touched; with none, neither the quote nor a pause's summary is asked for, and the step goes on.
+    const view = readableViewOf(surfaceView, session.id);
+    if (view === null) {
+      writeDiagnostic(session.id, hostDiagnostic('inner_surface_unavailable', 'the surface view of the session could not be read, so no quote or summary was asked for'));
+      return onward(payload, next);
+    }
+    const held = heldOf(view);
     const bySeq = new Map(events.map(event => [event.seq, event]));
-    // The held view is read before the quote and the call, so B is estimated over the whole view and the tail names the files and skills of it the replaced events touched.
-    const held = heldView(session.id, events);
     // A pause's summary is taken over the range as it stands, with no quote; the pair its slots' estimates are priced under is the one `ctpOf` reads, null where it reads none.
     let quote;
     let ctp;
+    let zero = [];
     if (ask === 'seal') {
-      ({ quote, ctp } = await quoteOf({ session, agent, signal, range: source.sealRange, stepN: source.sealStepN, held, bySeq, readUnobserved, ctpOf, cRatio, preset, history }));
+      ({ quote, ctp, zero } = await quoteOf({
+        session, agent, signal, range: source.sealRange, stepN: source.sealStepN, sealSteps: source.sealSteps, events, attributionOf, held, bySeq, readUnobserved, ctpOf, cRatio, preset, history, arm, selectLinesFor,
+      }));
       // A cancel during the quote ends the turn as the abort; it is no missing quote to step on from.
       if (signal.aborted) throw signal.reason;
       if (quote.trigger === null) return onward(payload, next);
@@ -367,12 +415,12 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
     const range = summarizeOnly ? source.range : source.sealRange;
     // The labels are built once, here: the carrier's source and a pause's end record both keep the slots as they stand, and no consumer labels them again.
     const slots = labelSlots(skeletonSlots(facts, nodes, range), bySeq);
-    // A pruner replacement in the range stands for its original result, whose effects the held view attributes, so the originals count beside the range.
+    // A pruner replacement in the range stands for its original result, whose resources the view attributes at its seq, so the originals count beside the range.
     const originals = range.flatMap(seq => facts.get(seq).originals);
     const replaced = [...range, ...originals];
     // The summary is requested again while its reply fails the notes' format or a content filter cuts it off; a failure before the request that stands left no open attempt to end.
     await requestSummary({
-      sessionCall, session, range, quote, ctp, index, events, selection: modelSelection, fallback: fallbackModel, slots, held: touchedOf(held, replaced), signal, kit,
+      sessionCall, session, range, quote, pruneRule: arm ?? undefined, ctp, index, events, selection: modelSelection, fallback: fallbackModel, slots, held: withoutPaths(touchedOf(held, view.resourcesOf(replaced)), zero), signal, kit,
     }, async ({ attempt, summary, settle, failed, signal: callSignal }) => {
       const startSeq = range[0];
       const endSeq = range.at(-1);
@@ -397,7 +445,10 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
       try {
         callSignal.throwIfAborted();
         slotAttachments = await attachmentsOf({ slots, range, events, attachments, signal: callSignal });
-        current = await currentOf(held, readFile, agent, callSignal);
+        // The commit reads what the surface holds now, which a frame since the quote may have changed.
+        const committed = readableViewOf(surfaceView, session.id);
+        if (committed === null) throw new Error('the surface view of the session could not be read at the commit');
+        current = await currentOf(heldOf(committed), readFile, agent, callSignal);
         git = await gitAhead(readGit, session, callSignal);
       } catch (error) {
         throw failed(messageOf(error));
@@ -413,13 +464,19 @@ export function createInnerSeal({ readMode, eventFacts, readSession, heldView, r
       let shadowedTokenCount;
       const shadowed = new Set(range);
       try {
-        // The commit-time surface decides the carriers B and the state block are built against.
+        // The commit-time surface decides the carriers B and the state block are built against. The arm's strategy prunes the file lines the carrier would newly write and the summary's scores its skills; the selector is taken for this session at each commit, so a throw of the factory or the selector is a commit failure like any other.
         const earlier = retainedSources(session, range, bySeq);
+        const carried = carriedOf(earlier, current);
+        const selectLines = selectLinesFor(session.id);
+        const strategy = arm === 'mechanical'
+          ? mechanicalStrategy({ earlier, selectLines })
+          : scoringStrategy({ scores: summary.call.scores, selectLines });
+        const { changes, pruned } = pruneChanges({ changes: carried, current, scores: summary.call.scores, strategy });
         const source = assembleCarrierSource({
           slots, summaries: summary.summaries, questions: questionsOf({ slots, bySeq }), attachments: slotAttachments,
-          sourceTokens: summary.sourceTokens, verbatimSeqs: summary.verbatimSeqs, changes: carriedOf(earlier, current), state: stateAt(session, readState, earlier, git),
+          sourceTokens: summary.sourceTokens, verbatimSeqs: summary.verbatimSeqs, changes, state: stateAt(session, readState, earlier, git),
         });
-        message = kit.createUserMessage({ content: renderCarrier(source, CARRIER_TABLE), source });
+        message = kit.createUserMessage({ content: renderCarrier(source, CARRIER_TABLE), source, ...(pruned === null ? {} : { pruned }) });
         shadowedTokenCount = meter.measure(session).nodes
           .filter(node => shadowed.has(node.seq)).reduce((sum, node) => sum + node.heuristicTokens, 0);
       } catch (error) {

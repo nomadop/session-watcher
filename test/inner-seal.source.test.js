@@ -38,8 +38,8 @@ test('headerSeqIn answers the greatest header seq when latest, else the least ab
 test('the initial prefix is the system head and the nodes before the first header, and the range opens behind it', () => {
   const facts = new Map([[0, F({ system: true })], [1, F()], [2, F()], [3, F({ header: true })], [4, reply(1, 1)], [5, owned(1, 1)], [6, reply(1, 2)]]);
 
-  assert.deepEqual(innerSource(facts, [0, 1, 2, 4, 5, 6]), { frontier: null, range: [4, 5, 6], stepN: 2, sealRange: [4, 5, 6], sealStepN: 2 });
-  assert.deepEqual(innerSource(new Map(), []), { frontier: null, range: [], stepN: 0, sealRange: [], sealStepN: 0 });
+  assert.deepEqual(innerSource(facts, [0, 1, 2, 4, 5, 6]), { frontier: null, range: [4, 5, 6], stepN: 2, sealRange: [4, 5, 6], sealSteps: new Map([['1:1', 4], ['1:2', 6]]), sealStepN: 2 });
+  assert.deepEqual(innerSource(new Map(), []), { frontier: null, range: [], stepN: 0, sealRange: [], sealSteps: new Map(), sealStepN: 0 });
 });
 
 test('a finished answer that ends the range is no part of the seal range or its step count, which `range` and `stepN` keep whole; an answer anywhere else, and a range that ends otherwise, seal whole', () => {
@@ -55,12 +55,26 @@ test('a finished answer that ends the range is no part of the seal range or its 
   assert.deepEqual(shape(innerSource(new Map(), [])), [[], 0, [], 0]);
 });
 
+test('the seal range\'s steps map each counted step to the node that completes it, one per step, whatever its other nodes, and the step counts are the map\'s size', () => {
+  const answer = (turn, step) => reply(turn, step, { answer: true });
+  const facts = new Map([
+    [0, F({ system: true })], [3, reply(1, 1)], [4, owned(1, 1)], [5, owned(1, 1)], [6, reply(1, 2)], [7, F({ marker: null })], [8, owned(1, 2)], [9, answer(1, 3)],
+  ]);
+  const source = innerSource(facts, [0, 3, 4, 5, 6, 7, 8, 9]);
+
+  assert.deepEqual(source.sealSteps, new Map([['1:1', 3], ['1:2', 6]]), 'the answer that ends the range is no step of the seal range');
+  assert.equal(source.sealStepN, source.sealSteps.size);
+  assert.equal(source.stepN, 3, 'the range counts the answer\'s step');
+  // The steps of a range with no counted node: nodes that complete none.
+  assert.deepEqual(innerSource(new Map([[0, F({ system: true })], [3, owned(1, 1)], [4, F()]]), [0, 3, 4]).sealSteps, new Map());
+});
+
 test('the frontier is the marker of greatest seq wherever it stands on the surface, and a payload in the initial prefix is none', () => {
   const kept = new Map([[0, F({ system: true })], [3, F({ marker: 'carrier' })], [4, reply(1, 1)], [5, owned(1, 1)], [9, F({ marker: 'checkpoint' })]]);
-  assert.deepEqual(innerSource(kept, [0, 9, 3, 4, 5]), { frontier: 9, range: [3, 4, 5], stepN: 1, sealRange: [3, 4, 5], sealStepN: 1 });
+  assert.deepEqual(innerSource(kept, [0, 9, 3, 4, 5]), { frontier: 9, range: [3, 4, 5], stepN: 1, sealRange: [3, 4, 5], sealSteps: new Map([['1:1', 4]]), sealStepN: 1 });
 
   const loaded = new Map([[0, F({ system: true })], [1, F({ marker: 'payload' })], [2, F({ header: true })], [3, reply(1, 1)], [4, F({ marker: 'payload' })], [5, reply(2, 1)]]);
-  assert.deepEqual(innerSource(loaded, [0, 1, 3, 4, 5]), { frontier: 4, range: [5], stepN: 1, sealRange: [5], sealStepN: 1 });
+  assert.deepEqual(innerSource(loaded, [0, 1, 3, 4, 5]), { frontier: 4, range: [5], stepN: 1, sealRange: [5], sealSteps: new Map([['2:1', 5]]), sealStepN: 1 });
 });
 
 test('an epoch-opening checkpoint takes the prefix through itself and the nodes it admits before the epoch\'s first header; an earlier header moves nothing', () => {
@@ -68,7 +82,7 @@ test('an epoch-opening checkpoint takes the prefix through itself and the nodes 
     [0, F({ system: true })], [1, F({ header: true })], [6, F({ marker: 'checkpoint', epoch: true })], [7, F()], [8, F({ header: true })], [9, reply(2, 1)], [10, F()],
   ]);
 
-  assert.deepEqual(innerSource(facts, [0, 6, 7, 9, 10]), { frontier: 6, range: [9, 10], stepN: 1, sealRange: [9, 10], sealStepN: 1 });
+  assert.deepEqual(innerSource(facts, [0, 6, 7, 9, 10]), { frontier: 6, range: [9, 10], stepN: 1, sealRange: [9, 10], sealSteps: new Map([['2:1', 9]]), sealStepN: 1 });
 });
 
 test('a counted step is one slot of the nodes it owns at its first node, an original before the replacement that stands for it; an uncounted node stands alone and an uncounted assistant message makes none', () => {
@@ -157,12 +171,12 @@ test('a session no marker has sealed starts its range after the system head, and
   const { nodes, facts, seqOf } = logOf(events);
 
   assert.deepEqual(innerSource(facts, nodes), {
-    frontier: null, range: [user, read, first.assistant, first.result].map(seqOf), stepN: 1, sealRange: [user, read, first.assistant, first.result].map(seqOf), sealStepN: 1,
+    frontier: null, range: [user, read, first.assistant, first.result].map(seqOf), stepN: 1, sealRange: [user, read, first.assistant, first.result].map(seqOf), sealSteps: new Map([['1:1', seqOf(first.assistant)]]), sealStepN: 1,
   });
   // A surface a stock compaction left without a system head has none to skip, and a blank one has no range.
   const headless = logOf([user, ...first.events]);
   assert.deepEqual(innerSource(headless.facts, headless.nodes).range, [user, first.assistant, first.result].map(headless.seqOf));
-  assert.deepEqual(innerSource(new Map(), []), { frontier: null, range: [], stepN: 0, sealRange: [], sealStepN: 0 });
+  assert.deepEqual(innerSource(new Map(), []), { frontier: null, range: [], stepN: 0, sealRange: [], sealSteps: new Map(), sealStepN: 0 });
 });
 
 // The start of a native session as the loop logs it: the step opens, then the system prompt, the user's task and the harness contexts the first request carries are admitted, and only then the request's header is logged.
@@ -438,15 +452,20 @@ test('a payload message after the steps opens a new range, which counts from zer
     return surfaceOf(log);
   };
 
-  assert.deepEqual({ ...innerSource(facts, surface()), range: undefined, sealRange: undefined }, { frontier: 3, range: undefined, sealRange: undefined, stepN: 1, sealStepN: 1 });
+  assert.deepEqual({ ...innerSource(facts, surface()), range: undefined, sealRange: undefined }, {
+    frontier: 3, range: undefined, sealRange: undefined, sealSteps: new Map([['1:1', events.indexOf(first.assistant)]]), stepN: 1, sealStepN: 1,
+  });
   events.push(...handoff.events);
   assert.deepEqual(
-    { ...innerSource(facts, surface()), range: undefined, sealRange: undefined }, { frontier: 3, range: undefined, sealRange: undefined, stepN: 2, sealStepN: 2 },
+    { ...innerSource(facts, surface()), range: undefined, sealRange: undefined },
+    { frontier: 3, range: undefined, sealRange: undefined, sealSteps: new Map([['1:1', events.indexOf(first.assistant)], ['1:2', events.indexOf(handoff.assistant)]]), stepN: 2, sealStepN: 2 },
   );
   events.push(payload, readMessage, ...resumed[0].events);
   const released = innerSource(facts, surface());
   assert.equal(released.frontier, events.indexOf(payload), 'the payload is the new frontier');
-  assert.deepEqual({ ...released, range: undefined, sealRange: undefined }, { frontier: events.indexOf(payload), range: undefined, sealRange: undefined, stepN: 1, sealStepN: 1 });
+  assert.deepEqual({ ...released, range: undefined, sealRange: undefined }, {
+    frontier: events.indexOf(payload), range: undefined, sealRange: undefined, sealSteps: new Map([['2:1', events.indexOf(resumed[0].assistant)]]), stepN: 1, sealStepN: 1,
+  });
   events.push(...resumed[1].events);
   assert.equal(innerSource(facts, surface()).stepN, 2, 'counting goes on from the new frontier');
 });

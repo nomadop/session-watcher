@@ -3,6 +3,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { zh } from '../../dsh/src/client/locales.js';
 import { MONITOR_CSS } from '../../dsh/src/client/scope.js';
+import { rowsValue } from '../helpers/dsh-monitor-wire.js';
 
 if (process.env.SW_PLAYWRIGHT_CHANNEL) test.use({ channel: process.env.SW_PLAYWRIGHT_CHANNEL });
 
@@ -61,7 +62,7 @@ async function open(page, detail, requests = []) {
   await page.setViewportSize({ width: 1100, height: 600 });
   await page.exposeFunction('monitorCall', async (endpoint) => (requests.push(endpoint), {
     ok: true,
-    value: endpoint === 'inner-monitor' ? { attempts: [attempt], handoffs: [] } : endpoint === 'inner-monitor/slots' ? slotList : detail,
+    value: endpoint === 'inner-monitor' ? rowsValue([attempt]) : endpoint === 'inner-monitor/slots' ? slotList : detail,
   }));
   await page.setContent('<div id="root"></div>');
   await page.addStyleTag({ content: THEME + MONITOR_CSS });

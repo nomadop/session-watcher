@@ -9,9 +9,12 @@ import { fileURLToPath } from 'node:url';
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const APP_BOOT = 'packages/boot/app-boot/lib/index.js';
 
-/** Why the shipped-entry cases skip under the checkout `checkout` names, or false. */
-export const shippedEntrySkip = checkout => (!checkout ? 'SW_DSH_CHECKOUT is unset'
-  : existsSync(join(checkout, APP_BOOT)) ? false : `SW_DSH_CHECKOUT names no ${APP_BOOT}`);
+/** Why the shipped-entry cases skip when no checkout is configured, or false. A configured checkout that lacks the built entry loader fails where this is called, never skips. */
+export function shippedEntrySkip(checkout) {
+  if (!checkout) return 'SW_DSH_CHECKOUT is unset';
+  if (!existsSync(join(checkout, APP_BOOT))) throw new Error(`SW_DSH_CHECKOUT names no ${APP_BOOT}; build the checkout or unset it`);
+  return false;
+}
 
 // A fixture directory holding the home, the Harness home and the temp directory a child process starts with, and a temporary profile whose `node_modules` links the DSH package at `packageDir`, this repository's unless a case hands a copy, and whose `load.js` imports it by name from inside the profile.
 function shippedFixture(t, packageDir) {

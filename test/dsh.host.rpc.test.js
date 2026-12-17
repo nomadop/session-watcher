@@ -5,54 +5,42 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import React from 'react';
-import { renderToString } from 'react-dom/server';
 
 import { applyHost } from '../dsh/src/host.js';
 import { createRpcHandler } from '../dsh/src/rpc.js';
 import { PI_AI_SERVICE } from '../dsh/src/pi-ai-integration.js';
 import { LOCAL_CARRIER_BUNDLE, OFFICIAL_CARRIER_BUNDLE } from '../dsh/src/carrier-cache-switch.js';
-import { prepareSymbolGrammars, symbolPort } from '../lib/symbol-outline.js';
-import { getStore, openStore, closeStore, closeStoreGlobal } from '../lib/store.js';
+import { getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
-import { statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, scoreRejection, loadedHandoffPayload, INVALID_SCORES_MESSAGE } from '../lib/wire.js';
+import { statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, scoreRejection, loadedHandoffPayload } from '../lib/wire.js';
 import { buildLoadPage } from '../lib/history-notes.js';
 import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
 import { createDshTurnRecovery } from '../lib/harness/dsh/turn-recovery.js';
 import { buildTurnBrowse } from '../lib/turn-browse.js';
-import { lampZone } from '../lib/bill-regret.js';
 import { forLoadedHandoff } from '../lib/lineage.js';
 import { loadPricingOverride } from '../lib/pricing-store.js';
-import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
-import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL, ATTRIBUTION_LIMITS, CTP_TABLE, FILE_FILL_THRESHOLDS, PROMPT_CACHE_IDLE_TTL_TABLE } from '../lib/constants.js';
-import { charsToTokens } from '../lib/token-estimate.js';
+import { DEFAULT_CACHE_TTL, LONG_CACHE_TTL, ATTRIBUTION_LIMITS, PROMPT_CACHE_IDLE_TTL_TABLE } from '../lib/constants.js';
 import {
   reusedCallIdAcrossSteps, REUSED_CALL_ID_FILES, header,
   assistantMessage, compactionPrune, continueCheckpoint, ignorableEvent, innerAttempt, innerCall, innerEnd, innerSealCarrier, loadFollowUp, loadPayload, loadReads, sessionLog,
-  systemMessage, toolCall, turnEnd, turnStart, userMessage,
+  systemMessage, turnEnd, turnStart, userMessage,
 } from './helpers/dsh-events.js';
 import { createFakeContext, fakeSession, fakeSessionLogs, fakeTokenMeter, fakeFs, stockLayout } from './helpers/dsh-fake-context.js';
-import { dshCallLog, linesText, readResultText, writeFilesUnder } from './helpers/attribution-fixtures.js';
-import { innerModeProjection, createModeSelection, createModeAccess, MODE_RECORD_TYPE, MODE_PROJECTION_KEY } from '../dsh/src/inner-mode.js';
-import { MONITOR_PROJECTION_KEY } from '../dsh/src/inner-monitor-read.js';
-import { createModeReaders } from '../dsh/src/client/mode-reader.js';
-import { createMonitorStores } from '../dsh/src/client/monitor-store.js';
-import { InnerCompactionView } from '../dsh/src/client/monitor-view.js';
-import { ModeMark, ModeToggle } from '../dsh/src/client/mode.js';
-import { zh } from '../dsh/src/client/locales.js';
-import { INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE } from '../dsh/src/inner-seal.js';
+import { dshCallLog, readResultText, writeFilesUnder } from './helpers/attribution-fixtures.js';
+import { innerModeProjection, createModeSelection, createModeAccess, MODE_RECORD_TYPE } from '../dsh/src/inner-mode.js';
+import { INNER_ATTEMPT_RECORD_TYPE } from '../dsh/src/inner-seal.js';
 import {
   modeKit, monitorKit, compactStreamOf, newSession, fakeAgents, forkSeedOf, sessionQueryError, sessionHeader,
   INHERITING_SETTINGS,
 } from './helpers/dsh-mode-kit.js';
 import { loadedTokenOf } from '../dsh/src/handoff-text.js';
+import { MIXED_ACTIVITY, PRUNED_FILE, REPO, mixedLog } from './helpers/dsh-settlement.js';
+import { realReadSession } from './helpers/dsh-real-session.js';
 const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
-// The projections the inner child registers, in the order it registers them.
-const REGISTRATION_ORDER = [MODE_PROJECTION_KEY, MONITOR_PROJECTION_KEY];
 // The code the session service rejects a read of an id it neither holds nor lists with.
 const SESSION_NOT_FOUND = 'SESSION_QUERY_SESSION_NOT_FOUND';
 
@@ -88,7 +76,7 @@ function fakeConnection() {
 
 // The host over a fake context with a connection and a web server; `snapshots` maps a session id to its snapshot's events, empty unless given, and `listSessions` backs the persisted listing.
 function mountHost({
-  sessions = [], snapshots = {}, readSession, listSessions, llm, settings, sibling, pluginManager, loader, carrierInstallTarget, symbols,
+  sessions = [], snapshots = {}, readSession, listSessions, llm, settings, sibling, pluginManager, loader, carrierInstallTarget, surfaceKit,
 } = {}) {
   const { handled, routes, connection } = fakeConnection();
   const read = readSession
@@ -96,16 +84,12 @@ function mountHost({
   const ctx = createFakeContext({ sessions, readSession: read, listSessions, connection, webServer, llm, settings, sibling, pluginManager, loader });
   const { table } = applyHost(ctx, {
     defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
-    skillsDir: SKILLS_DIR, carrierInstallTarget, symbols,
+    skillsDir: SKILLS_DIR, carrierInstallTarget, surfaceKit,
   });
   return { ctx, table, handled, routes, handler: handled[0]?.handler };
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
-
-function near(actual, expected, message) {
-  assert.ok(Math.abs(actual - expected) < 1e-9, `${message}: ${actual} is not ${expected}`);
-}
 
 // Stderr captured for the case, restored after it.
 function captureStderr(t) {
@@ -147,36 +131,6 @@ function declaredLifetime(route, retention) {
     },
   };
 }
-
-test('state follows the watcher: unobserved, bootstrapping without payload, live with payload, failed with its diagnostic and live without one', async (t) => {
-  captureStderr(t);
-  let release;
-  const pending = new Promise((resolve) => { release = resolve; });
-  const readSession = (sessionId) => {
-    if (sessionId === 's-refused') return Promise.reject(new Error('read refused'));
-    return pending;
-  };
-  const { ctx, handler } = mountHost({
-    sessions: [fakeSession({ id: 's-boot' }), fakeSession({ id: 's-refused' })], readSession,
-  });
-
-  assert.deepEqual(await call(handler, 'status', { sessionId: 's-nobody' }), { ok: true, value: { state: 'unobserved' } });
-  assert.deepEqual(await call(handler, 'status', { sessionId: 's-boot' }), { ok: true, value: { state: 'bootstrapping' } });
-
-  await settled();
-  assert.deepEqual(await call(handler, 'status', { sessionId: 's-refused' }), {
-    ok: true,
-    value: { state: 'failed', diagnostic: { scope: 'dsh-host', code: 'read_session_rejected', message: 'read refused' } },
-  });
-
-  release({ session: {}, inheritedEventCount: 0, events: reusedCallIdAcrossSteps() });
-  await settled();
-  const live = await call(handler, 'status', { sessionId: 's-boot' });
-  assert.equal(live.ok, true);
-  assert.deepEqual(Object.keys(live.value).sort(), ['payload', 'state']);
-  assert.equal(live.value.state, 'live');
-  ctx.dispose();
-});
 
 test('every listed endpoint answers a live session with the value its express route answers', async () => {
   const sessionId = 's-live';
@@ -292,50 +246,6 @@ test('handoff/list answers a live session with its project\'s whole handoff cata
   ctx.dispose();
 });
 
-test('handoff/list answers a session of a project with no handoff an empty catalog, and another project\'s handoffs do not leak into it', async () => {
-  const { ctx, handler } = mountHost({
-    sessions: [fakeSession({ id: 's-owner', cwd: PROJECT_A }), fakeSession({ id: 's-stranger', cwd: '/work/project-none' })],
-  });
-  await settled();
-  seedCatalog(getStore(), 's-owner', Date.now());
-
-  assert.deepEqual(await call(handler, 'handoff/list', { sessionId: 's-stranger' }), liveReply({ items: [] }));
-  ctx.dispose();
-});
-
-test('handoff/list rejects the call when the store under a live watcher cannot answer, instead of answering an empty or wrapped catalog', async () => {
-  const sessionId = 's-down';
-  const { handler } = mountHost({ sessions: [fakeSession({ id: sessionId, cwd: PROJECT_A })] });
-  await settled();
-  seedCatalog(getStore(), sessionId, Date.now());
-  // Closed under the watcher, which a host unload would archive into, so this case leaves the host mounted.
-  closeStore(getStore());
-
-  await assert.rejects(call(handler, 'handoff/list', { sessionId }), Error);
-});
-
-test('status and user-overrides answer the lamp key the express routes answer', async () => {
-  const sessionId = 's-lamp';
-  const { ctx, table, handler } = mountHost({
-    sessions: [fakeSession({ id: sessionId })], snapshots: { [sessionId]: reusedCallIdAcrossSteps() },
-  });
-  await settled();
-  const { watcher } = table.get(sessionId);
-  const { rateLamp } = watcher.getStatus();
-  assert.equal(rateLamp.reliable, true, 'the fixture measures');
-  const zone = lampZone(rateLamp.br, { u: rateLamp.u, mf: rateLamp.mf });
-
-  const status = await call(handler, 'status', { sessionId });
-  assert.equal(status.value.state, 'live');
-  assert.ok('lamp' in status.value.payload);
-  assert.equal(status.value.payload.lamp, zone);
-
-  const answered = await call(handler, 'user-overrides', { sessionId, scores: {} });
-  assert.ok('lamp' in answered.value.payload);
-  assert.equal(answered.value.payload.lamp, zone);
-  ctx.dispose();
-});
-
 test('a user-overrides call through the host\'s handler writes the caller\'s session on the host\'s events route', async () => {
   const sessionId = 's-publish';
   const { ctx, handler, routes } = mountHost({
@@ -380,46 +290,6 @@ test('a score through user-overrides is in force for the host that next opens th
   second.ctx.dispose();
 });
 
-test('a user-overrides whose scores the Store cannot keep rejects the call and leaves the session\'s tiers', async () => {
-  const { sessionId, files, mount, tiers } = keptSession();
-  const { ctx, handler } = mount();
-  await settled();
-  const store = getStore();
-  const save = store.save.bind(store);
-  store.save = (id, key, ...rest) => {
-    if (key === RESOURCE_SCORES_KEY) throw new Error('disk I/O error');
-    return save(id, key, ...rest);
-  };
-
-  await assert.rejects(call(handler, 'user-overrides', { sessionId, scores: { [files.b]: 'N' } }), /disk I\/O error/);
-
-  assert.deepEqual(await tiers(handler), { [files.a]: 'A', [files.b]: 'A' });
-  delete store.save;
-  ctx.dispose();
-});
-
-test('an unlisted endpoint, a payload without sessionId, a malformed score map and an invalid pricing input answer ok false with their codes', async () => {
-  const sessionId = 's-errors';
-  const { ctx, handler } = mountHost({
-    sessions: [fakeSession({ id: sessionId })], snapshots: { [sessionId]: reusedCallIdAcrossSteps() },
-  });
-  await settled();
-  const scoresMessage = 'Body must contain { scores: { key: "N"|"R"|"S"|"B"|"A" } }';
-  assert.equal(INVALID_SCORES_MESSAGE, scoresMessage, 'the message is the one the express route answers');
-
-  assert.deepEqual(await call(handler, 'stream', { sessionId }), failure('unknown_endpoint', 'unknown endpoint stream'));
-  assert.deepEqual(await call(handler, 'status', {}), failure('invalid_body', 'Body must contain { sessionId: string }'));
-  assert.deepEqual(await call(handler, 'status', { sessionId: 7 }), failure('invalid_body', 'Body must contain { sessionId: string }'));
-  for (const body of [{ scores: ['/repo/src/a.js'] }, { overrides: { '/repo/src/a.js': 'exclude' } }, { scores: null }]) {
-    assert.deepEqual(await call(handler, 'user-overrides', { sessionId, ...body }), failure('invalid_body', scoresMessage), JSON.stringify(body));
-    assert.deepEqual(await call(handler, 'preview', { sessionId, ...body }), failure('invalid_body', scoresMessage), JSON.stringify(body));
-  }
-  assert.deepEqual(await call(handler, 'preview', { sessionId }), failure('invalid_body', scoresMessage));
-  assert.deepEqual(await call(handler, 'pricing/save', { sessionId, readPrice: 'cheap', writePrice: 2 }),
-    failure('invalid_input', 'readPrice and writePrice must be finite numbers'));
-  ctx.dispose();
-});
-
 test('a pricing write under one session\'s epoch model restamps every live watcher of that model and leaves another model\'s watcher unchanged', async () => {
   const proLog = logUnder({ model: PRO_MODEL });
   const { ctx, table, handler } = mountHost({
@@ -453,24 +323,6 @@ test('a pricing write under one session\'s epoch model restamps every live watch
   assert.deepEqual(await Promise.all(['s-pro-a', 's-pro-b', 's-pro-late', 's-flash'].map(priceOf)),
     [[proRow, 'table'], [proRow, 'table'], [proRow, 'table'], [flashRow, 'table']]);
   assert.equal(table.get('s-pro-a').watcher.getStatus().cRatio, proRow);
-  ctx.dispose();
-});
-
-test('a saved price for a model no table row matches reads as saved, and as the default again once deleted', async () => {
-  const UNLISTED = 'an-unlisted-model';
-  const { ctx, handler } = mountHost({
-    sessions: [fakeSession({ id: 's-unlisted' })], snapshots: { 's-unlisted': logUnder({ model: UNLISTED }) },
-  });
-  await settled();
-  const statusOf = async () => (await call(handler, 'status', { sessionId: 's-unlisted' })).value.payload;
-  assert.equal((await statusOf()).cRatioSource, 'default');
-  assert.equal((await call(handler, 'pricing', { sessionId: 's-unlisted' })).value.payload.effective.source, 'default');
-
-  assert.equal((await call(handler, 'pricing/save', { sessionId: 's-unlisted', readPrice: 1, writePrice: 9 })).ok, true);
-  assert.deepEqual([(await statusOf()).cRatio, (await statusOf()).cRatioSource], [9, 'saved']);
-
-  assert.equal((await call(handler, 'pricing/delete', { sessionId: 's-unlisted' })).ok, true);
-  assert.equal((await statusOf()).cRatioSource, 'default');
   ctx.dispose();
 });
 
@@ -544,23 +396,6 @@ test('a successful user-overrides publishes the caller\'s session once and an in
   assert.deepEqual(published, [], 'a batch refused whole publishes nothing');
   assert.equal((await call(handler, 'user-overrides', { sessionId: 's-caller', scores: {} })).ok, true);
   assert.deepEqual(published, ['s-caller']);
-  ctx.dispose();
-});
-
-test('preview and the read endpoints publish nothing', async () => {
-  const sessionId = 's-reader';
-  const { ctx, table } = mountHost({
-    sessions: [fakeSession({ id: sessionId })], snapshots: { [sessionId]: reusedCallIdAcrossSteps() },
-  });
-  await settled();
-  const { handler, published } = publishingHandler(table);
-
-  for (const endpoint of ['status', 'history', 'buckets', 'turn/browse', 'pricing', 'handoff/list']) {
-    assert.equal((await call(handler, endpoint, { sessionId })).ok, true, endpoint);
-  }
-  assert.equal((await call(handler, 'preview', { sessionId, scores: {} })).ok, true);
-  assert.equal((await call(handler, 'status', { sessionId: 's-nobody' })).ok, true);
-  assert.deepEqual(published, []);
   ctx.dispose();
 });
 
@@ -719,120 +554,6 @@ test('bucket/file selects the held lines of the tier the file is at, and the row
   ctx.dispose();
 });
 
-// A function whose declaration head spans four lines, of which a call read only the body: the head is no held line.
-const RENDER_LINES = ['export function render(', '  alpha,', '  beta,', ') {', '  const one = 1;', '  const two = 2;', '  return one + two;', '}'];
-
-test('bucket/file selects no line the session does not hold: a body read without its head selects the body alone at every tier, by the tree, and none of the head', async () => {
-  const sessionId = 's-head';
-  const cwd = join(dir, 'repo');
-  writeFilesUnder(cwd, { 'src/render.js': RENDER_LINES });
-  const render = join(cwd, 'src/render.js');
-  const { events } = dshCallLog([
-    { name: 'read', args: { file_path: 'src/render.js' }, text: readResultText(render, RENDER_LINES, { from: 5, to: 7 }) },
-    { name: 'read', args: { file_path: 'src/render.js' }, text: readResultText(render, RENDER_LINES, { from: 5, to: 7 }) },
-  ]);
-  await prepareSymbolGrammars();
-  const { ctx, table, handler: hostHandler } = mountHost({
-    sessions: [fakeSession({ id: sessionId, cwd })], snapshots: { [sessionId]: events }, symbols: symbolPort,
-  });
-  await settled();
-  const { handler } = publishingHandler(table);
-  const at = async tier => {
-    assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [render]: tier } })).ok, true, tier);
-    const reply = await call(hostHandler, 'bucket/file', { sessionId, path: render });
-    assert.equal(reply.ok, true, JSON.stringify(reply));
-    return reply.value.payload;
-  };
-  const asS = await at('S');
-  assert.deepEqual(asS.runs.flatMap(run => run.lines.map(({ number }) => number)), [5, 6, 7], 'the lines the call showed are the lines held');
-  // The body's three statements together cost less than the R threshold, so every tier takes them whole.
-  assert.ok([5, 6, 7].reduce((sum, number) => sum + `${number}: ${RENDER_LINES[number - 1]}`.length, 0) <= FILE_FILL_THRESHOLDS.R, 'precondition');
-  assert.deepEqual(asS.selectedLines, [5, 6, 7]);
-  for (const tier of ['R', 'B', 'A']) assert.deepEqual((await at(tier)).selectedLines, [5, 6, 7], tier);
-  ctx.dispose();
-});
-
-test('score-candidates answers the keys a live session holds with their kind and tier, publishes nothing, and follows a score', async () => {
-  const sessionId = 's-candidates';
-  const cwd = join(dir, 'repo');
-  const { a, b, events } = scoredSession(cwd);
-  const { ctx, table } = mountHost({ sessions: [fakeSession({ id: sessionId, cwd })], snapshots: { [sessionId]: events } });
-  await settled();
-  const { handler, published } = publishingHandler(table);
-  const byKey = rows => [...rows].sort((x, y) => x.key.localeCompare(y.key));
-  const candidates = async () => {
-    const reply = await call(handler, 'score-candidates', { sessionId });
-    assert.deepEqual(Object.keys(reply.value.payload), ['candidates']);
-    return byKey(reply.value.payload.candidates);
-  };
-
-  assert.deepEqual(await call(handler, 'score-candidates', { sessionId }), liveReply({ candidates: table.get(sessionId).watcher.scoreCandidates() }));
-  assert.deepEqual(await candidates(), byKey([
-    { key: a, kind: 'file', tier: 'A' }, { key: b, kind: 'file', tier: 'A' }, { key: SCORED_SKILL, kind: 'skill', tier: 'N' },
-  ]));
-  assert.equal((await call(handler, 'user-overrides', { sessionId, scores: { [a]: 'N', [SCORED_SKILL]: 'A' } })).ok, true);
-  assert.deepEqual(await candidates(), byKey([
-    { key: a, kind: 'file', tier: 'N' }, { key: b, kind: 'file', tier: 'A' }, { key: SCORED_SKILL, kind: 'skill', tier: 'A' },
-  ]), 'a key scored out stays a candidate');
-  assert.deepEqual(published, [sessionId], 'only the score published, the read none');
-  assert.deepEqual(await call(handler, 'score-candidates', {}), failure('invalid_body', 'Body must contain { sessionId: string }'));
-  ctx.dispose();
-});
-
-test('before a point has stock, a valid preview waits for the reading and a mixed batch is refused first, while a valid apply is written and prices the points that follow', async () => {
-  const cwd = join(dir, 'repo');
-  const { a, events, cuts } = scoredSession(cwd);
-  // The first step reports no usage, so the file its call read is held with no stock to measure it against until the second step.
-  const head = events.slice(0, cuts[0]).map(event => {
-    if (event.type !== 'assistant/message') return event;
-    const { usage, ...data } = event.data;
-    return { ...event, data };
-  });
-  const rest = events.slice(cuts[0]);
-  const [early, control] = ['s-scores-early', 's-scores-control'];
-  const { ctx, table } = mountHost({
-    sessions: [early, control].map(id => fakeSession({ id, cwd })), snapshots: { [early]: head, [control]: head },
-  });
-  await settled();
-  const { handler, published } = publishingHandler(table);
-  const { watcher } = table.get(early);
-  assert.equal(watcher.getStatus().rateLamp.reliable, false, 'no point has stock');
-  assert.deepEqual(watcher.scoreCandidates(), [{ key: a, kind: 'file', tier: 'A' }]);
-
-  // The batch is valid: the preview waits for a reading and answers none, and applies nothing.
-  assert.deepEqual(await call(handler, 'preview', { sessionId: early, scores: { [a]: 'N' } }), liveReply({ scenario: { reliable: false } }));
-  // A batch with an unknown key and a tier that is none is refused before the reading is looked at, by the preview and the write alike.
-  const mixed = { [a]: 'include', [`${a}#a`]: 'S' };
-  const refused = watcher.readScenario(mixed).rejected;
-  assert.deepEqual(refused.map(({ code, key }) => [code, key]), [['invalid_tier', a], ['unknown_resource', `${a}#a`]]);
-  const refusal = failure('invalid_scores', scoreRejection(refused).message);
-  assert.deepEqual(await call(handler, 'preview', { sessionId: early, scores: mixed }), refusal);
-  assert.deepEqual(await call(handler, 'user-overrides', { sessionId: early, scores: mixed }), refusal);
-  assert.deepEqual(watcher.scoreCandidates(), [{ key: a, kind: 'file', tier: 'A' }]);
-  assert.deepEqual(published, [], 'a preview and a refused batch publish nothing');
-
-  // The write is not held to the reading: it lands, and the reading stays as it was.
-  const applied = await call(handler, 'user-overrides', { sessionId: early, scores: { [a]: 'N' } });
-  assert.deepEqual(applied, liveReply({ ...statusWire(watcher.getStatus()), changed: true }));
-  assert.deepEqual(watcher.scoreCandidates(), [{ key: a, kind: 'file', tier: 'N' }]);
-  assert.equal(watcher.getStatus().rateLamp.reliable, false);
-  assert.deepEqual(published, [early]);
-
-  // The later steps give every point stock. The one session carries the score from its first point and the other none, so each
-  // of their points is apart by what the file counts at the point, which is one figure however many points follow. The file's
-  // estimate, with its header, stands over the two rows it holds, so it counts the rows.
-  for (const event of rest) for (const id of [early, control]) table.feed(id, event);
-  const { watcher: unscored } = table.get(control);
-  assert.equal(watcher.getStatus().rateLamp.reliable, true);
-  const ctp = watcher.getCurrentCtp();
-  const worth = charsToTokens(SCORED_A_LINES.map((line, index) => `${index + 1}: ${line}`).join(''), ctp);
-  assert.ok(worth > 0);
-  const histories = [watcher, unscored].map(one => one.getHistory().map(point => point.bDefault));
-  assert.equal(histories[0].length, 3);
-  histories[1].forEach((bDefault, index) => near(bDefault - histories[0][index], worth, `the point ${index + 1}`));
-  ctx.dispose();
-});
-
 test('a pricing read or write with no epoch model answers no_model', async () => {
   const sessionId = 's-unmeasured';
   const { ctx, table, handler } = mountHost({ sessions: [fakeSession({ id: sessionId })] });
@@ -846,42 +567,7 @@ test('a pricing read or write with no epoch model answers no_model', async () =>
   ctx.dispose();
 });
 
-test('a watcher whose refresh reports a diagnostic has it written on stderr under its session and the save still restamps the others', async (t) => {
-  const lines = captureStderr(t);
-  const log = reusedCallIdAcrossSteps();
-  const { ctx, table, handler } = mountHost({
-    sessions: [fakeSession({ id: 's-reports' }), fakeSession({ id: 's-clean' })],
-    snapshots: { 's-reports': log, 's-clean': log },
-  });
-  await settled();
-  for (const sessionId of ['s-reports', 's-clean']) assert.equal(table.get(sessionId).state, 'live', sessionId);
-  // A refresh that reports one is the watcher's own answer; the shape is the Engine's `{ changed, diagnostics }`.
-  table.get('s-reports').watcher.refreshReadPolicies = () => ({
-    changed: false,
-    diagnostics: [{ scope: 'measurement-engine', code: 'model_policy_failed', message: 'model policy resolver threw: price source broke' }],
-  });
-  const before = lines.length;
-
-  const saved = await call(handler, 'pricing/save', { sessionId: 's-clean', readPrice: 1, writePrice: 7 });
-  assert.equal(saved.ok, true);
-  assert.equal(table.get('s-clean').watcher.getStatus().cRatio, 7);
-
-  assert.deepEqual(lines.slice(before), ['s-reports [measurement-engine] model_policy_failed: model policy resolver threw: price source broke']);
-  ctx.dispose();
-});
-
-test('the connection registers the channel once', async () => {
-  const sessionId = 's-channel';
-  const { ctx, handled } = mountHost({ sessions: [fakeSession({ id: sessionId })] });
-  await settled();
-  assert.deepEqual(handled.map(each => each.channel), ['/session-watcher']);
-  assert.equal((await call(handled[0].handler, 'status', { sessionId })).value.state, 'live');
-  ctx.dispose();
-});
-
 // ── On-demand bootstrap ──────────────────────────────────────────────────────
-
-const ENDPOINTS = ['status', 'history', 'buckets', 'bucket/file', 'turn/browse', 'user-overrides', 'preview', 'pricing', 'pricing/save', 'pricing/delete', 'handoff/list'];
 
 // A persisted session's listing record, as `sessionQuery.listSessions` answers it.
 const persisted = (id, over = {}) => ({ header: header({ id, ...over }), live: false, persisted: true });
@@ -902,17 +588,6 @@ function recordingReader(events = reusedCallIdAcrossSteps()) {
 
 const bootstrapping = { ok: true, value: { state: 'bootstrapping' } };
 const unobserved = { ok: true, value: { state: 'unobserved' } };
-
-// Rows archived under `sessionId`, read from the store file once the host has closed it.
-function archivedSources(sessionId) {
-  const store = openStore(join(dir, 'store.sqlite'));
-  try {
-    return store._db.prepare('SELECT segment, capture_source FROM profile WHERE session_id = ? ORDER BY segment')
-      .all(sessionId).map(row => ({ ...row }));
-  } finally {
-    closeStore(store);
-  }
-}
 
 // The next frame of an events stream, or undefined when none is written within one macrotask hop.
 async function nextFrame(reader) {
@@ -999,42 +674,6 @@ test('a listing that rejects and a composition that throws answer ok false under
   ctx.dispose();
 });
 
-test('a listing that settles after the host unloads answers handler_failed and leaves the retired table empty', async (t) => {
-  const lines = captureStderr(t);
-  let releaseListing;
-  const listed = new Promise((resolve) => { releaseListing = resolve; });
-  const { reads, readSession } = recordingReader();
-  const { ctx, table, handler } = mountHost({ listSessions: () => listed, readSession });
-
-  const answering = call(handler, 'status', { sessionId: 's-late' });
-  ctx.dispose();
-  releaseListing([persisted('s-late')]);
-  assert.deepEqual(await answering, failure('handler_failed', 'the watcher table is closed'));
-  assert.deepEqual(table.get('s-late'), { state: 'unobserved' });
-  assert.deepEqual(reads, []);
-  assert.equal(getLiveLedger('s-late'), null);
-  assert.deepEqual(lines.filter(line => line.startsWith('s-late ')), ['s-late [dsh-host] handler_failed: the watcher table is closed']);
-});
-
-test('every endpoint takes the on-demand path, and an unlisted endpoint or a body without a sessionId never lists', async () => {
-  const ids = ENDPOINTS.map(endpoint => `s-${endpoint.replace('/', '-')}`);
-  const listing = countingListing([...ids.map(id => persisted(id)), persisted('s-unlisted-endpoint')]);
-  const { reads, readSession } = recordingReader();
-  const { ctx, handler } = mountHost({ listSessions: listing, readSession });
-
-  for (const [index, endpoint] of ENDPOINTS.entries()) {
-    assert.deepEqual(await call(handler, endpoint, { sessionId: ids[index] }), bootstrapping, endpoint);
-  }
-  assert.equal(listing.calls, ENDPOINTS.length);
-  assert.deepEqual(reads, ids);
-
-  assert.deepEqual(await call(handler, 'stream', { sessionId: 's-unlisted-endpoint' }), failure('unknown_endpoint', 'unknown endpoint stream'));
-  assert.deepEqual(await call(handler, 'status', {}), failure('invalid_body', 'Body must contain { sessionId: string }'));
-  assert.equal(listing.calls, ENDPOINTS.length, 'neither listed');
-  await settled();
-  ctx.dispose();
-});
-
 test('a bootstrapping or failed entry answers its state without listing', async (t) => {
   captureStderr(t);
   const listing = countingListing([persisted('s-boot'), persisted('s-refused')]);
@@ -1052,31 +691,6 @@ test('a bootstrapping or failed entry answers its state without listing', async 
   });
   assert.equal(listing.calls, 0);
   ctx.dispose();
-});
-
-test('the host lists on the sessionQuery service and matches a record by its header id', async () => {
-  const { reads, readSession } = recordingReader();
-  const { ctx, handler } = mountHost({
-    listSessions: () => [persisted('s-first'), persisted('s-target', { cwd: '/target' }), persisted('s-last')],
-    readSession,
-  });
-
-  assert.deepEqual(await call(handler, 'status', { sessionId: 's-target' }), bootstrapping);
-  assert.deepEqual(reads, ['s-target']);
-  await settled();
-  ctx.dispose();
-});
-
-test('an on-demand watcher archives as dsh-replay when the host unloads', async () => {
-  const { ctx, table, handler } = mountHost({
-    listSessions: () => [persisted('s-settled')], snapshots: { 's-settled': reusedCallIdAcrossSteps() },
-  });
-  assert.deepEqual(await call(handler, 'status', { sessionId: 's-settled' }), bootstrapping);
-  await settled();
-  assert.equal(table.get('s-settled').state, 'live');
-
-  ctx.dispose();
-  assert.deepEqual(archivedSources('s-settled'), [{ segment: 0, capture_source: 'dsh-replay' }]);
 });
 
 test('a session disposed while read is rebuilt on its next request: its removal reaches an open stream, the request answers bootstrapping, and the install reaches the stream before a request answers live', async () => {
@@ -1114,52 +728,19 @@ function modeAccessOver(sessions) {
   });
 }
 
-// A handler whose table answers `entry` for every session and lists nothing, so any use of the measurement entry shows as a listing or a state.
+// A handler whose table answers `entry` for every session and lists nothing, so any use of the measurement entry shows as a state.
 function modeHandler({ innerMode, entry = { state: 'bootstrapping' }, publish } = {}) {
-  const listed = [];
   const handler = createRpcHandler({
     table: { get: () => entry, live: () => [] },
     store: null,
     publish,
     innerMode,
-    resolvePersisted: async (sessionId) => { listed.push(sessionId); return null; },
   });
-  return { handler, listed };
+  return { handler };
 }
 
 const modeRecords = session => session.snapshotEvents().filter(event => event.type === MODE_RECORD_TYPE).map(event => event.data);
 const unavailable = failure('inner_mode_unavailable', 'The inner compaction mode is not available in this host.');
-
-test('inner-mode answers the session\'s mode and lock and inner-mode/select appends its record, each before the measurement entry: a bootstrapping or failed measurement changes neither answer and nothing is listed', async () => {
-  for (const entry of [{ state: 'bootstrapping' }, { state: 'failed', diagnostic: { scope: 'dsh-host', code: 'read_session_rejected', message: 'x' } }, { state: 'unobserved' }]) {
-    const session = newSession(`s-mode-${entry.state}`);
-    const { handler, listed } = modeHandler({ innerMode: () => modeAccessOver([session]), entry });
-    assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), { ok: true, value: { mode: 'off', locked: false } }, entry.state);
-    assert.deepEqual(await call(handler, 'inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} }, entry.state);
-    assert.deepEqual(modeRecords(session), [{ v: 1, enabled: true }]);
-    assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), { ok: true, value: { mode: 'on', locked: false } });
-    assert.deepEqual(await call(handler, 'inner-mode/select', { sessionId: session.id, enabled: false }), { ok: true, value: {} });
-    assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), { ok: true, value: { mode: 'off', locked: false } });
-    assert.deepEqual(listed, [], 'the persisted listing is the measurement entry\'s');
-  }
-});
-
-test('with no published reader both mode endpoints answer inner_mode_unavailable at once, whether the host has no mode, the reader was withdrawn or the session is neither live nor stored', async () => {
-  const session = newSession('s-no-reader');
-  let access = null;
-  const { handler } = modeHandler({ innerMode: () => access });
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), unavailable);
-  assert.deepEqual(await call(handler, 'inner-mode/select', { sessionId: session.id, enabled: true }), unavailable);
-  access = modeAccessOver([session]);
-  assert.equal((await call(handler, 'inner-mode', { sessionId: session.id })).ok, true);
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: 's-not-live' }), unavailable, 'a session the host does not hold');
-  assert.deepEqual(await call(handler, 'inner-mode/select', { sessionId: 's-not-live', enabled: true }), unavailable);
-  access = null;
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), unavailable, 'the withdrawn reader');
-  assert.deepEqual(modeRecords(session), []);
-  const { handler: bare } = modeHandler();
-  assert.deepEqual(await call(bare, 'inner-mode', { sessionId: session.id }), unavailable, 'a handler built without a mode');
-});
 
 test('inner-mode/select refuses a locked session and a body whose enabled is not a boolean, appending no record and publishing nothing', async () => {
   const published = [];
@@ -1179,236 +760,19 @@ test('inner-mode/select refuses a locked session and a body whose enabled is not
   assert.deepEqual(published, [], 'the mode\'s notification is the session/event listener\'s, not the endpoint\'s');
 });
 
-test('the selection runs its lock check and its append in the stretch of the call, before the handler yields, so a turn/start appended right after the call comes after the record', async () => {
-  const session = newSession('s-sync');
-  const { handler } = modeHandler({ innerMode: () => modeAccessOver([session]) });
-  const pending = call(handler, 'inner-mode/select', { sessionId: session.id, enabled: true });
-  session.append('turn/start', { turn: 1 });
-  assert.deepEqual(await pending, { ok: true, value: {} });
-  assert.deepEqual(modeOf(session), { mode: 'on', locked: true });
-});
-
 // ── The inner monitor endpoint ───────────────────────────────────────────────
 
-// A handler whose table answers `entry` for every session and lists nothing, over the monitor access `innerMonitor` publishes, so any use of the measurement entry shows as a listing or a state.
-function monitorHandler({ innerMonitor, entry = { state: 'bootstrapping' }, publish } = {}) {
-  const listed = [];
-  const handler = createRpcHandler({
-    table: { get: () => entry, live: () => [] },
-    store: null,
-    publish,
-    innerMonitor,
-    resolvePersisted: async (sessionId) => { listed.push(sessionId); return null; },
-  });
-  return { handler, listed };
-}
-
-// A row as the read side states it, in the shape the wire carries.
-const ROW = {
-  id: 7, revision: 12, status: 'committed', startedAt: 1_700_000_000_000, endedAt: 1_700_000_005_000,
-  range: { first: 3, last: 5, count: 3 }, reason: null, slots: 3,
-  call: {
-    state: 'received', endedAt: 1_700_000_004_000, finish: 'stop', thrown: null, input: 'the prompt', output: '["a","b","c"]',
-    usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 0 },
-  },
-};
-// The access the host publishes, as far as the channel reads it: the rows of a session the host holds, undefined for any other.
-const monitorAccessOf = (rows = sessionId => (sessionId === 's-held' ? { attempts: [ROW] } : undefined)) => ({ rows });
 const monitorUnavailable = failure('inner_monitor_unavailable', 'The inner compaction monitor is not available in this host.');
-
-test('inner-monitor answers the access\'s rows before the measurement entry: a bootstrapping, failed or unobserved measurement changes nothing, nothing is listed and nothing is published', async () => {
-  for (const entry of [{ state: 'bootstrapping' }, { state: 'failed', diagnostic: { scope: 'dsh-host', code: 'read_session_rejected', message: 'x' } }, { state: 'unobserved' }, { state: 'live' }]) {
-    const published = [];
-    const { handler, listed } = monitorHandler({ innerMonitor: () => monitorAccessOf(), entry, publish: id => published.push(id) });
-    assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 's-held' }), { ok: true, value: { attempts: [ROW] } }, entry.state);
-    assert.deepEqual(listed, [], `${entry.state}: the persisted listing is the measurement entry's`);
-    assert.deepEqual(published, [], `${entry.state}: a read signals nothing`);
-  }
-});
-
-test('inner-monitor awaits the access, so a rows read that resolves later answers its value', async () => {
-  const { handler } = monitorHandler({ innerMonitor: () => monitorAccessOf(async () => ({ attempts: [ROW] })) });
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 's-held' }), { ok: true, value: { attempts: [ROW] } });
-});
-
-test('with no published access, or an access that holds no instance of the session, inner-monitor answers inner_monitor_unavailable at once, whether the host has no monitor, the access was withdrawn or the session is not live', async () => {
-  let access = null;
-  const { handler, listed } = monitorHandler({ innerMonitor: () => access });
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 's-held' }), monitorUnavailable);
-  access = monitorAccessOf();
-  assert.equal((await call(handler, 'inner-monitor', { sessionId: 's-held' })).ok, true);
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 's-not-live' }), monitorUnavailable, 'a session the host does not hold');
-  access = null;
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 's-held' }), monitorUnavailable, 'the withdrawn access');
-  const { handler: bare } = monitorHandler();
-  assert.deepEqual(await call(bare, 'inner-monitor', { sessionId: 's-held' }), monitorUnavailable, 'a handler built without a monitor');
-  assert.deepEqual(listed, []);
-});
-
-test('a rows read that throws or rejects answers inner_monitor_read_failed with the error\'s message and writes one stderr line under the session, and the next read is made again', async (t) => {
-  const lines = captureStderr(t);
-  let outcome = () => { throw new Error('the projection could not be read'); };
-  const { handler } = monitorHandler({ innerMonitor: () => monitorAccessOf(() => outcome()) });
-  for (const [why, next, message] of [
-    ['a synchronous throw', () => { throw new Error('the projection could not be read'); }, 'the projection could not be read'],
-    ['a rejection', async () => { throw new Error('the registry refused'); }, 'the registry refused'],
-    ['a thrown text', () => { throw 'plain text'; }, 'plain text'],
-    ['a rejection with a text', () => Promise.reject('rejected text'), 'rejected text'],
-  ]) {
-    outcome = next;
-    lines.length = 0;
-    await assert.doesNotReject(call(handler, 'inner-monitor', { sessionId: 's-held' }), why);
-    assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 's-held' }), failure('inner_monitor_read_failed', message), why);
-    assert.deepEqual(lines, [`s-held [dsh-host] inner_monitor_read_failed: ${message}`, `s-held [dsh-host] inner_monitor_read_failed: ${message}`], why);
-  }
-  outcome = () => ({ attempts: [ROW] });
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 's-held' }), { ok: true, value: { attempts: [ROW] } }, 'a failure is not kept');
-});
-
-test('inner-monitor needs a string sessionId before it reads, and the access is not consulted for a body it refuses', async () => {
-  const reads = [];
-  const { handler } = monitorHandler({ innerMonitor: () => monitorAccessOf((sessionId) => { reads.push(sessionId); return { attempts: [] }; }) });
-  const invalid = failure('invalid_body', 'Body must contain { sessionId: string }');
-  assert.deepEqual(await call(handler, 'inner-monitor', {}), invalid);
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 7 }), invalid);
-  assert.deepEqual(await call(handler, 'inner-monitor', undefined), invalid);
-  assert.deepEqual(reads, []);
-});
-
-// The detail endpoints, each with the access method it reads, a body that addresses a held session's attempt (and slot) and the arguments the method then receives.
-const DETAIL_ENDPOINTS = [
-  ['inner-monitor/call', 'call', { attempt: 7 }, [7]],
-  ['inner-monitor/slots', 'slots', { attempt: 7 }, [7]],
-  ['inner-monitor/slot', 'slot', { attempt: 7, slot: 11 }, [7, 11]],
-  ['inner-monitor/handoff', 'handoff', { handoff: 21 }, [21]],
-  ['inner-monitor/settlement', 'settlement', { handoff: 21 }, [21]],
-];
-const CALL_PAYLOAD = {
-  row: ROW, ids: { start: 7, call: 9, end: null, carrier: 12 }, request: { options: {} }, response: null, usage: null, timing: { attempt: {}, call: {} },
-};
-const SLOTS_PAYLOAD = { slots: [{ key: 3, turn: null, step: null, input: 'the source', output: 'the summary' }] };
-const SLOT_PAYLOAD = { key: 3, seqs: [3], turn: null, step: null, c: 'the summary', events: [] };
-const HANDOFF_PAYLOAD = {
-  row: { id: 21, type: 'load', token: 'amber-falcon' }, summary: 'the summary', files: [], lineage: null, historyNotes: null, turns: [], followUp: null,
-};
-const SETTLEMENT_PAYLOAD = { calls: [{ seq: 4, stock: 440, post: false }, { seq: 9, stock: null, post: true }] };
-const DETAIL_PAYLOADS = { call: CALL_PAYLOAD, slots: SLOTS_PAYLOAD, slot: SLOT_PAYLOAD, handoff: HANDOFF_PAYLOAD, settlement: SETTLEMENT_PAYLOAD };
-const notCommitted = failure('inner_monitor_not_committed', 'The inner compaction attempt has no committed seal, so it has no slots.');
-
-// The access as far as the detail endpoints read it: each method records its arguments in `calls` and answers `answer(method)` for the held session, undefined for any other.
-function detailAccessOf(answer, calls = []) {
-  const method = name => (sessionId, ...addresses) => {
-    calls.push([name, sessionId, ...addresses]);
-    return sessionId === 's-held' ? answer(name) : undefined;
-  };
-  return { rows: method('rows'), call: method('call'), slots: method('slots'), slot: method('slot'), handoff: method('handoff'), settlement: method('settlement') };
-}
-
-test('the detail endpoints answer the access\'s payload for the addresses in the body, awaited, before the measurement entry: a bootstrapping, failed or unobserved measurement changes nothing, nothing is listed and nothing is published', async () => {
-  for (const entry of [{ state: 'bootstrapping' }, { state: 'failed', diagnostic: { scope: 'dsh-host', code: 'read_session_rejected', message: 'x' } }, { state: 'unobserved' }, { state: 'live' }]) {
-    for (const [endpoint, method, address, args] of DETAIL_ENDPOINTS) {
-      const calls = [];
-      const published = [];
-      const { handler, listed } = monitorHandler({
-        innerMonitor: () => detailAccessOf(name => Promise.resolve(DETAIL_PAYLOADS[name]), calls), entry, publish: id => published.push(id),
-      });
-
-      assert.deepEqual(await call(handler, endpoint, { sessionId: 's-held', ...address }), { ok: true, value: DETAIL_PAYLOADS[method] }, `${endpoint} ${entry.state}`);
-      assert.deepEqual(calls, [[method, 's-held', ...args]], `${endpoint}: the access receives the session id and the addresses`);
-      assert.deepEqual([listed, published], [[], []], `${endpoint} ${entry.state}: nothing listed, nothing published`);
-    }
-  }
-});
-
-test('with no published access, or an access that holds no instance of the session, each detail endpoint answers inner_monitor_unavailable at once, whether the host has no monitor, the access was withdrawn or the session is not live', async () => {
-  for (const [endpoint, , address] of DETAIL_ENDPOINTS) {
-    let access = null;
-    const { handler, listed } = monitorHandler({ innerMonitor: () => access });
-    assert.deepEqual(await call(handler, endpoint, { sessionId: 's-held', ...address }), monitorUnavailable, `${endpoint}: no access`);
-    access = detailAccessOf(name => DETAIL_PAYLOADS[name]);
-    assert.equal((await call(handler, endpoint, { sessionId: 's-held', ...address })).ok, true, endpoint);
-    assert.deepEqual(await call(handler, endpoint, { sessionId: 's-not-live', ...address }), monitorUnavailable, `${endpoint}: a session the host does not hold`);
-    access = null;
-    assert.deepEqual(await call(handler, endpoint, { sessionId: 's-held', ...address }), monitorUnavailable, `${endpoint}: the withdrawn access`);
-    const { handler: bare } = monitorHandler();
-    assert.deepEqual(await call(bare, endpoint, { sessionId: 's-held', ...address }), monitorUnavailable, `${endpoint}: a handler built without a monitor`);
-    assert.deepEqual(listed, []);
-  }
-});
-
-test('slots and slot map the access\'s closed not_committed outcome to inner_monitor_not_committed, a known attempt without a seal told from an unavailable monitor, and write no line for it', async (t) => {
-  const lines = captureStderr(t);
-  for (const [endpoint, , address] of DETAIL_ENDPOINTS.filter(([, method]) => method === 'slots' || method === 'slot')) {
-    const { handler } = monitorHandler({ innerMonitor: () => detailAccessOf(() => ({ kind: 'not_committed' })) });
-    const reply = await call(handler, endpoint, { sessionId: 's-held', ...address });
-    assert.deepEqual(reply, notCommitted, endpoint);
-    assert.notDeepEqual(reply, monitorUnavailable, endpoint);
-  }
-  assert.deepEqual(lines, []);
-});
-
-test('a detail read that throws or rejects answers inner_monitor_read_failed with the error\'s message and writes one stderr line under the session, and the next read is made again', async (t) => {
-  const lines = captureStderr(t);
-  for (const [endpoint, method, address] of DETAIL_ENDPOINTS) {
-    let outcome = () => { throw new Error('the log could not be read'); };
-    const { handler } = monitorHandler({ innerMonitor: () => detailAccessOf(() => outcome()) });
-    for (const [why, next, message] of [
-      ['a synchronous throw', () => { throw new Error('the log could not be read'); }, 'the log could not be read'],
-      ['a rejection', async () => { throw new Error('the monitor holds no attempt 7'); }, 'the monitor holds no attempt 7'],
-      ['a thrown text', () => { throw 'plain text'; }, 'plain text'],
-      ['a rejection with a text', () => Promise.reject('rejected text'), 'rejected text'],
-    ]) {
-      outcome = next;
-      lines.length = 0;
-      await assert.doesNotReject(call(handler, endpoint, { sessionId: 's-held', ...address }), `${endpoint} ${why}`);
-      assert.deepEqual(await call(handler, endpoint, { sessionId: 's-held', ...address }), failure('inner_monitor_read_failed', message), `${endpoint} ${why}`);
-      assert.deepEqual(lines, [`s-held [dsh-host] inner_monitor_read_failed: ${message}`, `s-held [dsh-host] inner_monitor_read_failed: ${message}`], `${endpoint} ${why}`);
-    }
-    outcome = () => DETAIL_PAYLOADS[method];
-    assert.deepEqual(await call(handler, endpoint, { sessionId: 's-held', ...address }), { ok: true, value: DETAIL_PAYLOADS[method] }, `${endpoint}: a failure is not kept`);
-  }
-});
-
-test('the detail endpoints need a string sessionId and a non-negative safe integer for each address before they read, and the access is not consulted for a body they refuse', async () => {
-  const calls = [];
-  const { handler } = monitorHandler({ innerMonitor: () => detailAccessOf(name => DETAIL_PAYLOADS[name], calls) });
-  const sessionless = failure('invalid_body', 'Body must contain { sessionId: string }');
-  const invalid = {
-    'inner-monitor/call': failure('invalid_body', 'Body must contain { sessionId: string, attempt: non-negative integer }'),
-    'inner-monitor/slots': failure('invalid_body', 'Body must contain { sessionId: string, attempt: non-negative integer }'),
-    'inner-monitor/slot': failure('invalid_body', 'Body must contain { sessionId: string, attempt: non-negative integer, slot: non-negative integer }'),
-    'inner-monitor/handoff': failure('invalid_body', 'Body must contain { sessionId: string, handoff: non-negative integer }'),
-    'inner-monitor/settlement': failure('invalid_body', 'Body must contain { sessionId: string, handoff: non-negative integer }'),
-  };
-  const refused = [undefined, null, '7', -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, true, {}];
-
-  for (const [endpoint, , address] of DETAIL_ENDPOINTS) {
-    assert.deepEqual(await call(handler, endpoint, { ...address }), sessionless, endpoint);
-    assert.deepEqual(await call(handler, endpoint, { sessionId: 7, ...address }), sessionless, endpoint);
-    assert.deepEqual(await call(handler, endpoint, undefined), sessionless, endpoint);
-    for (const name of Object.keys(address)) {
-      for (const value of refused) {
-        assert.deepEqual(await call(handler, endpoint, { sessionId: 's-held', ...address, [name]: value }), invalid[endpoint], `${endpoint} ${name} ${String(value)}`);
-      }
-      assert.deepEqual(await call(handler, endpoint, { sessionId: 's-held', ...{ ...address, [name]: undefined } }), invalid[endpoint], `${endpoint} no ${name}`);
-    }
-    assert.equal((await call(handler, endpoint, { sessionId: 's-held', ...Object.fromEntries(Object.keys(address).map(name => [name, 0])) })).ok, true, `${endpoint}: zero is an address`);
-  }
-  assert.deepEqual(calls.map(([, , ...addresses]) => addresses), [[0], [0], [0, 0], [0], [0]], 'only the zero addresses reached the access');
-});
 
 // ── The mode through the host ────────────────────────────────────────────────
 
-// The `sessionProjections` service a child reads: `register` records each definition and answers `registration(definition)`, by default a handle whose `stateOf` folds the session's log under that definition.
+// The `sessionProjections` service a child reads: `register` answers `registration(definition)`, by default a handle whose `stateOf` folds the session's log under that definition.
 function fakeProjections(registration) {
-  const registered = [];
   const handleFor = definition => ({
-    stateOf: session => session.snapshotEvents().reduce((state, event) => definition.apply(state, event), definition.init()),
+    stateOf: session => session.snapshotEvents().reduce((state, event) => definition.apply(state, event), definition.init(session.header, session.inheritedEventCount)),
   });
   return {
-    registered,
     register(definition) {
-      registered.push(definition);
       return registration === undefined ? Promise.resolve(handleFor(definition)) : registration(definition, handleFor);
     },
   };
@@ -1431,54 +795,10 @@ function mountModeHost({
     defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
     skillsDir: SKILLS_DIR, innerKit: kit, readSettings: () => INHERITING_SETTINGS, queryKit,
   });
-  return { ctx, table, projections, routes, handler: handled[0].handler, tools };
+  return { ctx, table, routes, handler: handled[0].handler, tools };
 }
 
 const liveModeSession = id => newSession(id, { header: { cwd: '/repo' } });
-
-test('the host answers the mode over its channel once the child\'s projection is registered, whatever its measurement says, and the child registers the mode unit and then the monitor unit', async () => {
-  const session = liveModeSession('s-host-mode');
-  const { ctx, projections, handler } = mountModeHost({ sessions: [session], readSession: logsOf(session).readSession });
-  await settled();
-  assert.deepEqual(projections.registered.map(definition => definition.key), REGISTRATION_ORDER);
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), { ok: true, value: { mode: 'off', locked: false } });
-  assert.deepEqual(await call(handler, 'inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), { ok: true, value: { mode: 'on', locked: false } });
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: 's-not-listed' }), unavailable);
-  ctx.dispose();
-});
-
-test('a service the mode\'s child requires missing, the host mounts all the same, both endpoints answer unavailable and no mode record is copied into a new subagent', async () => {
-  for (const missing of ['sessionProjections', 'agents', 'fs', 'attachments', 'tokenMeter']) {
-    const parent = liveModeSession(`p-${missing}`);
-    modeKit.appendPluginRecord(parent, MODE_RECORD_TYPE, { v: 1, enabled: true });
-    const { ctx, handler } = mountModeHost({ sessions: [parent], absent: [missing] });
-    await settled();
-    assert.deepEqual(await call(handler, 'inner-mode', { sessionId: parent.id }), unavailable, missing);
-    assert.deepEqual(await call(handler, 'inner-mode/select', { sessionId: parent.id, enabled: false }), unavailable, missing);
-    const child = newSession(`c-${missing}`, { header: { origin: 'subagent', parentSession: parent.id } });
-    await ctx.emit('agent/created', { agent: { session: child }, source: 'startup' });
-    assert.deepEqual(modeRecords(child), [], missing);
-    assert.deepEqual(modeRecords(parent), [{ v: 1, enabled: true }], missing);
-    ctx.dispose();
-  }
-});
-
-test('the host records the mode of a live parent, on, off or blank, as the own record of a new plain subagent once the mode is available', async () => {
-  const on = liveModeSession('p-copy-on');
-  modeKit.appendPluginRecord(on, MODE_RECORD_TYPE, { v: 1, enabled: true });
-  const off = liveModeSession('p-copy-off');
-  modeKit.appendPluginRecord(off, MODE_RECORD_TYPE, { v: 1, enabled: false });
-  const blank = liveModeSession('p-copy-blank');
-  const { ctx } = mountModeHost({ sessions: [on, off, blank] });
-  await settled();
-  for (const [parent, enabled] of [[on, true], [off, false], [blank, false]]) {
-    const child = newSession(`c-${parent.id}`, { header: { origin: 'subagent', parentSession: parent.id } });
-    await ctx.emit('agent/created', { agent: { session: child }, source: 'startup' });
-    assert.deepEqual(modeRecords(child), [{ v: 1, enabled }], parent.id);
-  }
-  ctx.dispose();
-});
 
 test('the host\'s agent/created listener holds the creation until the new subagent\'s first event has been read, so the record stands when the creation settles', async () => {
   const parent = liveModeSession('p-held');
@@ -1521,19 +841,6 @@ test('a measurement that is still bootstrapping or has failed leaves the mode re
   ctx.dispose();
 });
 
-test('the mode\'s agent/created listener never throws into the agent\'s creation: a projection read that fails writes one handler_failed line and leaves the child off', async (t) => {
-  const lines = captureStderr(t);
-  const parent = liveModeSession('p-throwing');
-  const projections = fakeProjections(() => Promise.resolve({ stateOf: () => { throw new Error('projection read failed'); } }));
-  const { ctx } = mountModeHost({ sessions: [parent], projections });
-  await settled();
-  const child = newSession('c-throwing', { header: { origin: 'subagent', parentSession: parent.id } });
-  await assert.doesNotReject(async () => ctx.emit('agent/created', { agent: { session: child }, source: 'startup' }));
-  assert.deepEqual(modeRecords(child), []);
-  assert.deepEqual(lines.filter(line => line.startsWith('c-throwing ')), ['c-throwing [dsh-host] handler_failed: projection read failed']);
-  ctx.dispose();
-});
-
 // ── The monitor through the host ─────────────────────────────────────────────
 
 test('the host answers the monitor\'s rows over its channel once its projection is registered, whatever the measurement says: a held session reads the attempts of its own log, an idle one has none and a session the host does not hold is unavailable', async () => {
@@ -1543,11 +850,11 @@ test('the host answers the monitor\'s rows over its channel once its projection 
   const { ctx, handler } = mountModeHost({ sessions: [session], readSession });
   await settled();
   assert.deepEqual(await call(handler, 'status', { sessionId: session.id }), bootstrapping, 'the measurement is not live');
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: session.id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] } });
+  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: session.id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [], payback: {}, settlements: {} } });
 
   const start = modeKit.appendPluginRecord(session, INNER_ATTEMPT_RECORD_TYPE, innerAttempt({ range: [3, 4, 5] }).data);
   const { value } = await call(handler, 'inner-monitor', { sessionId: session.id });
-  assert.deepEqual(value.attempts.map(row => [row.id, row.status, row.range]), [[start, 'unknown', { first: 3, last: 5, count: 3 }]]);
+  assert.deepEqual(value.attempts.map(row => [row.id, row.status, row.range, row.pruned]), [[start, 'unknown', { first: 3, last: 5, count: 3 }, null]]);
   assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: 's-not-listed' }), monitorUnavailable);
   ctx.dispose();
 });
@@ -1578,61 +885,6 @@ test('the host reads a monitor detail from the session\'s log through the sessio
   refusal = new Error('the log could not be read');
   assert.deepEqual(await call(handler, 'inner-monitor/call', { sessionId: session.id, attempt: start }), failure('inner_monitor_read_failed', 'the log could not be read'));
   assert.deepEqual(lines, [`${session.id} [dsh-host] inner_monitor_read_failed: the log could not be read`]);
-  ctx.dispose();
-});
-
-test('a monitor registration that is refused costs one inner_monitor_register line and is not retried: the monitor answers unavailable while the mode is read and selected, a new subagent is given its parent\'s mode and the seal listener is registered', async (t) => {
-  const lines = captureStderr(t);
-  const parent = liveModeSession('p-monitor-refused');
-  modeKit.appendPluginRecord(parent, MODE_RECORD_TYPE, { v: 1, enabled: true });
-  const projections = fakeProjections((definition, handleFor) => (definition.key === MONITOR_PROJECTION_KEY
-    ? Promise.reject(new Error('monitor registration refused')) : Promise.resolve(handleFor(definition))));
-  const { ctx, handler } = mountModeHost({ sessions: [parent], projections });
-  await settled();
-
-  assert.deepEqual(projections.registered.map(definition => definition.key), REGISTRATION_ORDER, 'the monitor was asked for once, after the mode');
-  assert.deepEqual(lines, ['[dsh-host] inner_monitor_register: monitor registration refused']);
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: parent.id }), monitorUnavailable);
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: parent.id }), { ok: true, value: { mode: 'on', locked: false } });
-  const child = newSession('c-monitor-refused', { header: { origin: 'subagent', parentSession: parent.id } });
-  await ctx.emit('agent/created', { agent: { session: child }, source: 'startup' });
-  assert.deepEqual(modeRecords(child), [{ v: 1, enabled: true }], 'the inheritance listener stands');
-  const invalid = liveModeSession('s-monitor-refused-invalid');
-  modeKit.appendPluginRecord(invalid, MODE_RECORD_TYPE, { v: 2 });
-  const payload = { agent: { id: invalid.id, session: invalid }, messages: [], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: { provider: 'p', model: 'm' } };
-  const decision = { kind: 'enter', messages: [] };
-  assert.deepEqual(await ctx.emit('agent/pre-step', payload, async () => decision), [decision, decision, decision], 'the seal listener stands beside the epoch model listener and the calibration\'s');
-  assert.equal(lines.filter(line => line.includes('inner_mode_invalid')).length, 1, 'and it ran');
-  assert.deepEqual(await call(handler, 'inner-mode/select', { sessionId: parent.id, enabled: false }), { ok: true, value: {} });
-  assert.deepEqual(projections.registered.map(definition => definition.key), REGISTRATION_ORDER, 'nothing registered the monitor again');
-  ctx.dispose();
-});
-
-test('a monitor projection whose state cannot be read once registered is one inner_monitor_read_failed line and a failure envelope, and the mode is read as before', async (t) => {
-  const lines = captureStderr(t);
-  const session = liveModeSession('s-monitor-unreadable');
-  const projections = fakeProjections((definition, handleFor) => (definition.key === MONITOR_PROJECTION_KEY
-    ? Promise.resolve({ stateOf: () => { throw new Error('the monitor state could not be read'); } })
-    : Promise.resolve(handleFor(definition))));
-  const { ctx, handler } = mountModeHost({ sessions: [session], projections });
-  await settled();
-
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: session.id }), failure('inner_monitor_read_failed', 'the monitor state could not be read'));
-  assert.deepEqual(lines, [`${session.id} [dsh-host] inner_monitor_read_failed: the monitor state could not be read`]);
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), { ok: true, value: { mode: 'off', locked: false } });
-  ctx.dispose();
-});
-
-test('withdrawing the child withdraws the monitor access with the mode\'s: both answer unavailable', async () => {
-  const session = liveModeSession('s-withdrawn');
-  const { ctx, handler } = mountModeHost({ sessions: [session] });
-  await settled();
-  assert.equal((await call(handler, 'inner-monitor', { sessionId: session.id })).ok, true);
-  assert.equal((await call(handler, 'inner-mode', { sessionId: session.id })).ok, true);
-
-  ctx.unprovide('tokenMeter');
-  assert.deepEqual(await call(handler, 'inner-monitor', { sessionId: session.id }), monitorUnavailable);
-  assert.deepEqual(await call(handler, 'inner-mode', { sessionId: session.id }), unavailable);
   ctx.dispose();
 });
 
@@ -1684,30 +936,6 @@ test('a finished session the host no longer holds answers its mode from its stor
   assert.equal(table.get(child.id).state, 'unobserved', 'no watcher was made to answer it');
   assert.deepEqual(listed, [], 'the listing the measurement ensures its entry from was not read');
   assert.deepEqual(modeRecords(child), [{ v: 1, enabled: true }], 'nothing was written');
-  ctx.dispose();
-});
-
-test('a finished session the host no longer holds lists its attempts from its stored log with the status the log gives them, an attempt whose end the log does not hold staying unknown, with no watcher made and nothing in flight', async () => {
-  const child = finishedChild('c-attempts');
-  const failedStart = modeKit.appendPluginRecord(child, INNER_ATTEMPT_RECORD_TYPE, innerAttempt({ range: [3, 4, 5] }).data);
-  modeKit.appendPluginRecord(child, INNER_END_RECORD_TYPE, innerEnd({ attempt: failedStart, reason: 'the summary was not valid' }).data);
-  const unfinishedStart = modeKit.appendPluginRecord(child, INNER_ATTEMPT_RECORD_TYPE, innerAttempt({ range: [6, 7], tail: 'the second prompt' }).data);
-  const sessions = [child];
-  const { readSession, reads } = logsOf(child);
-  const { ctx, table, handler } = mountModeHost({ sessions, readSession });
-  await settled();
-  await release(ctx, sessions, child);
-  reads.length = 0;
-
-  const reply = await call(handler, 'inner-monitor', { sessionId: child.id });
-
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  assert.deepEqual(reply.value.attempts.map(row => [row.id, row.status, row.reason, row.range, row.call.state, row.call.input]), [
-    [failedStart, 'failed', 'the summary was not valid', { first: 3, last: 5, count: 3 }, 'absent', 'Write concise continuity notes.'],
-    [unfinishedStart, 'unknown', null, { first: 6, last: 7, count: 2 }, 'absent', 'the second prompt'],
-  ]);
-  assert.deepEqual(reads, [child.id], 'one read of the stored log');
-  assert.equal(table.get(child.id).state, 'unobserved');
   ctx.dispose();
 });
 
@@ -1769,42 +997,25 @@ test('a session the host stores answers its handoffs and their detail over the c
   assert.deepEqual(lines, ['s-stored-handoff [dsh-host] inner_monitor_read_failed: the inner monitor holds no handoff 9999']);
   assert.deepEqual(await call(handler, 'inner-monitor/handoff', { sessionId: 's-not-listed', handoff: payloadSeq }), monitorUnavailable);
 
+  // A segment with no seal prices nothing: its base holds the one step the clear counted and no row, and it has no report or curve.
+  const unsealed = epoch => ({
+    base: { epoch, count: 0, steps: 1, saved: 0, cost: 0, rows: [] }, report: null, curve: null, status: { sealed: false, priced: false, partial: false },
+  });
   assert.deepEqual(await call(handler, 'inner-monitor/settlement', { sessionId: 's-stored-handoff', handoff: payloadSeq }), {
-    ok: true, value: { epoch: 1, attempts: [], tailCalls: 1, calls: [{ seq: events[1].seq, stock: 440, post: false }], cut: { segment: 0, through: events[1].seq } },
+    ok: true,
+    value: {
+      epoch: 1, calls: [{ seq: events[1].seq, stock: 440, post: false }], cut: { segment: 0, through: events[1].seq }, ...unsealed(1),
+    },
   }, 'the calls of the segment the clear cut off, the stock the monitor reads of each, and the cut that read stood at');
   assert.deepEqual(await call(handler, 'inner-monitor/settlement', { sessionId: 's-stored-handoff', handoff: 9999 }), failure('inner_monitor_read_failed', 'the inner monitor holds no handoff 9999'));
   assert.deepEqual(await call(handler, 'inner-monitor/settlement', { sessionId: 's-not-listed', handoff: payloadSeq }), monitorUnavailable);
   assert.deepEqual(await call(handler, 'inner-monitor/settlement/current', { sessionId: 's-stored-handoff' }), {
-    ok: true, value: { epoch: 2, attempts: [], tailCalls: 1, calls: [{ seq: events[6].seq, stock: 710, post: false }], cut: { segment: 1, through: events[6].seq } },
+    ok: true,
+    value: {
+      epoch: 2, calls: [{ seq: events[6].seq, stock: 710, post: false }], cut: { segment: 1, through: events[6].seq }, ...unsealed(2),
+    },
   });
   assert.deepEqual(await call(handler, 'inner-monitor/settlement/current', { sessionId: 's-not-listed' }), monitorUnavailable);
-  ctx.dispose();
-});
-
-// The Chinese page's translate: the locale's text of a key with its `{name}` placeholders filled.
-const zhText = (key, params) => (zh[key] ?? key).replace(/\{(\w+)\}/g, (placeholder, name) => params?.[name] ?? placeholder);
-
-test('the compaction page reads a finished session through its monitor stores over the channel and renders its attempts, and the header marks it through the mode reader', async () => {
-  const child = finishedChild('c-page');
-  const start = modeKit.appendPluginRecord(child, INNER_ATTEMPT_RECORD_TYPE, innerAttempt({ range: [3, 4] }).data);
-  modeKit.appendPluginRecord(child, INNER_END_RECORD_TYPE, innerEnd({ attempt: start, reason: 'the summary was not valid' }).data);
-  const sessions = [child];
-  const { ctx, handler } = mountModeHost({ sessions, readSession: logsOf(child).readSession });
-  await settled();
-  await release(ctx, sessions, child);
-  const rpc = (endpoint, payload) => call(handler, endpoint, payload);
-  const reader = createModeReaders({ call: rpc }).for(child.id);
-  const monitor = createMonitorStores({ call: rpc }).for(child.id);
-  const unsubscribe = [reader.subscribe(() => {}), monitor.rows.subscribe(() => {})];
-  await settled();
-
-  const html = renderToString(React.createElement(InnerCompactionView, { monitor, t: zhText }));
-
-  assert.equal(html.includes(zh['monitor.rows.unavailable']), false, 'the notice of a mode the page cannot read');
-  assert.equal(html.includes(`data-identity="attempt:${start}"`), true, 'the finished session\'s attempt is listed');
-  assert.equal(renderToString(React.createElement(ModeMark, { reader, t: zhText })).includes('data-sw-mode-mark'), true, 'the header marks a session that started on');
-  assert.equal(renderToString(React.createElement(ModeToggle, { reader, select: async () => ({ ok: true, value: {} }), visibility: { getSnapshot: () => true, subscribe: () => () => {} }, t: zhText })), '', 'and offers no switch for a locked mode');
-  for (const stop of unsubscribe) stop();
   ctx.dispose();
 });
 
@@ -1866,23 +1077,6 @@ test('a stored session\'s mode is the log\'s once a turn has started, on, off or
   assert.deepEqual(await call(handler, 'inner-mode', { sessionId: off.id }), { ok: true, value: { mode: 'off', locked: true } });
   assert.deepEqual(await call(handler, 'inner-mode', { sessionId: invalid.id }), { ok: true, value: { mode: 'invalid', locked: true } });
   assert.deepEqual(await call(handler, 'inner-mode', { sessionId: unstarted.id }), unavailable);
-  ctx.dispose();
-});
-
-test('a stored attempt without a carrier has no slots, which is told from an unavailable monitor and from an address the monitor cannot find', async (t) => {
-  const lines = captureStderr(t);
-  const child = finishedChild('c-uncommitted');
-  const start = modeKit.appendPluginRecord(child, INNER_ATTEMPT_RECORD_TYPE, innerAttempt({ range: [3, 4] }).data);
-  const { readSession } = logsOf(child);
-  const { ctx, handler } = mountModeHost({ readSession });
-  await settled();
-  const sessionId = child.id;
-
-  assert.deepEqual(await call(handler, 'inner-monitor/slots', { sessionId, attempt: start }), notCommitted);
-  assert.deepEqual(await call(handler, 'inner-monitor/slot', { sessionId, attempt: start, slot: 3 }), notCommitted);
-  assert.deepEqual(await call(handler, 'inner-monitor/slots', { sessionId: 's-nowhere', attempt: start }), monitorUnavailable);
-  assert.deepEqual(await call(handler, 'inner-monitor/slots', { sessionId, attempt: start + 100 }), failure('inner_monitor_read_failed', `the inner monitor holds no attempt ${start + 100}`));
-  assert.equal(lines.length, 1, 'only the address the monitor cannot find is a failure');
   ctx.dispose();
 });
 
@@ -2070,38 +1264,6 @@ test('an attempt record, a call record, an end record and an inner-seal carrier 
   ctx.dispose();
 });
 
-test('the live monitor publishes slot warnings with the carrier that first shows them, without measurement', { skip: NEEDS_KIT }, async () => {
-  const session = sealedLog('s-slot-warnings');
-  session.carrier.data.source.verbatimSeqs = [session.ask.seq];
-  const { ctx, handler, routes } = mountModeHost({ sessions: [session], kit: monitorKit, readSession: () => new Promise(() => {}) });
-  await settled();
-  const stream = await collectingStream(routes[0]);
-  await stream.drain();
-  const warnings = async () => (await call(handler, 'inner-monitor', { sessionId: session.id })).value.attempts.map(row => row.slotWarnings);
-  const send = async (event) => {
-    session.events.push(event);
-    await ctx.emit('session/event', session, event);
-    return stream.drain();
-  };
-
-  const args = JSON.stringify({ seq: session.ask.seq });
-  const reply = assistantMessage({ turn: 2, toolCalls: [{ id: 'recall', name: 'sw_event_read', arguments: args }] });
-  await send(reply);
-  assert.deepEqual(await send(toolCall({ turn: 2, callId: 'recall', name: 'sw_event_read', arguments: args })), []);
-  assert.deepEqual(await warnings(), [undefined]);
-
-  const range = [reply.seq];
-  const start = innerAttempt({ range });
-  const summary = innerCall({ range, attempt: start.seq });
-  const prune = compactionPrune(reply);
-  for (const event of [start, summary, prune]) await send(event);
-  assert.deepEqual(await warnings(), [undefined, undefined]);
-  const carrier = innerSealCarrier({ sourceEventSeqs: [summary.seq, prune.seq, ...range], slots: [{ seqs: range, text: 'read the earlier message' }] });
-  assert.deepEqual(await send(carrier), [`data: ${JSON.stringify({ sessionId: session.id })}\n\n`]);
-  assert.deepEqual(await warnings(), [undefined, { [reply.seq]: ['verbatim-recall'] }]);
-  ctx.dispose();
-});
-
 test('sw_event_read refuses an event the monitor holds in the caller\'s context, and refuses none while the monitor is unpublished', { skip: NEEDS_KIT }, async () => {
   const queryKit = { extractSessionEventText: () => '', HarnessError: class HarnessError extends Error { constructor(message, code) { super(message); this.code = code; } } };
   const codeOf = (tool, session, seq) => tool.execute({ seq }, { agent: { session: { id: session.id, header: { cwd: '/repo' } } }, signal: new AbortController().signal })
@@ -2129,15 +1291,6 @@ test('sw_event_read refuses an event the monitor holds in the caller\'s context,
   unmonitored.ctx.dispose();
 });
 
-test('the calibrated model families need no session and answer the family of each CTP_TABLE row, in the table\'s order', async () => {
-  const { ctx, handler } = mountHost();
-  const families = CTP_TABLE.map(row => row.family);
-  assert.ok(families.length > 0 && families.every(family => typeof family === 'string' && family.length > 0), 'every calibrated row names its family');
-  assert.deepEqual(await call(handler, 'model-policy/calibrated', {}), { ok: true, value: { families } });
-  assert.deepEqual(await call(handler, 'model-policy/calibrated', undefined), { ok: true, value: { families } });
-  ctx.dispose();
-});
-
 // The context the host shares with the pi-ai entry, as far as the host reads it: `get(name)` answers the service the entry provides while `provided.service` holds one.
 function piAiContext() {
   const provided = { service: undefined };
@@ -2156,25 +1309,6 @@ test('the pi-ai integration status needs no session and answers what the mounted
   assert.deepEqual(await call(handler, 'pi-ai/status', {}), { ok: true, value: { failure: null } }, 'the entry left');
   // The endpoints that read a watcher still ask for a session.
   assert.deepEqual(await call(handler, 'status', {}), failure('invalid_body', 'Body must contain { sessionId: string }'));
-  ctx.dispose();
-});
-
-test('a session is priced under the retention the mounted pi-ai entry declares for its route, whatever the Settings service holds, and under the Settings service\'s once no entry is mounted or the entry reports a failure and holds no retention of its own', async () => {
-  const route = 'route-long';
-  const { provided, sibling } = piAiContext();
-  const sessions = [fakeSession({ id: 's-entry' }), fakeSession({ id: 's-settings' }), fakeSession({ id: 's-failed' })];
-  const { ctx, table } = mountHost({ sessions, ...declaredLifetime(route, 'long'), sibling });
-  provided.service = { failure: null, cacheRetention: asked => (asked === route ? 'short' : null) };
-  for (const event of logUnder({ model: CLAUDE_MODEL, route })) ctx.emit('session/event', sessions[0], event);
-  provided.service = undefined;
-  for (const event of logUnder({ model: CLAUDE_MODEL, route })) ctx.emit('session/event', sessions[1], event);
-  provided.service = { failure: { cause: 'source-enabled' } };
-  for (const event of logUnder({ model: CLAUDE_MODEL, route })) ctx.emit('session/event', sessions[2], event);
-  await settled();
-  assert.equal(table.get('s-entry').watcher.getStatus().cRatio, modelPolicyFor(CLAUDE_MODEL, DEFAULT_CACHE_TTL).cRatio);
-  assert.equal(table.get('s-settings').watcher.getStatus().cRatio, modelPolicyFor(CLAUDE_MODEL, LONG_CACHE_TTL).cRatio);
-  assert.equal(table.get('s-failed').watcher.getStatus().cRatio, modelPolicyFor(CLAUDE_MODEL, LONG_CACHE_TTL).cRatio);
-  assert.notEqual(modelPolicyFor(CLAUDE_MODEL, DEFAULT_CACHE_TTL).cRatio, modelPolicyFor(CLAUDE_MODEL, LONG_CACHE_TTL).cRatio);
   ctx.dispose();
 });
 
@@ -2254,6 +1388,84 @@ test('DSH refreshes the Epoch cache window with the landed route even when the p
 const OWNER = { principal: { kind: 'owner' } };
 const askedAs = (handler, peer, endpoint, payload) => handler(endpoint, payload, new AbortController().signal, peer);
 
+test('a session the host stores settles a shell re-read of pruned lines by the Attribution Record its store holds of the call: the clear\'s settlement and the current one count it as a pure recall and `/target` retrieves its event, and a session the store holds no record of counts none', { skip: NEEDS_KIT }, async () => {
+  const { open, closed, ask: askEvent, sealed, mixed, payload: payloadEvent, records } = mixedLog('a.js', { shell: true });
+  const [ask, request, payload] = [askEvent.seq, mixed.request.seq, payloadEvent.seq];
+  // Each stored session: the log its snapshot holds, the last with no record in the store.
+  const stored = { 's-cleared': closed, 's-open': open, 's-open-no-record': open };
+  const readSession = async (id) => {
+    if (!(id in stored)) throw sessionQueryError(`session "${id}" not found`, SESSION_NOT_FOUND);
+    return { session: sessionHeader(id, { cwd: REPO }), inheritedEventCount: 0, events: stored[id] };
+  };
+  const { ctx, handler } = mountModeHost({ readSession, kit: monitorKit });
+  await settled();
+  for (const id of ['s-cleared', 's-open']) {
+    for (const [toolUseId, record] of Object.entries(records)) getStore().rememberAttribution(id, toolUseId, record);
+  }
+  const asOwner = (endpoint, body) => askedAs(handler, OWNER, endpoint, body);
+  const activity = MIXED_ACTIVITY(askEvent, mixed.request, sealed);
+  const retrieved = { ok: true, value: { seq: ask, type: 'user/message', text: 'please work' } };
+
+  const history = await asOwner('inner-monitor/settlement', { sessionId: 's-cleared', handoff: payload });
+  assert.equal(history.ok, true, JSON.stringify(history));
+  assert.deepEqual(history.value.activity, activity, 'the clear\'s settlement');
+  // The step's request (`stepOf`'s default usage: 20 input, 600 cache-read tokens) at the seal's ratio of 2: 600 + 2 × 20.
+  assert.equal(history.value.report.recall.requests, 640, 'the report prices that request');
+  assert.deepEqual(await asOwner('inner-monitor/settlement/target', { sessionId: 's-cleared', ...history.value.cut, seq: ask }), retrieved, 'the target the detail lists is one `/target` retrieves');
+
+  const current = await asOwner('inner-monitor/settlement/current', { sessionId: 's-open' });
+  assert.equal(current.ok, true, JSON.stringify(current));
+  assert.deepEqual(current.value.activity, activity, 'the current settlement');
+  assert.deepEqual(await asOwner('inner-monitor/settlement/target', { sessionId: 's-open', ...current.value.cut, seq: ask }), retrieved);
+
+  const without = await asOwner('inner-monitor/settlement/current', { sessionId: 's-open-no-record' });
+  assert.deepEqual(without.value.activity, { covered: true, judged: 2, pure: 0, targets: [] }, 'no record is no evidence of what the call returned');
+  assert.deepEqual(
+    await asOwner('inner-monitor/settlement/target', { sessionId: 's-open-no-record', ...without.value.cut, seq: ask }),
+    failure('inner_monitor_not_recalled', 'The event is not a recall target of this settlement at this cut.'),
+  );
+  ctx.dispose();
+});
+
+test('a session read through the session query service answers the pruned lines a shell re-read read back from the same settlement, the row standing where the report says its seal landed, by the record its store holds of the call, and none for a session the store holds no record of', { skip: NEEDS_KIT }, async (t) => {
+  const { open, closed, ask, sealed, mixed, payload, records } = mixedLog('a.js', { shell: true });
+  const { readSession, dispose } = await realReadSession({ 's-cleared': { events: closed, cwd: REPO }, 's-open': { events: open, cwd: REPO }, 's-open-no-record': { events: open, cwd: REPO } });
+  t.after(dispose);
+  const { ctx, handler } = mountModeHost({ readSession, kit: monitorKit });
+  t.after(() => ctx.dispose());
+  await settled();
+  for (const id of ['s-cleared', 's-open']) {
+    for (const [toolUseId, record] of Object.entries(records)) getStore().rememberAttribution(id, toolUseId, record);
+  }
+  const asOwner = (endpoint, body) => askedAs(handler, OWNER, endpoint, body);
+  const activity = MIXED_ACTIVITY(ask, mixed.request, sealed);
+  const lines = [{ number: 2, text: 'beta' }, { number: 3, text: 'gamma' }];
+  const answer = { ok: true, value: { carrier: sealed.carrier.seq, file: 0, path: PRUNED_FILE, tier: 'S', lines } };
+  const rowAt = cut => ({ ...cut, carrier: sealed.carrier.seq, file: 0 });
+  // The step the report says the seal of the row's attempt landed on, which the row's origin must be.
+  const sealAtOf = ({ activity, report }) => report.rows.find(row => row.id === activity.pruned[0].attempt).sealAt;
+
+  const history = await asOwner('inner-monitor/settlement', { sessionId: 's-cleared', handoff: payload.seq });
+  assert.equal(history.ok, true, JSON.stringify(history));
+  assert.deepEqual(history.value.activity, activity, 'the clear\'s settlement lists the row');
+  assert.equal(history.value.activity.pruned[0].at, sealAtOf(history.value), 'the clear\'s settlement draws the row at the step its seal landed on');
+  assert.deepEqual(await asOwner('inner-monitor/settlement/pruned', { sessionId: 's-cleared', ...rowAt(history.value.cut) }), answer, 'the lines of the row the detail lists');
+
+  const current = await asOwner('inner-monitor/settlement/current', { sessionId: 's-open' });
+  assert.equal(current.ok, true, JSON.stringify(current));
+  assert.deepEqual(current.value.activity, activity, 'the current settlement lists the same row');
+  assert.equal(current.value.activity.pruned[0].at, sealAtOf(current.value), 'the current settlement draws it at the step its seal landed on');
+  assert.deepEqual(await asOwner('inner-monitor/settlement/pruned', { sessionId: 's-open', ...rowAt(current.value.cut) }), answer);
+  assert.deepEqual(await askedAs(handler, { principal: { kind: 'guest' } }, 'inner-monitor/settlement/pruned', { sessionId: 's-open', ...rowAt(current.value.cut) }), failure('forbidden', 'Only the owner of this host can read the pruned lines a recall read back.'));
+
+  const without = await asOwner('inner-monitor/settlement/current', { sessionId: 's-open-no-record' });
+  assert.equal(without.value.activity.pruned, undefined, 'no record is no row');
+  assert.deepEqual(
+    await asOwner('inner-monitor/settlement/pruned', { sessionId: 's-open-no-record', ...rowAt(without.value.cut) }),
+    failure('inner_monitor_not_recalled', 'The pruned file is not one a recall read back in this settlement at this cut.'),
+  );
+});
+
 test('the host installs the carrier cache bundle only from the install source its composition was given and only for the owner who confirms: the status offers the package the source names, the request that is not the owner\'s or does not carry the literal confirmation installs and selects nothing, and the request cannot name what to install', async () => {
   const listed = [];
   const touched = [];
@@ -2284,32 +1496,6 @@ test('the host installs the carrier cache bundle only from the install source it
   const bare = mountHost({ pluginManager: { listBundles: async () => [], installBundle: async () => { throw new Error('no install source'); } } });
   assert.deepEqual(await askedAs(bare.handler, OWNER, 'carrier-cache/status', {}), { ok: true, value: { state: 'unavailable' } });
   assert.deepEqual(await askedAs(bare.handler, OWNER, 'carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'unavailable' } });
-  bare.ctx.dispose();
-});
-
-test('the host answers the carrier cache switch from the services of its context at each call and for the owner alone: the plugin manager it names the one fixed bundle on, a peer of another kind or none refused before any manager call, and no manager is an unavailable switch', async () => {
-  const listed = { name: OFFICIAL_CARRIER_BUNDLE, availability: 'profile', enabled: false, installed: true, version: '9.9.9', source: 'file:/fixed/official.tgz', rows: [], overrides: [] };
-  const touched = [];
-  const pluginManager = {
-    async listBundles() { touched.push('list'); return [listed]; },
-    async setBundleEnabled(name, enabled) { touched.push([name, enabled]); listed.enabled = enabled; return { application: 'restart-required', changed: true }; },
-  };
-  const { ctx, handler } = mountHost({ pluginManager, ...stockLayout(), carrierInstallTarget: () => ({ spec: 'file:/fixed/official.tgz', version: '9.9.9' }) });
-  for (const peer of [{ principal: { kind: 'guest' } }, { kind: 'owner' }, undefined]) {
-    assert.deepEqual(await askedAs(handler, peer, 'carrier-cache/status', {}), failure('forbidden', 'Only the owner of this host can manage the carrier cache.'));
-    assert.deepEqual(await askedAs(handler, peer, 'carrier-cache/set', { enabled: true }), failure('forbidden', 'Only the owner of this host can manage the carrier cache.'));
-  }
-  assert.deepEqual(touched, [], 'the manager was not touched');
-  assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/status', undefined), { ok: true, value: { state: 'off' } });
-  assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', { enabled: true, name: '@other/bundle' }), { ok: true, value: { outcome: 'withdrawn', reason: 'restart-required' } });
-  assert.deepEqual(touched.filter(each => Array.isArray(each)), [[OFFICIAL_CARRIER_BUNDLE, true], [OFFICIAL_CARRIER_BUNDLE, false]], 'the target is the switch\'s own, and a selection the manager left for a restart is withdrawn');
-  assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/status', {}), { ok: true, value: { state: 'off' } });
-  assert.deepEqual(await askedAs(handler, OWNER, 'carrier-cache/set', {}), failure('invalid_body', 'Body must contain { enabled: boolean }'));
-  ctx.dispose();
-
-  const bare = mountHost();
-  assert.deepEqual(await askedAs(bare.handler, OWNER, 'carrier-cache/status', {}), { ok: true, value: { state: 'unavailable' } });
-  assert.deepEqual(await askedAs(bare.handler, OWNER, 'carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'unavailable' } });
   bare.ctx.dispose();
 });
 

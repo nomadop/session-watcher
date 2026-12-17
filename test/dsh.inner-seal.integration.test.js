@@ -16,6 +16,14 @@ test('consecutive seals over the real tools and skill from an empty state: each 
   runShippedScenario(t, 'loop-seals', CHECKOUT, LOOP);
 });
 
+test('seals that prune by their own scoring, through the shipped host and the real tools: a file scored A is written whole, one scored N leaves no line, one read from its third line and scored R keeps the head of its lines, the skill scored N is not carried, and the pruned record rides beside the source on the live and durable logs and in the monitor\'s call detail while the tool read of the carrier leaves it out; the second seal\'s rewritten file keeps the chain\'s old text on its pruned lines, and the held set and the shown proofs are the fold of the carriers the surface holds', SHIPPED, (t) => {
+  runShippedScenario(t, 'loop-pruning', CHECKOUT, LOOP);
+});
+
+test('the prune arm variable reaches the seal through the shipped host and the real loop: with `SW_INNER_PRUNE_ARM` set to `mechanical` the seal\'s attempt records name the mechanical rule', SHIPPED, (t) => {
+  runShippedScenario(t, 'loop-pruning-mechanical', CHECKOUT, { ...LOOP, env: { SW_INNER_PRUNE_ARM: 'mechanical' } });
+});
+
 test('the stock entries beside the seal, each firing alone: the step pressure after /sw-continue, its first seal and a second compacts all before the second carrier, and the seal recounts from that checkpoint over its kept tail, the old carrier at its head ordinary source, its B only what the new epoch read, in the same later segment under the user\'s overrides and the lamp\'s clocks', SHIPPED, (t) => {
   runShippedScenario(t, 'loop-stock', CHECKOUT, LOOP);
 });

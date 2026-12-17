@@ -37,7 +37,6 @@ async function withServer(opts, fn) {
       steps: 2, model: opts.model || 'test-model', laterModel: opts.laterModel,
     }),
     sessionId: opts.sid || 'test',
-    ratioOverride: opts.ratioOverride ?? null,
     cacheTtl: opts.cacheTtl,
   });
   const { server, stopTimers } = composed.handle;
@@ -192,27 +191,6 @@ test('POST /api/pricing — invalid → 400, no mutation', async () => {
   });
 });
 
-// `--ratio` is still parsed and handed to `createServer`, and nothing reads it: no price, no source and no
-// reading carries it, with or without a saved value beside it.
-test('a CLI ratio handed to createServer prices nothing and names no source', async () => {
-  await withServer({ sid: 'p3', ratioOverride: 15 }, async (port) => {
-    const before = await (await fetch(`http://127.0.0.1:${port}/api/pricing`)).json();
-    assert.equal(before.effective.source, 'default');
-    assert.equal(before.effective.ratio, DEFAULT_C_RATIO);
-    const status = await statusOf(port);
-    assert.equal(status.cRatio, DEFAULT_C_RATIO);
-    assert.equal(status.cRatioSource, 'default');
-    const res = await savePrice(port, { readPrice: 0.30, writePrice: 3.00 });
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.effective.source, 'saved');
-    assert.equal(body.effective.ratio, 10);
-    const cleared = await (await fetch(`http://127.0.0.1:${port}/api/pricing`, { method: 'DELETE' })).json();
-    assert.equal(cleared.effective.source, 'default', 'clearing the saved value reverts to the default, not to the CLI ratio');
-    assert.equal((await statusOf(port)).cRatio, DEFAULT_C_RATIO);
-  });
-});
-
 test('DELETE /api/pricing — clears saved, the model\'s own price is read again at once', async () => {
   await withServer({ sid: 'p4', model: 'claude-opus-4-8' }, async (port) => {
     const table = modelPolicyFor('claude-opus-4-8', DEFAULT_CACHE_TTL).cRatio;
@@ -353,15 +331,6 @@ async function playToEnd(port) {
   }
 }
 const stopPlayback = port => fetch(`http://127.0.0.1:${port}/api/replay/stop`, { method: 'POST' });
-
-test('a CLI ratio handed to createServer prices neither the playback nor the owner', async () => {
-  await withServer({ sid: 'play-cli', ratioOverride: 7 }, async (port, watcher) => {
-    await playToEnd(port);
-    assert.equal((await statusOf(port)).cRatio, DEFAULT_C_RATIO);
-    await stopPlayback(port);
-    assert.equal(watcher.getStatus().cRatio, DEFAULT_C_RATIO);
-  });
-});
 
 // A price saved before the playback, which the playback itself is priced by.
 async function withPlaybackOverSavedPrice(sid, fn) {

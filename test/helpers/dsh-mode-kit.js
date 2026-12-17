@@ -1,5 +1,5 @@
-// test/helpers/dsh-mode-kit.js — the `dsh-session` values the session mode reaches through the kit (`appendPluginRecord`, `pluginRecordOf`) and the sessions they work on, the `dsh-llm` stream readers the monitor adds and the session query service's failure.
-// With `SW_DSH_CHECKOUT` naming a built checkout the values are the real package's over its real detached `Session`; without one a recording double stands in, with the same grammar, envelope and `ignorable` mark.
+// test/helpers/dsh-mode-kit.js — the `dsh-session` values the session mode reaches through the kit (`appendPluginRecord`, `pluginRecordOf`) and the sessions they work on, the `dsh-llm` stream readers the monitor adds, the surface fold and message projections the DSH surface facts take, and the session query service's failure.
+// With `SW_DSH_CHECKOUT` naming a built checkout the values are the real package's over its real detached `Session`, and a checkout that lacks a built artifact throws where it is loaded; without one a recording double stands in, with the same grammar, envelope and `ignorable` mark, and `SURFACE_KIT` is null.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,16 +8,19 @@ const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const SESSION_LIB = 'packages/core/session/lib/index.js';
 const QUERY_LIB = 'packages/session-query/session-query/lib/index.js';
 const LLM_LIB = 'packages/llm/llm/lib/index.js';
+const PROJECTIONS_LIB = 'packages/session/session-format-catalog/lib/types/message-projections.js';
 
-const real = CHECKOUT && existsSync(join(CHECKOUT, SESSION_LIB))
-  ? await import(pathToFileURL(join(CHECKOUT, SESSION_LIB)).href)
-  : null;
-const query = CHECKOUT && existsSync(join(CHECKOUT, QUERY_LIB))
-  ? await import(pathToFileURL(join(CHECKOUT, QUERY_LIB)).href)
-  : null;
-const llm = real !== null && existsSync(join(CHECKOUT, LLM_LIB))
-  ? await import(pathToFileURL(join(CHECKOUT, LLM_LIB)).href)
-  : null;
+// A configured checkout is a promise of its artifacts: one that is missing is a failure of the environment, never a reason to fall back to the double.
+async function artifact(path) {
+  if (!CHECKOUT) return null;
+  if (!existsSync(join(CHECKOUT, path))) throw new Error(`SW_DSH_CHECKOUT names no built ${path}; build the checkout or unset it`);
+  return import(pathToFileURL(join(CHECKOUT, path)).href);
+}
+
+const real = await artifact(SESSION_LIB);
+const query = await artifact(QUERY_LIB);
+const llm = await artifact(LLM_LIB);
+const projections = await artifact(PROJECTIONS_LIB);
 
 /** The compaction settings a deployment that never saved any reads: the Config's own defaults. */
 export const DEFAULT_SETTINGS = Object.freeze({ preset: 'M2', fallbackModel: null, inheritInSubagents: false });
@@ -27,6 +30,9 @@ export const INHERITING_SETTINGS = Object.freeze({ ...DEFAULT_SETTINGS, inheritI
 
 /** Whether the kit and its sessions are the checkout's own. */
 export const REAL_KIT = real !== null;
+
+/** The checkout's own surface fold and the message projections of its current session format, as the DSH surface facts take them (`createSurfaceFacts`); null without a checkout. */
+export const SURFACE_KIT = real === null ? null : Object.freeze({ foldSurface: real.foldSurface, projections: projections.currentSessionMessageProjections });
 
 const PLUGIN_RECORD_TYPE = /^plugin:[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/u;
 

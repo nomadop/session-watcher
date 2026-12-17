@@ -86,7 +86,7 @@ const shapeOf = watcher => ({
   paths: watcher.getBucketData().paths.map(({ path, tokens, tier }) => ({ path, tokens, tier })),
   status: watcher.getStatus().apiCalls,
 });
-const scratchOf = scratch => (scratch === null ? null : [...scratch].map(([key, held]) => [key, [...held.keys()]]));
+const heldOf = view => [...view.heldPaths()];
 
 // Reads a.js at step 1 and b.js at step 2, so the point of step 2 holds a.js and the point of step 3 holds b.js.
 const READS = dshCallLog([readOf(A, A_LINES), readOf(B, B_LINES)]).events;
@@ -107,16 +107,16 @@ test('a frame whose point needs a grammar that is not loaded stays out of sight 
   }
   // The one frame of the valuing point and the result of its own call, which holds b.js.
   const frame = merged(framesOfReads.slice(VALUING, VALUING + 2));
-  const seen = () => ({ ...shapeOf(waiting.watcher), scratch: scratchOf(waiting.heldScratch()), remembered: waiting.remembered.length });
+  const seen = () => ({ ...shapeOf(waiting.watcher), held: heldOf(waiting.watcher.surfaceView()), remembered: waiting.remembered.length });
   const was = seen();
-  const scratchBefore = waiting.heldScratch();
-  assert.deepEqual(was.scratch.map(([key]) => key), [A]);
+  const viewBefore = waiting.watcher.surfaceView();
+  assert.deepEqual(was.held.map(([key]) => key), [A]);
 
   const prepared = waiting.watcher.prepareHarnessFrame(frame);
   assert.ok(prepared.wait instanceof Promise, 'the point of a.js needs the JavaScript grammar');
   assert.deepEqual([...new Set(port.asked)], ['.js'], 'and only that grammar was asked for');
   assert.deepEqual(seen(), was, 'nothing of the frame is in sight: not a point, not a held line, not a record kept');
-  assert.equal(waiting.heldScratch(), scratchBefore);
+  assert.equal(waiting.watcher.surfaceView(), viewBefore);
 
   port.release();
   await prepared.wait;
@@ -124,7 +124,7 @@ test('a frame whose point needs a grammar that is not loaded stays out of sight 
   const result = prepared.commit();
   assert.equal(result.changed, true);
   assert.equal(waiting.watcher.getHistory().length, was.history.length + 1);
-  assert.deepEqual(waiting.heldScratch() === scratchBefore ? null : scratchOf(waiting.heldScratch()).map(([key]) => key), [A, B], 'the lines of b.js are held at the commit');
+  assert.deepEqual(waiting.watcher.surfaceView() === viewBefore ? null : heldOf(waiting.watcher.surfaceView()).map(([key]) => key), [A, B], 'the lines of b.js are held at the commit');
   assert.equal(waiting.remembered.length, was.remembered + 1, 'the record of the call is kept at the commit');
   assert.deepEqual(waiting.remembered.at(-1), toolUseIdOf(2));
 
@@ -161,7 +161,7 @@ test('a frame that needs no grammar commits at once, whatever the port has not l
 test('a grammar that cannot be loaded ends the wait of the frame that needs it, the commit applies the frame, and the file is valued as one with no tree with the load and the tree reported', async (t) => {
   await prepareSymbolGrammars();
   const port = gatedPort();
-  const { watcher, heldScratch, reported } = composed(t, { symbols: port });
+  const { watcher, reported } = composed(t, { symbols: port });
   const twin = composed(t, { symbols: symbolPort });
   for (const frame of framesOfReads.slice(0, VALUING)) {
     watcher.applyHarnessFrame(frame);
@@ -174,7 +174,7 @@ test('a grammar that cannot be loaded ends the wait of the frame that needs it, 
   assert.equal(await prepared.wait, undefined, 'the wait resolves');
   assert.equal(prepared.commit().changed, true);
   twin.watcher.applyHarnessFrame(frame);
-  assert.deepEqual(scratchOf(heldScratch()).map(([key]) => key), [A, B], 'the frame is applied');
+  assert.deepEqual(heldOf(watcher.surfaceView()).map(([key]) => key), [A, B], 'the frame is applied');
   assert.equal(watcher.getHistory().length, twin.watcher.getHistory().length);
   assert.deepEqual(reported, [
     { scope: 'file-valuation', code: 'grammar_load_failed', message: `.js: ${cause}` },
@@ -234,7 +234,7 @@ test('a frame prepared whole equals the frame applied at once across a boundary 
   assert.deepEqual(shapeOf(prepared.watcher), shapeOf(at.watcher));
   assert.deepEqual(prepared.archived, at.archived, 'the closed segment is archived with the same profile and telemetry');
   assert.ok(at.archived.some(([kind]) => kind === 'telemetry'), 'and it has telemetry to compare');
-  assert.deepEqual(scratchOf(prepared.heldScratch()), scratchOf(at.heldScratch()));
+  assert.deepEqual(heldOf(prepared.watcher.surfaceView()), heldOf(at.watcher.surfaceView()));
 });
 
 test('a watcher with a frame prepared takes no other until it commits, and closing it drops the frame', (t) => {
@@ -302,7 +302,7 @@ test('a frame that faults after its point asked for a grammar leaves no rejectio
   t.after(() => { process.off('unhandledRejection', onUnhandled); });
 
   const frame = merged(framesOfReads.slice(VALUING, VALUING + 1));
-  frame.batches.push([{ type: 'no-such-observation' }]);
+  frame.batches.push([{ type: 'no-such-observation', sourceOrdinal: Number.MAX_SAFE_INTEGER }]);
   assert.throws(() => watcher.prepareHarnessFrame(frame), /unsupported observation type/);
   port.fail(new Error('symbol grammars not loaded: tree-sitter-javascript.wasm'));
   await new Promise(resolve => setImmediate(resolve));
@@ -313,13 +313,13 @@ test('a frame that faults after its point asked for a grammar leaves no rejectio
 test('a frame that waits adds no line to the held set of a file the reader sees until it commits', async (t) => {
   await prepareSymbolGrammars();
   const port = gatedPort();
-  const { watcher, heldScratch } = composed(t, { symbols: port });
+  const { watcher } = composed(t, { symbols: port });
   const window = (from, to) => ({ name: 'read', args: { file_path: 'src/a.js', offset: from, limit: to - from + 1 }, text: readResultText(A, A_LINES, { from, to }) });
   const frames = liveFrames(dshCallLog([window(1, 2), window(3, 5)]).events);
   const valuing = frames.findIndex((frame, at) => at > 0 && frame.batches.flat().some(observation => observation.type === 'usage')
     && frames.slice(0, at).some(earlier => earlier.batches.flat().some(observation => observation.type === 'tool-result')));
   for (const frame of frames.slice(0, valuing)) watcher.applyHarnessFrame(frame);
-  const heldOfA = () => [...heldScratch().get(A).keys()];
+  const heldOfA = () => watcher.surfaceView().heldOf(A).lines.map(({ key }) => key);
   assert.deepEqual(heldOfA(), [1, 2]);
 
   const prepared = watcher.prepareHarnessFrame(merged(frames.slice(valuing, valuing + 2)));

@@ -1,5 +1,5 @@
-// Claude Code Measurement Projection: normalized observations become MeasurementRecords, native tool
-// correlation lives here, and nothing but records and diagnostics crosses the seam. Every fixture drives
+// Claude Code Measurement Projection: normalized observations become MeasurementRecords, driven beside the Surface Projection that
+// pairs the calls and completes them, and nothing but records and diagnostics crosses the seam. Every fixture drives
 // the real Transcript Observation reducer, so the observations under test are the ones the source produces.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,16 +46,11 @@ const STEP_USAGE = usage({ input: 7, output: 11, cacheRead: 13, cacheWrite: 17 }
 const FILES = Object.fromEntries(
   ['/repo/lib/a.js', '/repo/lib/b.js', '/only-project-root/lib/a.js'].map(file => [file, linesText(READ_TEXT)]),
 );
-const { interpreters } = ccRig({ files: FILES, cwd: '/repo' });
+const rig = ccRig({ files: FILES, cwd: '/repo' });
 
+// A Measurement Projection beside the Surface Projection of the rig that feeds it.
 function makeProjection(overrides = {}) {
-  return createClaudeCodeMeasurementProjection({
-    cwd: '/repo',
-    projectRoot: '/repo',
-    resolveModelPolicy,
-    ...interpreters,
-    ...overrides,
-  });
+  return rig.paired({ resolveModelPolicy, ...overrides });
 }
 
 function observationsOf(entries) {
@@ -151,17 +146,36 @@ function skillToolUse({ uuid, messageId, toolUseId, timestamp, model = FAST_MODE
 }
 
 describe('Claude Code Measurement Projection', () => {
-  // Constructed directly rather than through `makeProjection`, which supplies every interpreter: what this
+  // Constructed directly rather than through `makeProjection`, which supplies every function: what this
   // pins is the diagnosis a composition omitting one gets, and the helper would fill the omission in.
   test('a Projection constructed without a task-notification interpreter fails at construction and names it', () => {
     assert.throws(() => createClaudeCodeMeasurementProjection({
-      cwd: '/repo',
-      projectRoot: '/repo',
       resolveModelPolicy,
-      interpretToolUse: interpreters.interpretToolUse,
-      completeToolResult: interpreters.completeToolResult,
-      interpretSkillPayload: interpreters.interpretSkillPayload,
+      isLoadHandoffTool: rig.interpreters.isLoadHandoffTool,
     }), /claude code measurement projection invariant: interpretTaskNotification must be a function/);
+  });
+
+  test('a Projection constructed without the tool that loads a handoff fails at construction and names it', () => {
+    assert.throws(() => createClaudeCodeMeasurementProjection({
+      resolveModelPolicy,
+      interpretTaskNotification: rig.interpreters.interpretTaskNotification,
+    }), /claude code measurement projection invariant: isLoadHandoffTool must be a function/);
+  });
+
+  test('the thin Adapter hands the shared Projection the facts of a completed call: priced under the model that issued it', () => {
+    const projection = createClaudeCodeMeasurementProjection({ resolveModelPolicy, ...rig.interpreters });
+    const record = {
+      v: 1,
+      effects: [{ access: 'read', impacts: [{ resourceKey: '/repo/lib/a.js', kind: 'replace-fragments', entries: [{ key: 1, chars: 8, cjk: 0, fp: 1 }] }] }],
+      residual: { groupKey: 'Read', kind: 'tool', detail: '', weight: 3 },
+    };
+    const { records } = projection.projectFact({
+      kind: 'completion', at: 1, toolUseId: 't1', name: 'Read', issuingStepId: 'm1', model: SLOW_MODEL, isError: false, effectsOnly: false,
+      resourceKeys: ['/repo/lib/a.js'], record, nonFile: null, loadToken: null,
+    }, { issued: () => true, heldAt: () => new Map() });
+    assert.deepEqual(records.map(entry => entry.type), ['effect', 'residual']);
+    assert.equal(records[0].impacts[0].mutation.fragments[0].tokens, 8 / SLOW_CTP.ascii);
+    assert.deepEqual(records[1], { type: 'residual', groupKey: 'Read', weight: 3, hadError: false, meta: { kind: 'tool', detail: '' } });
   });
 
   test('epoch-boundary maps to one epoch record', () => {
@@ -276,10 +290,10 @@ describe('Claude Code Measurement Projection', () => {
   });
 
   test('a Projection invariant failure throws', () => {
-    const projection = makeProjection();
-    assert.throws(() => projection.project({ type: 'not-an-observation-type' }),
+    const { measurement } = makeProjection();
+    assert.throws(() => measurement.project({ type: 'not-an-observation-type' }),
       /claude code measurement projection invariant/);
-    assert.throws(() => projection.project(null), /claude code measurement projection invariant/);
+    assert.throws(() => measurement.project(null), /claude code measurement projection invariant/);
   });
 
   test('a task-notification observation produces exactly one Agent residual candidate without tool correlation', () => {
@@ -569,30 +583,27 @@ describe('Claude Code Measurement Projection', () => {
     ]);
     // The file is also there under `/` and under the process's directory, so a key that no base reaches is one
     // nothing asked the tree for.
-    const { interpreters: wide } = ccRig({
-      files: {
-        ...FILES,
-        '/lib/a.js': linesText(READ_TEXT),
-        [nodePath.resolve('lib/a.js')]: linesText(READ_TEXT),
-      },
-    });
-    const keysOf = overrides => recordsOfType(run(makeProjection({ ...wide, ...overrides }), observationsOf(entries)).records, 'effect')
+    const wideFiles = {
+      ...FILES,
+      '/lib/a.js': linesText(READ_TEXT),
+      [nodePath.resolve('lib/a.js')]: linesText(READ_TEXT),
+    };
+    const keysOf = cwd => recordsOfType(run(ccRig({ files: wideFiles, cwd }).paired({ resolveModelPolicy }), observationsOf(entries)).records, 'effect')
       .map(effect => effect.impacts[0].resourceKey);
 
-    assert.deepEqual(keysOf({ cwd: null, projectRoot: '/only-project-root' }), ['/only-project-root/lib/a.js']);
-    assert.deepEqual(keysOf({ cwd: null, projectRoot: null }), [],
+    assert.deepEqual(keysOf('/only-project-root'), ['/only-project-root/lib/a.js']);
+    assert.deepEqual(keysOf(null), [],
       'with no directory at all the path is attributed to nothing, and the host working directory is not a base');
   });
 
-  test('an empty session cwd falls through to the project root', () => {
+  test('an empty session directory is no base either', () => {
     const entries = chain([
       userMessage({ uuid: 'u1', text: 'read it', timestamp: ts(1) }),
       readToolUse({ uuid: 'a1', messageId: 'm1', toolUseId: 't1', timestamp: ts(2), filePath: 'lib/a.js' }),
       toolResult({ uuid: 'r1', parentUuid: 'a1', toolUseId: 't1', content: READ_RESULT, timestamp: ts(3) }),
     ]);
-    const projection = makeProjection({ cwd: '', projectRoot: '/only-project-root' });
-    const { records } = run(projection, observationsOf(entries));
-    assert.equal(onlyRecordOfType(records, 'effect').impacts[0].resourceKey, '/only-project-root/lib/a.js');
+    const { records } = run(ccRig({ files: FILES, cwd: '' }).paired({ resolveModelPolicy }), observationsOf(entries));
+    assert.deepEqual(recordsOfType(records, 'effect'), []);
   });
 
   test('a Skill payload arriving before its result leaves the correlation armed', () => {
@@ -723,77 +734,36 @@ describe('Claude Code Measurement Projection', () => {
       'inter-tool text and thinking change no measurement record');
   });
 
-  // Stub interpreters answer in the interpreter Interface's own shapes and record what each call received:
-  // what the wrapper owes them is the observation and the `{ scratch, frameCtx }` it was handed, not a result.
-  describe('frame context forwarding', () => {
-    function recordingInterpreters() {
-      const calls = [];
+  describe('the task notification', () => {
+    const NOTIFICATION = '<task-notification><task-id>abcdef1234-99</task-id>'
+      + '<summary>Agent "explore" finished</summary></task-notification>';
+
+    test('a task-notification observation is answered by its own interpreter, never by the shared Projection, which refuses the type', () => {
       const notified = [];
-      return {
-        calls,
-        notified,
-        interpretToolUse(observation, context, run) {
-          calls.push({ phase: 'use', observation, context, run });
-          return { pending: { toolUseId: observation.toolUseId }, effects: [], residuals: [], telemetry: null };
-        },
-        completeToolResult(pending, observation, context, run) {
-          calls.push({ phase: 'result', observation, context, run });
-          return { effects: [], residuals: [], telemetry: null, skillContinuation: null };
-        },
+      const projection = makeProjection({
         interpretTaskNotification(observation) {
           notified.push(observation);
           return { effects: [], residuals: [] };
         },
-      };
-    }
-
-    const NOTIFICATION = '<task-notification><task-id>abcdef1234-99</task-id>'
-      + '<summary>Agent "explore" finished</summary></task-notification>';
-
-    function toolThenNotification() {
-      return observationsOf(chain([
+      });
+      const observations = observationsOf(chain([
         userMessage({ uuid: 'u1', text: 'read it', timestamp: ts(1) }),
         readToolUse({ uuid: 'a1', messageId: 'm1', toolUseId: 't1', timestamp: ts(2) }),
         toolResult({ uuid: 'r1', parentUuid: 'a1', toolUseId: 't1', content: READ_RESULT, timestamp: ts(3) }),
         userMessage({ uuid: 'n1', text: NOTIFICATION, timestamp: ts(4) }),
       ]));
-    }
-
-    test('a tool observation reaches the interpreters with the scratch and frame context project was given', () => {
-      const recording = recordingInterpreters();
-      const projection = makeProjection(recording);
-      const frameCtx = { recall: () => null, remember: () => {} };
-      for (const observation of toolThenNotification()) projection.project(observation, frameCtx);
-
-      assert.deepEqual(recording.calls.map(call => [call.phase, call.observation.type, call.observation.toolUseId]),
-        [['use', 'tool-use', 't1'], ['result', 'tool-result', 't1']]);
-      const [use, result] = recording.calls;
-      assert.equal(use.run.frameCtx, frameCtx);
-      assert.equal(result.run.frameCtx, frameCtx);
-      assert.ok(use.run.scratch instanceof Map);
-      assert.equal(result.run.scratch, use.run.scratch, 'one epoch, one scratch');
-    });
-
-    test('a task-notification observation is answered by its own interpreter and never reaches the tool interpreters', () => {
-      const recording = recordingInterpreters();
-      const projection = makeProjection(recording);
-      for (const observation of toolThenNotification()) projection.project(observation, { recall: () => null });
-
-      assert.deepEqual(recording.notified.map(observation => observation.type), ['task-notification']);
-      assert.ok(recording.calls.every(call => call.observation.type !== 'task-notification'));
+      run(projection, observations);
+      assert.deepEqual(notified.map(observation => observation.type), ['task-notification']);
     });
   });
 
   describe('per-point file values', () => {
     const LINES = ['one', 'two', 'three'];
-    const stockUsage = { type: 'usage', messageId: 'm-9', model: MODEL, timestamp: 1, usage: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } };
+    const stockUsage = { type: 'usage', messageId: 'm-9', model: MODEL, timestamp: 1, sourceOrdinal: 1e6, usage: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } };
 
     test('a read and a skill load make one file-values record before the step, which holds the file and not the skill', () => {
-      const rig = ccRig({ files: filesUnder('/repo', { 'src/a.js': LINES }), cwd: '/repo' });
-      const projection = createClaudeCodeMeasurementProjection({
-        cwd: '/repo', projectRoot: '/repo', resolveModelPolicy: rig.context.resolveModelPolicy, ...rig.interpreters,
-        valueFiles: rig.valueFiles,
-      });
+      const valued = ccRig({ files: filesUnder('/repo', { 'src/a.js': LINES }), cwd: '/repo' });
+      const projection = valued.paired({ resolveModelPolicy: valued.context.resolveModelPolicy, valueFiles: valued.valueFiles });
       const read = ccObservations({ name: 'Read', input: { file_path: 'src/a.js' }, content: ccReadResultText(LINES), toolUseId: 'toolu_1' });
       const skill = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: 'Launching skill: tdd', toolUseId: 'toolu_2' });
       const records = [read.use, read.result, skill.use, skill.result, stockUsage]

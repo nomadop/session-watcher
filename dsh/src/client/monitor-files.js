@@ -1,8 +1,8 @@
-// dsh/src/client/monitor-files.js — the file list shared by the monitor's carried evidence, handoff reads and current file tiers.
+// dsh/src/client/monitor-files.js — the file list shared by the monitor's carried evidence, handoff reads, current file tiers and the line view of a seal's writes and prunes.
 import React from 'react';
 import { PART_SEPARATOR } from './monitor-state.js';
 import {
-  carriedFilesOf, readFilesOf, createFilesState, reduceFiles, isFileOpen, isGroupOpen, isFootOpen, controlsOf,
+  carriedFilesOf, readFilesOf, selectionFilesOf, createFilesState, reduceFiles, isFileOpen, isGroupOpen, isFootOpen, controlsOf,
 } from './monitor-files-model.js';
 import { bodyRowsOf, fileRows } from '../../../public/lib/fileRows.js';
 
@@ -132,6 +132,16 @@ export function FilesView({ model, state, dispatch, baseId = 'sw-files', t }) {
 /** The evidence page's list over the `carried` of the `inner-monitor/call` detail, with the carrier's wording and B's whole text folded at its foot. */
 export function CarriedFiles({ carried, t }) {
   const model = React.useMemo(() => carriedFilesOf(carried, t), [carried, t]);
+  const [state, dispatch] = React.useReducer(reduceFiles, undefined, createFilesState);
+  return h(FilesView, { model, state, dispatch, baseId: React.useId(), t });
+}
+
+/**
+ * The line view of a seal's writes and prunes over the `carriedLines` of the `inner-monitor/call` detail: each file with the lines it wrote marked and the lines it pruned shown unmarked, under the tier of its own entry, then the skills the seal wrote and pruned.
+ * The rows are the files page's own (`readFilesOf`), so a line is drawn as there.
+ */
+export function SelectionFiles({ carriedLines, t }) {
+  const model = React.useMemo(() => selectionFilesOf(carriedLines, t), [carriedLines, t]);
   const [state, dispatch] = React.useReducer(reduceFiles, undefined, createFilesState);
   return h(FilesView, { model, state, dispatch, baseId: React.useId(), t });
 }

@@ -1,5 +1,6 @@
 // test/helpers/dsh-handoff-bound-child.js — what a handoff prepared inside a Handoff Pause keeps, over the real DSH loop of the shipped host entry (`dsh-shipped-loop.js`): the files the model reads after the skeleton call, the shared format documents the entry names among them, are no part of the handoff, in a manual and an automatic one, a new one and a revised one, with and without a seal behind the session, run in a fresh Node process by `test/dsh.handoff-bound.integration.test.js`.
-// The keywords of a handoff go through the same registration, a batch of a literal with a source and an item of no shape (`keywords-mixed`).
+// The keywords of a handoff go through the same registration, a batch of a literal with a source and an item of no shape (`keywords-mixed`), and a topic of them is handed whole to `history_grep` in the session that loads the handoff (`keywords-topic`).
+// A table of more titles than the root page holds is loaded into a session, whose load message shows a folder of the compiled Lingo's, which `history_topics` opens to a title that `history_grep` takes as a topic (`keywords-directory`).
 // The process starts with `HOME`, `DSH_HOME` and `TMPDIR` inside the fixture the parent made, and the session works in that temp directory. A scenario that fails an assertion exits non-zero with it on stderr; what it writes to stdout is the evidence the case reports.
 // The model is a script over the real tool runtime: it calls the real tools and the host reads their results from the log.
 import assert from 'node:assert/strict';
@@ -10,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { defaultDbPath } from '../../lib/store.js';
 import { KEYWORD_REASONS } from '../../lib/handoff-keywords.js';
+import { GREP_EXCLUSIVE_MESSAGE, topicNotFoundMessage } from '../../lib/turn-tool-recovery.js';
 import {
   CARRIER_KIND, fromCheckout, mountShippedLoop, REPLY_PADDING, SEAL_WAIT_TURNS, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
@@ -302,6 +304,98 @@ const SCENARIOS = {
       assert.equal(message.includes(FIGURE), false, 'no user row echoes the literal, so only the printed result can prove it');
     }
     console.log(JSON.stringify({ mixed: mixed.keywords, stored: keywordsOf(mixed.load_token) }));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // `history_grep` through the registration the host ships: a call that gives only `topic` passes the loop's schema check, finds the literal the topic holds where the first session printed it, and the two expected refusals, a topic the table lacks and a call of both or neither of `topic` and `q`, are answered as their own sentences.
+  async 'keywords-topic'() {
+    const rig = await rigOf({ commands: true });
+    const agent = await rig.create('topic-source');
+    const FIGURE = 'settled figure 2.36x';
+    writeFileSync(KEPT, `${FIGURE}\nsecond line\n`);
+    await turnOf(agent, rig.llm, `tool:read ${JSON.stringify({ file_path: KEPT })}`);
+    rig.state.script = (_n, options) => (answeredOf(options) === undefined
+      ? { toolCalls: [{ id: 'bound-topic-prepare', name: 'prepare_handoff', arguments: JSON.stringify({ ...PREPARE, keywords: [{ topic: 'the figure', literals: [FIGURE] }] }) }] }
+      : undefined);
+    await turnOf(agent, rig.llm, 'step topic-prepare');
+    rig.state.script = null;
+    const prepared = JSON.parse(textsIn(resultOf(agent.session, 'bound-topic-prepare')));
+    assert.equal(prepared.status, 'ready', JSON.stringify(prepared));
+
+    const fresh = await rig.create('topic-fresh');
+    const loaded = await rig.ctx.commands.execute(fresh, `/sw-load ${prepared.load_token}`, [], new AbortController().signal);
+    assert.equal(loaded.result.kind, 'success', JSON.stringify(loaded));
+    await fresh.whenIdle();
+    const grep = async (args) => {
+      await turnOf(fresh, rig.llm, `tool:history_grep ${JSON.stringify(args)}`);
+      const message = typed(fresh.session, 'tool/result').at(-1).data.message;
+      return { isError: message.isError === true, text: textsIn(message) };
+    };
+    const found = await grep({ topic: 'The  FIGURE' });
+    assert.equal(found.isError, false, found.text);
+    assert.ok(found.text.includes(FIGURE), found.text);
+    assert.equal(found.text, (await grep({ q: [FIGURE] })).text, 'the topic is searched as its literals are');
+    const missing = await grep({ topic: 'no such topic' });
+    assert.equal(missing.isError, true);
+    assert.ok(missing.text.includes(topicNotFoundMessage({ topic: 'no such topic' })), missing.text);
+    for (const args of [{}, { topic: 'the figure', q: [FIGURE] }]) {
+      const refused = await grep(args);
+      assert.equal(refused.isError, true, JSON.stringify(args));
+      assert.ok(refused.text.includes(GREP_EXCLUSIVE_MESSAGE), refused.text);
+    }
+    console.log(JSON.stringify({ found: found.text, missing: missing.text }));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // The directory through the registration and the build the host ships: the titles of `SW_TOPIC_TITLES`, each with a literal the first session printed, are the table of a handoff, which the load message of a fresh session
+  // shows as its root page; a folder the real grouping made opens by its handle to a page that holds a title, which `history_grep` takes as a topic and finds its literal by, and `history_topics` finds again by that literal.
+  async 'keywords-directory'() {
+    const titles = JSON.parse(process.env.SW_TOPIC_TITLES);
+    const literalOf = i => `lit-${String(i).padStart(3, '0')}`;
+    const rig = await rigOf({ commands: true });
+    const agent = await rig.create('directory-source');
+    writeFileSync(KEPT, `${titles.map((_, i) => literalOf(i)).join('\n')}\n`);
+    await turnOf(agent, rig.llm, `tool:read ${JSON.stringify({ file_path: KEPT })}`);
+    rig.state.script = (_n, options) => (answeredOf(options) === undefined
+      ? { toolCalls: [{ id: 'bound-directory-prepare', name: 'prepare_handoff', arguments: JSON.stringify({ ...PREPARE, keywords: titles.map((topic, i) => ({ topic, literals: [literalOf(i)] })) }) }] }
+      : undefined);
+    await turnOf(agent, rig.llm, 'step directory-prepare');
+    rig.state.script = null;
+    const prepared = JSON.parse(textsIn(resultOf(agent.session, 'bound-directory-prepare')));
+    assert.equal(prepared.status, 'ready', JSON.stringify(prepared));
+    assert.equal(prepared.keywords.added, titles.length, JSON.stringify(prepared.keywords));
+
+    const fresh = await rig.create('directory-fresh');
+    const loaded = await rig.ctx.commands.execute(fresh, `/sw-load ${prepared.load_token}`, [], new AbortController().signal);
+    assert.equal(loaded.result.kind, 'success', JSON.stringify(loaded));
+    await fresh.whenIdle();
+    // The payload message holds the delivery's JSON, whose `history_notes` is the page.
+    const page = typed(fresh.session, 'user/message').flatMap((event) => {
+      try { return [JSON.parse(textsIn(event.data)).history_notes]; } catch { return []; }
+    }).find(text => typeof text === 'string' && text.includes('Topics settled in earlier sessions.'));
+    assert.notEqual(page, undefined, 'the payload message of the session carries the section');
+    const section = page.split('\n\n').find(group => group.startsWith('Topics settled in earlier sessions. '));
+    const root = section.split('\n').slice(1);
+    const folder = root.find(line => line.endsWith('/') && line !== '(others)/');
+    assert.notEqual(folder, undefined, `the root page has a folder the grouping named:\n${root.join('\n')}`);
+    assert.ok(root.every(line => line.endsWith('/') || titles.includes(line)), root.join('\n'));
+
+    const tool = async (name, args) => {
+      await turnOf(fresh, rig.llm, `tool:${name} ${JSON.stringify(args)}`);
+      const result = typed(fresh.session, 'tool/result').at(-1).data.message;
+      return { isError: result.isError === true, text: textsIn(result) };
+    };
+    const opened = await tool('history_topics', { folder });
+    assert.equal(opened.isError, false, opened.text);
+    const title = opened.text.split('\n').find(line => titles.includes(line));
+    assert.notEqual(title, undefined, `the folder opens to a title:\n${opened.text}`);
+    const literal = literalOf(titles.indexOf(title));
+    const grep = await tool('history_grep', { topic: title });
+    assert.equal(grep.isError, false, grep.text);
+    assert.ok(grep.text.includes(literal), grep.text);
+    const found = await tool('history_topics', { query: [literal] });
+    assert.ok(found.text.split('\n').includes(title), found.text);
+    console.log(JSON.stringify({ folder, title, rootLines: root.length }));
     await rig.ctx.fiber.dispose();
   },
 

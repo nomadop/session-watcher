@@ -6,11 +6,13 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import {
   amberLineOf, seriesOf, crossingsOf, stockScaleOf, stockGeometryOf, callAtX, cursorOf, nearestDrawn, cursorKeyAt, sealStepAt, readoutOf,
-  cacheOf, netAt, crossingShareOf, lamGeometryOf, shareReadoutOf, contextPageOf, createContextState, reduceContext, isFoldOpen,
+  cacheOf, netAt, crossingShareOf, lamGeometryOf, shareReadoutOf, contextPageOf as pageModelOf, createContextState, reduceContext, isFoldOpen,
 } from '../dsh/src/client/monitor-context-model.js';
 import { ContextView, ContextPage } from '../dsh/src/client/monitor-context.js';
 import { en, zh } from '../dsh/src/client/locales.js';
 import { DEFAULT_CHART_WIDTH } from '../dsh/src/client/monitor-state.js';
+import { reportWireOf, settlementWireOf } from '../lib/compaction-wire.js';
+import { idleTargetReader, overChannel } from './helpers/dsh-monitor-wire.js';
 
 const localized = dictionary => (key, params) => dictionary[key].replace(/\{(\w+)\}/g, (_, name) => String(params?.[name]));
 const t = localized(zh);
@@ -410,7 +412,39 @@ test('a plot too narrow for the chart keeps the least width', () => {
 // ── The page ─────────────────────────────────────────────────────────────────
 
 const SETTLEMENT = { epoch: 2, count: 3, steps: 7, saved: 1000, cost: 300, rows: ROWS };
-const ready = calls => ({ kind: 'ready', value: { calls } });
+// The rows of these settlements are fixed by hand, so the answer over them is written out here and not priced: a result is the answer the host sends over the settlement the page shows, `answered(fields)` making it for whichever settlement it is given. `fields` are the calls, the recall `activity` and the `report` and `curve` the answer holds (null unless given) and the `status` it says, which is that of a priced segment.
+const PRICED = { sealed: true, priced: true, partial: false };
+// A curve the page of the context does not read.
+const UNREAD_CURVE = {
+  steps: 0, net: [0], seals: [], lowest: { value: 0, at: 0 }, below: [], medianNeeded: null,
+};
+const answered = ({
+  calls = [], activity, report = null, curve = null, status = PRICED,
+}) => settlement => ({
+  kind: 'ready',
+  value: overChannel({
+    epoch: settlement.epoch,
+    cut: { segment: settlement.epoch - 1, through: 99 },
+    calls,
+    ...(activity === undefined ? {} : { activity }),
+    base: settlementWireOf(settlement),
+    report: report === null ? null : report(settlement),
+    curve,
+    status,
+  }),
+});
+// The report of an answer whose evidence holds no recall: the settlement itself with no recall to adjust by, or the settlement with the `figures` and `recall` the evidence adjusted it to.
+const adjusted = (figures = {}, recall = null) => settlement => ({ ...reportWireOf(settlement), ...figures, recall });
+const resolve = (result, settlement) => (typeof result === 'function' ? result(settlement) : result);
+// The page model over a settlement and a result, which is the answer itself or `answered(fields)`, the answer the host sends over that settlement.
+const contextPageOf = (settlement, result, line, translate) => pageModelOf(settlement, resolve(result, settlement), line, translate);
+// A ready answer of a segment with a committed seal carries the recall activity and an adjusted report, by default of no recall (the answer that prices the report from recall evidence is the recall model's test).
+const evidence = (calls, report = adjusted()) => answered({
+  calls, activity: { covered: true, judged: 4, pure: 1, targets: [] }, report, curve: UNREAD_CURVE,
+});
+const ready = calls => evidence(calls);
+// The host sends no priced answer without activity and report, as the one of a segment with no committed seal is unpriced; this one is written out to show that the page draws no share and no total from it.
+const bare = calls => answered({ calls });
 
 test('the page says the count of compactions and, once the series is read, of the calls, and the chart says what it draws: the facts line, the spoken label and the legend\'s assumption', () => {
   const page = contextPageOf(SETTLEMENT, ready(CALLS), 1450, t);
@@ -432,7 +466,7 @@ test('every state but a ready, aligned series has no stock chart: loading says i
   assert.deepEqual([loading.loading, loading.stock, loading.calls], [true, null, null]);
   for (const result of [{ kind: 'unavailable' }, { kind: 'unreachable', message: 'x' }, ready(CALLS.slice(0, 3)), ready([]), ready(CALLS.map(each => ({ ...each, stock: null })))]) {
     const page = contextPageOf(SETTLEMENT, result, 1450, t);
-    assert.deepEqual([page.loading, page.stock, page.calls], [false, null, null], JSON.stringify(result).slice(0, 40));
+    assert.deepEqual([page.loading, page.stock, page.calls], [false, null, null], JSON.stringify(result)?.slice(0, 40));
     assert.equal(page.count, '压缩 3 次');
     assert.notEqual(page.cache, null, 'the cache section needs no calls');
   }
@@ -449,27 +483,29 @@ test('the trial reads the rows alone: the same whatever the answer of the series
   assert.equal('net' in base, false);
 });
 
-// A ready answer carries the recall activity; the rows are the list's (an answer that prices them is the recall model's test).
-const evidence = (calls, recall) => ({ kind: 'ready', value: { calls, activity: { covered: true, judged: 4, pure: 1, targets: [] }, ...(recall === undefined ? {} : { recall }) } });
+// A ready answer of evidence is `evidence`; the rows are the list's (an answer that prices them is the recall model's test).
 
 test('the composition is of the report: the summaries and the rebuild of the priced compactions and the recall requests net of the rebuild they already counted, the total the report\'s cost', () => {
   const settled = { ...SETTLEMENT, rows: CACHE_ROWS, saved: 1500, cost: 1000 };
-  const recall = { steps: [{ at: 3, seq: 9, usage: { input: 10, output: 1, cacheRead: 20, cacheWrite: 0 }, ratio: 2 }], cuts: [] };
+  // One recall request of 20 + 2 × 10 = 40, which withdraws the cut of 10 of each of the two priced seals at its step, and 10 of write premium of the copies it returned.
+  const recall = {
+    requests: 40, overlap: 0, writes: 10, withdrawn: 20, residence: 0, cutCredit: 0, partial: false,
+  };
 
-  const { composition } = contextPageOf(settled, evidence([], recall), null, t);
+  const { composition } = contextPageOf(settled, evidence([], adjusted({ saved: 1480, cost: 1050 }, recall)), null, t);
 
   assert.deepEqual(composition.items.map(({ key, value, text, percent }) => [key, value, text, percent]), [
-    ['summary', 500, '500', '48.1%'], ['rebuild', 500, '500', '48.1%'], ['recall', 40, '40', '3.8%'],
+    ['summary', 500, '500', '47.6%'], ['rebuild', 500, '500', '47.6%'], ['recall', 50, '50', '4.8%'],
   ]);
-  assert.deepEqual(composition.total, { value: 1040, text: '1,040' });
+  assert.deepEqual(composition.total, { value: 1050, text: '1,050' });
   const quiet = contextPageOf(settled, evidence([]), null, t).composition;
   assert.deepEqual(quiet.items.map(({ value }) => value), [500, 500, 0], 'a segment with no recall step has a recall net of zero, which is known');
   assert.deepEqual(quiet.total, { value: 1000, text: '1,000' });
 });
 
-test('with no evidence the composition shows the two items of the list\'s own figures, no total and no share: the loading, failed and older answers alike', () => {
+test('with no evidence the composition shows the two items of the answer\'s own figures, no total and no share: the loading and failed reads and an answer written with no recall activity alike', () => {
   const settled = { ...SETTLEMENT, rows: CACHE_ROWS };
-  for (const result of [null, { kind: 'unavailable' }, { kind: 'unreachable', message: 'x' }, ready(CALLS)]) {
+  for (const result of [null, { kind: 'unavailable' }, { kind: 'unreachable', message: 'x' }, bare(CALLS)]) {
     const { composition } = contextPageOf(settled, result, null, t);
     assert.equal(composition.total, null);
     assert.deepEqual(composition.items.map(({ value, percent }) => [value, percent]), [[500, null], [500, null], [null, null]], JSON.stringify(result)?.slice(0, 30));
@@ -661,18 +697,18 @@ test('the composition is the three parts over one total, a bar of their shares a
     assert.equal(textOf(withClass(section, 'sw-cx-comp-total')[0]), '合计 1,600');
     assert.deepEqual([...section.matchAll(/<i class="sw-cx-seg" data-key="(\w+)" style="width:([^"]*)">/g)].map(match => [match[1], match[2]]), [['summary', '42.50%'], ['rebuild', '57.50%'], ['recall', '0.00%']]);
     assert.deepEqual([...section.matchAll(/<li class="sw-cx-comp-row" data-key="(\w+)">(.*?)<\/li>/g)].map(match => [match[1], textOf(match[2].replace(/<\/span>/g, ' ')).trim()]), [
-      ['summary', '压缩摘要 680 42.5%'], ['rebuild', '缓存重建 920 57.5%'], ['recall', '召回请求净增 0 0.0%'],
+      ['summary', '压缩摘要 680 42.5%'], ['rebuild', '缓存重建 920 57.5%'], ['recall', '召回请求与副本写入净增 0 0.0%'],
     ]);
   }
 });
 
 test('without evidence the composition says what it has and gives no total, no bar and no share', () => {
-  for (const result of [ready(VIEW_CALLS), null, { kind: 'unavailable' }]) {
+  for (const result of [bare(VIEW_CALLS), null, { kind: 'unavailable' }]) {
     const html = view(result);
     assert.equal(html.includes('sw-cx-comp-total'), false, JSON.stringify(result)?.slice(0, 30));
     assert.equal(html.includes('sw-cx-stack'), false);
     assert.deepEqual([...html.matchAll(/<li class="sw-cx-comp-row" data-key="(\w+)">(.*?)<\/li>/g)].map(match => [match[1], textOf(match[2].replace(/<\/span>/g, ' ')).trim()]), [
-      ['summary', '压缩摘要 680 —'], ['rebuild', '缓存重建 920 —'], ['recall', '召回请求净增 — —'],
+      ['summary', '压缩摘要 680 —'], ['rebuild', '缓存重建 920 —'], ['recall', '召回请求与副本写入净增 — —'],
     ]);
   }
 });
@@ -873,7 +909,7 @@ function handleAt(result, touched, name) {
   return { get result() { touched.push(`${name}.result`); return result; }, subscribe: () => { touched.push(`${name}.subscribe`); return () => {}; } };
 }
 function pageOf(result, sessionResult, touched = []) {
-  const monitor = { resource: (identity) => { touched.push(['resource', identity]); return handleAt(result, touched, 'resource'); } };
+  const monitor = { resource: (identity) => { touched.push(['resource', identity]); return handleAt(resolve(result, VIEW), touched, 'resource'); }, settlementTarget: idleTargetReader, settlementPruned: idleTargetReader };
   const session = handleAt(sessionResult, touched, 'session');
   return renderToString(React.createElement(ContextPage, { settlement: VIEW, handoffId: 9, monitor, session, t }));
 }
@@ -906,7 +942,10 @@ test('the context page keeps the trial of the list\'s rebuild and says the adjus
 });
 
 test('the context page uses the recall-adjusted net for its cache comparison without revising measured stock', () => {
-  const result = evidence(VIEW_CALLS, { steps: [{ at: 3, seq: 3, resident: 35 }], cuts: [] });
+  // A copy of 35 tokens stays resident at one step, which takes 35 off the saving.
+  const result = evidence(VIEW_CALLS, adjusted({ saved: 1200 - 35 }, {
+    requests: 0, overlap: 0, withdrawn: 0, residence: 35, cutCredit: 0, partial: false,
+  }));
   const html = pageOf(result, live([point(1, { amberStockL: 1300 })]));
   assert.match(html, /重建多付不计入时盈亏 \+485，按实际计入时 −435。/);
   assert.equal(textOf(withClass(html, 'sw-cx-facts')[0]), '实际最高 1.4k · 渐深线 1.3k · 未压缩第 4 次调用越线');
@@ -920,7 +959,9 @@ const TARGETS = [
   { seq: 40, type: 'user/message', at: 2, reads: [{ at: 4, seq: 4 }, { at: 8, seq: 7 }] },
   { seq: 41, type: 'tool/result', at: null, reads: [{ at: 6, seq: 99 }] },
 ];
-const withTargets = (targets, calls = VIEW_CALLS) => ({ kind: 'ready', value: { calls, activity: { covered: true, judged: 5, pure: 2, targets } } });
+const withTargets = (targets, calls = VIEW_CALLS) => answered({
+  calls, activity: { covered: true, judged: 5, pure: 2, targets }, report: adjusted(), curve: UNREAD_CURVE,
+});
 const targetView = (options = {}) => view(options.result ?? withTargets(TARGETS), { settlement: SEALED_VIEW, ...options });
 const chosen = seq => reduceContext(createContextState(), { type: 'target', seq });
 const sectionOf = html => html.slice(html.indexOf('<section class="sw-rc"'), html.indexOf('</section>', html.indexOf('<section class="sw-rc"')));
@@ -1003,8 +1044,12 @@ test('a press on a row chooses its target, a press on a read that has a call pla
   assert.deepEqual(reads.map(node => node.props['aria-label']), ['第 4 步，定位到图上第 4 次调用', '第 8 步，定位到图上第 7 次调用']);
 });
 
-test('the section is there only for evidence the page can place on an axis: no answer, a failed one, an older host\'s and a segment with no compaction have none, and a segment confirmed to hold no target says so', () => {
-  for (const result of [null, { kind: 'unavailable' }, ready(VIEW_CALLS)]) assert.equal(view(result, { settlement: SEALED_VIEW }).includes('sw-rc'), false, JSON.stringify(result)?.slice(0, 30));
+test('the section is there only for evidence the page can place on an axis: no answer, a failed one and a segment with no compaction have none, and a segment confirmed to hold no target says so', () => {
+  // The answer of a segment with no committed seal: no activity, no report, nothing priced and no compaction.
+  const unsealed = settlement => answered({ calls: VIEW_CALLS, status: { sealed: false, priced: false, partial: false } })({
+    ...settlement, count: 0, steps: 0, saved: 0, cost: 0, rows: [],
+  });
+  for (const result of [null, { kind: 'unavailable' }, unsealed]) assert.equal(view(result, { settlement: SEALED_VIEW }).includes('sw-rc'), false, JSON.stringify(result)?.slice(0, 30));
   const none = targetView({ result: withTargets([]) });
   assert.match(none, /<p class="sw-mon-note" data-sw-recall="none">未观察到召回目标<\/p>/);
   assert.equal(none.includes('sw-rc-list'), false);
@@ -1014,6 +1059,110 @@ test('the section is there only for evidence the page can place on an axis: no a
 test('a segment with a target read after more than one seal says so beside the count', () => {
   const html = targetView({ result: withTargets([{ seq: 40, type: 'user/message', at: 2, reads: [{ at: 4, seq: 4 }, { at: 8, seq: 7 }] }]) });
   assert.equal(textOf(withClass(sectionOf(html), 'sw-cx-h')[0]), '召回目标1 个目标 · 1 个跨封存重复');
+});
+
+// ── The files and skills a seal pruned ───────────────────────────────────────
+
+// The seals of SEALED_VIEW are rows 1, 2 and 3 (attempt ids as their ordinals), after steps 3, 5 and 7. The file the second seal pruned is read back at steps 6 and 8 (the request of call 7 among them) and its lines 3 and 4; the skill the first seal pruned at step 4.
+const PRUNED = [
+  { kind: 'file', attempt: 2, carrier: 40, index: 0, path: '/w/src/a.js', at: 5, reads: [{ at: 6, seq: 99 }, { at: 8, seq: 7 }], lines: [3, 4] },
+  { kind: 'skill', attempt: 1, carrier: 50, index: 1, name: 'tidy', at: 3, reads: [{ at: 4, seq: 4 }] },
+];
+const withPruned = (pruned, targets = TARGETS) => answered({
+  calls: VIEW_CALLS, activity: { covered: true, judged: 5, pure: 2, targets, pruned }, report: adjusted(), curve: UNREAD_CURVE,
+});
+const prunedView = (options = {}) => view(options.result ?? withPruned(PRUNED), { settlement: SEALED_VIEW, ...options });
+const FILE = 'file:40:0';
+const SKILL = 'skill:50:1';
+const lineRead = lines => ({ kind: 'ready', value: { carrier: 40, file: 0, path: '/w/src/a.js', tier: 'S', lines } });
+const panelOf = html => html.slice(html.indexOf('<div class="sw-rc-panel"'));
+
+test('the pruned rows follow the events\' in the list, each named by what it is and the seal that pruned it, with the seal\'s line as its origin and a dot for each read', () => {
+  const section = sectionOf(prunedView());
+  assert.equal(textOf(withClass(section, 'sw-cx-h')[0]), '召回目标4 个目标 · 2 个跨封存重复');
+  assert.deepEqual([...section.matchAll(/<button type="button" class="sw-rc-row" data-(?:seq|key)="([^"]+)" aria-pressed="(\w+)" aria-label="([^"]*)">/g)].map(match => [match[1], match[2], match[3]]), [
+    ['40', 'false', '事件 #40 用户消息，回读 2 步'], ['41', 'false', '事件 #41 工具结果，回读 1 步'],
+    [FILE, 'false', '文件 /w/src/a.js，被封存 #2 剪掉，回读 2 步'], [SKILL, 'false', 'skill tidy，被封存 #1 剪掉，回读 1 步'],
+  ]);
+  assert.deepEqual([...section.matchAll(/<span class="sw-rc-name">([^<]*)<small>/g)].map(match => match[1]).slice(2), ['文件 /w/src/a.js，被封存 #2 剪掉', 'skill tidy，被封存 #1 剪掉']);
+  const tracks = section.split('<svg class="sw-rc-track"').slice(1);
+  assert.deepEqual(tracks.map(track => [[...track.matchAll(/class="sw-rc-ring[^"]*"/g)].length, [...track.matchAll(/class="sw-rc-dot"/g)].length]), [[1, 2], [0, 1], [1, 2], [1, 1]]);
+  assert.deepEqual(tracks.map(track => /class="sw-rc-ring( sw-rc-pruned)?"/.exec(track)?.[1] ?? null), [null, null, ' sw-rc-pruned', ' sw-rc-pruned'], 'a ring that marks a seal is drawn another way than an original');
+});
+
+test('the legend names the ring of a seal only where a row has one', () => {
+  const keys = html => textOf(withClass(sectionOf(html), 'sw-rc-keys')[0]);
+  assert.equal(keys(prunedView()), '原事件回读封存#0 首封存前被封存剪掉');
+  assert.equal(keys(targetView()), '原事件回读封存#0 首封存前');
+  assert.equal(keys(prunedView({ result: withPruned(PRUNED, []) })), '原事件回读封存#0 首封存前被封存剪掉');
+});
+
+test('a segment of pruned rows and no event target draws its rows, not the note of none', () => {
+  const html = prunedView({ result: withPruned(PRUNED, []) });
+  assert.equal(textOf(withClass(sectionOf(html), 'sw-cx-h')[0]), '召回目标2 个目标 · 1 个跨封存重复');
+  assert.equal(html.includes('data-sw-recall="none"'), false);
+  assert.equal(sectionOf(prunedView({ result: withPruned(undefined, []) })).includes('data-sw-recall="none"'), true, 'a segment whose answer leaves the field out has no more than its events');
+});
+
+test('a chosen file row is pressed and its panel says the seal that pruned it, the steps that read it back, and the lines it read, whose states are the ones of a target\'s text', () => {
+  const html = prunedView({ state: chosen(FILE) });
+  assert.match(sectionOf(html), new RegExp(`data-key="${FILE}" aria-pressed="true"`));
+  assert.match(sectionOf(html), /data-seq="40" aria-pressed="false"/, 'the event of the same number as the carrier is no part of it');
+  const panel = panelOf(html);
+  assert.equal(panel.includes(`data-sw-target="${FILE}"`), true);
+  assert.equal(textOf(withClass(panel, 'sw-rc-title')[0]), '文件 /w/src/a.js，被封存 #2 剪掉');
+  assert.equal(textOf(withClass(panel, 'sw-rc-landing')[0]), '封存 #2 在第 5 步剪掉');
+  assert.equal(textOf(withClass(panel, 'sw-rc-landing')[1]), '被读回的行');
+  assert.deepEqual([...panel.matchAll(/<button type="button" class="sw-rc-read" aria-label="([^"]*)">([^<]*)</g)].map(match => [match[1], match[2]]), [['第 8 步，定位到图上第 7 次调用', '第 8 步']]);
+  assert.equal(panel.includes('aria-label="回读它的步"'), true);
+  assert.equal(tagsOf(html, 'sw-cx-ring').length, 1, 'the call the one read with a call links to');
+
+  const stateOf = text => panelOf(prunedView({ state: chosen(FILE), text }));
+  assert.match(stateOf(null), /data-sw-monitor-notice="recall-text-loading"/);
+  assert.match(stateOf({ kind: 'unreachable', message: 'boom' }), /原文读取失败：boom/);
+  assert.match(stateOf({ kind: 'unavailable' }), /data-sw-monitor-notice="recall-text-failed"/);
+  const lines = stateOf(lineRead([{ number: 3, text: 'let a = 1;' }, { number: 12, text: '<b>&</b>' }]));
+  assert.match(lines, /<pre class="sw-rc-text" data-sw-recall-text="whole"> 3  let a = 1;\n12  &lt;b&gt;&amp;&lt;\/b&gt;<\/pre>/, 'the numbers and the text, set through React');
+  assert.equal(lines.includes('sw-rc-more'), false);
+});
+
+test('many lines read back are shown as the text of a target is: an excerpt first and the whole on request', () => {
+  const many = Array.from({ length: 60 }, (_, at) => ({ number: at + 1, text: `const value${at} = ${at};` }));
+  const whole = many.map(({ number, text }) => `${String(number).padStart(2)}  ${text}`).join('\n');
+  const excerpt = panelOf(prunedView({ state: chosen(FILE), text: lineRead(many) }));
+  assert.match(excerpt, /data-sw-recall-text="excerpt"/);
+  assert.match(excerpt, new RegExp(`<button type="button" class="sw-rc-more" aria-expanded="false">展开全文（${whole.length} 字）</button>`));
+  const open = panelOf(prunedView({ state: reduceContext(chosen(FILE), { type: 'expand' }), text: lineRead(many) }));
+  assert.match(open, /data-sw-recall-text="whole"/);
+  assert.equal(open.includes(whole), true);
+});
+
+test('a chosen skill row says the seal and the steps that read it and neither loads nor shows any text, whatever the page was given', () => {
+  for (const text of [null, { kind: 'unavailable' }, lineRead([{ number: 1, text: 'x' }])]) {
+    const panel = panelOf(prunedView({ state: chosen(SKILL), text }));
+    assert.equal(textOf(withClass(panel, 'sw-rc-title')[0]), 'skill tidy，被封存 #1 剪掉');
+    assert.equal(textOf(withClass(panel, 'sw-rc-landing')[0]), '封存 #1 在第 3 步剪掉');
+    assert.equal(withClass(panel, 'sw-rc-landing').length, 1, 'no lines to name');
+    assert.equal(panel.includes('data-sw-monitor-notice'), false, 'no loading');
+    assert.equal(panel.includes('sw-rc-text'), false);
+    assert.deepEqual([...panel.matchAll(/class="sw-rc-read"[^>]*>([^<]*)</g)].map(match => match[1]), ['第 4 步']);
+  }
+});
+
+test('a press on a pruned row chooses it by its key', () => {
+  const dispatched = [];
+  const tree = expand(ContextView({
+    model: contextPageOf(SEALED_VIEW, withPruned(PRUNED), 1300, t), state: createContextState(), dispatch: action => dispatched.push(action), width: 392, lamWidth: 300, graphWidth: 392,
+    chartRef: null, lamRef: null, graphRef: null, text: null, t,
+  }));
+  findAll(tree, node => node.type === 'button' && node.props.className === 'sw-rc-row').forEach(node => node.props.onClick());
+  assert.deepEqual(dispatched, [{ type: 'target', seq: 40 }, { type: 'target', seq: 41 }, { type: 'target', seq: FILE }, { type: 'target', seq: SKILL }]);
+});
+
+test('a pruned row is chosen by its key and left by choosing it again, as an event is by its seq', () => {
+  const state = reduceContext(chosen(40), { type: 'target', seq: 'file:40:0' });
+  assert.equal(state.target, 'file:40:0');
+  assert.equal(reduceContext(state, { type: 'target', seq: 'file:40:0' }).target, null, 'chosen again, it is left');
 });
 
 // ── The words ────────────────────────────────────────────────────────────────
@@ -1035,6 +1184,10 @@ test('every text the page asks for, whichever of its states it draws, has a text
       }
     }
   }
+  for (const state of [chosen(FILE), chosen(SKILL)]) {
+    for (const text of [null, { kind: 'unreachable', message: 'x' }, lineRead([{ number: 1, text: 'x' }])]) view(withPruned(PRUNED), { settlement: SEALED_VIEW, state, text, translate: spy });
+  }
+  for (const key of ['monitor.recall.title.file', 'monitor.recall.title.skill', 'monitor.recall.row.label.file', 'monitor.recall.row.label.skill', 'monitor.recall.landing.sealed', 'monitor.recall.lines', 'monitor.recall.legend.pruned', 'monitor.recall.reads.pruned']) assert.equal(asked.has(key), true, key);
   const noStock = contextPageOf(VIEW, ready(VIEW_CALLS), 1300, spy);
   readoutOf(noStock.stock.series, 1300, 5, spy);
   shareReadoutOf(noStock.cache.sums, 0.5, spy);

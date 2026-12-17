@@ -26,7 +26,7 @@ const FILES = {
 };
 const LONG_PATH = '/project/src/long.js';
 const LONG_LINES = Array.from({ length: 200 }, (_, at) => `export const row${at + 1} = ${at + 1};`);
-const { interpreters, valueFiles, selectedLinesOf } = ccRig({ files: { ...FILES, [LONG_PATH]: linesText(LONG_LINES) } });
+const { interpreters, valueFiles, selectedLinesOf, createSurfaceProjection } = ccRig({ files: { ...FILES, [LONG_PATH]: linesText(LONG_LINES) } });
 
 const INERT_STORE = {
   archiveSegmentProfile: () => ({ status: 'archived' }),
@@ -50,8 +50,9 @@ function compose({ projectRoot = null, policyFor = modelPolicyFor } = {}) {
     dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) },
     dialogueProjection: {},
     createEngine: createMeasurementEngine,
+    createSurfaceProjection,
     createMeasurementProjection: (_locator, resolveModelPolicy) => createClaudeCodeMeasurementProjection({
-      cwd: projectRoot, projectRoot, resolveModelPolicy, ...interpreters, valueFiles,
+      resolveModelPolicy, ...interpreters, valueFiles,
     }),
     selectLines: selectedLinesOf,
     modelPolicyFor: policyFor,
@@ -208,8 +209,15 @@ describe('getBucketData', () => {
       step('a2', 'm2', { cacheRead: 20000, output: 5 }),
     ]);
     assert.deepEqual(watcher.getHeldLines('/p/a.js'), [1, 2]);
+    assert.deepEqual(watcher.getHeldLines('/p/a.js'), watcher._engine.heldLines().get('/p/a.js'), 'with no seal the view holds what the Engine does');
     assert.equal(watcher.getHeldLines('/p/never-read.js'), null);
     assert.equal(watcher.getBucketData().skills.length, 1, 'the Skill is held');
+    assert.equal(watcher.getHeldLines('skill:brainstorming'), null);
+
+    // A frame that fails on its way retires the view, and what the watcher holds is then unknown, which is no empty surface: here an observation with no ordinal.
+    assert.throws(() => watcher.applyHarnessFrame({ transition: 'append', batches: [[{ type: 'epoch-boundary' }]] }));
+    assert.throws(() => watcher.getHeldLines('/p/a.js'), /surface/);
+    assert.throws(() => watcher.selectHeldLines('/p/a.js', 'x'), /surface/);
     assert.equal(watcher.getHeldLines('skill:brainstorming'), null);
   });
 

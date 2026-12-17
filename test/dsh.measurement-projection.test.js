@@ -1,9 +1,8 @@
-// DSH Measurement Projection: the thin Adapter over the shared Measurement Projection, driven with the DSH
-// interpreters and the observations the DSH reducer produces from synthetic event sequences.
+// DSH Measurement Projection: the thin Adapter over the shared Measurement Projection, driven beside the Surface Projection that
+// completes its calls, over the DSH profile and the observations the DSH reducer produces from synthetic event sequences.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createDshMeasurementProjection } from '../lib/harness/dsh/measurement-projection.js';
 import { reduceDshEvent, reduceDshSnapshot } from '../lib/harness/dsh/transcript-observation.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
 import { DEFAULT_CACHE_TTL } from '../lib/constants.js';
@@ -13,16 +12,10 @@ import {
 } from './helpers/attribution-fixtures.js';
 
 // The files the log of the reused call id reads, under the session directory the Projection is built with.
-const { interpreters } = dshRig({ files: filesUnder('/repo', REUSED_CALL_ID_FILES), cwd: '/repo' });
+const rig = dshRig({ files: filesUnder('/repo', REUSED_CALL_ID_FILES), cwd: '/repo' });
+const resolveModelPolicy = modelId => modelPolicyFor(modelId, DEFAULT_CACHE_TTL);
 
-function makeProjection() {
-  return createDshMeasurementProjection({
-    cwd: '/repo',
-    projectRoot: '/repo',
-    resolveModelPolicy: modelId => modelPolicyFor(modelId, DEFAULT_CACHE_TTL),
-    ...interpreters,
-  });
-}
+const makeProjection = () => rig.paired({ resolveModelPolicy });
 
 const recordsOf = (projection, observations) =>
   observations.flatMap(observation => projection.project(observation).records);
@@ -39,7 +32,7 @@ describe('DSH Measurement Projection', () => {
   });
 
   test('a task-notification observation is an invariant failure here', () => {
-    assert.throws(() => makeProjection().project({ type: 'task-notification', text: 'finished' }),
+    assert.throws(() => makeProjection().measurement.project({ type: 'task-notification', text: 'finished' }),
       /^Error: dsh measurement projection invariant: unsupported observation type: task-notification$/);
   });
 
@@ -53,8 +46,8 @@ describe('DSH Measurement Projection', () => {
     assert.deepEqual(effects.flatMap(effect => effect.impacts.map(impact => impact.resourceKey)), ['skill:tdd']);
 
     const { toolUseId } = issued.find(observation => observation.type === 'tool-use');
-    assert.deepEqual(projection.project({ type: 'skill-payload', toolUseId, text: 'late payload' }),
-      { records: [], diagnostics: [] });
+    const late = projection.project({ type: 'skill-payload', toolUseId, text: 'late payload', sourceOrdinal: 1e6 });
+    assert.deepEqual([late.records, late.diagnostics, late.facts], [[], [], []], 'a payload no call awaits states no fact either');
   });
 
   test('a provider call id reused across steps completes two calls', () => {
@@ -72,47 +65,24 @@ describe('DSH Measurement Projection', () => {
       [{ scope: 'dsh-measurement-projection', code: 'segment_telemetry_join_failed' }]);
   });
 
-  test('the interpreters receive the scratch and frame context project was given, beside the DSH context', () => {
-    const calls = [];
-    const projection = createDshMeasurementProjection({
-      cwd: '/repo',
-      projectRoot: '/repo',
-      resolveModelPolicy: modelId => modelPolicyFor(modelId, DEFAULT_CACHE_TTL),
-      interpretToolUse(observation, context, run) {
-        calls.push({ phase: 'use', context, run });
-        return { pending: { toolUseId: observation.toolUseId }, effects: [], residuals: [], telemetry: null };
-      },
-      completeToolResult(pending, observation, context, run) {
-        calls.push({ phase: 'result', context, run });
-        return { effects: [], residuals: [], telemetry: null, skillContinuation: null };
-      },
-    });
+  test('the tool a profile names as loading a handoff gives its step the token its input carries', () => {
+    const projection = makeProjection();
     const issued = reduceDshEvent(assistantMessage({
-      toolCalls: [{ id: 'call_read', name: 'read', arguments: JSON.stringify({ path: 'src/a.js' }) }],
+      toolCalls: [{ id: 'call_load', name: 'mcp__plugin_session-watcher_session-watcher__load_handoff', arguments: JSON.stringify({ load_token: 'tk-1' }) }],
     })).observations;
-    const answered = reduceDshEvent(toolResult({ callId: 'call_read', text: 'const a = 1;' })).observations;
-    const frameCtx = { recall: () => null, remember: () => {} };
-    for (const observation of [...issued, ...answered]) projection.project(observation, frameCtx);
-
-    assert.deepEqual(calls.map(call => call.phase), ['use', 'result']);
-    for (const call of calls) {
-      assert.equal(call.run.frameCtx, frameCtx);
-      assert.equal(call.run.scratch, calls[0].run.scratch);
-      assert.equal(call.context.sessionCwd, '/repo');
-      assert.ok(!('scratch' in call.context) && !('frameCtx' in call.context));
-    }
-    assert.ok(calls[0].run.scratch instanceof Map);
+    const stepId = issued.find(observation => observation.type === 'tool-use').messageId;
+    recordsOf(projection, issued);
+    const { payload } = projection.finishSegment({ segment: 1, steps: [{ id: stepId, foldedSeq: 1, timestamp: 1, usage: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } }] }, { captureMode: 'live' }).artifact;
+    assert.deepEqual(payload.steps.map(step => [step.toolCalls, step.loadToken]), [[1, 'tk-1']]);
   });
 
   describe('per-point file values', () => {
     const FILES = { 'src/a.js': ['one', 'two', 'three'] };
-    const usage = { type: 'usage', messageId: 'step-1', model: MODEL, timestamp: 1, usage: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } };
+    const usage = { type: 'usage', messageId: 'step-1', model: MODEL, timestamp: 1, sourceOrdinal: 1e6, usage: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } };
 
     test('a read and a skill load make one file-values record before the step, which holds the file and not the skill', () => {
-      const rig = dshRig({ files: filesUnder('/repo', FILES), cwd: '/repo' });
-      const projection = createDshMeasurementProjection({
-        cwd: '/repo', resolveModelPolicy: rig.context.resolveModelPolicy, ...rig.interpreters, valueFiles: rig.valueFiles,
-      });
+      const valued = dshRig({ files: filesUnder('/repo', FILES), cwd: '/repo' });
+      const projection = valued.paired({ resolveModelPolicy: valued.context.resolveModelPolicy, valueFiles: valued.valueFiles });
       const read = dshObservations({
         name: 'read', args: { file_path: 'src/a.js' }, text: readResultText('/repo/src/a.js', FILES['src/a.js']), callId: 'call_1',
       });

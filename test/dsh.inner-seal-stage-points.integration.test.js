@@ -8,12 +8,18 @@ import { join } from 'node:path';
 
 import { composeWatcher } from '../dsh/src/composition.js';
 import { createWatcherTable } from '../dsh/src/watcher-table.js';
+import { foldCarried } from '../lib/carried-evidence.js';
+import { effectiveModelPolicyFor } from '../lib/pricing-store.js';
+import { countsToTokens } from '../lib/token-estimate.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
+import { createSurfaceFacts } from '../lib/harness/dsh/surface-facts.js';
 import { reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
 import { closeStore, closeStoreGlobal, getStore, initStore, openStore } from '../lib/store.js';
 import { getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { CWD, assertEstimateReads, bucketWithoutBaseline, contributionsOf, watchedTree } from './helpers/attribution-fixtures.js';
-import { B, changedSession, DISK, sealedSession } from './helpers/dsh-authored-seals.js';
+import { A, B, C, A_KEPT, C_KEPT, B_KEPT_WINDOW, B_LINES, changedSession, DISK, restatedSession, sealedSession } from './helpers/dsh-authored-seals.js';
+import { spyIngests } from './helpers/ingest-spy.js';
+import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
 import { standingUsages } from './helpers/dsh-selection-oracle.js';
 
 const SESSION = 's-stage-points';
@@ -38,11 +44,13 @@ function newStore() {
 
 // ── The rig ──────────────────────────────────────────────────────────────────
 
-function watch({ store, sessionId = SESSION }) {
+// With `surfaced` the driver states the surface facts through the checkout's own fold (the logs whose carriers carry evidence), and `ingested` lists what the Engine takes.
+function watch({ store, sessionId = SESSION, surfaced = false }) {
   const { watcher } = composeWatcher({
     sessionId, cwd: CWD, store, turnNotesRoot: join(dir, 'turn-notes'),
     readSession: async () => ({ events: [] }),cacheTtl: () => null, workingTree: watchedTree(DISK).workingTree,
   });
+  const ingested = spyIngests(watcher);
   const diagnostics = [];
   const frames = [];
   let driver = null;
@@ -52,9 +60,11 @@ function watch({ store, sessionId = SESSION }) {
     diagnostics.push(...watcher.applyHarnessFrame(frame).diagnostics);
   };
   return {
-    watcher, diagnostics, frames,
+    watcher, diagnostics, frames, ingested,
     snapshot(events) {
-      driver = createDshSourceDriver({ sessionId, onDiagnostics: reported => diagnostics.push(...reported) });
+      driver = createDshSourceDriver({
+        sessionId, onDiagnostics: reported => diagnostics.push(...reported), surface: surfaced ? createSurfaceFacts(SURFACE_KIT) : undefined,
+      });
       apply(driver.install(events));
       for (const frame of driver.drain()) apply(frame);
     },
@@ -66,8 +76,8 @@ function watch({ store, sessionId = SESSION }) {
   };
 }
 
-const runLive = (log, store = newStore()) => {
-  const rig = watch({ store });
+const runLive = (log, store = newStore(), { surfaced = false } = {}) => {
+  const rig = watch({ store, surfaced });
   rig.snapshot([]);
   for (const event of log.events) rig.feed(event);
   return { ...rig, store };
@@ -359,5 +369,135 @@ describe('the clocks already paid and the epoch head across the rebuild', () => 
       }
     }
     table.disposeAll();
+  });
+});
+
+// ── The surface restated at a seal ───────────────────────────────────────────
+
+const NEEDS_CHECKOUT = SURFACE_KIT === null ? { skip: 'SW_DSH_CHECKOUT is unset' } : {};
+
+describe('a carrier that states evidence restates what the measurement holds, and the stage points before it stay what they were', NEEDS_CHECKOUT, () => {
+  const log = restatedSession();
+  const [first, second] = log.carriers;
+  const ctp = effectiveModelPolicyFor(log.events.find(event => event.type === 'assistant/message').data.message.source.model, null).ctp;
+  const sourceOf = at => log.events[at].data.source;
+  const cjkOf = text => (text.match(/[\u3000-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/g) ?? []).length;
+  // What a chain of carriers states of a file, as the Engine takes it: each line by key, priced as the row the carrier renders it.
+  const fragmentsOf = (sources, path) => [...foldCarried(sources).paths.get(path).lines]
+    .sort(([a], [b]) => a - b)
+    .map(([key, text]) => ({ key, tokens: countsToTokens({ chars: `${key}: ${text}`.length, cjk: cjkOf(text) }, ctp) }));
+
+  // The live feed of the first `count` events, with the records the Engine took from the carrier at `carrierAt` on.
+  function liveTo(count, carrierAt = null) {
+    const rig = watch({ store: newStore(), surfaced: true });
+    rig.snapshot([]);
+    let mark = null;
+    log.events.slice(0, count).forEach((event, index) => {
+      if (index === carrierAt) mark = rig.ingested.length;
+      rig.feed(event);
+    });
+    return { rig, since: mark === null ? [] : rig.ingested.slice(mark), before: mark === null ? [] : rig.ingested.slice(0, mark) };
+  }
+  const typesOf = records => records.map(record => record.type);
+  const restates = records => records.filter(record => record.type === 'restate-resident');
+  const stepsOfRecords = records => records.filter(record => record.type === 'step').map(({ id, usage }) => ({ id, usage }));
+
+  test('the premise: the first carrier changes what is held of a file, and the Engine takes it as one restatement that removes the file the carrier drops', () => {
+    const { rig, since } = liveTo(first + 1, first);
+    assert.deepEqual(rig.diagnostics, []);
+    const [restated, ...more] = restates(since);
+    assert.equal(more.length, 0);
+    assert.deepEqual(restated.resources, [{ resourceKey: A, fragments: fragmentsOf([sourceOf(first)], A) }],
+      'a.js changed a line; b.js holds the window it read, and is no change');
+    assert.deepEqual(restated.removed, [C]);
+    assert.deepEqual(fragmentsOf([sourceOf(first)], A).length, 8);
+  });
+
+  test('the replay keeps the stage point of the head as it was, with the evidence in place before it, and the restatement cuts it where the carrier completes the replacement', () => {
+    const before = liveTo(first, null).rig.ingested;
+    const { since } = liveTo(first + 1, first);
+    const original = before.filter(record => record.type === 'step' && record.id === before.find(each => each.type === 'step').id)[0];
+    const head = since.find(record => record.type === 'step');
+    assert.deepEqual({ id: head.id, model: head.model, usage: head.usage }, { id: original.id, model: original.model, usage: original.usage }, 'the stage point is the same call with the same usage');
+    // The calls the carrier replaced stand as effects, in the order they were made, ahead of the restatement; none of their residuals is carried.
+    const effectsBefore = before.filter(record => record.type === 'effect');
+    const at = since.findIndex(record => record.type === 'restate-resident');
+    assert.deepEqual(since.slice(0, at).filter(record => record.type === 'effect'), effectsBefore);
+    assert.equal(since.slice(0, at).some(record => record.type === 'residual'), false);
+    assert.deepEqual(typesOf(since.slice(at)), ['restate-resident'], 'the restatement is the last of the replay');
+  });
+
+  test('the Engine then holds the lines of the chain of carriers, one carrier and then two, whatever the replaced reads held', () => {
+    for (const [count, carrierAt, sources] of [[first + 1, first, [sourceOf(first)]], [second + 1, second, [sourceOf(first), sourceOf(second)]]]) {
+      const { rig, since } = liveTo(count, carrierAt);
+      const rows = new Map(rig.watcher._engine.getBucketData().paths.map(row => [row.path, row]));
+      const held = foldCarried(sources).paths;
+      for (const [path, { lines }] of held) assert.deepEqual(rows.get(path)?.lineNumbers, [...lines.keys()].sort((a, b) => a - b), path);
+      assert.deepEqual([...rows.keys()].sort(), [...held.keys()].sort(), 'no file the carriers do not carry');
+      const last = restates(since).at(-1);
+      assert.ok(last, 'a restatement closes the replay');
+      for (const { resourceKey, fragments } of last.resources) assert.deepEqual(fragments, fragmentsOf(sources, resourceKey));
+    }
+  });
+
+  test('a second carrier that states a file again restates it over what the first one held, and the stage point behind the first carrier stays a point of the replay', () => {
+    const { rig, since, before } = liveTo(second + 1, second);
+    // The replay takes the epoch again, so the first carrier's restatement stands in it where it stood, and the second carrier's follows it.
+    const [again, restated, ...more] = restates(since);
+    assert.equal(more.length, 0);
+    assert.deepEqual(again.resources.map(({ resourceKey }) => resourceKey), [A]);
+    assert.deepEqual(restated.resources.map(({ resourceKey }) => resourceKey), [C], 'only the file whose content changed is restated; a.js and b.js hold what they held');
+    assert.deepEqual(restated.resources[0].fragments, fragmentsOf([sourceOf(first), sourceOf(second)], C));
+    assert.deepEqual(restated.removed, []);
+    const retained = stepsOfRecords(since);
+    const standing = standingUsages(log).filter(seq => seq < second).map(seq => `dsh:message:${log.events[seq].data.message.id}`);
+    assert.deepEqual(retained.map(({ id }) => id), standing, 'the head and the call behind the first carrier stand in the replay');
+    assert.deepEqual(rig.diagnostics, []);
+
+    // The call behind the first carrier is the same point it was when it was measured live: the usage and the identity are those of that call, it stands between the two restatements, and the evidence ahead of it is what stood ahead of it then.
+    const postId = standing[1];
+    const unplaced = ({ mainCallOrdinal: _ordinal, ...record }) => record;
+    const livePost = before.findIndex(record => record.type === 'step' && record.id === postId);
+    const replayedPost = since.findIndex(record => record.type === 'step' && record.id === postId);
+    assert.ok(livePost > 0 && replayedPost > 0, 'the call behind the first carrier is measured live and again in the replay');
+    assert.deepEqual(unplaced(since[replayedPost]), unplaced(before[livePost]), 'the same call with the same usage, model and time');
+    const [firstAt, secondAt] = since.flatMap((record, index) => (record.type === 'restate-resident' ? [index] : []));
+    assert.ok(firstAt < replayedPost && replayedPost < secondAt, 'the point stands between the restatement of the first carrier and that of the second');
+    const evidenceBefore = records => records.map(record => (record.type === 'step' ? unplaced(record) : record));
+    assert.deepEqual(evidenceBefore(since.slice(firstAt, replayedPost + 1)), evidenceBefore(before.slice(before.findLastIndex(record => record.type === 'restate-resident'), livePost + 1)),
+      'what was in place ahead of the point: the restatement, and the values of the files the effects touched');
+    // Behind it stand the effects of the calls the second carrier replaces, in the order they were made, and nothing else, until the restatement.
+    const effectsOf = records => records.filter(record => record.type === 'effect');
+    assert.deepEqual(typesOf(since.slice(replayedPost + 1, secondAt)).filter(type => type !== 'effect'), []);
+    assert.deepEqual(effectsOf(since.slice(replayedPost + 1, secondAt)), effectsOf(before.slice(livePost + 1)));
+  });
+
+  test('the live feed, a snapshot and a cold install of the log end in one state, and hold one view of the surface', () => {
+    const live = runLive(log, newStore(), { surfaced: true });
+    const store = live.store;
+    const snapshot = watch({ store: newStore(), surfaced: true });
+    snapshot.snapshot(log.events);
+    const cold = watch({ store, surfaced: true });
+    cold.snapshot(log.events);
+    const viewOf = watcher => JSON.parse(JSON.stringify([...watcher.surfaceView().heldPaths()].map(([path]) => [path, watcher.surfaceView().heldOf(path).lines])));
+    assert.deepEqual(stateOf(snapshot.watcher), stateOf(live.watcher));
+    assert.deepEqual(stateOf(cold.watcher), stateOf(live.watcher));
+    assert.deepEqual(viewOf(snapshot.watcher), viewOf(live.watcher));
+    assert.deepEqual(viewOf(cold.watcher), viewOf(live.watcher));
+    assert.ok(restates(live.ingested).length > 0 && restates(cold.ingested).length > 0, 'the restatement is what they agree on');
+
+    // A cold install keeps no reading of a file, so it values the call behind the first carrier over the lines the surface held at that call, not over what it holds at the end of the frame: the window of b.js the carrier wrote, as the live measurement of the same point saw it.
+    const postId = `dsh:message:${log.events[standingUsages(log).find(seq => seq > first)].data.message.id}`;
+    const valuesAtPost = (records) => {
+      const at = records.findIndex(record => record.type === 'step' && record.id === postId);
+      const ahead = records.slice(0, at);
+      return ahead.slice(ahead.findLastIndex(record => record.type === 'step') + 1).find(record => record.type === 'file-values');
+    };
+    const liveValues = valuesAtPost(live.ingested);
+    const coldValues = valuesAtPost(cold.ingested);
+    assert.ok(liveValues !== undefined && coldValues !== undefined, 'the point is valued where it is measured, live and in the cold install');
+    const windowOf = values => values.values.find(value => value.resourceKey === B);
+    assert.ok(windowOf(liveValues) !== undefined, 'b.js is among the files valued at the point');
+    assert.deepEqual(windowOf(coldValues), windowOf(liveValues), 'the cold value of b.js at the point is the window the live measurement saw');
   });
 });

@@ -1,4 +1,4 @@
-// dsh/src/client/monitor-files-model.js — the shared file-list model and view state for carried evidence, handoff reads and current file tiers.
+// dsh/src/client/monitor-files-model.js — the shared file-list model and view state for carried evidence, handoff reads, current file tiers and the line view of a seal's writes and prunes.
 import { NOT_AVAILABLE, PART_SEPARATOR } from './monitor-state.js';
 import { spanText, linesOf } from '../../../public/lib/fileRows.js';
 
@@ -236,32 +236,53 @@ function readNoteOf({ total }, t) {
 
 /**
  * One list for the handoff's recorded files and the current files. `tiersByPath` is keyed by the original path; omitting it treats every recorded line as already carried at A. A current file's `selectedLines` comes from the host, never from a client projection of its tier.
+ * `tierOf(file)` gives a file's own tier where one path can name two files, and, as `tiersByPath` does, marks `selectedLines`; a list that marks lines words what the marks mean as `note`, the wording of the current settings where it gives none.
  */
-export function readFilesOf(files, t, { tiersByPath } = {}) {
+export function readFilesOf(files, t, { tiersByPath, tierOf, note: marksNote } = {}) {
   const root = commonRoot(files.map(file => file.path));
+  const marked = tiersByPath !== undefined || tierOf !== undefined;
+  const tierFor = tierOf ?? (file => (tiersByPath === undefined ? 'A' : tiersByPath[file.path]));
   const items = files.map((file, at) => {
     const { total = null, runs = [], reason, selectedLines } = file;
     const id = `read:${at}`;
     const path = file.path.slice(root.length);
-    const tier = tiersByPath === undefined ? 'A' : tiersByPath[file.path];
+    const tier = tierFor(file);
     if (runLines(runs) === 0) {
       const note = reason === undefined ? { text: readNoteOf({ total }, t), tone: null }
         : reason === 'unavailable' ? { text: t('monitor.files.unavailable'), tone: 'err' }
           : stateNoteOf({ state: 'unreadable', reason }, t);
       return { ...plainItem(id, path, note.text, note.tone, false), tier };
     }
-    return { ...fileItem({ id, path, total, runs, withdrawn: [], verb: 'read', note: null }, t), tier, selectedLines: tiersByPath === undefined ? 'all' : selectedLines };
+    return { ...fileItem({ id, path, total, runs, withdrawn: [], verb: 'read', note: null }, t), tier, selectedLines: marked ? selectedLines : 'all' };
   });
   return {
     mode: 'read',
-    groups: items.length === 0 ? [] : [groupOf(tiersByPath === undefined ? 'read' : 'held', t, items)],
+    groups: items.length === 0 ? [] : [groupOf(marked ? 'held' : 'read', t, items)],
     summary: [
       { text: t('monitor.files.summary.files', { count: files.length }), tone: null },
       { text: t('monitor.files.lines', { count: files.reduce((sum, file) => sum + runLines(file.runs ?? []), 0) }), tone: null },
       { text: t('monitor.files.segments', { count: files.reduce((sum, file) => sum + (file.runs?.length ?? 0), 0) }), tone: null },
     ],
-    sub: [rootNoteOf(root, t), tiersByPath === undefined ? null : t('monitor.files.counted')].filter(part => part !== null).join(PART_SEPARATOR) || null,
+    sub: [rootNoteOf(root, t), marked ? (marksNote ?? t('monitor.files.counted')) : null].filter(part => part !== null).join(PART_SEPARATOR) || null,
     foot: [],
+  };
+}
+
+/**
+ * The line view of a seal's writes and prunes, `{ mode: 'selection', groups, summary, sub, foot }`, from the `carriedLines` of the `inner-monitor/call` detail: the files as the files page lists them, each under its own `displayPath`, with its own `tier` for the badge (none where it has none), its lines in `runs` and the written ones marked by `selectedLines`; then the skills, each a row worded by its `state`.
+ * A display path only names a file: two files shown under one are two items, so a tier is never looked up by path.
+ */
+export function selectionFilesOf({ files, skills }, t) {
+  const listed = readFilesOf(files.map(file => ({ ...file, path: file.displayPath })), t, { tierOf: file => file.tier ?? undefined, note: t('monitor.files.selection') });
+  const skillItems = skills.map(({ name, state }, at) => plainItem(`skills:${at}`, name, t(`monitor.files.skill.${state}`), null, false));
+  return {
+    ...listed,
+    mode: 'selection',
+    groups: [
+      ...(files.length === 0 ? [] : [groupOf('selection', t, listed.groups[0].items)]),
+      ...(skills.length === 0 ? [] : [groupOf('skills', t, skillItems)]),
+    ],
+    summary: skills.length === 0 ? listed.summary : [...listed.summary, { text: t('monitor.files.sub.skills', { count: skills.length }), tone: null }],
   };
 }
 

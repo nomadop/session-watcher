@@ -46,6 +46,6 @@ Options:
   // Dynamic import — only triggered when actually running as CLI.
   // esbuild inlines this for the bundle; in source-mode tests importing
   // only parseCliArgs, this code path is never reached.
-  const { runCli } = await import('../lib/cli.js');
+  const { runCli } = await import('./cli.js');
   await runCli({ ...args, version: VERSION });
 }

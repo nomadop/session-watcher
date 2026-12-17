@@ -1,7 +1,7 @@
 {
   "name": "session-watcher",
   "description": "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off by command without rewriting it.",
-  "version": "0.12.5",
+  "version": "0.13.0",
   "author": {
     "name": "nomad"
   },

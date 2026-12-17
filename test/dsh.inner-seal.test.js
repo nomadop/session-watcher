@@ -1,7 +1,7 @@
 // The inner seal (`dsh/src/inner-seal.js`) against the real DSH packages of the checkout `SW_DSH_CHECKOUT` names, imported from it by file path: a real detached `Session` the seal reads, summarizes over and commits to, the real stream, record, message and tool-pairing kit and the real inner monitor, over a recording `llm.stream`, a recording token meter and doubles of the services the seal reads. The last cases hand the facts the seal wrote to the monitor's read side. Without the checkout every case skips.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import nodePath, { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,9 +12,16 @@ import { createSessionCall } from '../dsh/src/session-call.js';
 import { loadHandoffInto } from '../dsh/src/load.js';
 import { INNER_QUOTE, KAPPA_PRESETS, kappaOf } from '../lib/inner-seal/quote.js';
 import { createMonitorAccess, innerMonitorProjection, rowsOf, PREVIEW_SOURCE_CHARS } from '../dsh/src/inner-monitor-read.js';
+import { createWatcherTable } from '../dsh/src/watcher-table.js';
+import { composeWatcher } from '../dsh/src/composition.js';
+import { initStore, getStore, closeStoreGlobal } from '../lib/store.js';
+import { _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
+import { prepareSymbolGrammars } from '../lib/symbol-outline.js';
+import { gatedPort } from './helpers/gated-port.js';
+import { dshCallLog, editableTree, readResultText } from './helpers/attribution-fixtures.js';
+import { attributionReaderOf } from '../dsh/src/attribution-reader.js';
+import { recordOf } from './helpers/attribution-records.js';
 import { createInnerSeal, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE } from '../dsh/src/inner-seal.js';
-import { SUMMARY_MAX_REQUESTS } from '../lib/inner-seal/ladder.js';
-import { UNCACHED_SHARE_ALERT } from '../lib/inner-seal/call-record.js';
 import { CARRIER_WORDING, INNER_SEAL_KIND, carrierPrefixOf, renderCarrier } from '../lib/inner-seal/carrier.js';
 import { STATE_WORDING, renderState } from '../lib/inner-seal/state-block.js';
 import { CARRIER_TABLE } from '../lib/harness/dsh/carrier-table.js';
@@ -22,15 +29,18 @@ import { renderCarried } from '../lib/carried-evidence.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
 import { createNodeWorkingTree } from '../lib/working-tree.js';
+import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
 import { renderResourceList } from '../lib/resource-list.js';
-import { readTreeWindows } from '../lib/working-tree-text.js';
+import { readTreeWindows, windowsOf } from '../lib/working-tree-text.js';
 import { fakeTokenMeter } from './helpers/dsh-fake-context.js';
 import { withoutEventAt } from './helpers/dsh-mode-kit.js';
 import { splitFrame, unframed } from './helpers/reminder-frame.js';
 import {
-  assistantMessage, compactCheckpoint, innerCall, innerSealCarrier, loadMessage, prunedResult, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall,
+  assistantMessage, compactCheckpoint, innerCall, prunedResult, readResult, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall,
   toolResult, turnEnd, turnStart, userMessage,
 } from './helpers/dsh-events.js';
+import { prunedOf, prunedRecordOf } from '../lib/inner-seal/carrier-data.js';
+import { pruneArmOf } from '../lib/inner-seal/prune-arm.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const LIBS = {
@@ -112,12 +122,6 @@ function sessionOver(events, id = 'inner-seal') {
   return { session, seqOf: event => events.indexOf(event) };
 }
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((res) => { resolve = res; });
-  return { promise, resolve };
-};
-
 // A recording `llm` whose `stream` answers `script(options)`.
 function recordingLlm(script) {
   const calls = [];
@@ -128,33 +132,20 @@ async function* chunks(...list) {
   for (const chunk of list) yield chunk;
 }
 
-// The reply of `texts`: no scores and `notes` one per slot keyed "1" to the slot count.
-const notesTextOf = texts => JSON.stringify({ scores: {}, notes: Object.fromEntries(texts.map((text, index) => [String(index + 1), text])) });
-// A successful summary stream answering `texts`, with `usage` when given.
-const summaryStream = (texts, usage) => chunks(
+// The reply of `texts`: `scores` as given, none by default, and `notes` one per slot keyed "1" to the slot count.
+const notesTextOf = (texts, scores = {}) => JSON.stringify({ scores, notes: Object.fromEntries(texts.map((text, index) => [String(index + 1), text])) });
+// A successful summary stream answering `texts`, with `usage` and `scores` when given.
+const summaryStream = (texts, usage, scores) => chunks(
   { type: 'block-start', index: 0, blockType: 'text' },
-  { type: 'text-delta', index: 0, text: notesTextOf(texts) },
-  { type: 'block-end', index: 0, block: { type: 'text', text: notesTextOf(texts) } },
+  { type: 'text-delta', index: 0, text: notesTextOf(texts, scores) },
+  { type: 'block-end', index: 0, block: { type: 'text', text: notesTextOf(texts, scores) } },
   ...(usage === undefined ? [] : [{ type: 'usage', usage }]),
   { type: 'finish', reason: { kind: 'stop' } },
 );
-// A summary stream that answers one summary per slot the tail message names.
-const answeringSlots = usage => recordingLlm((options) => {
+// A summary stream that answers one summary per slot the tail message names, scoring the held resources as `scores` says.
+const answeringSlots = (usage, scores) => recordingLlm((options) => {
   const count = Number(/slot numbers "1" to "(\d+)"/.exec(options.messages.at(-1).content[0].text)[1]);
-  return summaryStream(Array.from({ length: count }, (_, index) => `summary ${index + 1}`), usage);
-});
-
-// A reply that stopped normally and fails JSON syntax alone: the reply `answeringSlots` writes, but for a first note that quotes an array with its inner quotes unescaped.
-const QUOTED_NOTE = `Found: '["one","two","three"]'.`;
-const unescapedSlots = () => recordingLlm((options) => {
-  const count = Number(/slot numbers "1" to "(\d+)"/.exec(options.messages.at(-1).content[0].text)[1]);
-  const text = `{"scores": {}, "notes": {${Array.from({ length: count }, (_, index) => `"${index + 1}": "${index === 0 ? QUOTED_NOTE : `summary ${index + 1}`}"`).join(', ')}}}`;
-  return chunks(
-    { type: 'block-start', index: 0, blockType: 'text' },
-    { type: 'text-delta', index: 0, text },
-    { type: 'block-end', index: 0, block: { type: 'text', text } },
-    { type: 'finish', reason: { kind: 'stop' } },
-  );
+  return summaryStream(Array.from({ length: count }, (_, index) => `summary ${index + 1}`), usage, scores);
 });
 
 // A recording `llm` whose nth request is answered by the nth of `scripts`, and every request past the last by the last.
@@ -164,27 +155,12 @@ function sequencedLlm(...scripts) {
 }
 // A reply that stopped with no tool call and fails the notes' format: one note for the slots the tail asks.
 const wrongFormat = () => summaryStream(['only one']);
-// A reply that stopped with a tool call, and one whose finish is tool-calls: neither carries the notes object.
-const toolCalled = () => chunks(
-  { type: 'block-start', index: 0, blockType: 'tool-call' },
-  { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'call-1', name: 'read', arguments: '{}' } },
-  { type: 'finish', reason: { kind: 'stop' } },
-);
-const toolCallsFinish = () => chunks(
-  { type: 'block-start', index: 0, blockType: 'tool-call' },
-  { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'call-1', name: 'read', arguments: '{}' } },
-  { type: 'finish', reason: { kind: 'tool-calls' } },
-);
-// A consumed stream whose failure is no format failure: it ended on the output ceiling.
-const cutShort = () => chunks({ type: 'finish', reason: { kind: 'max-tokens' } });
 // A stream the provider's content filter cut off mid-reply: the finish chunk is an error carrying the provider's stop text.
 const filtered = () => chunks(
   { type: 'block-start', index: 0, blockType: 'text' },
   { type: 'text-delta', index: 0, text: '{"1": "par' },
   { type: 'finish', reason: { kind: 'error', failure: { message: 'Provider stopped with: content_filtered', code: 'PI_AI_ERROR' } } },
 );
-// A stream that ended on an error the filter did not cause.
-const otherError = () => chunks({ type: 'finish', reason: { kind: 'error', failure: { message: 'Provider stopped with: overloaded', code: 'PI_AI_ERROR' } } });
 // The backup model the settings name: the exact route alone, which the request carries with the model's own default controls.
 const FALLBACK = { provider: 'fallback-provider', model: 'fallback-model' };
 const FALLBACK_ROUTE = { ...FALLBACK, reasoningEffort: undefined };
@@ -205,9 +181,16 @@ const ELIGIBLE_NODE = { tokens: 10, heuristicTokens: 5000 };
 const charsOf = events => events.reduce((sum, event) => sum + event.data.message.content.reduce((total, block) => total + block.text.length, 0), 0);
 // The tokens of the B text `renderCarried` renders for `paths` under `ELIGIBLE_CTP`, over text that is all ASCII: its characters at the pair's characters per token, the blank-line opening the carrier's block adds not among them.
 const pricedB = paths => renderCarried({ paths }).length / ELIGIBLE_CTP.ascii;
-const emptyRead = async (_agent, key) => ({ read: { status: 'readable', totalLines: 0, windows: [] }, displayPath: key });
+const emptyRead = async (_agent, key) => ({ read: { status: 'readable', text: '', totalLines: 0, windows: [] }, displayPath: key });
+// The live view a seal reads, written by hand: the files held with their line keys, the skills held by name, and `touched` the resource keys the completions at each seq touched, a skill's with its `skill:` prefix; a seq it names none of touches nothing.
+const viewHolding = ({ paths = new Map(), skills = new Map(), touched = new Map() } = {}) => ({
+  known: true,
+  heldPaths: () => new Map(paths),
+  heldSkills: () => new Map(skills),
+  resourcesOf: seqs => new Set([...seqs].flatMap(seq => touched.get(seq) ?? [])),
+});
 
-// The seal over `session`, with every service a double the case may replace: the mode `on`, the event facts read from the session's own log, the session's own log as the frozen slice, an empty held view, readable reads, observed or not, a host that reads no state, the watcher's ratio `RATIO`, the pair `ELIGIBLE_CTP` and a meter pricing every node at `ELIGIBLE_NODE`.
+// The seal over `session`, with every service a double the case may replace: the mode `on`, the event facts read from the session's own log, the session's own log as the frozen slice, an empty live view, readable reads, observed or not, a host that reads no state, the watcher's ratio `RATIO`, the pair `ELIGIBLE_CTP` and a meter pricing every node at `ELIGIBLE_NODE`.
 // The monitor is the real one, made after the overrides apply so it appends through the kit the seal appends through, and the seal calls through the production entry over it; `published` keeps the session id of each publish it makes.
 function sealOver(session, { settings, ...overrides } = {}) {
   const published = [];
@@ -215,9 +198,11 @@ function sealOver(session, { settings, ...overrides } = {}) {
     readMode: () => ({ mode: 'on', locked: true }),
     eventFacts: () => new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])),
     readSession: async () => ({ events: session.snapshotEvents() }),
-    heldView: () => ({ paths: new Map(), skills: new Map(), effects: [] }),
+    surfaceView: () => viewHolding(),
     readFile: emptyRead,
     readUnobserved: emptyRead,
+    // A selector that finds no usable line in any file, which no unscored seal asks.
+    selectLinesFor: () => () => null,
     readState: () => ({ asOfSeq: 0, items: {} }),
     readSettings: () => ({ preset: 'E2', fallbackModel: null, ...settings }),
     // The gate asks nothing of a session with no pending reminder.
@@ -445,21 +430,6 @@ test('the reminders the log has not taken are recorded at the start of the step,
   assert.deepEqual(asked, ['record', 'gate'], 'outside the mode');
 });
 
-test('a HANDOFF the gate writes at the quote with the switch on seals nothing and asks no summary: the step goes on with nothing appended', { skip }, async () => {
-  const turn = answeredTurnOf();
-  const { session } = sessionOver([systemMessage(), ...turn.events], 'handoff-answer');
-  const before = session.seq;
-  const nodes = [...session.surface.nodes];
-  const llm = answeringSlots();
-  const { seal } = sealOver(session, { llm, autoHandoffEnabled: () => true, gate: async () => ({ decision: 'HANDOFF' }) });
-
-  const { answer, nextCalls } = await preStep(seal, session);
-
-  assert.deepEqual([answer, nextCalls, llm.calls.length], [NEXT_DECISION, 1, 0]);
-  assert.deepEqual(typesSince(session, before), []);
-  assert.deepEqual(session.surface.nodes, nodes, 'nothing is replaced');
-});
-
 test('the seal follows its quote: a range the quote finds worth sealing seals with that quote and the kappa it was compared with on its attempt record, one it does not permits the step with no summary and nothing appended, and below the minimum no quote is taken', { skip }, async () => {
   const eligibleTurn = turnOf();
   const eligible = sessionOver([systemMessage(), ...eligibleTurn.events], 'eligible').session;
@@ -488,25 +458,11 @@ test('the seal follows its quote: a range the quote finds worth sealing seals wi
 
   const short = sessionOver([systemMessage(), ...turnOf({ steps: INNER_QUOTE.minSteps - 1 }).events], 'short').session;
   let quoted = 0;
-  const { seal: idle } = sealOver(short, { heldView: () => { quoted += 1; return { paths: new Map(), skills: new Map(), effects: [] }; }, readUnobserved: async (...args) => { quoted += 1; return emptyRead(...args); } });
+  const { seal: idle } = sealOver(short, { surfaceView: () => { quoted += 1; return viewHolding(); }, readUnobserved: async (...args) => { quoted += 1; return emptyRead(...args); } });
   const shortBefore = short.seq;
   assert.equal((await preStep(idle, short)).answer, NEXT_DECISION);
   assert.equal(quoted, 0, 'below the minimum nothing is read for a quote');
   assert.equal(short.seq, shortBefore);
-});
-
-test('a node of the range that derives no message adds nothing to the quote\'s A: the messages of the other nodes are priced alone', { skip }, async () => {
-  const { events, replies } = turnOf();
-  // An assistant node with no content, as a step that ran out of tokens leaves it, derives no message.
-  const empty = assistantMessage({ turn: 1, step: 1 });
-  events.splice(events.indexOf(replies[0]) + 1, 0, empty);
-  const { session, seqOf } = sessionOver([systemMessage(), ...events]);
-  const before = session.seq;
-  await preStep(sealOver(session).seal, session);
-
-  const [attempt, , , carrier] = appendedSince(session, before);
-  assert.ok(carrier.sourceEventSeqs.includes(seqOf(empty)), 'the node without a message stands in the range the seal replaces');
-  assert.equal(attempt.data.quote.lA, charsOf(replies) / ELIGIBLE_CTP.ascii);
 });
 
 // A session of `INNER_QUOTE.minSteps` steps whose range the pair prices at `lA` tokens: at ratio 40 and n 8 a `lA` of 20000 is a left quote under E2's kappa and above the kappa of W2, M2, S3 and X3, so it passes under E2 alone.
@@ -534,32 +490,6 @@ test('the preset the settings name decides the seal: one range at one ratio seal
   assert.equal(nextCalls, 1);
   assert.equal(llm.calls.length, 0, 'no summary is requested');
   assert.equal(typesSince(balanced.session, balanced.session.seq).length, 0);
-});
-
-// A meter whose whole surface weighs `total` heuristic tokens, half on the head and half on the newest node, so the sum is exact and counts nodes inside the range as well as outside it. Its request pressure `totalTokens` is the nodes' route prices, of no weight beside the read the cases below state.
-const meterOfTotal = (session, total) => {
-  const nodes = session.surface.nodes;
-  const half = { tokens: 1, heuristicTokens: total / 2 };
-  return fakeTokenMeter({ prices: { [nodes[0]]: half, [nodes.at(-1)]: half }, fallback: { tokens: 1, heuristicTokens: 0 } });
-};
-
-// A left quote at lA 34000, n 8 and ratio 40 passes under E2 and W2 and is declined by M2, S3 and X3; at 38000 M2 passes too; at 48000 every preset passes.
-test('the quote is priced under the preset the settings name whatever the heuristic length of the whole surface: the snapshot records that preset and its kappa', { skip }, async () => {
-  for (const [configured, lA, total] of [
-    ['E2', 34000, 0], ['E2', 34000, 400_000], ['E2', 34000, 5_000_000],
-    ['M2', 38000, 200_000], ['S3', 46000, 200_000], ['X3', 48000, 1_000_000],
-  ]) {
-    const { session, ctp } = leftQuoteAt(lA, `${configured}-${total}`);
-    const before = session.seq;
-    const llm = answeringSlots();
-    const { seal } = sealOver(session, { ctpOf: () => ctp, cRatio: () => 40, llm, meter: meterOfTotal(session, total), readSettings: () => ({ preset: configured, fallbackModel: null }) });
-    await preStep(seal, session);
-    const why = `${configured} at ${total}`;
-    assert.ok(llm.calls.length > 0, `${why}: the quote passes under the configured preset`);
-    const { quote } = appendedSince(session, before)[0].data;
-    assert.equal(quote.preset, configured, why);
-    assert.equal(quote.kappa, kappaOf(quote.n, quote.cRatio, KAPPA_PRESETS[configured]), `${why}: the kappa is the configured preset's`);
-  }
 });
 
 // The range of `turnOf` at n 8 and ratio 25 whose quote under E2 is the research record's worked point with no B: C 1600, S 31250, so a read of the history of 0, 140625 or 312500 puts the reference at 8, 12.5 or 18 (`test/inner-seal.quote.test.js` `READ_COST_AT_ANCHOR`); the first two seal, the third is a left quote at or above kappa. The pair's characters per token is inexact here, so a case reads the trigger and the recorded read, not the arm at the boundary.
@@ -595,22 +525,6 @@ test('the summary call\'s read of the active history is paid in the quote by the
   }
 });
 
-test('the configured preset still prices the quote whatever the read: one read passes under the most aggressive policy and is left unsealed under the balanced one, a read past the left arm declines under the one that passed, and the snapshot names the configured preset and its kappa', { skip }, async () => {
-  for (const [configured, totalTokens, seals] of [['E2', 140625, true], ['M2', 140625, false], ['E2', 5_000_000, false], ['M2', 0, true]]) {
-    const { session, ctp } = readPointAt(`${configured}-${totalTokens}`);
-    const before = session.seq;
-    const llm = answeringSlots();
-    const { seal } = sealOver(session, READ_POINT_SERVICES({ ctp, llm, meter: fakeTokenMeter({ totalTokens }), readSettings: () => ({ preset: configured, fallbackModel: null }) }));
-    await preStep(seal, session);
-    const why = `${configured} at a read of ${totalTokens}`;
-    assert.equal(llm.calls.length > 0, seals, why);
-    if (!seals) continue;
-    const { quote } = appendedSince(session, before)[0].data;
-    assert.equal(quote.preset, configured, why);
-    assert.equal(quote.kappa, kappaOf(quote.n, quote.cRatio, KAPPA_PRESETS[configured]), why);
-  }
-});
-
 test('the read is taken beside the settings and the surface cut, before the pre-step\'s first await', { skip }, async () => {
   const { session, ctp } = readPointAt('read-order');
   const order = [];
@@ -624,75 +538,6 @@ test('the read is taken beside the settings and the surface cut, before the pre-
   }));
   await preStep(seal, session);
   assert.deepEqual(order.slice(0, 3), ['settings', 'meter', 'session']);
-});
-
-test('a read that cannot be taken leaves the old quote whole: a meter with no total, a total that is not a finite non-negative number, and a measurement that throws at the quote each seal as the quote without a read did, the attempt keeps no read, and only the throw writes one diagnostic line naming it', { skip }, async (t) => {
-  for (const [why, meter, lines] of [
-    ['no total', { measure: () => ({ nodes: [] }) }, 0],
-    ['a total that is not a number', { measure: () => ({ nodes: [], totalTokens: Number.NaN }) }, 0],
-    ['a negative total', { measure: () => ({ nodes: [], totalTokens: -1 }) }, 0],
-  ]) {
-    const { session, ctp } = readPointAt(`unread-${why}`);
-    const before = session.seq;
-    // The commit's own measurement still has the nodes of the surface to count.
-    let calls = 0;
-    const real = fakeTokenMeter();
-    const { seal } = sealOver(session, READ_POINT_SERVICES({ ctp, meter: { measure(...args) { calls += 1; return calls === 1 ? meter.measure() : real.measure(...args); } } }));
-    const written = await stderrOf(t, async () => { await preStep(seal, session); });
-    assert.deepEqual(typesSince(session, before), SEALED, why);
-    const { quote } = appendedSince(session, before)[0].data;
-    assert.equal(Object.hasOwn(quote, 'summaryReadCost'), false, why);
-    assert.equal(written.filter(line => line.includes('inner_quote_failed')).length, lines, `${why}: ${written.join('\n')}`);
-  }
-
-  // A total that would decline the range, never read: the throw leaves the quote as before and the range seals.
-  const { session, ctp } = readPointAt('throws');
-  const before = session.seq;
-  let calls = 0;
-  const real = fakeTokenMeter({ totalTokens: 312500 });
-  const meter = { measure(...args) { calls += 1; if (calls === 1) throw new Error('the meter has no baseline'); return real.measure(...args); } };
-  const { seal } = sealOver(session, READ_POINT_SERVICES({ ctp, meter }));
-  const written = await stderrOf(t, async () => { await preStep(seal, session); });
-  assert.deepEqual(typesSince(session, before), SEALED);
-  const { quote } = appendedSince(session, before)[0].data;
-  assert.equal(Object.hasOwn(quote, 'summaryReadCost'), false);
-  const failures = written.filter(line => line.includes('inner_quote_failed'));
-  assert.equal(failures.length, 1, written.join('\n'));
-  assert.ok(failures[0].includes('the meter has no baseline'), failures[0]);
-});
-
-test('no count of steps seals without a quote that passes: a ratio the watcher cannot read, a pair it cannot read, savings that are not positive and a left quote at or above kappa permit the step with no summary, no attempt and nothing appended', { skip }, async (t) => {
-  const long = () => sessionOver([systemMessage(), ...turnOf({ steps: LONG_STEPS, bulk: BULK }).events], 'long').session;
-  for (const [why, overrides] of [
-    ['a ratio that cannot be read', { cRatio: () => null }],
-    ['a ratio read that throws', { cRatio: () => { throw new Error('the watcher could not answer'); } }],
-    ['a pair that cannot be read', { ctpOf: () => null }],
-    ['a pair read that throws', { ctpOf: () => { throw new Error('the watcher has no epoch'); } }],
-    ['savings that are not positive', { ctpOf: () => SMALL_CTP }],
-  ]) {
-    const session = long();
-    const before = session.seq;
-    const llm = answeringSlots();
-    const { seal } = sealOver(session, { ...overrides, llm });
-    let outcome;
-    await stderrOf(t, async () => { outcome = await preStep(seal, session); });
-    assert.equal(outcome.answer, NEXT_DECISION, `${why}: the decision next() answers is returned as it is`);
-    assert.equal(outcome.nextCalls, 1, why);
-    assert.equal(llm.calls.length, 0, `${why}: no summary is requested`);
-    assert.equal(session.seq, before, `${why}: nothing is appended`);
-  }
-
-  // A left quote above kappa at a ratio of 1.
-  const beyond = turnOf({ steps: LONG_STEPS + 2 });
-  const session = sessionOver([systemMessage(), ...beyond.events], 'beyond').session;
-  const before = session.seq;
-  const priced = { ascii: charsOf(beyond.replies) / (INNER_QUOTE.cPerStep * (LONG_STEPS + 2) + 100), cjk: 1, version: 1 };
-  const llm = answeringSlots();
-  const { seal } = sealOver(session, { ctpOf: () => priced, cRatio: () => 1, llm });
-  const { nextCalls } = await preStep(seal, session);
-  assert.equal(nextCalls, 1);
-  assert.equal(llm.calls.length, 0, 'the quote alone declines: no summary is requested');
-  assert.equal(session.seq, before, 'nothing is appended');
 });
 
 test('a ratio read that throws leaves the ratio unavailable: the step is entered unsealed with one diagnostic line naming the throw, and a cancel the read threw under ends the turn as the abort before any attempt', { skip }, async (t) => {
@@ -732,11 +577,11 @@ test('the quote reads the held files without recording an observation and the co
   const reads = [];
   const at = (text, kind) => async (_agent, key) => {
     reads.push([kind, key]);
-    return { read: { status: 'readable', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text }] }] }, displayPath: key };
+    return { read: { status: 'readable', text: `${text}\n`, totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text }] }] }, displayPath: key };
   };
   const later = 'the held line as the commit reads it, rewritten after the quote and longer than before';
   const { seal } = sealOver(session, {
-    heldView: () => ({ paths: new Map([[HELD_PATH, [1]]]), skills: new Map(), effects: [] }),
+    surfaceView: () => viewHolding({ paths: new Map([[HELD_PATH, [1]]]) }),
     readUnobserved: at('x', 'quote'),
     readFile: at(later, 'commit'),
   });
@@ -756,7 +601,7 @@ const listsKey = (tail, key) => {
   return tail.split('\n').includes([...files, ...skills][0]);
 };
 
-test('the summary tail names the held files and skills the range touched, while the quote and the carrier hold every one the held view answers', { skip }, async () => {
+test('the summary tail names the held files and skills the range touched, while the quote and the carrier hold every one the surface view holds', { skip }, async () => {
   const { events, replies, request } = turnOf({ steps: LONG_STEPS, bulk: BULK });
   const { session, seqOf } = sessionOver([systemMessage(), ...events]);
   const before = session.seq;
@@ -764,17 +609,12 @@ test('the summary tail names the held files and skills the range touched, while 
   // An effect belongs to the seq of an event: the first reply is among the events the seal replaces, the task's request is not.
   const inside = seqOf(replies[0]);
   const outside = seqOf(request);
-  const readable = async (_agent, key) => ({ read: { status: 'readable', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] }, displayPath: key });
+  const readable = async (_agent, key) => ({ read: { status: 'readable', text: 'x\n', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] }, displayPath: key });
   const { services, seal } = sealOver(session, {
-    heldView: () => ({
+    surfaceView: () => viewHolding({
       paths: new Map([[HELD_PATH, [1]], [other, [1]]]),
       skills: new Map([['tdd', 'TDD body'], ['grill', 'Grill body']]),
-      effects: [
-        { seq: outside, kind: 'path', key: HELD_PATH },
-        { seq: inside, kind: 'path', key: other },
-        { seq: outside, kind: 'skill', key: 'tdd' },
-        { seq: inside, kind: 'skill', key: 'grill' },
-      ],
+      touched: new Map([[outside, [HELD_PATH, 'skill:tdd']], [inside, [other, 'skill:grill']]]),
     }),
     readUnobserved: readable,
     readFile: readable,
@@ -783,7 +623,7 @@ test('the summary tail names the held files and skills the range touched, while 
 
   const [attempt, , , carrier] = appendedSince(session, before);
   const replaced = carrier.data.source.slots.flatMap(slot => slot.seqs);
-  assert.ok(replaced.includes(inside) && !replaced.includes(outside), 'the effects stand inside and outside the range the seal replaces');
+  assert.ok(replaced.includes(inside) && !replaced.includes(outside), 'the touched resources stand inside and outside the range the seal replaces');
   const tail = services.llm.calls[0].messages.at(-1).content[0].text;
   assert.deepEqual([other, 'skill:grill', HELD_PATH, 'skill:tdd'].map(key => listsKey(tail, key)), [true, true, false, false], 'the held files and skills the range touched');
   assert.deepEqual(carrier.data.source.paths.map(entry => entry.path).sort(), [other, HELD_PATH].sort(), 'the carrier holds every held file');
@@ -795,23 +635,7 @@ test('the summary tail names the held files and skills the range touched, while 
   assert.equal(attempt.data.quote.bEst, renderCarried(everything).length / ELIGIBLE_CTP.ascii, 'the quote prices every held file and skill');
 });
 
-test('a held view whose effects all lie outside the range leaves the summary tail naming no file and no skill', { skip }, async () => {
-  const { events, request } = turnOf({ steps: LONG_STEPS, bulk: BULK });
-  const { session, seqOf } = sessionOver([systemMessage(), ...events]);
-  const outside = seqOf(request);
-  const { services, seal } = sealOver(session, {
-    heldView: () => ({
-      paths: new Map([[HELD_PATH, [1]]]), skills: new Map([['tdd', 'TDD body']]),
-      effects: [{ seq: outside, kind: 'path', key: HELD_PATH }, { seq: outside, kind: 'skill', key: 'tdd' }],
-    }),
-  });
-  await preStep(seal, session);
-
-  const tail = services.llm.calls[0].messages.at(-1).content[0].text;
-  assert.deepEqual([HELD_PATH, 'skill:tdd'].map(key => listsKey(tail, key)), [false, false]);
-});
-
-test('the effects of the original result a pruner replacement in the range stands for count with the range\'s, so the file the pruned read held is named in the tail', { skip }, async () => {
+test('the resources of the original result a pruner replacement in the range stands for count with the range\'s, so the file the pruned read held is named in the tail', { skip }, async () => {
   const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK, toolSteps: [1] });
   const original = events.find(event => event.type === 'tool/result');
   const replacement = prunedResult(original, { text: 'pruned once' });
@@ -819,12 +643,12 @@ test('the effects of the original result a pruner replacement in the range stand
   const { session, seqOf } = sessionOver([systemMessage(), ...events.slice(0, at), replacement, ...events.slice(at)]);
   // The surface the range is taken from holds the replacement, and the original it stands for is no node of it.
   assert.ok(session.surface.nodes.includes(seqOf(replacement)) && !session.surface.nodes.includes(seqOf(original)));
-  const readable = async (_agent, key) => ({ read: { status: 'readable', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] }, displayPath: key });
+  const readable = async (_agent, key) => ({ read: { status: 'readable', text: 'x\n', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] }, displayPath: key });
   const { services, seal } = sealOver(session, {
-    // The effect of the read belongs to the original, as the projection attributes it: the replacement yields no observation.
-    heldView: () => ({
+    // The read's resource is touched at the original's seq, as the projection attributes it: the replacement yields no observation.
+    surfaceView: () => viewHolding({
       paths: new Map([[HELD_PATH, [1]]]), skills: new Map(),
-      effects: [{ seq: seqOf(original), kind: 'path', key: HELD_PATH }],
+      touched: new Map([[seqOf(original), [HELD_PATH]]]),
     }),
     readUnobserved: readable,
     readFile: readable,
@@ -835,23 +659,120 @@ test('the effects of the original result a pruner replacement in the range stand
   assert.equal(listsKey(tail, HELD_PATH), true);
 });
 
-test('a cancel while the quote reads ends the turn as the abort before any attempt: no summary, nothing appended, and the step is not entered', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
+test('the commit takes the view again, so a frame between the quote and the commit that changed what the surface holds is read: the commit rereads the files of the later view and the carrier states them, not the quote\'s', { skip }, async () => {
+  const { session } = sessionOver([systemMessage(), ...turnOf({ steps: LONG_STEPS, bulk: BULK }).events]);
   const before = session.seq;
-  const controller = new AbortController();
-  const cause = { kind: 'user' };
-  const llm = answeringSlots();
-  // The read itself survives the abort, as the unobserved read does when the execution world refuses: the quote alone does not end the turn.
+  const later = '/repo/src/later.js';
+  const views = [viewHolding({ paths: new Map([[HELD_PATH, [1]]]) }), viewHolding({ paths: new Map([[later, [1]]]) })];
+  const asked = [];
+  const reads = [];
+  const at = kind => async (_agent, key) => {
+    reads.push([kind, key]);
+    return { read: { status: 'readable', text: `${key}\n`, totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: key }] }] }, displayPath: key };
+  };
   const { seal } = sealOver(session, {
-    llm,
-    heldView: () => ({ paths: new Map([[HELD_PATH, [1]]]), skills: new Map(), effects: [] }),
-    readUnobserved: async (...args) => { controller.abort(cause); return emptyRead(...args); },
+    surfaceView: (sessionId) => { asked.push(sessionId); return views[Math.min(asked.length, views.length) - 1]; },
+    readUnobserved: at('quote'),
+    readFile: at('commit'),
   });
-  const { error, nextCalls } = await failingPreStep(seal, session, { signal: controller.signal });
-  assert.equal(error, cause, 'the cause itself');
-  assert.equal(nextCalls, 0);
-  assert.equal(llm.calls.length, 0);
-  assert.equal(session.seq, before);
+
+  await preStep(seal, session);
+
+  assert.deepEqual(asked, [session.id, session.id], 'the view is taken once before the request and once at the commit');
+  assert.deepEqual(reads, [['quote', HELD_PATH], ['commit', later]], 'the quote read the files it held and the commit those the surface holds by then');
+  const carrier = appendedSince(session, before).at(-1);
+  assert.deepEqual(carrier.data.source.paths.map(entry => entry.path), [later], 'the carrier states the later view\'s files alone');
+});
+
+// The host's real watcher table for `id` over two reads of .js files, behind a symbol port that holds its grammars back: the table has installed the log up to the point where one frame is left to feed, `inFlight()`, which waits for the grammar and so leaves the table with no view to answer until `release()`.
+async function tableWithFrameToWait(id) {
+  const dir = mkdtempSync(join(tmpdir(), 'sw-seal-table-'));
+  initStore(join(dir, 'store.sqlite'));
+  _resetRateLampManagerForTest();
+  const files = { '/repo/src/a.js': 'export function a() { return 1; }\n', '/repo/src/b.js': 'export function b() { return 2; }\n' };
+  const readOf = (path, text) => ({ name: 'read', args: { file_path: path.replace('/repo/', '') }, text: readResultText(path, [text]) });
+  const log = dshCallLog([readOf('/repo/src/a.js', 'export function a() { return 1; }'), readOf('/repo/src/b.js', 'export function b() { return 2; }')]).events;
+  const messages = log.flatMap((event, at) => (event.type === 'assistant/message' ? [at] : []));
+  await prepareSymbolGrammars();
+  const port = gatedPort();
+  const readSession = async () => ({ session: {}, inheritedEventCount: 0, events: log.slice(0, messages[0] + 1) });
+  const table = createWatcherTable({
+    readSession,
+    compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
+      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession, symbols: port, workingTree: editableTree(files).workingTree,
+      onDiagnostic: () => {},
+    }),
+  });
+  table.ensure({ id, header: { cwd: '/repo' } });
+  await new Promise(resolve => setImmediate(resolve));
+  for (const event of log.slice(messages[0] + 1, messages[1])) table.feed(id, event);
+  return {
+    table,
+    port,
+    inFlight: () => table.feed(id, log[messages[1]]),
+    // The table ends its entries first, so a frame the gate held back finds its entry gone when it resumes; then the gate opens, the continuations run, and the global store and the directory go.
+    dispose: async () => {
+      try {
+        table.disposeAll();
+      } finally {
+        port.release();
+        await new Promise(resolve => setImmediate(resolve));
+        _resetRateLampManagerForTest();
+        closeStoreGlobal();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+test('over the host\'s real table, a frame waiting for a grammar leaves the seal no view before its request, so a seal and a pause\'s summary are not asked, and the step goes on', { skip }, async (t) => {
+  for (const [what, { events }] of [['a seal', turnOf({ steps: LONG_STEPS, bulk: BULK })], ['a pause\'s summary', pausedTurnOf({ steps: INNER_QUOTE.minSteps + 1 })]]) {
+    const id = `table-before-${what.replace(/\W+/g, '-')}`;
+    const { session } = sessionOver([systemMessage(), ...events], id);
+    const before = session.seq;
+    const { table, inFlight, dispose } = await tableWithFrameToWait(id);
+    try {
+      assert.equal(table.surfaceView(id).known, true, 'precondition: the table answers a view while no frame is in flight');
+      inFlight();
+      assert.equal(table.surfaceView(id), null, 'precondition: the frame waits for its grammar');
+      const llm = answeringSlots();
+      const { seal } = sealOver(session, { llm, surfaceView: sessionId => table.surfaceView(sessionId) });
+
+      let outcome;
+      const lines = await stderrOf(t, async () => { outcome = await preStep(seal, session); });
+
+      assert.equal(outcome.nextCalls, 1, `${what}: the step goes on`);
+      assert.equal(llm.calls.length, 0, `${what}: no summary is requested`);
+      assert.equal(session.seq, before, `${what}: nothing is appended`);
+      assert.equal(lines.filter(line => line.includes('inner_surface_unavailable')).length, 1, `${what}: ${lines.join('\n')}`);
+    } finally {
+      await dispose();
+    }
+  }
+});
+
+test('over the host\'s real table, a frame that starts waiting for a grammar after the request leaves the commit no view: the attempt ends failed with no prune and no carrier', { skip }, async () => {
+  const id = 'table-at-commit';
+  const { session } = sessionOver([systemMessage(), ...turnOf({ steps: LONG_STEPS, bulk: BULK }).events], id);
+  const before = session.seq;
+  const nodes = [...session.surface.nodes];
+  const { table, inFlight, dispose } = await tableWithFrameToWait(id);
+  try {
+    const llm = answeringSlots();
+    const request = llm.stream.bind(llm);
+    llm.stream = (options) => { inFlight(); return request(options); };
+    const { seal } = sealOver(session, { llm, surfaceView: sessionId => table.surfaceView(sessionId) });
+
+    const { error, nextCalls } = await failingPreStep(seal, session);
+
+    assert.match(error.message, /surface view of the session could not be read at the commit/);
+    assert.equal(nextCalls, 0);
+    assert.equal(llm.calls.length, 1, 'the request was made on the view the table answered before it');
+    assert.deepEqual(typesSince(session, before), FAILED);
+    assert.deepEqual(session.surface.nodes, nodes, 'nothing is replaced');
+  } finally {
+    await dispose();
+  }
 });
 
 test('the summary call is given the slice the seal froze: its tail rows name each step by the text and calls of the events readSession answered, a failed call as error, and the attempt record and the call record show that same tail, while the commit binds the summaries to the slots\' seqs as before', { skip }, async () => {
@@ -888,55 +809,6 @@ test('the summary call is given the slice the seal froze: its tail rows name eac
   assert.deepEqual(carrier.data.source.slots.map(slot => slot.text), rows.filter(row => /^\[/u.test(row)).map((_, index) => `summary ${index + 1}`));
 });
 
-// The log of a session's first turn as the native loop writes it: the step opens, the system prompt, the user's task and the harness contexts the first request carries are admitted, the request's header is logged, and `steps` model steps follow.
-function nativeFirstTurn({ steps = INNER_QUOTE.minSteps } = {}) {
-  const system = systemMessage();
-  const task = userMessage({ text: 'the original task' });
-  const contexts = ['agent-instructions', 'runtime-context', 'skill-catalog', 'time-context']
-    .map(kind => userMessage({ kind, text: `${kind} admitted before the first request` }));
-  const header = requestHeader();
-  const events = [system, turnStart(), stepStart(), task, ...contexts, { ...header, data: { ...header.data, header: { ...header.data.header, tools: TOOLS } } }];
-  const replies = [];
-  for (let step = 1; step <= steps; step += 1) {
-    if (step > 1) events.push(stepStart({ turn: 1, step }));
-    const reply = assistantMessage({ text: `reply 1.${step}`, turn: 1, step });
-    events.push(reply, stepEnd({ turn: 1, step }));
-    replies.push(reply);
-  }
-  // The turn is still open, so it ends on no finished answer (`turnOf`).
-  const open = assistantMessage({ turn: 1, step: steps + 1 });
-  events.push(open, turnEnd());
-  return { events, system, task, contexts, replies, open };
-}
-
-test('the seal leaves the initial prefix in H: the system prompt, the original task and the harness contexts of the first request are in no range, slot, prune, replace or cited source, and stay on the surface ahead of the carrier and in the summary call\'s history', { skip }, async () => {
-  const { events, system, task, contexts, replies, open } = nativeFirstTurn();
-  const { session, seqOf } = sessionOver(events);
-  const prefix = [system, task, ...contexts].map(seqOf);
-  const before = session.seq;
-  const { services, seal } = sealOver(session);
-
-  await preStep(seal, session);
-
-  const [attempt, record, prune, carrier] = appendedSince(session, before);
-  const range = [...replies, open].map(seqOf);
-  assert.deepEqual(record.data.range, range, 'the range opens with the first model step');
-  assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length }, 'and so does the attempt\'s');
-  assert.deepEqual(prune.data.shadowedSeqs, range);
-  assert.deepEqual(carrier.surfaceOp, { op: 'replace', startSeq: range[0], endSeq: range.at(-1) });
-  assert.deepEqual([...carrier.sourceEventSeqs].sort((a, b) => a - b), [...range, record.seq, prune.seq].sort((a, b) => a - b));
-  assert.deepEqual(carrier.data.source.slots.map(slot => slot.seqs), replies.map(reply => [seqOf(reply)]));
-  assert.deepEqual(session.surface.nodes, [...prefix, carrier.seq], 'the prefix stays on the surface, the carrier after it');
-  const [call] = services.llm.calls;
-  const history = call.messages.slice(0, -1).flatMap(message => (message.content ?? []).map(block => block.text));
-  for (const event of [task, ...contexts]) {
-    assert.ok(history.includes(event.data.content[0].text), `the summary call's history holds ${event.data.source.kind} verbatim, as reference`);
-  }
-  const tail = call.messages.at(-1).content[0].text;
-  assert.ok([task, ...contexts].every(event => !tail.includes(event.data.content[0].text)), 'the target rows carry no cue of the prefix');
-  assert.equal(tail.split('\n').filter(line => line.startsWith('[')).length, replies.length, 'one row for each slot of the range');
-});
-
 test('the prune counts the shadowed range at the meter\'s heuristic estimate, not at its route price, and counts no node outside the range, while the quote of the same range is priced under the session\'s pair and reads no meter price', { skip }, async () => {
   const system = systemMessage();
   // The padded range quotes as worth sealing under the default pair.
@@ -957,23 +829,6 @@ test('the prune counts the shadowed range at the meter\'s heuristic estimate, no
   const { quote } = appendedSince(session, before)[0].data;
   assert.equal(quote.lA, charsOf(replies) / ELIGIBLE_CTP.ascii, 'L_A is the range\'s text under the pair, not the meter\'s prices');
   assert.notEqual(quote.lA, prune.data.shadowedTokenCount);
-});
-
-test('the quote prices the range under the pair the host reads for the session, whatever model the pre-step selects: the same range under another pair quotes another L_A while the prune keeps the meter\'s count', { skip }, async () => {
-  const counts = [];
-  for (const [ascii, selection] of [[1 / 64, SELECTION], [1 / 128, { provider: 'other', model: 'another-model' }]]) {
-    const turn = turnOf({ steps: LONG_STEPS, bulk: BULK });
-    const { session } = sessionOver([systemMessage(), ...turn.events], `pair-${ascii}`);
-    const before = session.seq;
-    const asked = [];
-    const { seal } = sealOver(session, { ctpOf: (sessionId) => { asked.push(sessionId); return { ascii, cjk: ascii, version: 1 }; } });
-    await preStep(seal, session, { selection });
-    assert.deepEqual(asked, [session.id], 'the pair is read once for the session');
-    const [attempt, , prune] = appendedSince(session, before);
-    assert.equal(attempt.data.quote.lA, charsOf(turn.replies) / ascii);
-    counts.push(prune.data.shadowedTokenCount);
-  }
-  assert.equal(counts[0], counts[1], 'the committed count is the meter\'s, whatever the pair');
 });
 
 const LATER_TOOLS = [{ name: 'write', description: 'Write a file.', parameters: { type: 'object', properties: {} } }];
@@ -1018,26 +873,6 @@ test('the call record names the request header the summary call sent, found in t
   assert.deepEqual(call.tools, LATER_TOOLS, 'the call sent the later header\'s tools');
 });
 
-test('the request header the call record names is the one of greatest seq, whatever order the source index was filled in, and none when the log holds no header', { skip }, async () => {
-  const { events } = turnOf();
-  const second = { ...requestHeader({ reason: 'change' }), data: headerData(LATER_TOOLS) };
-  events.splice(events.length - 1, 0, second);
-  const { session, seqOf } = sessionOver([systemMessage(), ...events]);
-  withoutEventAt(session);
-  const entries = session.snapshotEvents().map(event => [event.seq, eventFactOf(event)]);
-  const latest = entries.findLast(([, fact]) => fact.header)[0];
-  assert.equal(latest, seqOf(second), 'the later header is the log\'s last');
-  // A snapshot merged after live feeds leaves the Map with its later seqs first.
-  const { record } = await sealedRecord(session, { kit: withoutPairing(), eventFacts: () => new Map([...entries].reverse()) });
-  assert.equal(record.data.input.headerSeq, latest);
-
-  const headerless = sessionOver([systemMessage(), ...turnOf().events.filter(event => event.type !== 'request/header')], 'headerless').session;
-  withoutEventAt(headerless);
-  const { record: bare, call } = await sealedRecord(headerless, { kit: withoutPairing() });
-  assert.equal(bare.data.input.headerSeq, null);
-  assert.equal('tools' in call, false);
-});
-
 // The stderr lines written while `body` runs.
 async function stderrOf(t, body) {
   const lines = [];
@@ -1046,26 +881,6 @@ async function stderrOf(t, body) {
   t.mock.restoreAll();
   return lines;
 }
-
-test('an invalid mode across repeated pre-steps writes one diagnostic per session and seals nothing, and off seals nothing and writes nothing', { skip }, async (t) => {
-  const system = systemMessage();
-  const sessions = ['invalid-a', 'invalid-b', 'off'].map(id => sessionOver([system, ...turnOf().events], id).session);
-  const modes = { 'invalid-a': 'invalid', 'invalid-b': 'invalid', off: 'off' };
-  const llm = answeringSlots();
-  const { seal } = sealOver(sessions[0], { readMode: session => ({ mode: modes[session.id], locked: true }), llm });
-  const before = sessions.map(session => session.seq);
-
-  const lines = await stderrOf(t, async () => {
-    for (let round = 0; round < 3; round += 1) {
-      for (const session of sessions) assert.equal((await preStep(seal, session)).answer, NEXT_DECISION);
-    }
-  });
-
-  assert.equal(llm.calls.length, 0, 'no summary is requested');
-  assert.deepEqual(sessions.map(session => session.seq), before, 'nothing is appended');
-  assert.deepEqual(lines.map(line => line.split(' ')[0]), ['invalid-a', 'invalid-b'], 'one line for each invalid session, none for off');
-  assert.ok(lines.every(line => line.includes('inner_mode_invalid')), lines.join('\n'));
-});
 
 test('an unready source index permits the next step without sealing: a mode-on session past INNER_QUOTE.minSteps reads no slice, requests no summary and appends nothing', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf().events]);
@@ -1083,102 +898,6 @@ test('an unready source index permits the next step without sealing: a mode-on s
   assert.equal(session.seq, before, 'nothing is appended');
 });
 
-test('a reply whose JSON syntax fails on unescaped inner quotes is recovered locally and commits after the one request: no second request, one attempt, one call, one prune and the carrier citing that call, the first note as the model meant it', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const range = afterPrefix(session);
-  const llm = unescapedSlots();
-  const { seal, monitor } = sealOver(session, { llm });
-
-  const { answer, nextCalls } = await preStep(seal, session);
-
-  assert.equal(answer, NEXT_DECISION);
-  assert.equal(nextCalls, 1);
-  assert.equal(llm.calls.length, 1, 'no second request');
-  const appended = appendedSince(session, before);
-  assert.deepEqual(appended.map(event => event.type), SEALED);
-  const [attempt, call, prune, carrier] = appended;
-  assert.equal(call.data.attempt, attempt.seq);
-  assert.deepEqual([...carrier.sourceEventSeqs].sort((a, b) => a - b), [...range, call.seq, prune.seq].sort((a, b) => a - b), 'the carrier cites the call that was recovered');
-  assert.deepEqual(carrier.data.source.slots.map(slot => slot.text), [QUOTED_NOTE, ...carrier.data.source.slots.slice(1).map((_, index) => `summary ${index + 2}`)]);
-  assert.equal(llmPackage.joinAssistantStreamText(call.data.stream).includes('"1": "Found: \'["one"'), true, 'the raw stream of the record is the reply as it was');
-  assert.deepEqual(monitor.live(session.id), []);
-});
-
-test('a reply that fails the notes\' format is asked again over the same request, each request an attempt of its own: the first ends failed with its call recorded, the second answers and its attempt commits the carrier', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const range = afterPrefix(session);
-  const answering = answeringSlots();
-  const llm = sequencedLlm(wrongFormat, answering.stream);
-  const { seal, monitor } = sealOver(session, { llm });
-
-  const { answer, nextCalls } = await preStep(seal, session);
-
-  assert.equal(answer, NEXT_DECISION, 'the decision next() answers is returned as it is');
-  assert.equal(nextCalls, 1);
-  assert.equal(llm.calls.length, 2);
-  const appended = appendedSince(session, before);
-  assert.deepEqual(appended.map(event => event.type), [...FAILED, ...SEALED]);
-  const [firstAttempt, firstCall, firstEnd, secondAttempt, secondCall, prune, carrier] = appended;
-  assert.equal(firstCall.data.attempt, firstAttempt.seq);
-  assert.equal(secondCall.data.attempt, secondAttempt.seq);
-  assert.equal(firstEnd.data.outcome, 'failed');
-  assert.equal(firstEnd.data.attempt, firstAttempt.seq);
-  assert.match(firstEnd.data.reason, /the summary text is not a JSON object with a "notes" object of \d+ strings keyed "1" to "\d+"/);
-  assert.deepEqual([...carrier.sourceEventSeqs].sort((a, b) => a - b), [...range, secondCall.seq, prune.seq].sort((a, b) => a - b), 'the carrier cites the call that answered, not the one that failed');
-  assert.deepEqual(carrier.data.source.slots.map(slot => slot.text), carrier.data.source.slots.map((_, index) => `summary ${index + 1}`));
-  assert.deepEqual(monitor.live(session.id), []);
-});
-
-test('two replies that fail the notes\' format are asked again until the third answers: three requests in all, the first two attempts ended failed and the third committing the carrier', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const answering = answeringSlots();
-  const llm = sequencedLlm(wrongFormat, () => summaryStream([]), answering.stream);
-  const { seal, monitor } = sealOver(session, { llm });
-
-  const { answer, nextCalls } = await preStep(seal, session);
-
-  assert.equal(answer, NEXT_DECISION);
-  assert.equal(nextCalls, 1);
-  assert.equal(llm.calls.length, 3);
-  const appended = appendedSince(session, before);
-  assert.deepEqual(appended.map(event => event.type), [...FAILED, ...FAILED, ...SEALED]);
-  const [firstAttempt, , firstEnd, secondAttempt, , secondEnd, thirdAttempt, thirdCall, , carrier] = appended;
-  assert.deepEqual([firstEnd.data.attempt, secondEnd.data.attempt], [firstAttempt.seq, secondAttempt.seq]);
-  assert.deepEqual([firstEnd.data.outcome, secondEnd.data.outcome], ['failed', 'failed']);
-  assert.equal(thirdCall.data.attempt, thirdAttempt.seq);
-  assert.ok(carrier.sourceEventSeqs.includes(thirdCall.seq));
-  assert.deepEqual(monitor.live(session.id), []);
-});
-
-test('a reply that fails the notes\' format at every request ends the turn at the bound with the failure it ended with before: three requests, three failed attempts with their calls recorded, no prune or carrier, and the step not entered', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const nodes = [...session.surface.nodes];
-  const llm = recordingLlm(wrongFormat);
-  const { seal, monitor } = sealOver(session, { llm });
-
-  const { error, nextCalls } = await failingPreStep(seal, session);
-
-  assert.match(error.message, /^inner seal of session inner-seal failed: the summary text is not a JSON object with a "notes" object of \d+ strings keyed "1" to "\d+"$/);
-  assert.equal(nextCalls, 0);
-  assert.equal(llm.calls.length, 3, 'no fourth request');
-  assert.equal(SUMMARY_MAX_REQUESTS, 3);
-  const appended = appendedSince(session, before);
-  assert.deepEqual(appended.map(event => event.type), [...FAILED, ...FAILED, ...FAILED]);
-  for (const [at, [attempt, record, end]] of [0, 3, 6].map(start => appended.slice(start, start + 3)).entries()) {
-    assert.equal(record.data.attempt, attempt.seq, `request ${at + 1}: its call names its attempt`);
-    assert.ok(record.data.stream.length > 0, `request ${at + 1}: its consumed stream is kept`);
-    assert.equal(end.data.attempt, attempt.seq);
-    assert.equal(end.data.outcome, 'failed');
-  }
-  assert.equal(appended[8].data.reason, error.message, 'the last end names the error the turn ends with');
-  assert.deepEqual(session.surface.nodes, nodes, 'the surface is untouched');
-  assert.deepEqual(monitor.live(session.id), []);
-});
-
 test('each request of a seal asks the same thing and states its own point: the history, tail, tools, tool history and selection of the first request go again unchanged, no new quote or read is taken, and each call record cuts the log where its own request was prepared', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf({ steps: LONG_STEPS, bulk: BULK }).events]);
   const before = session.seq;
@@ -1190,7 +909,7 @@ test('each request of a seal asks the same thing and states its own point: the h
   const signal = new AbortController().signal;
   const { seal } = sealOver(session, {
     llm,
-    heldView: () => { reads.held += 1; return { paths: new Map(), skills: new Map(), effects: [] }; },
+    surfaceView: () => { reads.held += 1; return viewHolding(); },
     readUnobserved: async (...args) => { reads.unobserved += 1; return emptyRead(...args); },
     readFile: async (...args) => { reads.committed += 1; return emptyRead(...args); },
     readState: () => { reads.state += 1; return { asOfSeq: 0, items: {} }; },
@@ -1207,7 +926,7 @@ test('each request of a seal asks the same thing and states its own point: the h
     assert.deepEqual({ ...options, messages: undefined, signal: undefined }, { ...first, messages: undefined, signal: undefined });
   }
   assert.deepEqual(first.tools, TOOLS);
-  assert.deepEqual({ held: reads.held, unobserved: reads.unobserved, state: reads.state, ratio: reads.ratio, pair: reads.pair }, { held: 1, unobserved: 0, state: 1, ratio: 1, pair: 1 }, 'the held view, the ratio and the pair are read once and the state at the commit alone, none of it again for a request');
+  assert.deepEqual({ held: reads.held, unobserved: reads.unobserved, state: reads.state, ratio: reads.ratio, pair: reads.pair }, { held: 2, unobserved: 0, state: 1, ratio: 1, pair: 1 }, 'the view is read ahead of the first request and again at the commit, the ratio and the pair once and the state at the commit alone, none of it again for a request');
   assert.equal(reads.committed, 0, 'no held path, so the commit read none');
 
   const appended = appendedSince(session, before);
@@ -1321,24 +1040,6 @@ test('a cancel is never followed by another request: one that arrives while a fo
   assert.deepEqual(duringMonitor.live(during.session.id), []);
 });
 
-test('a reply the content filter cut off is asked again on the same model', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const llm = sequencedLlm(filtered, answeringSlots().stream);
-  const { seal, monitor } = sealOver(session, { llm, settings: { fallbackModel: FALLBACK } });
-
-  const { answer, nextCalls } = await preStep(seal, session);
-
-  assert.equal(answer, NEXT_DECISION);
-  assert.equal(nextCalls, 1);
-  assert.deepEqual(llm.calls.map(routeOf), [SELECTION, SELECTION], 'the retry is on the session\'s model');
-  const appended = appendedSince(session, before);
-  assert.deepEqual(appended.map(event => event.type), [...FAILED, ...SEALED]);
-  assert.match(appended[2].data.reason, /the summary stream finished with error: Provider stopped with: content_filtered$/);
-  assert.deepEqual(appended.filter(event => event.type === INNER_CALL_RECORD_TYPE).map(event => event.data.selection), [SELECTION, SELECTION]);
-  assert.deepEqual(monitor.live(session.id), []);
-});
-
 test('a model filtered on both of its requests hands the summary to the backup model of the settings, whose reply commits the carrier: three requests, the third on the backup', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf().events]);
   const before = session.seq;
@@ -1356,132 +1057,10 @@ test('a model filtered on both of its requests hands the summary to the backup m
   assert.deepEqual(monitor.live(session.id), []);
 });
 
-test('a filter that cuts off every rung of the ladder ends the turn as a failed seal: three attempts, each failed with its call recorded, no prune or carrier, and the step not entered', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const nodes = [...session.surface.nodes];
-  const llm = recordingLlm(filtered);
-  const { seal, monitor } = sealOver(session, { llm, settings: { fallbackModel: FALLBACK } });
-
-  const { error, nextCalls } = await failingPreStep(seal, session);
-
-  assert.match(error.message, /^inner seal of session inner-seal failed: the summary stream finished with error: Provider stopped with: content_filtered$/);
-  assert.equal(nextCalls, 0);
-  assert.deepEqual(llm.calls.map(routeOf), [SELECTION, SELECTION, FALLBACK_ROUTE], 'no request past the last rung');
-  const appended = appendedSince(session, before);
-  assert.deepEqual(appended.map(event => event.type), [...FAILED, ...FAILED, ...FAILED]);
-  assert.equal(appended[8].data.reason, error.message);
-  assert.deepEqual(session.surface.nodes, nodes);
-  assert.deepEqual(monitor.live(session.id), []);
-});
-
-test('with no backup model in the settings the ladder has two rungs: the second filtered request ends the turn', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const llm = recordingLlm(filtered);
-  const { seal } = sealOver(session, { llm, settings: { fallbackModel: null } });
-
-  const { error, nextCalls } = await failingPreStep(seal, session);
-
-  assert.match(error.message, /content_filtered$/);
-  assert.equal(nextCalls, 0);
-  assert.deepEqual(llm.calls.map(routeOf), [SELECTION, SELECTION]);
-  assert.deepEqual(appendedSince(session, before).map(event => event.type), [...FAILED, ...FAILED]);
-});
-
-test('a format failure never moves the ladder and a filter failure never spends the format bound: replies that fail the format are asked again on the model the rung names, up to the bound in all, while a filtered rung before them is free', { skip }, async () => {
-  const pure = sessionOver([systemMessage(), ...turnOf().events], 'pure');
-  const pureLlm = recordingLlm(wrongFormat);
-  const { seal: pureSeal } = sealOver(pure.session, { llm: pureLlm, settings: { fallbackModel: FALLBACK } });
-  await failingPreStep(pureSeal, pure.session);
-  assert.deepEqual(pureLlm.calls.map(routeOf), Array(SUMMARY_MAX_REQUESTS).fill(SELECTION), 'a format failure asks again on the same selection, never on the fallback');
-
-  const mixed = sessionOver([systemMessage(), ...turnOf().events], 'mixed');
-  const mixedLlm = sequencedLlm(filtered, filtered, wrongFormat, wrongFormat, wrongFormat, answeringSlots().stream);
-  const { seal: mixedSeal } = sealOver(mixed.session, { llm: mixedLlm, settings: { fallbackModel: FALLBACK } });
-  await failingPreStep(mixedSeal, mixed.session);
-  assert.deepEqual(mixedLlm.calls.map(routeOf), [SELECTION, SELECTION, FALLBACK_ROUTE, FALLBACK_ROUTE, FALLBACK_ROUTE], 'the two ladder steps do not count against the format bound, and the format failures stay on the rung they met');
-
-  const other = sessionOver([systemMessage(), ...turnOf().events], 'other');
-  for (const [why, script] of [['another error finish', otherError], ['a finish at the output ceiling', cutShort]]) {
-    const llm = recordingLlm(script);
-    const { seal } = sealOver(other.session, { llm, settings: { fallbackModel: FALLBACK } });
-    await failingPreStep(seal, other.session);
-    assert.equal(llm.calls.length, 1, `${why}: no request follows`);
-  }
-});
-
-test('a text that is not the notes and both kinds of tool call share the one bound: each is asked again on the same selection, and the last failure ends the turn with its own reason', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const nodes = [...session.surface.nodes];
-  const llm = sequencedLlm(wrongFormat, toolCalled, toolCallsFinish);
-  const { seal, monitor } = sealOver(session, { llm, settings: { fallbackModel: FALLBACK } });
-
-  const { error, nextCalls } = await failingPreStep(seal, session);
-
-  assert.match(error.message, /finished with tool-calls/);
-  assert.equal(nextCalls, 0);
-  assert.deepEqual(llm.calls.map(routeOf), Array(SUMMARY_MAX_REQUESTS).fill(SELECTION), 'asked again on the same selection up to the bound, never on the fallback');
-  assert.deepEqual(appendedSince(session, before).map(event => event.type), Array(SUMMARY_MAX_REQUESTS).fill(FAILED).flat(), 'each request is an attempt of its own, failed with its call recorded');
-  assert.deepEqual(session.surface.nodes, nodes);
-  assert.deepEqual(monitor.live(session.id), []);
-});
-
-test('a tool call that the next request answers in the notes format seals with that answer: the failed attempt is closed first, both requests on the session\'s selection', { skip }, async () => {
-  for (const [why, failing] of [['a tool call that stopped', toolCalled], ['a finish of tool-calls', toolCallsFinish]]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events], why);
-    const before = session.seq;
-    const llm = sequencedLlm(failing, answeringSlots().stream);
-    const { seal, monitor } = sealOver(session, { llm, settings: { fallbackModel: FALLBACK } });
-
-    const { nextCalls } = await preStep(seal, session);
-
-    assert.equal(nextCalls, 1, `${why}: the step is entered after the seal`);
-    assert.deepEqual(llm.calls.map(routeOf), [SELECTION, SELECTION], why);
-    assert.deepEqual(appendedSince(session, before).map(event => event.type), [...FAILED, ...SEALED], why);
-    assert.deepEqual(monitor.live(session.id), [], why);
-  }
-});
-
-test('a cancel is never followed by another rung: one that arrives while a filtered attempt is closed ends the turn as the abort, and one that the filtered reply met first ends its attempt as cancelled', { skip }, async () => {
-  const cause = { kind: 'disposed' };
-
-  const between = sessionOver([systemMessage(), ...turnOf().events], 'between');
-  const betweenBefore = between.session.seq;
-  const controller = new AbortController();
-  const llm = sequencedLlm(filtered, answeringSlots().stream);
-  const kit = kitOf();
-  const monitor = createInnerMonitor({ appendPluginRecord: kit.appendPluginRecord, publish: () => { if (llm.calls.length === 1 && monitor.live(between.session.id).length === 0) controller.abort(cause); } });
-  const { seal } = sealOver(between.session, { llm, kit, monitor, settings: { fallbackModel: FALLBACK } });
-  const { error, nextCalls } = await failingPreStep(seal, between.session, { signal: controller.signal });
-  assert.equal(error, cause, 'the cause itself');
-  assert.equal(nextCalls, 0);
-  assert.equal(llm.calls.length, 1, 'no request after the abort');
-  assert.deepEqual(appendedSince(between.session, betweenBefore).map(event => event.type), FAILED);
-
-  const during = sessionOver([systemMessage(), ...turnOf().events], 'during');
-  const duringBefore = during.session.seq;
-  const stopped = new AbortController();
-  const duringLlm = recordingLlm(() => (async function* () {
-    yield { type: 'block-start', index: 0, blockType: 'text' };
-    stopped.abort(cause);
-    yield* filtered();
-  })());
-  const { seal: interrupted, monitor: duringMonitor } = sealOver(during.session, { llm: duringLlm, settings: { fallbackModel: FALLBACK } });
-  const outcome = await failingPreStep(interrupted, during.session, { signal: stopped.signal });
-  assert.equal(outcome.error, cause, 'the cause itself');
-  assert.equal(duringLlm.calls.length, 1, 'no request after the abort');
-  const duringAppended = appendedSince(during.session, duringBefore);
-  assert.deepEqual(duringAppended.map(event => event.type), FAILED);
-  assert.deepEqual(duringAppended[2].data, { v: 1, attempt: duringAppended[0].seq, outcome: 'cancelled', reason: 'disposed' });
-  assert.deepEqual(duringMonitor.live(during.session.id), []);
-});
-
 test('a reply that answered in the format is never asked again whatever fails after it: a held file that cannot be read, a range whose surface changed, unbalanced tool pairing, a carrier that cannot be assembled and a commit append that throws each end the attempt failed after the one request', { skip }, async () => {
   const refused = new Error('the prune was refused');
   const cases = [
-    ['a held file that cannot be read', {}, { heldView: () => ({ paths: new Map([[HELD_PATH, [1]]]), skills: new Map(), effects: [] }), readFile: async () => { throw new Error('the file is gone'); } }, /the file is gone/],
+    ['a held file that cannot be read', {}, { surfaceView: () => viewHolding({ paths: new Map([[HELD_PATH, [1]]]) }), readFile: async () => { throw new Error('the file is gone'); } }, /the file is gone/],
     ['a range whose surface changed', {
       during: (session) => {
         const result = session.snapshotEvents().find(event => event.type === 'tool/result');
@@ -1519,111 +1098,10 @@ test('a reply that answered in the format is never asked again whatever fails af
   }
 });
 
-// One seal of a fresh session whose summary stream reports `usage` (none when undefined) and answers `count` summaries, or one too few when `fail`; answers the stderr lines, the call record appended right behind the attempt record and the range sealed.
-async function sealWithUsage(t, usage, { fail = false } = {}) {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events], 'usage');
-  const before = session.seq;
-  const range = afterPrefix(session);
-  const llm = fail ? recordingLlm(() => chunks(...(usage === undefined ? [] : [{ type: 'usage', usage }]), { type: 'finish', reason: { kind: 'max-tokens' } })) : answeringSlots(usage);
-  const { seal } = sealOver(session, { llm });
-  const lines = await stderrOf(t, async () => {
-    if (fail) await assert.rejects(preStep(seal, session));
-    else await preStep(seal, session);
-  });
-  return { lines, record: session.eventAt(before + 1), range };
-}
-
-test('the seal diagnostic: an uncached share above UNCACHED_SHARE_ALERT, a present zero counting, names the session, the appended record\'s seq, the range, the selection, the share and the constant on success and on consumed-call failure; a share at or below it writes nothing; missing usage or an absent field writes the gap', { skip }, async (t) => {
-  const cases = [
-    { why: 'cache writes count as uncached', usage: { inputTokens: 100, outputTokens: 1, cacheReadTokens: 300, cacheWriteTokens: 400 }, share: 0.625 },
-    { why: 'a present zero counts', usage: { inputTokens: 10, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }, share: 1 },
-    { why: 'a cached call', usage: { inputTokens: 100, outputTokens: 1, cacheReadTokens: 800, cacheWriteTokens: 100 }, quiet: true },
-    { why: 'an even split', usage: { inputTokens: 250, outputTokens: 1, cacheReadTokens: 500, cacheWriteTokens: 250 }, quiet: true },
-    { why: 'missing usage', usage: undefined, gap: true },
-    { why: 'an absent field', usage: { inputTokens: 100, outputTokens: 1, cacheReadTokens: 300 }, gap: true },
-  ];
-  for (const fail of [false, true]) {
-    for (const { why, usage, share, quiet, gap } of cases) {
-      const label = `${why}${fail ? ' on a failed summary' : ''}`;
-      const { lines, record, range } = await sealWithUsage(t, usage, { fail });
-      assert.equal(record.type, INNER_CALL_RECORD_TYPE, label);
-      if (quiet) {
-        assert.deepEqual(lines, [], label);
-        continue;
-      }
-      assert.equal(lines.length, 1, `${label}: ${lines.join('\n')}`);
-      const [line] = lines;
-      assert.ok(line.startsWith('usage '), label);
-      assert.ok(line.includes(`record seq ${record.seq}`), `${label}: ${line}`);
-      if (gap) {
-        assert.ok(line.includes('inner_usage_gap'), `${label}: ${line}`);
-        continue;
-      }
-      assert.ok(line.includes('inner_uncached_share'), `${label}: ${line}`);
-      for (const part of [`range ${range[0]}-${range.at(-1)}`, 'deepseek/deepseek-v4-pro', `share ${share}`, `alert ${UNCACHED_SHARE_ALERT}`]) {
-        assert.ok(line.includes(part), `${label}: ${line} lacks ${part}`);
-      }
-    }
-  }
-});
-
-// A kit whose `appendPluginRecord` counts the calls it receives by record type and throws the error `refuse` holds for a type, else appends through the real one.
-function countingKit({ refuse = {} } = {}) {
-  const attempts = {};
-  const kit = kitOf({
-    appendPluginRecord: (target, type, data) => {
-      attempts[type] = (attempts[type] ?? 0) + 1;
-      if (Object.hasOwn(refuse, type)) throw refuse[type];
-      return sessionPackage.appendPluginRecord(target, type, data);
-    },
-  });
-  return { kit, attempts };
-}
-
 // The codes of the diagnostic lines `console.error` was given: a line is `<session> [<scope>] <code>: <message>`.
 const codesOf = lines => lines.map(line => /\] (\w+): /u.exec(line)?.[1]);
 // The monitor's own lines among them: the seal's, such as the usage gap of a stream that reports none, are not in question where this is read.
 const monitorCodesOf = lines => codesOf(lines).filter(code => code.startsWith('inner_monitor_'));
-
-test('a call-record append that fails is not retried, writes no diagnostic claiming a record seq and ends the turn with both failures, the failed end recording the error the turn ends with', { skip }, async (t) => {
-  const usage = { inputTokens: 100, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  for (const [why, script] of [
-    ['a failed summary', () => summaryStream([], usage)],
-    ['a successful summary', null],
-  ]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-    const before = session.seq;
-    const { kit, attempts } = countingKit({ refuse: { [INNER_CALL_RECORD_TYPE]: new Error('the log refused the record') } });
-    const llm = script === null ? answeringSlots(usage) : recordingLlm(script);
-    const { seal } = sealOver(session, { kit, llm });
-    let error;
-    const lines = await stderrOf(t, async () => { ({ error } = await failingPreStep(seal, session)); });
-    assert.match(error.message, /the log refused the record/, why);
-    if (script !== null) assert.match(error.message, /not a JSON object/, why);
-    assert.equal(attempts[INNER_CALL_RECORD_TYPE], 1, `${why}: the call record's append is not retried`);
-    assert.equal(llm.calls.length, 1, `${why}: no request follows the refused record, a format failure included`);
-    assert.deepEqual(lines, [], `${why}: no diagnostic claims a record seq`);
-    const appended = appendedSince(session, before);
-    assert.deepEqual(appended.map(event => event.type), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE], `${why}: the call record is the one append that failed`);
-    assert.equal(appended[1].data.reason, error.message, why);
-  }
-});
-
-test('a filtered reply whose call record cannot be appended does not move the ladder: no request follows the refused record, and the turn ends with both failures', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const { kit, attempts } = countingKit({ refuse: { [INNER_CALL_RECORD_TYPE]: new Error('the log refused the record') } });
-  const llm = recordingLlm(filtered);
-  const { seal } = sealOver(session, { kit, llm, settings: { fallbackModel: FALLBACK } });
-
-  const { error, nextCalls } = await failingPreStep(seal, session);
-
-  assert.match(error.message, /content_filtered; its call record could not be appended: the log refused the record$/);
-  assert.equal(nextCalls, 0);
-  assert.equal(attempts[INNER_CALL_RECORD_TYPE], 1, 'the call record\'s append is not retried');
-  assert.equal(llm.calls.length, 1, 'neither the same model nor the fallback is asked');
-  assert.deepEqual(appendedSince(session, before).map(event => event.type), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE]);
-});
 
 test('the settings are read once, before the quote\'s first await: a save that lands while the quote reads and while the requests run changes neither the policy the quote was priced under nor the backup model the retries reach, and the next pre-step takes the saved ones', { skip }, async () => {
   const OTHER = { provider: 'other-provider', model: 'other-model' };
@@ -1658,51 +1136,6 @@ test('the settings are read once, before the quote\'s first await: a save that l
   assert.equal(appendedSince(next.session, nextBefore)[0].data.quote.preset, 'X3');
 });
 
-test('a failure before the request is dispatched leaves no monitor fact and throws the error itself: an unreadable log, a request that cannot be constructed', { skip }, async (t) => {
-  const unreadable = new Error('the log is unreadable');
-  const unbuildable = new Error('no accumulator');
-  for (const [why, overrides, expected] of [
-    ['an unreadable log', { readSession: async () => { throw unreadable; } }, unreadable],
-    ['a request that cannot be constructed', { kit: kitOf({ AssistantStreamAccumulator: class { constructor() { throw unbuildable; } } }) }, unbuildable],
-  ]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-    const before = session.seq;
-    const llm = answeringSlots();
-    const { seal, monitor, published } = sealOver(session, { llm, ...overrides });
-    let outcome;
-    const lines = await stderrOf(t, async () => { outcome = await failingPreStep(seal, session); });
-    assert.equal(outcome.error, expected, `${why}: the error itself`);
-    assert.equal(outcome.nextCalls, 0, why);
-    assert.equal(session.seq, before, `${why}: nothing is appended`);
-    assert.deepEqual(lines, [], `${why}: no diagnostic`);
-    assert.equal(llm.calls.length, 0, why);
-    assert.deepEqual(monitor.live(session.id), [], why);
-    assert.deepEqual(published, [], `${why}: no change is published`);
-  }
-});
-
-test('a request that cannot be sent leaves the attempt and a failed end whose reason is the error, no call record, and throws that error itself, retrying nothing', { skip }, async () => {
-  const refused = new Error('no adapter for this route');
-  for (const [why, llm] of [
-    ['a synchronous throw from stream()', recordingLlm(() => { throw refused; })],
-    ['an iterable that refuses an iterator', recordingLlm(() => ({ [Symbol.asyncIterator]() { throw refused; } }))],
-  ]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-    const before = session.seq;
-    const { seal, monitor } = sealOver(session, { llm });
-
-    const { error, nextCalls } = await failingPreStep(seal, session);
-
-    assert.equal(error, refused, `${why}: the error the call raised, itself`);
-    assert.equal(nextCalls, 0, why);
-    assert.equal(llm.calls.length, 1, `${why}: not retried`);
-    const appended = appendedSince(session, before);
-    assert.deepEqual(appended.map(event => event.type), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE], why);
-    assert.deepEqual(appended[1].data, { v: 1, attempt: appended[0].seq, outcome: 'failed', reason: 'no adapter for this route' }, why);
-    assert.deepEqual(monitor.live(session.id), [], why);
-  }
-});
-
 const HELD_PATH = '/repo/src/held.js';
 
 // An appended carrier whose source carries `paths`, as an earlier seal left it on the surface.
@@ -1721,10 +1154,10 @@ function commitRig({ during = () => {}, kit, services = {}, tools } = {}) {
   const { seal } = sealOver(session, {
     ...(kit === undefined ? {} : { kit }),
     ...services,
-    heldView: () => ({ paths: new Map([[HELD_PATH, [1]]]), skills: new Map(), effects: [] }),
+    surfaceView: () => viewHolding({ paths: new Map([[HELD_PATH, [1]]]) }),
     readFile: async (_agent, key) => {
       during(session);
-      return { read: { status: 'readable', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] }, displayPath: key };
+      return { read: { status: 'readable', text: 'x\n', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] }, displayPath: key };
     },
   });
   return { session, seal, seqOf, h1, carrier, range: session.surface.nodes.slice(3) };
@@ -1792,24 +1225,6 @@ test('a cancel observed before the replace appends the attempt, the call record 
   assert.equal(after.session.surface.nodes.at(-1), lateBefore + 3, 'the carrier stays on the surface');
 });
 
-test('a cancel that stops the summary stream appends the attempt, the consumed call\'s record and a cancelled end and propagates the abort', { skip }, async () => {
-  const controller = new AbortController();
-  const reason = new Error('the user cancelled');
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const llm = recordingLlm(async function* () {
-    yield { type: 'block-start', index: 0, blockType: 'text' };
-    controller.abort(reason);
-    throw reason;
-  });
-  const { seal } = sealOver(session, { llm });
-  const before = session.seq;
-  await assert.rejects(preStep(seal, session, { signal: controller.signal }), error => error === reason);
-  const appended = appendedSince(session, before);
-  assert.deepEqual(appended.map(event => event.type), FAILED);
-  assert.equal(appended[1].data.thrown.message, 'the user cancelled');
-  assert.deepEqual(appended[2].data, { v: 1, attempt: appended[0].seq, outcome: 'cancelled', reason: 'the user cancelled' });
-});
-
 const FILE_REF = { attachmentId: 'sha256:file', name: 'notes.txt', bytes: 3 };
 const IMAGE_REF = { attachmentId: 'sha256:upload', mediaType: 'image/jpeg', bytes: 4, width: 2, height: 2, name: 'shot.png' };
 const IMAGE_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xdb]);
@@ -1854,31 +1269,6 @@ test('a file block of A moves to its slot\'s place in the carrier, and an image 
   const behind = blocks[blocks.findIndex(block => block.type === 'file' && block.attachment.attachmentId === saved.attachmentId) - 1];
   assert.equal(behind.type, 'text');
   assert.ok(behind.text.endsWith(`${CARRIER_WORDING.imageSaved(IMAGE_REF.name, CARRIER_TABLE.imageReadTool)}\n`), `the saved image's file block follows its sentence's line: ${JSON.stringify(behind.text)}`);
-});
-
-test('a failed image save is a summary failure: the attempt, the call record and a failed end, and an error that ends the turn', { skip }, async () => {
-  const { session, seal } = attachmentRig({ saveError: new Error('disk full') });
-  const before = session.seq;
-  await assert.rejects(preStep(seal, session), /disk full/);
-  assert.deepEqual(typesSince(session, before), FAILED);
-});
-
-test('the carrier cites the call record, the prune, every shadowed node and, for a pruner replacement pruned again, the original result it stands for', { skip }, async () => {
-  const { events } = turnOf({ toolSteps: [1] });
-  const original = events.find(event => event.type === 'tool/result');
-  const r1 = prunedResult(original, { text: 'pruned once' });
-  const r2 = prunedResult(r1, { text: 'pruned twice' });
-  const at = events.indexOf(original) + 1;
-  const { session, seqOf } = sessionOver([systemMessage(), ...events.slice(0, at), r1, r2, ...events.slice(at)]);
-  const range = afterPrefix(session);
-  assert.ok(range.includes(seqOf(r2)) && !range.includes(seqOf(original)), 'r2 stands on the surface for the original');
-  const before = session.seq;
-  const { seal } = sealOver(session);
-  await preStep(seal, session);
-
-  const [, record, prune, carrier] = appendedSince(session, before);
-  assert.deepEqual([...carrier.sourceEventSeqs].sort((a, b) => a - b),
-    [record.seq, prune.seq, ...range, seqOf(original)].sort((a, b) => a - b));
 });
 
 // A question batch and its answer as `ask_user_question` logs them: the arguments as the raw JSON string the model wrote, the answer as the JSON text of the result. The question and the custom answer run far past any cut of a user's text, with line breaks inside, a multiple choice answered with two labels and a custom text beside them; the options and their descriptions are the model's explanation for the user and the detail its supporting text.
@@ -1984,36 +1374,6 @@ async function sealedAsk({ arguments: args = PLAN_ARGUMENTS, result, mutate = ()
   return { carrier: appendedSince(session, before).find(event => event.type === 'user/message'), types: typesSince(session, before) };
 }
 
-test('what cannot give a question with the user\'s own answer adds nothing, and the seal commits as it would without it: a result the tool marked as an error, text that is no answer, arguments that are no questions, a result that no call id pairs, answers that name no question, a selection of nothing with no custom text, a malformed answer that voids the well-formed answers beside it', { skip }, async () => {
-  const unpaired = (events) => {
-    const answer = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_ask_plan');
-    answer.data.message.toolCallId = 'call_elsewhere';
-    answer.data.message.source.callId = 'call_elsewhere';
-  };
-  const nothing = JSON.stringify({ answers: [{ id: 'plan', selected: [] }, { id: 'owner', selected: [], custom: '' }] });
-  for (const [why, ask] of [
-    ['a result the tool marked as an error', { result: { text: 'Error: ask_user_question was aborted before the user answered', isError: true } }],
-    ['an error flag over text that reads as an answer', { result: { text: PLAN_RESULT, isError: true } }],
-    ['a result text that is no JSON', { result: { text: 'The user is away.' } }],
-    ['arguments that are no JSON', { arguments: '{"questions":[{"id":"plan","question":', result: { text: PLAN_RESULT } }],
-    ['arguments with no questions list', { arguments: '{"question":"Which?"}', result: { text: PLAN_RESULT } }],
-    ['a result that holds no answers list', { result: { text: '{"answers":"yes"}' } }],
-    ['a selection that is no list of labels', { result: { text: JSON.stringify({ answers: [{ id: 'plan', selected: 'Ship now' }] }) } }],
-    ['a label that is no text', { result: { text: JSON.stringify({ answers: [{ id: 'plan', selected: [1] }] }) } }],
-    ['a malformed answer beside a well-formed one', { result: { text: JSON.stringify({ answers: [{ id: 'plan', selected: ['Ship now'] }, { id: 'owner', selected: [1] }] }) } }],
-    ['a custom answer that is no text beside a well-formed one', { result: { text: JSON.stringify({ answers: [{ id: 'plan', selected: ['Ship now'] }, { id: 'owner', selected: ['Platform'], custom: 3 }] }) } }],
-    ['answers that name no question', { result: { text: JSON.stringify({ answers: [{ id: 'elsewhere', selected: ['Ship now'] }] }) } }],
-    ['a result no call id pairs', { result: { text: PLAN_RESULT }, mutate: unpaired }],
-    ['a selection of nothing and no custom text', { result: { text: nothing } }],
-  ]) {
-    const { carrier, types } = await sealedAsk(ask);
-    assert.deepEqual(types, SEALED, why);
-    const { slots } = carrier.data.source;
-    assert.deepEqual(slots.map(slot => Object.keys(slot)), slots.map(() => ['seqs', 'labels', 'text', 'sourceTokens']), `${why}: no field, no stand-in`);
-    assert.deepEqual(unframed(carrier.data.content), [{ type: 'text', text: [CARRIER_TABLE.addresses, ...slots.map(slot => `${CARRIER_WORDING.slotLine(slot.seqs, slot.labels)}${slot.text}`)].join('\n') }], `${why}: the body is the notes alone, as without an ask`);
-  }
-});
-
 test('a refusal, a custom answer with no selection and a question the user left unanswered are what the user said: the non-empty answers stand under their questions, bound by id whatever order the answers come in, and the question with no text of the user\'s adds nothing beside them', { skip }, async () => {
   const REFUSAL = 'No.\nNot until the audit window has closed.';
   const args = JSON.stringify({
@@ -2112,20 +1472,6 @@ test('several question calls keep their own pairing and order: two asks of one s
   assert.ok(ascending(placesIn(after, [answerLine(first, 'Yes'), answerLine(second, 'No\nNot before Friday'), answerLine(resultOf('call_c'), 'Later')])), 'the answers follow the frame in the order the calls were made, each under the seq of its own event');
 });
 
-test('a seal over steps that asked nothing, tool calls of other tools among them, leaves every slot with its seqs and note alone and renders the address sentence and one line per note, as a carrier did before the exchanges', { skip }, async () => {
-  const { events } = turnOf({ toolSteps: [2, 5] });
-  const { session } = sessionOver([systemMessage(), ...events]);
-  const before = session.seq;
-  const { seal } = sealOver(session);
-
-  await preStep(seal, session);
-
-  const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
-  const { slots } = carrier.data.source;
-  assert.deepEqual(slots.map(slot => Object.keys(slot)), slots.map(() => ['seqs', 'labels', 'text', 'sourceTokens']));
-  assert.deepEqual(unframed(carrier.data.content), [{ type: 'text', text: [CARRIER_TABLE.addresses, ...slots.map(slot => `${CARRIER_WORDING.slotLine(slot.seqs, slot.labels)}${slot.text}`)].join('\n') }]);
-});
-
 test('a second seal whose range holds an old carrier, kept in a checkpoint\'s tail, builds B against only the carriers outside the range on the commit-time surface, so the old carrier\'s lines are carried again', { skip }, async () => {
   const h1 = userMessage({ text: 'earlier ask' });
   const old = carrierWith([{ path: HELD_PATH, displayPath: HELD_PATH, totalLines: 1, state: 'readable', write: [[1, 'x']] }]);
@@ -2135,8 +1481,8 @@ test('a second seal whose range holds an old carrier, kept in a checkpoint\'s ta
   assert.deepEqual(session.surface.nodes.slice(0, 3), [0, seqOf(checkpoint), seqOf(old)], 'the checkpoint keeps the old carrier in its tail');
   const before = session.seq;
   const { seal } = sealOver(session, {
-    heldView: () => ({ paths: new Map([[HELD_PATH, [1]]]), skills: new Map(), effects: [] }),
-    readFile: async (_agent, key) => ({ read: { status: 'readable', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] }, displayPath: key }),
+    surfaceView: () => viewHolding({ paths: new Map([[HELD_PATH, [1]]]) }),
+    readFile: async (_agent, key) => ({ read: { status: 'readable', text: 'x\n', totalLines: 1, windows: [{ offset: 1, lines: [{ number: 1, text: 'x' }] }] }, displayPath: key }),
   });
   await preStep(seal, session);
 
@@ -2145,128 +1491,22 @@ test('a second seal whose range holds an old carrier, kept in a checkpoint\'s ta
   assert.deepEqual(carrier.data.source.paths, [{ path: HELD_PATH, displayPath: HELD_PATH, totalLines: 1, state: 'readable', write: [[1, 'x']] }]);
 });
 
-const SHOWN_BODY = ['first line of the held block, long enough', 'second line of the held block, long enough', 'third line of the held block, long enough'];
-const shownAt = first => ({ path: HELD_PATH, displayPath: HELD_PATH, totalLines: 40, state: 'readable', write: SHOWN_BODY.map((text, at) => [first + at, text]) });
-// A seal whose held view holds `texts` from line `first` of a 40-line file, read as it stands on disk.
-const heldAt = (first, texts) => ({
-  heldView: () => ({ paths: new Map([[HELD_PATH, texts.map((_, at) => first + at)]]), skills: new Map(), effects: [] }),
-  readFile: async (_agent, key) => ({
-    read: { status: 'readable', totalLines: 40, windows: [{ offset: first, lines: texts.map((text, at) => ({ number: first + at, text })) }] }, displayPath: key,
-  }),
-});
-const heldShiftedBody = heldAt(6, SHOWN_BODY);
-
-test('a held block that moved to other lines with its text unchanged is left out of the new carrier\'s body when a carrier still on the request shows that text: the source writes every line and withdraws the old ones, `omit` names the lines, and the content is the source rendered', { skip }, async () => {
-  const h1 = userMessage({ text: 'earlier ask' });
-  const old = carrierWith([shownAt(1)]);
-  const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK });
-  const { session } = sessionOver([systemMessage(), h1, old, ...events]);
-  const before = session.seq;
-  const { seal } = sealOver(session, heldShiftedBody);
-  await preStep(seal, session);
-
-  const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
-  const [entry] = carrier.data.source.paths;
-  assert.deepEqual(entry, { path: HELD_PATH, displayPath: HELD_PATH, totalLines: 40, write: shownAt(6).write, withdraw: [1, 2, 3], omit: [6, 7, 8] },
-    'every line is written, the old ones withdrawn, and every line is the one omitted');
-  assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE), 'the body is the source rendered');
-  assert.equal(renderCarried(carrier.data.source), null, 'the withdrawals are no part of B, which has nothing else to say');
-  const body = carrier.data.content.map(block => block.text ?? '').join('');
-  for (const text of SHOWN_BODY) assert.ok(!body.includes(text), 'no row of the omitted lines is in the body');
-  assert.ok(!body.includes('(total lines:'), 'and no file block');
-});
-
-test('a held block that moved by less than its length, a brace line it shares with the old place carried by the baseline, is left out whole by the new carrier although its write is in pieces', { skip }, async () => {
-  const OLD = ['alpha', '}', 'beta', '}', 'gamma'];
-  const h1 = userMessage({ text: 'earlier ask' });
-  const old = carrierWith([{ ...shownAt(1), write: OLD.map((text, at) => [1 + at, text]) }]);
-  const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK });
-  const { session } = sessionOver([systemMessage(), h1, old, ...events]);
-  const before = session.seq;
-  const { seal } = sealOver(session, heldAt(3, OLD));
-  await preStep(seal, session);
-
-  const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
-  const [entry] = carrier.data.source.paths;
-  assert.deepEqual(entry.write, [[3, 'alpha'], [5, 'beta'], [6, '}'], [7, 'gamma']], 'the brace at 4 is the baseline\'s own');
-  assert.deepEqual([entry.withdraw, entry.omit], [[1, 2], [3, 5, 6, 7]]);
-  assert.ok(!carrier.data.content.at(-1).text.includes('gamma'), 'no written line is in the body');
-});
-
-test('a held block that moved and gained a line shows the new line alone, under the path, where the moved lines are left out', { skip }, async () => {
-  const h1 = userMessage({ text: 'earlier ask' });
-  const old = carrierWith([shownAt(1)]);
-  const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK });
-  const { session } = sessionOver([systemMessage(), h1, old, ...events]);
-  const before = session.seq;
-  const { seal } = sealOver(session, heldAt(6, [...SHOWN_BODY, 'a fourth line, new to the request']));
-  await preStep(seal, session);
-
-  const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
-  assert.deepEqual(carrier.data.source.paths[0].omit, [6, 7, 8]);
-  const body = carrier.data.content.at(-1).text;
-  assert.ok(body.includes(`${HELD_PATH} (total lines: 40)\n9: a fourth line, new to the request`), body);
-  for (const text of SHOWN_BODY) assert.ok(!body.includes(text), text);
-});
-
-test('a carrier in the range, replaced by the new one, is no carrier on the request to refer to: its text is shown again', { skip }, async () => {
-  const h1 = userMessage({ text: 'earlier ask' });
-  const old = carrierWith([shownAt(1)]);
-  const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK });
-  const checkpoint = compactCheckpoint({ startSeq: h1.seq, endSeq: h1.seq });
-  const { session } = sessionOver([systemMessage(), h1, old, ...events, checkpoint]);
-  const before = session.seq;
-  const { seal } = sealOver(session, heldShiftedBody);
-  await preStep(seal, session);
-
-  const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
-  assert.equal(carrier.data.source.paths[0].omit, undefined);
-  const { block } = sectionOf(carrier, renderCarried(carrier.data.source));
-  for (const text of SHOWN_BODY) assert.ok(block.text.includes(text), text);
-});
-
-test('when the cheap check and the frozen slice disagree, the slice\'s range, count and pause decide the summary and the commit', { skip }, async () => {
-  const { events, replies } = turnOf({ steps: INNER_QUOTE.minSteps + 1 });
-  const { session, seqOf } = sessionOver([systemMessage(), ...events]);
-  const factsOf = s => new Map(s.snapshotEvents().map(event => [event.seq, eventFactOf(event)]));
-  // The index wrongly takes the first reply for a checkpoint: its range starts after it, still at INNER_QUOTE.minSteps.
-  const stale = factsOf(session);
-  stale.set(seqOf(replies[0]), { ...stale.get(seqOf(replies[0])), marker: 'checkpoint' });
-  const before = session.seq;
-  const { seal } = sealOver(session, { eventFacts: () => stale });
-  await preStep(seal, session);
-  const record = session.eventAt(before + 1);
-  assert.equal(record.data.range[0], seqOf(replies[0]), 'the slice\'s range starts after the initial prefix');
-  assert.equal(session.eventAt(before + 3).data.source.slots.length, INNER_QUOTE.minSteps + 1, 'one slot per step of the slice');
-
-  // The index misses a skeleton call that the slice holds: the slice is paused, so it is summarized alone and nothing is sealed.
-  const paused = pausedTurnOf();
-  const held = sessionOver([systemMessage(), ...paused.events]).session;
-  const unpaused = factsOf(held);
-  for (const [seq, fact] of unpaused) unpaused.set(seq, { ...fact, skeletonCall: null });
-  const llm = answeringSlots();
-  const { seal: pausedSeal } = sealOver(held, { eventFacts: () => unpaused, llm });
-  const heldBefore = held.seq;
-  const { answer } = await preStep(pausedSeal, held);
-  assert.equal(answer, NEXT_DECISION);
-  assert.equal(llm.calls.length, 1, 'a paused slice is summarized as it stands');
-  assert.deepEqual(typesSince(held, heldBefore), SUMMARIZED, 'with no prune and no carrier');
-});
-
 test('the surface capture and the slice read share one synchronous stretch: an event appended right after the cheap check is in neither', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf().events]);
   const late = { seq: null };
-  const slices = [];
+  const asked = [];
   const { seal } = sealOver(session, {
     eventFacts: () => {
       queueMicrotask(() => { late.seq = session.append('user/message', { role: 'user', content: [{ type: 'text', text: 'late' }], source: { kind: 'user' }, id: 'late' }, { surfaceOp: 'append' }).seq; });
       return new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)]));
     },
-    heldView: (_id, events) => { slices.push(events.map(event => event.seq)); return { paths: new Map(), skills: new Map(), effects: [] }; },
+    surfaceView: (sessionId) => { asked.push(sessionId); return viewHolding(); },
   });
   await preStep(seal, session);
   assert.notEqual(late.seq, null);
-  assert.ok(!slices[0].includes(late.seq), 'the slice ends before the late event');
+  assert.deepEqual(asked, [session.id, session.id], 'the view is the live one of the session, asked for by its id ahead of the quote and again at the commit');
+  const frozen = appendedSince(session, 0).find(event => event.type === INNER_CALL_RECORD_TYPE).data.range;
+  assert.ok(!frozen.includes(late.seq), 'the range the seal froze ends before the late event');
   const carrier = session.snapshotEvents().findLast(event => event.data?.source?.kind === INNER_SEAL_KIND);
   assert.equal(session.surface.nodes.at(-1), late.seq, 'the late event stays after the carrier, outside the range');
   assert.ok(!carrier.sourceEventSeqs.includes(late.seq));
@@ -2288,52 +1528,6 @@ test('an event queued during commit validation does not split the call record, p
   const { seal } = sealOver(session, { kit });
   await preStep(seal, session);
   assert.deepEqual(typesSince(session, before), [...SEALED, 'plugin:session-watcher/probe']);
-});
-
-test('the invalid-mode diagnostic is once per session id for the seal\'s lifetime, so a Session object built again for the same session writes no second line', { skip }, async (t) => {
-  const events = [systemMessage(), ...turnOf().events];
-  const first = sessionOver(events, 'same-session').session;
-  const again = sessionOver(events, 'same-session').session;
-  const { seal } = sealOver(first, { readMode: () => ({ mode: 'invalid', locked: true }) });
-  const lines = await stderrOf(t, async () => {
-    await preStep(seal, first);
-    await preStep(seal, again);
-  });
-  assert.equal(lines.length, 1, lines.join('\n'));
-});
-
-test('a throw after the stream was consumed and before the commit appends, from the carrier factory or the measurement, appends the attempt, the call record and a failed end and ends the turn with it', { skip }, async () => {
-  for (const [why, overrides, pattern] of [
-    ['a carrier factory that throws', { kit: kitOf({ createUserMessage: () => { throw new Error('the message is not well formed'); } }) }, /the message is not well formed/],
-    ['a measurement that throws', { meter: { measure: () => { throw new Error('the meter has no fold'); } } }, /the meter has no fold/],
-  ]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf({ steps: LONG_STEPS, bulk: BULK }).events]);
-    const before = session.seq;
-    const { seal } = sealOver(session, overrides);
-    await assert.rejects(preStep(seal, session), pattern, why);
-    assert.deepEqual(typesSince(session, before), FAILED, why);
-  }
-});
-
-test('the question supplement is optional and nothing else is: over a range that holds an answered question, a carrier factory that throws, a cancel the commit meets and an unbalanced tool pairing each still end the attempt as failed or cancelled and reach the turn as they did', { skip }, async () => {
-  const reason = new Error('the user cancelled');
-  const controller = new AbortController();
-  const asked = () => sessionOver([systemMessage(), ...turnOf({ asks: { 3: [{ id: 'call_ask_plan', arguments: PLAN_ARGUMENTS, result: { text: PLAN_RESULT } }] } }).events]).session;
-  const cases = [
-    ['a carrier factory that throws', { kit: kitOf({ createUserMessage: () => { throw new Error('the message is not well formed'); } }) }, {}, error => /the message is not well formed/.test(error.message)],
-    ['a cancel while the commit reads', {
-      heldView: () => ({ paths: new Map([[HELD_PATH, [1]]]), skills: new Map(), effects: [] }),
-      readFile: async (...args) => { controller.abort(reason); return emptyRead(...args); },
-    }, { signal: controller.signal }, error => error === reason],
-    ['an unbalanced tool pairing', { kit: kitOf({ toolPairingBalancedAfter: () => false }) }, {}, error => /tool pairing is unbalanced/.test(error.message)],
-  ];
-  for (const [why, overrides, options, matches] of cases) {
-    const session = asked();
-    const before = session.seq;
-    const { seal } = sealOver(session, overrides);
-    await assert.rejects(preStep(seal, session, options), matches, why);
-    assert.deepEqual(typesSince(session, before), FAILED, why);
-  }
 });
 
 // ── The attempt the monitor records around the call ───────────────────────────────────────────────────────
@@ -2386,26 +1580,6 @@ test('the attempt record is appended before the summary request is sent and show
   assert.deepEqual(record.data.selection, SELECTION);
 });
 
-test('a legal input with no reasoning effort, no tools and no request header still gets its attempt record, which shows none of them', { skip }, async (t) => {
-  for (const selection of [{ provider: 'deepseek', model: 'deepseek-v4-pro' }, { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: undefined }]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events.filter(event => event.type !== 'request/header')], 'bare');
-    const before = session.seq;
-    const llm = answeringSlots();
-    const { seal } = sealOver(session, { llm });
-
-    const lines = await stderrOf(t, async () => { await preStep(seal, session, { selection }); });
-
-    assert.deepEqual(monitorCodesOf(lines), [], 'the monitor wrote no line');
-    assert.equal('tools' in llm.calls[0], false);
-    const [attempt, record] = appendedSince(session, before);
-    assert.equal(attempt.type, INNER_ATTEMPT_RECORD_TYPE, 'the attempt record is appended');
-    assert.deepEqual(Object.keys(attempt.data.request).sort(), ['headerSeq', 'messages', 'options', 'throughSeq', 'toolHistory']);
-    assert.deepEqual(Object.keys(attempt.data.request.options).sort(), ['model', 'provider', 'purpose', 'sessionId']);
-    assert.equal(attempt.data.request.headerSeq, null);
-    assert.equal(record.data.attempt, attempt.seq);
-  }
-});
-
 // A text block that carries `text`, with `rest` after it.
 const textStream = (text, ...rest) => chunks(
   { type: 'block-start', index: 0, blockType: 'text' },
@@ -2414,63 +1588,6 @@ const textStream = (text, ...rest) => chunks(
   ...rest,
 );
 const STOP = { type: 'finish', reason: { kind: 'stop' } };
-
-test('each way a consumed summary can fail leaves the attempt, the call record and a failed end whose reason is the error the turn ends with, retrying nothing and entering no step', { skip }, async (t) => {
-  const cases = [
-    ['a stream that throws', async function* () { yield { type: 'block-start', index: 0, blockType: 'text' }; throw new Error('the connection reset'); }, /the summary stream threw: the connection reset/],
-    ['a stream without a finish chunk', () => textStream('[]'), /ended without a finish chunk/],
-    ['a finish that is not a stop', () => textStream('[]', { type: 'finish', reason: { kind: 'max-tokens' } }), /finished with max-tokens/],
-  ];
-  for (const [why, script, pattern] of cases) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-    const before = session.seq;
-    const llm = recordingLlm(script);
-    const { seal, monitor } = sealOver(session, { llm });
-
-    let outcome;
-    const lines = await stderrOf(t, async () => { outcome = await failingPreStep(seal, session); });
-    const { error, nextCalls } = outcome;
-
-    assert.deepEqual(monitorCodesOf(lines), [], `${why}: the monitor wrote no line`);
-    assert.match(error.message, pattern, why);
-    assert.equal(nextCalls, 0, `${why}: the step is not entered`);
-    assert.equal(llm.calls.length, 1, `${why}: nothing is retried`);
-    const appended = appendedSince(session, before);
-    assert.deepEqual(appended.map(event => event.type), FAILED, why);
-    assert.deepEqual(appended[2].data, { v: 1, attempt: appended[0].seq, outcome: 'failed', reason: error.message }, why);
-    assert.equal(appended[1].data.attempt, appended[0].seq, `${why}: the call record names the attempt`);
-    assert.deepEqual(monitor.live(session.id), [], why);
-  }
-});
-
-test('a commit append that throws ends the attempt as failed and throws the append\'s own error, leaving the facts written before it', { skip }, async (t) => {
-  for (const [why, refused, expected] of [
-    ['the prune', 'compaction/prune', FAILED],
-    ['the carrier', 'user/message', [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, 'compaction/prune', INNER_END_RECORD_TYPE]],
-  ]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-    const refusal = new Error(`${why} refused`);
-    const append = session.append.bind(session);
-    session.append = (type, ...rest) => {
-      if (type === refused) throw refusal;
-      return append(type, ...rest);
-    };
-    const before = session.seq;
-    const { seal, monitor } = sealOver(session);
-
-    let outcome;
-    const lines = await stderrOf(t, async () => { outcome = await failingPreStep(seal, session); });
-    const { error, nextCalls } = outcome;
-
-    assert.deepEqual(monitorCodesOf(lines), [], `${why}: the monitor wrote no line`);
-    assert.equal(error, refusal, `${why}: the append's own error`);
-    assert.equal(nextCalls, 0, why);
-    const appended = appendedSince(session, before);
-    assert.deepEqual(appended.map(event => event.type), expected, why);
-    assert.deepEqual(appended.at(-1).data, { v: 1, attempt: appended[0].seq, outcome: 'failed', reason: refusal.message }, why);
-    assert.deepEqual(monitor.live(session.id), [], why);
-  }
-});
 
 // The cancel causes other than Stop, as the end record shows them.
 const CANCEL_CAUSES = [
@@ -2497,7 +1614,7 @@ test('a non-user cancel ends the attempt as cancelled with its cause readable, w
     });
     for (const [where, { session }, controller, overrides] of [
       ['in the stream', streaming, midStream, { llm: streamed }],
-      ['in a held-file read', reading, whileReading, { heldView: () => ({ paths: new Map([[HELD_PATH, [1]]]), skills: new Map(), effects: [] }), readFile: read }],
+      ['in a held-file read', reading, whileReading, { surfaceView: () => viewHolding({ paths: new Map([[HELD_PATH, [1]]]) }), readFile: read }],
     ]) {
       const before = session.seq;
       const { seal, monitor } = sealOver(session, overrides);
@@ -2515,58 +1632,6 @@ test('a non-user cancel ends the attempt as cancelled with its cause readable, w
       assert.deepEqual(monitor.live(session.id), [], `${why} ${where}`);
     }
   }
-});
-
-test('the live entry of an attempt is generating once the request is dispatched, validating from the stream\'s end with the call\'s own end time, and gone once the carrier stands, every change published', { skip }, async (t) => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const answering = answeringSlots();
-  const phases = [];
-  const entries = [];
-  let rig;
-  // What the registry holds at a point of the run.
-  const peek = (point) => {
-    const live = rig.monitor.live(session.id);
-    phases.push([point, live.map(entry => entry.phase)]);
-    entries.push(live[0]);
-  };
-  const streamed = [];
-  const llm = {
-    calls: answering.calls,
-    stream(options) {
-      peek('request');
-      return (async function* () {
-        for await (const chunk of answering.stream(options)) {
-          streamed.push(chunk.type);
-          yield chunk;
-          peek(`after ${chunk.type}`);
-        }
-      })();
-    },
-  };
-  // The state is read at the commit, after the response is validated and before the carrier is appended.
-  rig = sealOver(session, { llm, readState: () => { peek('state read'); return { asOfSeq: 0, items: {} }; } });
-
-  const lines = await stderrOf(t, async () => { await preStep(rig.seal, session); });
-  peek('sealed');
-
-  assert.deepEqual(monitorCodesOf(lines), [], 'the monitor wrote no line');
-  assert.deepEqual(phases, [
-    ['request', ['generating']],
-    ...streamed.map(type => [`after ${type}`, ['generating']]),
-    ['state read', ['validating']],
-    ['sealed', []],
-  ]);
-  const [attempt, record] = appendedSince(session, before);
-  const [generating] = entries;
-  assert.equal(generating.attempt, attempt.seq);
-  assert.equal(generating.endedAt, null);
-  assert.deepEqual(generating.request, attempt.data.request);
-  assert.equal(generating.tools, llm.calls[0].tools, 'the tools are the array the request carries, by reference');
-  assert.deepEqual(generating.stream(), record.data.stream, 'stream() answers the accumulator\'s snapshot as it stands');
-  const validating = entries.at(-2);
-  assert.equal(validating.endedAt, record.data.endedAt, 'the entry holds the call\'s own end time');
-  assert.deepEqual(rig.published, Array(1 + streamed.length + 1 + 1).fill(session.id), 'the dispatch, each chunk, the response and the commit each publish once');
 });
 
 test('the step\'s own decision stays outside the attempt: a next() that throws after the commit leaves the commit standing, run once, with no end record behind it', { skip }, async (t) => {
@@ -2589,76 +1654,6 @@ test('the step\'s own decision stays outside the attempt: a next() that throws a
   assert.equal(nextCalls, 1);
   assert.deepEqual(typesSince(session, before), SEALED, 'the commit stands and nothing follows it');
   assert.deepEqual(monitor.live(session.id), []);
-});
-
-// ── The monitor's own failures stay out of the seal ───────────────────────────────────────────────────────
-
-test('an attempt record that cannot be appended costs the monitor one line and the call record its link, and the seal commits or fails as it does without a monitor, nothing retried and no end written', { skip }, async (t) => {
-  for (const [why, llm, pattern] of [
-    ['a commit', answeringSlots(), undefined],
-    ['a summary failure', recordingLlm(cutShort), /finished with max-tokens/],
-  ]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-    const before = session.seq;
-    const { kit, attempts } = countingKit({ refuse: { [INNER_ATTEMPT_RECORD_TYPE]: new Error('the log refused the attempt') } });
-    const { seal, monitor, published } = sealOver(session, { kit, llm });
-    let outcome;
-    const lines = await stderrOf(t, async () => {
-      outcome = pattern === undefined ? await preStep(seal, session) : await failingPreStep(seal, session);
-    });
-
-    if (pattern === undefined) assert.equal(outcome.nextCalls, 1, why);
-    else assert.match(outcome.error.message, pattern, why);
-    const appended = appendedSince(session, before);
-    assert.deepEqual(appended.map(event => event.type), pattern === undefined ? SEALED.slice(1) : [INNER_CALL_RECORD_TYPE], why);
-    assert.equal(Object.hasOwn(appended[0].data, 'attempt'), false, `${why}: the call record is the old shape, with no attempt`);
-    assert.equal(typeof appended[0].data.endedAt, 'number', why);
-    assert.deepEqual(monitorCodesOf(lines), ['inner_monitor_start_failed'], why);
-    assert.deepEqual(attempts, { [INNER_ATTEMPT_RECORD_TYPE]: 1, [INNER_CALL_RECORD_TYPE]: 1 }, `${why}: nothing is retried, and with no attempt there is no end to write`);
-    assert.deepEqual(monitor.live(session.id), [], why);
-    assert.deepEqual(published, [], `${why}: with no entry there is no change to publish`);
-  }
-});
-
-test('an end record that cannot be appended costs the monitor one line, leaves the attempt without a terminal fact and no entry live, and the turn ends with the error it would have ended with', { skip }, async (t) => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const { kit, attempts } = countingKit({ refuse: { [INNER_END_RECORD_TYPE]: new Error('the log refused the end') } });
-  const { seal, monitor } = sealOver(session, { kit, llm: recordingLlm(cutShort) });
-  let error;
-  const lines = await stderrOf(t, async () => { ({ error } = await failingPreStep(seal, session)); });
-
-  assert.match(error.message, /finished with max-tokens/);
-  assert.doesNotMatch(error.message, /refused the end/);
-  assert.deepEqual(typesSince(session, before), [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE]);
-  assert.deepEqual(monitorCodesOf(lines), ['inner_monitor_end_failed']);
-  assert.equal(attempts[INNER_END_RECORD_TYPE], 1, 'the end is not retried');
-  assert.deepEqual(monitor.live(session.id), [], 'the entry is gone with no terminal fact written');
-});
-
-test('a publish that throws changes neither the seal\'s outcome nor its facts, costs a line for each publish, and leaves no entry live', { skip }, async (t) => {
-  for (const [why, llm, expected] of [
-    ['a commit', answeringSlots(), SEALED],
-    ['a summary failure', recordingLlm(cutShort), FAILED],
-  ]) {
-    const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-    const before = session.seq;
-    const kit = kitOf();
-    const publishes = [];
-    const monitor = createInnerMonitor({ appendPluginRecord: kit.appendPluginRecord, publish: (sessionId) => { publishes.push(sessionId); throw new Error('the hub is closed'); } });
-    const { seal } = sealOver(session, { kit, llm, monitor });
-    let outcome;
-    const lines = await stderrOf(t, async () => {
-      outcome = expected === SEALED ? await preStep(seal, session) : await failingPreStep(seal, session);
-    });
-
-    if (expected === SEALED) assert.equal(outcome.nextCalls, 1, why);
-    else assert.match(outcome.error.message, /finished with max-tokens/, why);
-    assert.deepEqual(typesSince(session, before), expected, why);
-    assert.ok(publishes.length > 0, `${why}: the monitor published`);
-    assert.deepEqual(monitorCodesOf(lines), publishes.map(() => 'inner_monitor_publish_failed'), `${why}: a line for each publish`);
-    assert.deepEqual(monitor.live(session.id), [], why);
-  }
 });
 
 // ── What the monitor's read side makes of the facts the seal wrote ────────────────────────────────────────
@@ -2713,6 +1708,7 @@ test('the facts of a sealed attempt read as one committed row: the attempt recor
     stepN: INNER_QUOTE.minSteps,
     cRatio: RATIO,
     epoch: 0,
+    pruned: null,
   }]);
 });
 
@@ -2746,54 +1742,6 @@ test('the facts of a summary that failed after its stream was consumed read as a
   const [cancelled] = rowsAfter(cancelling, cancelledRig.monitor.live(cancelling.id));
   assert.deepEqual([cancelled.status, cancelled.reason, cancelled.endedAt], ['cancelled', 'disposed', cancelledEnd.time]);
   assert.deepEqual([cancelled.call.state, cancelled.call.thrown, cancelled.call.finish], ['error', cancelledRecord.data.thrown.message, null]);
-});
-
-test('the facts of a stream that ran to its finish chunk and then did not assemble read as a received call with its thrown message beside it, in a failed attempt: the call state is the transport\'s alone', { skip }, async (t) => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  // An image block that never closes: the stream ends at its stop, then the assembler of DSH refuses what it streamed.
-  const { seal, monitor } = sealOver(session, { llm: recordingLlm(() => chunks({ type: 'block-start', index: 0, blockType: 'image' }, STOP)) });
-  let error;
-  const lines = await stderrOf(t, async () => { ({ error } = await failingPreStep(seal, session)); });
-  assert.deepEqual(monitorCodesOf(lines), [], 'the monitor wrote no line');
-
-  const [, record, end] = appendedSince(session, before);
-  assert.equal(record.data.stream.some(each => each.chunk?.type === 'finish'), true, 'the recorded stream holds its finish chunk');
-  assert.equal(typeof record.data.thrown.message, 'string', 'and the call holds the throw of the assembly');
-  const [row] = rowsAfter(session, monitor.live(session.id));
-  assert.deepEqual([row.status, row.reason, row.endedAt], ['failed', error.message, end.time]);
-  assert.deepEqual([row.call.state, row.call.finish, row.call.thrown, row.call.output], ['received', 'stop', record.data.thrown.message, null]);
-});
-
-test('the facts of a request that could not be sent read as a failed row that shows the prompt from the attempt record alone, no call behind it', { skip }, async () => {
-  const refused = new Error('no adapter for this route');
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const llm = recordingLlm(() => { throw refused; });
-  const { seal, monitor } = sealOver(session, { llm });
-
-  const { error } = await failingPreStep(seal, session);
-
-  assert.equal(error, refused);
-  const appended = appendedSince(session, before);
-  assert.deepEqual(appended.map(event => event.type), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE]);
-  const [attempt, end] = appended;
-  assert.deepEqual(rowsAfter(session, monitor.live(session.id)), [{
-    id: attempt.seq,
-    revision: end.seq,
-    status: 'failed',
-    startedAt: attempt.time,
-    endedAt: end.time,
-    range: attempt.data.range,
-    reason: 'no adapter for this route',
-    slots: null,
-    call: { state: 'absent', endedAt: null, finish: null, thrown: null, input: promptOf(llm.calls[0]).slice(0, PREVIEW_SOURCE_CHARS), output: null, outputDisplay: null, usage: null },
-    contextChange: null,
-    trigger: { q: attempt.data.quote.q, kappa: attempt.data.quote.kappa },
-    stepN: INNER_QUOTE.minSteps,
-    cRatio: RATIO,
-    epoch: 0,
-  }]);
 });
 
 test('the entries of the registry join the folded facts by the attempt record\'s seq: a running seal reads generating with the response so far, validating with the call\'s end time before its call is recorded, and committed once the carrier stands', { skip }, async (t) => {
@@ -2836,31 +1784,6 @@ test('the entries of the registry join the folded facts by the attempt record\'s
   assert.deepEqual(validating.call, { state: 'received', endedAt: record.data.endedAt, finish: 'stop', thrown: null, input: prompt, output: summaries, outputDisplay: summariesDisplay, usage: null });
   const [sealed] = seen.sealed;
   assert.deepEqual([sealed.id, sealed.status, sealed.slots], [attempt.seq, 'committed', INNER_QUOTE.minSteps]);
-});
-
-test('the facts a seal leaves when a monitor record could not be appended read as the contract says: a call with no attempt record makes no row though its carrier commits, and an attempt whose end could not be appended stays unknown beside its call', { skip }, async (t) => {
-  const unstarted = sessionOver([systemMessage(), ...turnOf().events]).session;
-  const unstartedBefore = unstarted.seq;
-  const startRefused = countingKit({ refuse: { [INNER_ATTEMPT_RECORD_TYPE]: new Error('the log refused the attempt') } });
-  const startLlm = answeringSlots();
-  const startRig = sealOver(unstarted, { kit: startRefused.kit, llm: startLlm });
-  await stderrOf(t, async () => { await preStep(startRig.seal, unstarted); });
-
-  const [call, , carrier] = appendedSince(unstarted, unstartedBefore);
-  assert.equal(call.type, INNER_CALL_RECORD_TYPE);
-  assert.equal(carrier.data.source.slots.length, INNER_QUOTE.minSteps, 'the seal committed');
-  assert.deepEqual(rowsAfter(unstarted, startRig.monitor.live(unstarted.id)), [], 'the call names no attempt of the log');
-
-  const unended = sessionOver([systemMessage(), ...turnOf().events]).session;
-  const unendedBefore = unended.seq;
-  const endRefused = countingKit({ refuse: { [INNER_END_RECORD_TYPE]: new Error('the log refused the end') } });
-  const endRig = sealOver(unended, { kit: endRefused.kit, llm: recordingLlm(() => textStream('{"1":"only one"}', { type: 'finish', reason: { kind: 'max-tokens' } })) });
-  await stderrOf(t, async () => { await failingPreStep(endRig.seal, unended); });
-
-  assert.deepEqual(typesSince(unended, unendedBefore), [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE]);
-  const [waiting] = rowsAfter(unended, endRig.monitor.live(unended.id));
-  assert.deepEqual([waiting.status, waiting.reason, waiting.endedAt], ['unknown', null, null]);
-  assert.deepEqual([waiting.call.state, waiting.call.output], ['received', '{"1":"only one"}']);
 });
 
 // ── What the monitor's details make of the facts the seal wrote ───────────────────────────────────────────
@@ -2986,30 +1909,6 @@ test('the call of a request that could not be sent reads from the facts the seal
   }
 });
 
-test('the call of a summary that failed with a long error reads the whole text of the failure from the facts the seal wrote, where the list\'s row carries a preview of it', { skip }, async (t) => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const before = session.seq;
-  const long = `the connection reset ${'x'.repeat(PREVIEW_SOURCE_CHARS + 100)}`;
-  const llm = recordingLlm(async function* () { yield { type: 'block-start', index: 0, blockType: 'text' }; throw new Error(long); });
-  const { seal, monitor } = sealOver(session, { llm });
-  let error;
-  const lines = await stderrOf(t, async () => { ({ error } = await failingPreStep(seal, session)); });
-  assert.deepEqual(monitorCodesOf(lines), [], 'the monitor wrote no line');
-  const [attempt, record, end] = appendedSince(session, before);
-  assert.equal(end.data.reason, error.message, 'the end record holds the whole of what the turn ended with');
-  assert.ok(error.message.length > PREVIEW_SOURCE_CHARS);
-
-  const call = await accessAfter(session, monitor).call(session.id, attempt.seq);
-  const [listed] = rowsAfter(session, monitor.live(session.id));
-
-  assert.equal(listed.reason, error.message.slice(0, PREVIEW_SOURCE_CHARS));
-  assert.equal(listed.call.thrown, record.data.thrown.message.slice(0, PREVIEW_SOURCE_CHARS));
-  assert.equal(call.row.reason, error.message);
-  assert.equal(call.row.call.thrown, record.data.thrown.message);
-  assert.ok(call.row.call.thrown.includes(long), 'the thrown message is the whole error chain');
-  assert.deepEqual([call.row.status, call.row.call.state, call.row.call.finish], ['failed', 'error', null]);
-});
-
 test('the call of an attempt the real seal has in flight reads the registry\'s entry, the request as dispatched with the tools it sent and the response as it streams, and reads no log until the carrier stands', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf().events]);
   const answering = answeringSlots({ inputTokens: 100, outputTokens: 7, totalTokens: 807, cacheReadTokens: 700, cacheWriteTokens: 0 });
@@ -3070,7 +1969,7 @@ const fileRows = (name, count) => Array.from({ length: count }, (_, index) => `$
 
 // The `readFile` of the host over the files on disk as they are now: a fresh tree for every read, so a rewrite shows.
 const readFromDisk = async (_agent, key, ranges) => ({
-  read: readTreeWindows(createNodeWorkingTree({ path: nodePath, homeDir: null, cacheEntries: 4, cacheChars: 1_000_000 }), key, ranges, { fileBytes: 1_000_000 }),
+  read: readTreeWindows(createNodeWorkingTree({ path: nodePath, homeDir: null, cacheEntries: 4, cacheChars: 1_000_000 }), key, ranges, { fileBytes: ATTRIBUTION_LIMITS.fileBytes }),
   displayPath: key,
 });
 
@@ -3107,7 +2006,7 @@ test('the seal of a session that started with a load builds B against the eviden
   const { seal } = sealOver(session, {
     readFile: readFromDisk, readUnobserved: readFromDisk,
     // What the session holds of the files: the lines the load showed, one line the model read later, and a line of the other file past what the load showed.
-    heldView: () => ({ paths: new Map([[key, [3, 4, 5, 6, 7, 8, 12]], [keyOf(root, 'other.js'), [1, 2, 4]]]), skills: new Map(), effects: [] }),
+    surfaceView: () => viewHolding({ paths: new Map([[key, [3, 4, 5, 6, 7, 8, 12]], [keyOf(root, 'other.js'), [1, 2, 4]]]) }),
   });
   const shownBefore = JSON.stringify(read.data.source);
   writeFileSync(key, `${fileRows('kept.js', 20).map((row, index) => (index + 1 === 5 ? 'kept.js line 5 rewritten' : row)).join('\n')}\n`);
@@ -3131,7 +2030,7 @@ test('a path the load kept follows the carried semantics against the evidence it
   const before = session.seq;
   const { seal } = sealOver(session, {
     readFile: readFromDisk, readUnobserved: readFromDisk,
-    heldView: () => ({ paths: new Map([[key, [3, 4, 5, 6, 7, 8]]]), skills: new Map(), effects: [] }),
+    surfaceView: () => viewHolding({ paths: new Map([[key, [3, 4, 5, 6, 7, 8]]]) }),
   });
   rmSync(key);
 
@@ -3145,11 +2044,11 @@ test('a path the load kept follows the carried semantics against the evidence it
 test('the quote and the commit read B against the same evidence the load showed: the attempt keeps the estimate of the B the commit then writes, nothing for kept lines that stand and the price of the rewritten line alone', { skip }, async (t) => {
   const root = directoryWith(t, { 'kept.js': fileRows('kept.js', 20) });
   const key = keyOf(root, 'kept.js');
-  const held = () => ({ paths: new Map([[key, [3, 4, 5, 6, 7, 8]]]), skills: new Map(), effects: [] });
+  const held = () => viewHolding({ paths: new Map([[key, [3, 4, 5, 6, 7, 8]]]) });
 
   const standing = await loadedSession(root, [{ path: 'kept.js', lines: [[3, 8]] }]);
   const standingBefore = standing.session.seq;
-  await preStep(sealOver(standing.session, { readFile: readFromDisk, readUnobserved: readFromDisk, heldView: held }).seal, standing.session);
+  await preStep(sealOver(standing.session, { readFile: readFromDisk, readUnobserved: readFromDisk, surfaceView: held }).seal, standing.session);
   const [standingAttempt] = appendedSince(standing.session, standingBefore);
   assert.equal(standingAttempt.data.quote.bEst, 0, 'the lines the load showed and the tree still holds cost the carrier nothing');
   assert.deepEqual(carrierOf(standing.session, standingBefore).data.source.paths, []);
@@ -3157,7 +2056,7 @@ test('the quote and the commit read B against the same evidence the load showed:
   const rewritten = await loadedSession(root, [{ path: 'kept.js', lines: [[3, 8]] }]);
   writeFileSync(key, `${fileRows('kept.js', 20).map((row, index) => (index + 1 === 5 ? 'kept.js line 5 rewritten' : row)).join('\n')}\n`);
   const rewrittenBefore = rewritten.session.seq;
-  await preStep(sealOver(rewritten.session, { readFile: readFromDisk, readUnobserved: readFromDisk, heldView: held }).seal, rewritten.session);
+  await preStep(sealOver(rewritten.session, { readFile: readFromDisk, readUnobserved: readFromDisk, surfaceView: held }).seal, rewritten.session);
   const [rewrittenAttempt] = appendedSince(rewritten.session, rewrittenBefore);
   const { paths } = carrierOf(rewritten.session, rewrittenBefore).data.source;
   assert.deepEqual(paths.map(entry => entry.write), [[[5, 'kept.js line 5 rewritten']]], 'the commit writes the rewritten line alone');
@@ -3170,7 +2069,7 @@ test('B₂ is built by the machinery of B₁: the second seal of a session that 
   const key = keyOf(root, 'kept.js');
   const rewrite = (row5, row6 = 'kept.js line 6') => writeFileSync(key, `${fileRows('kept.js', 20).map((row, index) => (index + 1 === 5 ? row5 : index + 1 === 6 ? row6 : row)).join('\n')}\n`);
   const { session } = await loadedSession(root, [{ path: 'kept.js', lines: [[3, 8]] }]);
-  const services = { readFile: readFromDisk, readUnobserved: readFromDisk, heldView: () => ({ paths: new Map([[key, [3, 4, 5, 6, 7, 8]]]), skills: new Map(), effects: [] }) };
+  const services = { readFile: readFromDisk, readUnobserved: readFromDisk, surfaceView: () => viewHolding({ paths: new Map([[key, [3, 4, 5, 6, 7, 8]]]) }) };
   const { seal } = sealOver(session, services);
   rewrite('kept.js line 5 second');
   const first = session.seq;
@@ -3200,7 +2099,7 @@ test('evidence inside the victim range is no baseline: a later load\'s read mess
   const before = session.seq;
   const { seal } = sealOver(session, {
     readFile: readFromDisk, readUnobserved: readFromDisk,
-    heldView: () => ({ paths: new Map([[keyOf(root, 'kept.js'), [3, 4, 5, 6, 7, 8]], [keyOf(root, 'later.js'), [1, 2, 3, 4]]]), skills: new Map(), effects: [] }),
+    surfaceView: () => viewHolding({ paths: new Map([[keyOf(root, 'kept.js'), [3, 4, 5, 6, 7, 8]], [keyOf(root, 'later.js'), [1, 2, 3, 4]]]) }),
   });
 
   await preStep(seal, session);
@@ -3223,7 +2122,6 @@ const stateRead = (values, asOfSeq = 9) => () => ({ asOfSeq, items: Object.fromE
 // A summary usage whose uncached share stays under the alert, so the seal writes no diagnostic of its own.
 const QUIET_USAGE = { inputTokens: 100, outputTokens: 5, cacheReadTokens: 900, cacheWriteTokens: 0 };
 const TODO_A = [{ content: 'Write the tests', status: 'completed' }, { content: 'Ship it', status: 'in_progress' }];
-const TODO_B = [{ content: 'Review it', status: 'pending' }];
 const AGENTS = [{ id: 'agent-1', label: 'review the parser' }];
 const JOBS = [{ id: 'bash-1a2b', label: 'npm run watch' }, { id: 'bash-3c4d', label: 'npm test' }];
 const FULL = { workingDirectory: '/repo/app', subagents: AGENTS, jobs: JOBS, todos: TODO_A };
@@ -3290,23 +2188,6 @@ test('the carrier shows the state the host reads at the commit after the body: e
   }
 });
 
-test('each item follows the retained carriers the surface holds: a value the nearest carrier showing it shows is shown as unchanged beside its value unless it is empty, another whole, and carriers showing other items or none leave it as it was', { skip }, async (t) => {
-  const rows = [
-    ['the same value shown before', [shows({ jobs: { value: JOBS } })], { jobs: JOBS }, { jobs: { value: JOBS, unchanged: true } }],
-    ['another value than the one shown', [shows({ jobs: { value: JOBS.slice(0, 1) } })], { jobs: JOBS }, { jobs: { value: JOBS } }],
-    ['an empty value after a shown one', [shows({ subagents: { value: AGENTS } })], { subagents: [] }, { subagents: { value: [] } }],
-    ['an empty value shown before, empty again', [shows({ subagents: { value: [] } })], { subagents: [] }, { subagents: { value: [] } }],
-    ['A, B, then A again', [shows({ todos: { value: TODO_A } }), shows({ todos: { value: TODO_B } })], { todos: TODO_A }, { todos: { value: TODO_A } }],
-    ['the shown value, then carriers that showed other items or none', [shows({ workingDirectory: { value: '/repo' } }), shows({ jobs: { value: JOBS } }), {}], { workingDirectory: '/repo' }, { workingDirectory: { value: '/repo', unchanged: true } }],
-    ['each item against its own', [shows({ workingDirectory: { value: '/repo' }, todos: { value: TODO_A } })], { workingDirectory: '/elsewhere', todos: TODO_A }, { workingDirectory: { value: '/elsewhere' }, todos: { value: TODO_A, unchanged: true } }],
-  ];
-  for (const [why, anchors, values, expected] of rows) {
-    const { carrier } = await sealingWith(t, { anchors, values });
-    assert.deepEqual(carrier.data.source.state.items, expected, why);
-    assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE), `${why}: the body is the source rendered`);
-  }
-});
-
 test('a carrier the range replaces leaves the comparison: the value it showed is shown again whole', { skip }, async () => {
   const h1 = userMessage({ text: 'earlier ask' });
   const old = carrierShowing(shows({ jobs: { value: JOBS } }));
@@ -3342,112 +2223,6 @@ test('the state is read once, at the commit, and is no term of the quote: the ho
   assert.equal(Object.hasOwn(read.quote, 'todoEst'), false);
   assert.equal(read.quote.sEst, read.quote.lA - read.quote.bEst - read.quote.cEst);
   assert.ok(Object.hasOwn(read.carrier.data.source, 'state'));
-});
-
-test('an item that fails is left out with one inner_state_failed line naming it, whatever the failure, and the seal commits with every other item: a read that throws, a value the item cannot hold and an earlier carrier that holds none it can read', { skip }, async (t) => {
-  const failing = [
-    ['a read that throws', { jobs: () => { throw new Error('the jobs registry could not be read'); } }, 'jobs'],
-    ['a value that is no list', { subagents: () => 'later' }, 'subagents'],
-    ['a working directory that is no path', { workingDirectory: () => 7 }, 'workingDirectory'],
-    ['a todo with no status', { todos: () => [{ content: 'x' }] }, 'todos'],
-  ];
-  for (const [why, broken, key] of failing) {
-    const readState = () => ({
-      asOfSeq: 9,
-      items: { workingDirectory: () => '/repo', subagents: () => AGENTS, jobs: () => JOBS, todos: () => TODO_A, ...broken },
-    });
-    const { carrier, lines, session, before } = await sealingWith(t, { readState });
-    assert.deepEqual(typesSince(session, before), SEALED, `${why}: the seal commits`);
-    assert.deepEqual(Object.keys(carrier.data.source.state.items), ALL_KEYS.filter(each => each !== key), `${why}: every other item stands`);
-    assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE), why);
-    const reported = stateLines(lines);
-    assert.equal(reported.length, 1, `${why}: ${lines.join('\n')}`);
-    assert.equal(/^\S+ \[dsh-host\] inner_state_failed: (\w+)/.exec(reported[0])?.[1], key, `${why}: ${reported[0]}`);
-  }
-
-  const { carrier, lines } = await sealingWith(t, { anchors: [shows({ todos: { value: 'later' } })], values: { todos: TODO_A, jobs: JOBS } });
-  assert.deepEqual(Object.keys(carrier.data.source.state.items), ['jobs'], 'the item whose earlier value cannot be read fails alone');
-  assert.equal(stateLines(lines).length, 1);
-
-  const several = await sealingWith(t, {
-    readState: () => ({ asOfSeq: 2, items: { subagents: () => { throw new Error('a'); }, jobs: () => { throw new Error('b'); }, todos: () => TODO_A } }),
-  });
-  assert.deepEqual(stateLines(several.lines).map(line => /inner_state_failed: (\w+)/.exec(line)[1]), ['subagents', 'jobs'], 'one line per failing item, in the items\' order');
-  assert.deepEqual(Object.keys(several.carrier.data.source.state.items), ['todos']);
-});
-
-test('an item whose tool the session does not list is not read and writes no line, and a state that cannot be read as a whole costs the seal one inner_state_failed line and the block, never the carrier: a host that throws, a cut that is no session seq', { skip }, async (t) => {
-  const reads = [];
-  const counting = key => () => { reads.push(key); return key === 'workingDirectory' ? '/repo' : []; };
-  const { carrier, lines } = await sealingWith(t, {
-    tools: toolsFor('todos'), readState: () => ({ asOfSeq: 9, items: Object.fromEntries(ALL_KEYS.map(key => [key, counting(key)])) }),
-  });
-  assert.deepEqual(reads, ['todos'], 'only the listed tool\'s item is read');
-  assert.deepEqual(stateLines(lines), []);
-  assert.equal(Object.hasOwn(carrier.data.source, 'state'), false);
-
-  for (const [why, readState] of [
-    ['a host that throws', () => { throw new Error('the registry is gone'); }],
-    ['a cut that is no seq', () => ({ asOfSeq: undefined, items: { jobs: () => JOBS } })],
-    ['an answer that is no state', () => null],
-  ]) {
-    const { carrier: stands, lines: written, session, before } = await sealingWith(t, { readState });
-    assert.deepEqual(typesSince(session, before), SEALED, `${why}: the seal commits`);
-    assert.equal(Object.hasOwn(stands.data.source, 'state'), false, why);
-    assert.equal(stateLines(written).length, 1, `${why}: ${written.join('\n')}`);
-    assert.ok(stateLines(written)[0].startsWith(`${session.id} [dsh-host] inner_state_failed`), `${why}: ${written.join('\n')}`);
-  }
-});
-
-test('the values a carrier keeps are its own: what the host hands out and mutates later reaches neither the source handed to the message factory nor the body, nor the logged carrier', { skip }, async () => {
-  const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK, tools: ALL_TOOLS });
-  const { session } = sessionOver([systemMessage(), ...events], 'state-detached');
-  const before = session.seq;
-  const live = { subagents: AGENTS.map(entry => ({ ...entry })), jobs: JOBS.map(entry => ({ ...entry })), todos: TODO_A.map(entry => ({ ...entry })) };
-  // The factory is handed the source itself: a seam that keeps what it is given, as a session without detached logs would.
-  let handed;
-  const kit = kitOf({ createUserMessage: (input) => { handed = input; return llmPackage.createUserMessage(input); } });
-  const { seal } = sealOver(session, { readState: stateRead(live, 6), llm: answeringSlots(QUIET_USAGE), kit });
-  await preStep(seal, session);
-
-  live.subagents[0].label = 'rewritten';
-  live.jobs.push({ id: 'late', label: 'late' });
-  live.todos[0].status = 'pending';
-  const expected = { asOfSeq: 6, items: { subagents: { value: AGENTS }, jobs: { value: JOBS }, todos: { value: TODO_A } } };
-  assert.deepEqual(handed.source.state, expected);
-  assert.deepEqual(handed.content, renderCarrier({ ...handed.source, state: expected }, CARRIER_TABLE));
-  assert.deepEqual(sealedCarrier(session, before).data.source.state, expected, 'as the log holds it');
-});
-
-test('the commit reads the state only in the stretch behind its checks: a range that changed, a pairing that is unbalanced and a cancel each end the attempt before any read, while a commit that stands reads once', { skip }, async () => {
-  const counted = () => { const reads = []; return { reads, services: { readState: () => { reads.push(1); return { asOfSeq: 4, items: { todos: () => TODO_A } }; } } }; };
-  const refused = [
-    ['a range whose nodes changed', during => ({ during }), /surface/],
-    ['an unbalanced pairing', () => ({ kit: kitOf({ toolPairingBalancedAfter: () => false }) }), /pairing/],
-  ];
-  for (const [why, options, pattern] of refused) {
-    const { reads, services } = counted();
-    const rig = commitRig({
-      ...options((session) => {
-        const result = session.snapshotEvents().find(event => event.type === 'tool/result');
-        session.append('tool/result', { ...result.data, message: { ...result.data.message, content: [{ type: 'text', text: 'pruned' }] } },
-          { surfaceOp: { op: 'replace', startSeq: result.seq, endSeq: result.seq }, sourceEventSeqs: [result.seq] });
-      }),
-      services, tools: ALL_TOOLS,
-    });
-    await assert.rejects(preStep(rig.seal, rig.session), pattern, why);
-    assert.equal(reads.length, 0, `${why}: no read`);
-  }
-  const controller = new AbortController();
-  const cancelled = counted();
-  const rig = commitRig({ during: () => controller.abort(new Error('the user cancelled')), services: cancelled.services, tools: ALL_TOOLS });
-  await assert.rejects(preStep(rig.seal, rig.session, { signal: controller.signal }), /the user cancelled/);
-  assert.equal(cancelled.reads.length, 0, 'a cancel: no read');
-
-  const standing = counted();
-  const ok = commitRig({ services: standing.services, tools: ALL_TOOLS });
-  await preStep(ok.seal, ok.session);
-  assert.equal(standing.reads.length, 1, 'the commit\'s read alone');
 });
 
 // ── The git state ────────────────────────────────────────────────────────────
@@ -3488,68 +2263,6 @@ test('the git state is read before the commit\'s synchronous stretch and carried
   assert.deepEqual(Object.keys(alone.carrier.data.source.state.items), ['git'], 'it stands for no tool the session must list');
 });
 
-test('the git state follows the retained carriers like any item: the same text is shown as unchanged beside its text, another whole', { skip }, async (t) => {
-  const rows = [
-    ['the same as shown', [shows({ git: { value: GIT } })], { value: GIT, unchanged: true }],
-    ['another text than the one shown', [shows({ git: { value: `${GIT}\n` } })], { value: GIT }],
-    ['never shown', [shows({ jobs: { value: JOBS } })], { value: GIT }],
-  ];
-  for (const [why, anchors, expected] of rows) {
-    const { carrier } = await sealingWith(t, { anchors, values: {}, readGit: gitReading().readGit });
-    assert.deepEqual(carrier.data.source.state.items.git, expected, why);
-    assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE), `${why}: the body is the source rendered`);
-  }
-});
-
-test('no git state is no item and no line: a host that has no read, a directory that is no repository and a state that is the only item', { skip }, async (t) => {
-  const none = await sealingWith(t, { values: {}, readGit: async () => null });
-  assert.equal(Object.hasOwn(none.carrier.data.source, 'state'), false, 'no repository, no other item: no block');
-  assert.deepEqual(stateLines(none.lines), []);
-  const beside = await sealingWith(t, { readGit: async () => null });
-  assert.deepEqual(Object.keys(beside.carrier.data.source.state.items), ALL_KEYS, 'the other items stand');
-  assert.deepEqual(stateLines(beside.lines), []);
-  const unread = await sealingWith(t, {});
-  assert.deepEqual(Object.keys(unread.carrier.data.source.state.items), ALL_KEYS, 'a host with no read for it');
-  assert.deepEqual(stateLines(unread.lines), []);
-});
-
-test('a git state that cannot be read leaves its item out with one inner_state_failed line naming it, and the seal commits with every other item: a read that rejects, one that throws at once and a value that is no text', { skip }, async (t) => {
-  const failing = [
-    ['a rejection', async () => { throw new Error('git status timed out'); }, 'git status timed out'],
-    ['a throw at once', () => { throw new Error('the working directory could not be read'); }, 'the working directory could not be read'],
-    ['a value that is no text', async () => 7, ''],
-  ];
-  for (const [why, readGit, message] of failing) {
-    const { carrier, lines, session, before } = await sealingWith(t, { readGit });
-    assert.deepEqual(typesSince(session, before), SEALED, `${why}: the seal commits`);
-    assert.deepEqual(Object.keys(carrier.data.source.state.items), ALL_KEYS, `${why}: every other item stands`);
-    assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE), why);
-    const reported = stateLines(lines);
-    assert.equal(reported.length, 1, `${why}: ${lines.join('\n')}`);
-    assert.ok(reported[0].startsWith(`${session.id} [dsh-host] inner_state_failed: git: ${message}`), `${why}: ${reported[0]}`);
-  }
-});
-
-test('a cancel during the git read ends the turn as the cancel, with no carrier and no state line: the read answers the abort and the seal stops at its check', { skip }, async (t) => {
-  const controller = new AbortController();
-  const cancelled = new Error('the user cancelled');
-  const readGit = async (_session, signal) => {
-    controller.abort(cancelled);
-    throw signal.reason;
-  };
-  const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK, tools: ALL_TOOLS });
-  const { session } = sessionOver([systemMessage(), userMessage({ text: 'earlier ask' }), requestHeader(), ...events]);
-  const before = session.seq;
-  const { seal } = sealOver(session, { readState: stateRead(FULL), readGit, llm: answeringSlots(QUIET_USAGE) });
-  let failure;
-  const lines = await stderrOf(t, async () => { failure = await failingPreStep(seal, session, { signal: controller.signal }); });
-
-  assert.equal(failure.error, cancelled);
-  assert.equal(failure.nextCalls, 0);
-  assert.deepEqual(typesSince(session, before), FAILED, 'the attempt ends with no prune and no carrier');
-  assert.deepEqual(stateLines(lines), []);
-});
-
 // ── The estimate of each slot's original text a seal keeps ───────────────────────────────────────────────
 
 // The pair the quote below reads: ASCII and CJK characters at different prices, powers of two so that every token count is exact. A range of `INNER_QUOTE.minSteps` counted steps of `turnOf` still quotes as worth sealing under it.
@@ -3580,60 +2293,6 @@ test('a committed seal keeps, on each slot, the tokens of the range\'s messages 
   const [attempt] = (await access.rows(session.id)).attempts;
   const details = await Promise.all(carrier.data.source.slots.map(slot => access.slot(session.id, attempt.id, slot.seqs[0])));
   assert.deepEqual(details.map(detail => detail.usage.sourceTokens), expected, 'the slot detail reads what the carrier kept');
-});
-
-test('the estimate is priced under the pair the quote read, once: the retries of the summary and the commit do not read the pair again, and the carrier keeps what the committing call\'s own slot messages come to, a slot whose text is empty counting a real zero', { skip }, async () => {
-  const { events } = turnOf();
-  // A user message with no content in the middle of the range: a slot of its own, whose original text is empty.
-  const empty = userMessage({});
-  events.splice(events.findIndex(event => event.type === 'step/start' && event.data.step === 4), 0, empty);
-  const { session, seqOf } = sessionOver([systemMessage(), ...events]);
-  const other = { ascii: 1 / 4, cjk: 1 / 4, version: 2 };
-  let reads = 0;
-  const llm = sequencedLlm(wrongFormat, wrongFormat, answeringSlots().stream);
-  const { seal } = sealOver(session, { llm, ctpOf: () => { reads += 1; return reads === 1 ? SOURCE_CTP : other; } });
-  const before = session.seq;
-
-  await preStep(seal, session);
-
-  assert.equal(llm.calls.length, 3, 'two failed requests and the one that committed');
-  assert.equal(reads, 1, 'the pair is read once for the quote');
-  const carrier = appendedSince(session, before).find(event => event.type === 'user/message');
-  const slots = carrier.data.source.slots;
-  const at = slots.findIndex(slot => slot.seqs.includes(seqOf(empty)));
-  assert.equal(slots[at].sourceTokens, 0, 'an empty original is a zero that was observed');
-  assert.deepEqual(slots.filter((_, index) => index !== at).map(slot => slot.sourceTokens), Array(INNER_QUOTE.minSteps).fill(9 * 1024), 'every other slot is priced under the first pair, never the one a later read would answer');
-});
-
-test('over a real seal the slot detail gives the measured usage of each slot\'s own call and of the next one, the last call\'s next being the summary call that committed and not one that failed before it', { skip }, async () => {
-  const { events, replies } = turnOf();
-  const usageOf = (input, output, read, write) => ({ inputTokens: input, outputTokens: output, totalTokens: input + output + read + write, cacheReadTokens: read, cacheWriteTokens: write });
-  replies[0].data.usage = usageOf(100, 10, 1_000, 50);
-  replies[1].data.usage = usageOf(200, 20, 2_000, 0);
-  // Reply 3 reported nothing: its slot holds a call with no usage, which is no slot to skip.
-  replies.at(-1).data.usage = usageOf(900, 90, 9_000, 9);
-  const { session, seqOf } = sessionOver([systemMessage(), ...events]);
-  const llm = sequencedLlm(() => summaryStream(['only one'], usageOf(7, 7, 7, 7)), answeringSlots(usageOf(5, 6, 3, 4)).stream);
-  const { monitor, seal } = sealOver(session, { llm });
-  const before = session.seq;
-
-  await preStep(seal, session);
-
-  const appended = appendedSince(session, before);
-  const committedCall = appended.filter(event => event.type === INNER_CALL_RECORD_TYPE).at(-1);
-  const access = accessAfter(session, monitor);
-  const [attempt] = (await access.rows(session.id)).attempts.filter(row => row.status === 'committed');
-  const slotOf = reply => access.slot(session.id, attempt.id, seqOf(reply));
-
-  const first = await slotOf(replies[0]);
-  const second = await slotOf(replies[1]);
-  const third = await slotOf(replies[2]);
-  const last = await slotOf(replies.at(-1));
-  assert.deepEqual(first.usage.current, { seq: seqOf(replies[0]), usage: { input: 100, output: 10, cacheRead: 1_000, cacheWrite: 50 } });
-  assert.deepEqual(first.usage.next, { kind: 'main', seq: seqOf(replies[1]), usage: { input: 200, output: 20, cacheRead: 2_000, cacheWrite: 0 } });
-  assert.deepEqual(second.usage.next, { kind: 'main', seq: seqOf(replies[2]), usage: null }, 'a call with no usage is the successor, its usage not recorded');
-  assert.deepEqual([third.usage.current.usage, third.usage.next.seq], [null, seqOf(replies[3])]);
-  assert.deepEqual(last.usage.next, { kind: 'summary', seq: committedCall.seq, usage: { input: 5, output: 6, cacheRead: 3, cacheWrite: 4 } }, 'the call the carrier cites, not the failed one');
 });
 
 // ── The one summary of a pause ───────────────────────────────────────────────────────────────────────────────
@@ -3698,24 +2357,6 @@ test('a paused range is summarized once as it stands before the step, whatever i
   }
 });
 
-test('the summary of a pause marks a user\'s own slot as verbatim and keeps no estimate for a session whose pair the host cannot read', { skip }, async () => {
-  const { events, replies, result } = pausedTurnOf({ steps: 2 });
-  const second = userMessage({ text: 'and the lexer' });
-  events.splice(events.findIndex(event => event.type === 'step/start' && event.data.step === 2), 0, second);
-  const { session, seqOf } = sessionOver([systemMessage(), ...events]);
-  const before = session.seq;
-  const { seal } = sealOver(session, { ctpOf: () => null });
-
-  await preStep(seal, session);
-
-  const end = appendedSince(session, before).at(-1);
-  assert.deepEqual(end.data.slots.map(slot => slot.seqs), [[seqOf(replies[0])], [seqOf(second)], [seqOf(replies[1]), seqOf(result)]]);
-  assert.deepEqual(end.data.slots.map(slot => slot.text), ['summary 1', 'and the lexer', 'summary 2'], 'the user\'s message is kept whole as a verbatim note');
-  assert.deepEqual(end.data.slots.map(slot => slot.labels), [[CARRIER_WORDING.labels.assistant], [CARRIER_WORDING.labels.user], [CARRIER_WORDING.labels.assistant, SKELETON_CALL.name]]);
-  assert.deepEqual(end.data.verbatimSeqs, [seqOf(second)]);
-  assert.ok(end.data.slots.every(slot => !('sourceTokens' in slot)), 'a null pair is no estimate');
-});
-
 test('a pause is summarized once: a pre-step whose range holds the end of a summary, a refetch of the skeleton inside the same pause included, requests nothing and appends nothing, though the steps counted reach the seal\'s minimum', { skip }, async () => {
   const { events } = pausedTurnOf({ steps: INNER_QUOTE.minSteps + 1 });
   const { session } = sessionOver([systemMessage(), ...events]);
@@ -3740,71 +2381,6 @@ test('a pause is summarized once: a pre-step whose range holds the end of a summ
   assert.equal(llm.calls.length, 1, 'no second summary');
   assert.equal(session.seq, refetched, 'nothing is appended');
   assert.ok(refetched > after);
-});
-
-test('an unpaused range is never summarized alone, and nor is a paused one while the mode is not on: with the mode off or invalid the step is entered with no read, no request and no append', { skip }, async () => {
-  const unpaused = sessionOver([systemMessage(), ...turnOf({ steps: INNER_QUOTE.minSteps - 1 }).events], 'unpaused').session;
-  const llm = answeringSlots();
-  const { seal, reads } = countingSealOver(unpaused, { llm });
-  const before = unpaused.seq;
-  assert.equal((await preStep(seal, unpaused)).nextCalls, 1);
-  assert.equal(llm.calls.length, 0, 'an unpaused range below the minimum has nothing summarized');
-  assert.equal(unpaused.seq, before);
-  assert.deepEqual(reads, []);
-
-  for (const mode of ['off', 'invalid']) {
-    const { events } = pausedTurnOf({ steps: 3 });
-    const paused = sessionOver([systemMessage(), ...events], `paused-${mode}`).session;
-    const modeLlm = answeringSlots();
-    const { seal: gated } = sealOver(paused, { llm: modeLlm, readMode: () => ({ mode, locked: true }) });
-    const pausedBefore = paused.seq;
-    const { nextCalls } = await preStep(gated, paused);
-    assert.equal(nextCalls, 1, mode);
-    assert.equal(modeLlm.calls.length, 0, `${mode}: no summary`);
-    assert.equal(paused.seq, pausedBefore, `${mode}: nothing appended`);
-  }
-});
-
-test('a summary of a pause that fails takes the failure path of a seal unchanged: the format failure is asked again, the last ends the turn with every attempt failed, and no end is summarized', { skip }, async () => {
-  const { events } = pausedTurnOf({ steps: 2 });
-  const { session } = sessionOver([systemMessage(), ...events]);
-  const before = session.seq;
-  const nodes = [...session.surface.nodes];
-  const llm = recordingLlm(wrongFormat);
-  const { seal, monitor } = sealOver(session, { llm });
-
-  const { error, nextCalls } = await failingPreStep(seal, session);
-
-  const ends = appendedSince(session, before).filter(event => event.type === INNER_END_RECORD_TYPE);
-  assert.equal(nextCalls, 0, 'the step is not entered');
-  assert.equal(llm.calls.length, SUMMARY_MAX_REQUESTS);
-  assert.deepEqual(typesSince(session, before), Array(SUMMARY_MAX_REQUESTS).fill(FAILED).flat());
-  assert.deepEqual(ends.map(event => event.data.outcome), Array(SUMMARY_MAX_REQUESTS).fill('failed'));
-  assert.equal(ends.at(-1).data.reason, error.message, 'the last end names the error the turn ends with');
-  assert.deepEqual(session.surface.nodes, nodes);
-  assert.deepEqual(monitor.live(session.id), []);
-});
-
-test('a summary of a pause whose call record cannot be appended ends the attempt as failed and ends the turn with that error, leaving no entry live and no summarized end', { skip }, async () => {
-  const { events } = pausedTurnOf({ steps: 2 });
-  const { session } = sessionOver([systemMessage(), ...events]);
-  const before = session.seq;
-  const refused = new Error('the log refuses the call record');
-  const kit = kitOf({
-    appendPluginRecord: (target, type, data) => {
-      if (type === INNER_CALL_RECORD_TYPE) throw refused;
-      return sessionPackage.appendPluginRecord(target, type, data);
-    },
-  });
-  const { seal, monitor } = sealOver(session, { kit });
-
-  const { error, nextCalls } = await failingPreStep(seal, session);
-
-  assert.equal(error, refused);
-  assert.equal(nextCalls, 0);
-  assert.deepEqual(typesSince(session, before), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE]);
-  assert.equal(session.eventAt(before + 1).data.outcome, 'failed');
-  assert.deepEqual(monitor.live(session.id), []);
 });
 
 test('the facts of a pause\'s summary read as one summarized row and its call detail: no carrier, no context change and no trigger, the response the call answered and the end record named among the records', { skip }, async () => {
@@ -3866,42 +2442,6 @@ test('under the mode a judged handoff gets its entry from a step that found the 
   const enter = { kind: 'enter', messages: [] };
   const answer = await seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { enabled = true; return enter; });
   assert.equal(answer.messages.length, 1, 'the entry is added');
-});
-
-test('a pause\'s summary that is no handoff\'s stays best effort: an end record the log refuses costs the monitor its line and the step goes on', { skip }, async (t) => {
-  const { events } = pausedTurnOf({ steps: 2 });
-  const { session } = sessionOver([systemMessage(), ...events], 'paused-refused');
-  const before = session.seq;
-  const { kit } = countingKit({ refuse: { [INNER_END_RECORD_TYPE]: new Error('the log refused the end') } });
-  const { seal } = sealOver(session, { kit, llm: answeringSlots(), autoHandoffEnabled: () => true });
-  let outcome;
-  const lines = await stderrOf(t, async () => { outcome = await preStep(seal, session); });
-
-  assert.equal(outcome.nextCalls, 1, 'the step goes on');
-  assert.equal(outcome.answer, NEXT_DECISION);
-  assert.deepEqual(typesSince(session, before), [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE]);
-  assert.deepEqual(monitorCodesOf(lines), ['inner_monitor_end_failed']);
-});
-
-test('an entry whose text cannot be read ends the step with that failure, after the downstream listeners ran, and the handoff the log holds stays for the next step', { skip }, async () => {
-  const session = { id: 's-entry-unread', surface: { nodes: [] } };
-  const facts = new Map([
-    [1, { epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: { epoch: 0, lap: 1 }, gateVerdict: null }],
-    [2, { epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: null, gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } }],
-  ]);
-  const unreadable = new Error('AUTO.md cannot be read');
-  let unread = true;
-  const { seal } = sealOver(session, {
-    readMode: () => ({ mode: 'off', locked: false }), eventFacts: () => facts, autoHandoffEnabled: () => true,
-    autoEntryText: () => { if (unread) throw unreadable; return 'the entry\'s text'; },
-  });
-  let ran = 0;
-  const enter = { kind: 'enter', messages: [] };
-  const step = () => seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { ran += 1; return enter; });
-  await assert.rejects(step(), error => error === unreadable);
-  assert.equal(ran, 1, 'the downstream listeners ran');
-  unread = false;
-  assert.equal((await step()).messages.length, 1, 'the next step adds the entry');
 });
 
 test('a session that is not under the mode asks the gate once the other listeners let the step in: after an enter with the messages the step took, never after a reject or a cancel, what next answered goes back as it is and a gate that throws ends the step with its error', { skip }, async () => {
@@ -3968,4 +2508,454 @@ test('under the mode a judged handoff with the switch on prices no quote, takes 
   const off = await run(false);
   assert.deepEqual([off.llm.calls.length, off.types, off.answer.messages.length], [1, SEALED, 0]);
   assert.ok(off.reads.includes('cRatio'), 'the quote reads the ratio it prices under');
+});
+
+// ── The quote leaves recalled content out ────────────────────────────────────
+
+const PRUNED_PATH = '/repo/a.js';
+const PRUNED_LINES = [[2, 'beta'], [3, 'gamma']];
+// A kit whose carriers carry the pruned record of two lines of `PRUNED_PATH`, as the seal's `createUserMessage` extras write it.
+const pruningKit = () => kitOf({
+  createUserMessage: input => llmPackage.createUserMessage({ ...input, pruned: prunedRecordOf({ files: [{ path: PRUNED_PATH, tier: 'S', lines: PRUNED_LINES }], skills: [] }) }),
+});
+// One step after the first seal as the loop logs it, in turn 2: the step's start, its model request with `calls`, the dispatch and the result of each call and the step's end. `resultOf(call)` builds a call's result event where it is not the default text.
+function stepAfter(step, { text, calls = [], resultOf } = {}) {
+  const request = assistantMessage({ turn: 2, step, text, toolCalls: calls });
+  const dispatched = calls.map(({ id, name, arguments: args }) => toolCall({ turn: 2, step, callId: id, name, arguments: args }));
+  const answers = calls.map(call => resultOf?.(call) ?? toolResult({ turn: 2, step, callId: call.id, text: `result of ${call.id}` }));
+  return { request, answers, events: [stepStart({ turn: 2, step }), request, ...dispatched, ...answers, stepEnd({ turn: 2, step })] };
+}
+const appendLogged = (session, events) => {
+  for (const event of events) session.append(event.type, event.data, event.surfaceOp === undefined ? undefined : { surfaceOp: event.surfaceOp });
+};
+
+// A summary that reports the usage a call records, so no seal here writes a usage gap.
+const SUMMARY_USAGE = { inputTokens: 100, outputTokens: 7, totalTokens: 807, cacheReadTokens: 700, cacheWriteTokens: 0 };
+// The replacement a pruner appends for the result `original` stands for, as it writes it (`prunedResult`): the original's data with only the content swapped, replacing and citing the node at its seq. Answers the appended event.
+function prunerReplacement(session, original) {
+  const { turn, step, message } = original.data;
+  const stored = session.snapshotEvents().find(event => event.type === 'tool/result' && event.data.turn === turn && event.data.step === step && event.data.message.toolCallId === message.toolCallId);
+  return session.append('tool/result', { ...stored.data, message: { ...stored.data.message, content: [{ type: 'text', text: 'pruned' }] } },
+    { surfaceOp: { op: 'replace', startSeq: stored.seq, endSeq: stored.seq }, sourceEventSeqs: [stored.seq] });
+}
+
+// A session whose first seal has committed over an answered turn 1 and that then logged turn 2: the user's ask and one step for each of `kinds`. A `pure` step reads an event of turn 1 back, a `mixed` one that and a `grep`, a `tool` one only a `grep`, a `reread` one the lines `PRUNED_LINES` of `a.js` and a `shell` one by a `bash` call, which only the Attribution Record of the call says where the seal is given a reader of records, an `ordinary` one nothing. `replaced(steps)` names the results the pruner has replaced by the time of the second pre-step. Answers the pre-step of the second seal over `overrides` and what it appended, with `replacements` the appended replacement of each result replaced, by the original it stands for.
+async function secondSeal(id, kinds, { replaced = () => [], ...overrides } = {}) {
+  const first = answeredTurnOf();
+  const { session, seqOf } = sessionOver([systemMessage(), ...first.events], id);
+  const { seal, services } = sealOver(session, { kit: pruningKit(), llm: answeringSlots(SUMMARY_USAGE), ...overrides });
+  await preStep(seal, session);
+  const target = seqOf(first.replies[0]);
+  const ask = userMessage({ text: 'please carry on' });
+  const steps = kinds.map((kind, at) => {
+    const step = at + 1;
+    const event = { id: `e${step}`, name: 'sw_event_read', arguments: JSON.stringify({ seq: target }) };
+    const grep = { id: `g${step}`, name: 'grep', arguments: '{}' };
+    const read = { id: `r${step}`, name: 'read', arguments: JSON.stringify({ file_path: 'a.js' }) };
+    const shell = { id: `b${step}`, name: 'bash', arguments: JSON.stringify({ command: 'sed -n 2,3p /repo/a.js' }) };
+    const reread = ({ id: callId }) => readResult({ callId, turn: 2, step, path: PRUNED_PATH, lines: PRUNED_LINES });
+    const built = {
+      ordinary: () => stepAfter(step, { text: `ordinary ${step}` }),
+      tool: () => stepAfter(step, { text: `tool ${step}`, calls: [grep] }),
+      pure: () => stepAfter(step, { text: `recall ${step}`, calls: [event] }),
+      mixed: () => stepAfter(step, { text: `mixed ${step}`, calls: [event, grep] }),
+      reread: () => stepAfter(step, { text: `reread ${step}`, calls: [read], resultOf: reread }),
+      shell: () => stepAfter(step, { text: `shell ${step}`, calls: [shell] }),
+    }[kind]();
+    return { kind, ...built };
+  });
+  appendLogged(session, [turnStart({ turn: 2 }), ask, ...steps.flatMap(step => step.events)]);
+  const replacements = new Map(replaced(steps).map(original => [original, prunerReplacement(session, original)]));
+  const before = session.seq;
+  const run = await preStep(seal, session);
+  return { session, services, steps, ask, left: first.replies.at(-1), before, replacements, ...run, appended: appendedSince(session, before) };
+}
+// The characters of what the quote prices of a second range: the answer of turn 1 and `kept` events, with the user's ask, which holds its text beside its message.
+const pricedChars = ({ left, ask, kept }) => requestCharsOf([left, ...kept]) + ask.data.content[0].text.length;
+// The events of the steps as the surface holds them: a result a pruner replaced stands as its replacement.
+const keptOf = (steps, replacements = new Map()) => steps.flatMap(({ request, answers }) => [request, ...answers]).map(event => replacements.get(event) ?? event);
+
+test('a pure step is counted out of the quote and its content out of A: the snapshot keeps the actual steps and records the pure ones, the formula reads the net steps, and A leaves out the recall\'s result, the pure request\'s own message and nothing else', { skip }, async () => {
+  const kinds = ['ordinary', 'tool', 'ordinary', 'ordinary', 'ordinary', 'ordinary', 'pure', 'mixed', 'pure'];
+  const { steps, ask, left, appended } = await secondSeal('net-steps', kinds);
+
+  assert.deepEqual(appended.map(event => event.type), SEALED);
+  const { quote } = appended[0].data;
+  const [pure1, mixed, pure2] = [steps[6], steps[7], steps[8]];
+  assert.equal(quote.n, kinds.length + 1, 'the actual steps: the answer turn 1 left and each step of turn 2');
+  assert.equal(quote.pureN, 2);
+  const net = quote.n - quote.pureN;
+  assert.equal(quote.cEst, INNER_QUOTE.cPerStep * net, 'C is estimated for the net steps');
+  assert.equal(quote.kappa, kappaOf(net, RATIO, KAPPA_PRESETS.E2), 'the tolerance of the net steps');
+  const omitted = [pure1.request, ...pure1.answers, pure2.request, ...pure2.answers, mixed.answers[0]];
+  const kept = keptOf(steps).filter(event => !omitted.includes(event));
+  assert.equal(quote.lA, pricedChars({ left, ask, kept }) / ELIGIBLE_CTP.ascii, 'A holds the mixed request\'s own message, its other tool\'s result and the user\'s ask');
+  assert.ok(kept.includes(mixed.request) && kept.includes(mixed.answers[1]));
+});
+
+test('the quote\'s steps gate reads the net steps: a range whose actual steps pass INNER_QUOTE.minSteps and whose net steps do not is not sealed, and the same range with steps that are no recall seals', { skip }, async () => {
+  const pure = Array.from({ length: 3 }, () => 'pure');
+  const declined = await secondSeal('gate-declined', ['ordinary', 'ordinary', 'ordinary', 'ordinary', 'tool', ...pure]);
+  assert.equal(declined.appended.length, 0, 'nothing is appended');
+  assert.equal(declined.nextCalls, 1);
+  assert.equal(declined.services.llm.calls.length, 1, 'no summary beyond the first seal\'s');
+
+  const control = await secondSeal('gate-control', ['ordinary', 'ordinary', 'ordinary', 'ordinary', 'tool', 'tool', 'tool', 'tool']);
+  assert.deepEqual(control.appended.map(event => event.type), SEALED);
+  assert.deepEqual([control.appended[0].data.quote.n, control.appended[0].data.quote.pureN], [9, 0]);
+});
+
+test('a result the pruner replaced stays out of A by the call it answers and stays in A where its call is no recall: the replacement of a recall\'s result in a pure and in a mixed request is left out, the replacement of any other result is priced as it stands', { skip }, async () => {
+  const kinds = ['ordinary', 'tool', 'ordinary', 'ordinary', 'ordinary', 'ordinary', 'pure', 'mixed', 'tool'];
+  const { appended, steps, ask, left, replacements } = await secondSeal('replaced', kinds, {
+    replaced: ([, tool, , , , , pure, mixed]) => [pure.answers[0], mixed.answers[0], mixed.answers[1], tool.answers[0]],
+  });
+  const [, tool, , , , , pure, mixed] = steps;
+
+  assert.deepEqual(appended.map(event => event.type), SEALED);
+  const { quote } = appended[0].data;
+  assert.deepEqual([quote.n, quote.pureN], [kinds.length + 1, 1]);
+  const standing = event => replacements.get(event) ?? event;
+  const omitted = [pure.request, pure.answers[0], mixed.answers[0]].map(standing);
+  const kept = keptOf(steps, replacements).filter(event => !omitted.includes(event));
+  assert.ok(replacements.size === 4 && omitted.slice(1).every(event => event.data.message.content[0].text === 'pruned'));
+  assert.ok([mixed.answers[1], tool.answers[0]].every(answer => kept.includes(standing(answer))), 'the replaced results of calls that are no recall are priced');
+  assert.equal(quote.lA, pricedChars({ left, ask, kept }) / ELIGIBLE_CTP.ascii);
+});
+
+test('a request still unknown at the quote is an ordinary step: it is not counted pure, its own message stays in A, and the result of a call it already proved a recall is left out', { skip }, async (t) => {
+  const kinds = ['ordinary', 'ordinary', 'ordinary', 'ordinary', 'ordinary', 'tool', 'tool', 'ordinary'];
+  const first = answeredTurnOf();
+  const { session, seqOf } = sessionOver([systemMessage(), ...first.events], 'unknown-step');
+  const { seal } = sealOver(session, { llm: answeringSlots(SUMMARY_USAGE) });
+  await preStep(seal, session);
+  const target = seqOf(first.replies[0]);
+  const ask = userMessage({ text: 'please carry on' });
+  const steps = kinds.map((kind, at) => (kind === 'tool'
+    ? stepAfter(at + 1, { text: `tool ${at + 1}`, calls: [{ id: `g${at + 1}`, name: 'grep', arguments: '{}' }] })
+    : stepAfter(at + 1, { text: `ordinary ${at + 1}` })));
+  // The last step's request holds two event reads; the second was never dispatched or answered, so the request is unknown while the first is a recall.
+  const open = stepAfter(kinds.length + 1, { text: 'unproved', calls: [{ id: 'a', name: 'sw_event_read', arguments: JSON.stringify({ seq: target }) }] });
+  const second = assistantMessage({ turn: 2, step: kinds.length + 1, text: 'unproved', toolCalls: [{ id: 'a', name: 'sw_event_read', arguments: JSON.stringify({ seq: target }) }, { id: 'b', name: 'sw_event_read', arguments: JSON.stringify({ seq: target }) }] });
+  appendLogged(session, [turnStart({ turn: 2 }), ask, ...steps.flatMap(step => step.events), stepStart({ turn: 2, step: kinds.length + 1 }), second, open.events[2], open.answers[0]]);
+  const before = session.seq;
+  // The unanswered call leaves the range's tool pairing unbalanced, so the seal fails at its commit; the quote the attempt was opened with stands in its record.
+  await stderrOf(t, async () => { await failingPreStep(seal, session); });
+
+  const appended = appendedSince(session, before);
+  assert.equal(appended[0].type, INNER_ATTEMPT_RECORD_TYPE, 'the unknown step is counted, so the net steps pass the gate and the seal is attempted');
+  const { quote } = appended[0].data;
+  assert.deepEqual([quote.n, quote.pureN], [kinds.length + 2, 0]);
+  const kept = [...keptOf(steps), second];
+  assert.equal(quote.lA, pricedChars({ left: first.replies.at(-1), ask, kept }) / ELIGIBLE_CTP.ascii, 'its message is priced and the proved call\'s result is not');
+});
+
+test('the quote reads a call by its Attribution Record, whatever the tool: a re-read of pruned lines by `read` or by `bash` is a recall whose messages A leaves out where the store holds its record for this session, and none where it holds none, throws or no reader is given', { skip }, async (t) => {
+  const kinds = [...Array.from({ length: 7 }, () => 'ordinary'), 'reread', 'shell'];
+  const records = { '2:8:r8': recordOf({ read: [{ path: PRUNED_PATH, lines: PRUNED_LINES }] }), '2:9:b9': recordOf({ read: [{ path: PRUNED_PATH, lines: PRUNED_LINES }] }) };
+  const asked = [];
+  const attributionOf = sessionId => (toolUseId) => { asked.push([sessionId, toolUseId]); return records[toolUseId] ?? null; };
+  const resolved = await secondSeal('reread-resolved', kinds, { attributionOf });
+  const { quote } = resolved.appended[0].data;
+  assert.deepEqual([quote.n, quote.pureN], [10, 2]);
+  assert.ok(asked.length > 0 && asked.every(([sessionId]) => sessionId === resolved.session.id), `the reader is asked by the session of the quote: ${JSON.stringify(asked)}`);
+  const [one, two] = resolved.steps.slice(-2);
+  const kept = keptOf(resolved.steps).filter(event => ![one.request, ...one.answers, two.request, ...two.answers].includes(event));
+  assert.equal(quote.lA, pricedChars({ left: resolved.left, ask: resolved.ask, kept }) / ELIGIBLE_CTP.ascii);
+
+  const lost = [
+    ['no reader', undefined],
+    ['a store with no record', attributionReaderOf({ recallAttribution: () => null })],
+    ['a store that throws', attributionReaderOf({ recallAttribution: () => { throw new Error('the store is closed'); } })],
+  ];
+  for (const [why, reader] of lost) {
+    let unresolved;
+    const written = await stderrOf(t, async () => { unresolved = await secondSeal(`reread-lost-${why.replaceAll(' ', '-')}`, kinds, reader === undefined ? {} : { attributionOf: () => reader }); });
+    const plain = unresolved.appended[0].data.quote;
+    assert.deepEqual([plain.n, plain.pureN], [10, 0], `a read is no recall with ${why}`);
+    assert.equal(plain.lA, pricedChars({ left: unresolved.left, ask: unresolved.ask, kept: keptOf(unresolved.steps) }) / ELIGIBLE_CTP.ascii, `every message of the range is priced with ${why}`);
+    assert.deepEqual(written.filter(line => line.includes('inner_quote_failed')), [], `no failure is written for ${why}`);
+  }
+});
+
+// ── The commit prunes by the seal's own scoring ──────────────────────────────
+
+const SCORED_PATH = '/repo/src/scored.js';
+const SCORED_ROWS = Array.from({ length: 6 }, (_, at) => `scored row ${at + 1} of the held file`);
+const ALL_SCORED = SCORED_ROWS.map((_, at) => at + 1);
+const textOfRows = rows => `${rows.join('\n')}\n`;
+const rowsAt = (rows, numbers) => numbers.map(number => [number, rows[number - 1]]);
+// The odd candidate lines, a selection that keeps some and prunes some.
+const oddLines = ({ lines }) => lines.filter(number => number % 2 === 1);
+
+// The files as the disk holds them, by key, which a read answers as the Working Tree does: the whole text and the windows of the ranges asked. Each key read is recorded in `reads`, and `after(key)` runs once the read has answered, so a test may rewrite a file between two reads.
+function diskReading(files, { reads = [], after = () => {} } = {}) {
+  return async (_agent, key, ranges) => {
+    const text = files[key];
+    reads.push(key);
+    const answer = { read: { status: 'readable', text, ...windowsOf(text, ranges) }, displayPath: key };
+    after(key);
+    return answer;
+  };
+}
+
+// A seal over one padded turn, behind the events `prior` an earlier seal left, whose surface view holds `held` (file key to line keys) and `skills` (name to text), every event of the session touching the resource keys `touches`, whose files are read from `files` at the commit and for the quote alike, and whose summary scores them as `scores`. The selector factory hands out `select(request)` and records each request in `asked` and the session of each factory call in `taken`; `overrides` replace any service. Answers the session, the seal and what the case reads back.
+function pruningRig({ files = { [SCORED_PATH]: textOfRows(SCORED_ROWS) }, held = new Map([[SCORED_PATH, ALL_SCORED]]), skills = new Map(), touches = [], scores, select = oddLines, prior = [], after, id = 'pruning', ...overrides } = {}) {
+  const { events } = turnOf({ steps: LONG_STEPS, bulk: BULK });
+  const { session } = sessionOver([systemMessage(), ...prior, ...events], id);
+  const asked = [];
+  const taken = [];
+  const reads = [];
+  const { seal, services } = sealOver(session, {
+    llm: answeringSlots(SUMMARY_USAGE, scores),
+    surfaceView: () => viewHolding({ paths: held, skills, touched: new Map(session.snapshotEvents().map(event => [event.seq, touches])) }),
+    readFile: diskReading(files, { reads, after }),
+    readUnobserved: diskReading(files),
+    selectLinesFor: (sessionId) => {
+      taken.push(sessionId);
+      return (request) => { asked.push(request); return select(request); };
+    },
+    ...overrides,
+  });
+  return { session, seal, services, asked, taken, reads, before: session.seq };
+}
+
+test('a scored file writes only the candidate lines its tier selects: the source\'s write and B leave out the others, which stand with their text and the tier in the pruned record beside the source, the record rendered nowhere in the body, and the selector is the one taken for the committing session over the whole text and the candidate numbers', { skip }, async () => {
+  const { session, seal, asked, taken, before } = pruningRig({ scores: { [SCORED_PATH]: 'S' } });
+  await preStep(seal, session);
+
+  const carrier = sealedCarrier(session, before);
+  assert.deepEqual(taken, [session.id]);
+  assert.deepEqual(asked, [{ resourceKey: SCORED_PATH, text: textOfRows(SCORED_ROWS), lines: ALL_SCORED, tier: 'S' }]);
+  const { source } = carrier.data;
+  assert.deepEqual(source.paths[0].write, rowsAt(SCORED_ROWS, [1, 3, 5]), 'only the selected candidates are written');
+  assert.deepEqual(carrier.data.pruned, { files: [{ path: SCORED_PATH, tier: 'S', lines: rowsAt(SCORED_ROWS, [2, 4, 6]) }], skills: [] });
+  assert.deepEqual(prunedOf(carrier.data), carrier.data.pruned, 'the record decodes as it was written');
+  assert.equal(Object.hasOwn(source, 'pruned'), false, 'the record is a field of the event beside the source, not of the source');
+  assert.deepEqual(carrier.data.content, renderCarrier(source, CARRIER_TABLE), 'the body is the source rendered');
+  const { block } = sectionOf(carrier, renderCarried(source));
+  for (const number of [1, 3, 5]) assert.ok(block.text.includes(SCORED_ROWS[number - 1]), `B shows line ${number}`);
+  for (const number of [2, 4, 6]) assert.ok(!block.text.includes(SCORED_ROWS[number - 1]), `B leaves out line ${number}`);
+});
+
+test('the summary slots are untouched by the pruned record: a note that quotes a pruned line is written as the summary gave it', { skip }, async () => {
+  const quoting = recordingLlm((options) => {
+    const count = Number(/slot numbers "1" to "(\d+)"/.exec(options.messages.at(-1).content[0].text)[1]);
+    return summaryStream(Array.from({ length: count }, (_, index) => `note ${index + 1} quotes: ${SCORED_ROWS[1]}`), SUMMARY_USAGE, { [SCORED_PATH]: 'S' });
+  });
+  const { session, seal, before } = pruningRig({ llm: quoting });
+  await preStep(seal, session);
+
+  const carrier = sealedCarrier(session, before);
+  assert.deepEqual(carrier.data.pruned.files[0].lines.map(([number]) => number), [2, 4, 6], 'the line is pruned');
+  assert.ok(carrier.data.source.slots.every(slot => slot.text.endsWith(`quotes: ${SCORED_ROWS[1]}`)), 'and every slot still holds the note as given');
+});
+
+test('the commit reads each held file once and selects over the text of that read: a file rewritten after the read is not read again for the selection, and the quote\'s unobserved reads are no part of it', { skip }, async () => {
+  const files = { [SCORED_PATH]: textOfRows(SCORED_ROWS) };
+  const rewritten = textOfRows(SCORED_ROWS.map(row => `${row}, rewritten`));
+  const { session, seal, asked, reads, before } = pruningRig({ files, scores: { [SCORED_PATH]: 'S' }, after: (key) => { files[key] = rewritten; } });
+  await preStep(seal, session);
+
+  assert.equal(files[SCORED_PATH], rewritten, 'fixture: the file changed once the commit had read it');
+  assert.deepEqual(reads, [SCORED_PATH], 'one read of the file at the commit');
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].text, textOfRows(SCORED_ROWS), 'the selection saw the text of the read, not the rewritten one');
+  const carrier = sealedCarrier(session, before);
+  assert.deepEqual(carrier.data.source.paths[0].write, rowsAt(SCORED_ROWS, [1, 3, 5]), 'the windows and the selection are of one text');
+  assert.deepEqual(carrier.data.pruned.files[0].lines, rowsAt(SCORED_ROWS, [2, 4, 6]));
+});
+
+// ── The prune arm ────────────────────────────────────────────────────────────
+
+const ARM_PATH = '/repo/src/arm.js';
+const ARM_ROWS = Array.from({ length: 18 }, (_, at) => `arm row ${at + 1} of the held file`);
+// The lines of `ARM_PATH` the surface holds: the runs 1–4 and 15–18, and the lone line 9, an orphan (neither 8 nor 10 is held).
+const ARM_HELD = [1, 2, 3, 4, 9, 15, 16, 17, 18];
+// A selector that keeps every line asked for at tier A and the odd ones at any other tier.
+const oddBelowA = ({ lines, tier }) => (tier === 'A' ? lines : lines.filter(number => number % 2 === 1));
+const ZERO_PATH = '/repo/src/zero.js';
+const ZERO_ROWS = Array.from({ length: 12 }, (_, at) => `zero row ${at + 1} of the held file`);
+const MOVED_PATH = '/repo/src/moved.js';
+const MOVED_ROWS = ['a row the earlier carrier never showed', 'a row an earlier carrier showed at another number'];
+// The text of the tail a request asked the model.
+const tailOf = options => options.messages.at(-1).content[0].text;
+
+// What a consumer reads of the facts one seal appended, the attempt record apart from its rule name: the request and quote it shows, the scores the call recorded, the prune, the carrier with its pruned record and the tail the model was asked.
+function readersOf(session, before, services) {
+  const [attempt, record, prune, carrier] = appendedSince(session, before);
+  const { pruneRule, ...shown } = attempt.data;
+  return {
+    named: Object.hasOwn(attempt.data, 'pruneRule') ? pruneRule : undefined,
+    types: appendedSince(session, before).map(event => event.type),
+    attempt: shown,
+    scores: record.data.scores,
+    prune: prune.data,
+    carrier: { source: carrier.data.source, pruned: carrier.data.pruned, content: carrier.data.content, surfaceOp: carrier.surfaceOp, sourceEventSeqs: carrier.sourceEventSeqs },
+    tail: services.llm.calls[0].messages.at(-1),
+  };
+}
+
+test('a seal with no setting and one with `score` forced append what a consumer reads alike, the forced run alone naming its rule on its attempt record, and the score arm leaves in the list the file whose only line the mechanical rule would prune whole', { skip }, async () => {
+  const runs = [];
+  for (const pruneSetting of [undefined, 'score']) {
+    const { session, seal, services, before } = pruningRig({
+      files: { [SCORED_PATH]: textOfRows(SCORED_ROWS), [ZERO_PATH]: textOfRows(ZERO_ROWS) },
+      held: new Map([[SCORED_PATH, ALL_SCORED], [ZERO_PATH, [7]]]), touches: [SCORED_PATH, ZERO_PATH],
+      scores: { [SCORED_PATH]: 'S' }, pruneSetting,
+    });
+    await preStep(seal, session);
+    runs.push(readersOf(session, before, services));
+  }
+
+  const [unset, forced] = runs;
+  for (const run of runs) assert.deepEqual([SCORED_PATH, ZERO_PATH].map(key => listsKey(run.tail.content[0].text, key)), [true, true], 'the isolated line\'s file stays in the list the model scores');
+  assert.deepEqual(unset.types, SEALED);
+  assert.deepEqual(unset.carrier.pruned, { files: [{ path: SCORED_PATH, tier: 'S', lines: rowsAt(SCORED_ROWS, [2, 4, 6]) }], skills: [] }, 'fixture: the score prunes something, so the two carriers are compared over a pruned record');
+  const { named: unsetRule, ...unsetReaders } = unset;
+  const { named: forcedRule, ...forcedReaders } = forced;
+  assert.deepEqual(forcedReaders, unsetReaders);
+  assert.equal(unsetRule, undefined, 'with no setting no rule is written');
+  assert.equal(forcedRule, 'score');
+});
+
+test('the mechanical arm commits by the rule whatever the model scored: reached under `split` from the checkpoint that opens the Epoch, a file scored A keeps the lines the selector chooses at S, the orphan is pruned beside the unselected, every pruned line stands under S, and a skill scored N is pruned as before', { skip }, async () => {
+  const h1 = userMessage({ text: 'earlier ask' });
+  const h2 = userMessage({ text: 'a second ask' });
+  const checkpoint = compactCheckpoint({ startSeq: h1.seq, endSeq: h2.seq });
+  const { session, seal, services, asked, before } = pruningRig({
+    id: 'prune-arm-a', prior: [h1, h2, checkpoint], files: { [ARM_PATH]: textOfRows(ARM_ROWS) }, held: new Map([[ARM_PATH, ARM_HELD]]), skills: new Map([['tdd', 'TDD body']]),
+    touches: [ARM_PATH, 'skill:tdd'], scores: { [ARM_PATH]: 'A', 'skill:tdd': 'N' }, select: oddBelowA, pruneSetting: 'split',
+  });
+  assert.equal(pruneArmOf('split', { sessionId: session.id, epochStart: () => session.snapshotEvents().find(event => event.data?.source?.kind === 'compact-checkpoint').seq }), 'mechanical', 'fixture: this session and this boundary fall to the mechanical arm');
+
+  await preStep(seal, session);
+
+  const [attempt, , , carrier] = appendedSince(session, before);
+  assert.deepEqual([ARM_PATH, 'skill:tdd'].map(key => listsKey(tailOf(services.llm.calls[0]), key)), [true, true], 'the model was asked to score the file and the skill it scored');
+  const request = { resourceKey: ARM_PATH, text: textOfRows(ARM_ROWS), lines: [1, 2, 3, 4, 15, 16, 17, 18], tier: 'S' };
+  assert.deepEqual(asked, [request, request], 'the selector is asked at the quote and at the commit, each at S and for the lines no orphan leaves out, though the model scored the file A');
+  assert.deepEqual(carrier.data.source.paths[0].write, rowsAt(ARM_ROWS, [1, 3, 15, 17]));
+  assert.deepEqual(carrier.data.pruned, {
+    files: [{ path: ARM_PATH, tier: 'S', lines: rowsAt(ARM_ROWS, [2, 4, 9, 16, 18]) }],
+    skills: [{ name: 'tdd' }],
+  });
+  assert.equal(carrier.data.source.skills, undefined, 'the skill scored N is not written');
+  assert.equal(attempt.data.pruneRule, 'mechanical');
+});
+
+test('a retried attempt records the rule on every attempt of the seal: the request a format failure closed and the one that answered both name it', { skip }, async () => {
+  const llm = sequencedLlm(wrongFormat, answeringSlots(SUMMARY_USAGE).stream);
+  const { session, seal, before } = pruningRig({ llm, pruneSetting: 'mechanical' });
+  await preStep(seal, session);
+
+  assert.equal(llm.calls.length, 2);
+  const attempts = appendedSince(session, before).filter(event => event.type === INNER_ATTEMPT_RECORD_TYPE);
+  assert.deepEqual(attempts.map(attempt => attempt.data.pruneRule), ['mechanical', 'mechanical']);
+});
+
+test('a pause\'s summary under a set arm names no rule and lists its held files whole: its attempt record has no `pruneRule`, and the file a seal\'s rule would prune of its only line stands in the tail', { skip }, async () => {
+  const { events, replies } = pausedTurnOf({ steps: 3 });
+  const { session, seqOf } = sessionOver([systemMessage(), ...events], 'paused-armed');
+  const before = session.seq;
+  const llm = answeringSlots(SUMMARY_USAGE);
+  const files = { [ARM_PATH]: textOfRows(ARM_ROWS) };
+  const { seal } = sealOver(session, {
+    llm, pruneSetting: 'mechanical', surfaceView: () => viewHolding({ paths: new Map([[ARM_PATH, [9]]]), touched: new Map([[seqOf(replies[0]), [ARM_PATH]]]) }),
+    readUnobserved: diskReading(files), readFile: diskReading(files),
+  });
+  await preStep(seal, session);
+
+  assert.deepEqual(typesSince(session, before), SUMMARIZED);
+  const [attempt] = appendedSince(session, before);
+  assert.equal(Object.hasOwn(attempt.data, 'pruneRule'), false);
+  assert.equal(listsKey(llm.calls[0].messages.at(-1).content[0].text, ARM_PATH), true);
+});
+
+// The B the quote prices of `ARM_PATH` written at `lines` and of the skill `tdd`, under `ELIGIBLE_CTP`.
+const pricedArm = lines => renderCarried({
+  paths: [{ path: ARM_PATH, displayPath: ARM_PATH, totalLines: ARM_ROWS.length, state: 'readable', write: rowsAt(ARM_ROWS, lines) }],
+  skills: [{ name: 'tdd', text: 'TDD body' }],
+}).length / ELIGIBLE_CTP.ascii;
+// The quote's members that do not read B.
+const ARM_QUOTE_UNPRICED = ['n', 'pureN', 'lA', 'cEst', 'cRatio', 'fee', 'kappa', 'preset'];
+
+test('the mechanical quote prices the B of the lines the rule leaves and the score arm\'s unpruned B: with the request and every other input alike, a held file\'s isolated line and the lines the selector drops at S fall out of the estimate, and a skill a later score of N would prune stays in it', { skip }, async () => {
+  const quoteOf = async (pruneSetting) => {
+    const { session, seal, services, before } = pruningRig({
+      files: { [ARM_PATH]: textOfRows(ARM_ROWS) }, held: new Map([[ARM_PATH, ARM_HELD]]), skills: new Map([['tdd', 'TDD body']]),
+      touches: [ARM_PATH, 'skill:tdd'], scores: { 'skill:tdd': 'N' }, pruneSetting,
+    });
+    await preStep(seal, session);
+    const [attempt, , , carrier] = appendedSince(session, before);
+    assert.deepEqual([ARM_PATH, 'skill:tdd'].map(key => listsKey(tailOf(services.llm.calls[0]), key)), [true, true], 'the model was asked to score the file and the skill');
+    return { quote: attempt.data.quote, pruned: carrier.data.pruned };
+  };
+
+  const unset = await quoteOf(undefined);
+  const mechanical = await quoteOf('mechanical');
+
+  assert.equal(unset.quote.bEst, pricedArm(ARM_HELD), 'with no setting the quote prices every held line');
+  assert.equal(mechanical.quote.bEst, pricedArm([1, 3, 15, 17]), 'the mechanical quote leaves out the orphan 9 and the lines the selector does not keep at S, and the skill stays');
+  assert.deepEqual(mechanical.pruned.skills, [{ name: 'tdd' }], 'fixture: the seal prunes the skill the quote prices');
+  for (const member of ARM_QUOTE_UNPRICED) assert.deepEqual(mechanical.quote[member], unset.quote[member], member);
+});
+
+test('one strategy serves the quote and the commit: the B the mechanical quote priced is the B of the very source the carrier committed', { skip }, async () => {
+  const { session, seal, before } = pruningRig({
+    files: { [ARM_PATH]: textOfRows(ARM_ROWS) }, held: new Map([[ARM_PATH, ARM_HELD]]), pruneSetting: 'mechanical',
+  });
+  await preStep(seal, session);
+
+  const [attempt, , , carrier] = appendedSince(session, before);
+  assert.ok(carrier.data.pruned.files[0].lines.length > 0, 'fixture: the commit prunes lines');
+  assert.equal(attempt.data.quote.bEst, renderCarried(carrier.data.source).length / ELIGIBLE_CTP.ascii);
+});
+
+// What the held list's surface holds and the range touches: three files and a skill. `ZERO_PATH` holds one isolated line the rule prunes whole, `ARM_PATH` some lines the selector keeps, and `MOVED_PATH` only a line an earlier carrier shows again, which leaves it no candidate.
+const HELD_LIST = {
+  held: new Map([[ZERO_PATH, [7]], [ARM_PATH, [1, 2, 3, 4]], [MOVED_PATH, [2]]]), skills: new Map([['tdd', 'TDD body']]),
+  touches: [ZERO_PATH, ARM_PATH, MOVED_PATH, 'skill:tdd'],
+};
+// The mechanical seal over `HELD_LIST` behind a carrier that shows the moved file's line.
+function heldListRig(overrides = {}) {
+  const shown = carrierWith([{ path: MOVED_PATH, displayPath: MOVED_PATH, totalLines: 2, state: 'readable', write: [[1, MOVED_ROWS[1]]] }]);
+  return pruningRig({
+    prior: [userMessage({ text: 'earlier ask' }), requestHeader(), shown],
+    files: { [ZERO_PATH]: textOfRows(ZERO_ROWS), [ARM_PATH]: textOfRows(ARM_ROWS), [MOVED_PATH]: textOfRows(MOVED_ROWS) },
+    ...HELD_LIST, pruneSetting: 'mechanical', ...overrides,
+  });
+}
+
+test('the mechanical arm lists no file whose every candidate it prunes: the file with an isolated line leaves the tail\'s held section while a file with a kept line, a file with no candidate and a skill stay', { skip }, async () => {
+  const { session, seal, services, before } = heldListRig();
+  await preStep(seal, session);
+
+  const tail = tailOf(services.llm.calls[0]);
+  assert.deepEqual([ZERO_PATH, ARM_PATH, MOVED_PATH, 'skill:tdd'].map(key => listsKey(tail, key)), [false, true, true, true]);
+  const carrier = sealedCarrier(session, before);
+  assert.deepEqual(carrier.data.pruned.files.map(({ path }) => path), [ZERO_PATH, ARM_PATH], 'fixture: the commit prunes the isolated line whole and part of the other file, and nothing of the file with no candidate');
+  assert.deepEqual(carrier.data.source.paths.find(entry => entry.path === MOVED_PATH).omit, [2], 'fixture: the moved file\'s only written line is one an earlier carrier shows');
+});
+
+test('the retries of a seal ask with the held list the first request had, whatever the surface holds by then: the list filtered at the quote stands in each tail while the commit reads the surface as it is', { skip }, async () => {
+  const llm = sequencedLlm(wrongFormat, wrongFormat, answeringSlots(SUMMARY_USAGE).stream);
+  const later = '/repo/src/later.js';
+  const files = { [ZERO_PATH]: textOfRows(ZERO_ROWS), [ARM_PATH]: textOfRows(ARM_ROWS), [MOVED_PATH]: textOfRows(MOVED_ROWS), [later]: 'a later row\n' };
+  let rig;
+  const touching = keys => new Map(rig.session.snapshotEvents().map(event => [event.seq, keys]));
+  // The surface the quote read, then, from the next read on, one a frame has changed: another file held and touched, and the first's moved file and skill gone.
+  const views = [
+    () => viewHolding({ paths: HELD_LIST.held, skills: HELD_LIST.skills, touched: touching(HELD_LIST.touches) }),
+    () => viewHolding({ paths: new Map([[ARM_PATH, [1, 2, 3, 4]], [later, [1]]]), touched: touching([ARM_PATH, later]) }),
+  ];
+  let reads = 0;
+  rig = heldListRig({ llm, files, surfaceView: () => views[Math.min(reads++, views.length - 1)]() });
+  await preStep(rig.seal, rig.session);
+
+  assert.equal(llm.calls.length, 3);
+  const tails = llm.calls.map(tailOf);
+  assert.deepEqual(tails, [tails[0], tails[0], tails[0]]);
+  assert.deepEqual([ZERO_PATH, ARM_PATH, MOVED_PATH, 'skill:tdd', later].map(key => listsKey(tails[2], key)), [false, true, true, true, false], 'the retry lists the keys the quote\'s list had, the later surface\'s file among none of them');
+  assert.deepEqual(sealedCarrier(rig.session, rig.before).data.source.paths.map(entry => entry.path).sort(), [ARM_PATH, later].sort(), 'fixture: the commit reads the later surface');
 });

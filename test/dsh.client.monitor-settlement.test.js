@@ -4,33 +4,49 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { paybackCurveOf } from '../public/lib/compactionEconomics.js';
+import { paybackCurveOf, settlementForSegment } from '../lib/compaction-economics.js';
 import {
   settlementPageOf, sortRows, curveGeometryOf, createPaybackState, reducePayback,
 } from '../dsh/src/client/monitor-settlement-model.js';
 import { DEFAULT_CHART_WIDTH } from '../dsh/src/client/monitor-state.js';
 import { PaybackView, PaybackPage } from '../dsh/src/client/monitor-settlement.js';
 import { en, zh } from '../dsh/src/client/locales.js';
-import { paying } from './helpers/dsh-monitor-wire.js';
+import {
+  attemptRow, paying, settlementValue,
+} from './helpers/dsh-monitor-wire.js';
 
 const localized = dictionary => (key, params) => dictionary[key].replace(/\{(\w+)\}/g, (_, name) => String(params?.[name]));
 const t = localized(zh);
 const textOf = html => html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, '\'').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
-/** A compaction of a settlement as `settlementsOf` has it, built from the figures the page reads: it cut `cut` tokens off a context of 100000 and cost `cost`, `rebuild` of it the cache's. */
-function knownRow(ordinal, { steps, sealAt, cost, cut, rebuild = cost / 4 }) {
-  const follow = steps - sealAt;
-  const needed = cut > 0 ? Math.ceil(Math.round(cost) / cut) : Infinity;
-  return {
-    id: ordinal, ordinal, saved: follow * Math.max(0, cut), cost, before: 100_000, after: 100_000 - cut, cut, follow, sealAt, costRebuild: rebuild, needed, gap: Number.isFinite(needed) ? needed - follow : null,
-  };
-}
-const unknownRow = (ordinal, { steps, sealAt, cut }) => ({
-  id: ordinal, ordinal, saved: null, cost: null, before: 100_000, after: 100_000 - cut, cut, follow: steps - sealAt, sealAt, costRebuild: null, needed: null, gap: null,
+// A segment is written as the figures of its compactions and sealed as attempts that price to them (the price ratio is 2, so the cache rebuild is the first call's miss and the rest of the cost the summary call's cache read). The settlement is what `settlementForSegment` reads of those attempts and the answer what `settlementValue` has the host's writer make of them, so no figure of either is made in this file.
+/** A compaction that cut `cut` tokens off a context of 100000 and cost `cost`, `rebuild` of it the cache's, sealed at step `sealAt` of its segment. */
+const knownRow = (ordinal, { sealAt, cost, cut, rebuild = cost / 4 }) => ({
+  ordinal, sealAt, cut, cost, rebuild,
 });
+const unknownRow = (ordinal, { sealAt, cut }) => ({
+  ordinal, sealAt, cut, cost: null, rebuild: null,
+});
+// The evidence each settlement was priced from, which `answerFor` asks the host's writer to price again as an answer.
+const EVIDENCE = new WeakMap();
 function settlementOf(steps, rows, epoch = 1) {
-  const known = rows.filter(row => row.saved !== null);
-  return { epoch, count: rows.length, steps, saved: known.reduce((sum, row) => sum + row.saved, 0), cost: known.reduce((sum, row) => sum + row.cost, 0), rows };
+  const attempts = rows.map(({
+    ordinal, sealAt, cut, cost, rebuild,
+  }, at) => attemptRow(ordinal, {
+    epoch: epoch - 1,
+    cRatio: 2,
+    stepN: sealAt - (rows[at - 1]?.sealAt ?? 0),
+    contextChange: {
+      before: 100_000, after: 100_000 - cut, delta: -cut, miss: rebuild,
+    },
+    call: { usage: cost === null ? null : { input: 0, output: 0, cacheRead: cost - rebuild, cacheWrite: 0 } },
+  }));
+  const tailCalls = steps - rows.at(-1).sealAt;
+  const settlement = settlementForSegment(attempts, { epoch, tailCalls });
+  EVIDENCE.set(settlement, {
+    epoch, attempts, tailCalls,
+  });
+  return settlement;
 }
 
 // A segment of 20 steps whose five compactions show each shape of a row's plot: the steps it took beyond what it needed, none of its figures known, nothing cut so never paid back, the steps it still lacked within the segment, and the steps it lacked beyond it.
@@ -46,10 +62,10 @@ const SINGLE = settlementOf(10, [knownRow(1, { steps: 10, sealAt: 4, cost: 100, 
 // The same compaction in a segment of 40 steps, which climbs to +980: past `CLIP_DEPTH_RATIO` times its depth.
 const CLIMBING = settlementOf(40, [knownRow(1, { steps: 40, sealAt: 4, cost: 100, cut: 30, rebuild: 40 })]);
 
-// Only an adjusted settlement is shown: these tests of the figures read it from an answer that is evidence of recall (the activity here has a judged step to its share), the status pages are tested apart.
+// Only an adjusted settlement is shown: these tests of the figures read it from the answer the host's writer makes of the attempts the settlement was sealed from (`settlementValue`), with the recall activity it has a judged step to its share of.
 const ACTIVITY = { covered: true, judged: 8, pure: 3, targets: [] };
-const READY = { kind: 'ready', value: { calls: [], activity: ACTIVITY } };
-const pageOf = (settlement, translate = t) => settlementPageOf(settlement, translate, READY);
+const answerFor = (settlement, { recall, activity = ACTIVITY } = {}) => ({ kind: 'ready', value: settlementValue({ ...EVIDENCE.get(settlement), activity, recall }) });
+const pageOf = (settlement, translate = t, extra) => settlementPageOf(settlement, translate, answerFor(settlement, extra));
 const geometryOf = (settlement, width, clipped = false) => curveGeometryOf(paybackCurveOf(settlement), width, clipped, t);
 
 // ── The header and the facts ──────────────────────────────────────────────────
@@ -81,7 +97,7 @@ test('the chart is spoken in one text: the lowest net, the steps below zero and 
 
 test('the chart says it includes adjustments only where the answer has recall to adjust by', () => {
   const recall = { steps: [{ at: 5, seq: 50, usage: { input: 10, output: 1, cacheRead: 20, cacheWrite: 0 }, ratio: 2 }], cuts: [] };
-  const withRecall = settlementPageOf(SINGLE, t, { kind: 'ready', value: { calls: [], activity: ACTIVITY, recall } });
+  const withRecall = pageOf(SINGLE, t, { recall });
   assert.ok(withRecall.chart.label.endsWith(zh['monitor.payback.chart.recallTail']));
   assert.ok(pageOf(SINGLE).chart.label.endsWith(zh['monitor.payback.chart.tail']), 'a ready answer with nothing to adjust by');
 });
@@ -136,9 +152,36 @@ test('a row\'s plot puts the steps taken as a line with an end mark, the steps n
   assert.deepEqual(plotOf(20, 19, 1_428).beyond, { left: 5, label: '22' }, 'needed 22: beyond it');
 });
 
+test('the steps a compaction needs are finite, unknown or never as the wire says them, each its own text in the row\'s number and label and its own mark in the plot, and none stands for another', () => {
+  const sent = answerFor(FIVE).value;
+  assert.deepEqual(sent.base.rows.map(row => row.needed), [
+    { state: 'finite', steps: 3 }, { state: 'unknown' }, { state: 'never' }, { state: 'finite', steps: 12 }, { state: 'finite', steps: 40 },
+  ]);
+  assert.deepEqual(sent.report.rows.map(row => row.needed.state), ['finite', 'unknown', 'never', 'finite', 'finite'], 'the report says them as the base does');
+
+  const [finite, unknown, never] = pageOf(FIVE).rows;
+  assert.deepEqual([finite.cells.needed, unknown.cells.needed, never.cells.needed], ['3', '—', '∞']);
+  assert.deepEqual([finite.label, unknown.label, never.label], [
+    '压缩 #1：实际 15 步，需要 3 步，相差 −12', '压缩 #2：实际 10 步，需要 —', '压缩 #3：实际 5 步，需要 ∞',
+  ]);
+  assert.deepEqual([finite.plot, unknown.plot, never.plot].map(({ diamond, unbounded }) => [diamond !== null, unbounded]), [[true, false], [false, false], [false, true]]);
+});
+
 test('the appendix keeps known cost and step counts even when a compaction has no before/after reading', () => {
-  const noCut = { ...knownRow(1, { steps: 20, sealAt: 10, cost: 30_000, cut: 5_000, rebuild: 10_000 }), before: null, after: null, cut: null, needed: null, gap: null };
-  const page = pageOf(settlementOf(20, [noCut]));
+  // The host prices a compaction only from a cut it read, so it sends no such row; the answer is written out to show what the page does with one.
+  const row = {
+    id: 1, ordinal: 1, saved: 0, cost: 30_000, before: null, after: null, cut: null, follow: 10, sealAt: 10, costRebuild: 10_000, needed: { state: 'unknown' }, gap: null,
+  };
+  const base = {
+    epoch: 1, count: 1, steps: 20, saved: 0, cost: 30_000, rows: [row],
+  };
+  const curve = {
+    steps: 20, net: [...Array(10).fill(0), ...Array(11).fill(-30_000)], seals: [10], lowest: { value: -30_000, at: 10 }, below: [[10, 20]], medianNeeded: null,
+  };
+  const value = {
+    epoch: 1, cut: { segment: 0, through: 99 }, calls: [], activity: ACTIVITY, base, report: { ...base, recall: null }, curve, status: { sealed: true, priced: true, partial: false },
+  };
+  const page = settlementPageOf(base, t, { kind: 'ready', value });
   assert.deepEqual(page.rows[0].cells, { actual: '10', needed: '—', gap: '—' });
   assert.equal(page.rows[0].label, '压缩 #1：实际 10 步，需要 —');
   assert.deepEqual(page.appendix.rows[0].cells, ['#1', '10', '—', '30,000', '20,000', '10,000', '—', '10', '—', '—', '−30,000']);
@@ -311,7 +354,7 @@ test('a new page sorts by ordinal and clips the axis; controls can change either
 // ── The view ─────────────────────────────────────────────────────────────────
 
 const noop = () => {};
-const view = (settlement, { state = createPaybackState(), width = 392, translate = t, dispatch = noop, result = READY } = {}) => renderToString(React.createElement(PaybackView, { model: settlementPageOf(settlement, translate, result), state, dispatch, width, t: translate }));
+const view = (settlement, { state = createPaybackState(), width = 392, translate = t, dispatch = noop, result = answerFor(settlement) } = {}) => renderToString(React.createElement(PaybackView, { model: settlementPageOf(settlement, translate, result), state, dispatch, width, t: translate }));
 const tagsOf = (html, className) => [...html.matchAll(new RegExp(`<[a-z0-9]+\\s[^>]*class="${className}"[^>]*>`, 'g'))].map(([tag]) => tag);
 const attr = (tag, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
 const withClass = (html, className) => [...html.matchAll(new RegExp(`<([a-z0-9]+)\\s[^>]*class="${className}"[^>]*>(.*?)</\\1>`, 'gs'))].map(match => match[2]);
@@ -442,7 +485,7 @@ test('the sort and axis controls dispatch their actions; the appendix uses the b
     }
     return found;
   };
-  const tree = expand(PaybackView({ model: settlementPageOf(CLIMBING, t, READY), state: createPaybackState(), dispatch: action => dispatched.push(action), width: 392, t }));
+  const tree = expand(PaybackView({ model: pageOf(CLIMBING), state: createPaybackState(), dispatch: action => dispatched.push(action), width: 392, t }));
   const press = className => findAll(tree, node => node.props?.className === className);
   press('sw-pb-axisbtn')[0].props.onClick();
   press('sw-pb-sortbtn').forEach(node => node.props.onClick());
@@ -451,14 +494,14 @@ test('the sort and axis controls dispatch their actions; the appendix uses the b
   assert.equal(press('sw-pb-table')[0].props.onToggle, undefined, 'the table keeps its own open state');
 });
 
-// An answer carries the recall activity unless the test says it is an older host's.
-const monitorWithSettlement = value => ({ resource: () => ({ subscribe: () => () => {}, result: { kind: 'ready', value: { activity: ACTIVITY, ...value } } }) });
+// The monitor whose settlement resource holds the answer the host prices over `settlement`, with the recall evidence and activity `extra` names.
+const monitorWithSettlement = (settlement, extra) => ({ resource: () => ({ subscribe: () => () => {}, result: answerFor(settlement, extra) }) });
 
 test('the page draws at the default width where no width was measured, which a server render has none of, and holds the same markup as the view over that width', () => {
-  const html = renderToString(React.createElement(PaybackPage, { settlement: SINGLE, monitor: monitorWithSettlement({ calls: [] }), handoffId: 31, t }));
+  const html = renderToString(React.createElement(PaybackPage, { settlement: SINGLE, monitor: monitorWithSettlement(SINGLE), handoffId: 31, t }));
   assert.equal(attr(/<svg\b[^>]*>/.exec(html)[0], 'width'), String(DEFAULT_CHART_WIDTH));
   assert.equal(html.includes('sw-pb-chart'), true);
-  assert.equal(html, view(SINGLE, { width: DEFAULT_CHART_WIDTH, result: { kind: 'ready', value: { calls: [], activity: ACTIVITY } } }));
+  assert.equal(html, view(SINGLE, { width: DEFAULT_CHART_WIDTH }));
 });
 
 test('the payback page charges a pure event-read request once, removes its credit and resident rent, and does not earn the same copy again when sealed', () => {
@@ -469,36 +512,36 @@ test('the payback page charges a pure event-read request once, removes its credi
   const recall = {
     steps: [
       { at: 2, seq: 18, usage: { input: 500, cacheRead: 4_000, cacheWrite: 500, output: 99 }, ratio: 2, post: 1 },
-      { at: 3, seq: 23, resident: 800 }, { at: 4, seq: 24, resident: 800 },
+      { at: 3, seq: 23, resident: 800, fresh: 800, ratio: 2 }, { at: 4, seq: 24, resident: 800, fresh: 0, ratio: 2 },
     ],
     cuts: [{ id: 2, tokens: 800 }],
   };
-  const monitor = monitorWithSettlement({ calls: [], recall });
+  const monitor = monitorWithSettlement(settlement, { recall });
   const html = renderToString(React.createElement(PaybackPage, { settlement, monitor, handoffId: 31, t }));
   const [body, appendix] = html.split('<details class="sw-pb-table">');
-  assert.match(textOf(body), /节省 42\.8k.*成本 14\.0k.*盈亏 \+28\.8k.*回本 305%/);
-  assert.ok(body.includes('盈亏 +28.8k ≈ 节省 42.8k − 成本 14.0k'));
+  assert.match(textOf(body), /节省 42\.8k.*成本 14\.8k.*盈亏 \+28\.0k.*回本 289%/);
+  assert.ok(body.includes('盈亏 +28.0k ≈ 节省 42.8k − 成本 14.8k'));
   assert.ok(body.includes('节省 42.8k ≈ 原压缩节省 56.0k − 召回步节省 10.0k − 结果驻留冲减 1.6k − 后继封存节省修正 1.6k'));
-  assert.ok(body.includes('成本 14.0k ≈ 原压缩成本 9.0k + 召回请求成本 6.0k − 已计入的缓存重建 1.0k'));
+  assert.ok(body.includes('成本 14.8k ≈ 原压缩成本 9.0k + 召回请求成本 6.0k − 已计入的缓存重建 1.0k + 召回副本写入 800'));
   assert.match(body, /最低 −10\.0k（第 2 步）/);
-  assert.match(body, /段末 \+28\.8k/);
+  assert.match(body, /段末 \+28\.0k/);
   const english = renderToString(React.createElement(PaybackPage, { settlement, monitor, handoffId: 31, t: localized(en) })).split('<details class="sw-pb-table">')[0];
-  assert.ok(english.includes('Net +28.8k ≈ Saved 42.8k − Cost 14.0k'));
+  assert.ok(english.includes('Net +28.0k ≈ Saved 42.8k − Cost 14.8k'));
   assert.ok(english.includes('Saved 42.8k ≈ Base savings 56.0k − Recall-step savings 10.0k − Resident recall results 1.6k − Later-seal savings adjustment 1.6k'));
-  assert.ok(english.includes('Cost 14.0k ≈ Base cost 9.0k + Recall request cost 6.0k − Cache rebuild already counted 1.0k'));
+  assert.ok(english.includes('Cost 14.8k ≈ Base cost 9.0k + Recall request cost 6.0k − Cache rebuild already counted 1.0k + Recall copy write cost 800'));
   assert.match(appendix, /<td>100,000 → 97,000<\/td>.*?<td>2,200（召回修正后）<\/td>/s);
-  assert.match(appendix, /<th scope="row">成本 14,000<\/th><td>=<\/td><td>原压缩成本 9,000 \+ 召回请求成本 6,000 − 已计入的缓存重建 1,000<\/td>/);
+  assert.match(appendix, /<th scope="row">成本 14,800<\/th><td>=<\/td><td>原压缩成本 9,000 \+ 召回请求成本 6,000 − 已计入的缓存重建 1,000 \+ 召回副本写入 800<\/td>/);
   assert.equal(settlement.rows[1].cut, 3_000, 'the original list settlement is unchanged');
 });
 
 test('the payback formula identifies rounded terms without presenting them as an exact sum', () => {
-  const settlement = settlementOf(3, [knownRow(1, { steps: 3, sealAt: 1, cost: 10.4, cut: 20, rebuild: 0 })]);
-  const monitor = monitorWithSettlement({ calls: [], recall: {
-    steps: [{ at: 2, seq: 18, usage: { input: 0, cacheRead: 0, cacheWrite: 1, output: 0 }, ratio: 1.4 }], cuts: [],
+  const settlement = settlementOf(3, [knownRow(1, { steps: 3, sealAt: 1, cost: 10, cut: 20, rebuild: 0 })]);
+  const monitor = monitorWithSettlement(settlement, { recall: {
+    steps: [{ at: 2, seq: 18, usage: { input: 0, cacheRead: 0, cacheWrite: 1, output: 0 }, ratio: 2 }, { at: 3, seq: 19, resident: 4, fresh: 3, ratio: 1.5 }], cuts: [],
   } });
   const html = renderToString(React.createElement(PaybackPage, { settlement, monitor, handoffId: 31, t }));
-  assert.ok(textOf(html).includes('盈亏 +8 = 节省 20 − 成本 12'));
-  assert.ok(textOf(html).includes('成本 12 ≈ 原压缩成本 10 + 召回请求成本 1 − 已计入的缓存重建 0'));
+  assert.ok(textOf(html).includes('盈亏 +2 = 节省 16 − 成本 14'));
+  assert.ok(textOf(html).includes('成本 14 ≈ 原压缩成本 10 + 召回请求成本 2 − 已计入的缓存重建 0 + 召回副本写入 2'));
 });
 
 // ── The share of pure recall steps ──────────────────────────────────────────
@@ -507,28 +550,28 @@ const shareText = html => textOf(/<p class="sw-pb-share">(.*?)<\/p>/.exec(html)?
 const pageWith = (value, settlement = SINGLE) => renderToString(React.createElement(PaybackPage, {
   settlement, monitor: { resource: () => ({ subscribe: () => () => {}, result: value }) }, handoffId: 31, t,
 }));
-const answerOf = activity => ({ kind: 'ready', value: { calls: [], ...(activity === undefined ? {} : { activity }) } });
+const answerOf = (activity, settlement = SINGLE) => ({ kind: 'ready', value: settlementValue({ ...EVIDENCE.get(settlement), activity }) });
 
 test('the payback page shows the share of pure recall steps once the evidence proves its axis, and a dash where it does not; no evidence, no line', () => {
   assert.equal(shareText(pageWith(answerOf({ covered: true, judged: 8, pure: 3, targets: [] }))), '纯召回步占比 37.5%（3/8 步）');
   assert.equal(shareText(pageWith(answerOf({ covered: true, judged: 8, pure: 0, targets: [] }))), '纯召回步占比 0.0%（0/8 步）', 'confirmed to hold none');
   assert.equal(shareText(pageWith(answerOf({ covered: false, judged: 8, pure: 3, targets: [] }))), '纯召回步占比 —', 'coverage not proved');
   assert.equal(shareText(pageWith(answerOf({ covered: true, judged: 0, pure: 0, targets: [] }))), '纯召回步占比 —', 'nothing judged to share over');
-  for (const value of [null, { kind: 'unreachable', message: 'x' }, { kind: 'unavailable' }, answerOf(undefined)]) {
+  for (const value of [null, { kind: 'unreachable', message: 'x' }, { kind: 'unavailable' }]) {
     assert.equal(pageWith(value).includes('sw-pb-share'), false, JSON.stringify(value)?.slice(0, 30));
   }
 });
 
 test('the share does not wait for the figures: a settlement whose compactions are not all priced has it all the same', () => {
   const half = settlementOf(10, [knownRow(1, { steps: 10, sealAt: 3, cost: 100, cut: 30 }), unknownRow(2, { steps: 10, sealAt: 6, cut: 5 })]);
-  assert.equal(shareText(pageWith(answerOf({ covered: true, judged: 4, pure: 1, targets: [] }), half)), '纯召回步占比 25.0%（1/4 步）');
+  assert.equal(shareText(pageWith(answerOf({ covered: true, judged: 4, pure: 1, targets: [] }, half), half)), '纯召回步占比 25.0%（1/4 步）');
 });
 
 // What a page of figures is made of: the header, the formula facts, the curve, the plot rows, the appendix and the unit.
 const FIGURES = ['sw-pb-head', 'sw-pb-facts', 'sw-pb-chart', 'sw-pb-curve', 'sw-pb-list', 'sw-pb-equations', 'sw-pb-table', 'sw-pb-unit'];
 
-test('only an adjusted settlement is shown: a page whose answer is not yet there, failed or an older host\'s says its status and nothing of the unadjusted figures', () => {
-  const statuses = [[null, 'recall-pending'], [{ kind: 'unreachable', message: 'x' }, 'recall-unavailable'], [{ kind: 'unavailable' }, 'recall-unavailable'], [answerOf(undefined), 'recall-unavailable']];
+test('only an adjusted settlement is shown: a page whose answer is not yet there or failed says its status and nothing of the unadjusted figures', () => {
+  const statuses = [[null, 'recall-pending'], [{ kind: 'unreachable', message: 'x' }, 'recall-unavailable'], [{ kind: 'unavailable' }, 'recall-unavailable']];
   for (const [value, status] of statuses) {
     const html = pageWith(value);
     assert.match(html, new RegExp(`data-sw-monitor-notice="${status}"`), status);
@@ -542,18 +585,18 @@ test('only an adjusted settlement is shown: a page whose answer is not yet there
 });
 
 test('a page adjusted by partial recall evidence keeps the figures it has and says so; one whose answer prices no compaction shows its rate and a status, no figure', () => {
-  const partial = { ...answerOf(ACTIVITY), value: { calls: [], activity: ACTIVITY, recall: { steps: [{ at: 5, seq: 50, usage: null, ratio: 2 }], cuts: [] } } };
-  const html = pageWith(partial);
+  const recall = { steps: [{ at: 5, seq: 50, usage: null, ratio: 2 }], cuts: [] };
+  const html = pageWith(answerFor(SINGLE, { recall }));
   assert.match(html, /data-sw-monitor-notice="recall-partial"/);
   for (const name of ['sw-pb-head', 'sw-pb-chart', 'sw-pb-list']) assert.equal(html.includes(name), true, name);
-  const unpriced = pageWith({ kind: 'ready', value: { epoch: 1, attempts: [paying(1, { stepN: 3, contextChange: null })], tailCalls: 3, calls: [], cut: { segment: 0, through: 50 }, activity: ACTIVITY } });
+  const unpriced = pageWith({ kind: 'ready', value: settlementValue({ epoch: 1, attempts: [paying(1, { stepN: 3, contextChange: null })], tailCalls: 3, cut: { segment: 0, through: 50 }, activity: ACTIVITY }) });
   assert.match(unpriced, /data-sw-monitor-notice="recall-unpriced"/);
   assert.equal(shareText(unpriced), '纯召回步占比 37.5%（3/8 步）');
   for (const name of FIGURES) assert.equal(unpriced.includes(name), false, name);
 });
 
-test('the page prices from the answer\'s own attempts at its cut where it has them, as the current drawer does', () => {
-  const value = { epoch: 1, attempts: [paying(1, { stepN: 3 }), paying(2, { stepN: 4 })], tailCalls: 3, calls: [], cut: { segment: 0, through: 50 }, activity: ACTIVITY };
+test('the page shows the answer\'s own base where it has one, as the current drawer does: the list\'s settlement stands for no figure of it', () => {
+  const value = settlementValue({ epoch: 1, attempts: [paying(1, { stepN: 3 }), paying(2, { stepN: 4 })], tailCalls: 3, cut: { segment: 0, through: 50 }, activity: ACTIVITY });
   const html = pageWith({ kind: 'ready', value }, SINGLE);
   assert.match(textOf(html), /压缩 2 次/);
   assert.match(textOf(html), /步数 10/);
@@ -565,13 +608,13 @@ test('every text the page asks for, whichever of its shapes it draws, has a text
   const asked = new Set();
   const spy = (key, params) => { asked.add(key); return localized(zh)(key, params); };
   for (const settlement of [FIVE, SINGLE, CLIMBING, settlementOf(8, [knownRow(1, { steps: 8, sealAt: 2, cost: 10, cut: 20 }), knownRow(2, { steps: 8, sealAt: 6, cost: 100, cut: 0 })]), settlementOf(8, [knownRow(1, { steps: 8, sealAt: 3, cost: 40, cut: 0 })])]) {
-    const model = settlementPageOf(settlement, spy, READY);
+    const model = pageOf(settlement, spy);
     const state = createPaybackState();
     renderToString(React.createElement(PaybackView, { model, state, dispatch: noop, width: 392, t: spy }));
     renderToString(React.createElement(PaybackView, { model, state: reducePayback(state, { type: 'axis' }), dispatch: noop, width: 392, t: spy }));
-    renderToString(React.createElement(PaybackPage, { settlement, monitor: monitorWithSettlement({ calls: [] }), handoffId: 31, t: spy }));
+    renderToString(React.createElement(PaybackPage, { settlement, monitor: monitorWithSettlement(settlement), handoffId: 31, t: spy }));
     for (const activity of [{ covered: false, judged: 0, pure: 0, targets: [] }, undefined]) {
-      renderToString(React.createElement(PaybackPage, { settlement, monitor: { resource: () => ({ subscribe: () => () => {}, result: answerOf(activity) }) }, handoffId: 31, t: spy }));
+      renderToString(React.createElement(PaybackPage, { settlement, monitor: { resource: () => ({ subscribe: () => () => {}, result: answerOf(activity, settlement) }) }, handoffId: 31, t: spy }));
     }
   }
   assert.equal(asked.has('monitor.payback.chart.separator'), true, 'the page asked for texts at all');

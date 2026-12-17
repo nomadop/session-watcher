@@ -191,29 +191,6 @@ test('a seal in the open epoch shows in its batches, and the closed epoch behind
   ]);
 });
 
-test('a recall fact for a call of a closed epoch rewrites nothing, as a seal does not: its epoch stands as it closed', () => {
-  const { log } = twoEpochs();
-  const fold = createSourceFold();
-  pushAll(fold, log);
-  const kept = JSON.stringify(fold.batches());
-  const call = log.find(input => input.mainCall);
-  const late = { ...S.sourceLog([S.quiet()])[0], seq: log.length, recall: [{ seq: call.seq, recall: { net: 12 }, verdict: 'pure' }] };
-
-  assert.equal(fold.push(late).rewound, false);
-  assert.equal(JSON.stringify(fold.batches()), kept);
-});
-
-test('a recall fact for a call of the open epoch rewrites that call\'s batch and answers a rewind', () => {
-  const { log } = twoEpochs();
-  const fold = createSourceFold();
-  pushAll(fold, log);
-  const call = log.findLast(input => input.mainCall);
-  const late = { ...S.sourceLog([S.quiet()])[0], seq: log.length, recall: [{ seq: call.seq, recall: { net: 12 }, verdict: 'pure' }] };
-
-  assert.equal(fold.push(late).rewound, true);
-  assert.deepEqual(fold.epochBatches().at(-1)[0], { type: 'main-call', sourceOrdinal: call.seq, recall: { net: 12 }, verdict: 'pure' });
-});
-
 // --- The stage points ---
 
 test('the call right behind a carrier stays through the next seal though admitted input opens its range, and the unsealed calls around it go', () => {
@@ -365,7 +342,7 @@ test('a settling input moves no batch and rewinds nothing: it yields none and le
 
 // --- The epoch's progress ---
 
-test('progress() counts the main calls of the open epoch whatever their usage holds, leaves a seal and a recall fact out of the count and restarts it at a true epoch', () => {
+test('progress() counts the main calls of the open epoch whatever their usage holds, leaves a seal out of the count and restarts it at a true epoch', () => {
   const read = S.call({ tools: ['read'], usage: USAGE });
   const bare = S.call({ text: 'No usage reported.' });
   const malformed = S.callWithoutObservations();
@@ -380,8 +357,89 @@ test('progress() counts the main calls of the open epoch whatever their usage ho
     return [fold.progress().epoch, fold.progress().calls];
   });
   assert.deepEqual(seen, [[0, 0], [0, 0], [0, 1], [0, 1], [0, 2], [0, 3], [0, 4], [0, 4], [0, 5], [1, 0], [1, 1]]);
+});
 
-  const late = { ...S.sourceLog([S.quiet()])[0], seq: log.length, recall: [{ seq: log.at(-1).seq, recall: { net: 12 }, verdict: 'pure' }] };
-  assert.equal(fold.push(late).rewound, true);
-  assert.deepEqual(fold.progress(), { epoch: 1, calls: 1 }, 'a rewrite of a call is no call');
+// --- The lane ---
+// An input may carry `lane`, the entry its event translates to. The fold keeps it as it came and reads none of it: a lane entry here refuses every read of its fields.
+
+const opaque = () => new Proxy({}, {
+  get() { throw new Error('the fold read a field of a lane entry'); },
+  has() { throw new Error('the fold looked into a lane entry'); },
+  ownKeys() { throw new Error('the fold listed the fields of a lane entry'); },
+});
+
+// The log's inputs each with a lane entry of its own, the entries in log order.
+function lanedLog(events) {
+  const log = S.sourceLog(events);
+  const entries = log.map(opaque);
+  return { entries, log: log.map((input, index) => ({ ...input, lane: entries[index] })) };
+}
+
+// Whether `held` is exactly `expected`, entry by entry, by identity.
+const holds = (held, expected) => held.length === expected.length && held.every((entry, index) => entry === expected[index]);
+
+test('lane() lists the entry of every input in log order as it came, those of inputs that yield no batch among them, and an input with no lane gives none', () => {
+  const { entries, log } = lanedLog(turn());
+  const fold = createSourceFold();
+  pushAll(fold, log);
+  assert.equal(log.filter(input => input.observations.length === 0).length > 0, true, 'the log holds events that yield no batch');
+  assert.equal(holds(fold.lane(), entries), true);
+
+  const mixed = createSourceFold();
+  pushAll(mixed, log.map((input, index) => (index % 2 === 0 ? input : (({ lane, ...rest }) => rest)(input))));
+  assert.equal(holds(mixed.lane(), entries.filter((_, index) => index % 2 === 0)), true, 'an input with no lane adds none');
+
+  const plain = createSourceFold();
+  pushAll(plain, S.sourceLog(turn()));
+  assert.deepEqual([plain.lane(), plain.epochLane()], [[], []], 'a fold fed inputs with no lane keeps none');
+});
+
+test('lane() is a detached list: what a caller does to it does not reach the fold', () => {
+  const { entries, log } = lanedLog(turn());
+  const fold = createSourceFold();
+  pushAll(fold, log);
+  fold.lane().length = 0;
+  fold.epochLane().length = 0;
+  assert.equal(holds(fold.lane(), entries), true);
+});
+
+test('epochLane() is the whole lane while no boundary has opened an epoch', () => {
+  const { entries, log } = lanedLog(turn());
+  const fold = createSourceFold();
+  assert.deepEqual(fold.epochLane(), []);
+  pushAll(fold, log);
+  assert.equal(holds(fold.epochLane(), entries), true);
+});
+
+test('epochLane() starts at the entry of the event that opened the epoch, that entry included, and leaves the entries of the epoch before it out', () => {
+  const first = [S.quiet(), S.question(), S.call({ tools: ['read'], usage: USAGE }), S.result('read')];
+  const second = [S.call({ text: 'Again.', tools: ['again'], usage: USAGE }), S.result('again'), S.quiet(), S.call({ text: 'Done.', usage: USAGE })];
+  const third = [S.quiet(), S.call({ text: 'Once more.', usage: USAGE })];
+  const { entries, log } = lanedLog([...first, S.boundary(), ...second, S.boundary(), ...third]);
+  const fold = createSourceFold();
+  const at = [];
+  for (const input of log) {
+    fold.push(input);
+    at.push(fold.epochLane().length);
+  }
+
+  const firstBoundary = first.length;
+  const secondBoundary = firstBoundary + 1 + second.length;
+  assert.equal(holds(fold.lane(), entries), true, 'the lane keeps every epoch');
+  assert.equal(holds(fold.epochLane(), entries.slice(secondBoundary)), true);
+  // Each boundary event's own entry opens the lane of the epoch it begins, whose batches the boundary's own batch is left out of.
+  assert.deepEqual(at, [1, 2, 3, 4, 1, 2, 3, 4, 5, 1, 2, 3]);
+  const betweenBoundaries = createSourceFold();
+  pushAll(betweenBoundaries, log.slice(0, secondBoundary));
+  assert.equal(holds(betweenBoundaries.epochLane(), entries.slice(firstBoundary, secondBoundary)), true);
+});
+
+test('a seal leaves the lane as it was: it rewrites batches alone', () => {
+  const events = [S.quiet(), S.question(), S.call({ tools: ['read'], usage: USAGE }), S.result('read'), S.call({ text: 'Done.', usage: USAGE })];
+  const { entries, log } = lanedLog([...events, S.seal(events[2], events[3])]);
+  const fold = createSourceFold();
+  const pushed = pushAll(fold, log);
+  assert.equal(pushed.at(-1).rewound, true, 'the carrier rewrote batches');
+  assert.equal(holds(fold.lane(), entries), true);
+  assert.equal(holds(fold.epochLane(), entries), true);
 });

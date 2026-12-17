@@ -3,22 +3,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseArgs } from '../server.js';
 
-test('parseArgs: --ratio abc → null (not NaN)', () => {
-  assert.equal(parseArgs(['--ratio', 'abc']).ratioOverride, null);
-});
-
-test('parseArgs: --ratio 0 → null (cRatio must be > 0)', () => {
-  assert.equal(parseArgs(['--ratio', '0']).ratioOverride, null);
-});
-
-test('parseArgs: --ratio -3 → null (negative is invalid)', () => {
-  assert.equal(parseArgs(['--ratio', '-3']).ratioOverride, null);
-});
-
-test('parseArgs: --ratio 12.5 → 12.5 (valid float kept)', () => {
-  assert.equal(parseArgs(['--ratio', '12.5']).ratioOverride, 12.5);
-});
-
 test('parseArgs: --lbase abc → null (not NaN)', () => {
   assert.equal(parseArgs(['--lbase', 'abc']).lbase, null);
 });
@@ -59,16 +43,14 @@ test('parseArgs: --port 80.5 accepted as 80 (documented parseInt truncation, M3)
   assert.equal(wantPort, 80);
 });
 
-test('parseArgs: defaults when flags absent (lbase null, ratio null, port 0)', () => {
+test('parseArgs: defaults when flags absent (lbase null, port 0)', () => {
   const a = parseArgs([]);
   assert.equal(a.lbase, null);
-  assert.equal(a.ratioOverride, null);
   assert.equal(a.wantPort, 0);
 });
 
 test('parseArgs: no numeric result is ever NaN', () => {
-  const a = parseArgs(['--ratio', 'abc', '--lbase', 'xyz', '--port', 'nope']);
-  assert.ok(!Number.isNaN(a.ratioOverride));
+  const a = parseArgs(['--lbase', 'xyz', '--port', 'nope']);
   assert.ok(!Number.isNaN(a.lbase));
   assert.ok(!Number.isNaN(a.wantPort));
 });
@@ -82,6 +64,6 @@ test('parseArgs: passes through raw string args (transcript/project/session/open
 });
 
 test('parseArgs: emits a stderr-bound warning when dropping a bad value', () => {
-  const a = parseArgs(['--ratio', 'abc']);
-  assert.ok(Array.isArray(a.warnings) && a.warnings.some(w => /ratio/i.test(w)));
+  const a = parseArgs(['--lbase', 'abc']);
+  assert.ok(Array.isArray(a.warnings) && a.warnings.some(w => /lbase/i.test(w)));
 });

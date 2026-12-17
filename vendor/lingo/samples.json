@@ -1,0 +1,543 @@
+[
+  {
+    "name": "empty",
+    "documents": [],
+    "expected": []
+  },
+  {
+    "name": "single",
+    "documents": [
+      "读 日志"
+    ],
+    "expected": []
+  },
+  {
+    "name": "identical-pair",
+    "documents": [
+      "读 日志",
+      "读 日志"
+    ],
+    "expected": []
+  },
+  {
+    "name": "distinct-words",
+    "documents": [
+      "alpha beta",
+      "gamma delta",
+      "epsilon zeta"
+    ],
+    "expected": []
+  },
+  {
+    "name": "english-phrases",
+    "documents": [
+      "fold tree selection",
+      "fold tree layout",
+      "page layout selection",
+      "Fold Tree",
+      "load page keywords",
+      "load page notes",
+      "history grep topic",
+      "history grep literal"
+    ],
+    "expected": [
+      {
+        "label": "fold tree",
+        "members": [
+          0,
+          1,
+          3
+        ]
+      },
+      {
+        "label": "history grep",
+        "members": [
+          6,
+          7
+        ]
+      },
+      {
+        "label": "layout",
+        "members": [
+          1,
+          2
+        ]
+      },
+      {
+        "label": "load page",
+        "members": [
+          4,
+          5
+        ]
+      },
+      {
+        "label": "selection",
+        "members": [
+          0,
+          2
+        ]
+      }
+    ]
+  },
+  {
+    "name": "cjk-phrases",
+    "documents": [
+      "读 日志 | 调用 工具",
+      "读 日志 | 写 文件",
+      "调用 工具 | 校验 参数",
+      "别的 事",
+      "读 日志",
+      "交接 关键词",
+      "交接 关键词 目录",
+      "目录 求解",
+      "关键词 目录 | 求解 页"
+    ],
+    "expected": [
+      {
+        "label": "读 日志",
+        "members": [
+          0,
+          1,
+          4
+        ]
+      },
+      {
+        "label": "交接 关键词",
+        "members": [
+          5,
+          6
+        ]
+      },
+      {
+        "label": "关键词 目录",
+        "members": [
+          6,
+          8
+        ]
+      },
+      {
+        "label": "调用 工具",
+        "members": [
+          0,
+          2
+        ]
+      }
+    ]
+  },
+  {
+    "name": "case-variants",
+    "documents": [
+      "Fold Tree",
+      "fold tree",
+      "FOLD TREE",
+      "fold tree layout",
+      "Tree Layout",
+      "tree layout page"
+    ],
+    "expected": [
+      {
+        "label": "fold tree",
+        "members": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "label": "tree layout",
+        "members": [
+          3,
+          4,
+          5
+        ]
+      }
+    ]
+  },
+  {
+    "name": "sentence-boundaries",
+    "documents": [
+      "读 | 日志",
+      "日志 | 读",
+      "读 日志",
+      "日志 读 | 读 日志",
+      "读 日志 调用"
+    ],
+    "expected": []
+  },
+  {
+    "name": "empty-document",
+    "documents": [
+      "",
+      "读 日志",
+      "读 日志 | 调用"
+    ],
+    "expected": [
+      {
+        "label": "读 日志",
+        "members": [
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mixed-titles",
+    "documents": [
+      "交接 关键词 加载页 目录",
+      "目录 行 句柄 文件夹",
+      "文件夹 句柄 解析",
+      "加载页 笔记 预算",
+      "history_grep topic 参数",
+      "history_topics folder 参数",
+      "topic 标题 分组",
+      "Lingo 分组 标签",
+      "Carrot2 Lingo 聚类",
+      "分组 切法 近重",
+      "切法 优先序 散列序",
+      "选页 容量 动态规划",
+      "容量 预算 估算",
+      "估算 token 权重",
+      "token 权重 逐行",
+      "逐行 权重 原语",
+      "目录 行 写法",
+      "兜底 文件夹 others",
+      "文件夹 名字 复验",
+      "名字 复验 碎名",
+      "分词 断点 标点",
+      "停用字 断点",
+      "纯数字 断点",
+      "Intl Segmenter 分词",
+      "句界 词元 串",
+      "词元 串 跨度",
+      "q 有理值 裁剪",
+      "裁剪 成员 占用",
+      "构建 产物 许可",
+      "许可 横幅 bundle",
+      "TeaVM 编译 产物",
+      "TeaVM 对拍 样例",
+      "对拍 样例 JVM 适配器"
+    ],
+    "expected": [
+      {
+        "label": "文件夹",
+        "members": [
+          1,
+          2,
+          17,
+          18
+        ]
+      },
+      {
+        "label": "Lingo",
+        "members": [
+          7,
+          8
+        ]
+      },
+      {
+        "label": "TeaVM",
+        "members": [
+          30,
+          31
+        ]
+      },
+      {
+        "label": "token 权重",
+        "members": [
+          13,
+          14
+        ]
+      },
+      {
+        "label": "topic",
+        "members": [
+          4,
+          6
+        ]
+      },
+      {
+        "label": "加载页",
+        "members": [
+          0,
+          3
+        ]
+      },
+      {
+        "label": "名字 复验",
+        "members": [
+          18,
+          19
+        ]
+      },
+      {
+        "label": "对拍 样例",
+        "members": [
+          31,
+          32
+        ]
+      },
+      {
+        "label": "目录 行",
+        "members": [
+          1,
+          16
+        ]
+      },
+      {
+        "label": "词元 串",
+        "members": [
+          24,
+          25
+        ]
+      }
+    ]
+  },
+  {
+    "name": "wide",
+    "documents": [
+      "handoff lingo 目录",
+      "topic 目录 分组",
+      "topic topic",
+      "topic",
+      "handoff 分组",
+      "句柄 交接 目录",
+      "目录 cut",
+      "交接 句柄",
+      "topic topic",
+      "交接",
+      "交接",
+      "文件夹 文件夹",
+      "lingo cut topic",
+      "句柄",
+      "cut",
+      "句柄",
+      "topic",
+      "handoff cut 句柄",
+      "文件夹 文件夹",
+      "文件夹 句柄 文件夹",
+      "handoff topic",
+      "cut 交接",
+      "目录 topic 交接",
+      "目录 分组",
+      "分组 lingo",
+      "handoff cut",
+      "lingo 文件夹",
+      "文件夹",
+      "lingo 文件夹",
+      "句柄 分组 lingo",
+      "目录 分组",
+      "句柄 分组",
+      "handoff 文件夹 文件夹",
+      "handoff",
+      "handoff cut",
+      "handoff",
+      "topic",
+      "目录 文件夹 topic",
+      "交接",
+      "topic topic",
+      "topic 目录 lingo",
+      "lingo handoff",
+      "handoff cut",
+      "lingo 分组 分组",
+      "topic",
+      "cut 句柄",
+      "cut 目录 目录",
+      "lingo lingo 目录",
+      "句柄 lingo",
+      "句柄",
+      "交接 分组 文件夹",
+      "目录",
+      "topic",
+      "分组 目录 句柄",
+      "交接 分组",
+      "目录 文件夹 cut",
+      "topic handoff lingo",
+      "topic",
+      "topic 句柄 topic",
+      "handoff lingo 文件夹"
+    ],
+    "expected": [
+      {
+        "label": "topic topic",
+        "members": [
+          1,
+          2,
+          3,
+          8,
+          12,
+          16,
+          20,
+          22,
+          36,
+          37,
+          39,
+          40,
+          44,
+          52,
+          56,
+          57,
+          58
+        ]
+      },
+      {
+        "label": "handoff",
+        "members": [
+          0,
+          4,
+          17,
+          20,
+          25,
+          32,
+          33,
+          34,
+          35,
+          41,
+          42,
+          56,
+          59
+        ]
+      },
+      {
+        "label": "lingo",
+        "members": [
+          0,
+          12,
+          24,
+          26,
+          28,
+          29,
+          40,
+          41,
+          43,
+          47,
+          48,
+          56,
+          59
+        ]
+      },
+      {
+        "label": "cut",
+        "members": [
+          6,
+          12,
+          14,
+          17,
+          21,
+          25,
+          34,
+          42,
+          45,
+          46,
+          55
+        ]
+      },
+      {
+        "label": "文件夹 文件夹",
+        "members": [
+          11,
+          18,
+          19,
+          26,
+          27,
+          28,
+          32,
+          37,
+          50,
+          55,
+          59
+        ]
+      },
+      {
+        "label": "handoff cut",
+        "members": [
+          17,
+          25,
+          34,
+          42
+        ]
+      },
+      {
+        "label": "handoff lingo",
+        "members": [
+          0,
+          41,
+          56,
+          59
+        ]
+      },
+      {
+        "label": "topic 目录",
+        "members": [
+          1,
+          22,
+          37,
+          40
+        ]
+      },
+      {
+        "label": "目录 分组",
+        "members": [
+          1,
+          23,
+          30,
+          53
+        ]
+      },
+      {
+        "label": "lingo 文件夹",
+        "members": [
+          26,
+          28,
+          59
+        ]
+      },
+      {
+        "label": "lingo 目录",
+        "members": [
+          0,
+          40,
+          47
+        ]
+      },
+      {
+        "label": "分组 lingo",
+        "members": [
+          24,
+          29,
+          43
+        ]
+      },
+      {
+        "label": "句柄 分组",
+        "members": [
+          29,
+          31,
+          53
+        ]
+      },
+      {
+        "label": "cut 句柄",
+        "members": [
+          17,
+          45
+        ]
+      },
+      {
+        "label": "交接 分组",
+        "members": [
+          50,
+          54
+        ]
+      },
+      {
+        "label": "目录 文件夹",
+        "members": [
+          37,
+          55
+        ]
+      }
+    ]
+  }
+]

@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { constants, gzipSync, zstdCompressSync } from 'node:zlib';
-import { openReplaySource } from '../lib/replay-source.js';
+import { openReplaySource } from '../replay-assembly.js';
 import { indexTranscript } from '../lib/replay.js';
 import { indexDshLog } from '../lib/harness/dsh/playback.js';
 import * as E from './helpers/dsh-events.js';

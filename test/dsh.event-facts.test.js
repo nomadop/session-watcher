@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { eventFactOf, eventFactsOf, PREPARE_HANDOFF_TOOL, TURN_SKELETON_TOOL } from '../lib/harness/dsh/event-facts.js';
+import { epochStartOf, eventFactOf, eventFactsOf, PREPARE_HANDOFF_TOOL, TURN_SKELETON_TOOL } from '../lib/harness/dsh/event-facts.js';
 import { createTools } from '../dsh/src/tools.js';
 import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
 import {
@@ -137,6 +137,20 @@ test('only a replacing compact checkpoint opens a Context Epoch: an inner-seal c
   assert.equal(eventFactOf({ ...checkpoint, surfaceOp: 'append' }).epoch, false, 'an append replaces nothing');
   assert.equal(eventFactOf({ ...checkpoint, time: undefined }).epoch, false, 'the reducer states no boundary for a malformed envelope');
   assert.equal(eventFactOf(userMessage({ text: 'hello' })).epoch, false);
+});
+
+test('the Epoch start of a frozen log is the seq of its latest true boundary: none where no checkpoint replaces, and a checkpoint that appends is skipped', () => {
+  const [head, ask, first, second, tail] = sessionLog([
+    systemMessage(), userMessage({ text: 'task' }), compactCheckpoint({ startSeq: 1, endSeq: 1 }), compactCheckpoint({ startSeq: 1, endSeq: 2 }), userMessage({ text: 'next' }),
+  ]);
+  const appending = { ...second, surfaceOp: 'append' };
+  const startOf = events => epochStartOf(events, eventFactsOf(events));
+
+  assert.equal(startOf([head, ask, tail]), null, 'no boundary');
+  assert.equal(startOf([head, ask, first, tail]), first.seq);
+  assert.equal(startOf([head, ask, first, second, tail]), second.seq, 'the latest boundary');
+  assert.equal(startOf([head, ask, first, appending, tail]), first.seq, 'a checkpoint that appends replaces nothing and opens no Epoch');
+  assert.equal(startOf([head, ask, appending, tail]), null);
 });
 
 test('only an inner-end record of a summarized attempt that reads as one is summarized: another outcome, another record, another event type and a malformed summary are not', () => {

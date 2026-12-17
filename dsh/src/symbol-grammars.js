@@ -1,7 +1,10 @@
 // dsh/src/symbol-grammars.js — the symbol port of the DSH host over the optional grammar bundles (`grammar-groups.js`), and the lifecycle that decides what the port answers for.
 // A bundle provides a service that hands out its WASM files as bytes; the host reads and validates them as the service appears and withdraws them with it. A group stands only once every asset of it has loaded and passed the parser's ABI check (`loadGrammarBytes`); until then, and after the provider leaves or when a file fails, the port does not support the group's extensions and their files are valued as files with no tree (`CONTEXT.md` File Valuation). Markdown needs no grammar and is always supported.
+// The port keeps the structure models it extracted (`lib/structure-cache.js`) and hands the very model back for the same text and extension while the grammars that stand are the same generation and the entry has not been evicted (`STRUCTURE_CACHE_ENTRIES`, `STRUCTURE_CACHE_CHARS`, `STRUCTURE_CACHE_LINE_CHARS`); every change of what stands, a group loading, appearing, leaving or failing, starts a new generation and drops all of them at once. A failed extraction is not kept.
 // The port is synchronous and has no `load` or `loaded`, so no frame ever waits for a grammar: a watcher values whatever stands when its point is taken, and a grammar that appears later reaches only the points taken after it. Withdrawing a group only hides it; the language stays in the WASM runtime, and the same bytes are reused when a provider offers them again.
 import { createHash } from 'node:crypto';
+import { STRUCTURE_CACHE_CHARS, STRUCTURE_CACHE_ENTRIES, STRUCTURE_CACHE_LINE_CHARS } from '../../lib/constants.js';
+import { cachedExtract } from '../../lib/structure-cache.js';
 import { REGEX_EXTS, extractStructure, grammarExtensions, isOutlinable, loadGrammarBytes } from '../../lib/symbol-outline.js';
 import { hostDiagnostic, writeDiagnostic } from './watcher-table.js';
 
@@ -50,7 +53,11 @@ export function createSymbolGrammars({ groups }) {
   const slots = new Map(groups.map(group => [group.id, { token: null, phase: 'absent', languages: null, settled: Promise.resolve() }]));
   // Extension → language, of the groups that stand.
   let standing = new Map();
+  // The generation of `standing`, bumped at each rebuild, whether or not the grammars that stand differ: the stamp of the structure cache, which a replaced grammar changes as a group's appearing or leaving does.
+  let stamp = 0;
   const publish = () => {
+    stamp += 1;
+    extract.release();
     standing = new Map();
     for (const { phase, languages } of slots.values()) {
       if (phase === 'ready') for (const [asset, language] of languages) for (const ext of grammarExtensions(asset)) standing.set(ext, language);
@@ -62,15 +69,18 @@ export function createSymbolGrammars({ groups }) {
     publish();
   };
 
+  const extract = cachedExtract((code, ext) => extractStructure(code, ext, standing.get(ext.toLowerCase())), {
+    stamp: () => stamp, maxEntries: STRUCTURE_CACHE_ENTRIES, maxChars: STRUCTURE_CACHE_CHARS, lineChars: STRUCTURE_CACHE_LINE_CHARS,
+  });
+
   return {
     groups,
     port: {
       supports: ext => REGEX_EXTS.has(ext.toLowerCase()) || standing.has(ext.toLowerCase()),
       eligible: isOutlinable,
       extract(code, ext) {
-        const language = standing.get(ext.toLowerCase());
-        if (language === undefined && !REGEX_EXTS.has(ext.toLowerCase())) throw new Error(`symbol extraction does not support ${ext}`);
-        return extractStructure(code, ext, language);
+        if (!standing.has(ext.toLowerCase()) && !REGEX_EXTS.has(ext.toLowerCase())) throw new Error(`symbol extraction does not support ${ext}`);
+        return extract(code, ext);
       },
     },
     mount(ctx) {

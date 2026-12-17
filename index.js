@@ -9,9 +9,10 @@ import { HISTORY_GREP_WORDS, queryLiteralsOf } from './lib/history-grep.js';
 import { KEYWORDS_WORDS } from './lib/handoff-keywords.js';
 import { HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS } from './lib/history-range.js';
 import { HISTORY_LOCATE_WORDS } from './lib/history-locate.js';
+import { HISTORY_TOPICS_WORDS } from './lib/history-topics.js';
 import { HISTORY_NOTES_WORDS } from './lib/history-notes.js';
 import { parseLineagePositions } from './lib/lineage-headlines.js';
-import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from './lib/turn-tool-recovery.js';
+import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, TOPICS_QUERY_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from './lib/turn-tool-recovery.js';
 import { APPLY_SCORES_WORDS, bucketSummaryText, scoreBatchOf, scoreCandidatesText, statusDigest } from './lib/wire.js';
 import { realPathOf } from './lib/real-path.js';
 import { SCORE_TIERS } from './lib/resource-key.js';
@@ -36,7 +37,8 @@ export function registerTurnReadTools({ mcpServer, z, turnReadService, reply, re
   mcpServer.registerTool('history_grep', {
     description: HISTORY_GREP_WORDS.tool,
     inputSchema: {
-      q: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_GREP_WORDS.q),
+      q: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).optional().describe(HISTORY_GREP_WORDS.q),
+      topic: z.string().optional().describe(HISTORY_GREP_WORDS.topic),
       range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
     },
     annotations: { readOnlyHint: true },
@@ -50,6 +52,15 @@ export function registerTurnReadTools({ mcpServer, z, turnReadService, reply, re
     },
     annotations: { readOnlyHint: true },
   }, async (input) => replyText(await turnReadService.historyLocate(input || {})));
+
+  mcpServer.registerTool('history_topics', {
+    description: HISTORY_TOPICS_WORDS.tool,
+    inputSchema: {
+      query: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: TOPICS_QUERY_MESSAGE }).optional().describe(HISTORY_TOPICS_WORDS.query),
+      folder: z.string().optional().describe(HISTORY_TOPICS_WORDS.folder),
+    },
+    annotations: { readOnlyHint: true },
+  }, async (input) => replyText(await turnReadService.historyTopics(input || {})));
 
   mcpServer.registerTool('lineage_headlines', {
     description: 'Read the headlines of chosen sessions of the lineage behind the handoff loaded into this session, '

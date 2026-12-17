@@ -1,4 +1,4 @@
-// The inner monitor's settlement read: sampled main calls and their chart marks, and the settlement's estimate of the context a seal removed.
+// The inner monitor's settlement read: sampled main calls and their chart marks, the settlement's estimate of the context a seal removed, and the results the host prices from them.
 // The projection is folded over the synthetic log `test/helpers/dsh-events.js` builds, with a kit that reads the plugin records and the settlement's usage chunks.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,12 +11,12 @@ import { seriesOf, stockGeometryOf } from '../dsh/src/client/monitor-context-mod
 import { composeWatcher } from '../dsh/src/composition.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { openStore, closeStore } from '../lib/store.js';
-import { paybackOf, settlementsOf } from '../public/lib/compactionEconomics.js';
+import { settlementsOf } from '../lib/compaction-economics.js';
 import {
   assistantMessage, attempt, compactionPrune, innerAttempt, innerCall, innerSealCarrier, loadPayload, prunedResult, toolCall, toolResult, userMessage,
 } from './helpers/dsh-events.js';
 import {
-  SESSION, kit, fold, tokens, clear, pricedSeal, failedSeal,
+  SESSION, kit, fold, tokens, clear, evidenceOver, opening, pricedSeal, failedSeal, readCall, stepOf,
 } from './helpers/dsh-settlement.js';
 
 // The access over one session's events, held by the host (state folded from the events, log read whole through `readSession`, whose reads `reads` counts) or stored (state and log from one snapshot).
@@ -123,24 +123,36 @@ test('the current settlement reads the latest epoch from one committed snapshot,
   const first = await readCurrent();
   assert.equal(first.ok, true, JSON.stringify(first));
   assert.equal(first.value.epoch, 2);
-  assert.equal(first.value.tailCalls, 2);
-  assert.deepEqual(first.value.attempts.map(({ id, contextChange }) => [id, contextChange]), [
+  assert.deepEqual(first.value.calls.map(({ seq, post }) => [seq, post]), [[before.seq, false], [recalled.seq, true], [working.seq, false]]);
+  // What the host priced it from: the segment's attempts, tail and recall evidence, which the detail does not send.
+  const evidence = evidenceOver(events);
+  assert.equal(evidence.tailCalls, 2);
+  assert.deepEqual(evidence.attempts.map(({ id, contextChange }) => [id, contextChange]), [
     [sealed.start.seq, { before: 1030, after: 600, delta: -430, miss: 30 }],
   ]);
-  assert.deepEqual(first.value.calls.map(({ seq, post }) => [seq, post]), [[before.seq, false], [recalled.seq, true], [working.seq, false]]);
-  assert.deepEqual(first.value.recall, {
+  assert.deepEqual(evidence.recall, {
     steps: [
       { at: 2, seq: recalled.seq, usage: { input: 20, output: 7, cacheRead: 570, cacheWrite: 10 }, ratio: 2, post: sealed.start.seq },
-      { at: 3, seq: working.seq, resident: 4 },
+      { at: 3, seq: working.seq, resident: 4, fresh: 4, ratio: 2 },
     ], cuts: [],
   });
+  assert.equal(first.value.base.steps, 1 + evidence.tailCalls, 'the base counts the seal\'s step and the tail');
+  // The seal cut 430 tokens at a cost of 130 (a summary of 100, a rebuild of 30). The recall request costs 570 + 2 × (20 + 10) = 630 and withdraws the seal's cut at its step, and each step that carries the copy adds 4 of residence, and the first of them 4 more of write premium at the seal's ratio of 2.
+  assert.deepEqual(first.value.report.recall, { requests: 630, overlap: 30, writes: 4, withdrawn: 430, residence: 4, cutCredit: 0, partial: false });
+  assert.deepEqual([first.value.report.saved, first.value.report.cost], [2 * 430 - 430 - 4, 130 + 630 - 30 + 4], 'two steps of the cut, less the withdrawn cut and the residence; the cost with the request net of the rebuild it counted, and the copy\'s premium');
+  assert.deepEqual([first.value.curve.net.length, first.value.curve.net.at(-1)], [1 + 3, 426 - 734], 'the curve ends at the report\'s net');
   assert.equal(reads, 1);
   assert.deepEqual(events, initial);
 
   events = [...events, later];
   const second = await readCurrent();
-  assert.equal(second.value.tailCalls, 3);
-  assert.deepEqual(second.value.recall.steps.at(-1), { at: 4, seq: later.seq, resident: 4 });
+  const grown = evidenceOver(events);
+  assert.equal(grown.tailCalls, 3);
+  assert.deepEqual(grown.recall.steps.at(-1), { at: 4, seq: later.seq, resident: 4, fresh: 0, ratio: 2 });
+  assert.equal(second.value.base.steps, 1 + grown.tailCalls);
+  assert.deepEqual(second.value.report.recall, { requests: 630, overlap: 30, writes: 4, withdrawn: 430, residence: 8, cutCredit: 0, partial: false }, 'the later call still carries the copy: its residence is added to the report the second answer sends, its premium is not');
+  assert.deepEqual([second.value.report.saved, second.value.report.cost], [3 * 430 - 430 - 8, 130 + 630 - 30 + 4]);
+  assert.deepEqual([second.value.curve.net.length, second.value.curve.net.at(-1)], [1 + 4, 852 - 734]);
   assert.equal(first.value.calls.at(-1).seq, working.seq);
   assert.equal(reads, 2);
 });
@@ -163,9 +175,11 @@ test('a refused event read is charged as its request and leaves no returned copy
   });
   const answer = await createRpcHandler({ innerMonitor: () => access })('inner-monitor/settlement/current', { sessionId: SESSION });
   assert.equal(answer.ok, true, JSON.stringify(answer));
-  assert.deepEqual(answer.value.recall, {
+  assert.deepEqual(evidenceOver(events).recall, {
     steps: [{ at: 2, seq: recalled.seq, usage: { input: 20, output: 7, cacheRead: 570, cacheWrite: 10 }, ratio: 2, post: sealed.start.seq }], cuts: [],
   });
+  assert.equal(answer.value.report.recall.requests, 630, 'the host prices the request the evidence holds');
+  assert.equal(answer.value.report.recall.residence, 0, 'and no returned copy is resident behind it');
 });
 
 test('settlement marks one model request for two same-epoch event reads and counts both returned copies only where they were in the input', async () => {
@@ -192,10 +206,10 @@ test('settlement marks one model request for two same-epoch event reads and coun
 
   const answer = await access.settlement(SESSION, cleared.payload.seq);
 
-  assert.deepEqual(answer.recall, {
+  assert.deepEqual(evidenceOver(events, { cleared: cleared.payload.seq }).recall, {
     steps: [
       { at: 2, seq: request.seq, usage: { input: 20, output: 7, cacheRead: 570, cacheWrite: 10 }, ratio: 2, post: first.start.seq },
-      { at: 3, seq: working.seq, resident: 8 },
+      { at: 3, seq: working.seq, resident: 8, fresh: 8, ratio: 2 },
     ],
     cuts: [{ id: second.start.seq, tokens: 8 }],
   });
@@ -208,7 +222,7 @@ test('settlement marks one model request for two same-epoch event reads and coun
   assert.deepEqual(await access.rows(SESSION), prior);
 });
 
-test('a mixed request adds no full charge, and only the current epoch recall copy in the request counts after tool-result pruning', async () => {
+test('a mixed request adds no full charge, and only the current epoch recall copy in the request counts after tool-result pruning', () => {
   const old = userMessage({ text: 'prior task' });
   const earlier = clear('first', { from: old, to: old });
   const task = userMessage({ text: 'current task, still present after the seal' });
@@ -234,15 +248,15 @@ test('a mixed request adds no full charge, and only the current epoch recall cop
   const oldRead = batch(2, [['session_event_read', { seq: old.seq }]]);
   const working = assistantMessage({ turn: 2, step: 3, text: 'working again', usage: tokens(20, 7, 600) });
   const cleared = clear('second', { from: task, to: working });
-  const { access } = accessOver([old, ...earlier.events, task, before, ...sealed.events, ...mixed.events, prune, replacement, ...oldRead.events, working, ...cleared.events]);
+  const events = [old, ...earlier.events, task, before, ...sealed.events, ...mixed.events, prune, replacement, ...oldRead.events, working, ...cleared.events];
 
-  assert.deepEqual((await access.settlement(SESSION, cleared.payload.seq)).recall, {
-    steps: [{ at: 3, seq: oldRead.request.seq, resident: 2 }, { at: 4, seq: working.seq, resident: 2 }],
+  assert.deepEqual(evidenceOver(events, { cleared: cleared.payload.seq }).recall, {
+    steps: [{ at: 3, seq: oldRead.request.seq, resident: 2, fresh: 2, ratio: 2 }, { at: 4, seq: working.seq, resident: 2, fresh: 0, ratio: 2 }],
     cuts: [],
   });
 });
 
-test('settlement does not credit a later seal for the last pure recall output or charge for its unread result', async () => {
+test('settlement does not credit a later seal for the last pure recall output or charge for its unread result', () => {
   const ask = userMessage({ text: 'please work' });
   const before = assistantMessage({ text: 'working', usage: tokens(100, 30, 900) });
   const first = pricedSeal([before], 1);
@@ -253,9 +267,9 @@ test('settlement does not credit a later seal for the last pure recall output or
   const second = pricedSeal([request, result], 1);
   const post = assistantMessage({ turn: 3, text: 'post', usage: tokens(30, 5, 540) });
   const cleared = clear('amber-falcon', { from: ask, to: post });
-  const { access } = accessOver([ask, before, ...first.events, request, call, result, ...second.events, post, ...cleared.events]);
+  const events = [ask, before, ...first.events, request, call, result, ...second.events, post, ...cleared.events];
 
-  assert.deepEqual((await access.settlement(SESSION, cleared.payload.seq)).recall, {
+  assert.deepEqual(evidenceOver(events, { cleared: cleared.payload.seq }).recall, {
     steps: [{ at: 2, seq: request.seq, usage: { input: 20, output: 800, cacheRead: 570, cacheWrite: 10 }, ratio: 2, post: first.start.seq }],
     cuts: [{ id: second.start.seq, tokens: 800 }],
   });
@@ -270,9 +284,9 @@ test('a cleared segment skips an interrupted call with no usage and restores the
   const cleared = clear('amber-falcon', { from: ask, to: post });
   const { access } = accessOver([ask, before, noise, ...sealed.events, post, ...cleared.events]);
 
-  const { attempts, handoffs } = await access.rows(SESSION);
+  const { attempts, settlements, payback } = await access.rows(SESSION);
   const answer = await access.settlement(SESSION, cleared.payload.seq);
-  const settlement = settlementsOf(attempts, handoffs).get(cleared.payload.seq);
+  const settlement = settlements[cleared.payload.seq];
   assert.ok(settlement, 'the seal has figures once its before reading is recovered');
   assert.deepEqual(settlement.rows.map(({ before: head, after, cut, saved, cost }) => [head, after, cut, saved, cost]), [[1030, 600, 430, 430, 130]]);
   assert.deepEqual(answer.calls, [{ seq: before.seq, stock: 1000, post: false }, { seq: post.seq, stock: 600, post: true }]);
@@ -284,7 +298,7 @@ test('a cleared segment skips an interrupted call with no usage and restores the
   const raw = { before: null, after: 600, delta: null, miss: 30 };
   assert.deepEqual(attempts[0].contextChange, raw);
   assert.deepEqual((await access.call(SESSION, sealed.start.seq)).row.contextChange, raw);
-  assert.equal(paybackOf(attempts, handoffs).get(sealed.start.seq), null, 'the attempt badge does not use the settlement estimate');
+  assert.equal(payback[sealed.start.seq], null, 'the attempt badge does not use the settlement estimate');
 });
 
 test('a missing or invalid reading on a retained call blocks the estimate through later interruptions', async () => {
@@ -298,8 +312,8 @@ test('a missing or invalid reading on a retained call blocks the estimate throug
     const post = assistantMessage({ text: 'post', usage: tokens(30, 5, 570) });
     const cleared = clear('amber-falcon', { from: ask, to: post });
     const { access } = accessOver([ask, before, blocker, noise, ...sealed.events, post, ...cleared.events]);
-    const { attempts, handoffs } = await access.rows(SESSION);
-    assert.equal(settlementsOf(attempts, handoffs).has(cleared.payload.seq), false, 'the cut remains unknown');
+    const { settlements } = await access.rows(SESSION);
+    assert.equal(settlements[cleared.payload.seq], undefined, 'the cut remains unknown');
     const { calls } = await access.settlement(SESSION, cleared.payload.seq);
     assert.deepEqual(calls, [{ seq: before.seq, stock: 1000, post: false }, { seq: blocker.seq, stock: null, post: false }, { seq: post.seq, stock: 600, post: true }]);
   }
@@ -336,9 +350,9 @@ test('an estimate and an excluded post mark stop at a carrier or an epoch bounda
   const next = assistantMessage({ text: 'new measured', usage: tokens(10, 1, 420) });
   const clearedNext = clear('copper-heron', { from: newNoise, to: next });
   const { access } = accessOver([ask, before, ...first.events, noise, ...second.events, post, ...cleared.events, newNoise, ...third.events, next, ...clearedNext.events]);
-  const { attempts, handoffs } = await access.rows(SESSION);
+  const { settlements } = await access.rows(SESSION);
 
-  assert.equal(settlementsOf(attempts, handoffs).size, 0, 'no before reading can be borrowed from another sealing round or epoch');
+  assert.deepEqual(settlements, {}, 'no before reading can be borrowed from another sealing round or epoch');
   assert.deepEqual((await access.settlement(SESSION, cleared.payload.seq)).calls, [
     { seq: before.seq, stock: 1000, post: false }, { seq: post.seq, stock: 600, post: true },
   ]);
@@ -409,7 +423,8 @@ test('an attempt belongs to the segment it began in, so a carrier that lands aft
   const carrier = innerSealCarrier({ sourceEventSeqs: [call.seq, ask.seq, one.seq], slots: [{ seqs: [ask.seq], text: 'summary' }] });
   const behind = assistantMessage({ text: 'behind', usage: tokens(30, 3, 900) });
   const secondClear = clear('copper-heron', { from: ask, to: behind, handoffId: 8 });
-  const { access } = accessOver([ask, one, began, ...firstClear.events, call, carrier, behind, ...secondClear.events]);
+  const events = [ask, one, began, ...firstClear.events, call, carrier, behind, ...secondClear.events];
+  const { access } = accessOver(events);
 
   const { attempts } = await access.rows(SESSION);
   assert.deepEqual(attempts.map(row => [row.id, row.status, row.epoch]), [[began.seq, 'committed', 0]], 'precondition: the attempt began before the first clear and committed after it');
@@ -417,7 +432,8 @@ test('an attempt belongs to the segment it began in, so a carrier that lands aft
   assert.deepEqual((await access.settlement(SESSION, secondClear.payload.seq)).calls, [{ seq: behind.seq, stock: 930, post: false }]);
   const closed = await access.settlement(SESSION, firstClear.payload.seq);
   assert.deepEqual(closed.calls, [{ seq: one.seq, stock: 440, post: false }]);
-  assert.deepEqual(closed.attempts.map(row => [row.id, row.status]), [[began.seq, 'unknown']], 'the seal committed after the clear is an attempt in flight in the segment as it ended');
+  assert.deepEqual(evidenceOver(events, { cleared: firstClear.payload.seq }).attempts.map(row => [row.id, row.status]), [[began.seq, 'unknown']], 'the seal committed after the clear is an attempt in flight in the segment as it ended');
+  assert.equal(closed.base.count, 0, 'and the base counts no compaction of it');
 });
 
 test('a load clears no segment and a handoff the monitor does not hold names none: both are failures of the read, and a session neither held nor stored answers undefined', async () => {
@@ -567,4 +583,325 @@ test('the segment a settlement names is the Engine\'s segment one less than its 
     assert.equal(segment.at(-1).L, calls.at(-1).stock, `epoch ${epoch}: that point is the last call the settlement lists`);
   }
   assert.ok(history.filter(point => point.segment === 2).every(point => !Object.hasOwn(point, 'amberStockL')), 'the open segment is annotated nowhere');
+});
+
+// ── The results the host prices ──────────────────────────────────────────────
+// The first seal of each log below cuts the 1030 tokens before it to the 620 the next call reads. At a price ratio of 2 its summary call costs 100 and the rebuild of the 20 tokens the cache missed 20 more, so a step after it saves 410 and one step pays it back. The figures of each log are worked out by hand.
+
+const roundTrip = value => JSON.parse(JSON.stringify(value));
+// The four results of a detail's answer.
+const RESULTS = ['base', 'report', 'curve', 'status'];
+const resultsOf = answer => Object.fromEntries(RESULTS.map(key => [key, answer[key]]));
+const UNKNOWN = { state: 'unknown' };
+const NEVER = { state: 'never' };
+// The weight of the copy 'abcdefghijkl' a recall returns, at the 3.24 characters to a token of the model of these logs.
+const COPY = 12 / 3.24;
+
+// A row of the first seal of these logs, as the host sends it, with the fields that differ.
+const rowOf = (id, fields) => ({
+  id, ordinal: 1, saved: 410, cost: 120, before: 1_030, after: 620, cut: 410, follow: 1, sealAt: 1, costRebuild: 20, needed: { state: 'finite', steps: 1 }, gap: 0, ...fields,
+});
+// A row of a seal whose cut the log does not tell.
+const UNPRICED = {
+  saved: null, cost: null, after: null, cut: null, costRebuild: null, needed: UNKNOWN, gap: null,
+};
+const askOf = (log, reads) => ({
+  seq: log.ask.seq, type: 'user/message', at: 1, reads,
+});
+
+/**
+ * The logs of one segment each and the results worked out by hand: `{ base, report, curve, status, activity }` as the host sends them.
+ * The segment has no seal; a seal whose cut is not known; one priced and one not; a priced seal and no recall to correct; a seal that cuts nothing; a pure recall and a copy that stays resident behind it; a pure recall after which a step lies in no range, so that the axis is not proved; and a pure recall request that reports no usage.
+ */
+function samples() {
+  const only = stepOf({ turn: 1, step: 1, text: 'only' });
+
+  const unpriced = opening();
+
+  const partial = opening();
+  const partialStep = stepOf({ turn: 2, step: 1, text: 'resume' });
+  const partialSecond = pricedSeal(partialStep.events, 1);
+
+  const ordinary = opening();
+  const ordinaryStep = stepOf({ turn: 2, step: 1, text: 'resume' });
+
+  const flat = opening();
+  const flatStep = stepOf({ turn: 2, step: 1, text: 'resume', usage: tokens(30, 5, 1_000) });
+
+  const recalled = opening();
+  const recall = stepOf({ turn: 2, step: 1, calls: [readCall('r', recalled.ask.seq)] });
+  const resumed = stepOf({ turn: 2, step: 2, text: 'resume' });
+
+  const stray = opening();
+  const strayStep = stepOf({ turn: 2, step: 1, text: 'outside the range' });
+  const strayRecall = stepOf({ turn: 2, step: 2, calls: [readCall('r', stray.ask.seq)] });
+  const straySecond = pricedSeal(strayRecall.events, 1);
+  const strayAfter = stepOf({ turn: 3, step: 1, text: 'after' });
+
+  const unbilled = opening();
+  const unbilledStep = stepOf({ turn: 2, step: 1, text: 'resume' });
+  const unbilledRecall = stepOf({ turn: 2, step: 2, calls: [readCall('r', unbilled.ask.seq)] });
+  delete unbilledRecall.request.data.usage;
+  const unbilledResume = stepOf({ turn: 2, step: 3, text: 'resume' });
+
+  const sample = (events, golden) => ({ events, golden });
+  const clean = { covered: true, judged: 1, pure: 0, targets: [] };
+  const report = (base, fields) => ({ ...base, ...fields });
+  const baseOf = (rows, fields) => ({
+    epoch: 1, count: rows.length, steps: 2, saved: 410, cost: 120, rows, ...fields,
+  });
+
+  const partialBase = baseOf([rowOf(partial.sealed.start.seq), rowOf(partialSecond.start.seq, { ...UNPRICED, ordinal: 2, before: 625, follow: 0, sealAt: 2 })]);
+  const ordinaryBase = baseOf([rowOf(ordinary.sealed.start.seq)]);
+  const flatBase = baseOf([rowOf(flat.sealed.start.seq, {
+    saved: 0, cost: 130, after: 1_030, cut: 0, costRebuild: 30, needed: NEVER, gap: null,
+  })], { saved: 0, cost: 130 });
+  const recalledBase = baseOf([rowOf(recalled.sealed.start.seq, { saved: 820, follow: 2, gap: -1 })], { steps: 3, saved: 820 });
+  // The second seal's cut is 5, which the recall request before it takes out again, so it saves nothing and never pays back.
+  const strayRows = [
+    rowOf(stray.sealed.start.seq, { saved: 820, follow: 2, gap: -1 }),
+    rowOf(straySecond.start.seq, {
+      ordinal: 2, saved: 5, before: 625, cut: 5, follow: 1, sealAt: 2, needed: { state: 'finite', steps: 24 }, gap: 23,
+    }),
+  ];
+  const strayBase = baseOf(strayRows, { steps: 3, saved: 825, cost: 240 });
+  const unbilledRows = [rowOf(unbilled.sealed.start.seq, { saved: 1_230, follow: 3, gap: -2 })];
+  const unbilledBase = baseOf(unbilledRows, { steps: 4, saved: 1_230 });
+
+  return {
+    none: sample(only.events, {
+      base: baseOf([], { steps: 1, saved: 0, cost: 0 }), report: null, curve: null, status: { sealed: false, priced: false, partial: false }, activity: undefined,
+    }),
+    unpriced: sample(unpriced.events, {
+      base: baseOf([rowOf(unpriced.sealed.start.seq, { ...UNPRICED, follow: 0 })], { steps: 1, saved: 0, cost: 0 }),
+      report: null,
+      curve: null,
+      status: { sealed: true, priced: false, partial: false },
+      activity: { covered: true, judged: 0, pure: 0, targets: [] },
+    }),
+    partial: sample([...partial.events, ...partialStep.events, ...partialSecond.events], {
+      base: partialBase,
+      report: { ...partialBase, recall: null },
+      curve: {
+        steps: 2, net: [0, -120, 290], seals: [1, 2], lowest: { value: -120, at: 1 }, below: [[1, 1]], medianNeeded: null,
+      },
+      status: { sealed: true, priced: true, partial: true },
+      activity: clean,
+    }),
+    ordinary: sample([...ordinary.events, ...ordinaryStep.events], {
+      base: ordinaryBase,
+      report: { ...ordinaryBase, recall: null },
+      curve: {
+        steps: 2, net: [0, -120, 290], seals: [1], lowest: { value: -120, at: 1 }, below: [[1, 1]], medianNeeded: null,
+      },
+      status: { sealed: true, priced: true, partial: false },
+      activity: clean,
+    }),
+    flat: sample([...flat.events, ...flatStep.events], {
+      base: flatBase,
+      report: { ...flatBase, recall: null },
+      curve: {
+        steps: 2, net: [0, -130, -130], seals: [1], lowest: { value: -130, at: 1 }, below: [[1, 2]], medianNeeded: null,
+      },
+      status: { sealed: true, priced: true, partial: false },
+      activity: clean,
+    }),
+    recalled: sample([...recalled.events, ...recall.events, ...resumed.events], {
+      base: recalledBase,
+      // The pure request costs 640 and withdraws the 410 the seal saved at that step; the 20 its rebuild already counted are not counted twice. The copy it returned stays resident behind the step after, which pays its write premium.
+      report: report(recalledBase, {
+        saved: 820 - 410 - COPY, cost: 740 + COPY, recall: { requests: 640, overlap: 20, writes: COPY, withdrawn: 410, residence: COPY, cutCredit: 0, partial: false },
+      }),
+      curve: {
+        steps: 3, net: [0, -120, -740, 410 - COPY - 740 - COPY], seals: [1], lowest: { value: -740, at: 2 }, below: [[1, 3]], medianNeeded: null,
+      },
+      status: { sealed: true, priced: true, partial: false },
+      activity: { covered: true, judged: 2, pure: 1, targets: [askOf(recalled, [{ at: 2, seq: recall.request.seq }])] },
+    }),
+    uncovered: sample([...stray.events, ...strayStep.events, ...strayRecall.events, ...straySecond.events, ...strayAfter.events], {
+      base: strayBase,
+      report: report(strayBase, {
+        saved: 410,
+        cost: 880,
+        rows: [strayRows[0], { ...strayRows[1], saved: 0, cut: 0, needed: NEVER, gap: null }],
+        recall: { requests: 640, overlap: 0, writes: 0, withdrawn: 410, residence: 0, cutCredit: 5, partial: false },
+      }),
+      curve: {
+        steps: 3, net: [0, -120, -880, -470], seals: [1, 2], lowest: { value: -880, at: 2 }, below: [[1, 3]], medianNeeded: null,
+      },
+      status: { sealed: true, priced: true, partial: false },
+      activity: { covered: false, judged: 2, pure: 1, targets: [askOf(stray, [{ at: 2, seq: strayRecall.request.seq }])] },
+    }),
+    unbilled: sample([...unbilled.events, ...unbilledStep.events, ...unbilledRecall.events, ...unbilledResume.events], {
+      base: unbilledBase,
+      report: report(unbilledBase, {
+        saved: 1_230 - 410 - COPY, cost: 120 + COPY, recall: { requests: 0, overlap: 0, writes: COPY, withdrawn: 410, residence: COPY, cutCredit: 0, partial: true },
+      }),
+      curve: {
+        steps: 4, net: [0, -120, 290, 290, 820 - COPY - 120 - COPY], seals: [1], lowest: { value: -120, at: 1 }, below: [[1, 1]], medianNeeded: null,
+      },
+      status: { sealed: true, priced: true, partial: false },
+      activity: { covered: true, judged: 3, pure: 1, targets: [askOf(unbilled, [{ at: 3, seq: unbilledRecall.request.seq }])] },
+    }),
+  };
+}
+
+// The clear `/sw-continue` leaves behind the segment `events` make.
+const closedOver = (events) => {
+  const cleared = clear('amber-falcon', { from: events[0], to: events.at(-1) });
+  return { events: [...events, ...cleared.events], payload: cleared.payload };
+};
+
+test('the host prices each segment as worked out by hand, as it stands and as the clear that cut it off reads it, and the answer loses nothing in the channel\'s JSON, the recall activity included', async () => {
+  for (const [name, { events, golden }] of Object.entries(samples())) {
+    const { activity, ...results } = golden;
+    const current = await accessOver(events, { held: false }).access.currentSettlement(SESSION);
+    assert.deepEqual(resultsOf(current), results, `${name}: as it stands`);
+    assert.deepEqual(current.activity, activity, `${name}: its recall activity`);
+    const sent = roundTrip(current);
+    assert.deepEqual(resultsOf(sent), results, `${name}: over JSON`);
+    assert.deepEqual(sent.activity, activity, `${name}: its recall activity over JSON`);
+
+    const closed = closedOver(events);
+    for (const held of [true, false]) {
+      const answer = await accessOver(closed.events, { held }).access.settlement(SESSION, closed.payload.seq);
+      assert.deepEqual(resultsOf(answer), results, `${name}: cleared, ${held ? 'held' : 'stored'}`);
+      assert.deepEqual(roundTrip(answer).activity, activity, `${name}: cleared, its recall activity over JSON`);
+    }
+  }
+});
+
+test('the steps a compaction needs to pay back are finite, unknown or never, and the three are three after the channel: a seal that cut context needs a number, one whose cut is not known has unknown, and one that cut none never pays back', async () => {
+  const { ordinary, unpriced, flat } = samples();
+  const answers = {};
+  for (const [name, { events }] of Object.entries({ ordinary, unpriced, flat })) answers[name] = roundTrip(await accessOver(events, { held: false }).access.currentSettlement(SESSION));
+
+  assert.deepEqual(answers.ordinary.base.rows.map(row => row.needed), [{ state: 'finite', steps: 1 }]);
+  assert.deepEqual(answers.unpriced.base.rows.map(row => row.needed), [UNKNOWN]);
+  assert.deepEqual(answers.flat.base.rows.map(row => row.needed), [NEVER]);
+  assert.deepEqual(answers.flat.report.rows.map(row => row.needed), [NEVER], 'the report says it as the base does');
+  assert.equal(answers.flat.base.rows[0].cut, 0, 'the one that never pays back cut nothing, where the unknown one has no cut to read');
+  assert.equal(answers.unpriced.base.rows[0].cut, null);
+});
+
+test('no seal, a seal not priced, one priced in part, a report with no recall to correct it, an axis not proved and a recall cost not proved are each a state of their own: none stands for another', async () => {
+  const states = {};
+  for (const [name, { events }] of Object.entries(samples())) {
+    const answer = roundTrip(await accessOver(events, { held: false }).access.currentSettlement(SESSION));
+    states[name] = [
+      answer.status.sealed, answer.status.priced, answer.status.partial,
+      answer.report !== null, answer.curve !== null, answer.report?.recall === null,
+      answer.activity?.covered, answer.report?.recall?.partial,
+    ];
+  }
+
+  // [sealed, priced, partial, has a report, has a curve, the report's recall is null, the axis is proved, the recall cost is not proved]
+  assert.deepEqual(states, {
+    none: [false, false, false, false, false, false, undefined, undefined],
+    unpriced: [true, false, false, false, false, false, true, undefined],
+    partial: [true, true, true, true, true, true, true, undefined],
+    ordinary: [true, true, false, true, true, true, true, undefined],
+    flat: [true, true, false, true, true, true, true, undefined],
+    recalled: [true, true, false, true, true, false, true, false],
+    uncovered: [true, true, false, true, true, false, false, false],
+    unbilled: [true, true, false, true, true, false, true, true],
+  });
+});
+
+test('a seal not priced has activity and no report or curve, and the answer says which of its figures are the segment\'s own: the base is the detail\'s whatever the list holds', async () => {
+  const { unpriced } = samples();
+  const answer = await accessOver(unpriced.events, { held: false }).access.currentSettlement(SESSION);
+
+  assert.deepEqual(answer.activity, { covered: true, judged: 0, pure: 0, targets: [] });
+  assert.equal(answer.base.count, 1);
+  assert.equal(answer.report, null);
+  assert.equal(answer.curve, null);
+});
+
+test('a detail is priced from its own cut, and the figure of the list stands in for none: a seal that landed after the clear is the list\'s settlement and the detail\'s none', async () => {
+  const ask = userMessage({ text: 'please work' });
+  const one = assistantMessage({ text: 'one', usage: tokens(100, 20, 300, 40) });
+  // The seal began before the clear and committed after it; the quote and usage are those of any priced seal.
+  const { start: priced } = pricedSeal([ask, one], 1);
+  const began = innerAttempt({ range: [ask.seq, one.seq], quote: priced.data.quote });
+  const cleared = clear('amber-falcon', { from: ask, to: one });
+  const call = innerCall({
+    range: [ask.seq, one.seq], attempt: began.seq, endedAt: 1_700_000_100_000, stream: [{ type: 'chunk', time: one.time, chunk: { type: 'usage', usage: tokens(20, 10, 60) } }],
+  });
+  const carrier = innerSealCarrier({ sourceEventSeqs: [call.seq, ask.seq, one.seq], slots: [{ seqs: [ask.seq], text: 'summary' }] });
+  const behind = assistantMessage({ text: 'behind', usage: tokens(30, 3, 900) });
+  const { access } = accessOver([ask, one, began, ...cleared.events, call, carrier, behind]);
+
+  const rows = await access.rows(SESSION);
+  const answer = await access.settlement(SESSION, cleared.payload.seq);
+
+  assert.deepEqual(Object.keys(rows.settlements), [String(cleared.payload.seq)], 'precondition: the list prices the seal');
+  assert.equal(rows.settlements[cleared.payload.seq].count, 1);
+  assert.deepEqual(resultsOf(answer), {
+    base: {
+      epoch: 1, count: 0, steps: 1, saved: 0, cost: 0, rows: [],
+    },
+    report: null,
+    curve: null,
+    status: { sealed: false, priced: false, partial: false },
+  });
+  assert.equal(answer.activity, undefined);
+});
+
+test('a cleared segment is priced at the cut of its own end: events that come after the clear change none of its figures, whether the held projection holds them or only the log does', async () => {
+  const { events } = samples().recalled;
+  const closed = closedOver(events);
+  const next = stepOf({ turn: 9, step: 1, text: 'later work', usage: tokens(40, 4, 700) });
+  const lateSeal = pricedSeal(next.events, 1);
+  const lateStep = stepOf({ turn: 9, step: 2, calls: [readCall('late', next.request.seq)] });
+  const later = [...next.events, ...lateSeal.events, ...lateStep.events];
+  const exact = await accessOver(closed.events).access.settlement(SESSION, closed.payload.seq);
+  assert.equal(exact.report.recall.requests, 640, 'precondition: the segment holds a priced recall');
+
+  const grown = await accessOver([...closed.events, ...later]).access.settlement(SESSION, closed.payload.seq);
+  // A held session reads its projection first and its log after, so the log may be the longer.
+  const behind = createMonitorAccess({
+    sessionOf: () => ({}), readMonitor: () => fold(closed.events), live: () => [], kit, readSession: async () => ({ events: [...closed.events, ...later] }), readStored: async () => undefined, nextTaskOf: () => null,
+  });
+
+  assert.deepEqual(grown, exact);
+  assert.deepEqual(await behind.settlement(SESSION, closed.payload.seq), exact);
+});
+
+test('the list sends the progress of each committed seal and the settlement of each cleared segment, which no recall evidence adjusts; the detail of the segment is the one that does', async () => {
+  const { events } = samples().recalled;
+  const closed = closedOver(events);
+  const { access } = accessOver(closed.events);
+
+  const rows = await access.rows(SESSION);
+  const detail = await access.settlement(SESSION, closed.payload.seq);
+
+  const [sealId] = rows.attempts.map(row => row.id);
+  // The clear cut two steps off after the seal, which saved 410 each of a cost of 120: 683 whole percent.
+  assert.deepEqual(rows.payback, { [sealId]: 683 });
+  assert.deepEqual(rows.settlements, { [closed.payload.seq]: detail.base });
+  assert.deepEqual(Object.keys(rows.settlements[closed.payload.seq]).sort(), ['cost', 'count', 'epoch', 'rows', 'saved', 'steps'], 'no recall and no adjustments');
+  assert.notEqual(detail.report.saved, detail.base.saved, 'it is the detail that adjusts');
+  assert.deepEqual(roundTrip(rows.payback), rows.payback);
+});
+
+test('a session with no seal has an empty progress and no settlement, and the lists of the rows it had stay as they were', async () => {
+  const { none } = samples();
+  const rows = await accessOver(none.events).access.rows(SESSION);
+
+  assert.deepEqual(Object.keys(rows).sort(), ['attempts', 'gates', 'handoffs', 'payback', 'scores', 'settlements', 'walletAlerts']);
+  assert.deepEqual([rows.payback, rows.settlements], [{}, {}]);
+});
+
+test('a detail sends its cut, its calls and its recall activity beside the four results, and none of the evidence it priced them from', async () => {
+  for (const [name, { events }] of Object.entries(samples())) {
+    const closed = closedOver(events);
+    const answer = await accessOver(closed.events).access.settlement(SESSION, closed.payload.seq);
+    const current = await accessOver(events, { held: false }).access.currentSettlement(SESSION);
+
+    for (const [label, sent, evidence] of [['cleared', answer, evidenceOver(closed.events, { cleared: closed.payload.seq })], ['as it stands', current, evidenceOver(events)]]) {
+      const { epoch, cut, calls, activity } = evidence;
+      assert.deepEqual(sent, { epoch, cut, calls, ...(activity === undefined ? {} : { activity }), ...resultsOf(sent) }, `${name}: ${label}`);
+    }
+  }
 });

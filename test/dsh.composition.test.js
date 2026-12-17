@@ -7,7 +7,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 
-import { composeWatcher, DSH_TURN_NOTES_ROOT } from '../dsh/src/composition.js';
+import { composeWatcher, DSH_TURN_NOTES_ROOT, nodeWorkingTree, selectedLinesFor } from '../dsh/src/composition.js';
+import { createFileValues } from '../lib/file-valuation.js';
+import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { reduceDshSnapshot } from '../lib/harness/dsh/transcript-observation.js';
 import { openStore, closeStore } from '../lib/store.js';
@@ -109,4 +111,39 @@ test('with no tree handed over, the composition reads the files of the session d
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+// ── The selector a seal prunes by ────────────────────────────────────────────
+
+const SELECTED_ROWS = Array.from({ length: 20 }, (_, at) => `selected row ${at + 1} of the file, with words enough to fill a tier`);
+const ALL_ROWS = SELECTED_ROWS.map((_, at) => at + 1);
+const selectionAt = (select, tier, lines = ALL_ROWS) => select({ resourceKey: '/repo/src/rows.txt', text: textOf(SELECTED_ROWS), lines, tier });
+
+test('selectedLinesFor selects as the file valuation of the handoff tiers does: the same thresholds and port, N none, A every usable line and null for a file with no usable line', () => {
+  const select = selectedLinesFor({ symbols: null });
+  const valuation = createFileValues({ tree: nodeWorkingTree(), symbols: null, limits: ATTRIBUTION_LIMITS });
+  const kept = {};
+  for (const tier of ['R', 'S', 'B']) {
+    kept[tier] = selectionAt(select, tier);
+    assert.deepEqual(kept[tier], selectionAt(valuation.selectedLinesOf, tier), `${tier} is the valuation's selection`);
+    assert.ok(kept[tier].length > 0 && kept[tier].length < ALL_ROWS.length, `fixture: ${tier} keeps some of the lines and not all`);
+    assert.deepEqual(kept[tier], ALL_ROWS.slice(0, kept[tier].length), `${tier} is the head of the lines with no tree`);
+  }
+  assert.ok(kept.R.length < kept.S.length && kept.S.length < kept.B.length, 'the thresholds grow with the tier');
+  assert.deepEqual(selectionAt(select, 'N'), []);
+  assert.deepEqual(selectionAt(select, 'A'), ALL_ROWS);
+  assert.equal(selectionAt(select, 'S', [99]), null);
+});
+
+test('selectedLinesFor takes the structure of a file from the port it is given and reports a tree the port cannot give through the callback it is given', () => {
+  const model = [{ lines: [15], lowPriority: false, head: true, bodies: [] }, ...ALL_ROWS.slice(0, 3).map(line => ({ lines: [line], lowPriority: false, head: false, bodies: [] }))];
+  const withTree = { supports: () => true, extract: () => model };
+  assert.deepEqual(selectionAt(selectedLinesFor({ symbols: withTree, onDiagnostic: () => {} }), 'S'), [1, 2, 3, 15], 'the head of the structure is selected whatever its line');
+  assert.deepEqual(selectionAt(selectedLinesFor({ symbols: null }), 'S'), [1, 2, 3, 4, 5], 'where the same file with no port is selected in line order');
+
+  const diagnostics = [];
+  const withoutTree = { supports: () => true, extract: () => { throw new Error('the grammar is not loaded'); } };
+  const select = selectedLinesFor({ symbols: withoutTree, onDiagnostic: diagnostic => diagnostics.push(diagnostic) });
+  assert.deepEqual(selectionAt(select, 'R'), selectionAt(selectedLinesFor({ symbols: null }), 'R'), 'the lines are selected in order');
+  assert.deepEqual(diagnostics.map(({ code }) => code), ['tree_unavailable']);
 });

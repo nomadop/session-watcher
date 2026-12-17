@@ -74,7 +74,7 @@ Inner compaction is experimental. Once **Show compaction option** is on and save
 
 ![One compaction expanded: a line per step, a preview of the step's source on the left and the summary's record of it on the right](assets/monitor-log.en.webp)
 
-A compaction expands into its summary: a line per step, a preview of the step's source on the left and the summary's record of it on the right. The **Context** page beside it compares the actual context with an estimate of the uncompressed one and lists what the settlement cost is made of, and the recall targets, which are the originals the model read back by event number.
+A compaction expands into its summary: a line per step, a preview of the step's source on the left and the summary's record of it on the right. The **Context** page beside it compares the actual context with an estimate of the uncompressed one and lists what the settlement cost is made of, and what the model read back: event targets and pruned lines or skills.
 
 ![A segment's compaction settlement: the payback page's breakdown and the cumulative net curve](assets/monitor-settlement.en.webp)
 

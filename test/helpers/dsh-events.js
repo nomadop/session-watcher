@@ -173,6 +173,31 @@ export function toolResult({
 }
 
 /**
+ * DSH's `read` result for the window `lines`, `[number, text]` pairs: the model-visible envelope and the `FsReadMeta` its `meta` persists, `{ path, offset, lines: [{ number, text }], totalLines }`, `totalLines` the last number of the window. `turn` and `step` default to those of `assistantMessage` and `toolCall`.
+ */
+export function readResult({ callId, path, lines, turn = 1, step = 1 }) {
+  const numbered = lines.map(([number, text]) => ({ number, text }));
+  const totalLines = numbered.at(-1)?.number ?? 0;
+  const body = numbered.map(line => `${line.number}: ${line.text}`).join('\n');
+  return toolResult({
+    callId, turn, step,
+    text: `<path>${path}</path>\n<type>file</type>\n<content>\n${body}\n\n(End of file - total ${totalLines} lines)\n`
+      + '</content>',
+    meta: { path, offset: numbered[0]?.number ?? 1, lines: numbered, totalLines },
+  });
+}
+
+/** DSH's `skill` result: the skill's rendered content where `ok`, the error of a skill that is unknown or not invocable where not. */
+export function skillResult({ callId, ok = true, turn = 1, step = 1 }) {
+  return ok
+    ? toolResult({ callId, turn, step, text: '<skill_content name="tidy">\nTidy the module.\n</skill_content>' })
+    : toolResult({
+      callId, turn, step, text: 'Error: skill "tidy" is unknown or no longer available', isError: true,
+      error: { name: 'Error', code: 'EXEC_FAILED' },
+    });
+}
+
+/**
  * An `assistant/attempt`, a model attempt that committed no message: `{ turn, step, stream }`, the stream holding a
  * raw `usage` chunk when `usageChunk` is given and a raw `finish` chunk for the `finish` reason when that is.
  */
@@ -295,18 +320,19 @@ export function continueCheckpoint({ token = 'amber-falcon', startSeq = 0, endSe
 /**
  * The inner-seal carrier `user/message`: the summary as one text block, source `{ kind: 'session-watcher-inner-seal' }`
  * (given `slots`, the seal's own `{ kind, v: 1, slots, paths: [] }` with `changes`, the `paths`, `removed` and `skills`
- * of B, laid over it), replacing the surface from `startSeq` through `endSeq`
+ * of B, laid over it; `data`, the keys of the carrier's own data beside `source`, `pruned` for one, under the keys the carrier fixes), replacing the surface from `startSeq` through `endSeq`
  * (the least and the greatest of `sourceEventSeqs` unless given) and citing `sourceEventSeqs`, the events it
  * withdraws; the seal lists its call record first.
  */
 export function innerSealCarrier({
   sourceEventSeqs, startSeq = Math.min(...sourceEventSeqs), endSeq = Math.max(...sourceEventSeqs), text = 'sealed',
-  slots, changes = {},
+  slots, changes = {}, data = {},
 } = {}) {
   const { seq, time } = stamp();
   return {
     type: 'user/message', seq, time,
     data: {
+      ...data,
       content: [{ type: 'text', text }],
       source: { kind: 'session-watcher-inner-seal', ...(slots === undefined ? {} : { v: 1, slots, paths: [], ...changes }) },
       role: 'user',
@@ -453,6 +479,22 @@ export function prunedResult(original, { text = 'pruned' } = {}) {
   };
 }
 
+/**
+ * The appended `user/message` of a human turn holding `images` image blocks after its text, as a user's attachment is logged: the message `image/offload` takes its `imageIndexes` over.
+ */
+export function imageMessage({ text = 'look', images = 1 } = {}) {
+  const event = userMessage({ text });
+  const image = { type: 'image', attachment: { attachmentId: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png', bytes: 1, width: 1, height: 1 } };
+  return { ...event, data: { ...event.data, content: [...event.data.content, ...Array.from({ length: images }, () => image)] } };
+}
+
+/**
+ * An `image/offload`: the durable decision to omit the images `imageIndexes` of each target (`{ seq, imageIndexes }`, `seq` the message that holds them) from later requests. It changes the content of a surface node and no node.
+ */
+export function imageOffload({ targets } = {}) {
+  return { type: 'image/offload', ...stamp(), data: { targets } };
+}
+
 /** An event of a type the reducer table has no row for. */
 export function unknownEvent({ type = 'plugin/unknown', data = {} } = {}) {
   return { type, ...stamp(), data };
@@ -481,7 +523,7 @@ export function readOverlapRecord({ callId, turn = 1, step = 1 } = {}) {
 /**
  * The events as one log, as new event objects: `seq` renumbered from zero in list order, and every seq reference
  * among them — a replacement's surface range and cited seqs, a compaction's shadowed seqs, a tool-registry message's
- * header — following the event it names. A reference to an event outside the list keeps its value.
+ * header, an image offload's targets — following the event it names. A reference to an event outside the list keeps its value.
  */
 export function sessionLog(events) {
   const renumbered = new Map(events.map((event, index) => [event.seq, index]));
@@ -495,6 +537,7 @@ export function sessionLog(events) {
     }
     if (Array.isArray(event.sourceEventSeqs)) next.sourceEventSeqs = event.sourceEventSeqs.map(follow);
     if (Number.isInteger(event.data?.headerSeq)) next.data = { ...event.data, headerSeq: follow(event.data.headerSeq) };
+    if (event.type === 'image/offload') next.data = { targets: event.data.targets.map(target => ({ ...target, seq: follow(target.seq) })) };
     if (Array.isArray(event.data?.shadowedSeqs)) {
       const { shadowedRange, shadowedSeqs } = event.data;
       next.data = {
@@ -507,19 +550,10 @@ export function sessionLog(events) {
   });
 }
 
-// DSH's `read` result for a whole file: the model-visible envelope and the line window its `meta` persists.
-function readResult({ callId, path, lines, turn = 1, step = 1 }) {
-  const numbered = lines.map((text, index) => ({ number: index + 1, text }));
-  const body = numbered.map(line => `${line.number}: ${line.text}`).join('\n');
-  return toolResult({
-    callId, turn, step,
-    text: `<path>${path}</path>\n<type>file</type>\n<content>\n${body}\n\n(End of file - total ${lines.length} lines)\n`
-      + '</content>',
-    meta: { path, offset: 1, lines: numbered, totalLines: lines.length },
-  });
-}
-
 const readArguments = path => JSON.stringify({ file_path: path });
+
+// The window of a whole file, its lines numbered from 1.
+const wholeFile = texts => texts.map((text, index) => [index + 1, text]);
 
 const ASK_ARGUMENTS = JSON.stringify({
   questions: [{ id: 'plan', question: 'Which release plan?', options: [{ label: 'Ship now' }, { label: 'Wait' }] }],
@@ -539,7 +573,7 @@ export function compactionFailure() {
       usage: { inputTokens: 3, outputTokens: 48, totalTokens: 9651, cacheWriteTokens: 9600 },
     }),
     toolCall({ step: 1, callId: 'call_read', name: 'read', arguments: readArguments('src/a.js') }),
-    readResult({ step: 1, callId: 'call_read', path: 'src/a.js', lines: ['export const a = 1;'] }),
+    readResult({ step: 1, callId: 'call_read', path: 'src/a.js', lines: wholeFile(['export const a = 1;']) }),
     stepEnd({ step: 1 }),
     compactionStart(),
     compactionEnd({ error: 'compaction summary request failed' }),
@@ -605,7 +639,7 @@ export function reusedCallIdAcrossSteps({ files = REUSED_CALL_ID_FILES } = {}) {
       usage: { inputTokens: 3, outputTokens: 40, totalTokens: 9643, cacheWriteTokens: 9600 },
     }),
     toolCall({ step: 1, callId: id, name: 'read', arguments: readArguments('src/a.js') }),
-    readResult({ step: 1, callId: id, path: 'src/a.js', lines: files['src/a.js'] }),
+    readResult({ step: 1, callId: id, path: 'src/a.js', lines: wholeFile(files['src/a.js']) }),
     stepEnd({ step: 1 }),
     stepStart({ step: 2 }),
     assistantMessage({
@@ -613,7 +647,7 @@ export function reusedCallIdAcrossSteps({ files = REUSED_CALL_ID_FILES } = {}) {
       usage: { inputTokens: 2, outputTokens: 40, totalTokens: 9752, cacheReadTokens: 9600, cacheWriteTokens: 110 },
     }),
     toolCall({ step: 2, callId: id, name: 'read', arguments: readArguments('src/b.js') }),
-    readResult({ step: 2, callId: id, path: 'src/b.js', lines: files['src/b.js'] }),
+    readResult({ step: 2, callId: id, path: 'src/b.js', lines: wholeFile(files['src/b.js']) }),
     stepEnd({ step: 2 }),
     turnEnd(),
   ]);

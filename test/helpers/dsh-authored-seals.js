@@ -2,15 +2,16 @@
 // The log carries what the oracle needs beside it (`dsh-selection-oracle.js`): the carriers and the range each seal replaced.
 import * as E from './dsh-events.js';
 import { linesText, readResultText } from './attribution-fixtures.js';
+import { carriedOf } from '../../lib/carried-evidence.js';
 
 // ── The files ────────────────────────────────────────────────────────────────
 
 export const A = '/repo/src/a.js';
 export const B = '/repo/src/b.js';
 export const C = '/repo/src/c.js';
-const A_LINES = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta'].map((name, index) => `const ${name} = ${index + 1};`);
-const B_LINES = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'].map(name => `export const bravo${name} = 1;`);
-const C_LINES = ['north', 'south', 'east', 'west'].map(name => `export const ${name}Wind = true;`);
+export const A_LINES = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta'].map((name, index) => `const ${name} = ${index + 1};`);
+export const B_LINES = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth'].map(name => `export const bravo${name} = 1;`);
+export const C_LINES = ['north', 'south', 'east', 'west'].map(name => `export const ${name}Wind = true;`);
 export const DISK = { [A]: linesText(A_LINES), [B]: linesText(B_LINES), [C]: linesText(C_LINES) };
 
 const READS = {
@@ -20,6 +21,15 @@ const READS = {
   c: { path: 'src/c.js', text: readResultText(C, C_LINES) },
   aTail: { path: 'src/a.js', offset: 6, limit: 3, text: readResultText(A, A_LINES, { from: 6, to: 8 }) },
 };
+
+// The files and skills a seal keeps, as the read a seal builds its carrier over: each file readable with the one window `keep` gives.
+const viewOf = ({ files = [], skills = [] }) => ({
+  paths: new Map(files.map(({ path, lines, from = 1, totalLines = from + lines.length - 1 }) => [path, {
+    displayPath: path,
+    read: { status: 'readable', totalLines, windows: [{ offset: from, lines: lines.map((text, index) => ({ number: from + index, text })) }] },
+  }])),
+  skills: new Map(skills.map(({ name, text }) => [name, text])),
+});
 
 // ── The authored session ─────────────────────────────────────────────────────
 
@@ -104,11 +114,13 @@ function authoredSession() {
       return assistant;
     },
     // The seal replaces every node after the frontier: the surface range opens with its first node, and the carrier cites the call record, then the range.
-    seal() {
+    // With `keep`, the files the carrier holds from then on as `{ path, lines, from }` (`lines` the window's text, numbered from `from`, 1 by default) and the skills as `{ name, text }`, it carries the evidence of them as a seal builds it (`carriedOf`) over the carriers ahead of it, so what it states changes what the surface holds; without it the carrier states none.
+    seal({ keep } = {}) {
       const range = surface.slice(frontier);
       const record = admit(E.ignorableEvent({ type: 'plugin:session-watcher/inner-call' }), { node: false });
       const carrier = E.innerSealCarrier({
         sourceEventSeqs: [record.seq, ...range.map(event => event.seq)], startSeq: range[0].seq, endSeq: range.at(-1).seq,
+        ...keep === undefined ? {} : { slots: [{ seqs: [] }], changes: carriedOf(seals.map(({ carrier: earlier }) => earlier.data.source), viewOf(keep)) },
       });
       admit(carrier, { node: false });
       surface = [...surface.slice(0, frontier), carrier];
@@ -176,5 +188,27 @@ export function changedSession() {
   session.seal();
   session.step({ calls: [READS.bAll], prompt: { replace: 'You are a coding agent. Terse.' } });
   session.step({ text: 'Done.' });
+  return session.finish();
+}
+
+// What a seal keeps of the files the first range read: a.js with its third line changed, b.js as the window of its second and third lines only, and c.js not at all.
+export const A_KEPT = A_LINES.map((text, index) => (index === 2 ? 'const gamma = "kept";' : text));
+export const B_KEPT_WINDOW = B_LINES.slice(1, 3);
+export const C_KEPT = C_LINES.map((text, index) => (index === 0 ? 'export const northWind = "kept";' : text));
+
+// Two seals that state their evidence. The first range reads a.js, b.js (a window) and c.js, and the carrier keeps a.js changed, b.js as a window and drops c.js; the second range reads b.js whole and a.js again, and the carrier keeps c.js, a.js as the first one did and b.js whole. The log ends in a tail with no call.
+// Steps 1, 4 and 6 stand: the head and the call behind each carrier.
+export function restatedSession() {
+  const session = authoredSession();
+  session.ask({ turn: 1, text: 'Work on the module.' });
+  session.markPrefix();
+  session.step({ calls: [READS.a] });
+  session.step({ calls: [READS.b] });
+  session.step({ calls: [READS.c] });
+  session.seal({ keep: { files: [{ path: A, lines: A_KEPT }, { path: B, lines: B_KEPT_WINDOW, from: 2, totalLines: B_LINES.length }] } });
+  session.step({ calls: [READS.bAll] });
+  session.step({ calls: [READS.c] });
+  session.seal({ keep: { files: [{ path: A, lines: A_KEPT }, { path: B, lines: B_LINES }, { path: C, lines: C_KEPT }] } });
+  session.step({ text: 'That is all.' });
   return session.finish();
 }

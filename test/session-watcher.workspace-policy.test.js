@@ -24,7 +24,7 @@ const FILES = {
     'src/kept.js', 'src/a.js', 'src/b.js',
   ].map(file => [`${PROJECT}/${file}`, linesText(READ_LINES)])),
 };
-const { interpreters } = ccRig({ files: FILES, cwd: PROJECT });
+const { interpreters, createSurfaceProjection } = ccRig({ files: FILES, cwd: PROJECT });
 
 // One incremental reducer per composed watcher, so a boundary that must be a NON-FIRST topology root stays
 // one across successive frames — a fresh snapshot per frame would read it as the session origin instead.
@@ -70,8 +70,9 @@ function compose() {
     dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) },
     dialogueProjection: {},
     createEngine: createMeasurementEngine,
+    createSurfaceProjection,
     createMeasurementProjection: (_locator, resolveModelPolicy) => createClaudeCodeMeasurementProjection({
-      cwd: PROJECT, projectRoot: PROJECT, resolveModelPolicy, ...interpreters,
+      resolveModelPolicy, ...interpreters,
     }),
     modelPolicyFor,
     now: () => 1000,

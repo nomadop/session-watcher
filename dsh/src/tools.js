@@ -14,8 +14,9 @@ import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, UNUSABLE_POSITIONS_MESSAG
 import { parseLineagePositions } from '../../lib/lineage-headlines.js';
 import { HISTORY_RANGE_WORDS, parseHistoryRange } from '../../lib/history-range.js';
 import { HISTORY_NOTES_WORDS, buildLoadPage } from '../../lib/history-notes.js';
-import { HISTORY_GREP_WORDS, queryLiteralsOf } from '../../lib/history-grep.js';
+import { HISTORY_GREP_WORDS, assertHistoryGrepArgs, queryLiteralsOf } from '../../lib/history-grep.js';
 import { HISTORY_LOCATE_WORDS } from '../../lib/history-locate.js';
+import { HISTORY_TOPICS_WORDS, assertHistoryTopicsArgs } from '../../lib/history-topics.js';
 import { createDshTurnRecovery } from '../../lib/harness/dsh/turn-recovery.js';
 import { handoffPhaseOf } from './handoff-gate.js';
 import { titleRenameFailed, writeDiagnostic } from './watcher-table.js';
@@ -61,7 +62,7 @@ const lossless = value => JSON.parse(JSON.stringify(value));
 export function createHandoffDelivery({ table, store, sessionTitle = () => undefined }) {
   const recovery = createDshTurnRecovery();
 
-  // The delivery is committed before this runs (ADR 0005), so a failure here is a diagnostic and never the load's.
+  // The delivery is committed before this runs, so a failure here is a diagnostic and never the load's.
   function retitle(session, handoffId) {
     try {
       const titles = sessionTitle();
@@ -96,10 +97,10 @@ export function createHandoffDelivery({ table, store, sessionTitle = () => undef
  * A `sessionId` the table has not observed goes through `resolvePersisted(sessionId, signal)`, which ensures the persisted record it finds and answers it, or null when the host has no such session, which the tool reports as an error naming the id.
  * `store` is the store the turn reads go through; `publish(sessionId)` signals that a session's readings changed, which `apply_scores` does when a tier changed.
  * `get_turn_skeleton` and `submit_turn_notes` capture the calling session's current member (`captureCurrentEpochTurns`), up to the handoff's first frame in its log.
- * `prepare_handoff` inside a Handoff Pause keeps only what the log held before the pause's start (`handoffPhaseOf`'s `pauseSeq`): the held view of that slice of the log, read once for the call (`heldViewBefore` of the table) and handed to the watcher. A read that fails, or that finds the session's entry gone, fails the call, with no handoff written.
+ * `prepare_handoff` inside a Handoff Pause keeps only what the log held before the pause's start (`handoffPhaseOf`'s `pauseSeq`): the surface view of that slice of the log, read once for the call (`surfaceBefore` of the table) and handed to the watcher. A read that fails, one that finds the session's entry gone, and a view that is unknown (the watcher's `prepareHandoff` throws on it) fail the call, with no handoff written.
  * When `bucketScoreEnabled()` is true, both scoring tools throw with instructions to skip scoring. Otherwise `apply_scores` answers `{ changed }`, or the shared rejection body of a batch refused whole, as data, its keys as the call submitted them; a call without `scores`, or with an `others` outside `SCORE_TIERS`, fails in the registry's parameter check before the tool runs. `others` sets each candidate `scores` leaves out, in the one batch the watcher judges whole.
  *
- * @param {{ defineTool: Function, table: { get: Function, waitLive: Function, eventFacts: Function, heldViewBefore: Function }, store: object, publish?: (sessionId: string) => void,
+ * @param {{ defineTool: Function, table: { get: Function, waitLive: Function, eventFacts: Function, surfaceBefore: Function }, store: object, publish?: (sessionId: string) => void,
  *   resolvePersisted?: (sessionId: string, signal: AbortSignal) => Promise<object|null>, bucketScoreEnabled?: () => boolean }} options
  * @returns {object[]}
  */
@@ -126,7 +127,7 @@ export function createTools({
   const heldBeforePause = async ({ sessionId, session }) => {
     const { pauseSeq } = handoffPhaseOf(table.eventFacts(sessionId), session.surface.nodes);
     if (pauseSeq === null) return null;
-    const view = await table.heldViewBefore(sessionId, pauseSeq);
+    const view = await table.surfaceBefore(sessionId, pauseSeq);
     if (view === null) throw new Error(`session ${sessionId} has no entry to read what it held before the pause`);
     return view;
   };
@@ -249,14 +250,12 @@ export function createTools({
       name: 'history_grep',
       description: HISTORY_GREP_WORDS.tool,
       parameters: {
-        q: { oneOf: QUERY_SHAPES, required: true, description: HISTORY_GREP_WORDS.q },
+        q: { oneOf: QUERY_SHAPES, description: HISTORY_GREP_WORDS.q },
+        topic: { type: 'string', description: HISTORY_GREP_WORDS.topic },
         range: { type: 'string', description: HISTORY_RANGE_WORDS },
       },
       output: TEXT_OUTPUT,
-      check: ({ q, range }) => {
-        assertLiterals(q);
-        assertRange(range);
-      },
+      check: assertHistoryGrepArgs,
       run: (args, entry) => turnReads(entry).historyGrep(args),
     }),
     tool({
@@ -272,6 +271,17 @@ export function createTools({
         assertRange(range);
       },
       run: (args, entry) => turnReads(entry).historyLocate(args),
+    }),
+    tool({
+      name: 'history_topics',
+      description: HISTORY_TOPICS_WORDS.tool,
+      parameters: {
+        query: { oneOf: QUERY_SHAPES, description: HISTORY_TOPICS_WORDS.query },
+        folder: { type: 'string', description: HISTORY_TOPICS_WORDS.folder },
+      },
+      output: TEXT_OUTPUT,
+      check: assertHistoryTopicsArgs,
+      run: (args, entry) => turnReads(entry).historyTopics(args),
     }),
     tool({
       name: 'lineage_headlines',

@@ -1,8 +1,9 @@
-// dsh/src/index.js — the Cordis plugin face of the session watcher: the one module that imports a DSH package, declaring the user's compaction settings as the plugin's Config and binding them, the production paths, `defineTool`, the `commandKit` values and the `innerKit` values into `applyHost`.
+// dsh/src/index.js — the Cordis plugin face of the session watcher: the one module that imports a DSH package, declaring the user's compaction settings as the plugin's Config and binding them, the production paths, `defineTool`, the `commandKit` values, the `innerKit` values and the `surfaceKit` values into `applyHost`: the `foldSurface` of `@deepseek-ai/dsh-session` and the message projections of `@deepseek-ai/dsh-session-format-catalog/message-projections`, with which the host folds the surface of a log.
 import { fileURLToPath } from 'node:url';
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { AssistantStreamAccumulator, BlockAssembler, HarnessError, assembleAssistantStream, createUserMessage, errorChain, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm';
-import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session';
+import { appendPluginRecord, foldSurface, pluginRecordOf } from '@deepseek-ai/dsh-session';
+import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections';
 import { extractSessionEventText } from '@deepseek-ai/dsh-session-query';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import z from '@deepseek-ai/schemastery';
@@ -56,6 +57,8 @@ export function apply(ctx, config) {
       appendPluginRecord, pluginRecordOf, AssistantStreamAccumulator, BlockAssembler, assembleAssistantStream, lastAssistantStreamChunk, errorChain,
       createUserMessage, toolPairingBalancedBefore, toolPairingBalancedAfter, loads,
     },
+    // The host's own fold of a log's surface and the projections of its current session format, which the drivers of the watcher table translate each log's surface facts with.
+    surfaceKit: { foldSurface, projections: currentSessionMessageProjections },
     // An unset route reads as undefined: the settings the host reads name no backup model then.
     readSettings: () => ({
       preset: config.compactionPreset.get(),

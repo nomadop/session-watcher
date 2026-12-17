@@ -437,6 +437,68 @@ test('a read that cannot be used leaves the quote as it was with no read recorde
 
 // ── The snapshot as a record keeps it ────────────────────────────────────────────────────────────────
 
+// A range of `n` steps of which `pureN` only recall what a seal left out is quoted as the range of the other steps, under an estimate that priced C for those steps alone; the snapshot keeps the steps the range really has.
+test('the quote\'s formula takes the net steps: the same estimate, kappa, results, arm and trigger as a range of n − pureN steps, with the snapshot\'s n the actual count and pureN beside it', () => {
+  for (const [n, pureN, lA, rho] of [[12, 4, 17000, 30], [20, 12, 156000, 30], [10, 0, 17000, 30], [30, 6, 200_000, 12.5]]) {
+    const net = n - pureN;
+    const quote = innerQuote({ n, pureN, estimate: estimateOf({ n: net, lA }), cRatio: rho });
+    const alone = innerQuote({ n: net, estimate: estimateOf({ n: net, lA }), cRatio: rho });
+    const { n: actual, pureN: counted, ...rest } = quote;
+    const { n: netN, pureN: none, ...expected } = alone;
+    assert.deepEqual(rest, expected, `${n} steps, ${pureN} pure`);
+    assert.equal(actual, n);
+    assert.equal(counted, pureN);
+    assert.equal(netN, net);
+    assert.equal(none, 0);
+  }
+  // The reference of this estimate is 19.5 steps: the arm is read against the 8 net steps, where the 28 actual ones would lie right of it.
+  const left = innerQuote({ n: 28, pureN: 20, estimate: estimateOf({ n: 8, lA: 17000 }), cRatio: 30 });
+  close(left.kappa, E2_KAPPA(8, 30), 'the kappa of the net steps');
+  assert.equal(left.arm, 'left');
+  assert.equal(left.trigger, 'quote');
+});
+
+test('the steps gate reads the net steps: the actual count past INNER_QUOTE.minSteps with the net count under it is declined however good the quote, and the net count at it triggers', () => {
+  const { minSteps } = INNER_QUOTE;
+  const declined = innerQuote({ n: minSteps + 3, pureN: 4, estimate: GREAT(minSteps - 1), cRatio: 30 });
+  assert.equal(declined.trigger, null);
+  assert.notEqual(declined.arm, null, 'the quote had results, the gate declined it');
+  assert.equal(innerQuote({ n: minSteps + 3, pureN: 3, estimate: GREAT(minSteps), cRatio: 30 }).trigger, 'quote');
+  assert.equal(innerQuote({ n: minSteps + 3, estimate: GREAT(minSteps + 3), cRatio: 30 }).trigger, 'quote', 'no pure steps, the actual count decides as it did');
+});
+
+test('a range with no pure step quotes as it did: every member the snapshot had is the one the quote answered without pureN, which the snapshot records as zero', () => {
+  const estimate = estimateOf({ n: 8, lA: 17000 });
+  const { pureN, ...members } = innerQuote({ n: 8, estimate, cRatio: 30 });
+  assert.equal(pureN, 0);
+  assert.deepEqual(innerQuote({ n: 8, pureN: 0, estimate, cRatio: 30 }), { ...members, pureN: 0 });
+  assert.deepEqual(Object.keys(members), ['n', 'lA', 'bEst', 'cEst', 'sEst', 'cRatio', 'fee', 'kappa', 'preset', 'nRef', 'N', 'jRef', 'q', 'arm', 'trigger']);
+});
+
+// The snapshots the quote answered before it took a count of pure steps, taken from the module as `7c14bb4e` had it and, for the first, checked by hand: nRef = 30·10000/15400, V = 29·1600/15400, N = nRef + V, jRef = 2√(8·nRef) + V, q = (8 + N)/jRef.
+test('a range with no pure step has the snapshot the quote had before the count: each member of three ordinary quotes is its earlier value, and pureN is zero beside them', () => {
+  const earlier = [
+    [{ n: 8, estimate: estimateOf({ n: 8, lA: 17000 }), cRatio: 30, preset: 'E2' }, {
+      n: 8, lA: 17000, bEst: 0, cEst: 1600, sEst: 15400, cRatio: 30, fee: 10000, kappa: 1.099408455208902, preset: 'E2',
+      nRef: 19.48051948051948, N: 22.493506493506494, jRef: 27.98049837028138, q: 1.089812843573016, arm: 'left', trigger: 'quote',
+    }],
+    [{ n: 8, estimate: estimateOf({ n: 8, lA: 17000, bEst: 2000 }), cRatio: 30, preset: 'W2', summaryReadCost: 3000 }, {
+      n: 8, lA: 17000, bEst: 2000, cEst: 1600, sEst: 13400, cRatio: 30, fee: 10000, kappa: 1.0141660028099573, preset: 'W2',
+      nRef: 26.940298507462686, N: 30.402985074626866, jRef: 32.8240481200419, q: 1.1699649273661206, arm: 'left', summaryReadCost: 3000, trigger: null,
+    }],
+    [{ n: 12, estimate: estimateOf({ n: 12, lA: 9000 }), cRatio: 30, preset: 'E2' }, {
+      n: 12, lA: 9000, bEst: 0, cEst: 2400, sEst: 6600, cRatio: 30, fee: 10000, kappa: 1.2832817717764384, preset: 'E2',
+      nRef: 45.45454545454545, N: 56, jRef: 57.255391195145926, q: 1.187661084494782, arm: 'left', trigger: 'quote',
+    }],
+  ];
+  for (const [input, expected] of earlier) {
+    const { pureN, ...members } = quoteUnder(input);
+    assert.equal(pureN, 0);
+    assert.deepEqual(members, expected);
+    assert.deepEqual(quoteUnder({ ...input, pureN: 0 }), { ...expected, pureN: 0 });
+  }
+});
+
 test('a snapshot the quote answers reads as a quote after the log\'s JSON, one whose quantities are null as recorded does too, and every quantity the table names is a member of the snapshot', () => {
   const triggered = innerQuote({ n: 8, estimate: estimateOf({ n: 8, lA: 200_000 }), cRatio: 30 });
   assert.equal(triggered.trigger, 'quote');
@@ -447,6 +509,15 @@ test('a snapshot the quote answers reads as a quote after the log\'s JSON, one w
   const withoutResults = { ...triggered, ...Object.fromEntries(QUOTE_QUANTITIES.map(key => [key, null])), arm: null };
   assert.equal(isQuote(withoutResults), true, 'a quantity the quote has none of is null, as recorded');
   assert.equal(isQuote({ ...triggered, missing: null }), true, 'a member of an earlier snapshot beyond these is not read');
+});
+
+test('the count of pure steps is optional in a snapshot and a count no greater than n where it is there: an earlier snapshot without it reads as a quote, a count that is none or exceeds the steps does not', () => {
+  const good = innerQuote({ n: 10, pureN: 2, estimate: estimateOf({ n: 8, lA: 200_000 }), cRatio: 30 });
+  const { pureN, ...earlier } = good;
+  assert.equal(isQuote(good), true);
+  assert.equal(isQuote(earlier), true, 'a snapshot of the quote before the count');
+  assert.equal(isQuote({ ...good, pureN: good.n }), true, 'every step pure');
+  for (const bad of [-1, 1.5, good.n + 1, '2', null, NaN]) assert.equal(isQuote({ ...good, pureN: bad }), false, String(bad));
 });
 
 test('a value that is no snapshot of a triggered quote reads as none: a trigger other than quote, a quantity or a member that is no number, an arm outside the three, a count of steps that is no count', () => {

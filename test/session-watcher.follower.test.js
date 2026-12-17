@@ -15,6 +15,10 @@ import { followWalletDebt, loadRateLampState } from '../lib/rate-lamp-store.js';
 import { cadencedWalletInterval } from '../lib/wallet-cadence.js';
 import { ReplayController } from '../lib/replay.js';
 import { fileValuesAt } from './helpers/file-values.js';
+import { ccRig } from './helpers/attribution-fixtures.js';
+
+// The factory a watcher takes to project the surface.
+const { createSurfaceProjection } = ccRig();
 
 const A = '/repo/a.js';
 const B = '/repo/b.js';
@@ -65,6 +69,7 @@ function newWatcher(sessionId, { outlet = null, policy = { cRatio: 10 }, store =
     dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) },
     dialogueProjection: {},
     createEngine: createMeasurementEngine,
+    createSurfaceProjection,
     createMeasurementProjection: () => ({
       project: observation => ({ records: observation.records, diagnostics: [] }),
       rewindEpoch() {},
@@ -76,7 +81,10 @@ function newWatcher(sessionId, { outlet = null, policy = { cRatio: 10 }, store =
   });
 }
 
-const frameOf = (records, over = {}) => ({ transition: 'append', batches: [[{ records }]], sourceObserved: true, captureMode: 'live', ...over });
+// Each observation names the ordinal of its row, as a reducer gives it; the ordinals run on across the frames of a test.
+let ordinal = 0;
+const rowOf = observation => ({ sourceOrdinal: ordinal += 1, ...observation });
+const frameOf = (records, over = {}) => ({ transition: 'append', batches: [[rowOf({ records })]], sourceObserved: true, captureMode: 'live', ...over });
 const feed = (watcher, points, over) => { for (const records of points) watcher.applyHarnessFrame(frameOf(records, over)); };
 const wallet = ledger => ledger.walletLapCount + ledger.walletPhase;
 const debtOf = ledger => ledger.walletDebt ?? 0;
@@ -292,7 +300,7 @@ test('a rewind that keeps the qualified prefix owes nothing again, restores the 
   const owing = getLiveLedger(sid);
   assert.ok(owing.walletDebt > 0);
   const revision = watcher.readRateLampFrame(0).streamRevision;
-  watcher.applyHarnessFrame({ transition: 'rewind', batches: POINTS.slice(0, 6).map(records => [{ records }]), sourceObserved: true, captureMode: 'live', qualifiedCalls: 5 });
+  watcher.applyHarnessFrame({ transition: 'rewind', batches: POINTS.slice(0, 6).map(records => [rowOf({ records })]), sourceObserved: true, captureMode: 'live', qualifiedCalls: 5 });
   assert.equal(watcher.readRateLampFrame(0).streamRevision, revision, 'precondition: the rewind kept the budget whole');
   assert.equal(host.handed.length, 1, 'the scores were restored without the outlet');
   const after = advanceRateLampToCurrent(watcher, sid).ledger;
@@ -306,12 +314,12 @@ test('a Source rebuild that restores the scores leaves the debt as it was, and a
   const sid = 'sid-rebuild';
   const host = hostOf(sid);
   const arm = restampedArm({ sessionId: sid, host, operation: w => w.applyScores({ [A]: 'N', [B]: 'N' }) });
-  arm.watcher.applyHarnessFrame({ transition: 'replace', batches: POINTS.slice(0, 4).map(records => [{ records }]), sourceObserved: true, captureMode: 'live' });
+  arm.watcher.applyHarnessFrame({ transition: 'replace', batches: POINTS.slice(0, 4).map(records => [rowOf({ records })]), sourceObserved: true, captureMode: 'live' });
   assert.equal(host.handed.length, 1, 'the restore is no restamp the outlet hears of');
   const rebuilt = advanceRateLampToCurrent(arm.watcher, sid).ledger;
   assert.equal(rebuilt.walletDebt, arm.ledger.walletDebt);
 
-  arm.watcher.applyHarnessFrame({ transition: 'replace', batches: POINTS.slice(0, 5).map(records => [{ records }]), sourceObserved: true, captureMode: 'live', qualifiedCalls: 5 });
+  arm.watcher.applyHarnessFrame({ transition: 'replace', batches: POINTS.slice(0, 5).map(records => [rowOf({ records })]), sourceObserved: true, captureMode: 'live', qualifiedCalls: 5 });
   assert.equal(debtOf(advanceRateLampToCurrent(arm.watcher, sid).ledger), 0, 'a silent replacement clears it');
 });
 

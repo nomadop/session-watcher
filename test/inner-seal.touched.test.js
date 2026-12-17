@@ -1,6 +1,6 @@
-// `touchedOf` (`lib/inner-seal/touched.js`): the held files and skills a set of replaced seqs touched, read off a held
-// view's per-effect attribution. The held views here are written by hand; `test/held-view.test.js` holds how a view
-// attributes its effects.
+// `touchedOf` (`lib/inner-seal/touched.js`): the held files and skills the resources a seal's replaced events touched name, the
+// resource keys a surface view's `resourcesOf` gives (`test/surface-projection.test.js` holds how a view attributes them). The held
+// set here is written by hand, the way the view's `heldPaths` and `heldSkills` answer it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -10,67 +10,38 @@ const A = '/repo/src/a.js';
 const B = '/repo/src/b.js';
 const C = '/repo/src/c.js';
 
-// Held: three files and two skills. Seqs 10 to 13 are results, 20 the call message of the result at 21, 30 a pruner
-// replacement standing for the original result at 11.
+// Held: three files and two skills.
 const held = {
   paths: new Map([[A, [2, 3, 4]], [B, [1, 2, 3]], [C, [1, 2]]]),
   skills: new Map([['tdd', 'TDD again'], ['grill', 'Grill body']]),
-  effects: [
-    { seq: 10, kind: 'path', key: A },
-    { seq: 11, kind: 'path', key: B },
-    { seq: 12, kind: 'path', key: C },
-    { seq: 13, kind: 'path', key: A },
-    { seq: 14, kind: 'skill', key: 'tdd' },
-    { seq: 15, kind: 'skill', key: 'grill' },
-    { seq: 16, kind: 'skill', key: 'tdd' },
-  ],
 };
 
-test('a file is touched by a read or a write of it among the seqs, an unchanged re-read included, and keeps the lines it is held over', () => {
-  assert.deepEqual(touchedOf(held, [11, 12]), { paths: new Map([[B, [1, 2, 3]], [C, [1, 2]]]), skills: new Map() });
-  assert.deepEqual(touchedOf(held, [13]), { paths: new Map([[A, [2, 3, 4]]]), skills: new Map() });
+test('a file is touched when its key is among the resources, and keeps the lines it is held over', () => {
+  assert.deepEqual(touchedOf(held, new Set([B, C])), { paths: new Map([[B, [1, 2, 3]], [C, [1, 2]]]), skills: new Map() });
+  assert.deepEqual(touchedOf(held, new Set([A])), { paths: new Map([[A, [2, 3, 4]]]), skills: new Map() });
 });
 
-test('no seqs touch nothing', () => {
-  assert.deepEqual(touchedOf(held, []), { paths: new Map(), skills: new Map() });
+test('no resources touch nothing', () => {
+  assert.deepEqual(touchedOf(held, new Set()), { paths: new Map(), skills: new Map() });
 });
 
-test('a seq that holds no effect touches nothing: a call message alone, or a pruner replacement alone while its original touches', () => {
-  assert.deepEqual(touchedOf(held, [20]), { paths: new Map(), skills: new Map() });
-  assert.deepEqual(touchedOf(held, [30]), { paths: new Map(), skills: new Map() });
-  assert.deepEqual(touchedOf(held, [30, 11]), { paths: new Map([[B, [1, 2, 3]]]), skills: new Map() });
+test('a skill is touched when its prefixed key is among the resources, and keeps its held text', () => {
+  assert.deepEqual(touchedOf(held, new Set(['skill:tdd', 'skill:grill'])), { paths: new Map(), skills: new Map([['tdd', 'TDD again'], ['grill', 'Grill body']]) });
+  assert.deepEqual(touchedOf(held, new Set(['skill:grill'])), { paths: new Map(), skills: new Map([['grill', 'Grill body']]) });
 });
 
-test('a skill is touched by its load among the seqs, a repeated load included, and keeps its held text', () => {
-  assert.deepEqual(touchedOf(held, [15, 16]), { paths: new Map(), skills: new Map([['tdd', 'TDD again'], ['grill', 'Grill body']]) });
-  assert.deepEqual(touchedOf(held, [15]), { paths: new Map(), skills: new Map([['grill', 'Grill body']]) });
-  assert.deepEqual(touchedOf(held, [14, 20]), { paths: new Map(), skills: new Map([['tdd', 'TDD again']]) });
+test('a file and a skill of one name are two keys: a skill\'s key touches no file of its name, nor a file\'s key a skill', () => {
+  const named = { paths: new Map([['tdd', [1]]]), skills: new Map([['tdd', 'TDD body']]) };
+  assert.deepEqual(touchedOf(named, new Set(['skill:tdd'])), { paths: new Map(), skills: new Map([['tdd', 'TDD body']]) });
+  assert.deepEqual(touchedOf(named, new Set(['tdd'])), { paths: new Map([['tdd', [1]]]), skills: new Map() });
 });
 
-test('a file and a skill of one name are two keys: a skill\'s effect touches no file of its name', () => {
-  const named = {
-    paths: new Map([['tdd', [1]]]),
-    skills: new Map([['tdd', 'TDD body']]),
-    effects: [{ seq: 1, kind: 'skill', key: 'tdd' }],
-  };
-  assert.deepEqual(touchedOf(named, [1]), { paths: new Map(), skills: new Map([['tdd', 'TDD body']]) });
-});
-
-test('a key no longer held is no result, and one touched by several effects is one entry, in the held order', () => {
+test('a key no longer held is no result, and the held order stands whatever order the resources come in', () => {
   const later = {
     paths: new Map([[B, [1, 2, 3]], [A, [2, 3, 4]]]),
     skills: new Map([['grill', 'Grill body']]),
-    effects: [
-      { seq: 10, kind: 'path', key: A },
-      { seq: 11, kind: 'path', key: C },
-      { seq: 12, kind: 'path', key: B },
-      { seq: 13, kind: 'path', key: A },
-      { seq: 14, kind: 'skill', key: 'tdd' },
-      { seq: 15, kind: 'skill', key: 'grill' },
-      { seq: 16, kind: 'skill', key: 'grill' },
-    ],
   };
-  const touched = touchedOf(later, [10, 11, 12, 13, 14, 15, 16]);
+  const touched = touchedOf(later, new Set([A, C, B, 'skill:tdd', 'skill:grill']));
   assert.deepEqual([...touched.paths], [[B, [1, 2, 3]], [A, [2, 3, 4]]]);
   assert.deepEqual([...touched.skills], [['grill', 'Grill body']]);
 });

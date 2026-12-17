@@ -648,8 +648,7 @@ test('an island holding the newest write leaves the last root live', () => {
 // A row written under an earlier root withdraws every later root when it is the Source's NEWEST write: that
 // makes the earlier root live, and what the caller holds is rooted past it, so the extension cannot be
 // appended beside delivered rows the live conversation no longer reaches. A write that leaves a newer one
-// standing on a later root moves no root and withdraws nothing, which is what
-// `HD-WITHDRAWAL-TESTS-THE-ACTIVE-LEAF-ONLY` carries.
+// standing on a later root moves no root and withdraws nothing.
 test('the newest write landing under an earlier root withdraws the later root', () => {
   const reducer = createClaudeCodeObservationReducer();
   reducer.append(rowsFrom([

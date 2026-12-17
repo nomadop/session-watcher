@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.13.0 (2026-12-17) — A directory for handoff topics and recall by what tools return
+
+### DSH plugin and Claude Code
+
+- **Browse what your earlier sessions settled** — the handoff load page lists topic titles and folders rather than keyword literals. `history_topics` opens a folder or searches by words, and `history_grep` takes a topic to find its literals in the log and notes. [History tools](https://nomadop.github.io/session-watcher/docs/guarantees/#mcp-tools) describes the lookup.
+- **Larger text files count toward the files held in context** — file attribution, structure caching and syntax outlines handle larger files. Attribution now follows the active context independently of cost measurement.
+
+### DSH plugin
+
+- **Recall follows what the tool returned** — after a seal, reading back a pruned skill or lines left out of the carrier can count as recall, alongside event reads and blocked repeat reads. File recall uses the tool's attribution record, not its name. A pure recall request enters measurement at the next main call. The compaction monitor distinguishes pruned material read back from direct event targets and accounts for the cache-write cost of recalled text that stays in context. [Recalling what a seal replaced](https://nomadop.github.io/session-watcher/docs/dsh/#recalling-what-a-seal-replaced) describes the rules.
+- **Reads of paths with spaces are attributed to the file** — native `read` results for such paths now count toward the held lines.
+- **Late input can revise a prepared automatic handoff** — after confirming preparation, the agent can update the same handoff if new input changes what the next context needs; task work waits for the load.
+
+### Claude Code
+
+- **The obsolete `--ratio` flag is removed** — the server no longer recognizes it. Set cache prices per model in the dashboard instead.
+
 ## 0.12.5 (2026-12-09) — A saved price per model, where the ratio comes from, and the price block in the DSH dock
 
 ### DSH plugin and Claude Code

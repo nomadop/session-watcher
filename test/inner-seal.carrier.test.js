@@ -9,7 +9,7 @@ import nodePath, { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
-  CARRIER_WORDING, INNER_SEAL_KIND, assembleCarrierSource, callSeqOf, carrierPrefixOf, renderCarrier, sourceEventSeqsOf,
+  CARRIER_WORDING, INNER_SEAL_KIND, assembleCarrierSource, callSeqOf, carrierPrefixOf, renderCarrier, sourceEventSeqsOf, userSlotSeqsOf,
 } from '../lib/inner-seal/carrier.js';
 import { renderState } from '../lib/inner-seal/state-block.js';
 import { CARRIED_WORDING, carriedNote, carryChanges, foldCarried, renderCarried } from '../lib/carried-evidence.js';
@@ -370,6 +370,51 @@ describe('the user\'s own text', () => {
       { type: 'file', attachment: FILE },
     ]);
     assert.equal(joined(blocks).endsWith(`[file]\n${TAG}`), true);
+  });
+});
+
+// ── The user's own slots ─────────────────────────────────────────────────────
+
+describe('userSlotSeqsOf', () => {
+  const slotsOf = () => [
+    { seqs: [4], text: 'user: Plan it.' },
+    { seqs: [6, 7], text: 'The agent asked.', questions: [{ question: 'Which plan?', user: 'Split' }] },
+    { seqs: [9], text: 'user: A note of the model that opens as a user line.' },
+    { seqs: [11, 12], text: 'The agent ran the build.' },
+  ];
+  const sourceOf = verbatimSeqs => ({ kind: INNER_SEAL_KIND, v: 1, slots: slotsOf(), ...(verbatimSeqs === undefined ? {} : { verbatimSeqs }), paths: [] });
+
+  test('answers the first seq of each slot whose first seq `verbatimSeqs` names, in the order of the slots whatever order `verbatimSeqs` lists them in', () => {
+    assert.deepEqual(userSlotSeqsOf(sourceOf([4, 11])), [4, 11]);
+    assert.deepEqual(userSlotSeqsOf(sourceOf([11, 9, 4])), [4, 9, 11]);
+  });
+
+  test('a seq `verbatimSeqs` names that is no slot\'s first seq, the result of a question or a later seq of a slot, is no user slot', () => {
+    assert.deepEqual(userSlotSeqsOf(sourceOf([4, 7, 12])), [4]);
+    assert.deepEqual(userSlotSeqsOf(sourceOf([7])), []);
+    assert.deepEqual(userSlotSeqsOf(sourceOf([3])), [], 'a seq of no slot at all');
+  });
+
+  test('a slot whose first seq `verbatimSeqs` does not name is no user slot, whatever its note opens with', () => {
+    assert.deepEqual(userSlotSeqsOf(sourceOf([4])), [4], 'the note of slot 9 opens as a user line and is not taken for one');
+    assert.deepEqual(userSlotSeqsOf(sourceOf([])), []);
+  });
+
+  test('a source with no `verbatimSeqs` has no user slot, and a source with no slot none to name', () => {
+    assert.deepEqual(userSlotSeqsOf(sourceOf(undefined)), []);
+    assert.deepEqual(userSlotSeqsOf({ ...sourceOf([4]), slots: [] }), []);
+  });
+
+  test('over the source a seal assembles, the question\'s result seq `assembleCarrierSource` adds to `verbatimSeqs` is no user slot, and the slot of the user\'s own text is', () => {
+    const source = assembleCarrierSource({
+      slots: [{ seqs: [4], labels: [CARRIER_WORDING.labels.user] }, { seqs: [6, 7], labels: [CARRIER_WORDING.labels.assistant, 'ask_user_question'] }],
+      summaries: ['Plan it.', 'The agent asked.'],
+      questions: [[], [{ question: 'Which plan?', user: 'Split', seqs: [7] }]],
+      attachments: [[], []],
+      verbatimSeqs: [4], changes: { paths: [] }, state: null,
+    });
+    assert.deepEqual(source.verbatimSeqs, [4, 7]);
+    assert.deepEqual(userSlotSeqsOf(source), [4]);
   });
 });
 

@@ -647,7 +647,6 @@ export function mount(root, ctx) {
   // ── Card structure (outer shell, rebuilt once) ─────────────────────────────
   const card = document.createElement('div');
   card.className = 'bucket-card';
-  card.id = 'sw-buckets';
 
   // Header
   const header = document.createElement('div');

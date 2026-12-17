@@ -11,15 +11,36 @@ import { SKILL_FRAMING_TOKENS } from '../lib/constants.js';
 import { createResourceAttribution } from '../lib/resource-attribution.js';
 import { fingerprintOf, normalizeLine } from '../lib/line-align.js';
 import {
-  CWD, LIMITS, MODEL, OTHER_MODEL, resolveModelPolicy, ccRig, ccObservations, treeOf, makeEngine, stepOf, rowOf,
+  CWD, LIMITS, MODEL, OTHER_MODEL, ccRig, ccObservations, treeOf, makeEngine, stepOf, rowOf,
 } from './helpers/attribution-fixtures.js';
 
-// The same call through the interpreter over a tree that holds nothing, so no line is matched.
-function currentOf({ use, result }, rigOptions) {
-  const { interpreter, context } = ccRig(rigOptions);
-  const used = interpreter.interpretToolUse(use, context, {});
-  return { used, done: interpreter.completeToolResult(used.pending, result, context, {}) };
+// One call through the Surface Projection of `rig` and the Measurement Projection beside it: what the Engine takes of it (`effects`, `residuals`),
+// the completion the surface stated (`fact`) and the Segment Telemetry the call gave its step (`telemetry`, `used` that of the use alone).
+// `options` are those of `rig.paired`: the store of the surface.
+function runCall({ use, result }, rig, options) {
+  const alone = rig.paired();
+  alone.project(use);
+  const paired = rig.paired(options);
+  const projected = [use, result].map(observation => paired.project(observation));
+  const records = projected.flatMap(({ records: stated }) => stated);
+  const strip = type => records.filter(record => record.type === type).map(({ type: _type, ...rest }) => rest);
+  return {
+    effects: strip('effect'),
+    residuals: strip('residual'),
+    fact: projected.flatMap(({ facts }) => facts).find(({ kind }) => kind === 'completion'),
+    used: alone.sidecarOf(use.messageId),
+    telemetry: paired.sidecarOf(use.messageId),
+  };
 }
+
+// The same call over the rig `rigOptions` make: with no files, a tree that holds nothing, so no line is matched.
+const currentOf = (call, rigOptions) => runCall(call, ccRig(rigOptions));
+
+// The skill payload fact a call and the row after its result make, none when nothing awaits the row.
+const payloadFactOf = ({ use, result, payload }) => {
+  const paired = ccRig().paired();
+  return [use, result, payload].flatMap(observation => paired.project(observation).facts).find(({ kind }) => kind === 'skill-payload');
+};
 
 const recordsOf = (projection, observations) => observations.flatMap(observation => projection.project(observation, {}).records);
 
@@ -41,65 +62,61 @@ describe('the skill call', () => {
     impacts: [{ resourceKey: 'skill:tdd', mutation: { kind: 'replace-fragments', fragments: [{ key: 1, tokens }] } }],
   }];
 
-  test('is priced, and gets its path event and its continuation', () => {
-    const call = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: SKILL_LAUNCH });
+  test('is priced, gets its path event, and awaits the payload row it promises, for the model that issued it', () => {
+    const call = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: SKILL_LAUNCH, payload: SKILL_BODY });
     const current = currentOf(call);
-    assert.equal(current.done.effects[0].impacts[0].resourceKey, 'skill:tdd');
-    assert.deepEqual(current.done.effects, LAUNCH_EFFECT(5, 45));
-    assert.deepEqual(current.done.residuals, []);
-    assert.deepEqual(current.done.telemetry, {
-      toolUseId: call.use.toolUseId,
-      issuingStepId: call.use.messageId,
+    assert.equal(current.effects[0].impacts[0].resourceKey, 'skill:tdd');
+    assert.deepEqual(current.effects, LAUNCH_EFFECT(5, 45));
+    assert.deepEqual(current.residuals, []);
+    assert.deepEqual([current.fact.toolUseId, current.fact.issuingStepId], [call.use.toolUseId, call.use.messageId]);
+    assert.deepEqual(current.telemetry, {
+      toolCalls: 1,
       loadToken: null,
       pathEvents: [{ path: 'skill:tdd', rawPath: 'skill:tdd', toolType: 'Skill', isFullRead: 1 }],
     });
-    assert.deepEqual(current.used.telemetry, {
-      toolUseId: call.use.toolUseId, issuingStepId: call.use.messageId, loadToken: null, pathEvents: [],
-    });
-    assert.deepEqual(current.done.skillContinuation, { resourceKey: 'skill:tdd', issuingPolicy: { ctp: { ascii: 4, cjk: 2 } } });
-    assert.deepEqual(Object.keys(current.done.skillContinuation).sort(), ['issuingPolicy', 'resourceKey']);
-    assert.equal(current.done.skillContinuation.resourceKey, 'skill:tdd');
+    assert.deepEqual(current.used, { toolCalls: 1, loadToken: null, pathEvents: [] });
+    const payload = payloadFactOf(call);
+    assert.deepEqual([payload.resourceKey, payload.model, payload.toolUseId], ['skill:tdd', MODEL, call.use.toolUseId]);
   });
 
   test('a result given as content blocks is priced as the string of the same text', () => {
     const call = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: SKILL_BLOCKS });
     const asString = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: 'Launching skill: \ntdd' });
     const current = currentOf(call);
-    assert.deepEqual(current.done.effects, LAUNCH_EFFECT(5.25, 45.25));
-    assert.deepEqual(current.done.effects, currentOf(asString).done.effects);
-    assert.deepEqual(current.done.skillContinuation, { resourceKey: 'skill:tdd', issuingPolicy: { ctp: { ascii: 4, cjk: 2 } } });
+    assert.deepEqual(current.effects, LAUNCH_EFFECT(5.25, 45.25));
+    assert.deepEqual(current.effects, currentOf(asString).effects);
+    assert.equal(payloadFactOf({ ...call, payload: ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: SKILL_BLOCKS, payload: SKILL_BODY }).payload }).model, MODEL);
   });
 
   test('is priced under the policy of the model that issued it', () => {
     const call = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: SKILL_LAUNCH, model: OTHER_MODEL });
-    assert.deepEqual(currentOf(call).done.effects, LAUNCH_EFFECT(10, 50));
-    assert.notDeepEqual(currentOf(call).done.effects, currentOf({ ...call, use: { ...call.use, model: MODEL } }).done.effects,
+    assert.deepEqual(currentOf(call).effects, LAUNCH_EFFECT(10, 50));
+    assert.notDeepEqual(currentOf(call).effects, currentOf({ ...call, use: { ...call.use, model: MODEL } }).effects,
       'the two models price the same text differently');
-    assert.deepEqual(currentOf(call).done.skillContinuation.issuingPolicy, resolveModelPolicy(OTHER_MODEL));
+    const withPayload = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content: SKILL_LAUNCH, model: OTHER_MODEL, payload: SKILL_BODY });
+    assert.equal(payloadFactOf(withPayload).model, OTHER_MODEL);
   });
 
-  test('an errored skill call produces no effect, residual or continuation', () => {
+  test('an errored skill call produces no effect or residual, and awaits no payload row', () => {
     const call = ccObservations({
-      name: 'Skill', input: { skill: 'nope' }, content: 'Unknown skill: nope', isError: true,
+      name: 'Skill', input: { skill: 'nope' }, content: 'Unknown skill: nope', isError: true, payload: SKILL_BODY,
     });
-    const nothing = { effects: [], residuals: [], skillContinuation: null };
-    const { done } = currentOf(call);
-    assert.deepEqual({ effects: done.effects, residuals: done.residuals, skillContinuation: done.skillContinuation }, nothing);
-    assert.deepEqual(done.telemetry.pathEvents, []);
+    const current = currentOf(call);
+    assert.deepEqual([current.effects, current.residuals], [[], []]);
+    assert.deepEqual(current.telemetry.pathEvents, []);
+    assert.equal(payloadFactOf(call), undefined);
   });
 
   test('never reaches the matcher and neither recalls nor writes a record', () => {
     const asked = [];
-    const { interpreter, context } = ccRig({ attribute: (args) => { asked.push(args); throw new Error('the matcher was asked'); } });
+    const rig = ccRig({ attribute: (args) => { asked.push(args); throw new Error('the matcher was asked'); } });
     const touched = [];
-    const frameCtx = {
-      recall: (toolUseId) => { touched.push(['recall', toolUseId]); return null; },
-      remember: (toolUseId) => touched.push(['remember', toolUseId]),
-    };
     for (const content of [SKILL_LAUNCH, SKILL_BLOCKS]) {
-      const { use, result } = ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content });
-      const { pending } = interpreter.interpretToolUse(use, context, { frameCtx });
-      interpreter.completeToolResult(pending, result, context, { frameCtx });
+      const current = runCall(ccObservations({ name: 'Skill', input: { skill: 'tdd' }, content }), rig, {
+        recall: (toolUseId) => { touched.push(['recall', toolUseId]); return null; },
+        remember: (toolUseId) => touched.push(['remember', toolUseId]),
+      });
+      assert.equal(current.effects.length, 1, 'the call is completed');
     }
     assert.deepEqual([asked, touched], [[], []]);
   });
@@ -123,38 +140,34 @@ describe('the skill call', () => {
     }
   });
 
-  test('a payload is priced under the policy its continuation carries, with the framing overhead', () => {
+  test('a payload is priced under the policy of the model that issued the call, with the framing overhead', () => {
     // Priced at the divisors of the two models: the body is 86 characters, the CJK text 100 characters of CJK, and
-    // the mixed text 10 characters of ASCII and 3 of CJK. Empty text and none are a payload of nothing.
-    const priced = tokens => ({
-      effects: [{
-        access: 'read',
-        overheadTokens: 40,
-        spentTokens: 0,
-        impacts: [{ resourceKey: 'skill:tdd', mutation: { kind: 'replace-fragments', fragments: [{ key: 1, tokens }] } }],
-      }],
-      residuals: [],
-      telemetry: null,
-    });
-    const nothing = { effects: [], residuals: [], telemetry: null };
+    // the mixed text 10 characters of ASCII and 3 of CJK. Empty text and none are a payload of nothing: the surface
+    // states no fact of it.
+    const priced = tokens => [{
+      type: 'effect',
+      access: 'read',
+      overheadTokens: 40,
+      spentTokens: 0,
+      impacts: [{ resourceKey: 'skill:tdd', mutation: { kind: 'replace-fragments', fragments: [{ key: 1, tokens }] } }],
+    }];
     const EXPECTED = [
       [SKILL_BODY, { [MODEL]: priced(21.5), [OTHER_MODEL]: priced(43) }],
       ['好'.repeat(100), { [MODEL]: priced(50), [OTHER_MODEL]: priced(200) }],
       [`${'é'.repeat(9)} ${'好'.repeat(3)}`, { [MODEL]: priced(4), [OTHER_MODEL]: priced(11) }],
-      ['', { [MODEL]: nothing, [OTHER_MODEL]: nothing }],
-      [undefined, { [MODEL]: nothing, [OTHER_MODEL]: nothing }],
     ];
+    const pricedBy = (text, model) => {
+      const counts = profile.skillPayloadCounts({ type: 'skill-payload', toolUseId: 'toolu_1', text, sourceOrdinal: 3 });
+      const fact = { kind: 'skill-payload', at: 3, toolUseId: 'toolu_1', model, resourceKey: 'skill:tdd', ...counts };
+      return ccRig().projection.measurement.projectFact(fact, { heldAt: () => null, issued: () => false }).records;
+    };
     for (const [text, byModel] of EXPECTED) {
-      for (const model of [MODEL, OTHER_MODEL]) {
-        const continuation = { resourceKey: 'skill:tdd', issuingPolicy: resolveModelPolicy(model) };
-        const observation = { type: 'skill-payload', toolUseId: 'toolu_1', text, sourceOrdinal: 3 };
-        const label = `${JSON.stringify(text)} under ${model}`;
-        assert.deepEqual(profile.interpretSkillPayload(continuation, observation), byModel[model], label);
-      }
+      for (const model of [MODEL, OTHER_MODEL]) assert.deepEqual(pricedBy(text, model), byModel[model], `${JSON.stringify(text)} under ${model}`);
     }
-    const [effect] = profile.interpretSkillPayload(
-      { resourceKey: 'skill:tdd', issuingPolicy: resolveModelPolicy(MODEL) }, { type: 'skill-payload', text: SKILL_BODY },
-    ).effects;
+    for (const text of ['', undefined]) {
+      assert.equal(profile.skillPayloadCounts({ type: 'skill-payload', toolUseId: 'toolu_1', text }), null, `${JSON.stringify(text)} has no counts`);
+    }
+    const [effect] = pricedBy(SKILL_BODY, MODEL);
     assert.equal(effect.overheadTokens, SKILL_FRAMING_TOKENS);
     assert.equal(effect.spentTokens, 0, 'the launch confirmation carried the spend');
     assert.deepEqual(effect.impacts[0].mutation, {
@@ -162,14 +175,24 @@ describe('the skill call', () => {
     });
   });
 
+  test('the counts of a payload are its characters and the CJK among them, and empty text has none', () => {
+    const counts = text => profile.skillPayloadCounts({ type: 'skill-payload', toolUseId: 'toolu_1', text });
+    assert.deepEqual(counts(SKILL_BODY), { chars: SKILL_BODY.length, cjk: 0 });
+    assert.deepEqual(counts('好'.repeat(100)), { chars: 100, cjk: 100 });
+    assert.deepEqual(counts(`${'é'.repeat(9)} ${'好'.repeat(3)}`), { chars: 13, cjk: 3 });
+    assert.equal(counts(''), null);
+    assert.equal(counts(undefined), null);
+    assert.equal(counts(7), null);
+  });
+
   test('a skill call that names no skill has no resource, so its text is residual like any other tool\'s', () => {
     const call = ccObservations({ name: 'Skill', input: {}, content: 'Unknown skill' });
-    const { done } = currentOf(call);
-    assert.deepEqual(done.effects, []);
-    assert.deepEqual(done.residuals, [{
+    const current = currentOf(call);
+    assert.deepEqual(current.effects, []);
+    assert.deepEqual(current.residuals, [{
       groupKey: 'Skill', weight: '{}'.length + 'Unknown skill'.length, hadError: false, meta: { kind: 'tool', detail: '' },
     }]);
-    assert.equal(done.skillContinuation, null);
+    assert.equal(payloadFactOf({ ...call, payload: ccObservations({ name: 'Skill', input: {}, content: 'Unknown skill', payload: SKILL_BODY }).payload }), undefined);
     assert.equal(profile.nonFileResource({ name: 'Skill', input: { skill: '' } }), null);
   });
 });
@@ -217,12 +240,13 @@ describe('residual naming', () => {
       const observations = ccObservations(call);
       const current = currentOf(observations);
       const label = `${call.name}: ${JSON.stringify(call.input)}`;
-      assert.deepEqual(current.done.residuals, [expected], label);
-      assert.deepEqual(current.done.effects, [], label);
+      assert.deepEqual(current.residuals, [expected], label);
+      assert.deepEqual(current.effects, [], label);
       const { toolUseId, messageId } = observations.use;
-      const telemetry = { toolUseId, issuingStepId: messageId, loadToken: null, pathEvents: [] };
-      assert.deepEqual(current.done.telemetry, telemetry, label);
-      assert.deepEqual(current.used.telemetry, telemetry, label);
+      assert.deepEqual([current.fact.toolUseId, current.fact.issuingStepId], [toolUseId, messageId], label);
+      const telemetry = { toolCalls: 1, loadToken: null, pathEvents: [] };
+      assert.deepEqual(current.telemetry, telemetry, label);
+      assert.deepEqual(current.used, telemetry, label);
     }
   });
 
@@ -242,7 +266,7 @@ describe('residual naming', () => {
 
   test('a call of any other tool is a residual group named for the tool', () => {
     const fetched = ccObservations({ name: 'WebFetch', input: { url: 'https://example.com' }, content: 'Example Domain' });
-    assert.deepEqual(currentOf(fetched).done.residuals, [{
+    assert.deepEqual(currentOf(fetched).residuals, [{
       groupKey: 'WebFetch',
       weight: JSON.stringify({ url: 'https://example.com' }).length + 'Example Domain'.length,
       hadError: false,
@@ -250,9 +274,9 @@ describe('residual naming', () => {
     }]);
 
     const failed = ccObservations({ name: 'Read', input: { file_path: 'src/gone.js' }, content: 'File does not exist.', isError: true });
-    const [residual] = currentOf(failed).done.residuals;
+    const [residual] = currentOf(failed).residuals;
     assert.deepEqual([residual.groupKey, residual.meta.kind, residual.hadError], ['Read', 'tool', true]);
-    assert.deepEqual(currentOf(failed).done.effects, []);
+    assert.deepEqual(currentOf(failed).effects, []);
   });
 });
 
@@ -309,8 +333,8 @@ describe('task notification', () => {
   });
 
   test('the Projection answers a notice with the profile\'s record before it delegates to the shared Projection', () => {
-    const projected = ccRig().projection.project(notice(text), {});
-    assert.deepEqual(projected, {
+    const { records, diagnostics } = ccRig().projection.project(notice(text));
+    assert.deepEqual({ records, diagnostics }, {
       records: [{ type: 'residual', groupKey: 'agent:abcdef12', weight: text.length, hadError: false, meta: { kind: 'agent', detail: 'Explore' } }],
       diagnostics: [],
     });
@@ -333,7 +357,7 @@ describe('load handoff', () => {
       const observations = ccObservations(call);
       const current = currentOf(observations);
       const label = `${call.name}: ${call.content}`;
-      assert.deepEqual({ atUse: current.used.telemetry.loadToken, atResult: current.done.telemetry.loadToken }, expected, label);
+      assert.deepEqual({ atUse: current.used.loadToken, atResult: current.fact.loadToken }, expected, label);
     }
   });
 
@@ -348,8 +372,8 @@ describe('load handoff', () => {
         { type: 'text', text: '"paths":[]}' },
       ],
     });
-    assert.equal(currentOf(asString).done.telemetry.loadToken, 'lt-block');
-    assert.equal(currentOf(blocks).done.telemetry.loadToken, 'lt-block');
+    assert.equal(currentOf(asString).fact.loadToken, 'lt-block');
+    assert.equal(currentOf(blocks).fact.loadToken, 'lt-block');
   });
 
   test('isLoadHandoffTool takes the bare tool and the namespaced one', () => {
@@ -382,10 +406,9 @@ describe('over the real matcher', () => {
 
   // The Read call run once against `rig`, offering what it records to `kept`.
   function readOnce(rig, kept = [], recalled = null) {
-    const frameCtx = { recall: () => recalled, remember: (toolUseId, record) => kept.push([toolUseId, record]) };
-    const { use, result } = ccObservations({ name: 'Read', input: READ_INPUT, content: READ_TEXT });
-    const { pending } = rig.interpreter.interpretToolUse(use, rig.context, { frameCtx });
-    return rig.interpreter.completeToolResult(pending, result, rig.context, { frameCtx });
+    const call = ccObservations({ name: 'Read', input: READ_INPUT, content: READ_TEXT });
+    const current = runCall(call, rig, { recall: () => recalled, remember: (toolUseId, record) => kept.push([toolUseId, record]) });
+    return { ...current, pathEvents: current.telemetry.pathEvents };
   }
 
   test('a Read result attributes to the lines of the file it names, the input and the line breaks staying residual', () => {
@@ -404,7 +427,7 @@ describe('over the real matcher', () => {
       hadError: false,
       meta: { kind: 'tool', detail: '' },
     }]);
-    assert.deepEqual(done.telemetry.pathEvents, [{ path: A_JS, rawPath: A_JS, toolType: 'Read', isFullRead: 1 }]);
+    assert.deepEqual(done.pathEvents, [{ path: A_JS, rawPath: A_JS, toolType: 'Read', isFullRead: 1 }]);
     const [fpOne, fpTwo] = ['const a = 1;', 'export default a;'].map(line => fingerprintOf(normalizeLine(line)));
     assert.deepEqual(kept[0][1].effects, [{
       access: 'read',
@@ -435,7 +458,7 @@ describe('over the real matcher', () => {
     assert.deepEqual(reads, []);
     assert.deepEqual(replayed.effects, live.effects);
     assert.deepEqual(replayed.residuals, live.residuals);
-    assert.deepEqual(replayed.telemetry.pathEvents, live.telemetry.pathEvents);
+    assert.deepEqual(replayed.pathEvents, live.pathEvents);
 
     // Without the record the same rig matches against the tree it has, which no longer holds the file.
     const unrecorded = readOnce(rebuilt);
@@ -498,8 +521,7 @@ describe('over the real matcher', () => {
     const input = { name_path: 'parseHeader', relative_path: 'src/p.js', include_body: true };
     const { use, result: observed } = ccObservations({ name: 'mcp__serena__find_symbol', input, content: result });
     const rig = ccRig({ files: { '/repo/src/p.js': `${FILE_LINES.join('\n')}\n` } });
-    const { pending } = rig.interpreter.interpretToolUse(use, rig.context, {});
-    const done = rig.interpreter.completeToolResult(pending, observed, rig.context, {});
+    const done = runCall({ use, result: observed }, rig);
 
     assert.deepEqual(
       done.effects.map(effect => [effect.access, effect.impacts.map(impact => [impact.resourceKey, impact.mutation.fragments.map(f => f.key)])]),

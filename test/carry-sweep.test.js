@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openStore, closeStore } from '../lib/store.js';
-import { replaySessionTelemetry } from '../lib/carry-sweep.js';
+import { replaySessionTelemetry } from '../lib/harness/claude-code/carry-sweep.js';
 import { createWatcherComposition } from '../server.js';
 import {
   assistantToolUse, compactSummary, toolResult, ts, usage,

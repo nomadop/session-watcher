@@ -26,3 +26,7 @@ test('a handoff prepared in the epoch a /sw-continue opened keeps nothing the ep
 test('prepare_handoff through the registration the host ships takes a batch of a literal with a source and an item of no shape: it stores the one and refuses the other, and the handoff is ready', SHIPPED, (t) => {
   runShippedScenario(t, 'keywords-mixed', CHECKOUT, BOUND);
 });
+
+test('history_grep through the registration the host ships takes a topic of the loaded handoff alone and answers the sentence of a topic the table lacks and of a call that gives both topic and q or neither', SHIPPED, (t) => {
+  runShippedScenario(t, 'keywords-topic', CHECKOUT, BOUND);
+});

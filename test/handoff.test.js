@@ -411,24 +411,48 @@ test('deliverHandoffByToken writes the first primary binding and one load attemp
   assert.equal(store._db.prepare('SELECT delivered_session_id FROM handoff WHERE load_token=?').get('deliver-once').delivered_session_id, 'consumer-a');
 });
 
-test('deliverHandoffByToken reads the row inside the delivery transaction', async () => {
+test('deliverHandoffByToken reads the row once the transaction has begun: a revision made as `BEGIN IMMEDIATE` is about to run is the row delivered, not the one a read before it saw', async () => {
   const { openStore } = await import('../lib/store.js');
   store = openStore(join(dir, 't.sqlite'));
-  store.insertHandoff(row({ loadToken: 'in-txn' }));
-  // A concurrent binder is simulated by stamping the row from underneath the CAS: `markDelivered` then
-  // reports no change and the operation re-reads the committed row rather than trusting its pre-read.
-  const original = store._stmts.markDelivered;
-  store._stmts.markDelivered = {
-    run: (...args) => {
-      store._db.prepare('UPDATE handoff SET delivered_at=?, delivered_session_id=? WHERE load_token=?')
-        .run(Date.now(), 'other-consumer', 'in-txn');
-      return original.run(...args);
-    },
+  store.insertHandoff(row({ loadToken: 'begin-first', keywords: JSON.stringify([{ topic: 'old topic', literals: ['a'] }]) }));
+  const exec = store._db.exec.bind(store._db);
+  let begun = 0;
+  store._db.exec = (sql) => {
+    if (sql === 'BEGIN IMMEDIATE') {
+      begun += 1;
+      // `prepare_handoff` of another session revises the undelivered handoff between the delivery's call and its transaction.
+      assert.equal(store.updateHandoff('begin-first', revision({ keywords: JSON.stringify([{ topic: 'revised topic', literals: ['a'] }]) })), true);
+    }
+    return exec(sql);
   };
-  try {
-    const result = store.deliverHandoffByToken('in-txn', { sessionId: 'me' });
-    assert.equal(result.claimResult, 'duplicate', 'the in-transaction re-read saw the other binder');
-    assert.equal(result.deliveredSessionId, 'other-consumer');
-    assert.equal(result.claimedNow, false);
-  } finally { store._stmts.markDelivered = original; }
+  const delivered = store.deliverHandoffByToken('begin-first', { sessionId: 'consumer' });
+
+  assert.equal(begun, 1);
+  assert.equal(delivered.claimedNow, true);
+  assert.equal(delivered.summary, 'a revised summary');
+  assert.equal(delivered.nextTask, 'a revised next task');
+  assert.deepEqual(JSON.parse(delivered.keywords), [{ topic: 'revised topic', literals: ['a'] }]);
+  assert.equal(store.getHandoffByToken('begin-first').deliveredSessionId, 'consumer');
+  assert.equal(store.updateHandoff('begin-first', revision()), false, 'once delivered, the row can no more be revised');
+});
+
+test('deliverHandoffByToken of a token no handoff holds is null, with a session and without one, and commits no delivery', async () => {
+  const { openStore } = await import('../lib/store.js');
+  store = openStore(join(dir, 't.sqlite'));
+  assert.equal(store.deliverHandoffByToken('nobody-holds-this', { sessionId: 'consumer' }), null);
+  assert.equal(store.deliverHandoffByToken('nobody-holds-this'), null);
+  assert.equal(store._db.prepare('SELECT COUNT(*) AS n FROM handoff_load').get().n, 0);
+  store.insertHandoff(row({ loadToken: 'after-miss' }));
+  assert.equal(store.deliverHandoffByToken('after-miss', { sessionId: 'consumer' }).claimedNow, true, 'no transaction was left open by the miss');
+});
+
+test('the delivered package carries the next task of the handoff for the page that is built from it, beside the table, and none of it where the handoff has no task', async () => {
+  const { createHandoffComposition } = await import('../lib/handoff.js');
+  const { projectDelivered } = createHandoffComposition({ now: () => 1000, randomInt: () => 1 });
+  const stored = { handoffId: 1, loadToken: 'tok', createdAt: 1, pathsToKeep: '[]', summary: 's', keywords: JSON.stringify([{ topic: 't', literals: ['l'] }]) };
+
+  const withTask = projectDelivered({ ...stored, nextTask: 'the task of the handoff' });
+  assert.equal(withTask.next_task, 'the task of the handoff');
+  assert.deepEqual(withTask.keywords, [{ topic: 't', literals: ['l'] }]);
+  for (const nextTask of [null, undefined, '']) assert.equal('next_task' in projectDelivered({ ...stored, nextTask }), false, JSON.stringify(nextTask));
 });

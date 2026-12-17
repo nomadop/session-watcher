@@ -6,7 +6,9 @@ import { Notice, RecallNotice, useSettlementResult } from './monitor-handle.js';
 import {
   amberLineOf, stockGeometryOf, lamGeometryOf, callAtX, cursorOf, cursorKeyAt, sealStepAt, readoutOf, shareReadoutOf, contextPageOf, createContextState, reduceContext, isFoldOpen,
 } from './monitor-context-model.js';
-import { targetGraphOf, selectionOf, excerptOf } from './monitor-recall-model.js';
+import {
+  targetGraphOf, selectionOf, rowOf, excerptOf, linesTextOf,
+} from './monitor-recall-model.js';
 
 const h = React.createElement;
 
@@ -188,14 +190,14 @@ function TrialSection({ cache, state, dispatch, lamWidth, lamRef, t }) {
       cache.crossing === null ? null : h('p', { className: 'sw-cx-thr' }, cache.crossing)));
 }
 
-// The marks of one row of the graph, over the seals the graph draws: the original as a ring and each read as a dot, on the settlement axis; the seals as lines and the band of `#0` as a rectangle.
+// The marks of one row of the graph, over the seals the graph draws: the original as a ring (a pruned row's on the line of the seal that pruned it, drawn another way) and each read as a dot, on the settlement axis; the seals as lines and the band of `#0` as a rectangle.
 function TargetTrack({ graph: g, row }) {
   return h('svg', { className: 'sw-rc-track', width: g.width, height: TRACK_HEIGHT, viewBox: `0 0 ${g.width} ${TRACK_HEIGHT}`, 'aria-hidden': 'true' },
     h('rect', { className: 'sw-rc-zero', x: g.zero.x0, y: 0, width: Math.max(0, g.zero.x1 - g.zero.x0), height: TRACK_HEIGHT }),
     g.seals.map(seal => h('line', { key: seal.ordinal, className: 'sw-rc-seal', x1: seal.x, y1: 0, x2: seal.x, y2: TRACK_HEIGHT })),
     h('line', { className: 'sw-rc-rail', x1: g.plotLeft, y1: TRACK_HEIGHT / 2, x2: g.plotLeft + g.plotWidth, y2: TRACK_HEIGHT / 2 }),
     row.dots.map(dot => h('circle', { key: dot.at, className: 'sw-rc-dot', cx: dot.x, cy: TRACK_HEIGHT / 2, r: 3 })),
-    row.ring === null ? null : h('circle', { className: 'sw-rc-ring', cx: row.ring.x, cy: TRACK_HEIGHT / 2, r: 4.5 }));
+    row.ring === null ? null : h('circle', { className: row.kind === 'event' ? 'sw-rc-ring' : 'sw-rc-ring sw-rc-pruned', cx: row.ring.x, cy: TRACK_HEIGHT / 2, r: 4.5 }));
 }
 
 // The seals' lines and the labels of the zones over the rows, one picture the rows' own tracks line up with.
@@ -206,49 +208,58 @@ function TargetAxis({ graph: g, t }) {
     g.zones.map(zone => h(Label, { key: zone.label, className: 'sw-rc-lbl', x: zone.x + 3, y: AXIS_HEIGHT - 5 }, zone.label)));
 }
 
-// The text of the chosen target: its excerpt first and the whole on request; the states of the read, and none for an event with no text.
-function TargetText({ text, expanded, dispatch, t }) {
+// The body of the chosen row: its excerpt first and the whole on request; the states of the read, and where the body is none the note `none` names (an event with no text), or nothing. `bodyOf` takes the body's text from the answer, an event's text or the lines of a file row.
+function TargetText({ text, bodyOf, none, expanded, dispatch, t }) {
   if (text === null) return h(Notice, { state: 'recall-text-loading' }, t('monitor.recall.text.loading'));
   if (text.kind !== 'ready') return h(Notice, { state: 'recall-text-failed' }, text.kind === 'unavailable' ? t('monitor.detail.unavailable') : t('monitor.recall.text.failed', { message: text.message }));
-  const excerpt = excerptOf(text.value.text, EXCERPT_CHARS);
-  if (excerpt === null) return h('p', { className: 'sw-mon-note', 'data-sw-recall-text': 'none' }, t('monitor.recall.text.none'));
+  const body = bodyOf(text.value);
+  const excerpt = excerptOf(body, EXCERPT_CHARS);
+  if (excerpt === null) return none === null ? null : h('p', { className: 'sw-mon-note', 'data-sw-recall-text': 'none' }, t(none));
   const count = Array.from(excerpt.text).length + excerpt.hidden;
   return h(React.Fragment, null,
-    h('pre', { className: 'sw-rc-text', 'data-sw-recall-text': expanded || excerpt.hidden === 0 ? 'whole' : 'excerpt' }, expanded || excerpt.hidden === 0 ? text.value.text : `${excerpt.text}…`),
+    h('pre', { className: 'sw-rc-text', 'data-sw-recall-text': expanded || excerpt.hidden === 0 ? 'whole' : 'excerpt' }, expanded || excerpt.hidden === 0 ? body : `${excerpt.text}…`),
     excerpt.hidden === 0 ? null : h('button', { type: 'button', className: 'sw-rc-more', 'aria-expanded': expanded, onClick: () => dispatch({ type: 'expand' }) }, t(expanded ? 'monitor.recall.text.collapse' : 'monitor.recall.text.expand', { count })));
 }
 
-// The panel of the chosen target: what it is, where its original stands, its text and the steps that read it, each a button to its call on the stock chart where the chart has one.
-function TargetPanel({ selection, state, text, dispatch, t }) {
+const eventText = value => value.text;
+const fileLines = value => linesTextOf(value.lines);
+
+// The panel of the chosen row: what it is, where its original stands or which seal pruned it, its body and the steps that read it, each a button to its call on the stock chart where the chart has one. The body is an event's text or the lines a file row's reads read back; a skill row has none and loads none.
+function TargetPanel({ selection, kind, state, text, dispatch, t }) {
   return h('div', { className: 'sw-rc-panel', 'data-sw-target': selection.seq },
     h('h4', { className: 'sw-rc-title' }, selection.title),
     h('p', { className: 'sw-rc-landing' }, selection.landing),
-    h(TargetText, { text, expanded: state.expanded, dispatch, t }),
-    selection.reads.length === 0 ? null : h('ul', { className: 'sw-rc-reads', 'aria-label': t('monitor.recall.reads') }, selection.reads.map(read => h('li', { key: read.at },
+    kind === 'event' ? h(TargetText, { text, bodyOf: eventText, none: 'monitor.recall.text.none', expanded: state.expanded, dispatch, t }) : null,
+    kind === 'file' ? h(React.Fragment, null,
+      h('p', { className: 'sw-rc-landing' }, selection.lines.label),
+      h(TargetText, { text, bodyOf: fileLines, none: null, expanded: state.expanded, dispatch, t })) : null,
+    selection.reads.length === 0 ? null : h('ul', { className: 'sw-rc-reads', 'aria-label': t(kind === 'event' ? 'monitor.recall.reads' : 'monitor.recall.reads.pruned') }, selection.reads.map(read => h('li', { key: read.at },
       read.call === null
         ? h('span', { className: 'sw-rc-read' }, read.label)
         : h('button', { type: 'button', className: 'sw-rc-read', 'aria-label': t('monitor.recall.read.call', { at: read.at, call: read.call }), onClick: () => dispatch({ type: 'cursor', at: read.call }) }, read.label)))));
 }
 
-// The recall targets of the segment: one row for each original event on the settlement axis of the whole segment, the chosen one's panel under the list.
+// The recall targets of the segment: one row for each original event on the settlement axis of the whole segment and one for each file or skill a seal pruned that a recall read back, the chosen one's panel under the list.
 function TargetSection({ graph, state, text, dispatch, graphRef, t }) {
   const selection = selectionOf(graph, state.target, t);
+  const pruned = graph.rows.some(row => row.kind !== 'event');
   return h('section', { className: 'sw-rc', 'aria-label': t('monitor.recall.heading') },
     h('div', { className: 'sw-cx-h' },
       h('h3', null, t('monitor.recall.heading')),
       h('span', { className: 'sw-cx-tag' }, [t('monitor.recall.count', { count: graph.count }), ...(graph.repeated > 0 ? [t('monitor.recall.repeated', { count: graph.repeated })] : [])].join(PART_SEPARATOR))),
     graph.rows.length === 0 ? h('p', { className: 'sw-mon-note', 'data-sw-recall': 'none' }, t('monitor.recall.none')) : h('div', { className: 'sw-rc-chart', ref: graphRef },
       h(TargetAxis, { graph, t }),
-      h('ul', { className: 'sw-rc-list', 'aria-label': t('monitor.recall.heading') }, graph.rows.map(row => h('li', { key: row.seq },
+      h('ul', { className: 'sw-rc-list', 'aria-label': t('monitor.recall.heading') }, graph.rows.map(row => h('li', { key: row.key },
         h('button', {
-          type: 'button', className: 'sw-rc-row', 'data-seq': row.seq, 'aria-pressed': state.target === row.seq, 'aria-label': row.label, onClick: () => dispatch({ type: 'target', seq: row.seq }),
+          type: 'button', className: 'sw-rc-row', [row.kind === 'event' ? 'data-seq' : 'data-key']: row.key, 'aria-pressed': state.target === row.key, 'aria-label': row.label, onClick: () => dispatch({ type: 'target', seq: row.key }),
         },
-        h('span', { className: 'sw-rc-name' }, t('monitor.recall.title', { seq: row.seq, name: row.name }), h('small', null, t('monitor.recall.row.count', { count: row.count }))),
+        h('span', { className: 'sw-rc-name' }, row.title, h('small', null, t('monitor.recall.row.count', { count: row.count }))),
         h(TargetTrack, { graph, row }))))),
       h('p', { className: 'sw-rc-keys', 'aria-hidden': 'true' },
         h('i', { className: 'sw-rc-key sw-rc-ring-key' }), t('monitor.recall.legend.original'), h('i', { className: 'sw-rc-key sw-rc-dot-key' }), t('monitor.recall.legend.read'),
-        h('i', { className: 'sw-rc-key sw-rc-seal-key' }), t('monitor.recall.legend.seal'), h('i', { className: 'sw-rc-key sw-rc-zero-key' }), t('monitor.recall.legend.zero'))),
-    selection === null ? null : h(TargetPanel, { selection, state, text, dispatch, t }));
+        h('i', { className: 'sw-rc-key sw-rc-seal-key' }), t('monitor.recall.legend.seal'), h('i', { className: 'sw-rc-key sw-rc-zero-key' }), t('monitor.recall.legend.zero'),
+        ...(pruned ? [h('i', { className: 'sw-rc-key sw-rc-pruned-key' }), t('monitor.recall.legend.pruned')] : []))),
+    selection === null ? null : h(TargetPanel, { selection, kind: rowOf(graph, state.target).kind, state, text, dispatch, t }));
 }
 
 // The fold that says what the line is, shown where the chart draws one.
@@ -291,11 +302,11 @@ function useAmberLine(session, epoch) {
 const NO_TARGET = Object.freeze({ selected: null, result: null });
 const noSubscription = () => () => {};
 
-// The reader of the chosen target's text for the cut the answer named, made again for another cut or monitor, so an answer of the one the page left reaches nobody. None where the answer names no cut or the page has no monitor.
-function useTargetReader(monitor, cut) {
+// The reader of the body of a chosen row for the cut the answer named, `method` of the monitor (`settlementTarget` for an event's text, `settlementPruned` for the lines of a file row), made again for another cut or monitor, so an answer of the one the page left reaches nobody. None where the answer names no cut or the page has no monitor.
+function useRowReader(monitor, cut, method) {
   const reader = React.useMemo(
-    () => (monitor === undefined || !Number.isSafeInteger(cut?.segment) || !Number.isSafeInteger(cut?.through) ? null : monitor.settlementTarget({ segment: cut.segment, through: cut.through })),
-    [monitor, cut?.segment, cut?.through],
+    () => (monitor === undefined || !Number.isSafeInteger(cut?.segment) || !Number.isSafeInteger(cut?.through) ? null : monitor[method]({ segment: cut.segment, through: cut.through })),
+    [monitor, method, cut?.segment, cut?.through],
   );
   const read = () => reader?.state ?? NO_TARGET;
   return { reader, read: React.useSyncExternalStore(reader?.subscribe ?? noSubscription, read, read) };
@@ -312,20 +323,27 @@ export function ContextPage({ settlement, handoffId, monitor, session, t }) {
 }
 
 /**
- * The page of a settlement model `model`, with the state of its own. `current` marks the current segment's snapshot, which says so where it cannot draw the stock chart; `monitor` hands the reader of a chosen target's text.
- * A target is read when it is chosen and not before: the reader asks the host once for the choice and drops the answer of any it was moved off.
+ * The page of a settlement model `model`, with the state of its own. `current` marks the current segment's snapshot, which says so where it cannot draw the stock chart; `monitor` hands the readers of a chosen row's body.
+ * A body is read when its row is chosen and not before: an event row's text and a file row's pruned lines each have a reader that asks the host once for the choice and drops the answer of any it was moved off; a skill row reads nothing. The body handed to the view is the answer of the row chosen now, null while it is read, so the answer of the row left is never shown, and a row left and chosen again is read again.
  */
 export function ContextReport({ model, current, monitor, t }) {
   const [state, dispatch] = React.useReducer(reduceContext, undefined, createContextState);
   const [chartRef, width] = useElementWidth();
   const [lamRef, lamWidth] = useElementWidth();
   const [graphRef, graphWidth] = useElementWidth();
-  const { reader, read } = useTargetReader(monitor, model.view.response?.cut);
+  const cut = model.view.response?.cut;
+  const texts = useRowReader(monitor, cut, 'settlementTarget');
+  const lines = useRowReader(monitor, cut, 'settlementPruned');
   const graph = targetGraphOf(model.view, model.stock === null ? null : model.stock.series, graphWidth, t);
-  const chosen = selectionOf(graph, state.target, t) === null ? null : state.target;
-  React.useEffect(() => { reader?.select(chosen); }, [reader, chosen]);
+  const row = rowOf(graph, state.target);
+  const event = row?.kind === 'event' ? row : null;
+  const file = row?.kind === 'file' ? row : null;
+  React.useEffect(() => { texts.reader?.select(event?.key ?? null); }, [texts.reader, event?.key]);
+  React.useEffect(() => { lines.reader?.select(file?.key ?? null, file === null ? undefined : { carrier: file.carrier, file: file.index }); }, [lines.reader, file?.key]);
+  const chosen = event ?? file;
+  const reader = event === null ? lines : texts;
   const notice = h(React.Fragment, null,
     current && model.stock === null ? h(Notice, { state: 'current-stock-unavailable' }, t('monitor.settlement.current.stockUnavailable')) : null,
     h(RecallNotice, { evidence: model.view.evidence, partial: model.recallPartial, priced: model.priced, t }));
-  return h(ContextView, { model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice, text: read.selected === chosen ? read.result : null, t });
+  return h(ContextView, { model, state, dispatch, width, lamWidth, graphWidth, chartRef, lamRef, graphRef, notice, text: chosen !== null && reader.read.selected === chosen.key ? reader.read.result : null, t });
 }

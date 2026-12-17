@@ -2829,6 +2829,10 @@ ${lampZoneRules('[data-sw-monitor] .sw-mon-meta-item')}
 [data-sw-monitor] .sw-rc-dot {
   fill: var(--dsw-alias-label-primary);
 }
+[data-sw-monitor] .sw-rc-ring.sw-rc-pruned {
+  stroke: var(--dsw-alias-label-tertiary);
+  stroke-dasharray: 2.5 2;
+}
 [data-sw-monitor] .sw-rc-list {
   margin: 2px 0 0;
   padding: 0;
@@ -2894,6 +2898,10 @@ ${lampZoneRules('[data-sw-monitor] .sw-mon-meta-item')}
 [data-sw-monitor] .sw-rc-dot-key {
   border-radius: 50%;
   background: var(--dsw-alias-label-primary);
+}
+[data-sw-monitor] .sw-rc-pruned-key {
+  border: 1.75px dashed var(--dsw-alias-label-tertiary);
+  border-radius: 50%;
 }
 [data-sw-monitor] .sw-rc-seal-key {
   width: 1px;

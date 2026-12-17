@@ -69,8 +69,9 @@ function setup({ fsOptions = {}, treeOptions = {}, signal = new AbortController(
   return { log, emitted, agent, fs, tree, signal, run };
 }
 
+// The whole text the windows are cut from comes with them, from the same read of the tree.
 const TWO_LINES = {
-  status: 'readable', totalLines: 4, windows: [{ offset: 2, lines: [{ number: 2, text: 'two' }, { number: 3, text: 'three' }] }],
+  status: 'readable', text: 'one\ntwo\nthree\nfour\n', totalLines: 4, windows: [{ offset: 2, lines: [{ number: 2, text: 'two' }, { number: 3, text: 'three' }] }],
 };
 
 describe('a readable file', () => {

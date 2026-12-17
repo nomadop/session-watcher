@@ -2,6 +2,7 @@
 // It knows no Cordis: the host hands it each session, event and disposal, and reads its entries.
 // Its diagnostics leave through one stderr line, `writeDiagnostic`, which the host's own catches share.
 import { createDshSourceDriver } from '../../lib/harness/dsh/source-driver.js';
+import { createSurfaceFacts } from '../../lib/harness/dsh/surface-facts.js';
 import { eventFactOf } from '../../lib/harness/dsh/event-facts.js';
 import { advanceRateLampToCurrent, releaseSession } from '../../lib/rate-lamp-manager.js';
 
@@ -52,23 +53,24 @@ const PASS_THROUGH_NAMES = {
  * `modelNames` is a `createModelNames` result, a pass-through when absent: each `request/header` fed warms its pair without the feed awaiting it; a snapshot installs once every pair named by its events and by the events fed before it arrived has settled once; and every event reaches the driver through `mapEvent`, so an `assistant/message` or a load message whose pair has a name by then carries it.
  * The events fed while bootstrapping wait in the entry, in order, and reach the driver after the snapshot's install, ahead of its drain.
  * Each entry also keeps the `seq → eventFactOf` Map of its session's raw events, the index the inner-seal trigger reads (`innerSource`) and the auxiliary call reads for the request header it sends (`headerSeqIn`), apart from the measurement: `feed` adds an event before it looks at the entry's state, so a failed or bootstrapping entry still takes the facts, and the snapshot's events merge in before the model-name warm-up, which alone makes `eventFacts(sessionId)` answer the Map, `null` for an unobserved session, one whose snapshot was rejected (no retry until a disposed entry is built again) and one not yet merged. Disposal drops the Map with the entry.
- * `heldView(sessionId, events)` answers the entry's composition `heldView` over the raw slice `events` in every state of its measurement, and null for a session the table lacks; it leaves with the entry.
- * `heldViewBefore(sessionId, seq)` reads the session's log once through `readSession` and answers the entry's `heldView` of the events ahead of `seq`, null when the entry is gone once the log has been read; a read that fails rejects.
- * `heldScratch(sessionId)` answers the composition's `heldScratch()` for an entry that is `live` and null for any other state or session.
+ * `surfaceBefore(sessionId, seq)` reads the session's log once through `readSession` and answers the view the entry's composition `surfaceAt` gives of the events ahead of `seq`, in every state of the entry's measurement and a view that may be unknown (`known` false), and null when the entry is gone once the log has been read; a read that fails rejects. The entry's composition is the one that builds it, with the `surfaceKit` its driver translates the live log through, so the cut reads as the live view read there.
+ * `surfaceView(sessionId)` answers the view the entry's watcher last committed (`SessionWatcher.surfaceView`) for an entry that is `live`, has no frame in flight and holds a known view, and null for any other entry or session: a frame that waits for its grammar is out of sight until it lands, so a reader of the table is answered nothing meanwhile, where the watcher's own `surfaceView()` already answers the view committed before it.
+ * `surfaceKit` is `{ foldSurface, projections }`, the host's surface fold and the message projections it folds with (`createSurfaceFacts`): each entry's driver takes the surface facts of its own log through a translation built over it, so the frames carry them. A table with none states none, and every view it reads is known.
  * `epochProgress(sessionId)` answers `{ watcher, epoch, calls }` for an entry that is `live` and null for any other state or session: the entry's watcher beside how far its Source's open epoch has come (`progress` of the driver), as of the last frame that landed while one waits. It reads what the fold has taken and waits for nothing.
  * `onChange(listener)` adds a listener the table calls with the session id once each when an entry turns `live`, when a fed event applies a frame, when an entry fails and when it is removed; the frames the snapshot install drains are covered by the `live` call, and a listener's throw is a `handler_failed` line.
  * `onWalletReminders(sessionId, fired)` receives each non-empty batch of reminders the Rate Lamp just committed for an entry that has not been disposed, and the entry keeps the batch until `recordReminders(sessionId, append)` has appended each of its reminders: `append` runs on them in the order they were committed, a reminder leaves the entry once its append has returned, and an `append` that throws stops the run with that reminder and the later ones kept for the next call and its throw propagating. A session the table lacks has none. A reminder not yet appended when the entry is disposed, or the process ends, is lost.
  *
  * @param {{ compose: (options: { sessionId: string, cwd: string|null, cacheTtl: () => string|null }) =>
- *   { watcher: object, dialogueSource: object, dialogueProjection: object, heldView: (events: object[]) => object, heldScratch?: () => (Map<string, Map<number, object>>|null) },
+ *   { watcher: object, dialogueSource: object, dialogueProjection: object, surfaceAt: (events: object[]) => object },
  *   readSession: (sessionId: string) => Promise<{ events: object[] }>,
  *   cacheTtlFor?: (route: string|undefined) => string|null,
  *   innerModeOn?: (sessionId: string) => boolean, onWalletReminders?: (sessionId: string, fired: object[]) => void,
  *   modelNames?: { warm: (pairs: object[]) => Promise<unknown>, pairsOf: (events: object[]) => object[],
- *     mapEvent: (event: object) => object } }} options
+ *     mapEvent: (event: object) => object },
+ *   surfaceKit?: { foldSurface: (events: object[], projections: object[]) => { nodes: number[] }, projections: object[] } }} options
  */
 export function createWatcherTable({
-  compose, readSession, cacheTtlFor = () => null, innerModeOn = () => false, modelNames = PASS_THROUGH_NAMES, onWalletReminders,
+  compose, readSession, cacheTtlFor = () => null, innerModeOn = () => false, modelNames = PASS_THROUGH_NAMES, onWalletReminders, surfaceKit,
 }) {
   const entries = new Map();
   const listeners = new Set();
@@ -285,12 +287,13 @@ export function createWatcherTable({
       // The frames of the entry in flight, the promise of the last of them, whether its disposal waits behind them, and the cut of the last frame that landed.
       inflight: 0, tail: Promise.resolve(), closing: false, committedProgress: null,
     };
-    const { watcher, dialogueSource, dialogueProjection, heldView: viewOf, heldScratch: scratchOf } = compose({
+    const { watcher, dialogueSource, dialogueProjection, surfaceAt } = compose({
       sessionId, cwd: session.header.cwd, cacheTtl: () => entry.cacheTtl,
     });
-    Object.assign(entry, { watcher, dialogueSource, dialogueProjection, heldView: viewOf, heldScratch: scratchOf });
+    Object.assign(entry, { watcher, dialogueSource, dialogueProjection, surfaceAt });
     entry.driver = createDshSourceDriver({
       sessionId, onDiagnostics: diagnostics => writeAll(sessionId, diagnostics), qualifyCalls: () => innerModeOn(sessionId),
+      surface: surfaceKit === undefined ? undefined : createSurfaceFacts(surfaceKit),
     });
     const reading = readSession(sessionId);
     entries.set(sessionId, entry);
@@ -402,21 +405,19 @@ export function createWatcherTable({
     return entry?.sourceReady ? entry.facts : null;
   }
 
-  // The composition's own held view, bound to the session's store, tree and policy, apart from the measurement's state.
-  function heldView(sessionId, events) {
-    const entry = entries.get(sessionId);
-    return entry === undefined ? null : entry.heldView(events);
-  }
-
-  async function heldViewBefore(sessionId, seq) {
+  // The composition's own view of a log prefix, bound to the session's store and tree, apart from the measurement's state.
+  async function surfaceBefore(sessionId, seq) {
     const { events } = await readSession(sessionId);
-    return heldView(sessionId, events.filter(event => event.seq < seq));
+    const entry = entries.get(sessionId);
+    return entry === undefined ? null : entry.surfaceAt(events.filter(event => event.seq < seq));
   }
 
-  // The scratch of a live entry's open epoch, null while the entry is not live and for a composition that gives none; it is the Projection's own Map, read and never written.
-  function heldScratch(sessionId) {
+  // The watcher's committed view, read and never written, for a live entry with no frame in flight: the entry is the one reader that is answered nothing while a frame waits, because the frame's own state is not yet in the view it would be answered.
+  function surfaceView(sessionId) {
     const entry = entries.get(sessionId);
-    return entry?.state === 'live' ? entry.heldScratch?.() ?? null : null;
+    if (entry?.state !== 'live' || entry.inflight > 0) return null;
+    const view = entry.watcher.surfaceView();
+    return view.known ? view : null;
   }
 
   function epochProgress(sessionId) {
@@ -440,5 +441,5 @@ export function createWatcherTable({
     }
   }
 
-  return { ensure, feed, dispose, disposeAll, get, waitLive, live, onChange, eventFacts, heldView, heldViewBefore, heldScratch, epochProgress, sourceCalls, recordReminders };
+  return { ensure, feed, dispose, disposeAll, get, waitLive, live, onChange, eventFacts, surfaceBefore, surfaceView, epochProgress, sourceCalls, recordReminders };
 }

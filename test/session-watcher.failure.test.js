@@ -7,6 +7,10 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { SessionWatcher } from '../lib/session-watcher.js';
+import { ccRig } from './helpers/attribution-fixtures.js';
+
+// The factory a watcher takes to project the surface.
+const { createSurfaceProjection } = ccRig();
 
 
 function closedSegment(over = {}) {
@@ -115,6 +119,7 @@ function build(over = {}) {
     dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) },
     dialogueProjection: {},
     createEngine: () => { const e = makeEngine(over.engineScript ?? {}); engines.push(e); return e; },
+    createSurfaceProjection,
     createMeasurementProjection: (locator) => { const p = makeProjection(locator, over.projectionScript ?? {}); projections.push(p); return p; },
     modelPolicyFor: () => ({ ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 1, pricing: {} }),
     now: () => 4242,
@@ -122,7 +127,20 @@ function build(over = {}) {
   return { watcher, store, projections, engines };
 }
 
-const append = (batches, over = {}) => ({ transition: 'append', batches, sourceObserved: true, captureMode: 'live', ...over });
+// Each observation names the ordinal of its row and a tool use its call, as a reducer gives them: the ordinals run on across the frames of a test.
+let ordinal = 0;
+const rowOf = observation => ({
+  sourceOrdinal: ordinal += 1,
+  ...(observation.type === 'tool-use' ? { toolUseId: observation.tag, name: 'probe' } : {}),
+  ...observation,
+});
+const append = (batches, over = {}) => ({
+  transition: 'append',
+  batches: batches.map(batch => batch.map(rowOf)),
+  sourceObserved: true,
+  captureMode: 'live',
+  ...over,
+});
 
 // Projection scripts that turn a tagged observation into one record type.
 const epochOn = (tag) => (observation) => ({ records: [observation.tag === tag ? { type: 'epoch' } : { type: 'step' }] });

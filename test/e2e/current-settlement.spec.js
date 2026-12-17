@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { en, zh } from '../../dsh/src/client/locales.js';
 import { MONITOR_CSS } from '../../dsh/src/client/scope.js';
-import { clearing, handoffPayload, handoffRow, paying, scoreRow, slotRow } from '../helpers/dsh-monitor-wire.js';
+import { clearing, handoffPayload, handoffRow, paying, rowsValue, scoreRow, settlementValue, slotRow } from '../helpers/dsh-monitor-wire.js';
 
 if (process.env.SW_PLAYWRIGHT_CHANNEL) test.use({ channel: process.env.SW_PLAYWRIGHT_CHANNEL });
 
@@ -43,18 +43,27 @@ const recall = {
   cuts: [],
   steps: [
     { at: 2, usage: { input: 20, output: 7, cacheRead: 570, cacheWrite: 10 }, ratio: 2, post: 6 },
-    { at: 3, resident: 4 },
+    { at: 3, resident: 4, fresh: 4, ratio: 2 },
   ],
 };
-// The segment's adjusted settlement: the one seal (step 1) and the recall request at step 2 that read the original `tool/result` at seq 3 back, whose request is call 2 of the stock chart.
+// The segment's adjusted settlement as the host sends it: the one seal (step 1) and the recall request at step 2 that read the original `tool/result` at seq 3 back, whose request is call 2 of the stock chart.
 const cut = { segment: 1, through: 99 };
+// The seal (attempt 6) also pruned a file and a skill that the same recall step read back; its carrier's seq is the seq of the event row too.
+const prunedRows = [
+  { kind: 'file', attempt: 6, carrier: 3, index: 0, path: '/w/src/a.js', at: 1, reads: [{ at: 2, seq: 10 }], lines: [3, 4] },
+  { kind: 'skill', attempt: 6, carrier: 3, index: 0, name: 'tidy', at: 1, reads: [{ at: 2, seq: 10 }] },
+];
 const activity = { covered: true, judged: 2, pure: 1, targets: [{ seq: 3, type: 'tool/result', at: 1, reads: [{ at: 2, seq: 10 }] }] };
-const initial = {
+const INITIAL = {
   epoch: 2, attempts: [attempt], tailCalls: 2, recall, cut, activity,
   calls: [{ seq: 5, stock: 1000, post: false }, { seq: 10, stock: 600, post: true }, { seq: 13, stock: 620, post: false }],
 };
-// The adjusted cost is 100 for the summary call, 30 for the cache rebuild and 600 for the recall request net of the rebuild it already counted.
-const composition = [/压缩摘要.*100.*13\.7%/, /缓存重建.*30.*4\.1%/, /召回请求净增.*600.*82\.2%/];
+const initial = settlementValue(INITIAL);
+const pruning = settlementValue({ ...INITIAL, activity: { ...activity, pruned: prunedRows } });
+// A segment that holds no compaction.
+const empty = settlementValue({ epoch: 3, attempts: [], tailCalls: 0, calls: [] });
+// The adjusted cost is 100 for the summary call, 30 for the cache rebuild, and 604 for the recall request net of the rebuild it already counted plus the 4 the copy at step 3 pays for its write at the ratio 2.
+const composition = [/压缩摘要.*100.*13\.6%/, /缓存重建.*30.*4\.1%/, /召回请求与副本写入净增.*604.*82\.3%/];
 
 async function mount(page, read, lang = 'zh') {
   await page.exposeFunction('monitorCall', async (endpoint, body) => ({ ok: true, value: await read(endpoint, body) }));
@@ -66,7 +75,7 @@ test('SW Events numbers live wallet alarms within each segment in log order and 
   const first = { id: 4, time: 1, epoch: 0, lap: 3, lamp: 'amber', br: 0.129, u: 2.44, L: 84_000, bDefault: 60_000.25 };
   const next = { ...first, id: 8, lap: 8, lamp: 'red', br: 0.31, L: 90_000 };
   const newSegment = { ...first, id: 9, epoch: 1 };
-  let rows = { attempts: [], handoffs: [], walletAlerts: [first] };
+  let rows = { ...rowsValue([]), walletAlerts: [first] };
   await mount(page, (endpoint) => {
     expect(endpoint).toBe('inner-monitor');
     return rows;
@@ -97,7 +106,7 @@ test('SW Events numbers live wallet alarms within each segment in log order and 
   await row.click();
   await expect(page.getByRole('complementary')).toHaveCount(0);
 
-  rows = { ...rows, attempts: [{ ...attempt, epoch: 0 }], walletAlerts: [first, next, newSegment] };
+  rows = { ...rowsValue([{ ...attempt, epoch: 0 }]), walletAlerts: [first, next, newSegment] };
   await page.evaluate(() => globalThis.signalRows());
   const titles = page.getByRole('treeitem').locator('[data-part="title"]');
   const alarms = titles.filter({ hasText: '提醒' });
@@ -119,7 +128,7 @@ test('at narrow widths event titles stay on one line, with wrapped readings and 
   const gate = { ...scoreRow(9), status: 'handoff', endedAt: null, verdict: { alertSeq: alert.id, decision: 'HANDOFF' } };
   await page.setViewportSize({ width: 280, height: 640 });
   await mount(page, (endpoint, body) => ({
-    'inner-monitor': { attempts: [paying(6)], handoffs: [handoff, load], scores: [scoreRow(7)], gates: [gate], walletAlerts: [alert] },
+    'inner-monitor': { ...rowsValue([paying(6)], [handoff, load], [scoreRow(7)]), gates: [gate], walletAlerts: [alert] },
     'inner-monitor/slots': { slots: [slotRow(5)] },
     'inner-monitor/handoff': body.handoff === load.id ? handoffPayload(load) : handoffPayload(handoff, { turns: [] }),
   })[endpoint], 'en');
@@ -179,10 +188,10 @@ test('at narrow widths event titles stay on one line, with wrapped readings and 
 
 test('the toolbar opens a frozen current settlement, and only reopening reads a new one', async ({ page }) => {
   const requests = [];
-  let rows = [];
+  let rows = rowsValue([]);
   let report = initial;
   await mount(page, (endpoint, body) => {
-    if (endpoint === 'inner-monitor') return { attempts: rows, handoffs: [] };
+    if (endpoint === 'inner-monitor') return rows;
     requests.push([endpoint, body]);
     return report;
   });
@@ -194,14 +203,14 @@ test('the toolbar opens a frozen current settlement, and only reopening reads a 
   await expect(drawer.getByRole('heading', { level: 2 })).toContainText('#2');
   await expect(drawer.getByText('截至第 3 步', { exact: true })).toBeVisible();
   await expect(drawer.getByRole('tab', { name: '回本' })).toHaveAttribute('aria-selected', 'true');
-  await expect(drawer.getByText('盈亏 −304 = 节省 426 − 成本 730', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('盈亏 −308 = 节省 426 − 成本 734', { exact: true })).toBeVisible();
 
-  rows = [attempt];
-  report = { epoch: 3, attempts: [], tailCalls: 0, calls: [] };
+  rows = rowsValue([attempt]);
+  report = empty;
   await page.evaluate(() => globalThis.signalRows());
   await expect(page.getByRole('treeitem').first()).toBeVisible();
   await drawer.getByRole('tab', { name: '上下文' }).click();
-  await expect(drawer.getByText('合计 730', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('合计 734', { exact: true })).toBeVisible();
   await expect(drawer.locator('.sw-cx-comp-row')).toHaveText(composition);
   await expect(drawer.getByText('主调用 3 次')).toBeVisible();
   const readout = drawer.locator('.sw-cx-read');
@@ -226,12 +235,12 @@ test('the toolbar opens a frozen current settlement, and only reopening reads a 
 });
 
 test('current file tiers only read on open, mark attributed lines in place and refresh on reopening', async ({ page }) => {
-  let rows = [];
+  let rows = rowsValue([]);
   let tier = 'N';
   const path = '/repo/example.js';
   const reads = [];
   await mount(page, (endpoint, body) => {
-    if (endpoint === 'inner-monitor') return { attempts: rows, handoffs: [] };
+    if (endpoint === 'inner-monitor') return rows;
     reads.push([endpoint, body]);
     const live = payload => ({ state: 'live', payload });
     if (endpoint === 'score-candidates') return live({ candidates: [{ kind: 'file', key: path, tier }] });
@@ -267,7 +276,7 @@ test('current file tiers only read on open, mark attributed lines in place and r
   await expect(drawer.locator('[data-counted]')).toHaveCount(0);
 
   tier = 'S';
-  rows = [attempt];
+  rows = rowsValue([attempt]);
   await page.evaluate(() => globalThis.signalRows());
   await expect(page.getByRole('treeitem').first()).toBeVisible();
   await button.click();
@@ -305,7 +314,7 @@ test('switching sessions closes current file tiers and does not show the previou
   const old = Promise.withResolvers();
   const reads = [];
   await mount(page, (endpoint, { sessionId }) => {
-    if (endpoint === 'inner-monitor') return { attempts: [], handoffs: [] };
+    if (endpoint === 'inner-monitor') return rowsValue([]);
     reads.push([endpoint, sessionId]);
     if (sessionId === 'session') return old.promise;
     return { state: 'live', payload: { candidates: [] } };
@@ -327,7 +336,7 @@ test('switching sessions closes current file tiers and does not show the previou
 
 test('the narrow context drawer leaves room to scroll focused content below the readout', async ({ page }) => {
   const calls = initial.calls.map(call => ({ ...call, stock: 999_999 }));
-  await mount(page, endpoint => endpoint === 'inner-monitor' ? { attempts: [], handoffs: [] } : { ...initial, calls }, 'en');
+  await mount(page, endpoint => endpoint === 'inner-monitor' ? rowsValue([]) : settlementValue({ ...INITIAL, calls }), 'en');
   await page.addStyleTag({ content: `
     :root { --dsw-font-xxs-12: 12px/16px Arial; --dsw-font-xxxs-11: 11px/14px Arial; }
     html, body, #root { height: 100%; margin: 0; }
@@ -351,8 +360,8 @@ test('closing while a snapshot is loading keeps its late reply out of the next o
   const first = Promise.withResolvers();
   let reads = 0;
   await mount(page, (endpoint) => {
-    if (endpoint === 'inner-monitor') return { attempts: [], handoffs: [] };
-    return ++reads === 1 ? first.promise : { epoch: 3, attempts: [], tailCalls: 0, calls: [] };
+    if (endpoint === 'inner-monitor') return rowsValue([]);
+    return ++reads === 1 ? first.promise : empty;
   });
   await page.evaluate(() => {
     const call = globalThis.monitorCall;
@@ -384,8 +393,8 @@ test('a committed compaction without a post measurement does not show a zero bal
     contextChange: { before: 1030, after: null, delta: null, miss: null },
   };
   await mount(page, (endpoint) => endpoint === 'inner-monitor'
-    ? { attempts: [pending], handoffs: [] }
-    : { epoch: 2, attempts: [pending], tailCalls: 0, calls: [initial.calls[0]] });
+    ? rowsValue([pending])
+    : settlementValue({ ...INITIAL, attempts: [pending], tailCalls: 0, calls: [initial.calls[0]] }));
 
   await page.getByRole('button', { name: '当前分段结算', exact: true }).click();
   const drawer = page.getByRole('complementary');
@@ -397,16 +406,16 @@ test('a committed compaction without a post measurement does not show a zero bal
 test('a partially measured segment keeps the known balance and explains the missing stock chart', async ({ page }) => {
   const pending = { ...attempt, id: 14, stepN: 2, contextChange: { before: 627, after: null, delta: null, miss: null } };
   await mount(page, (endpoint) => endpoint === 'inner-monitor'
-    ? { attempts: [attempt, pending], handoffs: [] }
-    : { ...initial, attempts: [attempt, pending], tailCalls: 0 });
+    ? rowsValue([attempt, pending])
+    : settlementValue({ ...INITIAL, attempts: [attempt, pending], tailCalls: 0 }));
 
   await page.getByRole('button', { name: '当前分段结算', exact: true }).click();
   const drawer = page.getByRole('complementary');
   await expect(drawer.getByText('部分压缩待测量；合计仅纳入读数完整的压缩。')).toBeVisible();
-  await expect(drawer.getByText('盈亏 −304 = 节省 426 − 成本 730', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('盈亏 −308 = 节省 426 − 成本 734', { exact: true })).toBeVisible();
   await drawer.getByRole('tab', { name: '上下文' }).click();
   await expect(drawer.getByText('此快照的调用读数不足，无法绘制输入存量图。')).toBeVisible();
-  await expect(drawer.getByText('合计 730', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('合计 734', { exact: true })).toBeVisible();
   await expect(drawer.locator('.sw-cx-comp-row')).toHaveText(composition);
 });
 
@@ -414,7 +423,7 @@ test('a target is read once when it is chosen, at the cut the snapshot named, sh
   const text = 'abcdefghij'.repeat(40);
   const requests = [];
   await mount(page, (endpoint, body) => {
-    if (endpoint === 'inner-monitor') return { attempts: [], handoffs: [] };
+    if (endpoint === 'inner-monitor') return rowsValue([]);
     requests.push([endpoint, body]);
     return endpoint === 'inner-monitor/settlement/target' ? { seq: body.seq, type: 'tool/result', text } : initial;
   });
@@ -437,8 +446,104 @@ test('a target is read once when it is chosen, at the cut the snapshot named, sh
   expect(targetReads(), 'expanding reads nothing more').toHaveLength(1);
 });
 
+test('a file row\'s pruned lines are read when it is chosen, once for each choice, and the answer of a row left never shows, however late it comes, while a skill row reads nothing', async ({ page }) => {
+  const asked = [];
+  const held = [];
+  await mount(page, (endpoint, body) => {
+    if (endpoint === 'inner-monitor') return rowsValue([]);
+    if (endpoint === 'inner-monitor/settlement/pruned') {
+      asked.push(body);
+      return new Promise((resolve) => { held.push(text => resolve({ carrier: body.carrier, file: body.file, path: '/w/src/a.js', tier: 'S', lines: [{ number: 3, text }, { number: 4, text: 'second line' }] })); });
+    }
+    return pruning;
+  });
+  await page.getByRole('button', { name: '当前分段结算', exact: true }).click();
+  const drawer = page.getByRole('complementary');
+  await drawer.getByRole('tab', { name: '上下文' }).click();
+  const file = drawer.getByRole('button', { name: '文件 /w/src/a.js，被封存 #1 剪掉，回读 1 步' });
+  const skill = drawer.getByRole('button', { name: 'skill tidy，被封存 #1 剪掉，回读 1 步' });
+  const event = drawer.getByRole('button', { name: '事件 #3 工具结果，回读 1 步' });
+  await expect(file).toBeVisible();
+  expect(asked, 'nothing is read before a row is chosen').toEqual([]);
+
+  await file.click();
+  await expect(drawer.getByText('正在读取原文…')).toBeVisible();
+  await expect(drawer.getByText('封存 #1 在第 1 步剪掉')).toBeVisible();
+  await expect.poll(() => asked.length, 'the host has received the first read').toBe(1);
+  expect(asked).toEqual([{ sessionId: 'session', segment: 1, through: 99, carrier: 3, file: 0 }]);
+
+  await skill.click();
+  await expect(drawer.getByText('skill tidy，被封存 #1 剪掉', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('正在读取原文…')).toHaveCount(0);
+  await expect(drawer.getByText('被读回的行')).toHaveCount(0);
+  held[0]('the answer of the first visit');
+  await expect(drawer.getByText('the answer of the first visit')).toHaveCount(0);
+
+  await file.click();
+  await expect(drawer.getByText('正在读取原文…')).toBeVisible();
+  await expect.poll(() => asked.length, 'the same row chosen again is read again').toBe(2);
+  await event.click();
+  await expect(drawer.getByText('正在读取原文…')).toHaveCount(0);
+  await file.click();
+  await expect.poll(() => asked.length, 'the row chosen a third time is read again').toBe(3);
+  held[1]('the answer of the second visit');
+  await expect(drawer.getByText('正在读取原文…')).toBeVisible();
+  await expect(drawer.getByText('the answer of the second visit')).toHaveCount(0);
+  held[2]('the answer of the third visit');
+  await expect(drawer.locator('[data-sw-recall-text="whole"]')).toHaveText('3  the answer of the third visit\n4  second line');
+  await expect(drawer.getByText('被读回的行')).toBeVisible();
+});
+
+test('the lines a file row showed are hidden when another row is chosen and are read again, not reused, when it is chosen back', async ({ page }) => {
+  const filePending = [];
+  const eventPending = [];
+  const asked = [];
+  await mount(page, (endpoint, body) => {
+    if (endpoint === 'inner-monitor') return rowsValue([]);
+    asked.push([endpoint, body]);
+    const answer = (list, make) => new Promise((resolve) => { list.push(text => resolve(make(text))); });
+    if (endpoint === 'inner-monitor/settlement/pruned') {
+      return answer(filePending, text => ({ carrier: body.carrier, file: body.file, path: '/w/src/a.js', tier: 'S', lines: [{ number: 3, text }] }));
+    }
+    if (endpoint === 'inner-monitor/settlement/target') return answer(eventPending, text => ({ seq: body.seq, type: 'tool/result', text }));
+    return pruning;
+  });
+  await page.getByRole('button', { name: '当前分段结算', exact: true }).click();
+  const drawer = page.getByRole('complementary');
+  await drawer.getByRole('tab', { name: '上下文' }).click();
+  const file = drawer.getByRole('button', { name: '文件 /w/src/a.js，被封存 #1 剪掉，回读 1 步' });
+  const event = drawer.getByRole('button', { name: '事件 #3 工具结果，回读 1 步' });
+  const readsOf = endpoint => asked.filter(([asking]) => asking === endpoint).length;
+  const received = (endpoint, count) => expect.poll(() => readsOf(endpoint), `the host has received read ${count} of ${endpoint}`).toBe(count);
+  const loading = drawer.getByText('正在读取原文…');
+
+  await file.click();
+  await received('inner-monitor/settlement/pruned', 1);
+  filePending[0]('the lines of the first visit');
+  await expect(drawer.locator('[data-sw-recall-text="whole"]')).toHaveText('3  the lines of the first visit');
+  await expect(loading).toHaveCount(0);
+
+  await event.click();
+  await expect(loading).toBeVisible();
+  await expect(drawer.getByText('the lines of the first visit')).toHaveCount(0);
+  await expect(drawer.getByText('被读回的行')).toHaveCount(0);
+  await received('inner-monitor/settlement/target', 1);
+
+  await file.click();
+  await expect(loading).toBeVisible();
+  await expect(drawer.getByText('the lines of the first visit')).toHaveCount(0);
+  await received('inner-monitor/settlement/pruned', 2);
+  eventPending[0]('the text of the event row left');
+  await expect(drawer.getByText('the text of the event row left')).toHaveCount(0);
+  await expect(drawer.getByText('the lines of the first visit')).toHaveCount(0);
+
+  filePending[1]('the lines of the second visit');
+  await expect(drawer.locator('[data-sw-recall-text="whole"]')).toHaveText('3  the lines of the second visit');
+  await expect(loading).toHaveCount(0);
+});
+
 test('the before-first-seal band and legend stay muted in light and dark themes', async ({ page }) => {
-  await mount(page, endpoint => (endpoint === 'inner-monitor' ? { attempts: [], handoffs: [] } : initial));
+  await mount(page, endpoint => (endpoint === 'inner-monitor' ? rowsValue([]) : initial));
   await page.addStyleTag({ content: MONITOR_CSS });
   await page.getByRole('button', { name: '当前分段结算', exact: true }).click();
   const drawer = page.getByRole('complementary');
@@ -457,14 +562,12 @@ test('the before-first-seal band and legend stay muted in light and dark themes'
   await expect(key).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
-test('a snapshot with no recall activity shows its status on the payback tab and none of the unadjusted figures, the context tab keeping its own', async ({ page }) => {
-  const { activity: _activity, ...older } = initial;
-  await mount(page, endpoint => (endpoint === 'inner-monitor' ? { attempts: [], handoffs: [] } : older));
+test('a segment sealed with no compaction priced says so and shows neither tabs nor figures', async ({ page }) => {
+  const unread = { ...attempt, contextChange: null };
+  await mount(page, endpoint => (endpoint === 'inner-monitor' ? rowsValue([unread]) : settlementValue({ ...INITIAL, attempts: [unread] })));
   await page.getByRole('button', { name: '当前分段结算', exact: true }).click();
   const drawer = page.getByRole('complementary');
-  await expect(drawer.locator('[data-sw-monitor-notice="recall-unavailable"]')).toBeVisible();
+  await expect(drawer.locator('[data-sw-monitor-notice="current-pending"]')).toBeVisible();
   await expect(drawer.getByText(/盈亏|节省|成本/)).toHaveCount(0);
-  await drawer.getByRole('tab', { name: '上下文' }).click();
-  await expect(drawer.getByText('主调用 3 次')).toBeVisible();
-  await expect(drawer.getByText(/^合计/)).toHaveCount(0);
+  await expect(drawer.getByRole('tab')).toHaveCount(0);
 });

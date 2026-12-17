@@ -34,7 +34,7 @@ function fixtureTranscript() {
 async function withServer(fn) {
   const composed = composeForTranscript({ transcriptPath: fixtureTranscript() });
   const { handle } = composed;
-  await new Promise(r => handle.server.listen(0, r));
+  await new Promise(r => handle.server.listen(0, '127.0.0.1', r));
   const port = handle.server.address().port;
   try { await fn(port, composed.watcher); } finally { await composed.teardown(); }
 }
@@ -279,7 +279,7 @@ test('poll loop emits SSE scan on snapshot output growth (changed, not just newC
 
   const composed = composeForTranscript({ transcriptPath: p, pollIntervalMs: 25 });
   const { server, startPolling, stopTimers, sseClients } = composed.handle;
-  await new Promise(r => server.listen(0, r));
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
 
   let reader;

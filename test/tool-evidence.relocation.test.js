@@ -1,17 +1,19 @@
-// Key relocation in the Tool Evidence Interpreter: the scratch it keeps of what it has sent the ledger, the entries
+// Key relocation in the Tool Evidence Interpreter: the scratch its core folds what a call showed into, the entries
 // it moves to the lines they are now on when a file's lines have moved, the limits that bound the move, and the
 // weight of a residual, which is set by what those entries make of a call's lines. A test owns the scratch it hands
-// the interpreter, so every state is read as the interpreter left it. The matcher is a stub except where a test
-// says the real one runs; the Engine and the ledger are real wherever a test compares them with the scratch.
+// the core, so every state is read as the interpreter left it; a Measurement Projection prices what the core completed,
+// as the application does. The matcher is a stub except where a test says the real one runs; the Engine and the
+// ledger are real wherever a test compares them with the scratch.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createToolEvidenceInterpreter } from '../lib/tool-evidence.js';
 import { fingerprintOf, normalizeLine } from '../lib/line-align.js';
 import { createResidentLedger } from '../lib/measurement/resident-ledger.js';
+import { createDshMeasurementProjection } from '../lib/harness/dsh/measurement-projection.js';
 import { dshToolEvidenceProfile } from '../lib/harness/dsh/tool-evidence-profile.js';
 import {
-  MODEL, OTHER_MODEL, LIMITS, resolveModelPolicy, dshRig, dshObservations, editableTree, makeEngine, stepOf, rowOf,
+  MODEL, OTHER_MODEL, LIMITS, resolveModelPolicy, dshRig, dshObservations, editableTree, makeEngine, stepOf, rowOf, sidecarOf,
 } from './helpers/attribution-fixtures.js';
 
 const A = '/repo/src/a.js';
@@ -20,6 +22,31 @@ const F = '/repo/src/run.js';
 
 const CONTEXT = { sessionCwd: '/repo', resolveModelPolicy };
 const NONE = { input: 0, output: 0 };
+
+// One call as the application takes it, less the surface: the core of `interpreter` completes it over `scratch` (a record that is fresh is offered to
+// `frameCtx.remember`, a recalled one is asked of `frameCtx.recall`), and a Measurement Projection prices what the core completed. `effects` and `residuals`
+// are what the Engine takes, `pathEvents` the call's in its step's Segment Telemetry.
+function completedOver(interpreter, use, result, { scratch, frameCtx = {} }) {
+  const pending = interpreter.interpretCall(use, { sessionCwd: CONTEXT.sessionCwd });
+  const done = interpreter.completeCall(pending, result, { scratch, recall: frameCtx.recall });
+  if (done.fresh) frameCtx.remember?.(use.toolUseId, done.record);
+  const measurement = createDshMeasurementProjection({ resolveModelPolicy, isLoadHandoffTool: dshToolEvidenceProfile.isLoadHandoffTool });
+  const { records } = measurement.projectFact({
+    kind: 'completion',
+    at: 1,
+    toolUseId: pending.toolUseId,
+    name: pending.name,
+    issuingStepId: pending.issuingStepId,
+    model: pending.model,
+    isError: result.isError === true,
+    effectsOnly: false,
+    record: done.record,
+    nonFile: done.nonFile,
+    loadToken: done.loadToken,
+  }, { heldAt: () => null, issued: () => false });
+  const strip = type => records.filter(record => record.type === type).map(({ type: _type, ...rest }) => rest);
+  return { effects: strip('effect'), residuals: strip('residual'), pathEvents: sidecarOf(measurement, pending.issuingStepId).pathEvents };
+}
 
 const fp = text => fingerprintOf(normalizeLine(text));
 const numbers = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
@@ -46,8 +73,8 @@ const wholeOf = (resourceKey, file) => showing(resourceKey, file, numbers(1, fil
 const outputOf = (file, shown) => `<path>${F}</path>\n<type>file</type>\n<content>\n${
   shown.map(line => `${line}: ${file[line - 1]}`).join('\n')}\n</content>`;
 
-// The entry the scratch holds of a line of ascii text sent whole under MODEL.
-const entryOf = text => ({ chars: text.length, cjk: 0, tokens: text.length / 4, fp: fp(text) });
+// The entry the scratch holds of a line of ascii text sent whole.
+const entryOf = text => ({ chars: text.length, cjk: 0, fp: fp(text) });
 
 // Calls one after another over one scratch and one ledger, as the Projection and the Engine take them. The matcher
 // answers each fresh call from the reply the test gives; the store keeps what a fresh call offers (the first write
@@ -81,25 +108,18 @@ function chainOf({ limits = LIMITS, recalled = new Map() } = {}) {
       replies.set(toolUseId, reply);
       const use = { type: 'tool-use', toolUseId, messageId: `step-${count}`, model, cwd: null, name, input: { call: toolUseId } };
       const result = { type: 'tool-result', toolUseId, content: 'out', isError: false };
-      const { pending } = interpreter.interpretToolUse(use, CONTEXT, { scratch, frameCtx });
-      const done = interpreter.completeToolResult(pending, result, CONTEXT, { scratch, frameCtx });
+      const done = completedOver(interpreter, use, result, { scratch, frameCtx });
       for (const effect of done.effects) ledger.applyEffect(effect, { turn: 1, foldedSeq: count });
       return { ...done, toolUseId };
     },
-    // A state the chain starts from, in the scratch and in the ledger alike.
+    // A state the chain starts from, in the scratch and in the ledger alike: the scratch has the counts, the ledger the tokens.
     seed(resourceKey, held) {
-      scratch.set(resourceKey, held);
+      scratch.set(resourceKey, new Map([...held].map(([key, { tokens: _tokens, ...entry }]) => [key, entry])));
       const fragments = [...held].map(([key, entry]) => ({ key, tokens: entry.tokens }));
       const mutation = { kind: 'replace-fragments', fragments };
       ledger.applyEffect({ access: 'read', overheadTokens: 0, spentTokens: 0, impacts: [{ resourceKey, mutation }] }, { turn: 1, foldedSeq: 0 });
     },
   };
-}
-
-// What the scratch holds of one resource: each key's tokens, keys ascending.
-function tokensOf(scratch, resourceKey) {
-  const held = [...(scratch.get(resourceKey) ?? [])].sort(([a], [b]) => a - b);
-  return Object.fromEntries(held.map(([key, entry]) => [key, entry.tokens]));
 }
 
 // What the scratch holds of one resource in characters: each key's, keys ascending, and the sum over its keys.
@@ -116,10 +136,10 @@ const totalCharsOf = (scratch, resourceKey) => Object.values(charsOf(scratch, re
 const weightOf = done => done.residuals[0]?.weight ?? 0;
 const storedWeightOf = (chain, done) => chain.records.get(done.toolUseId).residual?.weight ?? 0;
 
-// The keys of a resource that carry tokens: what the resource holds in context.
-const residencyOf = (scratch, resourceKey) => [...(scratch.get(resourceKey) ?? [])]
-  .filter(([, entry]) => entry.tokens > 0)
-  .map(([key]) => key)
+// The keys of a resource that carry tokens in the ledger: what the resource holds in context.
+const residencyOf = (ledger, resourceKey) => Object.entries(fragmentsOf(ledger, resourceKey))
+  .filter(([, tokens]) => tokens > 0)
+  .map(([key]) => Number(key))
   .sort((a, b) => a - b);
 
 // The keys of the one impact of a call's one effect of an access.
@@ -132,11 +152,14 @@ function fragmentsOf(ledger, resourceKey) {
   return Object.fromEntries([...(resource?.fragments ?? [])].sort(([a], [b]) => a - b));
 }
 
-// The scratch is the ledger's twin: the same keys with the same tokens, for every resource either holds.
+// The scratch is the ledger's twin: the same keys, for every resource either holds. What it holds of them is counts, and
+// the ledger's fragments are what they are priced at.
 function assertTwin(chain) {
   const keys = new Set([...chain.scratch.keys(), ...chain.ledger.snapshot().resources.map(resource => resource.resourceKey)]);
   for (const resourceKey of keys) {
-    assert.deepEqual(tokensOf(chain.scratch, resourceKey), fragmentsOf(chain.ledger, resourceKey), resourceKey);
+    const held = [...(chain.scratch.get(resourceKey)?.keys() ?? [])].sort((a, b) => a - b);
+    const fragments = Object.keys(fragmentsOf(chain.ledger, resourceKey)).map(Number).sort((a, b) => a - b);
+    assert.deepEqual(held, fragments, resourceKey);
   }
 }
 
@@ -144,13 +167,14 @@ describe('the scratch', () => {
   // Authored lines of four, five and six characters; MODEL prices ascii at a divisor of four.
   const FILE = ['abcd', 'efghi', 'jklmno'];
 
-  test('holds each line a call sent as the counts, the tokens it was priced at and the fingerprint', () => {
+  test('holds each line a call sent as the counts and the fingerprint, the ledger the tokens it was priced at', () => {
     const chain = chainOf();
     chain.call(showing(A, FILE, [2, 3]));
     assert.deepEqual(chain.scratch, new Map([[A, new Map([
-      [2, { chars: 5, cjk: 0, tokens: 1.25, fp: fp('efghi') }],
-      [3, { chars: 6, cjk: 0, tokens: 1.5, fp: fp('jklmno') }],
+      [2, { chars: 5, cjk: 0, fp: fp('efghi') }],
+      [3, { chars: 6, cjk: 0, fp: fp('jklmno') }],
     ])]]));
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 2: 1.25, 3: 1.5 });
     assertTwin(chain);
   });
 
@@ -158,15 +182,16 @@ describe('the scratch', () => {
     const chain = chainOf();
     chain.call(showing(A, ['// 你好'], [1]));
     // 5 characters of which 2 are CJK: (5 - 2) / 4 + 2 / 2.
-    assert.deepEqual(chain.scratch.get(A).get(1), { chars: 5, cjk: 2, tokens: 1.75, fp: fp('// 你好') });
+    assert.deepEqual(chain.scratch.get(A).get(1), { chars: 5, cjk: 2, fp: fp('// 你好') });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 1.75 });
   });
 
   test('merges a line sent later into the entries it holds, per key', () => {
     const chain = chainOf();
     chain.call(showing(A, FILE, [1, 2]));
     chain.call(showing(A, FILE, [2, 3], { texts: { 2: 'efghi plus' } }));
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 1, 2: 2.5, 3: 1.5 });
-    assert.deepEqual(chain.scratch.get(A).get(2), { chars: 10, cjk: 0, tokens: 2.5, fp: fp('efghi') });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 1, 2: 2.5, 3: 1.5 });
+    assert.deepEqual(chain.scratch.get(A).get(2), { chars: 10, cjk: 0, fp: fp('efghi') });
     assertTwin(chain);
   });
 
@@ -175,8 +200,8 @@ describe('the scratch', () => {
     chain.call(showing(A, FILE, [1]));
     chain.call(showing(B, FILE, [2]));
     assert.deepEqual([...chain.scratch.keys()], [A, B]);
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 1 });
-    assert.deepEqual(tokensOf(chain.scratch, B), { 2: 1.25 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 1 });
+    assert.deepEqual(fragmentsOf(chain.ledger, B), { 2: 1.25 });
     assertTwin(chain);
   });
 
@@ -203,12 +228,12 @@ describe('the scratch', () => {
     const other = chain.scratch.get(B);
     const done = chain.call(wholeOf(A, FILE));
     // The keys are exactly one to the length of the file, the stale ones are gone, and nothing was shifted or zeroed.
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 1, 2: 1.25, 3: 1.5 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 1, 2: 1.25, 3: 1.5 });
     assert.deepEqual(keysOfImpact(impactOf(done)), [1, 2, 3]);
     assert.equal(impactOf(done).mutation.kind, 'replace-fragments');
-    assert.deepEqual(done.telemetry.pathEvents.map(event => event.isFullRead), [1]);
+    assert.deepEqual(done.pathEvents.map(event => event.isFullRead), [1]);
     assert.equal(chain.scratch.get(B), other);
-    assert.deepEqual(tokensOf(chain.scratch, B), { 7: 2 });
+    assert.deepEqual(fragmentsOf(chain.ledger, B), { 7: 2 });
     assertTwin(chain);
   });
 
@@ -219,9 +244,9 @@ describe('the scratch', () => {
     const done = replay.call(undefined, { model: OTHER_MODEL });
     assert.equal(replay.records.size, 0, 'a recall hit is not remembered again');
     // The divisor of ascii under OTHER_MODEL is two.
-    assert.deepEqual(tokensOf(replay.scratch, A), { 1: 2, 3: 3 });
+    assert.deepEqual(fragmentsOf(replay.ledger, A), { 1: 2, 3: 3 });
     assert.deepEqual(keysOfImpact(impactOf(done)), [1, 3]);
-    assert.deepEqual(replay.scratch.get(A).get(3), { chars: 6, cjk: 0, tokens: 3, fp: fp('jklmno') });
+    assert.deepEqual(replay.scratch.get(A).get(3), { chars: 6, cjk: 0, fp: fp('jklmno') });
     assertTwin(replay);
   });
 });
@@ -240,7 +265,7 @@ describe('key relocation', () => {
       [3, { ...entryOf('aaaa-001'), moved: true }], [4, { ...entryOf('bbbb-002'), moved: true }], [5, { ...entryOf('cccc-003'), moved: true }],
       [6, { ...entryOf('dddd-004'), moved: true }], [7, { ...entryOf('eeee-005'), moved: true }], [8, entryOf('ffff-006')],
     ]));
-    assert.deepEqual(residencyOf(chain.scratch, A), [3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(residencyOf(chain.ledger, A), [3, 4, 5, 6, 7, 8]);
     assert.equal(impactOf(done).mutation.kind, 'merge-fragments');
     assert.deepEqual(impactOf(done).mutation.fragments, [
       { key: 1, tokens: 0, vacate: true }, { key: 2, tokens: 0, vacate: true },
@@ -290,7 +315,7 @@ describe('key relocation', () => {
     // The divisor of ascii under OTHER_MODEL is two: four tokens a line, and two under MODEL.
     chain.call(wholeOf(A, V1), { model: OTHER_MODEL });
     chain.call(showing(A, ['new-0001', ...V1], [1]));
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 2 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 2 });
     assertTwin(chain);
   });
 
@@ -304,7 +329,7 @@ describe('key relocation', () => {
     // What the call sends is the key whose line is gone and its own line. The lines that stayed keep the four tokens
     // they were priced at.
     assert.deepEqual(keysOfImpact(impactOf(done)), [3, 1]);
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 2, 2: 4, 4: 4, 5: 4, 6: 4 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 2, 2: 4, 4: 4, 5: 4, 6: 4 });
     assertTwin(chain);
   });
 
@@ -316,9 +341,9 @@ describe('key relocation', () => {
     const done = chain.call(showing(A, v2, [3, 4], { texts: { 3: '3: bbbb-002', 4: '4: cccc-003' } }));
     const keys = keysOfImpact(impactOf(done));
     assert.equal(new Set(keys).size, keys.length);
-    assert.deepEqual(chain.scratch.get(A).get(3), { chars: 11, cjk: 0, tokens: 2.75, fp: fp('bbbb-002') });
-    assert.deepEqual(chain.scratch.get(A).get(4), { chars: 11, cjk: 0, tokens: 2.75, fp: fp('cccc-003') });
-    assert.deepEqual(tokensOf(chain.scratch, A), { 2: 2, 3: 2.75, 4: 2.75, 5: 2, 6: 2, 7: 2 });
+    assert.deepEqual(chain.scratch.get(A).get(3), { chars: 11, cjk: 0, fp: fp('bbbb-002') });
+    assert.deepEqual(chain.scratch.get(A).get(4), { chars: 11, cjk: 0, fp: fp('cccc-003') });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 2: 2, 3: 2.75, 4: 2.75, 5: 2, 6: 2, 7: 2 });
     // The lines of the call that landed on moved keys are the call's own: they carry no mark, the others do, and the
     // spend is those two lines alone.
     const entries = chain.records.get('c2').effects[0].impacts[0].entries;
@@ -352,9 +377,10 @@ describe('key relocation', () => {
     chain.call(undefined);
     assert.equal('fp' in chain.scratch.get(A).get(9), false);
     const done = chain.call(showing(A, ['new-0001', ...V1], [1]));
-    assert.deepEqual(chain.scratch.get(A).get(9), { chars: 8, cjk: 0, tokens: 2 });
+    assert.deepEqual(chain.scratch.get(A).get(9), { chars: 8, cjk: 0 });
+    assert.equal(fragmentsOf(chain.ledger, A)[9], 2);
     assert.equal(keysOfImpact(impactOf(done)).includes(9), false);
-    assert.deepEqual(residencyOf(chain.scratch, A), [1, 2, 3, 4, 9]);
+    assert.deepEqual(residencyOf(chain.ledger, A), [1, 2, 3, 4, 9]);
     assertTwin(chain);
   });
 
@@ -388,7 +414,7 @@ describe('key relocation', () => {
     const done = chain.call(showing(A, ['new-0001', ...V1.slice(0, 4)], [1]));
     assert.deepEqual(keysOfImpact(impactOf(done)), [1, 2, 3, 4, 5]);
     assert.equal(impactOf(done).mutation.kind, 'merge-fragments');
-    assert.deepEqual(done.telemetry.pathEvents.map(event => event.isFullRead), [0]);
+    assert.deepEqual(done.pathEvents.map(event => event.isFullRead), [0]);
     assertTwin(chain);
   });
 
@@ -397,7 +423,7 @@ describe('key relocation', () => {
     chain.call(wholeOf(A, V1));
     // The file of A has changed on disk, but this call shows B.
     chain.call(showing(B, V1, [1]));
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 });
     assertTwin(chain);
   });
 
@@ -419,7 +445,7 @@ describe('key relocation', () => {
     const done = chain.call(bothSides(v2, [3], [5]));
     assert.deepEqual(keysOfImpact(impactOf(done, 'write')), [1, 2, 3, 4, 5, 6, 7]);
     assert.deepEqual(keysOfImpact(impactOf(done, 'read')), [5]);
-    assert.deepEqual(tokensOf(chain.scratch, A), { 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 2 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 2 });
     assertTwin(chain);
   });
 
@@ -430,7 +456,7 @@ describe('key relocation', () => {
     const done = chain.call(bothSides(v2, [1, 2, 3], [2]));
     assert.equal(impactOf(done, 'write').mutation.kind, 'replace-fragments');
     assert.deepEqual(keysOfImpact(impactOf(done, 'read')), [2]);
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 2, 2: 2, 3: 2 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 2, 2: 2, 3: 2 });
     assertTwin(chain);
   });
 });
@@ -447,7 +473,7 @@ describe('the limits of a relocation', () => {
     const done = chain.call(showing(A, EDITED, [1]));
     // Nothing is moved or zeroed: the call sends its own line and the eight entries keep the keys they were sent under.
     assert.deepEqual(keysOfImpact(impactOf(done)), [1]);
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 2, 8: 2 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2, 7: 2, 8: 2 });
     assert.equal(chain.scratch.get(A).get(2).fp, fp('bbbb-002'));
     assertTwin(chain);
   });
@@ -457,7 +483,7 @@ describe('the limits of a relocation', () => {
     chain.call(wholeOf(A, EIGHT));
     chain.call(showing(A, EDITED, [1]));
     // Five lines against six is thirty cells. The first four lines are on lines two to five; the fifth is gone.
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 7: 2, 8: 2, 9: 2 });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 7: 2, 8: 2, 9: 2 });
     assert.equal(chain.scratch.get(A).get(2).fp, fp('aaaa-001'));
     assertTwin(chain);
   });
@@ -471,7 +497,7 @@ describe('the limits of a relocation', () => {
     chain.call(wholeOf(A, file));
     chain.call(showing(A, edited, [100, 101]));
     // Every entry moved down a line; the key it left is gone.
-    assert.deepEqual(residencyOf(chain.scratch, A), numbers(2, 201));
+    assert.deepEqual(residencyOf(chain.ledger, A), numbers(2, 201));
     assert.equal(chain.scratch.get(A).has(1), false);
     assert.equal(chain.scratch.get(A).get(2).fp, fp('row 001'));
     assert.equal(chain.scratch.get(A).get(201).fp, fp('row 200'));
@@ -500,7 +526,7 @@ describe('the limits of a relocation', () => {
       assert.equal(chain.scratch.get(A).get(12).fp, fp('hdr-B002'), label);
       assert.equal(chain.scratch.get(A).get(13).fp, fp('hdr-C003'), label);
       assert.equal(chain.scratch.get(A).has(10), false, label);
-      assert.deepEqual(residencyOf(chain.scratch, A), [11, 12, 13], label);
+      assert.deepEqual(residencyOf(chain.ledger, A), [11, 12, 13], label);
       assertTwin(chain);
     }
   });
@@ -510,7 +536,7 @@ describe('the limits of a relocation', () => {
     chain.call(showing(A, SPARSE, [10, 11, 12]));
     chain.call(showing(A, ['new-0001', ...SPARSE], [1]));
     // The recorded lines are on lines 11 to 13, not at the end of the file.
-    assert.deepEqual(residencyOf(chain.scratch, A), [1, 11, 12, 13]);
+    assert.deepEqual(residencyOf(chain.ledger, A), [1, 11, 12, 13]);
     assert.equal(chain.scratch.get(A).get(13).fp, fp('hdr-C003'));
     assert.equal(chain.scratch.get(A).has(15), false);
     assertTwin(chain);
@@ -524,11 +550,11 @@ describe('the limits of a relocation', () => {
     const chainFit = chainOf({ limits: fits });
     chainFit.call(showing(A, file, [40, 41, 42]));
     chainFit.call(showing(A, edited, [1]));
-    assert.deepEqual(residencyOf(chainFit.scratch, A), [1, 41, 42, 43]);
+    assert.deepEqual(residencyOf(chainFit.ledger, A), [1, 41, 42, 43]);
     const over = chainOf({ limits: { ...LIMITS, alignCells: 42 * 61 - 1 } });
     over.call(showing(A, file, [40, 41, 42]));
     over.call(showing(A, edited, [1]));
-    assert.deepEqual(residencyOf(over.scratch, A), [1, 40, 41, 42]);
+    assert.deepEqual(residencyOf(over.ledger, A), [1, 40, 41, 42]);
     assertTwin(chainFit);
     assertTwin(over);
   });
@@ -553,9 +579,9 @@ describe('the limits of a relocation', () => {
     const chain = chainOf({ recalled: new Map([['c1', record]]) });
     chain.call(undefined);
     assert.doesNotThrow(() => chain.call(showing(A, ['new-0001', ...EIGHT], [1])));
-    assert.deepEqual(residencyOf(chain.scratch, A), [0, 1, 1.5, 2, 3, 4, 2 ** 40].sort((a, b) => a - b));
+    assert.deepEqual(residencyOf(chain.ledger, A), [0, 1, 1.5, 2, 3, 4, 2 ** 40].sort((a, b) => a - b));
     assert.equal(chain.scratch.get(A).get(4).fp, fp('cccc-003'));
-    for (const key of [0, 1.5, 2 ** 40]) assert.equal(chain.scratch.get(A).get(key).tokens, 2, String(key));
+    for (const key of [0, 1.5, 2 ** 40]) assert.equal(fragmentsOf(chain.ledger, A)[key], 2, String(key));
     assertTwin(chain);
   });
 });
@@ -640,8 +666,9 @@ describe('the spend of a call that moves entries', () => {
       // The impact holds both entries; the spend is the entries not marked moved.
       assert.deepEqual(keysOfImpact(impactOf(done)), [1, 2], label);
       assert.equal(done.effects[0].spentTokens, spentTokens, label);
-      // The scratch holds the counts, the tokens and the fingerprint, and the mark where it is `true`.
-      assert.deepEqual(chain.scratch.get(A).get(2), { chars: 8, cjk: 0, tokens: 2, fp: fp('bbbb-002'), ...mark.moved === true ? { moved: true } : {} }, label);
+      // The scratch holds the counts and the fingerprint, and the mark where it is `true`; the ledger the tokens.
+      assert.deepEqual(chain.scratch.get(A).get(2), { chars: 8, cjk: 0, fp: fp('bbbb-002'), ...mark.moved === true ? { moved: true } : {} }, label);
+      assert.equal(fragmentsOf(chain.ledger, A)[2], 2, label);
       assertTwin(chain);
     }
   });
@@ -667,7 +694,7 @@ describe('the spend of a call that moves entries', () => {
       // The edit writes two lines at the top, which the call carries as the text it wrote; the file moves down by two.
       file = [`ins-0${edit}-a`, `ins-0${edit}-b`, ...file];
       rig.call(showing(A, file, [1, 2], { side: 'input' }));
-      assert.deepEqual(residencyOf(rig.chain.scratch, A), numbers(1, file.length), `after edit ${edit}`);
+      assert.deepEqual(residencyOf(rig.chain.ledger, A), numbers(1, file.length), `after edit ${edit}`);
       // Every line held was spent once, and no more: two tokens a line.
       const held = 2 * file.length;
       assert.deepEqual(rowFigures(rig.engine), { tokens: held, totalSpent: held, churn: 1, efficiency: 100 }, `after edit ${edit}`);
@@ -706,7 +733,6 @@ describe('a vacated key', () => {
     rig.call(showing(A, above, [4]));
     assert.deepEqual(rowOf(rig.engine, A).lineNumbers, [2, 3, 4]);
     assert.deepEqual(fragmentsOf(rig.chain.ledger, A), { 2: 2, 3: 0, 4: 2 });
-    assert.deepEqual(tokensOf(rig.chain.scratch, A), fragmentsOf(rig.chain.ledger, A));
     assertTwin(rig.chain);
   });
 
@@ -845,8 +871,8 @@ describe('a chain replayed from records', () => {
     assert.equal(chain.asked(), askedBefore);
     // The entry of key three is the record's alone: none of the others was moved or zeroed.
     assert.deepEqual(keysOfImpact(impactOf(done)), [3]);
-    assert.deepEqual(tokensOf(chain.scratch, A), { 1: 1.75, 2: 1.75, 3: 2, 4: 1.75, 5: 1.75, 6: 1.75 });
-    assert.deepEqual(chain.scratch.get(A).get(3), { chars: 8, cjk: 0, tokens: 2, fp: fp('other-line') });
+    assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 1.75, 2: 1.75, 3: 2, 4: 1.75, 5: 1.75, 6: 1.75 });
+    assert.deepEqual(chain.scratch.get(A).get(3), { chars: 8, cjk: 0, fp: fp('other-line') });
     assertTwin(chain);
   });
 });
@@ -1152,11 +1178,11 @@ describe('fingerprints in a record', () => {
     test(`replays the facts of a record whose fingerprints are ${label}, and the next touch takes the frozen matching`, () => {
       const chain = chainOf({ recalled: new Map([['c1', recordWith(fingerprintOf)]]) });
       chain.call(undefined);
-      assert.deepEqual(tokensOf(chain.scratch, A), { 1: 2, 2: 2, 3: 2, 4: 2 });
+      assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 2, 2: 2, 3: 2, 4: 2 });
       assert.equal([...chain.scratch.get(A).values()].some(entry => 'fp' in entry), false);
       const done = chain.call(showing(A, EDITED, [1]));
       assert.deepEqual(keysOfImpact(impactOf(done)), [1]);
-      assert.deepEqual(tokensOf(chain.scratch, A), { 1: 2, 2: 2, 3: 2, 4: 2 });
+      assert.deepEqual(fragmentsOf(chain.ledger, A), { 1: 2, 2: 2, 3: 2, 4: 2 });
       assertTwin(chain);
     });
   }
@@ -1165,7 +1191,7 @@ describe('fingerprints in a record', () => {
     const chain = chainOf({ recalled: new Map([['c1', recordWith(text => fp(text))]]) });
     chain.call(undefined);
     chain.call(showing(A, EDITED, [1]));
-    assert.deepEqual(residencyOf(chain.scratch, A), [1, 3, 4, 5, 6]);
+    assert.deepEqual(residencyOf(chain.ledger, A), [1, 3, 4, 5, 6]);
     assertTwin(chain);
   });
 
@@ -1227,8 +1253,7 @@ describe('against the Engine and the ledger', () => {
         const { use, result } = dshObservations({
           name: 'read', args: { file_path: 'src/run.js' }, text: outputOf(file, shown), callId: `call_${++calls}`,
         });
-        const { pending } = rig.interpreter.interpretToolUse(use, rig.context, { scratch });
-        const done = rig.interpreter.completeToolResult(pending, result, rig.context, { scratch });
+        const done = completedOver(rig.interpreter, use, result, { scratch });
         engine.ingest(done.effects.map(effect => ({ type: 'effect', ...effect })));
         for (const effect of done.effects) ledger.applyEffect(effect, { turn: 1, foldedSeq: calls });
         return done;
@@ -1243,13 +1268,14 @@ describe('against the Engine and the ledger', () => {
     };
   }
 
-  // The scratch is the ledger's, key by key and token by token; the Engine's row has the scratch's keys and, within
-  // rounding, the sum of its tokens.
+  // The scratch has the ledger's keys; the Engine's row has the scratch's keys and, within rounding, the sum of the
+  // ledger's tokens.
   function assertAgree(session, label) {
-    assert.deepEqual(tokensOf(session.scratch, F), fragmentsOf(session.ledger, F), label);
+    const fragments = fragmentsOf(session.ledger, F);
     const row = rowOf(session.engine, F);
     const keys = [...session.scratch.get(F).keys()].sort((a, b) => a - b);
-    const sum = [...session.scratch.get(F).values()].reduce((total, entry) => total + entry.tokens, 0);
+    assert.deepEqual(Object.keys(fragments).map(Number).sort((a, b) => a - b), keys, label);
+    const sum = Object.values(fragments).reduce((total, tokens) => total + tokens, 0);
     assert.deepEqual(row.lineNumbers, keys, label);
     assert.ok(Math.abs(row.tokens - sum) < 1e-9, `${label}: ${row.tokens} against ${sum}`);
   }
@@ -1267,21 +1293,21 @@ describe('against the Engine and the ledger', () => {
 
     read(V1, numbers(1, V1.length));
     assertAgree(session, 'the whole file');
-    assert.deepEqual(residencyOf(session.scratch, F), seenIn(V1, seen));
+    assert.deepEqual(residencyOf(session.ledger, F), seenIn(V1, seen));
 
     // Three lines are inserted above, and two lines of the file are shown, which are the third and fourth of the old.
     session.edit(INSERTED);
     read(INSERTED, [6, 7]);
     assertAgree(session, 'after an insertion above');
-    assert.deepEqual(residencyOf(session.scratch, F), seenIn(INSERTED, seen));
-    assert.deepEqual(residencyOf(session.scratch, F), numbers(4, 13));
+    assert.deepEqual(residencyOf(session.ledger, F), seenIn(INSERTED, seen));
+    assert.deepEqual(residencyOf(session.ledger, F), numbers(4, 13));
 
     // The first five lines are deleted: of the lines seen, those of the old file from its third are left.
     session.edit(TRIMMED);
     read(TRIMMED, [1, 2]);
     assertAgree(session, 'after a deletion above');
-    assert.deepEqual(residencyOf(session.scratch, F), seenIn(TRIMMED, seen));
-    assert.deepEqual(residencyOf(session.scratch, F), numbers(1, 8));
+    assert.deepEqual(residencyOf(session.ledger, F), seenIn(TRIMMED, seen));
+    assert.deepEqual(residencyOf(session.ledger, F), numbers(1, 8));
 
     // A file that is read again as it is moves nothing.
     const again = read(TRIMMED, [5]);
@@ -1312,7 +1338,7 @@ describe('against the Engine and the ledger', () => {
     const keys = keysOfImpact(impactOf(done));
     assert.equal(new Set(keys).size, keys.length);
     assert.equal(impactOf(done).mutation.kind, 'merge-fragments');
-    assert.deepEqual(done.telemetry.pathEvents.map(event => event.isFullRead), [0]);
+    assert.deepEqual(done.pathEvents.map(event => event.isFullRead), [0]);
     assertAgree(session, 'colliding keys');
     const row = rowOf(session.engine, F);
     assert.equal(row.fullSnapshot, true);
@@ -1329,11 +1355,11 @@ describe('against the Engine and the ledger', () => {
     assert.equal(rowOf(session.engine, F), undefined);
     session.read(INSERTED, [8, 9]);
     // Only the two lines read since the boundary are held: the scratch did not carry the earlier epoch's entries.
-    assert.deepEqual(residencyOf(session.scratch, F), [8, 9]);
+    assert.deepEqual(residencyOf(session.ledger, F), [8, 9]);
     assertAgree(session, 'after the boundary');
     session.edit(TRIMMED);
     session.read(TRIMMED, [1]);
-    assert.deepEqual(residencyOf(session.scratch, F), [1, 3, 4]);
+    assert.deepEqual(residencyOf(session.ledger, F), [1, 3, 4]);
     assertAgree(session, 'an edit after the boundary');
   });
 });
@@ -1364,7 +1390,7 @@ describe('through the Projection', () => {
     assert.deepEqual(rowOf(engine, F).lineNumbers, numbers(3, 8));
     assert.equal(rowOf(engine, F).tokens, 6 * 2.75);
 
-    engine.ingest(rig.projection.project({ type: 'epoch-boundary' }, {}).records);
+    engine.ingest(rig.projection.project({ type: 'epoch-boundary', sourceOrdinal: 1_000 }).records);
     assert.equal(rowOf(engine, F), undefined);
     // The file changes again above the lines the old epoch saw, so that any entry left in the scratch would move.
     const again = ['new-0000', ...EDITED];

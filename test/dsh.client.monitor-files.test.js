@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { FilesView } from '../dsh/src/client/monitor-files.js';
-import { carriedFilesOf, readFilesOf, createFilesState, reduceFiles } from '../dsh/src/client/monitor-files-model.js';
+import { FilesView, SelectionFiles } from '../dsh/src/client/monitor-files.js';
+import { carriedFilesOf, readFilesOf, selectionFilesOf, createFilesState, reduceFiles } from '../dsh/src/client/monitor-files-model.js';
 
 const t = (key, params) => (params === undefined ? key : `${key}(${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(',')})`);
 const textOf = html => html.replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, '\'').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
@@ -290,4 +290,35 @@ test('each button hands the reducer the action of its own: the controls the whol
   ]);
   const open = clicked(MODEL, opened(MODEL)).filter(([className]) => className === 'sw-fl-btn');
   assert.deepEqual(open, [['sw-fl-btn', 'expand', []], ['sw-fl-btn', 'collapse', [{ type: 'collapse' }]], ['sw-fl-btn', 'wrap', [{ type: 'wrap' }]]]);
+});
+
+// ── The line view of a seal's writes and prunes ───────────────────────────────
+
+const markedOf = html => [...html.matchAll(/<div class="sw-fl-row" data-counted="true"><div class="sw-fl-n">(\d+)<\/div>/g)].map(([, number]) => Number(number));
+const SELECTION = {
+  files: [
+    { path: '/r/x/a.txt', displayPath: 'a.txt', total: 9, tier: 'B', runs: [run(1, 3)], selectedLines: [] },
+    { path: '/r/y/a.txt', displayPath: 'a.txt', total: 4, tier: null, runs: [run(1, 2)], selectedLines: [1, 2] },
+  ],
+  skills: [{ name: 'tdd', state: 'written' }, { name: 'lint', state: 'pruned' }],
+};
+
+test('the line view shows the tier of each file by the file\'s own entry and marks the written lines of that file alone, the skills as rows of their state, and no wording of the current settings', () => {
+  const model = selectionFilesOf(SELECTION, t);
+  const html = view(model, opened(model));
+
+  assert.deepEqual(attrs(html, 'sw-fl', 'data-sw-files'), ['selection']);
+  assert.deepEqual(attrs(html, 'sw-fl-group', 'data-group'), ['selection', 'skills']);
+  assert.deepEqual(attrs(html, 'sw-fl-tier', 'data-tier'), ['B'], 'the file with no tier has no badge, though a file of the same display path has one');
+  assert.deepEqual(markedOf(html), [1, 2], 'the pruned file marks none, the written one both of its lines');
+  assert.equal(textOf(/<p class="sw-fl-sub">(.*?)<\/p>/.exec(html)[1]), 'monitor.files.selection');
+  assert.equal(html.includes('monitor.files.counted'), false);
+  assert.deepEqual([...html.matchAll(/<span class="sw-fl-why"[^>]*>(.*?)<\/span>/g)].map(([, why]) => textOf(why)), ['monitor.files.skill.written', 'monitor.files.skill.pruned']);
+});
+
+test('the line view component renders the list its model describes, folded to start with', () => {
+  const html = renderToString(React.createElement(SelectionFiles, { carriedLines: SELECTION, t }));
+  assert.equal(html.replace(/id="[^"]*"|aria-controls="[^"]*"/g, ''), view(selectionFilesOf(SELECTION, t)).replace(/id="[^"]*"|aria-controls="[^"]*"/g, ''));
+  assert.deepEqual(attrs(html, 'sw-fl-tier', 'data-tier'), ['B']);
+  assert.equal(html.includes('sw-fl-rows'), false);
 });

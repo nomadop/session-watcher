@@ -10,6 +10,7 @@ import {
   DSH_HOME, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShipped, mountShippedLoop, pinCRatio, readHeld, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
 import { turnBoundaryOf } from './dsh-mode-kit.js';
+import { systemMessage, systemReplacement } from './dsh-events.js';
 import { modelPolicyFor } from '../../lib/model-policy.js';
 import { DEFAULT_CACHE_TTL } from '../../lib/constants.js';
 import { OFFICIAL_CARRIER_BUNDLE } from '../../dsh/src/carrier-cache-switch.js';
@@ -503,6 +504,22 @@ const SCENARIOS = {
     await rig.finish();
   },
 
+  // The entry's table is told the surface kit. A single-node system replacement of changed text, as the host's `SystemPromptProjection` makes it, signals its session, and no frame application or handler failure is logged.
+  async 'surface-kit'() {
+    const rig = await mountShipped({ provided: {} });
+    const { ctx, call } = rig;
+    const session = ctx.sessions.create('s-surface-kit', { meta: { cwd: process.env.TMPDIR } });
+    await untilLive(call, session.id);
+    const head = systemMessage();
+    const { seq } = session.append('system/message', head.data, { surfaceOp: head.surfaceOp });
+    await rig.quiet();
+    const replacement = systemReplacement({ seq, text: 'You are a different coding agent.' });
+    session.append('system/message', replacement.data, { surfaceOp: replacement.surfaceOp, sourceEventSeqs: replacement.sourceEventSeqs });
+    assert.deepEqual(await rig.quiet(), [session.id], 'the replacement signals its session');
+    assert.deepEqual(stderrLines.filter(line => line.includes('frame_application_failed') || line.includes('handler_failed')), []);
+    await rig.finish();
+  },
+
   // The real `SessionProjectionRegistry`, `AgentRegistry` and sessions: blank selections emit their session frame and the reads show off, on, off, unlocked; a locked, unavailable or malformed selection answers its failure envelope with no record appended and no frame emitted.
   async 'real-projection'() {
     const rig = await mountShipped({
@@ -576,7 +593,7 @@ const SCENARIOS = {
     assert.deepEqual(projections.registered.map(definition => definition.key), [MODE_KEY, MONITOR_KEY], 'the monitor follows the mode');
 
     for (const session of [failed, healthy]) {
-      assert.deepEqual(await call('inner-monitor', { sessionId: session.id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] } }, `${session.id} reads whatever its measurement says`);
+      assert.deepEqual(await call('inner-monitor', { sessionId: session.id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [], payback: {}, settlements: {} } }, `${session.id} reads whatever its measurement says`);
     }
     assert.deepEqual(await call('inner-monitor', { sessionId: 's-nobody' }), monitorUnavailable, 'a session the host does not hold');
 
@@ -655,7 +672,7 @@ const SCENARIOS = {
     await sleep(100);
     assert.equal((await call('status', { sessionId: id })).value.state, 'live');
     assert.deepEqual(await call('inner-mode', { sessionId: id }), unavailable, 'the store holds no instance yet, and its stored log has started no turn');
-    assert.deepEqual(await call('inner-monitor', { sessionId: id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] } }, 'the stored log has no attempt');
+    assert.deepEqual(await call('inner-monitor', { sessionId: id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [], payback: {}, settlements: {} } }, 'the stored log has no attempt');
     await rig.quiet();
 
     const { Session, appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
@@ -792,7 +809,7 @@ const SCENARIOS = {
       id: start.seq, revision: start.seq, status: 'generating', startedAt: start.time, endedAt: null,
       range: start.data.range, reason: null, slots: null,
       call: { state: 'generating', endedAt: null, finish: null, thrown: null, input: prompt.slice(0, 500), output: firstHalf(asked), outputDisplay: firstHalf(asked), usage: null },
-      contextChange: null, ...quoted,
+      contextChange: null, ...quoted, pruned: null,
     });
     await events.quiet(150);
     const seqBefore = session.seq;
@@ -822,11 +839,12 @@ const SCENARIOS = {
         usage: { input: 100, output: 9, cacheRead: 900, cacheWrite: 0 },
       },
       // The loop's main calls each report 1000 input and 4 output tokens: 1000+4 before the seal, 1000 after it, all of it uncached.
-      contextChange: { before: 1004, after: 1000, delta: -4, miss: 1000 }, ...quoted,
+      contextChange: { before: 1004, after: 1000, delta: -4, miss: 1000 }, ...quoted, pruned: null,
     });
     const detail = await call('inner-monitor/call', { sessionId: session.id, attempt: start.seq });
     assert.equal(detail.ok, true, JSON.stringify(detail));
-    assert.deepEqual(detail.value.row, { ...rows[1], call: Object.fromEntries(Object.entries(rows[1].call).filter(([field]) => field !== 'outputDisplay')) }, 'the shipped call detail is the list row without the list display');
+    const listed = Object.fromEntries(Object.entries(rows[1]).filter(([field]) => field !== 'pruned'));
+    assert.deepEqual(detail.value.row, { ...listed, call: Object.fromEntries(Object.entries(rows[1].call).filter(([field]) => field !== 'outputDisplay')) }, 'the shipped call detail is the list row without the list display and the pruned reading');
     assert.equal(summaryRequests(), 2, 'the reads sent no summary request');
     await ctx.fiber.dispose();
   },

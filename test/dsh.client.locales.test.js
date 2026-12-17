@@ -59,7 +59,7 @@ test('the tools page words each direct-read kind as the attempt its dispatch was
 });
 
 test('the read overlap warning is worded in both locales as a fact of the result, once, on a card and in the header alike, with no attempt wording', () => {
-  assert.deepEqual([zh['monitor.warning.read-overlap'], en['monitor.warning.read-overlap']], ['读取结果的大部分行已在上下文中', 'Most lines the read returned were already in context']);
+  assert.deepEqual([zh['monitor.warning.read-overlap'], en['monitor.warning.read-overlap']], ['这次调用返回的文件行里，大部分已在上下文中，或是此前封存剪掉的行', 'Most file lines this call returned were already in context or pruned by a seal']);
   assert.equal(zh['monitor.tool.attempt.read-overlap'], undefined);
   assert.equal(en['monitor.tool.attempt.read-overlap'], undefined);
 });

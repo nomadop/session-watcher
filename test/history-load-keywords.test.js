@@ -1,29 +1,24 @@
-// test/history-load-keywords.test.js — the keywords section of the page a handoff load injects (`CONTEXT.md` Turn Page Operation): where it
-// sits, what each literal is given for a range (the envelope of the places the shared scan finds it), which topics the page shows already, what the budget keeps and how the
-// scan is held to one read of each Source. DSH logs come from the shared event builders over the real Dialogue seam, Claude Code logs from
-// the shared transcript builders; the Store is a real one in a temp dir.
+// test/history-load-keywords.test.js — the keywords section of the page a handoff load injects (`CONTEXT.md` Turn Page Operation, Topic Directory): where it sits, what it
+// prints (the root page of the directory, a function of the table, the handoff's next task and the constants, with no scan of the logs and the notes), and the
+// boundary of its own that a grouping that fails is held to. DSH logs come from the shared event builders over the real Dialogue seam, Claude Code logs from the shared
+// transcript builders; the Store is a real one in a temp dir.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore, closeStore } from '../lib/store.js';
-import {
-  buildLoadPage, LOAD_PAGE_NOTICE, newestMemberBlocks, selectKeywordTopics, selectLoadPage,
-} from '../lib/history-notes.js';
+import { buildLoadPage, LOAD_PAGE_NOTICE, newestMemberBlocks, selectLoadPage } from '../lib/history-notes.js';
 import { grepHistory } from '../lib/history-grep.js';
-import { fromHandoff } from '../lib/lineage.js';
-import { renderKeywords } from '../lib/history-render.js';
 import { loadedHandoffPayload } from '../lib/wire.js';
-import { estimateTextTokens, HISTORY_TOKEN_BUDGET, truncationMarker } from '../lib/turn-history-budget.js';
-import { DEFAULT_CTP, KEYWORDS_TOKEN_BUDGET, NOTE_TOKEN_LIMIT } from '../lib/constants.js';
+import { groupTopics } from '../lib/topic-grouping.js';
 import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
 import { createDshTurnRecovery } from '../lib/harness/dsh/turn-recovery.js';
 import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialogue-source.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
 import { TURN_NOTICE } from '../lib/harness/claude-code/turn-recovery.js';
-import { assistantMessage, loadFollowUp, loadPayload, sessionLog, systemMessage, userMessage } from './helpers/dsh-events.js';
+import { assistantMessage, sessionLog, systemMessage, userMessage } from './helpers/dsh-events.js';
 import { assistantObservation, ts, userMessage as claudeUser, writeTranscript } from './helpers/transcript-fixtures.js';
 import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
@@ -33,7 +28,11 @@ after(() => { closeStore(store); rmSync(dir, { recursive: true, force: true }); 
 
 const { notice } = createDshTurnRecovery();
 const HEAD = `${LOAD_PAGE_NOTICE} ${notice}`;
-const KEYWORDS_HEADER = 'Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass its literals to history_grep as `q`, with the range beside a literal as `range` where one is shown.';
+// The two sentences of the section, as the contract words them.
+const HEADER = 'Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_grep as `topic`, '
+  + 'or a line ending in / (a folder of more topics) to history_topics as `folder`.';
+const UNLISTED = 'Topics settled in earlier sessions could not be listed here this time. When the work needs what one settled and nothing loaded here shows it, '
+  + 'find the topic with history_topics by `query` and pass it to history_grep as `topic`.';
 const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
 const OPEN_WINDOW = { after: null, through: Number.MAX_SAFE_INTEGER };
 const member = (sessionId, handoffId = 1) => ({ sessionId, sourceLocator: sessionId, sourceLabel: sessionId, handoffId, window: OPEN_WINDOW });
@@ -55,30 +54,27 @@ const record = (events, sessionId, seq, { u = '', note = null, end = null } = {}
   searchTerms: '', sourceTimestamp: events[seq].time, slotEnd: end,
 }]);
 
-const table = (...entries) => entries.map(([topic, ...literals]) => ({ topic, literals }));
-// Blocks of notes as long as a note may be, more than the notes budget holds, appended to `events` from `from` on, a user row and an
-// answer each, the answer of the last one `lastAnswer`: the page shows the newest of them in place of every older block of the log.
-const CROWD = Math.ceil(HISTORY_TOKEN_BUDGET / NOTE_TOKEN_LIMIT) + 1;
-const crowdEvents = (lastAnswer = 'crowd work') => Array.from({ length: CROWD }, (_, i) => [
-  userMessage({ text: `crowd ask ${i}` }), assistantMessage({ text: i === CROWD - 1 ? lastAnswer : 'crowd work' }),
-]).flat();
-const recordCrowd = (events, sessionId, from) => {
-  for (let i = 0; i < CROWD; i++) {
-    const row = from + 2 * i;
-    record(events, sessionId, row, { u: `crowd ask ${i}`, note: `crowd ${'c'.repeat(Math.floor(NOTE_TOKEN_LIMIT * DEFAULT_CTP.ascii) - 10)}`, end: row + 1 });
-  }
-};
+const table = (...titles) => titles.map(title => ({ topic: title, literals: ['2.36'] }));
 const groupsOf = page => page.split('\n\n');
-const pageOver = (logs, lineage, keywords) => buildLoadPage({
-  store, lineage, dialogueSource: sourceOf(logs).dialogueSource, dialogueProjection, notice, keywords,
+// A grouping that is asked and answers nothing to group, and the pages it was asked for.
+const askedGrouping = (answer = () => [[]]) => {
+  const asked = [];
+  return { asked, group: (topics) => { asked.push(topics.map(({ position }) => position)); return answer(topics); } };
+};
+const failing = () => askedGrouping(() => { throw new Error('the grouping fails'); });
+const pageOver = (logs, lineage, keywords, extra = {}) => buildLoadPage({
+  store, lineage, dialogueSource: sourceOf(logs).dialogueSource, dialogueProjection, notice, keywords, ...extra,
 });
-// The section of a page: the group after the head, up to the notes.
-const sectionOf = page => groupsOf(page)[1];
-// What a section prints per line, the lines after the header.
-const bodyOf = page => sectionOf(page).split('\n').slice(1);
 
-// S1 holds 2.36 in a block (rows 1 to 4, its note holds NOTE-ONLY-FIG) and 9417.58 in a row of no block (5), then the crowd of blocks the
-// page shows in place of every older one; S2 holds 9417.58 in a row of no block (2). S3, a member nothing was discussed in, holds neither.
+// Titles that cost a thousand characters each: a root page holds two of them beside the rest folder and not three.
+const WIDE = 1000;
+const wide = n => Array.from({ length: n }, (_, i) => `marker_${i} ${'x'.repeat(WIDE - `marker_${i} `.length)}`);
+// More titles than the root page holds whole, that the real grouping folds.
+const THEMES = ['cache warmup', 'handoff keywords', 'wallet reminder', 'inner seal', 'load page'];
+const FACETS = ['budget settled', 'figure measured', 'rule adopted', 'option rejected', 'limit chosen', 'name coined', 'order fixed', 'check added', 'bug found', 'fix landed'];
+const MANY = Array.from({ length: 90 }, (_, i) => `${THEMES[i % 5]} ${FACETS[(i * 7 + Math.floor(i / 5)) % 10]} for ${['alpha', 'beta', 'gamma', 'delta', 'omega', 'sigma'][i % 6]} ${['zero', 'one', 'two', 'three'][i % 4]}`);
+
+// S1 holds a block (rows 1 to 4) and a row of no block (5); S2 a block; S3, a member nothing was discussed in, holds nothing the notes know.
 const LOGS = {
   'kw-a': sessionLog([
     systemMessage(),                                                          // 0
@@ -88,7 +84,6 @@ const LOGS = {
     assistantMessage({ text: 'the block ends' }),                             // 4
     assistantMessage({ text: 'loose 9417.58 outside any block' }),            // 5
     assistantMessage({ text: 'nothing here' }),                               // 6
-    ...crowdEvents(),                                                         // 7 on, blocks
   ]),
   'kw-b': sessionLog([
     systemMessage(),                                                          // 0
@@ -99,242 +94,197 @@ const LOGS = {
   'kw-c': sessionLog([systemMessage(), userMessage({ text: 'ask C' }), assistantMessage({ text: 'nothing here' })]),
 };
 record(LOGS['kw-a'], 'kw-a', 1, { u: 'ask A', note: 'the note holds NOTE-ONLY-FIG', end: 4 });
-recordCrowd(LOGS['kw-a'], 'kw-a', 7);
 record(LOGS['kw-b'], 'kw-b', 1, { u: 'ask B', note: 'plain', end: 1 });
 record(LOGS['kw-c'], 'kw-c', 1, { u: 'ask C', note: 'plain', end: 2 });
 const LINEAGE = [member('kw-a', 1), member('kw-b', 2)];
 
-test('the section sits before the notes in a group of its own, the one-line description first, each topic a line and under it each literal with its range, in the order stored and unsorted', async () => {
-  const page = await pageOver(LOGS, LINEAGE, table(['zeta figures', '9417.58', '2.36'], ['alpha idea', 'NOTE-ONLY-FIG']));
+test('the section sits after the sentences of the page and before its notes, in a group of its own: the description, then the titles of the table in the order stored, and no literal, range or count', async () => {
+  const page = await pageOver(LOGS, LINEAGE, table('zeta figures', 'alpha idea'));
 
-  assert.deepEqual(groupsOf(page).slice(0, 3), [
-    HEAD,
-    [KEYWORDS_HEADER, 'zeta figures', '  9417.58  S1:5-S2:2', '  2.36  S1:1-4', 'alpha idea', '  NOTE-ONLY-FIG  S1:1-4'].join('\n'),
-    'S1  kw-a',
-  ]);
+  assert.deepEqual(groupsOf(page).slice(0, 3), [HEAD, [HEADER, 'zeta figures', 'alpha idea'].join('\n'), 'S1  kw-a']);
+  assert.equal(page.includes('2.36'), false, 'the literals of a topic are not printed');
+  assert.equal(page.includes('older topics not shown'), false);
 });
 
-test('a literal\'s range is the envelope of the places the scan finds it: a block is its interval, a row of no block its own row, and a note alone is the block\'s place', async () => {
-  const [block, loose, onlyNote] = bodyOf(await pageOver(LOGS, [member('kw-a')], table(['t', '2.36', '9417.58', 'NOTE-ONLY-FIG']))).filter(line => line.startsWith('  '));
-
-  assert.equal(block, '  2.36  S1:1-4', 'the row at 2 is in the block, whose interval is the unit');
-  assert.equal(loose, '  9417.58  S1:5', 'a row no block covers is a unit at its own row');
-  assert.equal(onlyNote, '  NOTE-ONLY-FIG  S1:1-4', 'the note of an addressable block is a place');
-});
-
-test('a literal found in two members is the envelope from the earliest start to the latest end, written across the members', async () => {
-  const [line] = bodyOf(await pageOver(LOGS, LINEAGE, table(['t', '9417.58']))).filter(each => each.startsWith('  '));
-  assert.equal(line, '  9417.58  S1:5-S2:2');
-});
-
-test('the range written is a History Range history_grep takes as it stands, and lists the hits of the literal in it', async () => {
-  const page = await pageOver(LOGS, LINEAGE, table(['t', '9417.58', '2.36']));
-  const { dialogueSource } = sourceOf(LOGS);
-  for (const [literal, rows] of [['9417.58', ['loose 9417.58 outside any block', 'again 9417.58, settled']], ['2.36', ['the baseline is 2.36 today']]]) {
-    const range = new RegExp(`^  ${literal.replace('.', '\\.')}  (\\S+)$`, 'm').exec(page)[1];
-    const listed = await grepHistory({ store, lineage: LINEAGE, literals: [literal], range, dialogueSource, dialogueProjection });
-    for (const row of rows) assert.ok(listed.includes(row), `${range} lists ${row}`);
-  }
-});
-
-test('a member that only loaded the handoff of the one that settled a literal leaves the range of the literal where it was, though its log holds the payload the literal came back in', async () => {
-  const table2 = table(['t', '2.36', 'NOTE-ONLY-FIG']);
-  const settled = store.insertHandoff({
-    sessionId: 'kw-a', segment: 1, loadToken: 'kw-load-1', createdAt: Date.UTC(2026, 9, 1), pathsToKeep: '[]', summary: 's', summaryTokens: 1,
-    projectId: 'kw-p', transcriptPath: 'kw-a',
-  }).handoffId;
-  const before = await pageOver(LOGS, fromHandoff({ store, handoffId: settled }), table2);
-
-  const payload = loadPayload({ token: 'kw-load-1', handoffId: settled, historyNotes: before });
-  const loaded = sessionLog([
-    systemMessage(), payload, loadFollowUp({ token: 'kw-load-1' }), assistantMessage({ text: 'nothing about it here' }),
-  ]);
-  assert.ok(payload.data.content[0].text.includes('2.36') && payload.data.content[0].text.includes('NOTE-ONLY-FIG'), 'the payload the second member loaded carries both literals');
-  store.insertHandoffLoad({ handoffId: settled, sessionId: 'kw-s2', loadedAt: Date.UTC(2026, 9, 1) + 1000, claimResult: 'primary' });
-  const worked = store.insertHandoff({
-    sessionId: 'kw-s2', segment: 1, loadToken: 'kw-load-2', createdAt: Date.UTC(2026, 9, 1) + 5000, pathsToKeep: '[]', summary: 's', summaryTokens: 1,
-    projectId: 'kw-p', transcriptPath: 'kw-s2',
-  }).handoffId;
-  const lineage = fromHandoff({ store, handoffId: worked });
-  const after = await pageOver({ ...LOGS, 'kw-s2': loaded }, lineage, table2);
-
-  assert.deepEqual(lineage.map(({ sessionId }) => sessionId), ['kw-a', 'kw-s2']);
-  assert.deepEqual(bodyOf(before).filter(line => line.startsWith('  ')), ['  2.36  S1:1-4', '  NOTE-ONLY-FIG  S1:1-4']);
-  assert.deepEqual(bodyOf(after).filter(line => line.startsWith('  ')), ['  2.36  S1:1-4', '  NOTE-ONLY-FIG  S1:1-4'], 'the places are the ones before the second member loaded');
-});
-
-test('a literal with no place on this load is printed alone, with no range and no complaint: one nothing holds, and one only a block of an unreadable Source holds', async () => {
-  record(LOGS['kw-a'], 'kw-gone', 1, { note: 'the note of an unreadable one holds GONE-FIG' });
-  const page = await pageOver(LOGS, [member('kw-a'), member('kw-gone', 2)], table(['t', 'never-written', 'GONE-FIG', '2.36']));
-
-  assert.deepEqual(bodyOf(page), ['t', '  never-written', '  GONE-FIG', '  2.36  S1:1-4']);
-});
-
-test('the topic is printed with its white space as one space and cut when it is longer than a row, the stored text left as it is', async () => {
-  const stored = table(['  a \n  b\t c ', '2.36'], [`${'word '.repeat(3000)}end`, '2.36']);
+test('a title is printed whole with its white space as one space, the long one too, and the stored text is left as it is', async () => {
+  // Past the cap of a log row, within the capacity of the root page.
+  const long = `${'word '.repeat(300)}end`;
+  const stored = [{ topic: '  a \n  b\t c ', literals: ['2.36'] }, { topic: long, literals: ['2.36'] }];
   const page = await pageOver(LOGS, [member('kw-a')], stored);
-  const topics = bodyOf(page).filter(line => !line.startsWith('  '));
+  const lines = groupsOf(page)[1].split('\n').slice(1);
 
-  assert.equal(topics[0], 'a b c');
-  assert.ok(topics[1].startsWith('word word word') && topics[1].endsWith(truncationMarker(`${'word '.repeat(3000)}end`.length)), topics[1].slice(-60));
-  assert.ok(topics[1].length < 4000);
+  assert.deepEqual(lines, ['a b c', long]);
   assert.equal(stored[0].topic, '  a \n  b\t c ');
 });
 
-test('the same literal under two topics, spelt ABC and abc, is given the same range', async () => {
-  const events = sessionLog([systemMessage(), userMessage({ text: 'ask' }), assistantMessage({ text: 'the abc figure' }), ...crowdEvents()]);
-  record(events, 'kw-case', 1, { u: 'ask', note: 'plain', end: 2 });
-  recordCrowd(events, 'kw-case', 3);
-  const page = await pageOver({ 'kw-case': events }, [member('kw-case')], table(['first', 'ABC'], ['second', 'abc']));
+test('a topic the page shows already is listed all the same: a topic whose literal sits in a block the notes print, and one whose literal sits in a row of no block they print', async () => {
+  const shown = sessionLog([
+    systemMessage(),                                                          // 0
+    userMessage({ text: 'ask shown' }),                                       // 1  block
+    assistantMessage({ text: 'the ON-PAGE figure' }),                         // 2
+    userMessage({ text: 'a loose LOOSE-ASK ask' }),                           // 3  no block
+  ]);
+  record(shown, 'kw-shown', 1, { u: 'ask shown', note: 'the note holds NOTE-ON-PAGE', end: 2 });
+  record(shown, 'kw-shown', 3, { u: 'a loose LOOSE-ASK ask' });
+  const keywords = [
+    { topic: 'in a block', literals: ['ON-PAGE'] }, { topic: 'in a note', literals: ['NOTE-ON-PAGE'] }, { topic: 'in a row', literals: ['LOOSE-ASK'] },
+  ];
+  const page = await pageOver({ ...LOGS, 'kw-shown': shown }, [member('kw-shown', 1)], keywords);
 
-  assert.deepEqual(bodyOf(page), ['first', '  ABC  S1:1-2', 'second', '  abc  S1:1-2']);
+  assert.deepEqual(groupsOf(page)[1].split('\n'), [HEADER, 'in a block', 'in a note', 'in a row']);
+  assert.ok(page.includes('ask shown') && page.includes('the note holds NOTE-ON-PAGE'), 'the block is on the page, and the topic is printed beside it');
 });
 
-test('a table over the budget drops its oldest topics whole and names how many, the topic lines within the budget and one topic more over it', async () => {
-  const topics = Array.from({ length: 14 }, (_, i) => [`topic ${String(i).padStart(2, '0')}`, `${'x'.repeat(500)}${i}`]);
-  const page = await pageOver(LOGS, [member('kw-a')], table(...topics));
-  const section = sectionOf(page);
-  const lines = section.split('\n');
-  const shown = lines.filter(line => /^topic \d\d$/.test(line));
-  const omitted = 14 - shown.length;
-
-  assert.ok(shown.length > 0 && omitted > 0, 'some are kept and some dropped');
-  assert.deepEqual(shown, topics.slice(omitted).map(([topic]) => topic), 'the newest, in the order stored');
-  assert.equal(lines.at(-1), `${omitted} older topics not shown.`);
-  const kept = lines.slice(1, -1);
-  assert.ok(estimateTextTokens(kept.join('\n'), DEFAULT_CTP) <= KEYWORDS_TOKEN_BUDGET, 'what the budget measures is the lines of the topics');
-  const oneMore = [topics[omitted - 1][0], `  ${topics[omitted - 1][1]}`, ...kept].join('\n');
-  assert.ok(estimateTextTokens(oneMore, DEFAULT_CTP) > KEYWORDS_TOKEN_BUDGET, 'the topic after the last one kept did not fit');
-  assert.equal(lines.filter(line => line.startsWith('  ')).length, shown.length, 'a topic is kept whole with its literal');
-});
-
-test('the seam that chooses the topics takes the whole table and a budget, and keeps the newest whole topics whose lines fit it, the description and the closing line no part of what it measures', () => {
-  const topics = ['a', 'b', 'c'].map(topic => ({ topic, literals: [{ literal: 'x'.repeat(400), range: 'S1:1' }] }));
-  const linesTokens = list => estimateTextTokens(list.flatMap(({ topic, literals }) => [topic, ...literals.map(({ literal, range }) => `  ${literal}  ${range}`)]).join('\n'), DEFAULT_CTP);
-  assert.deepEqual(selectKeywordTopics({ topics, budget: 1e6 }), { topics, omitted: 0 });
-  assert.deepEqual(selectKeywordTopics({ topics, budget: 1 }), { topics: [], omitted: 3 }, 'nothing fits a budget the first topic alone overruns');
-  assert.deepEqual(selectKeywordTopics({ topics, budget: linesTokens(topics.slice(1)) }), { topics: topics.slice(1), omitted: 1 });
-  assert.deepEqual(selectKeywordTopics({ topics, budget: linesTokens(topics.slice(1)) - 1 }), { topics: topics.slice(2), omitted: 2 }, 'a token short of the topic lines drops a topic more');
-});
-
-test('a table whose topic lines fit the budget is printed whole with no closing line even when its description would not: the wrapping is no part of what the budget measures', () => {
-  const topics = ['a', 'b'].map(topic => ({ topic, literals: [{ literal: 'x'.repeat(400), range: 'S1:1' }] }));
-  const lines = topics.flatMap(({ topic, literals }) => [topic, ...literals.map(({ literal, range }) => `  ${literal}  ${range}`)]).join('\n');
-  const budget = estimateTextTokens(lines, DEFAULT_CTP);
-
-  assert.ok(estimateTextTokens(renderKeywords({ topics }), DEFAULT_CTP) > budget, 'the section as printed is over the budget, only by its description');
-  assert.deepEqual(selectKeywordTopics({ topics, budget }), { topics, omitted: 0 });
-});
-
-test('a table that fits has no closing line, and an old topic a literal was added to later keeps its place', async () => {
-  const page = await pageOver(LOGS, [member('kw-a')], table(['old', '2.36', '9417.58'], ['new', 'NOTE-ONLY-FIG']));
-  assert.deepEqual(bodyOf(page), ['old', '  2.36  S1:1-4', '  9417.58  S1:5', 'new', '  NOTE-ONLY-FIG  S1:1-4']);
-});
-
-test('an empty table has no section and the page is the page without keywords, and its scan is never made', async () => {
+test('an empty table has no section and the page is the page without keywords, and the grouping is never asked', async () => {
   const lineage = [member('kw-a', 1), member('kw-c', 2), member('kw-nothing', 3)];
-  const withNone = sourceOf(LOGS);
-  const none = await buildLoadPage({ store, lineage, dialogueSource: withNone.dialogueSource, dialogueProjection, notice });
-  const empty = sourceOf(LOGS);
-  const emptyPage = await buildLoadPage({ store, lineage, dialogueSource: empty.dialogueSource, dialogueProjection, notice, keywords: [] });
-  const scanned = sourceOf(LOGS);
-  await buildLoadPage({ store, lineage, dialogueSource: scanned.dialogueSource, dialogueProjection, notice, keywords: table(['t', '2.36']) });
+  const none = await buildLoadPage({ store, lineage, dialogueSource: sourceOf(LOGS).dialogueSource, dialogueProjection, notice });
+  const grouping = askedGrouping();
+  const emptyPage = await pageOver(LOGS, lineage, [], { group: grouping.group });
 
   assert.equal(emptyPage, none);
-  assert.equal(groupsOf(none).some(group => group.startsWith(KEYWORDS_HEADER)), false);
-  assert.equal(empty.asked.includes('kw-nothing'), false, 'a Source the notes have no record of is not read without a table');
-  assert.equal(scanned.asked.includes('kw-nothing'), true, 'a table is scanned over every member, the ones the notes never read among them');
+  assert.equal(groupsOf(none).some(group => group.startsWith('Topics settled')), false);
+  assert.deepEqual(grouping.asked, []);
 });
 
-test('the selection the monitor panel lists the blocks of scans nothing: it asks for no keywords and reads no Source the notes do not', async () => {
-  const reads = sourceOf(LOGS);
-  const page = await selectLoadPage({ store, lineage: [member('kw-a', 1), member('kw-c', 2), member('kw-nothing', 3)], dialogueSource: reads.dialogueSource, dialogueProjection });
+test('a table whose titles stand whole in the root page prints them as they are and asks the grouping nothing', async () => {
+  const grouping = askedGrouping();
+  const page = await pageOver(LOGS, LINEAGE, table('first', 'second', 'third'), { group: grouping.group });
 
-  assert.equal(page.keywords, null);
-  assert.deepEqual([...new Set(reads.asked)].sort(), ['kw-a', 'kw-c']);
-  assert.deepEqual(newestMemberBlocks(page), []);
+  assert.deepEqual(groupsOf(page)[1].split('\n'), [HEADER, 'first', 'second', 'third']);
+  assert.deepEqual(grouping.asked, []);
 });
 
-test('one load reads each Source once, for the notes and for the scan of every literal', async () => {
-  const reads = sourceOf(LOGS);
-  const lineage = [member('kw-a', 1), member('kw-b', 2), member('kw-c', 3)];
-  const page = await buildLoadPage({ store, lineage, dialogueSource: reads.dialogueSource, dialogueProjection, notice, keywords: table(['t', '2.36', '9417.58', 'NOTE-ONLY-FIG'], ['u', 'abc']) });
+test('a table over the root page is the root page of the directory: the grouping asked once over the whole table, a folder printed as its handle, and each direct title as it is', async () => {
+  const grouping = askedGrouping(topics => [[{ name: 'fold', members: [topics[0].position, topics[1].position], q: [[1, 2], [1, 2]] }]]);
+  const titles = wide(5);
+  const page = await pageOver(LOGS, LINEAGE, table(...titles), { group: grouping.group });
+  const lines = groupsOf(page)[1].split('\n');
 
-  assert.ok(page.includes('  9417.58  S1:5-S2:2'));
-  assert.deepEqual([...reads.asked].sort(), ['kw-a', 'kw-b', 'kw-c']);
+  assert.deepEqual(grouping.asked, [[0, 1, 2, 3, 4]]);
+  assert.equal(lines[0], HEADER);
+  assert.ok(lines.length > 2 && lines.every((line, i) => i === 0 || titles.includes(line) || /\/$/.test(line)), lines.map(line => line.slice(0, 30)).join('|'));
+  assert.ok(lines.some(line => line === 'fold/' || line === '(others)/'), 'a folder is a handle that ends in /');
 });
 
-test('the delivered payload prints the keywords its core carries and carries the table nowhere else', async () => {
+test('two loads of one table that differ in the next task alone print different direct titles when the page holds some of them and not all', async () => {
+  const titles = wide(5);
+  const direct = async (nextTask) => {
+    const page = await pageOver(LOGS, LINEAGE, table(...titles), { group: () => [[]], nextTask });
+    return groupsOf(page)[1].split('\n').slice(1).filter(line => titles.includes(line));
+  };
+
+  assert.deepEqual(await direct(null), [titles[3], titles[4]], 'the newest, with no task to prefer');
+  assert.deepEqual(await direct('work on marker_0'), [titles[0], titles[4]], 'the one the task names, and the newest beside it');
+  assert.deepEqual(await direct('work on marker_1'), [titles[1], titles[4]]);
+});
+
+test('the layout of one table and one task is the same to the byte on every load', async () => {
+  const first = await pageOver(LOGS, LINEAGE, table(...MANY), { nextTask: 'wallet reminder budget' });
+  const second = await pageOver(LOGS, LINEAGE, table(...MANY), { nextTask: 'wallet reminder budget' });
+
+  assert.equal(first, second);
+  assert.ok(groupsOf(first)[1].split('\n').some(line => line.endsWith('/')), 'the real grouping folds a table this size');
+});
+
+test('a load scans neither the logs nor the notes for a literal: a member only the scan would open is not read, with a table or without', async () => {
+  const lineage = [member('kw-a', 1), member('kw-c', 2), member('kw-nothing', 3)];
+  const withNone = sourceOf(LOGS);
+  await buildLoadPage({ store, lineage, dialogueSource: withNone.dialogueSource, dialogueProjection, notice });
+  const withTable = sourceOf(LOGS);
+  const page = await buildLoadPage({
+    store, lineage, dialogueSource: withTable.dialogueSource, dialogueProjection, notice, keywords: [{ topic: 'figure', literals: ['2.36', 'never-written'] }],
+  });
+
+  assert.equal(groupsOf(page)[1], [HEADER, 'figure'].join('\n'), 'the table is read, as it was');
+  assert.equal(withTable.asked.includes('kw-nothing'), false, 'no literal is looked for in a Source the notes never read');
+  assert.deepEqual([...withTable.asked].sort(), [...withNone.asked].sort(), 'the reads are the notes\' alone');
+});
+
+test('a grouping that fails replaces the section alone by its one sentence: the titles and the notes of the page are the page without keywords', async () => {
+  const none = await buildLoadPage({ store, lineage: LINEAGE, dialogueSource: sourceOf(LOGS).dialogueSource, dialogueProjection, notice });
+  const grouping = failing();
+  const page = await pageOver(LOGS, LINEAGE, table(...wide(5)), { group: grouping.group });
+
+  assert.deepEqual(grouping.asked, [[0, 1, 2, 3, 4]], 'the grouping was asked and failed');
+  assert.deepEqual(groupsOf(page), [groupsOf(none)[0], UNLISTED, ...groupsOf(none).slice(1)]);
+  assert.ok(page.includes('ask A') && page.includes('the note holds NOTE-ONLY-FIG'), 'the notes are the notes');
+});
+
+test('the sentence of an unlisted section is the boundary of the directory alone: a Store read that fails is no section sentence, and a delivered payload whose grouping fails still carries its page', async () => {
+  const unreadable = Object.assign(Object.create(store), { listTurnNotes: () => { throw new Error('store unavailable'); } });
+  await assert.rejects(() => buildLoadPage({
+    store: unreadable, lineage: LINEAGE, dialogueSource: sourceOf(LOGS).dialogueSource, dialogueProjection, notice, keywords: table('first'),
+  }), { message: 'store unavailable' });
+
   const delivered = Object.assign(Object.create(store), {
     findLatestDeliveryInSession: () => ({ handoffId: 1 }), findParentDelivery: () => null,
     getHandoff: () => ({ handoffId: 1, projectId: 'p', sessionId: 'kw-a', transcriptPath: 'kw-a', createdAt: Number.MAX_SAFE_INTEGER }),
   });
-  const loaded = await loadedHandoffPayload({ found: true, handoff_id: 1, keywords: table(['figures', '2.36', '9417.58']) }, {
-    store: delivered, historyNotesBuilder: buildLoadPage, dialogueSource: sourceOf(LOGS).dialogueSource, dialogueProjection, notice,
+  const grouping = failing();
+  const loaded = await loadedHandoffPayload({ found: true, handoff_id: 1, keywords: table(...wide(5)), next_task: 'do the work' }, {
+    store: delivered, historyNotesBuilder: args => buildLoadPage({ ...args, group: grouping.group }),
+    dialogueSource: sourceOf(LOGS).dialogueSource, dialogueProjection, notice,
   });
 
-  assert.deepEqual(groupsOf(loaded.history_notes).slice(0, 2), [HEAD, [KEYWORDS_HEADER, 'figures', '  2.36  S1:1-4', '  9417.58  S1:5'].join('\n')]);
-  assert.equal('keywords' in loaded, false, 'the stored table is no field of the payload');
-  assert.equal(JSON.stringify(loaded).includes('"literals"'), false);
+  assert.equal('history_notes_error' in loaded, false, 'the page is built');
+  assert.deepEqual(groupsOf(loaded.history_notes).slice(0, 2), [HEAD, UNLISTED]);
+  assert.ok(loaded.history_notes.includes('ask A'));
+  assert.equal(grouping.asked.length, 1);
 });
 
-test('a Claude Code page has the section too, the range of a literal one history_grep takes over the transcript', async () => {
+test('the selection the monitor panel lists the blocks of asks for no directory: it takes no table, asks no grouping and reads no Source the notes do not', async () => {
+  const reads = sourceOf(LOGS);
+  const grouping = askedGrouping();
+  const page = await selectLoadPage({
+    store, lineage: [member('kw-a', 1), member('kw-c', 2), member('kw-nothing', 3)], dialogueSource: reads.dialogueSource, dialogueProjection, group: grouping.group,
+  });
+
+  assert.equal(page.keywords, null);
+  assert.deepEqual(grouping.asked, []);
+  assert.deepEqual([...new Set(reads.asked)].sort(), ['kw-a', 'kw-c']);
+  assert.deepEqual(newestMemberBlocks(page), []);
+});
+
+test('the delivered payload prints the directory its core carries, hands the builder the table and the next task, and carries neither anywhere else', async () => {
+  const delivered = Object.assign(Object.create(store), {
+    findLatestDeliveryInSession: () => ({ handoffId: 1 }), findParentDelivery: () => null,
+    getHandoff: () => ({ handoffId: 1, projectId: 'p', sessionId: 'kw-a', transcriptPath: 'kw-a', createdAt: Number.MAX_SAFE_INTEGER }),
+  });
+  const keywords = table('figures', 'a second matter');
+  const built = [];
+  const loaded = await loadedHandoffPayload({ found: true, handoff_id: 1, keywords, next_task: 'the task of the handoff' }, {
+    store: delivered, historyNotesBuilder: (args) => { built.push(args); return buildLoadPage(args); },
+    dialogueSource: sourceOf(LOGS).dialogueSource, dialogueProjection, notice,
+  });
+
+  assert.deepEqual(groupsOf(loaded.history_notes).slice(0, 2), [HEAD, [HEADER, 'figures', 'a second matter'].join('\n')]);
+  assert.deepEqual(built.map(({ keywords: table, nextTask }) => [table, nextTask]), [[keywords, 'the task of the handoff']]);
+  assert.equal('keywords' in loaded, false, 'the stored table is no field of the payload');
+  assert.equal('next_task' in loaded, false, 'nor is the next task');
+  assert.equal(JSON.stringify(loaded).includes('"literals"'), false);
+  assert.equal(JSON.stringify(loaded).includes('the task of the handoff'), false);
+});
+
+test('a Claude Code page has the section too, a title the model gives to history_grep as a topic: the root page of the directory over the transcript', async () => {
   const transcriptPath = writeTranscript(dir, [
     claudeUser({ uuid: 'kc-u1', text: 'first ask', timestamp: ts(1) }),
     assistantObservation({ uuid: 'kc-a1', parentUuid: 'kc-u1', messageId: 'kc-m1', timestamp: ts(2), blocks: [{ type: 'text', text: 'the figure is 7.77 now' }] }),
   ]);
   const lineage = [{ sessionId: 'sess-kc', sourceLocator: transcriptPath, sourceLabel: transcriptPath, handoffId: 1, window: OPEN_WINDOW }];
   const cc = { store, lineage, dialogueSource: createClaudeCodeDialogueSource(), dialogueProjection: createClaudeCodeDialogueProjection() };
-  const page = await buildLoadPage({ ...cc, notice: TURN_NOTICE, keywords: table(['figures', '7.77']) });
+  const page = await buildLoadPage({ ...cc, notice: TURN_NOTICE, keywords: [{ topic: 'figures', literals: ['7.77'] }] });
 
   const [, section] = groupsOf(page);
-  const range = /^  7\.77  (\S+)$/m.exec(section)[1];
-  assert.ok(section.startsWith(KEYWORDS_HEADER));
-  assert.ok((await grepHistory({ ...cc, literals: ['7.77'], range })).includes('the figure is 7.77 now'));
+  assert.equal(section, [HEADER, 'figures'].join('\n'));
+  assert.ok((await grepHistory({ ...cc, literals: ['7.77'] })).includes('the figure is 7.77 now'));
 });
 
-// A log whose one block the page shows: ON-PAGE in a row of it, NOTE-ON-PAGE in its note, and a user row of no block the page shows too.
-const SHOWN = sessionLog([
-  systemMessage(),                                                            // 0
-  userMessage({ text: 'ask shown' }),                                         // 1  block
-  assistantMessage({ text: 'the ON-PAGE figure' }),                           // 2
-  userMessage({ text: 'a loose LOOSE-ASK ask' }),                           // 3  no block
-]);
-record(SHOWN, 'kw-shown', 1, { u: 'ask shown', note: 'the note holds NOTE-ON-PAGE', end: 2 });
-record(SHOWN, 'kw-shown', 3, { u: 'a loose LOOSE-ASK ask' });
-const shownPage = keywords => pageOver({ ...LOGS, 'kw-shown': SHOWN }, [member('kw-a', 1), member('kw-shown', 2)], keywords);
+test('the real grouping gives the root page folders whose handles end in / and each other line is a title of the table', async () => {
+  const grouping = { calls: 0, group(topics) { grouping.calls += 1; return groupTopics(topics); } };
+  const page = await pageOver(LOGS, LINEAGE, table(...MANY), { group: grouping.group });
+  const lines = groupsOf(page)[1].split('\n').slice(1);
 
-test('a topic every literal of which lies only where the page shows it is left out; one with a literal off the page or with no place is printed whole', async () => {
-  const page = await shownPage(table(
-    ['off', '2.36'], ['shown', 'ON-PAGE', 'NOTE-ON-PAGE', 'LOOSE-ASK'], ['mixed', 'ON-PAGE', '9417.58'], ['unplaced', 'ON-PAGE', 'never-written'],
-  ));
-
-  assert.deepEqual(bodyOf(page), [
-    'off', '  2.36  S1:1-4', 'mixed', '  ON-PAGE  S2:1-2', '  9417.58  S1:5', 'unplaced', '  ON-PAGE  S2:1-2', '  never-written',
-  ]);
-});
-
-test('a table every topic of which the page shows has no section, the page then the page without keywords', async () => {
-  const page = await shownPage(table(['shown', 'ON-PAGE'], ['noted', 'NOTE-ON-PAGE']));
-  assert.equal(page, await shownPage([]));
-});
-
-test('the topics the page shows take none of the budget: the topics off the page are kept as if they were not there', async () => {
-  const off = Array.from({ length: 14 }, (_, i) => [`topic ${String(i).padStart(2, '0')}`, `${'x'.repeat(500)}${i}`]);
-  const shown = Array.from({ length: 14 }, (_, i) => [`shown ${i} ${'y'.repeat(500)}`, 'ON-PAGE']);
-  const alone = sectionOf(await shownPage(table(...off)));
-  const mixed = sectionOf(await shownPage(table(...off, ...shown)));
-
-  assert.ok(alone.endsWith('older topics not shown.'), 'the topics off the page are over the budget by themselves');
-  assert.equal(mixed, alone);
-});
-
-test('a literal with one place off the page and one on it keeps its topic, the range running across both', async () => {
-  const events = sessionLog([systemMessage(), userMessage({ text: 'ask' }), assistantMessage({ text: 'TWICE-FIG first' }), ...crowdEvents('TWICE-FIG again')]);
-  record(events, 'kw-twice', 1, { u: 'ask', note: 'plain', end: 2 });
-  recordCrowd(events, 'kw-twice', 3);
-  const page = await pageOver({ 'kw-twice': events }, [member('kw-twice')], table(['twice', 'TWICE-FIG']));
-
-  assert.equal(page.includes('S1:1-2'), false, 'the older block is off the page');
-  assert.deepEqual(bodyOf(page), ['twice', `  TWICE-FIG  S1:1-${events.length - 1}`]);
+  assert.equal(grouping.calls, 1);
+  assert.ok(lines.some(line => line.endsWith('/')));
+  for (const line of lines) assert.ok(line.endsWith('/') || MANY.includes(line), line);
 });

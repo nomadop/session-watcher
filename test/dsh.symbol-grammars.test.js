@@ -343,6 +343,37 @@ test('over the same inputs the port gives JavaScript and JSX the baseline\'s str
   assert.ok(narrowed > 0, 'some tier selects fewer lines than are held for some input');
 });
 
+test('the port gives the same model for a text it extracted again until the grammars that stand change: a new one when a group has loaded and is ready, and another when its provider has left', async () => {
+  const grammars = createSymbolGrammars({ groups: GRAMMAR_GROUPS });
+  const ctx = createFakeContext({});
+  grammars.mount(ctx);
+  const text = '# Notes\n\nSome text.';
+  ctx.provide(JAVASCRIPT.service, fixtureProvider({ [JS_ASSET]: javascriptBytes() }));
+  assert.equal(grammars.state('javascript').phase, 'loading');
+  const loading = grammars.port.extract(text, '.md');
+  assert.equal(grammars.port.extract(text, '.md'), loading, 'the second call hands back the first call\'s model');
+  await grammars.settled('javascript');
+  assert.equal(grammars.state('javascript').phase, 'ready');
+  const ready = grammars.port.extract(text, '.md');
+  assert.notEqual(ready, loading, 'the group stands now, so the text is extracted anew');
+  assert.deepEqual(ready, loading);
+  assert.equal(grammars.port.extract(text, '.md'), ready);
+  ctx.unprovide(JAVASCRIPT.service);
+  assert.equal(grammars.state('javascript').phase, 'absent');
+  const absent = grammars.port.extract(text, '.md');
+  assert.notEqual(absent, ready, 'the provider left, so the text is extracted anew');
+  assert.deepEqual(absent, ready);
+  // A group that appeared and left with no extraction between leaves the same grammars standing as before, none, yet the generation is another.
+  ctx.provide(JAVASCRIPT.service, fixtureProvider({ [JS_ASSET]: javascriptBytes() }));
+  await grammars.settled('javascript');
+  assert.equal(grammars.state('javascript').phase, 'ready');
+  ctx.unprovide(JAVASCRIPT.service);
+  assert.equal(grammars.port.supports('.js'), false);
+  const again = grammars.port.extract(text, '.md');
+  assert.notEqual(again, absent, 'the same grammars stand as at the last extraction, but a group stood in between');
+  assert.deepEqual(again, absent);
+});
+
 test('TypeScript and TSX are one group of two grammar files that stands only when both validate: a failing one is named, none of .ts, .mts and .tsx is supported until both pass, the other group and Markdown stand regardless, and no extension past the extractor\'s is taken in', async (t) => {
   const lines = [];
   t.mock.method(console, 'error', (...args) => { lines.push(args.map(String).join(' ')); });

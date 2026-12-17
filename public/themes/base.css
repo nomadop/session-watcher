@@ -1630,6 +1630,7 @@ body {
 /* ── Reduced motion ─── */
 @media (prefers-reduced-motion: reduce) {
   .sw-drawer,
+  .sw-drawer.sw-drawer-open,
   .sw-drawer-scrim {
     transition: none;
   }

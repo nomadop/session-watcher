@@ -39,7 +39,7 @@ const callOver = llm => sessionCallOver(llm, kitOf());
 // The index the host's feed keeps for `session`: the `seq → eventFactOf` Map of its events, each later event added as it commits.
 const indexOf = session => new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)]));
 
-// The held view of a call whose tail names nothing held.
+// The held set of a call whose tail names nothing held.
 const NO_HELD = { paths: new Map(), skills: new Map() };
 
 const TOOLS = [{ name: 'read', description: 'Read a file.', parameters: { type: 'object', properties: {} } }];

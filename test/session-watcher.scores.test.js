@@ -15,6 +15,10 @@ import { advanceRateLampToCurrent, followRestampedBudget, getLiveLedger, _resetR
 import { followWalletDebt } from '../lib/rate-lamp-store.js';
 import { BR_AMBER, walletIntervalFor } from '../lib/bill-regret.js';
 import { fileValuesAt } from './helpers/file-values.js';
+import { ccRig } from './helpers/attribution-fixtures.js';
+
+// The factory a watcher takes to project the surface.
+const { createSurfaceProjection } = ccRig();
 
 const SID = 'sid-scores-lamp';
 const A = '/repo/a.js';
@@ -58,6 +62,7 @@ function newWatcher({ outlet = null } = {}) {
     dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) },
     dialogueProjection: {},
     createEngine: createMeasurementEngine,
+    createSurfaceProjection,
     createMeasurementProjection: () => ({
       project: observation => ({ records: observation.records, diagnostics: [] }),
       finishSegment: () => ({ diagnostics: [], artifact: null }),
@@ -68,9 +73,13 @@ function newWatcher({ outlet = null } = {}) {
   });
 }
 
+// Each observation names the ordinal of its row, as a reducer gives it; the ordinals run on across the frames of a test.
+let ordinal = 0;
+const rowOf = observation => ({ sourceOrdinal: ordinal += 1, ...observation });
+
 const feed = (watcher, ...points) => {
   for (const records of points) {
-    watcher.applyHarnessFrame({ transition: 'append', batches: [[{ records }]], sourceObserved: true, captureMode: 'live' });
+    watcher.applyHarnessFrame({ transition: 'append', batches: [[rowOf({ records })]], sourceObserved: true, captureMode: 'live' });
   }
 };
 const total = ledger => ({
@@ -164,7 +173,7 @@ test('a rebuild of the segment keeps a skill the user scored at A, a file at N, 
   ];
   const tiersOf = () => Object.fromEntries(watcher.scoreCandidates().map(({ key, tier }) => [key, tier]));
   const rebuildOver = () => {
-    watcher.applyHarnessFrame({ transition: 'replace', batches: points.map(records => [{ records }]), sourceObserved: true, captureMode: 'live' });
+    watcher.applyHarnessFrame({ transition: 'replace', batches: points.map(records => [rowOf({ records })]), sourceObserved: true, captureMode: 'live' });
   };
   feed(watcher, ...points);
   assert.deepEqual(tiersOf(), { [TDD]: 'N', [OTHER]: 'N', [A]: 'A' });

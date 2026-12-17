@@ -14,6 +14,10 @@ import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/h
 import {
   assistantObservation, assistantToolUse, chain, observationsOf, toolResult, ts, userMessage,
 } from './helpers/transcript-fixtures.js';
+import { ccRig } from './helpers/attribution-fixtures.js';
+
+// The factory a watcher takes to project the surface.
+const { createSurfaceProjection } = ccRig();
 
 const NO_RECORD_KEY = '/work/lib/store.js';
 const RECORDED_KEY = '/recorded/index.js';
@@ -77,6 +81,7 @@ function build({ sessionId = 'sid-a', store = makeStore(), ...over } = {}) {
     dialogueSource: { read: async () => ({ status: 'ok', observations }) },
     dialogueProjection: createClaudeCodeDialogueProjection(),
     createEngine: () => ({}),
+    createSurfaceProjection,
     createMeasurementProjection: () => ({}),
     modelPolicyFor: () => ({ ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 1, pricing: {} }),
     now: () => 4242,

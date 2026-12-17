@@ -14,6 +14,7 @@ import { carriedNote, foldCarried } from '../../lib/carried-evidence.js';
 import { CARRIER_TABLE } from '../../lib/harness/dsh/carrier-table.js';
 import { EVENT_READ_TOOL } from '../../lib/harness/dsh/event-read.js';
 import { closeStore, openStore } from '../../lib/store.js';
+import { SURFACE_KIT } from './dsh-mode-kit.js';
 import { readTreeWindows, renderFileEvidence } from '../../lib/working-tree-text.js';
 import { CARRIER_KIND, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_STEPS, SEAL_WAIT_TURNS, untilLive } from './dsh-shipped-loop.js';
 
@@ -216,12 +217,15 @@ function rangesOf(numbers) {
   return ranges;
 }
 
-// The held view's own size: what the production composition's `heldView` holds of the raw slice at a cutoff, its held
+// The held files with their line keys and the held skills of a surface view.
+const heldOf = view => ({ paths: view.heldPaths(), skills: view.heldSkills() });
+
+// The held set's own size: what the production composition's `surfaceAt` holds of the raw slice at a cutoff, its held
 // file windows read from the shared Working Tree through the shared read module and rendered as compact evidence,
 // and its skill texts; `tokens` is the token meter's estimate of all of it as one user text message. Beside it, the
-// lines the resident carriers still carry, which a read between two seals can leave behind the held view.
+// lines the resident carriers still carry, which a read between two seals can leave behind the held set.
 function heldSizeOf({ composed, tree, meter, createUserMessage, events, sources }) {
-  const held = composed.heldView(events);
+  const held = heldOf(composed.surfaceAt(events));
   const paths = {};
   const unreadable = {};
   const texts = [];
@@ -328,11 +332,11 @@ const SCENARIOS = {
     const kindsInLog = kind => session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === kind).length;
     assert.deepEqual(contexts.map(kindsInLog), [1, 1, 1, 1], 'each context is admitted once for the first request');
 
-    // The first seal: the payload, the read, the follow-up and the contexts the first request carried are the initial prefix, so the range opens with the first model step. The held view is the real attribution's, read at the seal's cutoff.
+    // The first seal: the payload, the read, the follow-up and the contexts the first request carried are the initial prefix, so the range opens with the first model step. The held set is the surface's, read at the seal's cutoff.
     const store = openStore(join(process.env.HOME, '.session-watcher', 'store.sqlite'));
     const composed = composeWatcher({
       sessionId, cwd: dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      cacheTtl: () => null, workingTree: nodeWorkingTree(),
+      cacheTtl: () => null, workingTree: nodeWorkingTree(), surfaceKit: SURFACE_KIT,
     });
     const untilSeal = async (label) => {
       for (let index = 0; index < SEAL_WAIT_TURNS; index += 1) {
@@ -358,7 +362,7 @@ const SCENARIOS = {
 
     // B: the kept lines the load showed and the file still holds are carried by the load's read message, so the carrier writes the rewritten line alone.
     const events1 = session.snapshotEvents();
-    const held = composed.heldView(events1.slice(0, first.record.seq));
+    const held = heldOf(composed.surfaceAt(events1.slice(0, first.record.seq)));
     const keptKey = join(dir, 'kept.txt');
     assert.deepEqual([...held.paths.get(keptKey)].sort((a, b) => a - b), Array.from({ length: 12 }, (_, index) => index + 1), 'fixture: the load\'s read is held');
     assert.deepEqual(first.carrier.data.source.paths.map(entry => [entry.path, entry.write]), [[keptKey, [[5, REWRITTEN]]]], 'the carrier carries the rewritten line alone');
@@ -453,7 +457,7 @@ const SCENARIOS = {
     const store = openStore(join(process.env.HOME, '.session-watcher', 'store.sqlite'));
     const composed = composeWatcher({
       sessionId, cwd: dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      cacheTtl: () => null, workingTree: nodeWorkingTree(),
+      cacheTtl: () => null, workingTree: nodeWorkingTree(), surfaceKit: SURFACE_KIT,
     });
     const untilSeal = async (label) => {
       for (let index = 0; index < SEAL_WAIT_TURNS; index += 1) {
@@ -478,7 +482,7 @@ const SCENARIOS = {
 
     // B: the kept lines the load showed are the baseline, the rewritten line is what the carrier writes.
     const keptKey = join(dir, 'kept.txt');
-    const held = composed.heldView(after.slice(checkpoint.seq, first.record.seq));
+    const held = heldOf(composed.surfaceAt(after.slice(0, first.record.seq)));
     assert.deepEqual([...held.paths.get(keptKey)].sort((a, b) => a - b), Array.from({ length: 12 }, (_, index) => index + 1), 'fixture: the load\'s read is held');
     assert.deepEqual(first.carrier.data.source.paths.map(entry => [entry.path, entry.write]), [[keptKey, [[5, REWRITTEN]]]], 'the carrier carries the rewritten line alone');
 
@@ -607,15 +611,15 @@ const SCENARIOS = {
     const { first, second } = seals;
     const { sealed } = runs;
 
-    // The block moved in the real Engine: the held view of the sealed run at the second seal holds the file's 22 lines, the old ones at their new numbers.
+    // The block moved in the surface: the held set of the sealed run at the second seal holds the file's 22 lines, the old ones at their new numbers.
     const store = openStore(join(process.env.HOME, '.session-watcher', 'store.sqlite'));
     const composed = composeWatcher({
       sessionId: sealed.session.id, cwd: sealed.dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      cacheTtl: () => null, workingTree: nodeWorkingTree(),
+      cacheTtl: () => null, workingTree: nodeWorkingTree(), surfaceKit: SURFACE_KIT,
     });
     const events = sealed.session.snapshotEvents();
-    const held = composed.heldView(events.slice(0, second.record.seq));
-    assert.deepEqual([...(held.paths.get(sealed.path) ?? [])].sort((a, b) => a - b), MOVED.map((_, index) => index + 1), `fixture: the Engine holds the block at its new lines and the two new ones: ${JSON.stringify([...held.paths])} ${JSON.stringify(second.carrier.data.source.paths.map(each => [each.path, each.write?.length, each.omit?.length]))}`);
+    const held = heldOf(composed.surfaceAt(events.slice(0, second.record.seq)));
+    assert.deepEqual([...(held.paths.get(sealed.path) ?? [])].sort((a, b) => a - b), MOVED.map((_, index) => index + 1), `fixture: the surface holds the block at its new lines and the two new ones: ${JSON.stringify([...held.paths])} ${JSON.stringify(second.carrier.data.source.paths.map(each => [each.path, each.write?.length, each.omit?.length]))}`);
 
     // The source writes every held line; the lines of the old block, whose text the first carrier shows, are the ones left out.
     const [entry] = second.carrier.data.source.paths;
@@ -653,11 +657,11 @@ const SCENARIOS = {
     assert.ok(states.after.some(row => row.path === '/a.txt' && row.tokens > 0), 'fixture: the file is a resource of the host');
     // The held lines after the seal, read from the sealed run's whole log, are the off-mode run's.
     const linesOf = (view, path) => [...view.paths.get(path)].sort((a, b) => a - b);
-    const heldControl = composeWatcher({
+    const heldControl = heldOf(composeWatcher({
       sessionId: runs.control.session.id, cwd: runs.control.dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      cacheTtl: () => null, workingTree: nodeWorkingTree(),
-    }).heldView(runs.control.session.snapshotEvents());
-    const heldSealed = composed.heldView(sealed.session.snapshotEvents());
+      cacheTtl: () => null, workingTree: nodeWorkingTree(), surfaceKit: SURFACE_KIT,
+    }).surfaceAt(runs.control.session.snapshotEvents()));
+    const heldSealed = heldOf(composed.surfaceAt(sealed.session.snapshotEvents()));
     assert.deepEqual(linesOf(heldSealed, sealed.path), MOVED.map((_, index) => index + 1), 'the seal leaves the held lines as they stood');
     assert.deepEqual(linesOf(heldControl, runs.control.path), linesOf(heldSealed, sealed.path), 'and they are the off-mode run\'s');
     console.log(JSON.stringify({ relocation: { held: held.paths.get(sealed.path).length, written: entry.write.length, omitted: entry.omit.length, shown: entry.write.length - entry.omit.length, firstAt, secondAt, resources: states.after } }));
@@ -755,12 +759,12 @@ const SCENARIOS = {
     await untilLive(rig.call, agent.session.id);
     const sessionId = agent.session.id;
     assert.deepEqual(await rig.call('inner-mode/select', { sessionId, enabled: true }), { ok: true, value: {} });
-    // The production composition bound to the tested session: its id and directory, the host's own Store (a second connection to its file) and the process's shared Node Working Tree; its held view recalls the session's records and writes none.
+    // The production composition bound to the tested session: its id and directory, the host's own Store (a second connection to its file) and the process's shared Node Working Tree; its surface at a cutoff recalls the session's records and writes none.
     const store = openStore(join(process.env.HOME, '.session-watcher', 'store.sqlite'));
     const tree = nodeWorkingTree();
     const composed = composeWatcher({
       sessionId, cwd: dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
-      cacheTtl: () => null, workingTree: tree,
+      cacheTtl: () => null, workingTree: tree, surfaceKit: SURFACE_KIT,
     });
 
     // Each adapter request of the session as the llm service dispatches it: its purpose, route and the carriers resident on the surface then, each priced by the meter.
@@ -1026,7 +1030,7 @@ const SCENARIOS = {
       report.push({
         body: index, route, request: dispatch.purpose, ...(route === 'bedrock' ? { roles: body.messages.map(message => message.role).join(' ') } : {}),
         carriers: dispatch.carriers.map((carrier, at) => ({ seq: carrier.seq, tokens: carrier.tokens, heuristicTokens: carrier.heuristicTokens, ...supersededOf(sources, at) })),
-        carrierTokens: dispatch.carriers.reduce((sum, carrier) => sum + carrier.tokens, 0), heldView: dispatch.view,
+        carrierTokens: dispatch.carriers.reduce((sum, carrier) => sum + carrier.tokens, 0), held: dispatch.view,
       });
     }
     // The bodies the stage names: the Responses auxiliary call with a prior carrier, the main request after a seal and the follow-up after the resume; the Bedrock main and auxiliary requests.
@@ -1043,7 +1047,7 @@ const SCENARIOS = {
     for (const [name, row] of Object.entries(named)) assert.ok(row !== undefined && row.carriers.length > 0, `${name}: a body with resident carriers`);
     assert.deepEqual(named.responsesBetweenSeals.carriers.map(row => row.seq), [first.carrier.seq]);
     assert.ok(!first.carrier.data.source.paths.some(entry => entry.path === at('c.txt')), 'fixture: the resident carrier does not carry c.txt');
-    assert.deepEqual(named.responsesBetweenSeals.heldView.paths[at('c.txt')], [1, 2, 3, 4, 5, 6, 7, 8], 'between the seals the held view holds the lines the accepted read added, which no resident carrier carries yet');
+    assert.deepEqual(named.responsesBetweenSeals.held.paths[at('c.txt')], [1, 2, 3, 4, 5, 6, 7, 8], 'between the seals the surface holds the lines the accepted read added, which no resident carrier carries yet');
     assert.deepEqual(named.responsesPostSeal.carriers.map(row => row.seq), [first.carrier.seq, second.carrier.seq]);
     assert.deepEqual(named.responsesPostRegion.carriers.map(row => row.seq), [third.carrier.seq]);
     assert.deepEqual(named.bedrockMain.carriers.map(row => row.seq), [third.carrier.seq, fourth.carrier.seq]);

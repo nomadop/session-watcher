@@ -13,3 +13,7 @@ test('over a sealed session a read of lines the carrier holds and the disk has n
 test('with the mode off no read is answered with the error however many times the same lines are read', GUARD, (t) => {
   runShippedScenario(t, 'read-guard-off', CHECKOUT, GUARD);
 });
+
+test('a file read as A, rewritten as B before the seal wrote its carrier and rewritten as A again is read as any read is where the carrier\'s lines are B\'s, while a window both versions share, and the lines that read showed, are answered with the error: the proof is the chain\'s and the calls\', and the disk decides nothing', GUARD, (t) => {
+  runShippedScenario(t, 'read-guard-roundtrip', CHECKOUT, GUARD);
+});

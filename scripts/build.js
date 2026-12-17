@@ -4,6 +4,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GRAMMAR_GROUPS } from '../dsh/src/grammar-groups.js';
 import { WASM_SOURCES, writeGrammarBundles } from './grammar-bundles.js';
+import { lingoLicenses } from './lingo-licenses.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -18,19 +19,21 @@ mkdirSync(join(DIST, 'hooks'), { recursive: true });
 // `require` function exists.  We inject createRequire at the top of the bundle.
 const REQUIRE_SHIM = "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);";
 
-// The `//!` lines esbuild keeps as a legal comment: the license text at `path` verbatim, under a line naming the code of the bundle it covers.
-const noticeOf = (what, path) => [
-  `//! The code of ${what} bundled in this file is under this license:`,
+// The `//!` lines esbuild keeps as a legal comment: the text at `path` verbatim, under a line naming the code of the bundle it covers and what the text is to it.
+const noticeOf = (what, path, relation = 'is under this license') => [
+  `//! The code of ${what} bundled in this file ${relation}:`,
   ...readFileSync(path, 'utf8').trimEnd().split('\n').map(line => (line ? `//! ${line}` : '//!')),
 ].join('\n');
 
-// Shared esbuild options: bundle all deps, keep Node built-ins external
+// Shared esbuild options: bundle all deps, keep Node built-ins external; the metafile tells `lingoLicenses` which bundle holds the compiled Lingo
 const shared = {
   bundle: true,
+  metafile: true,
   platform: 'node',
   format: 'esm',
   target: 'node22',
   external: ['node:*'],
+  plugins: [lingoLicenses],
 };
 
 async function main() {
@@ -80,8 +83,8 @@ async function main() {
   // 4c. The optional DSH grammar bundles (`dsh/grammars/<group>/dist/`) carry the same files of their own group, with the upstream license, from the same list.
   writeGrammarBundles(ROOT, GRAMMAR_GROUPS);
 
-  // 5. Bundle bin/session-watcher.js (CLI — single file, includes cli.js + replay-server.js)
-  // esbuild inlines the dynamic import('lib/cli.js') → one self-contained bundle.
+  // 5. Bundle bin/session-watcher.js (CLI — single file, includes bin/cli.js + bin/replay-server.js)
+  // esbuild inlines the dynamic import('./cli.js') → one self-contained bundle.
   // __PKG_VERSION__ injected at build time — no runtime package.json read.
   // __CLI_BUNDLE__ = true → server.js's isMain guard is dead-code-eliminated (D2 fix).
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));

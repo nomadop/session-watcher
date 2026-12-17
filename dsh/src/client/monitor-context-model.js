@@ -29,7 +29,7 @@ export function amberLineOf(result, epoch) {
 /**
  * The calls of a cleared segment as the chart's series, `{ count, calls, drawn, peak, seals }`, or null where the marks do not match the count of rows or no call has a stock to draw. The n-th `post` mark belongs to the n-th row by order, not by ordinal.
  * Each of `calls` is `{ at, seq, stock, post, ordinal, uncompressed, cumulative }`: `at` its place in the supplied calls counted from one, including calls without stock; `ordinal` that of its mark, null for any other call; `uncompressed` its stock plus each nonnegative known cut starting at its mark, whether or not the compaction has financial figures, null where `stock` is. `cumulative` sums both series through that call as `{ actual, uncompressed }`, null if any stock is missing in that prefix. `drawn` are the calls with a stock, `peak` one of them with the highest stock, and `seals` the marks as `{ ordinal, at, land }`: where the mark stands and the call a jump lands on, the first drawn call from there on, the last where none follows.
- * `rows` are the rows of a settlement of `settlementsOf`, `calls` the `calls` of the host's `inner-monitor/settlement` answer; its count is the count of calls and not of the settlement's steps.
+ * `rows` are the rows of the host's settlement of the segment (its `base`), `calls` the `calls` of the host's `inner-monitor/settlement` answer; its count is the count of calls and not of the settlement's steps.
  */
 export function seriesOf(rows, calls) {
   if (calls.filter(({ post }) => post).length !== rows.length) return null;
@@ -377,7 +377,7 @@ export function contextPageOf(settlement, result, line, t) {
 }
 
 /**
- * The context page of a settlement `view` (`settlementViewOf`): the original stock series of the answer's calls, the cost composition of the report (the recall evidence of an adjusted report in it and the same report as the payback page reads) and the trial of the rebuild extra, which varies that report's rebuild alone and changes no figure above it. A failed or older answer draws no stock series and leaves the composition without a total; a view with no priced compaction has no composition, not a composition of nothing. `view` itself is kept for the target graph, which draws on the page's width.
+ * The context page of a settlement `view` (`settlementViewOf`): the original stock series of the answer's calls, the cost composition of the report (the recall evidence of an adjusted report in it and the same report as the payback page reads) and the trial of the rebuild extra, which varies that report's rebuild alone and changes no figure above it. A pending or failed answer draws no stock series and leaves the composition without a total; a view with no priced compaction has no composition, not a composition of nothing. `view` itself is kept for the target graph, which draws on the page's width.
  */
 export function contextModelOf(view, line, t) {
   const { base, report, evidence, response } = view;
@@ -398,7 +398,7 @@ export function contextModelOf(view, line, t) {
 
 // ── The view state ───────────────────────────────────────────────────────────
 
-/** A new page: no cursor, no hover, no target chosen, all of the rebuild extra counted and every fold shut. `cursor` and `hover` are the numbers of calls, `target` the seq of the chosen target and `expanded` whether its whole text is shown. */
+/** A new page: no cursor, no hover, no target chosen, all of the rebuild extra counted and every fold shut. `cursor` and `hover` are the numbers of calls, `target` the key of the chosen row (an event's seq, or a pruned row's `file:{carrier}:{index}` or `skill:{carrier}:{index}`) and `expanded` whether its whole body is shown. */
 export const createContextState = () => ({
   cursor: null, hover: null, target: null, expanded: false, share: 1, folds: { rows: false, trial: false, note: false },
 });
@@ -408,7 +408,7 @@ export const isFoldOpen = (state, name) => state.folds[name];
 
 /**
  * The state after `action`, never changed in place; an action of an unknown type answers the state it was given.
- * `{ type: 'hover', at }` and `{ type: 'leave' }` set and clear the call under the pointer, `{ type: 'cursor', at }` places the cursor on a call and clears the hover, `{ type: 'target', seq }` chooses a target or, chosen again, leaves it and shuts its text, `{ type: 'expand' }` opens or shuts the whole text, `{ type: 'share', value }` sets the share of the rebuild extra counted, and `{ type: 'fold', name, open }` records a fold as it was opened or shut.
+ * `{ type: 'hover', at }` and `{ type: 'leave' }` set and clear the call under the pointer, `{ type: 'cursor', at }` places the cursor on a call and clears the hover, `{ type: 'target', seq }` chooses the row of that key (`seq` is the key) or, chosen again, leaves it and shuts its body, `{ type: 'expand' }` opens or shuts the whole text, `{ type: 'share', value }` sets the share of the rebuild extra counted, and `{ type: 'fold', name, open }` records a fold as it was opened or shut.
  */
 export function reduceContext(state, action) {
   switch (action.type) {

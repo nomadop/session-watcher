@@ -14,6 +14,8 @@ import { createHandoffComposition } from '../lib/handoff.js';
 import { createFileValuation } from '../lib/file-valuation.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
 import { openStore, closeStore } from '../lib/store.js';
+import { skillNameOf } from '../lib/resource-key.js';
+
 
 let dir;
 let project;
@@ -83,6 +85,19 @@ const SCORED = () => resources([
   { key: OTHER_SKILL, tier: 'N', bContribution: 0 },
 ]);
 
+// The surface the watcher holds, as the resources of the fake Engine say it: the files held with the line numbers of each, the skills held by name. A frame states nothing of it.
+const surfaceHolding = ({ held, candidates }) => ({
+  stage: () => ({
+    lead: [], records: [], diagnostics: [], after: () => [], heldAt: () => null, issued: () => false, commit() {},
+  }),
+  current: () => ({
+    known: true,
+    heldPaths: () => new Map([...held].filter(([key]) => !key.startsWith('skill:'))),
+    heldSkills: () => new Map(candidates.filter(({ kind }) => kind === 'skill').map(({ key }) => [skillNameOf(key), 'text'])),
+    heldOf: key => (held.has(key) ? { lines: held.get(key).map(line => ({ key: line, fp: null, moved: false })) } : null),
+  }),
+});
+
 const stubTree = { stat: () => null, readText: () => null };
 // RENDER's structure: the function's head on its signature and closing lines over a body of its three statements; every other text has no tree.
 const code = lines => ({ lines, lowPriority: false, head: false, bodies: [] });
@@ -109,6 +124,7 @@ function compose({ sessionId = 'sid-producer', store, measurement = MEASUREMENT,
     dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) },
     dialogueProjection: {},
     createEngine: () => fake,
+    createSurfaceProjection: () => surfaceHolding(state),
     createMeasurementProjection: () => ({ project: () => ({ records: [], diagnostics: [] }), finishSegment: () => ({ artifact: null, diagnostics: [] }) }),
     selectLines: valuation.selectedLinesOf,
     readText: (path) => {
@@ -238,8 +254,12 @@ describe('prepareHandoff', () => {
     assert.equal(entry.symbolRanges, undefined);
   });
 
-  test('a held view bounds the kept set: a resource it lacks is neither kept nor counted, a file takes the lines the view holds and a skill is kept where the view holds it', async () => {
-    const view = skills => ({ paths: new Map([[abs('src/a.js'), [1, 2]], [abs('src/render.js'), [5, 6, 7]]]), skills: new Map(skills) });
+  test('the surface view bounds the kept set: a resource it lacks is neither kept nor counted, a file takes the lines the view holds and a skill is kept where the view holds it', async () => {
+    const view = skills => ({
+      known: true,
+      heldPaths: () => new Map([[abs('src/a.js'), [1, 2]], [abs('src/render.js'), [5, 6, 7]]]),
+      heldSkills: () => new Map(skills),
+    });
     const { watcher, store } = compose({ measurement: PATHS() });
     const bounded = await watcher.prepareHandoff({ summary: 'bounded', held: view([]) });
     const row = payloadOf(handoffRow(store, bounded.load_token));

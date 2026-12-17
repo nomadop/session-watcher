@@ -32,7 +32,7 @@ const FILES = {
   [`${PROJECT}/small.js`]: linesText(linesOf(6)),
   [`${PROJECT}/large.js`]: linesText(linesOf(90)),
 };
-const { interpreters } = ccRig({ files: FILES, cwd: PROJECT });
+const { interpreters, createSurfaceProjection } = ccRig({ files: FILES, cwd: PROJECT });
 
 let dir;
 let stores;
@@ -61,8 +61,9 @@ function compose({ sessionId = 'sid-archive', now = () => 9_000_000, store = nul
     dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) },
     dialogueProjection: {},
     createEngine: createMeasurementEngine,
+    createSurfaceProjection,
     createMeasurementProjection: (_locator, resolveModelPolicy) => createClaudeCodeMeasurementProjection({
-      cwd: PROJECT, projectRoot: PROJECT, resolveModelPolicy, ...interpreters,
+      resolveModelPolicy, ...interpreters,
     }),
     modelPolicyFor,
     now,
@@ -344,6 +345,7 @@ describe('profile field coverage', () => {
         readRateLampFrame: () => ({ status: {}, progress: {}, samples: [], turnSeq: 0, foldedCallSeq: 0 }),
         refreshReadPolicies: () => ({ changed: false, diagnostics: [] }),
       }),
+      createSurfaceProjection,
       createMeasurementProjection: () => ({
         project: () => ({ records: [], diagnostics: [] }),
         finishSegment: (closedSegment) => ({

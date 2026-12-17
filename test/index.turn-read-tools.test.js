@@ -9,7 +9,8 @@ import { HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS } from '../lib/history-range
 import { HISTORY_GREP_WORDS } from '../lib/history-grep.js';
 import { HISTORY_LOCATE_WORDS } from '../lib/history-locate.js';
 import { HISTORY_NOTES_WORDS } from '../lib/history-notes.js';
-import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from '../lib/turn-tool-recovery.js';
+import { HISTORY_TOPICS_WORDS } from '../lib/history-topics.js';
+import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, TOPICS_QUERY_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from '../lib/turn-tool-recovery.js';
 import { HISTORY_QUERY_LITERALS } from '../lib/turn-history-budget.js';
 
 const decoded = (result) => JSON.parse(result.content[0].text);
@@ -34,6 +35,10 @@ describe('registerTurnReadTools', () => {
         calls.push(['locate', args]);
         return 'no stored note mentions these';
       },
+      async historyTopics(args) {
+        calls.push(['topics', args]);
+        return 'No topic holds these words.';
+      },
       async lineageHeadlines(args) {
         calls.push(['headlines', args]);
         return { lineage: [{ label: 'S1', headline: 'first' }] };
@@ -56,20 +61,27 @@ describe('registerTurnReadTools', () => {
 
   test('the real MCP tool list exposes the read schemas', async () => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(({ name }) => name).sort(), ['history_grep', 'history_locate', 'history_notes', 'lineage_headlines']);
+    assert.deepEqual(tools.map(({ name }) => name).sort(), ['history_grep', 'history_locate', 'history_notes', 'history_topics', 'lineage_headlines']);
     const notes = tools.find(({ name }) => name === 'history_notes');
     const grepTool = tools.find(({ name }) => name === 'history_grep');
     const locate = tools.find(({ name }) => name === 'history_locate');
     const headlines = tools.find(({ name }) => name === 'lineage_headlines');
+    const topics = tools.find(({ name }) => name === 'history_topics');
+    assert.deepEqual(Object.keys(topics.inputSchema.properties), ['query', 'folder']);
+    assert.equal(topics.inputSchema.required, undefined, 'query and folder are each optional, exactly one being the service\'s to check');
+    assert.equal(topics.inputSchema.properties.folder.type, 'string');
+    assert.deepEqual(topics.inputSchema.properties.query.anyOf.map(({ type }) => type), ['string', 'array']);
+    assert.equal(topics.inputSchema.properties.query.anyOf[1].items.type, 'string');
     assert.deepEqual(Object.keys(notes.inputSchema.properties), ['range']);
     assert.equal(notes.inputSchema.properties.range.pattern, HISTORY_RANGE_PATTERN.source);
     assert.equal(notes.inputSchema.required, undefined, 'the range is optional');
-    assert.deepEqual(Object.keys(grepTool.inputSchema.properties), ['q', 'range']);
+    assert.deepEqual(Object.keys(grepTool.inputSchema.properties), ['q', 'topic', 'range']);
+    assert.equal(grepTool.inputSchema.properties.topic.type, 'string');
     assert.equal(grepTool.inputSchema.properties.range.pattern, HISTORY_RANGE_PATTERN.source);
     assert.equal(grepTool.inputSchema.properties.range.description, notes.inputSchema.properties.range.description, 'the one range text');
     assert.deepEqual(grepTool.inputSchema.properties.q.anyOf.map(({ type }) => type), ['string', 'array']);
     assert.equal(grepTool.inputSchema.properties.q.anyOf[1].items.type, 'string');
-    assert.deepEqual(grepTool.inputSchema.required, ['q']);
+    assert.equal(grepTool.inputSchema.required, undefined, 'q and topic are each optional, exactly one being the service\'s to check');
     assert.deepEqual(Object.keys(locate.inputSchema.properties), ['q', 'range']);
     assert.equal(locate.inputSchema.properties.range.pattern, HISTORY_RANGE_PATTERN.source);
     assert.equal(locate.inputSchema.properties.range.description, notes.inputSchema.properties.range.description, 'the one range text');
@@ -88,7 +100,9 @@ describe('registerTurnReadTools', () => {
       notes.description, grepTool.description, locate.description, headlines.description,
       notes.inputSchema.properties.range.description,
       grepTool.inputSchema.properties.q.description,
+      grepTool.inputSchema.properties.topic.description,
       grepTool.inputSchema.properties.range.description,
+      topics.description, topics.inputSchema.properties.query.description, topics.inputSchema.properties.folder.description,
       locate.inputSchema.properties.q.description,
       locate.inputSchema.properties.range.description,
       headlines.inputSchema.properties.k.description,
@@ -102,8 +116,18 @@ describe('registerTurnReadTools', () => {
     assert.equal(notes.inputSchema.properties.range.description, HISTORY_RANGE_WORDS);
     assert.equal(grepTool.description, HISTORY_GREP_WORDS.tool);
     assert.equal(grepTool.inputSchema.properties.q.description, HISTORY_GREP_WORDS.q);
+    assert.equal(grepTool.inputSchema.properties.topic.description, HISTORY_GREP_WORDS.topic);
     assert.equal(locate.description, HISTORY_LOCATE_WORDS.tool);
     assert.equal(locate.inputSchema.properties.q.description, HISTORY_LOCATE_WORDS.q);
+    assert.equal(topics.description, HISTORY_TOPICS_WORDS.tool);
+    assert.equal(topics.inputSchema.properties.query.description, HISTORY_TOPICS_WORDS.query);
+    assert.equal(topics.inputSchema.properties.folder.description, HISTORY_TOPICS_WORDS.folder);
+    assert.equal(HISTORY_TOPICS_WORDS.tool, 'List the titles of the topics settled in earlier sessions: those in a folder of the load page, or those a query matches among all of them.');
+    assert.equal(HISTORY_GREP_WORDS.tool, 'Find rows of the log and the notes behind the loaded handoff by literal text, as grep -F -i -n would, or by a settled topic.');
+    assert.equal(HISTORY_GREP_WORDS.topic, 'A topic as the load page or history_topics prints it, instead of q; finds the rows where the topic was settled.');
+    assert.equal(HISTORY_GREP_WORDS.q, 'Literals to find; a row holding any of them is a hit. Give several short fragments you are sure the log holds word for word rather than one long phrase.');
+    assert.equal(HISTORY_TOPICS_WORDS.folder, 'A line ending in / as the load page or history_topics prints it.');
+    assert.equal(HISTORY_TOPICS_WORDS.query, 'Words of the matter you look for, instead of folder; topics whose title or literals hold them come first.');
     for (const tool of tools) {
       assert.equal(tool.inputSchema.properties.lineage_head, undefined, tool.name);
       assert.equal(tool.annotations.readOnlyHint, true, tool.name);
@@ -160,8 +184,44 @@ describe('registerTurnReadTools', () => {
         assert.equal(result.isError, true, `${name} ${JSON.stringify(q)?.slice(0, 40)}`);
         assert.ok(result.content[0].text.includes(HISTORY_QUERY_MESSAGE) || !(Array.isArray(q) && q.every(item => typeof item === 'string')), `${name} ${JSON.stringify(q)?.slice(0, 40)}`);
       }
-      assert.equal((await client.callTool({ name, arguments: {} })).isError, true, name);
+      if (name === 'history_locate') assert.equal((await client.callTool({ name, arguments: {} })).isError, true, name);
     }
+    assert.equal(calls.length, count);
+  });
+
+  test('a topic alone reaches the search as it was written, beside a range; the exactly-one rule is the service\'s, so a topic with q reaches it too', async () => {
+    assert.equal((await client.callTool({ name: 'history_grep', arguments: { topic: 'a topic' } })).isError, undefined);
+    assert.deepEqual(calls.at(-1), ['grep', { topic: 'a topic' }]);
+    assert.equal((await client.callTool({ name: 'history_grep', arguments: { topic: 'a topic', range: 'S1:2-S2' } })).isError, undefined);
+    assert.deepEqual(calls.at(-1), ['grep', { topic: 'a topic', range: 'S1:2-S2' }]);
+    assert.equal((await client.callTool({ name: 'history_grep', arguments: { topic: 'a topic', q: ['x'] } })).isError, undefined);
+    assert.deepEqual(calls.at(-1), ['grep', { topic: 'a topic', q: ['x'] }]);
+    const count = calls.length;
+    for (const topic of [1, ['a topic']]) {
+      assert.equal((await client.callTool({ name: 'history_grep', arguments: { topic } })).isError, true, JSON.stringify(topic));
+    }
+    assert.equal(calls.length, count);
+  });
+
+  test('a folder or a query reaches history_topics as it was written, and the exactly-one rule is the service\'s; a query that is no query is refused by the schema with its sentence before a service method runs', async () => {
+    assert.equal((await client.callTool({ name: 'history_topics', arguments: { folder: 'a folder/' } })).isError, undefined);
+    assert.deepEqual(calls.at(-1), ['topics', { folder: 'a folder/' }]);
+    assert.equal((await client.callTool({ name: 'history_topics', arguments: { query: ['one', 'two'] } })).isError, undefined);
+    assert.deepEqual(calls.at(-1), ['topics', { query: ['one', 'two'] }]);
+    assert.equal((await client.callTool({ name: 'history_topics', arguments: { query: 'one string' } })).isError, undefined);
+    assert.deepEqual(calls.at(-1), ['topics', { query: 'one string' }]);
+    assert.equal((await client.callTool({ name: 'history_topics', arguments: { folder: 'a/', query: ['x'] } })).isError, undefined);
+    assert.deepEqual(calls.at(-1), ['topics', { folder: 'a/', query: ['x'] }]);
+    assert.equal((await client.callTool({ name: 'history_topics', arguments: {} })).isError, undefined);
+    assert.deepEqual(calls.at(-1), ['topics', {}]);
+    const count = calls.length;
+    const crowd = Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `word${i}`);
+    for (const query of [[], [''], ['   '], ['a', '\n'], crowd, ['x'.repeat(5000)], '   ', [1]]) {
+      const result = await client.callTool({ name: 'history_topics', arguments: { query } });
+      assert.equal(result.isError, true, JSON.stringify(query)?.slice(0, 40));
+      assert.ok(result.content[0].text.includes(TOPICS_QUERY_MESSAGE) || !(Array.isArray(query) && query.every(item => typeof item === 'string')), JSON.stringify(query)?.slice(0, 40));
+    }
+    assert.equal((await client.callTool({ name: 'history_topics', arguments: { folder: 1 } })).isError, true);
     assert.equal(calls.length, count);
   });
 

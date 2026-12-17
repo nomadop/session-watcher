@@ -24,7 +24,7 @@ const SAFE_FAILURES = {
  * A target other than the caller's own session must be listed with the caller's directory before it is read, and the header of what was read, and of its title, must be the requested id in that directory again; a caller with no directory reads its own session alone.
  * A service failure, or a title that cannot be read, never reaches the model as the service wrote it: the failure is a message fixed by its code and a stderr line holds the original, and a title that cannot be read is `untitled`. A cancellation is the signal's own reason.
  * A target that is a call (`isCallTarget`) is answered with the seq of the result of each of its calls, paired as the history reader pairs them: the whole log read through the DSH dialogue source and projected by `projectDialogue`. A read of the log that fails leaves the field out of the answer, the event as it is, and is one stderr line. Any other target reads no log.
- * An event of the caller's own session that `heldInContext(sessionId, seq)` answers is in its context whole is refused before any read, whatever window the call asks for, the neighbors included; a check that throws is a stderr line and refuses nothing.
+ * An event of the caller's own session that `heldInContext(sessionId, seq)` refuses is refused before any read, whatever window the call asks for, the neighbors included; a check that throws is a stderr line and refuses nothing.
  *
  * The failures are `HarnessError`s, the one error class whose code the tool runtime records with a failed result.
  *

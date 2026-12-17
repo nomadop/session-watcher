@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parentMetaParts, handoffMetaParts, handoffTitle, settlementMetaParts, signedText, blockParts, blockListParts, quoteFactsOf, slotFactsOf, jsonText, stringOf } from '../dsh/src/client/monitor-model.js';
 import { PRESET_IDS } from '../public/lib/compactionSettings.js';
+import { en, zh } from '../dsh/src/client/locales.js';
 import { handoffRow } from './helpers/dsh-monitor-wire.js';
 
 const t = (key, params) => (params === undefined ? key : `${key}(${Object.entries(params).map(([name, value]) => `${name}=${value}`).join(',')})`);
@@ -146,6 +147,26 @@ test('a short summary marks the usage slot as a warning like a cold call does, c
   assert.deepEqual(others(parentMetaParts(withOutput(1), 9_999, t)), others(parentMetaParts(attemptRow(), 9_999, t)));
 });
 
+test('a row that pruned file lines has a pruned slot ahead of the seq, with the lines it pruned and those read back and a title of its own, and a row with none has no slot', () => {
+  const partsOf = overrides => parentMetaParts(attemptRow(overrides), 9_999, t);
+  const plain = partsOf({});
+  const pruned = { part: 'pruned', text: 'monitor.meta.pruned(rows=12,read=5)', title: 'monitor.meta.pruned.title' };
+
+  assert.deepEqual(partsOf({ pruned: { rows: 12, read: 5 } }), [...plain.slice(0, -1), pruned, plain.at(-1)]);
+  assert.deepEqual(partsOf({ pruned: { rows: 12, read: 0 } }).at(-2), { ...pruned, text: 'monitor.meta.pruned(rows=12,read=0)' }, 'nothing read back is a reading, not a dash');
+  assert.deepEqual(partsOf({ pruned: null }), plain, 'a seal that pruned no file line');
+  assert.deepEqual(partsOf({ pruned: undefined }), plain, 'a host that sends no field reads as one that sent none');
+});
+
+test('the page words the pruned reading in both locales, naming the lines pruned and those read back', () => {
+  for (const [name, dictionary] of [['en', en], ['zh', zh]]) {
+    assert.match(dictionary['monitor.meta.pruned'], /\{rows\}.*\{read\}/, `${name}: the text names both counts, the pruned first`);
+    assert.equal(typeof dictionary['monitor.meta.pruned.title'], 'string', name);
+  }
+  assert.notEqual(en['monitor.meta.pruned'], zh['monitor.meta.pruned']);
+  assert.notEqual(en['monitor.meta.pruned.title'], zh['monitor.meta.pruned.title']);
+});
+
 // ── blockParts ────────────────────────────────────────────────────────────────
 
 test('a text block is its text, a reasoning block its text under its label, a tool call its name in the label and its raw arguments as the text', () => {
@@ -274,6 +295,22 @@ test('a quote that used a summary read cost lists it after the fixed overhead, a
   assert.deepEqual(quoteFactsOf({ ...QUOTE, summaryReadCost: 4200 }, t)[fee + 1], ['monitor.quote.summaryReadCost', '4200']);
   assert.deepEqual(termsOf({ ...QUOTE, summaryReadCost: 4200 }).filter(term => term !== 'monitor.quote.summaryReadCost'), termsOf(QUOTE));
   assert.equal(termsOf(QUOTE).includes('monitor.quote.summaryReadCost'), false);
+});
+
+test('a quote that records the steps that only recall what a seal left out lists them after the steps, zero included, and one recorded before the count lists no row for it', () => {
+  const termsOf = quote => quoteFactsOf(quote, t).map(([term]) => term);
+  const steps = termsOf(QUOTE).indexOf('monitor.quote.n');
+  assert.deepEqual(quoteFactsOf({ ...QUOTE, pureN: 3 }, t)[steps + 1], ['monitor.quote.pureN', '3']);
+  assert.deepEqual(quoteFactsOf({ ...QUOTE, pureN: 0 }, t)[steps + 1], ['monitor.quote.pureN', '0']);
+  assert.deepEqual(termsOf({ ...QUOTE, pureN: 3 }).filter(term => term !== 'monitor.quote.pureN'), termsOf(QUOTE));
+  assert.equal(termsOf(QUOTE).includes('monitor.quote.pureN'), false);
+});
+
+test('the page words every quote term, the count of pure steps among them, in both locales', () => {
+  const termsIn = locale => Object.keys(locale).filter(key => key.startsWith('monitor.quote.')).sort();
+  assert.ok(termsIn(en).includes('monitor.quote.pureN'));
+  assert.deepEqual(termsIn(zh), termsIn(en));
+  assert.notEqual(en['monitor.quote.pureN'], zh['monitor.quote.pureN']);
 });
 
 test('the preset is named by its id when the client knows it, and a quote with none recorded or one the client does not know has none to show', () => {

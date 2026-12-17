@@ -51,7 +51,7 @@ describe('readTreeWindows', () => {
 
     test(`${kind}: each requested range is a window of its own, numbered by the file's lines`, () => {
       assert.deepEqual(read('five.txt', [{ offset: 1, limit: 2 }, { offset: 4, limit: 2 }]), {
-        status: 'readable', totalLines: 5, windows: [{ offset: 1, lines: lines(1, 2) }, { offset: 4, lines: lines(4, 5) }],
+        status: 'readable', text: FILES['five.txt'], totalLines: 5, windows: [{ offset: 1, lines: lines(1, 2) }, { offset: 4, lines: lines(4, 5) }],
       });
       assert.deepEqual(read('five.txt', [{ offset: 3, limit: 1 }, { offset: 2, limit: 1 }]).windows, [
         { offset: 3, lines: lines(3) }, { offset: 2, lines: lines(2) },
@@ -60,7 +60,7 @@ describe('readTreeWindows', () => {
 
     test(`${kind}: a line past the end is dropped, and a range left with no line answers no window`, () => {
       assert.deepEqual(read('five.txt', [{ offset: 4, limit: 10 }]).windows, [{ offset: 4, lines: lines(4, 5) }]);
-      assert.deepEqual(read('five.txt', [{ offset: 6, limit: 2 }]), { status: 'readable', totalLines: 5, windows: [] });
+      assert.deepEqual(read('five.txt', [{ offset: 6, limit: 2 }]), { status: 'readable', text: FILES['five.txt'], totalLines: 5, windows: [] });
       assert.deepEqual(read('five.txt', [{ offset: 1, limit: 1 }, { offset: 9, limit: 1 }, { offset: 5, limit: 1 }]).windows, [
         { offset: 1, lines: lines(1) }, { offset: 5, lines: lines(5) },
       ]);
@@ -68,9 +68,9 @@ describe('readTreeWindows', () => {
 
     test(`${kind}: an empty file read at line 1 answers an empty window, and read anywhere else answers none`, () => {
       assert.deepEqual(read('empty.txt', [{ offset: 1, limit: 40 }]), {
-        status: 'readable', totalLines: 0, windows: [{ offset: 1, lines: [] }],
+        status: 'readable', text: '', totalLines: 0, windows: [{ offset: 1, lines: [] }],
       });
-      assert.deepEqual(read('empty.txt', [{ offset: 2, limit: 40 }]), { status: 'readable', totalLines: 0, windows: [] });
+      assert.deepEqual(read('empty.txt', [{ offset: 2, limit: 40 }]), { status: 'readable', text: '', totalLines: 0, windows: [] });
     });
 
     test(`${kind}: lines split as the matcher splits them`, () => {
@@ -98,6 +98,14 @@ describe('readTreeWindows', () => {
       }
     });
   }
+
+  test('the text beside the windows is the one read of the tree the windows are cut from', () => {
+    for (const { kind, tree, at, reads } of treesOver()) {
+      const read = readTreeWindows(tree, at('five.txt'), [{ offset: 2, limit: 1 }], { fileBytes: FILE_BYTES });
+      assert.equal(read.text, FILES['five.txt'], kind);
+      assert.deepEqual(reads, [at('five.txt')], `${kind}: one read of the tree`);
+    }
+  });
 
   test('a file the tree cannot read although it stats is unreadable', () => {
     const [{ tree, at }] = treesOver();

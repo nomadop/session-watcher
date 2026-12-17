@@ -276,7 +276,7 @@ describe('backfillPendingTelemetry', () => {
       store.archiveSegmentProfile('sid-backfill', 0, snap(), []);
       store._db.prepare("UPDATE profile SET telemetry_status='pending' WHERE session_id='sid-backfill' AND segment=0").run();
       const txPath = writeTranscript(join(dir, 'sid-backfill.jsonl'), '/p/a.js');
-      const { replaySessionTelemetry } = await import('../lib/carry-sweep.js');
+      const { replaySessionTelemetry } = await import('../lib/harness/claude-code/carry-sweep.js');
       const result = await store.backfillPendingTelemetry({
         resolveTranscript: (sid) => (sid === 'sid-backfill' ? txPath : null),
         replaySession: (sid, tx) => replaySessionTelemetry(sid, tx, { store, createWatcher: sweepWatcher }),
@@ -320,7 +320,7 @@ describe('backfillPendingTelemetry', () => {
       store.archiveSegmentProfile('sid-phantom', 7, snap(), []);   // a segment the transcript never had
       store._db.prepare("UPDATE profile SET telemetry_status='pending' WHERE session_id='sid-phantom'").run();
       const txPath = writeTranscript(join(dir, 'sid-phantom.jsonl'), '/p/a.js');
-      const { replaySessionTelemetry } = await import('../lib/carry-sweep.js');
+      const { replaySessionTelemetry } = await import('../lib/harness/claude-code/carry-sweep.js');
       await store.backfillPendingTelemetry({
         resolveTranscript: () => txPath,
         replaySession: (sid, tx) => replaySessionTelemetry(sid, tx, { store, createWatcher: sweepWatcher }),

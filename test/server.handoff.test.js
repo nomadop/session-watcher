@@ -180,15 +180,16 @@ test('POST prepare takes keywords of any shape and answers a refusal beside a re
   });
 });
 
-test('a Claude Code load prints the keywords the handoff kept as the section of its page, with the range of each literal, and no field of the payload carries the table', async () => {
+test('a Claude Code load prints the topics the handoff kept as the section of its page, each title and no literal, and no field of the payload carries the table or the task', async () => {
   await withServer(async (port) => {
-    const prep = await (await prepareRoute(port, { summary: 'kept words', keywords: [{ topic: 'the lines read', literals: ['const v10 = 10;', 'never-said'] }] })).json();
+    const prep = await (await prepareRoute(port, { summary: 'kept words', next_task: 'the task of the handoff', keywords: [{ topic: 'the lines read', literals: ['const v10 = 10;', 'never-said'] }] })).json();
     assert.deepEqual(prep.keywords.added, 1);
     const loaded = await loadRoute(port, prep.load_token);
     const [, section] = loaded.history_notes.split('\n\n');
 
-    assert.match(section, /^Topics settled in earlier sessions\. .*\nthe lines read\n {2}const v10 = 10; {2}S1:\d+(-\d+)?$/);
+    assert.match(section, /^Topics settled in earlier sessions\. .*\nthe lines read$/);
     assert.equal('keywords' in loaded, false);
+    assert.equal('next_task' in loaded, false);
   }, PARTS);
 });
 

@@ -1,14 +1,16 @@
 // Tool Evidence Interpreter over an injected matcher: how one call is partitioned into the Engine's effect and
 // residual records, the record it keeps and replays, the keys Turn History asks it for, and the counts a real
-// Engine keeps from it. The matcher is a stub that answers the shape of `attribute`; the real matcher meets the
-// interpreter in `test/dsh.tool-evidence-profile.test.js`.
+// Engine keeps from it. A call is driven as the application drives it: through the Surface Projection that holds the
+// interpreter and the Measurement Projection that prices what the surface completes. The matcher is a stub that
+// answers the shape of `attribute`; the real matcher meets the interpreter in `test/dsh.tool-evidence-profile.test.js`.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createToolEvidenceInterpreter } from '../lib/tool-evidence.js';
 import { SKILL_FRAMING_TOKENS } from '../lib/constants.js';
+import { createDshMeasurementProjection } from '../lib/harness/dsh/measurement-projection.js';
 import {
-  CWD, MODEL, OTHER_MODEL, LIMITS, resolveModelPolicy, dshRig, dshObservations, makeEngine, stepOf, rowOf,
+  CWD, MODEL, OTHER_MODEL, LIMITS, resolveModelPolicy, dshRig, dshObservations, makeEngine, stepOf, rowOf, pairedOf, surfaceFactoryOf,
 } from './helpers/attribution-fixtures.js';
 
 const A = '/repo/src/a.js';
@@ -40,8 +42,8 @@ const group = (resourceKey, side, ...rows) => ({
 // One call as the Projection hands it over: the tool use, then its result.
 function callOf({ name = 'tool', input = {}, content = '', isError = false, model = MODEL, cwd = null } = {}) {
   return {
-    use: { type: 'tool-use', toolUseId: 'call-1', messageId: 'step-1', model, cwd, name, input },
-    result: { type: 'tool-result', toolUseId: 'call-1', content, isError },
+    use: { type: 'tool-use', toolUseId: 'call-1', messageId: 'step-1', model, cwd, name, input, sourceOrdinal: 1 },
+    result: { type: 'tool-result', toolUseId: 'call-1', content, isError, sourceOrdinal: 2 },
   };
 }
 
@@ -56,16 +58,29 @@ function interpreterOver(reply, { profile = PROFILE } = {}) {
   return { ...createToolEvidenceInterpreter({ attribution, profile, limits: LIMITS }), attributeCalls };
 }
 
-// One call interpreted through to its completion.
+// One call driven through to its completion: the Surface Projection over the interpreter completes it, the Measurement
+// Projection prices what it completes. `frameCtx` is the store of the surface, `{ recall, remember }`: with a `remember`
+// the frames are live and each record the surface chooses to keep is offered to it.
 function partitionOf(reply, spec = {}, options = {}) {
-  const { frameCtx, profile } = options;
+  const { frameCtx, profile = PROFILE } = options;
   const interpreter = interpreterOver(reply, { profile });
   const { use, result } = callOf(spec);
   // An option given as `undefined` is absent, which a default parameter would not let a test say.
-  const context = { ...CONTEXT, sessionCwd: 'sessionCwd' in options ? options.sessionCwd : CWD };
-  const { pending } = interpreter.interpretToolUse(use, context, {});
-  const done = interpreter.completeToolResult(pending, result, context, { frameCtx });
-  return { ...done, pending, attributeCalls: interpreter.attributeCalls };
+  const cwd = 'sessionCwd' in options ? options.sessionCwd : CWD;
+  const paired = pairedOf({
+    createSurface: surfaceFactoryOf({ interpreter, skillPayload: null, cwd }),
+    createMeasurement: () => createDshMeasurementProjection({ resolveModelPolicy, isLoadHandoffTool: profile.isLoadHandoffTool }),
+  })({ recall: frameCtx?.recall, remember: frameCtx?.remember });
+  const projected = [use, result].map(observation => paired.project(observation));
+  const records = projected.flatMap(({ records: stated }) => stated);
+  const strip = type => records.filter(record => record.type === type).map(({ type: _type, ...rest }) => rest);
+  return {
+    effects: strip('effect'),
+    residuals: strip('residual'),
+    fact: projected.flatMap(({ facts }) => facts).find(({ kind }) => kind === 'completion'),
+    telemetry: paired.sidecarOf(use.messageId),
+    attributeCalls: interpreter.attributeCalls,
+  };
 }
 
 describe('partition into effects', () => {
@@ -284,34 +299,11 @@ describe('a resource that is not a file', () => {
     assert.equal(done.effects[0].spentTokens, 4 + SKILL_FRAMING_TOKENS);
   });
 
-  test('an errored call produces no effect, residual or continuation', () => {
-    const profile = { ...PROFILE, interpretSkillPayload: () => ({ effects: [], residuals: [], telemetry: null }) };
-    const done = partitionOf(answer(), { ...note, isError: true }, { profile });
-    assert.deepEqual([done.effects, done.residuals, done.skillContinuation], [[], [], null]);
+  test('an errored call produces no effect or residual', () => {
+    const done = partitionOf(answer(), { ...note, isError: true });
+    assert.deepEqual([done.effects, done.residuals], [[], []]);
     assert.deepEqual(done.telemetry.pathEvents, []);
     assert.deepEqual(done.attributeCalls, []);
-  });
-
-  test('arms a continuation only for a profile that reads the payload, naming the policy the use resolved', () => {
-    const resolved = [];
-    const context = {
-      sessionCwd: CWD,
-      resolveModelPolicy: (modelId) => {
-        const policy = { ...resolveModelPolicy(modelId) };
-        resolved.push(policy);
-        return policy;
-      },
-    };
-    const interpreter = interpreterOver(answer(), { profile: { ...PROFILE, interpretSkillPayload: () => null } });
-    const { use, result } = callOf(note);
-    const { pending } = interpreter.interpretToolUse(use, context, {});
-    const done = interpreter.completeToolResult(pending, result, context, {});
-    assert.equal(resolved.length, 1, 'the policy is resolved at the use and not again at the result');
-    assert.deepEqual(done.skillContinuation, { resourceKey: 'note:n1', issuingPolicy: resolved[0] });
-    assert.equal(done.skillContinuation.issuingPolicy, resolved[0]);
-
-    assert.equal(partitionOf(answer(), note).skillContinuation, null);
-    assert.equal(partitionOf(answer(), { name: 'tool' }, { profile: { ...PROFILE, interpretSkillPayload: () => null } }).skillContinuation, null);
   });
 
   test('a result given as content blocks is priced like the string of the same text', () => {
@@ -324,12 +316,17 @@ describe('a resource that is not a file', () => {
 });
 
 describe('load handoff', () => {
+  // The token the use alone registers for its step, and the one the completion fact resolves from the result.
   const loadOf = (input, content, name = 'handoff') => {
-    const interpreter = interpreterOver(answer());
-    const { use, result } = callOf({ name, input, content });
-    const used = interpreter.interpretToolUse(use, CONTEXT, {});
-    const done = interpreter.completeToolResult(used.pending, result, CONTEXT, {});
-    return { atUse: used.telemetry.loadToken, atResult: done.telemetry.loadToken };
+    const call = callOf({ name, input, content });
+    const paired = pairedOf({
+      createSurface: surfaceFactoryOf({ interpreter: interpreterOver(answer()), skillPayload: null, cwd: CWD }),
+      createMeasurement: () => createDshMeasurementProjection({ resolveModelPolicy, isLoadHandoffTool: PROFILE.isLoadHandoffTool }),
+    })();
+    paired.project(call.use);
+    const atUse = paired.sidecarOf(call.use.messageId).loadToken;
+    const { facts } = paired.project(call.result);
+    return { atUse, atResult: facts.find(({ kind }) => kind === 'completion').loadToken };
   };
 
   test('an explicit load_token is registered at the use and none is read from the result', () => {
@@ -670,7 +667,7 @@ describe('resourceKeysOf', () => {
     ['an absent session directory', { cwd: null }, undefined, null],
   ];
 
-  test('hands the matcher the base completeToolResult hands it for the same row', () => {
+  test('hands the matcher the base a completion hands it for the same row', () => {
     for (const [label, row, sessionCwd, expected] of BASES) {
       const completed = partitionOf(answer(), { ...row }, { sessionCwd });
       assert.equal(completed.attributeCalls.length, 1, label);
@@ -752,16 +749,16 @@ describe('an input that is null', () => {
     return call;
   };
 
-  test('gets a pending from interpretToolUse and its tool name\'s residual label from completeToolResult', () => {
+  test('gets a pending from interpretCall and its tool name\'s residual label from completeCall', () => {
     for (const input of [null, undefined]) {
       for (const name of ['shell', 'handoff', 'note']) {
         const interpreter = interpreterOver(answer({ unmatched: { input: 2, output: 3 } }));
         const { use, result } = withInput(input);
         use.name = name;
-        const used = interpreter.interpretToolUse(use, CONTEXT, {});
-        assert.notEqual(used.pending, null, `${name}: ${String(input)}`);
-        const done = interpreter.completeToolResult(used.pending, result, CONTEXT, {});
-        assert.deepEqual(done.residuals.map(residual => [residual.groupKey, residual.weight]), [[`group:${name}`, 5]], name);
+        const pending = interpreter.interpretCall(use, { sessionCwd: CWD });
+        assert.notEqual(pending, null, `${name}: ${String(input)}`);
+        const { record } = interpreter.completeCall(pending, result, {});
+        assert.deepEqual([[record.residual.groupKey, record.residual.weight]], [[`group:${name}`, 5]], name);
         assert.deepEqual(interpreter.attributeCalls.map(call => call.input), [{}], 'the matcher reads it as an empty input');
       }
     }
@@ -777,8 +774,8 @@ describe('an input that is null', () => {
   });
 });
 
-describe('interpretToolUse', () => {
-  test('returns a non-null pending for every call, a non-file resource and an unknown tool included', () => {
+describe('interpretCall', () => {
+  test('returns a non-null pending for every call, a non-file resource and an unknown tool included, and reads nothing of the tree', () => {
     const specs = [
       { name: 'tool' },
       { name: 'unheard-of', input: { anything: 1 } },
@@ -793,34 +790,20 @@ describe('interpretToolUse', () => {
     ];
     for (const spec of specs) {
       const interpreter = interpreterOver(answer());
-      const used = interpreter.interpretToolUse(callOf(spec).use, CONTEXT, {});
-      assert.equal(typeof used.pending, 'object', JSON.stringify(spec));
-      assert.notEqual(used.pending, null, JSON.stringify(spec));
-      assert.deepEqual([used.effects, used.residuals], [[], []], JSON.stringify(spec));
-      assert.deepEqual(used.telemetry.pathEvents, []);
-      assert.deepEqual(interpreter.attributeCalls, [], 'interpretToolUse never reads the tree');
+      const pending = interpreter.interpretCall(callOf(spec).use, { sessionCwd: CWD });
+      assert.equal(typeof pending, 'object', JSON.stringify(spec));
+      assert.notEqual(pending, null, JSON.stringify(spec));
+      assert.deepEqual(interpreter.attributeCalls, [], 'interpretCall never reads the tree');
     }
   });
 
-  test('resolves the policy of the issuing step\'s model, and a step with no model resolves the null policy', () => {
-    const resolved = [];
-    const context = { sessionCwd: CWD, resolveModelPolicy: (modelId) => { resolved.push(modelId); return resolveModelPolicy(modelId); } };
+  test('carries the issuing step to the fact that completes the call, null for a use that names none', () => {
     const interpreter = interpreterOver(answer());
-    interpreter.interpretToolUse(callOf({ model: OTHER_MODEL }).use, context, {});
-    const modelless = callOf().use;
-    delete modelless.model;
-    interpreter.interpretToolUse(modelless, context, {});
-    assert.deepEqual(resolved, [OTHER_MODEL, null]);
-  });
-
-  test('carries the issuing step in the telemetry it returns, null for a use that names none', () => {
-    const interpreter = interpreterOver(answer());
-    assert.equal(interpreter.interpretToolUse(callOf().use, CONTEXT, {}).telemetry.issuingStepId, 'step-1');
+    assert.equal(interpreter.interpretCall(callOf().use, { sessionCwd: CWD }).issuingStepId, 'step-1');
+    assert.equal(partitionOf(answer()).fact.issuingStepId, 'step-1');
     const stepless = callOf().use;
     delete stepless.messageId;
-    const used = interpreter.interpretToolUse(stepless, CONTEXT, {});
-    assert.equal(used.telemetry.issuingStepId, null);
-    assert.equal(interpreter.completeToolResult(used.pending, callOf().result, CONTEXT, {}).telemetry.issuingStepId, null);
+    assert.equal(interpreter.interpretCall(stepless, { sessionCwd: CWD }).issuingStepId, null);
   });
 });
 
@@ -879,29 +862,122 @@ describe('the counts a real Engine keeps from the effects (BC#17)', () => {
   });
 });
 
-describe('heldLinesOf', () => {
-  // A read of lines 9, 2 and 5 of a nine-line file, which the interpreter folds into the scratch it is handed.
-  function scratchAfterRead() {
-    const interpreter = interpreterOver(answer({
-      matches: [group(A, 'output', [9, 'nine'], [2, 'two'], [5, 'five'])],
-      files: { [A]: [11, 12, 13, 14, 15, 16, 17, 18, 19] },
-    }));
-    const { use, result } = callOf();
-    const { pending } = interpreter.interpretToolUse(use, CONTEXT, {});
-    const scratch = new Map();
-    interpreter.completeToolResult(pending, result, CONTEXT, { scratch });
-    return { interpreter, scratch };
-  }
-
-  test('lists the line keys the scratch holds of a resource, ascending', () => {
-    const { interpreter, scratch } = scratchAfterRead();
-    assert.deepEqual(interpreter.heldLinesOf(scratch, A), [2, 5, 9]);
+describe('the core of a call, which no model policy enters', () => {
+  const READ = answer({
+    matches: [group(A, 'output', [2, 'two'], [3, '// 你好'])],
+    files: { [A]: [11, 12, 13] },
+    unmatched: { input: 1, output: 2 },
   });
 
-  test('answers null for a resource the scratch has no entry of, and an empty list for one it holds nothing of', () => {
-    const { interpreter, scratch } = scratchAfterRead();
-    assert.equal(interpreter.heldLinesOf(scratch, B), null);
-    scratch.set(B, new Map());
-    assert.deepEqual(interpreter.heldLinesOf(scratch, B), []);
+  // The core of one call: `interpretCall` over the session directory alone, `completeCall` over the scratch and the
+  // recall the test gives.
+  function coreOf(reply, spec = {}, { scratch = new Map(), recall, copy = false, profile } = {}) {
+    const interpreter = interpreterOver(reply, { profile });
+    const { use, result } = callOf(spec);
+    const pending = interpreter.interpretCall(use, { sessionCwd: CWD });
+    const done = interpreter.completeCall(pending, result, { scratch, recall, copy });
+    return { pending, done, scratch, attributeCalls: interpreter.attributeCalls };
+  }
+
+  test('interpretCall names the call, the model and the step that issued it and takes no policy', () => {
+    const { pending } = coreOf(answer(), { name: 'tool', input: { detail: 'd' }, model: OTHER_MODEL, cwd: '/repo/pkg' });
+    assert.deepEqual(pending, {
+      toolUseId: 'call-1',
+      issuingStepId: 'step-1',
+      model: OTHER_MODEL,
+      awaitLoadToken: false,
+      name: 'tool',
+      input: { detail: 'd' },
+      replayed: false,
+      base: '/repo/pkg',
+      nonFile: null,
+      residual: { groupKey: 'group:tool', kind: 'stub', detail: 'd' },
+    });
+  });
+
+  test('interpretCall answers null for a step that names no model, and awaits the token of a load that gives none', () => {
+    const interpreter = interpreterOver(answer());
+    const use = { type: 'tool-use', toolUseId: 'call-1', name: 'handoff', input: {} };
+    const pending = interpreter.interpretCall(use, { sessionCwd: null });
+    assert.equal(pending.model, null);
+    assert.equal(pending.issuingStepId, null);
+    assert.equal(pending.base, null);
+    assert.equal(pending.awaitLoadToken, true);
+    assert.equal(interpreter.interpretCall({ ...use, input: { load_token: 'tok' } }, { sessionCwd: null }).awaitLoadToken, false);
+  });
+
+  test('completeCall answers the fresh record of the partition and folds it into the scratch as counts, with no tokens', () => {
+    const { done, scratch } = coreOf(READ);
+    assert.equal(done.fresh, true);
+    assert.deepEqual(done.nonFile, null);
+    assert.equal(done.loadToken, null);
+    assert.equal(done.record.v, 1);
+    assert.deepEqual(done.record.effects[0].impacts[0].entries.map(entry => [entry.key, entry.chars, entry.cjk]), [[2, 3, 0], [3, 5, 2]]);
+    assert.deepEqual(done.record.residual, { groupKey: 'group:tool', kind: 'stub', detail: '', weight: 3 });
+    assert.deepEqual(scratch, new Map([[A, new Map([
+      [2, { chars: 3, cjk: 0, fp: 12 }],
+      [3, { chars: 5, cjk: 2, fp: 13 }],
+    ])]]));
+  });
+
+  test('completeCall replays a record the store holds and reads nothing of the tree', () => {
+    const live = coreOf(READ);
+    const stored = JSON.parse(JSON.stringify(live.done.record));
+    const replay = coreOf(undefined, {}, { recall: () => stored });
+    assert.equal(replay.done.fresh, false);
+    assert.deepEqual(replay.done.record, live.done.record);
+    assert.deepEqual(replay.attributeCalls, []);
+    assert.deepEqual(replay.scratch, live.scratch);
+  });
+
+  test('completeCall partitions again for a record this version cannot read, and for none', () => {
+    for (const recalled of [null, undefined, { v: 2, effects: [], residual: null }, { v: 1, effects: [{ access: 'nope' }], residual: null }]) {
+      const { done, attributeCalls } = coreOf(READ, {}, { recall: () => recalled });
+      assert.equal(done.fresh, true, JSON.stringify(recalled));
+      assert.equal(attributeCalls.length, 1, JSON.stringify(recalled));
+    }
+  });
+
+  test('completeCall edits the scratch it is handed in place, and with `copy` replaces what a resource held', () => {
+    const first = coreOf(answer({
+      matches: [group(A, 'output', [1, 'one'])], files: { [A]: [11, 12, 13] },
+    }));
+    const held = first.scratch.get(A);
+    const second = coreOf(READ, {}, { scratch: first.scratch });
+    assert.equal(second.scratch.get(A), held, 'the held set of the resource is the one it was');
+    assert.deepEqual([...held.keys()], [1, 2, 3]);
+
+    const kept = coreOf(answer({
+      matches: [group(A, 'output', [1, 'one'])], files: { [A]: [11, 12, 13] },
+    }));
+    const before = new Map(kept.scratch);
+    const heldBefore = before.get(A);
+    const copied = coreOf(READ, {}, { scratch: kept.scratch, copy: true });
+    assert.notEqual(copied.scratch.get(A), heldBefore, 'the held set is replaced');
+    assert.deepEqual([...heldBefore.keys()], [1], 'what a reader held of the scratch stays as it was');
+    assert.deepEqual([...copied.scratch.get(A).keys()], [1, 2, 3]);
+  });
+
+  test('completeCall of a resource that is not a file has no record, the counts of its text and nothing in the scratch', () => {
+    const { done, scratch, attributeCalls } = coreOf(answer(), { name: 'note', input: { id: 'n1' }, content: '你好, world' });
+    assert.deepEqual(done, { record: null, fresh: false, nonFile: { resourceKey: 'note:n1', chars: 9, cjk: 2 }, loadToken: null });
+    assert.equal(scratch.size, 0);
+    assert.deepEqual(attributeCalls, []);
+    const failed = coreOf(answer(), { name: 'note', input: { id: 'n1' }, content: 'Error: gone', isError: true });
+    assert.deepEqual(failed.done, { record: null, fresh: false, nonFile: null, loadToken: null });
+  });
+
+  test('completeCall resolves the token of a load that gave none from the text of its result', () => {
+    const { done } = coreOf(answer(), { name: 'handoff', content: JSON.stringify({ load_token: 'tok-1' }) });
+    assert.equal(done.loadToken, 'tok-1');
+    assert.equal(coreOf(answer(), { name: 'handoff', content: 'not json' }).done.loadToken, null);
+    assert.equal(coreOf(answer(), { name: 'handoff', input: { load_token: 'given' }, content: JSON.stringify({ load_token: 'tok-1' }) }).done.loadToken, null);
+  });
+
+  test('a blank line of the file stays in the scratch as an entry of no characters that holds its fingerprint', () => {
+    const { scratch } = coreOf(answer({
+      matches: [group(A, 'output', [1, ''], [2, 'two'])], files: { [A]: [11, 12, 13] },
+    }));
+    assert.deepEqual(scratch.get(A), new Map([[1, { chars: 0, cjk: 0, fp: 11 }], [2, { chars: 3, cjk: 0, fp: 12 }]]));
   });
 });

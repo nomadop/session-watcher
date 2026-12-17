@@ -3,13 +3,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
+import { createFoldInputs } from '../lib/harness/dsh/recall-entries.js';
+import { createRecallProjection } from '../lib/inner-seal/recall-projection.js';
+import { completionsOf, recallsOf, verdictsOf } from './helpers/recall-stated.js';
+import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
+import { createSourceFold } from '../lib/measurement/source-fold.js';
 import {
   userMessage, assistantMessage, toolCall, toolResult, turnStart, turnEnd, stepStart, stepEnd, unknownEvent,
   sessionLog, innerSealCarrier, compactCheckpoint,
 } from './helpers/dsh-events.js';
-import { createMonitorAccess } from '../dsh/src/inner-monitor-read.js';
 import {
-  SESSION, accessOver, clear, fold, kit, opening, pricedSeal, readCall, stepOf, tokens,
+  PRUNED_CARRIER, SESSION, clear, evidenceOver, fileRead, opening, pricedSeal, readCall, rereadStep, stepOf, tokens,
 } from './helpers/dsh-settlement.js';
 import { dshRig } from './helpers/attribution-fixtures.js';
 
@@ -30,9 +34,9 @@ function recordingDriver() {
   return { driver, reported };
 }
 
-// A frame with each Observation read as its event's seq beside its type.
+// A frame with each Observation read as its event's seq beside its type, its lane left out: the lane has cases of its own (`The lane on the frames`).
 const coordinates = batch => batch.map(observation => [observation.sourceOrdinal, observation.type]);
-const readFrame = ({ batches, ...frame }) => ({ ...frame, batches: batches.map(coordinates) });
+const readFrame = ({ batches, lane: _lane, ...frame }) => ({ ...frame, batches: batches.map(coordinates) });
 
 // Each array the sink was handed, as each diagnostic's code beside the seq its message names.
 const readReported = reported => reported.map(diagnostics => diagnostics.map(
@@ -427,24 +431,19 @@ test('a session that asks for no qualified calls gets no frame for an event that
 });
 
 // ── Recall on the Source's frames ────────────────────────────────────────────
-// A request that only reads back events of its own session is priced on its main-call fact, over the one judgement the monitor's settlement makes of it; the facts' identity is the request's own seq.
+// A request that only reads back events of its own session is judged on the lane its frames carry, behind the attribution of the frame (`lib/inner-seal/recall-projection.js`): the batches of the Source state no recall and no verdict, and only a seal replays the open epoch. What the projection states of each request is read here off the frames a driver makes, the last fact of a request standing, and the points the measurement reads of it off a production Projection. The entry of an event that makes no frame is owed to the next frame, so the state a log has at a cut is read off the lane of the cut installed whole (`coldFacts`); the state a frame sequence leaves is the same where its last frame is the last event that states anything.
 
 const recallDriver = () => createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {} });
-// Every main-call fact that states a recall, as `[seq, recall]`.
-const recallsOf = batches => batches.flat().filter(observation => observation.type === 'main-call' && observation.recall !== undefined).map(observation => [observation.sourceOrdinal, observation.recall]);
-const coldRecalls = events => recallsOf(recallDriver().install(events).batches);
-// Every main-call fact that states what its request is, as `[seq, verdict]`.
-const verdictsOf = batches => batches.flat().filter(observation => observation.type === 'main-call' && observation.verdict !== undefined).map(observation => [observation.sourceOrdinal, observation.verdict]);
-const coldVerdicts = events => verdictsOf(recallDriver().install(events).batches);
 
-// The calls a frame sequence leaves the Source holding: a replace or a rewind frame replaces them, as every call of these logs is in the open epoch, and an append adds its batch.
-function applied(frames) {
-  let batches = [];
-  for (const frame of frames) batches = frame.transition === 'append' ? [...batches, ...frame.batches] : frame.batches;
-  return batches;
-}
+const coldFrames = (events, options) => [(options === undefined ? recallDriver() : createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {}, ...options })).install(events)];
+const coldRecalls = events => recallsOf(coldFrames(events));
+const coldVerdicts = events => verdictsOf(coldFrames(events));
+// What the log holds up to and including the event `event`, read as the cut installed whole.
+const recallsAt = (log, event) => coldRecalls(log.slice(0, log.indexOf(event) + 1));
+const verdictsAt = (log, event) => coldVerdicts(log.slice(0, log.indexOf(event) + 1));
+const rewindsOf = frames => frames.filter(frame => frame.transition === 'rewind');
 
-test('a request that only reads events back is priced on its own fact after the first seal, the call behind the seal net of the rebuild the seal paid, and the monitor\'s settlement judges the same requests pure', async () => {
+test('a request that only reads events back is priced on its own fact after the first seal, the call behind the seal net of the rebuild the seal paid, and the monitor\'s settlement judges the same requests pure', () => {
   const { ask, events } = opening();
   const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const refused = stepOf({ turn: 2, step: 2, calls: [readCall('b', ask.seq)], isError: true, answer: 'Error: already in your context' });
@@ -453,24 +452,24 @@ test('a request that only reads events back is priced on its own fact after the 
   // The seal's recorded ratio is 2, so a call of 20 uncached and 600 cached tokens costs 600 + 2·20; the call behind the seal paid its (2 − 1)·20 rebuild with the seal.
   assert.deepEqual(coldRecalls(log), [[post.request.seq, { net: 620 }], [refused.request.seq, { net: 640 }]]);
 
-  const { recall } = await accessOver(log).currentSettlement(SESSION);
+  const { recall } = evidenceOver(log);
   assert.deepEqual(recall.steps.map(step => [step.seq, step.post !== undefined]), [[post.request.seq, true], [refused.request.seq, false]]);
 });
 
-test('a seal whose attempt record holds no message tail is a seal the monitor shows no attempt of, and the requests behind it are priced on no fact', async () => {
+test('a seal whose attempt record holds no message tail is a seal the monitor shows no attempt of, and the requests behind it are priced on no fact', () => {
   const { ask, events, sealed } = opening();
   const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const log = [...events, ...post.events];
   assert.deepEqual(coldRecalls(log), [[post.request.seq, { net: 620 }]]);
-  assert.equal((await accessOver(log).currentSettlement(SESSION)).recall.steps.filter(step => 'usage' in step).length, 1);
+  assert.equal(evidenceOver(log).recall.steps.filter(step => 'usage' in step).length, 1);
 
   sealed.start.data.request.messages.tail = { role: 'user', content: 'not a list of blocks' };
   assert.deepEqual(coldRecalls(log), []);
-  const { recall } = await accessOver(log).currentSettlement(SESSION);
+  const { recall } = evidenceOver(log);
   assert.deepEqual(recall?.steps.filter(step => 'usage' in step) ?? [], []);
 });
 
-test('a request that is no recall is priced on no fact: one aborted before dispatch, one never started, a mixed one, one with no tool, and a read before the first seal', async () => {
+test('a request that is no recall is priced on no fact: one aborted before dispatch, one never started, a mixed one, one with no tool, and a read before the first seal', () => {
   const early = stepOf({ turn: 1, step: 0, calls: [readCall('e', 0)] });
   const { ask, events } = opening();
   const skipped = stepOf({
@@ -483,11 +482,11 @@ test('a request that is no recall is priced on no fact: one aborted before dispa
   const log = [...early.events, ...events, ...skipped.events, ...unstarted.events, ...mixed.events, ...plain.events];
 
   assert.deepEqual(coldRecalls(log), []);
-  const { recall } = await accessOver(log).currentSettlement(SESSION);
+  const { recall } = evidenceOver(log);
   assert.deepEqual(recall?.steps.filter(step => 'usage' in step) ?? [], []);
 });
 
-test('a request of reads the guard blocked is stated as a recall once every call has its record, the Source built live and cold alike, and no fact states it before or without one', () => {
+test('a request of reads the guard blocked is stated as a recall once every call has its record, the Source built live and cold alike, and before that it waits as a recall of unknown bill; a read answered with no Attribution Record is none', () => {
   const { events } = opening();
   const file = id => ({ id, name: 'read', arguments: JSON.stringify({ file_path: 'a.js' }) });
   const both = stepOf({ turn: 2, step: 1, calls: [file('a'), file('b')], blocked: ['a', 'b'], isError: true, answer: 'Error: already in your context' });
@@ -499,17 +498,16 @@ test('a request of reads the guard blocked is stated as a recall once every call
   const driver = recallDriver();
   const seen = [driver.install(events)];
   driver.drain();
-  const held = new Map();
   for (const event of [...both.events, ...half.events]) {
     const frame = driver.feed(event);
     if (frame !== null) seen.push(frame);
-    held.set(event.seq, recallsOf(applied(seen)));
   }
-  assert.deepEqual(held.get(both.dispatched[1].seq), [], 'a request whose reads have no record yet is an ordinary one');
-  assert.deepEqual(held.get(both.records[0].seq), [], 'one record of two leaves it so');
-  assert.deepEqual(held.get(both.records[1].seq), [[both.request.seq, { net: 620 }]], 'the last record states the recall');
-  assert.deepEqual(held.get(half.end.seq), [[both.request.seq, { net: 620 }]], 'a read with no record keeps its request ordinary');
-  assert.deepEqual(recallsOf(applied(seen)), coldRecalls(log));
+  assert.deepEqual(recallsAt(log, both.dispatched[1]), [[both.request.seq, { net: null }]], 'a request whose reads have no record yet waits on their answers');
+  assert.deepEqual(recallsAt(log, both.records[0]), [[both.request.seq, { net: null }]], 'one record of two leaves it so');
+  assert.deepEqual(recallsAt(log, both.records[1]), [[both.request.seq, { net: 620 }]], 'the last record states the recall');
+  assert.deepEqual(recallsAt(log, half.end), [[both.request.seq, { net: 620 }]], 'a read answered with no Attribution Record keeps its request ordinary');
+  assert.deepEqual(recallsOf(seen), coldRecalls(log));
+  assert.deepEqual(rewindsOf(seen), [], 'a record of the guard replays nothing');
 });
 
 test('a call behind the seal that reported no usage keeps the seal\'s rebuild: its own bill is unknown and no later call is deducted in its place', () => {
@@ -533,18 +531,14 @@ test('a request the reducer rejects whole has no usage in the measurement, so it
   assert.deepEqual(coldVerdicts([...events, ...rejected.events, ...later.events]), [[rejected.request.seq, 'pure'], [later.request.seq, 'pure']]);
 });
 
-test('the facts belong to the request\'s seq: a clear whose tail count the log does not bear leaves the report with no step to place it on, and the facts as they are', async () => {
+test('the facts belong to the request\'s seq: a clear whose tail count the log does not bear leaves the report with no step to place it on, and the facts as they are', () => {
   const { ask, events } = opening();
   const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const cleared = clear('amber-falcon', { from: ask, to: post.request });
   const log = [...events, ...post.events, ...cleared.events];
-  const state = fold(log);
-  state.handoffs = state.handoffs.map(handoff => ({ ...handoff, tailCalls: 2 }));
-  const access = createMonitorAccess({
-    sessionOf: () => ({}), readMonitor: () => state, live: () => [], kit, readSession: async () => ({ events: log }), readStored: async () => undefined, nextTaskOf: () => null,
-  });
 
-  const { recall } = await access.settlement(SESSION, cleared.payload.seq);
+  // The clear counts two steps after the last seal where the log shows one.
+  const { recall } = evidenceOver(log, { segment: 0, tailCalls: 2 });
 
   assert.equal(recall.partial, true);
   assert.deepEqual(recall.steps, []);
@@ -578,7 +572,7 @@ test('a clear starts the recall facts over: a new epoch that is sealed counts a 
   );
 });
 
-test('a request that may yet prove a recall is stated as one of unknown bill, and only the evidence that settles it replays the Source: the dispatch that proves it, the answer that frees it, none of an ordinary call or of a dispatch that leaves it open', () => {
+test('a request that may yet prove a recall is stated as one of unknown bill, and the evidence that settles it states it again at its own cut and replays nothing: the dispatch that proves it, the answer that frees it, none of an ordinary call or of a dispatch that leaves it open', () => {
   const { ask, events } = opening();
   const two = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq), readCall('b', ask.seq)] });
   const cancelled = stepOf({
@@ -586,28 +580,27 @@ test('a request that may yet prove a recall is stated as one of unknown bill, an
     error: { name: 'AbortError', code: 'ABORTED_BEFORE_DISPATCH' },
   });
   const ordinary = stepOf({ turn: 2, step: 3, calls: [{ id: 'file', name: 'read', arguments: '{"file_path":"b.js"}' }], text: 'working' });
+  const fed = [...two.events, ...cancelled.events, ...ordinary.events];
+  const log = [...events, ...fed];
   const driver = recallDriver();
   const seen = [driver.install(events)];
   driver.drain();
-
-  const fed = [...two.events, ...cancelled.events, ...ordinary.events];
-  const held = new Map();
-  const replays = [];
   for (const event of fed) {
     const frame = driver.feed(event);
     if (frame !== null) seen.push(frame);
-    if (frame?.transition === 'rewind') replays.push(event.seq);
-    held.set(event.seq, recallsOf(applied(seen)));
   }
+
   const unknown = seq => [seq, { net: null }];
   // The call behind the seal is the first of the two, and the seal's recorded ratio is 2: 600 + 2·20 less the (2 − 1)·20 rebuild the seal paid.
-  assert.deepEqual(held.get(two.request.seq), [unknown(two.request.seq)], 'the request is stated as a recall whose bill is unknown, in its own slot');
-  assert.deepEqual(held.get(two.dispatched[0].seq), [unknown(two.request.seq)], 'a dispatch that leaves it open leaves the fact as it is');
-  assert.deepEqual(held.get(two.dispatched[1].seq), [[two.request.seq, { net: 620 }]]);
-  assert.deepEqual(held.get(cancelled.request.seq), [[two.request.seq, { net: 620 }], unknown(cancelled.request.seq)]);
-  assert.deepEqual(held.get(cancelled.answers[0].seq), [[two.request.seq, { net: 620 }]], 'an answer with no dispatch frees the request: it is no recall');
-  assert.deepEqual(held.get(ordinary.request.seq), [[two.request.seq, { net: 620 }]], 'a call that reads no event of the epoch states nothing, then or after');
-  assert.deepEqual(replays, [two.dispatched[1].seq, cancelled.answers[0].seq]);
+  assert.deepEqual(recallsAt(log, two.request), [unknown(two.request.seq)], 'the request is stated as a recall whose bill is unknown, in its own slot');
+  assert.deepEqual(recallsAt(log, two.dispatched[0]), [unknown(two.request.seq)], 'a dispatch that leaves it open leaves the fact as it is');
+  assert.deepEqual(recallsAt(log, two.dispatched[1]), [[two.request.seq, { net: 620 }]]);
+  assert.deepEqual(recallsAt(log, cancelled.request), [[two.request.seq, { net: 620 }], unknown(cancelled.request.seq)]);
+  assert.deepEqual(recallsAt(log, cancelled.answers[0]), [[two.request.seq, { net: 620 }]], 'an answer with no dispatch frees the request: it is no recall');
+  assert.deepEqual(recallsAt(log, ordinary.request), [[two.request.seq, { net: 620 }], unknown(ordinary.request.seq)], 'a call of another tool waits on its answer');
+  assert.deepEqual(recallsAt(log, ordinary.answers[0]), [[two.request.seq, { net: 620 }]], 'and an answer with no Attribution Record makes it ordinary');
+  assert.deepEqual(recallsOf(seen), coldRecalls(log), 'the frames the driver made state what the cut installed whole does');
+  assert.deepEqual(rewindsOf(seen), [], 'no evidence replays the Source');
 });
 
 test('the Source built live and the one read cold at the same cut hold the same facts, late proof included', () => {
@@ -624,35 +617,43 @@ test('the Source built live and the one read cold at the same cut hold the same 
     const frame = live.feed(event);
     if (frame !== null) frames.push(frame);
   }
-  assert.deepEqual(recallsOf(applied(frames)), coldRecalls(log));
-  assert.equal(recallsOf(applied(frames)).length, 2);
+  assert.deepEqual(recallsOf(frames), coldRecalls(log));
+  assert.equal(recallsOf(frames).length, 2);
 });
 
 // ── The verdict on the Source's frames ───────────────────────────────────────
-// Behind the first seal, each main call states what its request is as a recall: `pure`, `other` or `unknown`, one reading the monitor's settlement shares, and independent of the call's bill. The production Projection turns those facts into the share each measured point reads.
+// Behind the first seal, each request is stated as one of `pure`, `other` or `unknown`, one reading the monitor's settlement shares, and independent of the call's bill. The production Projection turns those facts into the share each measured point reads, once the next main call has opened.
 
 // The decay of one classified main call from its half-life of 32.
 const ALPHA = 1 - 2 ** (-1 / 32);
 const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1e-12, `${message ?? ''} ${actual} ≈ ${expected}`.trim());
 
-// The measured points the production Projection reads off a sequence of frames, a replace frame starting a fresh Projection and a rewind frame rewinding it as a watcher does: the share and the main call's ordinal by the seq of the request the step belongs to.
-function pointsOf(frames) {
+// The measured points the production Projection reads off a sequence of frames, applied as a watcher applies them (a replace frame starting a fresh Projection, a rewind frame rewinding it, the recall facts of each place after the observations of it, each frame staged with the completions of the `records` of its calls): the share and the main call's ordinal by the seq of the request the step belongs to.
+function pointsOf(frames, records = {}) {
+  const recall = createRecallProjection();
   let projection = null;
   let points = new Map();
+  const take = (records) => {
+    for (const record of records) {
+      if (record.type === 'step') points.set(Number(/(\d+)$/.exec(record.id)[1]), { p: record.p, ordinal: record.mainCallOrdinal, recall: record.recall });
+    }
+  };
   for (const frame of frames) {
     if (frame.transition === 'replace') projection = dshRig().projection;
     else if (frame.transition === 'rewind') projection.rewindEpoch();
     if (frame.transition !== 'append') points = new Map();
-    for (const observation of frame.batches.flat()) {
-      for (const record of projection.project(observation, {}).records) {
-        if (record.type === 'step') points.set(Number(/(\d+)$/.exec(record.id)[1]), { p: record.p, ordinal: record.mainCallOrdinal });
-      }
-    }
+    const plan = recall.stage(frame, { facts: completionsOf(frame, records) });
+    for (const fact of plan.lead) take(projection.measurement.projectFact(fact, {}).records);
+    frame.batches.forEach((batch, at) => batch.forEach((observation, index) => {
+      take(projection.project(observation, {}).records);
+      for (const fact of plan.after(at, index)) take(projection.measurement.projectFact(fact, {}).records);
+    }));
+    plan.commit();
   }
   return points;
 }
 const shareAt = (points, request) => points.get(request.seq).p;
-const coldPoints = events => pointsOf([recallDriver().install(events)]);
+const coldPoints = (events, records) => pointsOf(coldFrames(events), records);
 // The points as the position reads them: the share, and the main call's ordinal as its distance from the first point's, since a count that runs on through a rewind moves every ordinal by one amount.
 const shapeOf = (points) => {
   const entries = [...points];
@@ -712,7 +713,7 @@ test('a read before the first seal and a seal the log does not show whole classi
   for (const point of coldPoints([...early.events, ...events, ...post.events]).values()) assert.equal(point.p, undefined);
 });
 
-test('a request that proves a recall on a bill that stays unknown replays the Source on the verdict alone, and its successors read it from the next main call', () => {
+test('a request that proves a recall on a bill that stays unknown replays nothing, and its successors read it from the next main call', () => {
   const { ask, events, sealed } = opening();
   delete sealed.start.data.quote;
   const first = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
@@ -722,9 +723,9 @@ test('a request that proves a recall on a bill that stays unknown replays the So
   const cut = events.length;
 
   const { frames, replays } = liveFrames(log, cut);
-  // The dispatch of a lone read proves its request and the second of two does: the bill is unknown on both sides of each, so only the verdict says it moved, and the first of two leaves the request open.
-  assert.deepEqual(replays, [first.dispatched[0].seq, two.dispatched[1].seq]);
-  assert.deepEqual(verdictsOf(applied(frames)), [[first.request.seq, 'pure'], [two.request.seq, 'pure'], [next.request.seq, 'other']]);
+  // The dispatch of a lone read proves its request and the second of two does: the bill is unknown on both sides of each, so only the verdict moves, and nothing replays the Source for it.
+  assert.deepEqual(replays, []);
+  assert.deepEqual(verdictsOf(frames), [[first.request.seq, 'pure'], [two.request.seq, 'pure'], [next.request.seq, 'other']]);
   const points = pointsOf(frames);
   assert.equal(shareAt(points, first.request), undefined, 'the call behind the seal has no classified call before it');
   near(shareAt(points, two.request), ALPHA, 'its own point reads the share before its own verdict, which the proof does not backfill');
@@ -732,7 +733,7 @@ test('a request that proves a recall on a bill that stays unknown replays the So
   assert.deepEqual(shapeOf(points), shapeOf(coldPoints(log)), 'the Source built live and the one read cold at the same cut hold the same shares');
 });
 
-test('a read the guard blocks is classified other until its record arrives and pure after, with no quote to price it, and the next main call is the first to read the change', () => {
+test('a read the guard blocks is classified unknown until its record arrives and pure after, with no quote to price it, and the next main call is the first to read the change', () => {
   const { events, sealed } = opening();
   delete sealed.start.data.quote;
   const file = { id: 'a', name: 'read', arguments: JSON.stringify({ file_path: 'a.js' }) };
@@ -741,32 +742,42 @@ test('a read the guard blocks is classified other until its record arrives and p
   const next = stepOf({ turn: 2, step: 3, text: 'working' });
   const log = [...events, ...before.events, ...guarded.events, ...next.events];
 
-  const driver = recallDriver();
-  const frames = [driver.install(events)];
-  driver.drain();
-  const seen = new Map();
-  const replays = [];
-  for (const event of [...before.events, ...guarded.events, ...next.events]) {
-    const frame = driver.feed(event);
-    if (frame !== null) frames.push(frame);
-    if (frame?.transition === 'rewind') replays.push(event.seq);
-    seen.set(event.seq, verdictsOf(applied(frames)));
-  }
-  assert.deepEqual(seen.get(guarded.dispatched[0].seq).at(-1), [guarded.request.seq, 'other'], 'a read of a file is no recall until the guard says so');
-  assert.deepEqual(seen.get(guarded.records[0].seq).at(-1), [guarded.request.seq, 'pure']);
-  assert.deepEqual(replays, [guarded.records[0].seq]);
+  const { frames, replays } = liveFrames(log, events.length);
+  assert.deepEqual(verdictsAt(log, guarded.dispatched[0]).at(-1), [guarded.request.seq, 'unknown'], 'a read of a file is no recall until the guard says so or its answer proves it');
+  assert.deepEqual(verdictsAt(log, guarded.records[0]).at(-1), [guarded.request.seq, 'pure']);
+  assert.deepEqual(replays, [], 'the record of the guard replays nothing');
   const points = pointsOf(frames);
   near(shareAt(points, guarded.request), 0, 'the call before it was other');
   near(shareAt(points, next.request), (1 - ALPHA) * 0 + ALPHA, 'the blocked read counts as pure from the next call on');
   assert.deepEqual(shapeOf(points), shapeOf(coldPoints(log)));
 });
 
+test('only a seal replays the Source: a request\'s dispatch, its record, its answer and the end of its step, after the next main call opened or before, make appends and no rewind', () => {
+  const { ask, events } = opening();
+  const ordinary = stepOf({ turn: 2, step: 1, calls: [{ id: 'file', name: 'read', arguments: '{"file_path":"b.js"}' }], text: 'working' });
+  const two = stepOf({ turn: 2, step: 2, calls: [readCall('a', ask.seq), readCall('b', ask.seq)] });
+  const guarded = stepOf({ turn: 2, step: 3, calls: [{ id: 'g', name: 'read', arguments: '{"file_path":"c.js"}' }], blocked: ['g'], isError: true, answer: 'Error: already in your context' });
+  const open = stepOf({ turn: 2, step: 4, calls: [readCall('c', ask.seq)], dispatch: false, results: false });
+  const next = stepOf({ turn: 2, step: 5, text: 'the next request, opened with the one before it unanswered' });
+  const late = [
+    toolCall({ turn: 2, step: 4, callId: 'c', name: 'sw_event_read', arguments: JSON.stringify({ seq: ask.seq }) }),
+    toolResult({ turn: 2, step: 4, callId: 'c', text: 'the event text' }),
+    stepEnd({ turn: 2, step: 4 }),
+  ];
+  const log = [...events, ...ordinary.events, ...two.events, ...guarded.events, ...open.events, ...next.events, ...late];
+  const { frames, replays } = liveFrames(log, events.length);
+
+  assert.deepEqual(replays, []);
+  assert.deepEqual([...new Set(frames.slice(1).map(frame => frame.transition))], ['append']);
+});
+
 test('a classification and a bill that do not change replay nothing: an ordinary call\'s tool events, a dispatch that leaves a request unknown, and an answer that frees nothing', () => {
   const { ask, events } = opening();
   const ordinary = stepOf({ turn: 2, step: 1, calls: [{ id: 'file', name: 'read', arguments: '{"file_path":"b.js"}' }], text: 'working' });
   const two = stepOf({ turn: 2, step: 2, calls: [readCall('a', ask.seq), readCall('b', ask.seq)] });
-  const { replays } = liveFrames([...events, ...ordinary.events, ...two.events], events.length);
-  assert.deepEqual(replays, [two.dispatched[1].seq], 'only the dispatch that proves the request replays');
+  const { replays, frames } = liveFrames([...events, ...ordinary.events, ...two.events], events.length);
+  assert.deepEqual(replays, [], 'the dispatch that proves the request replays nothing');
+  assert.deepEqual(verdictsOf(frames), [[ordinary.request.seq, 'other'], [two.request.seq, 'pure']]);
 });
 
 test('a later seal withdraws a call\'s usage and keeps its verdict and its place in the order the share reads', () => {
@@ -778,9 +789,9 @@ test('a later seal withdraws a call\'s usage and keeps its verdict and its place
   const after = stepOf({ turn: 2, step: 4, text: 'after the second seal' });
   const log = [...events, ...post.events, ...work.events, ...later.events, ...second.events, ...after.events];
 
-  const cold = recallDriver().install(log);
-  assert.deepEqual(verdictsOf(cold.batches), [[post.request.seq, 'pure'], [work.request.seq, 'other'], [later.request.seq, 'other'], [after.request.seq, 'other']]);
-  const points = pointsOf([cold]);
+  const cold = coldFrames(log);
+  assert.deepEqual(verdictsOf(cold), [[post.request.seq, 'pure'], [work.request.seq, 'other'], [later.request.seq, 'other'], [after.request.seq, 'other']]);
+  const points = pointsOf(cold);
   assert.equal(points.has(work.request.seq), false, 'the withdrawn call keeps no point');
   near(shareAt(points, after.request), (1 - ALPHA) * (1 - ALPHA) * ALPHA, 'the share runs through the withdrawn calls and the second seal restarts nothing');
 });
@@ -844,4 +855,296 @@ test('progress counts the main calls of the open epoch whether the events came b
     seen.push(live.progress());
   }
   assert.deepEqual(seen.map(({ epoch, calls }) => [epoch, calls]), [[0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [1, 3], [1, 3], [1, 4]]);
+});
+
+// ── The file re-reads the Source judges by their Attribution Records ────────
+// A call of any tool is a recall by the record the surface fixed of it (`completionsOf` states, at the answer of each call, the record `rereadStep` made of it); the logs are the hand-made ones of `test/dsh.recall-file-skill.test.js`.
+
+const mainCallCount = frames => frames.flatMap(frame => frame.batches.flat()).filter(observation => observation.type === 'main-call').length;
+
+test('a file re-read waits as unknown until its answer proves its lines, which replays nothing and adds no main call, and the next main call is the first to read the share', () => {
+  const log = opening({ carrier: PRUNED_CARRIER });
+  const recall = rereadStep({ turn: 2, step: 1, calls: [fileRead('f', 'a.js')] });
+  const next = stepOf({ turn: 2, step: 2, text: 'working' });
+  const all = [...log.events, ...recall.events, ...next.events];
+  const { records } = recall;
+  const seq = recall.request.seq;
+  const keyedAt = event => coldFrames(all.slice(0, all.indexOf(event) + 1));
+
+  assert.deepEqual(verdictsOf(keyedAt(recall.request), records), [[seq, 'unknown']], 'the request waits on its answer');
+  assert.deepEqual(recallsOf(keyedAt(recall.request), records), [[seq, { net: null }]]);
+  assert.deepEqual(verdictsOf(keyedAt(recall.dispatched[0]), records), [[seq, 'unknown']], 'a dispatch does not prove its lines');
+  assert.deepEqual(verdictsOf(keyedAt(recall.answers[0]), records), [[seq, 'pure']]);
+  assert.deepEqual(recallsOf(keyedAt(recall.answers[0]), records), [[seq, { net: 620 }]]);
+  assert.deepEqual(verdictsOf(keyedAt(recall.answers[0])), [[seq, 'other']], 'the same answer with no record is none');
+
+  const driver = recallDriver();
+  const frames = [driver.install(log.events)];
+  driver.drain();
+  for (const event of [...recall.events, ...next.events]) {
+    const frame = driver.feed(event);
+    if (frame !== null) frames.push(frame);
+  }
+  assert.deepEqual(rewindsOf(frames), [], 'the answer replays nothing');
+  assert.equal(mainCallCount(frames), mainCallCount(keyedAt(next.end)), 'the request made one main call');
+  const points = pointsOf(frames, records);
+  assert.equal(shareAt(points, recall.request), undefined, 'the request\'s own point does not read its own verdict');
+  near(shareAt(points, next.request), ALPHA, 'the next main call is the first to read it');
+  assert.deepEqual(shapeOf(points), shapeOf(pointsOf(keyedAt(next.end), records)), 'the Source built live and the one read cold hold the same shares');
+});
+
+test('a pure recall whose bill is unknown stays an ordinary slot of its interval, and one whose bill is known pays it with the next step', () => {
+  const quoted = opening({ carrier: PRUNED_CARRIER });
+  const unquoted = opening({ carrier: PRUNED_CARRIER });
+  delete unquoted.sealed.start.data.quote;
+  const stepsOf = log => {
+    const recall = rereadStep({ turn: 2, step: 1, calls: [fileRead('f', 'a.js')] });
+    const next = stepOf({ turn: 2, step: 2, text: 'working' });
+    return { events: [...log.events, ...recall.events, ...next.events], request: recall.request, next: next.request, records: recall.records };
+  };
+  const [priced, free] = [quoted, unquoted].map(log => {
+    const read = stepsOf(log);
+    return { ...read, points: pointsOf(coldFrames(read.events), read.records) };
+  });
+
+  assert.deepEqual(verdictsOf(coldFrames(free.events), free.records), [[free.request.seq, 'pure'], [free.next.seq, 'other']]);
+  assert.deepEqual(recallsOf(coldFrames(free.events), free.records), [[free.request.seq, { net: null }]]);
+  assert.deepEqual(priced.points.get(priced.next.seq).recall, { priced: 1, net: 620 }, 'the step after it carries its bill');
+  assert.equal(free.points.get(free.next.seq).recall, undefined, 'no bill to price: the call stays an ordinary slot');
+  assert.equal(priced.points.get(priced.request.seq).recall, undefined, 'the request carries no bill of its own');
+  assert.equal(free.points.get(free.request.seq).ordinal, priced.points.get(priced.request.seq).ordinal, 'and counts as a main call all the same');
+});
+
+test('an Epoch clears what the seals pruned and a later seal does not: a re-read of the lines is a recall behind the second seal of an Epoch and none in the Epoch after a clear', () => {
+  const log = opening({ carrier: PRUNED_CARRIER });
+  const post = stepOf({ turn: 2, step: 1, text: 'work' });
+  const second = pricedSeal([post.request], 1);
+  const sameEpoch = rereadStep({ turn: 2, step: 2, calls: [fileRead('f', 'a.js')] });
+  assert.deepEqual(
+    verdictsOf(coldFrames([...log.events, ...post.events, ...second.events, ...sameEpoch.events]), sameEpoch.records).at(-1),
+    [sameEpoch.request.seq, 'pure'],
+    'the second seal prunes nothing and clears nothing',
+  );
+
+  const cleared = clear('amber-falcon', { from: log.ask, to: post.request });
+  const head = stepOf({ turn: 3, step: 1, admit: ['the next task'], text: 'working', usage: tokens(100, 30, 900) });
+  const sealed = pricedSeal([head.admitted[0], head.request], 1);
+  const nextEpoch = rereadStep({ turn: 3, step: 2, calls: [fileRead('g', 'a.js')] });
+  const verdicts = verdictsOf(coldFrames([...log.events, ...post.events, ...cleared.events, ...head.events, ...sealed.events, ...nextEpoch.events]), nextEpoch.records);
+
+  assert.deepEqual(verdicts.at(-1), [nextEpoch.request.seq, 'other'], 'the lines the first Epoch\'s seal pruned are no longer pruned');
+});
+
+test('a log installed whole and one installed as a prefix with the rest fed one event at a time hold the same verdicts and bills, at every cut', () => {
+  const log = opening({ carrier: PRUNED_CARRIER });
+  const mixed = rereadStep({ turn: 2, step: 1, calls: [readCall('e', log.ask.seq), fileRead('f', 'a.js')] });
+  const work = stepOf({ turn: 2, step: 2, text: 'work' });
+  const second = rereadStep({ turn: 2, step: 3, calls: [fileRead('g', 'a.js')] });
+  const all = [...log.events, ...mixed.events, ...work.events, ...second.events];
+  const records = { ...mixed.records, ...second.records };
+  const cold = coldFrames(all);
+
+  assert.deepEqual(verdictsOf(cold, records), [[mixed.request.seq, 'pure'], [work.request.seq, 'other'], [second.request.seq, 'pure']]);
+  for (let cut = 0; cut <= all.length; cut += 1) {
+    const driver = recallDriver();
+    const frames = [driver.install(all.slice(0, cut))];
+    driver.drain();
+    for (const event of all.slice(cut)) {
+      const frame = driver.feed(event);
+      if (frame !== null) frames.push(frame);
+    }
+    assert.deepEqual(verdictsOf(frames, records), verdictsOf(cold, records), `the verdicts of a prefix of ${cut} events`);
+    assert.deepEqual(recallsOf(frames, records), recallsOf(cold, records), `the bills of a prefix of ${cut} events`);
+  }
+});
+
+// ── The lane on the frames ───────────────────────────────────────────────────
+// Each event gives one neutral recall entry, which the measurement source fold keeps and each frame carries without reading: a replace frame the whole lane, a rewind frame the open epoch's, an append frame the entries no frame has carried yet. A receiver applies them by transition, and the lane it holds then is the fold's own at the frame's cut.
+
+// The events of two epochs: a seal, a request proving itself a recall and a second seal in the first, a clear behind them, a seal, a second seal and a request that reads an event back in the second, every step between its start and its end, and the turn's end after the last, an event that makes no frame.
+function laneLog() {
+  const { ask, events } = opening();
+  const two = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq), readCall('b', ask.seq)] });
+  const work = stepOf({ turn: 2, step: 2, text: 'working' });
+  const resealed = pricedSeal([work.request], 1);
+  const cleared = clear('amber-falcon', { from: ask, to: work.request });
+  const second = stepOf({ turn: 3, step: 1, admit: ['the next task'], text: 'working', usage: tokens(100, 30, 900) });
+  const sealed = pricedSeal([second.admitted[0], second.request], 1);
+  const labour = stepOf({ turn: 3, step: 2, text: 'labour' });
+  const resealedTwice = pricedSeal([labour.request], 1);
+  const reread = stepOf({ turn: 3, step: 3, calls: [readCall('c', second.request.seq), readCall('d', second.request.seq)] });
+  const last = stepOf({ turn: 3, step: 4, text: 'last' });
+  return [...events, ...two.events, ...work.events, ...resealed.events, ...cleared.events, ...second.events, ...sealed.events, ...labour.events, ...resealedTwice.events, ...reread.events, ...last.events, turnEnd({ turn: 3 })];
+}
+
+const laneDriver = (options = {}) => createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {}, ...options });
+const seqsOf = lane => lane.map(entry => entry.seq);
+const ascends = lane => lane.every((entry, index) => index === 0 || lane[index - 1].seq < entry.seq);
+
+// The lane the measurement source fold holds after each event of `events`, built the way the driver builds it but with no frame in between: the lane and the open epoch's.
+function laneReference(events) {
+  const fold = createSourceFold();
+  const inputOf = createFoldInputs({ sessionId: SESSION });
+  return events.map((event) => {
+    fold.push(inputOf(event));
+    return { lane: fold.lane(), epochLane: fold.epochLane() };
+  });
+}
+
+// What a receiver holds of the lane once `frame` is applied to what it held: a replace frame sets the whole lane, a rewind frame cuts it back to where the open epoch's begins, which is where its own lane does, and sets that, an append frame adds its entries.
+function receive(held, frame) {
+  if (frame.transition === 'replace') return [...frame.lane];
+  if (frame.transition === 'append') return [...held, ...frame.lane];
+  const from = held.findIndex(entry => entry.seq >= frame.lane[0]?.seq);
+  return [...(from < 0 ? held : held.slice(0, from)), ...frame.lane];
+}
+
+const QUALIFYING = { qualifyCalls: () => true };
+
+test('the install frame carries the entry of every event of the snapshot in seq order, the events that make no batch among them, and a snapshot of none has an empty lane', () => {
+  const log = laneLog();
+  const frame = laneDriver().install(log);
+  assert.deepEqual(seqsOf(frame.lane), log.map(event => event.seq));
+  assert.equal(log.some(event => event.type === 'turn/end'), true, 'the log holds events that make no batch');
+  assert.deepEqual(laneDriver().install([]).lane, []);
+});
+
+test('an entry is plain data: it survives a JSON round trip as it is', () => {
+  const { lane } = laneDriver().install(laneLog());
+  assert.deepEqual(JSON.parse(JSON.stringify(lane)), lane);
+});
+
+// The frames a driver gives the events of `log` behind its first `cut`, as `{ install, frames }` with the frame of each event, null for one that makes none, in log order.
+function streamed(log, cut, options = {}) {
+  const driver = laneDriver(options);
+  const install = driver.install(log.slice(0, cut));
+  driver.drain();
+  return { install, frames: log.slice(cut).map(event => driver.feed(event)) };
+}
+
+test('every frame of a log fed live behind a prefix carries a lane in seq order, whichever way the frame is made and wherever the prefix ends: a rewind frame the open epoch\'s, an append frame the entries no frame carried before it, none repeated and none left out', () => {
+  const log = laneLog();
+  const reference = laneReference(log);
+  for (const options of [{}, QUALIFYING]) {
+    const transitions = new Set();
+    for (let cut = 0; cut <= log.length; cut += 1) {
+      const { install, frames } = streamed(log, cut, options);
+      let held = receive([], install);
+      assert.deepEqual(seqsOf(held), cut === 0 ? [] : seqsOf(reference[cut - 1].lane), `the install frame of a prefix of ${cut} events`);
+      let cutAt = cut - 1;
+      frames.forEach((frame, index) => {
+        if (frame === null) return;
+        const at = cut + index;
+        const context = `the frame of event ${at} behind a prefix of ${cut}`;
+        transitions.add(`${frame.transition}${frame.batches.length === 0 ? ' without a batch' : ''}`);
+        assert.equal(ascends(frame.lane), true, `${context} is in seq order`);
+        const expected = frame.transition === 'rewind' ? reference[at].epochLane : reference[at].lane.slice(held.length);
+        assert.deepEqual(seqsOf(frame.lane), seqsOf(expected), context);
+        held = receive(held, frame);
+        assert.deepEqual(seqsOf(held), seqsOf(reference[at].lane), `the lane a receiver holds after ${context}`);
+        cutAt = at;
+      });
+      if (cutAt >= 0) assert.deepEqual(held, reference[cutAt].lane, `the entries themselves, at the last frame behind a prefix of ${cut}`);
+    }
+    assert.deepEqual([...transitions].sort(), options === QUALIFYING ? ['append', 'append without a batch', 'rewind'] : ['append', 'rewind']);
+  }
+});
+
+test('a rewind frame carries the whole open epoch\'s lane again, the entries it already sent among them, from the entry of the event that opened the epoch: the first epoch\'s from its first event and the second\'s from the checkpoint of the clear', () => {
+  const log = laneLog();
+  const checkpoint = log.find(event => eventFactOf(event).epoch);
+  const rewinds = streamed(log, 1).frames.filter(frame => frame?.transition === 'rewind');
+
+  const byStart = Map.groupBy(rewinds, frame => frame.lane[0].seq);
+  assert.deepEqual([...byStart.keys()], [log[0].seq, checkpoint.seq], 'the epoch no boundary opened begins at the log\'s first event, the next at the checkpoint that opened it');
+  for (const [start, frames] of byStart) {
+    assert.equal(frames.length >= 2, true, 'each epoch is rewound by each of its seals');
+    assert.equal(frames.every(frame => frame.lane.every(entry => entry.seq >= start)), true, 'and holds no entry of an epoch before it');
+    for (const [index, frame] of frames.slice(1).entries()) {
+      assert.deepEqual(seqsOf(frame.lane).slice(0, frames[index].lane.length), seqsOf(frames[index].lane), 'a later rewind of the epoch holds the entries of the one before it again');
+      assert.equal(frame.lane.length > frames[index].lane.length, true, 'and the events since');
+    }
+  }
+});
+
+test('the frames drained from the bootstrap queue carry the lane the live feed gives the same events, and none of the snapshot\'s entries again', () => {
+  const log = laneLog();
+  const cut = Math.floor(log.length / 3);
+  const live = streamed(log, cut).frames.filter(frame => frame !== null);
+
+  const queued = laneDriver();
+  for (const event of log.slice(cut)) assert.equal(queued.feed(event), null);
+  const install = queued.install(log.slice(0, cut));
+  assert.deepEqual(seqsOf(install.lane), log.slice(0, cut).map(event => event.seq), 'the snapshot alone, none of the events queued behind it');
+  const drained = queued.drain();
+  assert.deepEqual(drained, live);
+  assert.equal(drained.length > 3, true);
+  assert.equal(drained[0].lane[0].seq > install.lane.at(-1).seq, true, 'the first frame after the install begins behind it');
+});
+
+test('a prefix installed in part with the rest fed one event at a time and the same prefix installed whole hold the same lane at the cut of every frame the stream sent', () => {
+  const log = laneLog();
+  const reference = laneReference(log);
+  for (const cut of [0, 1, Math.floor(log.length / 3), Math.floor(log.length / 2), log.length - 2]) {
+    const { install, frames } = streamed(log, cut);
+    let held = receive([], install);
+    frames.forEach((frame, index) => {
+      if (frame === null) return;
+      held = receive(held, frame);
+      const whole = laneDriver().install(log.slice(0, cut + index + 1)).lane;
+      assert.deepEqual(held, whole, `the cut of event ${cut + index}, the stream starting at ${cut}`);
+      assert.deepEqual(whole, reference[cut + index].lane);
+    });
+  }
+});
+
+test('events that make no frame at the end of a log leave their entries with the driver: no frame carries them, none is made for them, and the next frame that is made takes them with its own', () => {
+  const log = laneLog();
+  const trailing = log.slice(log.findLastIndex(event => event.type === 'assistant/message') + 1);
+  assert.deepEqual(trailing.map(event => event.type), ['step/end', 'turn/end']);
+  const cut = log.length - trailing.length - 1;
+  const { install, frames } = streamed(log, cut);
+  const sent = [install, ...frames.filter(frame => frame !== null)];
+
+  const held = sent.reduce(receive, []);
+  assert.equal(frames.slice(-trailing.length).every(frame => frame === null), true, 'no frame is made for them');
+  assert.deepEqual(seqsOf(held), log.slice(0, log.length - trailing.length).map(event => event.seq), 'the receiver holds the lane up to the last frame');
+  const delivered = new Set(sent.flatMap(frame => seqsOf(frame.lane)));
+  assert.equal(trailing.some(event => delivered.has(event.seq)), false, 'and none of the trailing entries is in any frame');
+
+  const driver = laneDriver();
+  driver.install(log.slice(0, log.length - trailing.length));
+  driver.drain();
+  for (const event of trailing) assert.equal(driver.feed(event), null);
+  const next = stepOf({ turn: 3, step: 4, text: 'one more' });
+  const frame = driver.feed(next.request);
+  assert.deepEqual(seqsOf(frame.lane), [...trailing, next.request].map(event => event.seq), 'the next frame carries the entries owed and its own event\'s');
+});
+
+test('the events of the bootstrap queue that make no frame at the queue\'s end are owed to the frame after the drain', () => {
+  const log = laneLog();
+  const tail = 2;
+  const cut = Math.floor(log.length / 2);
+  const driver = laneDriver();
+  for (const event of log.slice(cut)) driver.feed(event);
+  driver.install(log.slice(0, cut));
+  const drained = driver.drain();
+  const delivered = new Set(drained.flatMap(frame => seqsOf(frame.lane)));
+  assert.equal(log.slice(-tail).some(event => delivered.has(event.seq)), false);
+  const next = stepOf({ turn: 3, step: 4, text: 'one more' });
+  assert.deepEqual(seqsOf(driver.feed(next.request).lane).slice(0, tail), log.slice(-tail).map(event => event.seq));
+});
+
+test('the lane holds one entry for each event, and the entry of a main call states the usage the reducer admitted for it, a seal\'s withdrawal of the usage from the batches included', () => {
+  const log = laneLog();
+  const frame = laneDriver().install(log);
+  assert.deepEqual(seqsOf(frame.lane), log.map(event => event.seq));
+  const usages = new Map(frame.batches.flat().filter(observation => observation.type === 'usage').map(observation => [observation.sourceOrdinal, observation.usage]));
+  const requests = frame.lane.filter(entry => entry.request !== undefined);
+  assert.deepEqual(requests.map(entry => entry.seq), log.filter(event => event.type === 'assistant/message').map(event => event.seq));
+  assert.equal(requests.some(entry => !usages.has(entry.seq)), true, 'a seal took the usage of some request out of the batches');
+  for (const entry of requests) {
+    assert.equal(typeof entry.request.usage?.cacheRead, 'number', `the usage of the request at ${entry.seq}`);
+    if (usages.has(entry.seq)) assert.equal(entry.request.usage, usages.get(entry.seq), 'the one the batch holds, where it holds one');
+  }
 });

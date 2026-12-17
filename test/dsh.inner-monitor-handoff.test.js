@@ -531,6 +531,19 @@ test('a read message with `paths` lists its files from them alone: a call whose 
   assert.deepEqual(files, [{ path: '/repo/src/a.js', total: 3, runs: [{ offset: 2, lines: [{ number: 2, text: 'two' }] }] }]);
 });
 
+test('a read message whose `paths` are not in the shape of carried evidence lists the files its read calls name, as one with no `paths` does, and the rest of the handoff detail is read as it is', async () => {
+  const load = loaded({ reads: false });
+  const reads = loadReads({ files: [{ path: '/repo/src/a.js', ranges: [{ offset: 1, limit: 1 }], text: '/repo/src/a.js (total lines: 3)\n2: two\n', totalLines: 3, windows: [{ offset: 2, lines: [{ number: 2, text: 'two' }] }] }] });
+  reads.data.source.paths[0].write = 'two';
+  const log = sessionLog([load.payload, reads, load.followUp]);
+
+  const detail = await accessOver(log).access.handoff(SESSION, log[0].seq);
+
+  assert.deepEqual(detail.files, [{ path: '/repo/src/a.js', total: null, runs: [] }]);
+  assert.equal(typeof detail.summary, 'string');
+  assert.equal(typeof detail.followUp, 'string');
+});
+
 test('a read message whose paths carry an empty file lists it with a line count of zero and no lines', async () => {
   const load = loaded({ reads: false });
   const reads = loadReads({ files: [{ path: '/repo/src/empty.js', ranges: [{ offset: 1, limit: 1 }], text: '/repo/src/empty.js (total lines: 0)\n', totalLines: 0, windows: [{ offset: 1, lines: [] }] }] });

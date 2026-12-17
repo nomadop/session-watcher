@@ -48,7 +48,8 @@ describe('build produces CLI artifacts', () => {
     assert.equal(result.status, 0, 'CLI must exit 0 for a no-args (help) invocation');
   });
 
-  it('no dist/lib/cli.js exists (bundled into single file)', () => {
-    assert.ok(!existsSync(join(DIST, 'lib', 'cli.js')));
+  it('no dist/bin/cli.js or dist/bin/replay-server.js exists (bundled into single file)', () => {
+    assert.ok(!existsSync(join(DIST, 'bin', 'cli.js')));
+    assert.ok(!existsSync(join(DIST, 'bin', 'replay-server.js')));
   });
 });

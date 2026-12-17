@@ -3,11 +3,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DRAWER_DEFAULT_WIDTH, DRAWER_MIN_WIDTH, DRAWER_MAX_WIDTH, DRAWER_KEY_STEP, LIST_MIN_WIDTH, PREVIEW_CHARS,
-  costWarningsOf, createViewState, reduceView, isOpen, slotTitleOf, rowIdentity, flattenRows, visibleGroups, previewOf, elapsedOf, formatElapsed, clampDrawerWidth,
+  costWarningsOf, createViewState, reduceView, isOpen, slotTitleOf, rowIdentity, flattenRows as flattenWith, visibleGroups, previewOf, elapsedOf, formatElapsed, clampDrawerWidth,
   displaySegmentOf, contextRangeText, NOT_AVAILABLE, LEAVES_LOADING, LEAVES_FAILED, SHORT_SUMMARY_OUTPUT, FILTER_CATEGORIES, visibleScores,
 } from '../dsh/src/client/monitor-state.js';
-import { settlementsOf } from '../public/lib/compactionEconomics.js';
+import { listWireOf } from '../lib/compaction-wire.js';
 import { attemptRow, slotRow, handoffRow, failedRow, progressRow, paying, rebuilt, clearing, warmed, scoreRow, SUMMARY } from './helpers/dsh-monitor-wire.js';
+
+/** The results the host prices of the attempts and handoffs, as the list reads them from the rows' answer. */
+const computedOf = (attempts, handoffs = []) => {
+  const { payback, settlements } = listWireOf(attempts, handoffs);
+  return { payback, settlements };
+};
+/** The rows over those results; a test of what the rows read of them names its own. */
+const flattenRows = (attempts, slotsByAttempt, state, handoffs = [], turns = {}, scores = [], walletAlerts = [], gates = [], computed = computedOf(attempts, handoffs)) => (
+  flattenWith(attempts, slotsByAttempt, state, handoffs, turns, scores, walletAlerts, gates, computed));
 
 test('a new view state has nothing selected, no choices of its own, the drawer at its default width and the filter listing everything', () => {
   assert.deepEqual(createViewState(), { overrides: {}, selected: null, drawerWidth: DRAWER_DEFAULT_WIDTH, filter: { category: 'all', warned: false } });
@@ -483,7 +492,7 @@ test('the list puts the settlement of a cleared segment right before the continu
   const row = closed[2];
   assert.equal(row.kind, 'settlement');
   assert.equal(row.handoff, handoffs[0], 'it carries the continue it stands before');
-  assert.deepEqual(row.settlement, settlementsOf(attempts, handoffs).get(5));
+  assert.deepEqual(row.settlement, computedOf(attempts, handoffs).settlements[5]);
   const open = flattenRows(attempts, {}, reduceView(createViewState(), { type: 'toggle', handoffId: 5, open: false }), handoffs);
   assert.deepEqual(identities(open), ['attempt:1', 'attempt:2', 'settlement:5', 'handoff:5', 'content:5', 'handoff:7', 'attempt:9'], 'opening the handoff moves the settlement nowhere');
   assert.deepEqual(identities(flattenRows(attempts, {}, createViewState())), ['attempt:1', 'attempt:2', 'attempt:9'], 'with no handoff there is none');
@@ -494,6 +503,26 @@ test('the compactions\' shown status reads the steps a clear cut off, as their p
   const status = handoffs => flattenRows(attempts, {}, createViewState(), handoffs).find(row => row.kind === 'attempt').shownStatus;
   assert.equal(status([]), 'committed');
   assert.equal(status([clearing(5, 1, 2)]), 'paid');
+});
+
+test('the rows price nothing of their own: a compaction is paid where the progress it is given reaches a whole and a settlement row stands where the settlements name its handoff, whatever the attempts hold', () => {
+  // Rows with no price ratio: nothing in them prices to a progress or a settlement.
+  const attempts = [attemptRow(1), attemptRow(2)];
+  const handoffs = [clearing(5, 1, 2)];
+  const settlement = { epoch: 1, count: 2, steps: 3, saved: 10, cost: 5, rows: [] };
+  const given = { payback: { 1: 100, 2: 99 }, settlements: { 5: settlement } };
+  const kinds = (rows, kind) => rows.filter(row => row.kind === kind);
+
+  const priced = flattenWith(attempts, {}, createViewState(), handoffs, {}, [], [], [], given);
+  assert.deepEqual(kinds(priced, 'attempt').map(row => row.shownStatus), ['paid', 'committed']);
+  assert.equal(kinds(priced, 'settlement')[0].settlement, settlement, 'the settlement the list gave, itself');
+  assert.deepEqual(kinds(priced, 'settlement').map(row => row.handoff.id), [5]);
+
+  for (const rows of [flattenWith(attempts, {}, createViewState(), handoffs, {}, [], [], [], { payback: {}, settlements: {} }), flattenWith(attempts, {}, createViewState(), handoffs)]) {
+    assert.deepEqual(kinds(rows, 'attempt').map(row => row.shownStatus), ['committed', 'committed'], 'a progress none was given of is none');
+    assert.deepEqual(kinds(rows, 'settlement'), []);
+  }
+  assert.deepEqual(kinds(flattenWith(attempts, {}, createViewState(), handoffs, {}, [], [], [], { payback: { 1: null }, settlements: {} }), 'attempt').map(row => row.shownStatus), ['committed', 'committed'], 'a progress that is not known is no payback');
 });
 
 // ── The filter and the collapse of every group ────────────────────────────────

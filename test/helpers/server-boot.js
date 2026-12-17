@@ -186,7 +186,7 @@ export function writeMeasuredTranscript(spec = {}) {
  */
 export function composeForTranscript({
   transcriptPath, sessionId = 'test-session', projectId = null, projectRoot = null,
-  pollIntervalMs = 0, projectsRoot = null, ratioOverride = null, disableTelemetrySweep = true,
+  pollIntervalMs = 0, projectsRoot = null, disableTelemetrySweep = true,
   guard = true, cacheTtl = HARNESS_CACHE_TTL, workingTree, persistResourceScores, symbols, onDiagnostic, ...rest
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sw-compose-'));
@@ -206,7 +206,7 @@ export function composeForTranscript({
     watcher: guard ? strictWatcherFacade(watcher) : watcher,
     pollIntervalMs, sessionId, sourceLocator: transcriptPath,
     projectsRoot: projectsRoot ?? dirname(transcriptPath),
-    projectRoot, projectId, stateDir, store, ratioOverride, cacheTtl, disableTelemetrySweep, recordDiagnostics, ...rest,
+    projectRoot, projectId, stateDir, store, cacheTtl, disableTelemetrySweep, recordDiagnostics, ...rest,
   });
   return {
     handle, watcher, store, dir, stateDir, transcriptPath,

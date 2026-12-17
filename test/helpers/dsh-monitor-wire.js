@@ -1,5 +1,6 @@
 // test/helpers/dsh-monitor-wire.js — the answers of the host's `inner-monitor*` endpoints as the client reads them, over the channel's `{ ok, value | error }` envelope.
-// Shared by the tests of the monitor's client stores and pure state, and by those of the views built on them.
+// Shared by the tests of the monitor's client stores and pure state, and by those of the views built on them. The results the host prices (`payback`, `settlements`, `base`, `report`, `curve`, `status`) are made with `lib/compaction-wire.js`, the host's own writer.
+import { answerWireOf, listWireOf } from '../../lib/compaction-wire.js';
 
 /** A successful answer of the channel's call. */
 export const ok = value => ({ ok: true, value });
@@ -42,8 +43,32 @@ export function attemptRow(id, overrides = {}) {
   };
 }
 
-/** The `inner-monitor` answer's value for `attempts`, `handoffs` and `scores`. */
-export const rowsValue = (attempts, handoffs = [], scores = []) => ({ attempts, handoffs, scores });
+/**
+ * The `inner-monitor` answer's value for `attempts`, `handoffs` and `scores`, with the `payback` and `settlements` the host prices of the attempts and handoffs (`listWireOf`).
+ * `listWireOf` over the rows is the host's own writer, so a test that shows the rows' figures reads them from the same one.
+ */
+export const rowsValue = (attempts, handoffs = [], scores = []) => ({ attempts, handoffs, scores, ...listWireOf(attempts, handoffs) });
+
+/** What a channel delivers of `value`: written to JSON and read back, so that a `Map`, an `Infinity` or an object identity does not survive. */
+export const overChannel = value => JSON.parse(JSON.stringify(value));
+
+/** What `monitor.settlementTarget(cut)` hands a page that chooses no target: a reader that has nothing selected and never changes. */
+export const idleTargetReader = () => ({ state: { selected: null, result: null }, select() {}, subscribe: () => () => {} });
+
+/**
+ * The `inner-monitor/settlement` (and `/current`) answer's value for the segment `epoch` as the host sends it: its cut, its calls and its recall activity beside the `base`, `report`, `curve` and `status` that `answerWireOf` prices of the evidence `attempts`, `tailCalls` and `recall`.
+ * A segment with no `activity` has none beside them, as the host's answer for a segment with no committed seal. A given `activity` has `pruned: []` unless it names its own; the host leaves the field out where no row is, which `pruned: undefined` writes. An answer whose figures a test fixes by hand is written out in that test, not made here.
+ */
+export function settlementValue({
+  epoch, attempts, tailCalls, calls = [], cut = { segment: epoch - 1, through: 99 }, recall, activity: given,
+}) {
+  const activity = given === undefined ? undefined : { pruned: [], ...given };
+  return overChannel({
+    epoch, cut, calls, ...(activity === undefined ? {} : { activity }), ...answerWireOf({
+      epoch, attempts, tailCalls, recall, activity,
+    }),
+  });
+}
 
 /** The moment a handoff row is delivered at; its default `createdAt` lies three hours before it. */
 export const HANDOFF_TIME = 100_000_000;
@@ -139,7 +164,7 @@ export const handoffPayload = (row, overrides = {}) => ({
 });
 
 /**
- * The `inner-monitor/call` answer's value for `row`: the row as it stands, the seqs of its facts, the request display with the tool count and, beside it, the definitions of those tools, the response, the usage, the timing, the carrier's B text and the quote, the last two none unless given.
+ * The `inner-monitor/call` answer's value for `row`: the row as it stands, the seqs of its facts, the request display with the tool count and, beside it, the definitions of those tools, the response, the usage, the timing, the carrier's B text, the line view of its writes and prunes and the quote, the last three none unless given.
  * @param {object} row
  * @param {object} [overrides]
  */
@@ -158,6 +183,7 @@ export function callPayload(row, overrides = {}) {
     usage: { folded: row.call.usage, raw: null },
     timing: { attempt: { startedAt: row.startedAt, endedAt: row.endedAt }, call: { startedAt: row.startedAt, endedAt: row.call.endedAt } },
     carried: null,
+    carriedLines: null,
     quote: null,
     ...overrides,
   };

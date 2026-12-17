@@ -354,7 +354,7 @@ test('exactly HISTORY_GREP_ROWS hits are listed with no closing line; one more w
   assert.equal(rows.length, HISTORY_GREP_ROWS);
   assert.equal(rows.some(line => line.includes('hit over 0 ')), false, 'the oldest hit is dropped');
   assert.ok(rows.some(line => line.includes(`hit over ${HISTORY_GREP_ROWS} `)), 'the newest is kept');
-  assert.equal(lines(over).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(over).at(-1), 'cut: more hits not listed; narrow range to list them');
 });
 
 test('block headers, user rows and notes are not counted, and a page over the token budget is not cut for it', async () => {
@@ -381,7 +381,7 @@ test('a single literal opens the older Source only when the newer one has not fi
   const fresh = hitsLog('es-new', HISTORY_GREP_ROWS + 1, { word: 'needle' });
   const opened = [];
   const out = await grep([old, fresh], ['needle'], null, { dialogueSource: countingSource(opened) });
-  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed; narrow range to list them');
   assert.equal(opened.includes('es-old'), false, 'the older Source is never opened');
   assert.deepEqual(blockHeaders(out), [`S2:1-${HISTORY_GREP_ROWS + 2}`]);
 
@@ -390,7 +390,7 @@ test('a single literal opens the older Source only when the newer one has not fi
   const opened2 = [];
   const proven = await grep([old, exact], ['needle'], null, { dialogueSource: countingSource(opened2) });
   assert.ok(opened2.includes('es-old'));
-  assert.equal(lines(proven).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(proven).at(-1), 'cut: more hits not listed; narrow range to list them');
   assert.equal(proven.includes('es-old'), false, 'its hit is not listed');
 
   // Fewer than a page in the newer: the older fills in and there is no cut.
@@ -427,7 +427,7 @@ test('several literals read every member, and a block holding more of the distin
   const fresh = rows.filter(line => / A: alpha new /.test(line));
   assert.equal(fresh.length, HISTORY_GREP_ROWS - 2, 'the newer block is cut where the page is full');
   assert.ok(fresh[0].includes('alpha new 2') && fresh.at(-1).includes(`alpha new ${HISTORY_GREP_ROWS - 1}`), 'its newest rows are the ones kept');
-  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed; narrow range to list them');
   assert.equal(rows.some(line => line.includes('ml-old')), false);
   assert.equal(rowLinesOf(out).filter(line => line.startsWith('S1:')).length, 0, 'the oldest member has fewer literals and the page is full');
 });
@@ -441,7 +441,7 @@ test('blocks with as many of the literals as each other are taken newest first',
   const out = await grep([seed('tie', events, [[1, { u: 'older ask', note: 'o', end: firstEnd }], [firstEnd + 1, { u: 'newer ask', note: 'n', end: firstEnd + 1 + HISTORY_GREP_ROWS }]])], ['alpha', 'beta']);
   assert.equal(rowLinesOf(out).filter(line => / A: beta /.test(line)).length, HISTORY_GREP_ROWS);
   assert.equal(rowLinesOf(out).some(line => / A: alpha /.test(line)), false);
-  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed; narrow range to list them');
   assert.equal(out.includes('no hit in the rows scanned'), false, 'both literals have a hit in the range, listed or not');
 });
 
@@ -555,7 +555,7 @@ test('the search outside the range is held to the row budget, and a miss there s
   ]);
   const out = await grep([seed('bud-cap', events, [[1, { u: 'ask one', note: 'a', end: 2 }], [3, { u: 'ask two', note: 'b', end: 3 + HISTORY_GREP_ROWS + 1 }]])], ['mark'], 'S1:2');
   assert.equal(rowLinesOf(out).filter(line => / A: mark /.test(line)).length, HISTORY_GREP_ROWS);
-  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed; narrow range to list them');
 });
 
 test('the range that is found to hold a hit is not searched wider, and one that is a whole member has nothing outside it', async () => {
@@ -804,7 +804,7 @@ test('hits past the argument limit of a call are collected, several literals', a
   const out = await grep([seed('huge', events, [[1, { u: 'ask many', note: 'many', end: count + 1 }]])], ['alpha', 'beta']);
   assert.equal(rowLinesOf(out).filter(line => / A: /.test(line)).length, HISTORY_GREP_ROWS);
   assert.equal(lines(out).at(-1), 'no hit in the rows scanned: "beta"');
-  assert.ok(lines(out).includes('cut: more hits not listed'));
+  assert.ok(lines(out).includes('cut: more hits not listed; narrow range to list them'));
 });
 
 // ── The notes are searched with the log ────────────────────────────────────────
@@ -895,10 +895,10 @@ test('a note that holds the literal is one hit however many literals it holds: a
   assert.equal(both.includes('cut:'), false, 'the note holds two of the literals and is one hit');
   const over = hitNoteLog('count-over', HISTORY_GREP_ROWS);
   const cut = await grep(over.lineage, ['hit']);
-  assert.equal(lines(cut).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(cut).at(-1), 'cut: more hits not listed; narrow range to list them');
   assert.equal(rowLinesOf(cut).filter(line => / A: /.test(line)).length, HISTORY_GREP_ROWS, 'every row is listed, the oldest hit is the note');
   assert.equal(noteLineOf(cut), `| ${truncateToTokens(over.note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP)}${truncationMarker(over.note.length)}`, 'a note that is not a hit of the page is the preview from its start');
-  assert.equal(lines(await grep(over.lineage, ['hit', 'zeta'])).at(-1), 'cut: more hits not listed', 'several literals count the note as a hit too');
+  assert.equal(lines(await grep(over.lineage, ['hit', 'zeta'])).at(-1), 'cut: more hits not listed; narrow range to list them', 'several literals count the note as a hit too');
 });
 
 test('one literal takes the hits newest first, the note of a block among them by its key: the note of an older block is the hit not taken', async () => {
@@ -913,7 +913,7 @@ test('one literal takes the hits newest first, the note of a block among them by
     [1, { u: 'older ask', note: 'older note holds the needle', end: 2 }], [3, { u: 'newer ask', note: 'newer note', end: 3 + HISTORY_GREP_ROWS }],
   ])];
   const out = await grep(lineage, ['needle']);
-  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed; narrow range to list them');
   assert.deepEqual(blockHeaders(out), [`S1:3-${3 + HISTORY_GREP_ROWS}`]);
   assert.equal(rowLinesOf(out).filter(line => / A: needle /.test(line)).length, HISTORY_GREP_ROWS);
 });
@@ -924,7 +924,7 @@ test('a note hit proves the cut where the newer Source holds a page of rows, and
   const newer = seed('note-cut-new', events, [[1, { u: 'ask note-cut-new', note: 'the note holds the needle', end: HISTORY_GREP_ROWS + 1 }]]);
   const opened = [];
   const out = await grep([older, newer], ['needle'], null, { dialogueSource: countingSource(opened) });
-  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed; narrow range to list them');
   assert.deepEqual([...new Set(opened)], ['note-cut-new'], 'the older Source is never opened');
   assert.equal(noteLineOf(out), '| the note holds the needle', 'the note is a hit not listed, a short note shows as it is');
 });
@@ -944,7 +944,7 @@ test('several literals count the literals a note holds into its block: a block h
   assert.ok(rowLinesOf(out).includes('S1:2 A: alpha old'));
   assert.ok(noteLineOf(out).startsWith('| …') && noteLineOf(out).includes(' beta '));
   assert.equal(rowLinesOf(out).filter(line => / A: alpha new /.test(line)).length, HISTORY_GREP_ROWS - 2, 'the newer block is cut by the two hits of the older');
-  assert.equal(lines(out).at(-1), 'cut: more hits not listed');
+  assert.equal(lines(out).at(-1), 'cut: more hits not listed; narrow range to list them');
 });
 
 test('a range takes the rows strictly and the notes of the blocks that meet it: the note of a block the range only touches is a hit, a block it does not reach is not', async () => {

@@ -3,11 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMonitorStores } from '../dsh/src/client/monitor-store.js';
 import {
-  ok, fail, UNAVAILABLE_REPLY, attemptRow, rowsValue, handoffRow, handoffPayload, callPayload, slotsValue, slotRow, slotValue, scoreRow, scorePayload,
+  ok, fail, UNAVAILABLE_REPLY, attemptRow, rowsValue, settlementValue, handoffRow, handoffPayload, callPayload, slotsValue, slotRow, slotValue, scoreRow, scorePayload,
 } from './helpers/dsh-monitor-wire.js';
 
 // A macrotask hop drains every pending promise continuation.
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+// The ready result of a rows read that answered `rowsValue(attempts, handoffs, scores)`: its lists, and the progress and settlements the host priced beside them.
+const readyRows = (attempts, handoffs = [], scores = []) => ({ kind: 'ready', ...rowsValue(attempts, handoffs, scores), gates: [], walletAlerts: [] });
 
 /**
  * A channel call that logs each request and answers `answer(endpoint, payload)`: an Error rejects, anything else resolves.
@@ -57,12 +60,12 @@ test('a rows handle is unread before its first read, reads when subscribed witho
   assert.deepEqual(heard, [], 'a new subscriber reads the result first');
   assert.deepEqual(host.log, [{ endpoint: 'inner-monitor', payload: { sessionId: 's1' } }], 'a subscription reads');
   await flush();
-  assert.deepEqual(rows.result, { kind: 'ready', attempts, handoffs: [], scores: [], gates: [], walletAlerts: [] });
+  assert.deepEqual(rows.result, readyRows(attempts));
   const expected = [
     { kind: 'unavailable' },
     { kind: 'unreachable', message: 'the log could not be read' },
     { kind: 'unreachable', message: 'transport down' },
-    { kind: 'ready', attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] },
+    readyRows([]),
   ];
   for (const result of expected) {
     unsubscribe();
@@ -70,7 +73,7 @@ test('a rows handle is unread before its first read, reads when subscribed witho
     await flush();
     assert.deepEqual(rows.result, result);
   }
-  assert.deepEqual(heard, [{ kind: 'ready', attempts, handoffs: [], scores: [], gates: [], walletAlerts: [] }], 'an unsubscribed listener hears nothing more');
+  assert.deepEqual(heard, [readyRows(attempts)], 'an unsubscribed listener hears nothing more');
 });
 
 test('a success without an attempts list is unreachable and not ready', async () => {
@@ -87,7 +90,7 @@ test('for answers the same handles for one session, and a frame reads that sessi
   const stores = createMonitorStores({ call: host.call });
   assert.equal(stores.for('s1'), stores.for('s1'), 'one store per session');
   assert.notEqual(stores.for('s1'), stores.for('s2'));
-  assert.deepEqual(Object.keys(stores.for('s1')).sort(), ['readCurrentFiles', 'readCurrentSettlement', 'resource', 'rows', 'settlementTarget']);
+  assert.deepEqual(Object.keys(stores.for('s1')).sort(), ['readCurrentFiles', 'readCurrentSettlement', 'resource', 'rows', 'settlementPruned', 'settlementTarget']);
   const sessionsRead = () => host.log.map(({ payload }) => payload.sessionId);
   const unsubscribe = stores.for('s1').rows.subscribe(() => {});
   stores.for('s2').rows.subscribe(() => {});
@@ -111,15 +114,21 @@ test('for answers the same handles for one session, and a frame reads that sessi
 });
 
 test('one-shot current settlement reads distinguish an unavailable session, transport failure and incomplete reply', async () => {
-  const whole = { epoch: 2, attempts: [], tailCalls: 0, calls: [], cut: { segment: 1, through: 9 }, activity: { covered: true, judged: 0, pure: 0, targets: [] } };
-  const answers = [UNAVAILABLE_REPLY, new Error('transport down'), ok({ epoch: 1, attempts: [], tailCalls: 0 }), ok(whole)];
+  const whole = settlementValue({ epoch: 2, attempts: [], tailCalls: 0, calls: [], cut: { segment: 1, through: 9 }, activity: { covered: true, judged: 0, pure: 0, targets: [] } });
+  const { base: _base, ...withoutBase } = whole;
+  const { status: _status, ...withoutStatus } = whole;
+  const { calls: _calls, ...withoutCalls } = whole;
+  const answers = [UNAVAILABLE_REPLY, new Error('transport down'), ok(withoutBase), ok(withoutStatus), ok(withoutCalls), ok({ epoch: 1, attempts: [], tailCalls: 0, calls: [] }), ok(whole)];
   const host = channel(() => answers.shift());
   const { readCurrentSettlement } = createMonitorStores({ call: host.call }).for('s1');
 
   assert.deepEqual(await readCurrentSettlement(), { kind: 'unavailable' });
   assert.deepEqual(await readCurrentSettlement(), { kind: 'unreachable', message: 'transport down' });
-  assert.equal((await readCurrentSettlement()).kind, 'unreachable', 'a snapshot without its calls cannot be displayed');
-  assert.deepEqual(await readCurrentSettlement(), { kind: 'ready', value: whole }, 'the answer whole: the pricing inputs, the calls, the cut and the recall activity, which the two drawers read alike');
+  assert.equal((await readCurrentSettlement()).kind, 'unreachable', 'an answer without its base cannot be displayed');
+  assert.equal((await readCurrentSettlement()).kind, 'unreachable', 'nor one without its status');
+  assert.equal((await readCurrentSettlement()).kind, 'unreachable', 'nor one without its calls');
+  assert.equal((await readCurrentSettlement()).kind, 'unreachable', 'nor one that holds the evidence and none of the results');
+  assert.deepEqual(await readCurrentSettlement(), { kind: 'ready', value: whole }, 'the answer whole: the results the host priced, the calls, the cut and the recall activity, which the two drawers read alike');
 });
 
 // ── The text of one recall target ────────────────────────────────────────────
@@ -220,6 +229,62 @@ test('another cut is another reader: a choice of one is read for its own cut and
   assert.equal(first.state.result.value.text, 'text of 1');
 });
 
+const PRUNED = { carrier: 41, file: 0, path: '/w/a.js', tier: 'S', lines: [{ number: 3, text: 'let a = 1;' }] };
+
+test('a pruned reader reads nothing until a file row is chosen, and asks the host once for each choice, by the row\'s carrier and place, for the session and cut it was made for', async () => {
+  const host = manual();
+  const reader = createMonitorStores({ call: host.call }).for('s1').settlementPruned(CUT);
+  const heard = [];
+  reader.subscribe(() => heard.push(reader.state));
+
+  assert.deepEqual(reader.state, { selected: null, result: null });
+  assert.deepEqual(host.held, [], 'no choice, no read');
+  reader.select('file:41:0', { carrier: 41, file: 0 });
+  reader.select('file:41:0', { carrier: 41, file: 0 });
+
+  assert.equal(host.held.length, 1, 'the same choice is one read');
+  assert.deepEqual([host.held[0].endpoint, host.held[0].payload], ['inner-monitor/settlement/pruned', { sessionId: 's1', segment: 1, through: 99, carrier: 41, file: 0 }]);
+  assert.deepEqual(reader.state, { selected: 'file:41:0', result: null }, 'pending');
+  await settle(host, ok(PRUNED));
+  assert.deepEqual(reader.state, { selected: 'file:41:0', result: { kind: 'ready', value: PRUNED } });
+  assert.deepEqual(heard.map(({ selected, result }) => [selected, result?.kind ?? null]), [['file:41:0', null], ['file:41:0', 'ready']]);
+});
+
+test('a pruned choice made while another is read, a choice of nothing and a return to the same row leave the answer of a read no longer wanted nowhere and read the returned row again', async () => {
+  const host = manual();
+  const reader = createMonitorStores({ call: host.call }).for('s1').settlementPruned(CUT);
+  reader.select('file:41:0', { carrier: 41, file: 0 });
+  reader.select('file:77:1', { carrier: 77, file: 1 });
+  await settle(host, ok({ ...PRUNED, carrier: 77, file: 1 }), 1);
+  await settle(host, ok(PRUNED), 0);
+  assert.deepEqual([reader.state.selected, reader.state.result.value.carrier], ['file:77:1', 77], 'the first answer, late, applies nothing');
+
+  reader.select('file:41:0', { carrier: 41, file: 0 });
+  reader.select(null);
+  reader.select('file:41:0', { carrier: 41, file: 0 });
+  assert.deepEqual(host.held.map(({ payload }) => payload.carrier), [41, 41], 'leaving the row and coming back reads it again');
+  await settle(host, ok({ ...PRUNED, text: 'the answer of the first visit' }), 0);
+  assert.deepEqual(reader.state, { selected: 'file:41:0', result: null }, 'the answer of the visit that was left is dropped');
+  await settle(host, ok(PRUNED));
+  assert.deepEqual(reader.state, { selected: 'file:41:0', result: { kind: 'ready', value: PRUNED } });
+});
+
+test('a pruned read that fails is a result of the choice, never an exception: not the owner, not a pruned row at that cut, an unavailable monitor and a transport failure', async () => {
+  const answers = [fail('forbidden', 'Only the owner'), fail('inner_monitor_not_recalled', 'not a row'), UNAVAILABLE_REPLY, new Error('transport down')];
+  const host = channel(() => answers.shift());
+  const reader = createMonitorStores({ call: host.call }).for('s1').settlementPruned(CUT);
+  const kinds = [];
+  for (const file of [0, 1, 2, 3]) {
+    reader.select(`file:41:${file}`, { carrier: 41, file });
+    await flush();
+    kinds.push(reader.state.result);
+  }
+
+  assert.deepEqual(kinds, [
+    { kind: 'unreachable', message: 'Only the owner' }, { kind: 'unreachable', message: 'not a row' }, { kind: 'unavailable' }, { kind: 'unreachable', message: 'transport down' },
+  ]);
+});
+
 test('a read that fails is a result of the choice, never an exception: not the owner, not a target at that cut, an unavailable monitor and a transport failure', async () => {
   const answers = [fail('forbidden', 'Only the owner'), fail('inner_monitor_not_recalled', 'not a target'), UNAVAILABLE_REPLY, new Error('transport down')];
   const host = channel(() => answers.shift());
@@ -247,10 +312,10 @@ test('signals that arrive while a rows read is in flight cost one more read, and
   assert.equal(host.held.length, 1, 'one read in flight');
   await settle(host, ok(rowsValue([attemptRow(1)])));
   assert.equal(host.held.length, 1, 'the signals that arrived meanwhile cost one more read');
-  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1)], handoffs: [], scores: [], gates: [], walletAlerts: [] });
+  assert.deepEqual(rows.result, readyRows([attemptRow(1)]));
   await settle(host, ok(rowsValue([attemptRow(1), attemptRow(2)])));
   assert.equal(host.held.length, 0);
-  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1), attemptRow(2)], handoffs: [], scores: [], gates: [], walletAlerts: [] });
+  assert.deepEqual(rows.result, readyRows([attemptRow(1), attemptRow(2)]));
   assert.equal(heard.length, 2, 'the subscriber hears each completed read');
 });
 
@@ -262,7 +327,7 @@ test('a rows read in flight when the last subscriber leaves still sets the resul
   stores.signal('s1');
   unsubscribe();
   await settle(host, ok(rowsValue([attemptRow(1)])));
-  assert.deepEqual(rows.result, { kind: 'ready', attempts: [attemptRow(1)], handoffs: [], scores: [], gates: [], walletAlerts: [] });
+  assert.deepEqual(rows.result, readyRows([attemptRow(1)]));
   assert.equal(host.held.length, 0);
 });
 
@@ -743,11 +808,25 @@ test('the rows hold the handoffs the host answers beside its attempts, none wher
   const withHandoffs = createMonitorStores({ call: channel(() => ok(rowsValue(attempts, handoffs))).call }).for('s1').rows;
   withHandoffs.subscribe(() => {});
   await flush();
-  assert.deepEqual(withHandoffs.result, { kind: 'ready', attempts, handoffs, scores: [], gates: [], walletAlerts: [] });
+  assert.deepEqual(withHandoffs.result, readyRows(attempts, handoffs));
   const old = createMonitorStores({ call: channel(() => ok({ attempts })).call }).for('s1').rows;
   old.subscribe(() => {});
   await flush();
-  assert.deepEqual(old.result, { kind: 'ready', attempts, handoffs: [], scores: [], gates: [], walletAlerts: [] });
+  assert.deepEqual(old.result, { kind: 'ready', attempts, handoffs: [], scores: [], gates: [], walletAlerts: [], payback: {}, settlements: {} });
+});
+
+test('the rows hold the progress of the compactions and the settlements of the segments the host priced, as they were sent and not priced again, and none where a host sends none', async () => {
+  // Figures no attempt or handoff row prices to: what the rows hold is what the host sent.
+  const sent = { payback: { 1: 100 }, settlements: { 5: { epoch: 1, count: 1, steps: 3, saved: 6, cost: 2, rows: [] } } };
+  const attempts = [attemptRow(1)];
+  const { rows } = createMonitorStores({ call: channel(() => ok({ ...rowsValue(attempts), ...sent })).call }).for('s1');
+  rows.subscribe(() => {});
+  await flush();
+  assert.deepEqual([rows.result.payback, rows.result.settlements], [sent.payback, sent.settlements]);
+  const none = createMonitorStores({ call: channel(() => ok({ attempts })).call }).for('s1').rows;
+  none.subscribe(() => {});
+  await flush();
+  assert.deepEqual([none.result.payback, none.result.settlements], [{}, {}]);
 });
 
 test('a handoff resource reads the rows first, then the handoff endpoint with the handoff it names, and holds the endpoint\'s complete payload', async () => {
@@ -829,14 +908,14 @@ test('the rows hold the calibrations the host answers beside its attempts and ha
   session.rows.subscribe(() => {});
   detail.subscribe(() => {});
   await flush();
-  assert.deepEqual(session.rows.result, { kind: 'ready', attempts: [attemptRow(1)], handoffs: [], scores, gates: [], walletAlerts: [] });
+  assert.deepEqual(session.rows.result, { ...readyRows([attemptRow(1)]), scores });
   assert.deepEqual(host.log.filter(entry => entry.endpoint === SCORE), [{ endpoint: SCORE, payload: { sessionId: 's1', score: 7 } }]);
   assert.deepEqual(detail.result, { kind: 'ready', value: scorePayload(scoreRow(7)) });
 
   const old = createMonitorStores({ call: channel(() => ok({ attempts: [] })).call }).for('s1').rows;
   old.subscribe(() => {});
   await flush();
-  assert.deepEqual(old.result, { kind: 'ready', attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [] });
+  assert.deepEqual(old.result, { kind: 'ready', attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [], payback: {}, settlements: {} });
 });
 
 test('a calibration in flight is read again at every signal and one settled is read once for its status and revision: the row that closes moves the detail to its end', async () => {

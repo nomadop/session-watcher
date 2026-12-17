@@ -7,6 +7,10 @@ description: "Use when the user provides a handoff token, asks to resume or cont
 
 Restore a previous session's handoff package into context so work can resume.
 
+## Before loading
+
+A handoff is loaded into a session that has done no work yet. If this session has already made tool calls or changed files for a task, do not call `load_handoff`: tell the user to load the handoff in a fresh session, and stop.
+
 ## Steps
 
 1. **Load the handoff.** Resolve a token from the skill `args`, from the user's message, or from the host's own handoff notice, which names pending handoffs by token: the Claude Code SessionStart hook's additionalContext. Then call the `load_handoff` tool, whose schema carries the three ways in.

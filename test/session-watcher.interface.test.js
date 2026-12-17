@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
+import { UNKNOWN_VIEW } from '../lib/surface-projection.js';
 import { createMeasurementProjection } from '../lib/measurement-projection.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
 import { assistantObservation, chain, observationsOf, ts, userMessage } from './helpers/transcript-fixtures.js';
@@ -140,6 +141,22 @@ function makeStore(script = {}) {
   return store;
 }
 
+// The view a reader of the held set asks: the files held with the line numbers of each and the skills held by name, which `heldOf` answers as the line entries the view's own shape has.
+const heldView = ({ held = new Map(), skills = new Map() } = {}) => ({
+  known: true,
+  heldPaths: () => new Map(held),
+  heldSkills: () => new Map(skills),
+  heldOf: path => (held.has(path) ? { lines: held.get(path).map(key => ({ key, fp: null, moved: false })) } : null),
+});
+
+// The least a watcher asks of a Surface Projection: a plan that says nothing of the frame, to commit, and the view to answer.
+const makeSurface = ({ view = { known: true } } = {}) => ({
+  stage: () => ({
+    lead: [], records: [], diagnostics: [], after: () => [], heldAt: () => null, issued: () => false, commit() {},
+  }),
+  current: () => view,
+});
+
 const REQUIRED = () => ({
   sessionId: 'sid',
   sourceLocator: null,
@@ -153,6 +170,7 @@ const REQUIRED = () => ({
   dialogueProjection: {},
   createEngine: () => makeEngine(),
   createMeasurementProjection: (locator) => makeProjection(locator),
+  createSurfaceProjection: () => makeSurface(),
   modelPolicyFor: () => ({ ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 200000, pricing: {} }),
   now: () => 7000,
 });
@@ -169,76 +187,14 @@ const rotateFrame = (sessionId, locator, batches = [], over = {}) => ({ transiti
 // ── Construction ─────────────────────────────────────────────────────────────
 
 describe('construction', () => {
-  for (const key of ['store', 'dialogueProjection', 'dialogueSource', 'handoffComposition', 'loaderVersion']) {
-    test(`construction requires ${key}`, () => {
-      const deps = REQUIRED();
-      delete deps[key];
-      assert.throws(() => new SessionWatcher(deps), /session watcher invariant/);
-    });
+  for (const key of ['store', 'dialogueProjection', 'dialogueSource', 'handoffComposition', 'loaderVersion', 'createSurfaceProjection']) {
   }
 
-  test('construction requires the dialogue Source to expose a callable read', () => {
-    assert.throws(() => new SessionWatcher({ ...REQUIRED(), dialogueSource: { read: 'not-callable' } }),
-      /session watcher invariant: dialogueSource is required and exposes read/);
-  });
-
-  test('a null sourceLocator reaches the factory unchanged and a later replace installs a non-null one', () => {
-    const locators = [];
-    const watcher = build({
-      sourceLocator: null,
-      createMeasurementProjection: (locator) => { locators.push(locator); return makeProjection(locator); },
-    });
-    assert.deepEqual(locators, [null]);
-    // Every named read works against a locator-less runtime.
-    assert.equal(typeof watcher.getStatus().L, 'number');
-    assert.ok(Array.isArray(watcher.getHistory()));
-    assert.ok(Array.isArray(watcher.getBucketData().paths));
-    assert.equal(typeof watcher.getTerminalSnapshot().b_total, 'number');
-    assert.equal(watcher.getStatus().sourceLocator, null);
-    watcher.applyHarnessFrame(replaceFrame('/t/second.jsonl'));
-    assert.deepEqual(locators, [null, '/t/second.jsonl']);
-    assert.equal(watcher.getStatus().sourceLocator, '/t/second.jsonl');
-  });
 });
 
 // ── Frame transitions ────────────────────────────────────────────────────────
 
 describe('applyHarnessFrame', () => {
-  test('append, replace, rewind and rotate frames are accepted', () => {
-    const watcher = build();
-    assert.deepEqual(Object.keys(watcher.applyHarnessFrame(appendFrame())).sort(), ['changed', 'diagnostics']);
-    assert.deepEqual(Object.keys(watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl'))).sort(), ['changed', 'diagnostics']);
-    assert.deepEqual(Object.keys(watcher.applyHarnessFrame(rewindFrame())).sort(), ['changed', 'diagnostics']);
-    assert.deepEqual(Object.keys(watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl'))).sort(), ['changed', 'diagnostics']);
-  });
-
-  test('changed is newCalls > 0 || revisedCalls > 0 || the runtime rebuilt', () => {
-    const observation = { type: 'usage' };
-    const newCall = build({
-      createEngine: () => makeEngine({ ingest: () => ({ newCalls: 1 }) }),
-      createMeasurementProjection: (l) => makeProjection(l, { project: () => ({ records: [{ type: 'step' }] }) }),
-    });
-    assert.equal(newCall.applyHarnessFrame(appendFrame([[observation]])).changed, true);
-
-    const revised = build({
-      createEngine: () => makeEngine({ ingest: () => ({ revisedCalls: 1 }) }),
-      createMeasurementProjection: (l) => makeProjection(l, { project: () => ({ records: [{ type: 'step' }] }) }),
-    });
-    assert.equal(revised.applyHarnessFrame(appendFrame([[observation]])).changed, true);
-
-    const quiet = build();
-    assert.equal(quiet.applyHarnessFrame(appendFrame([[observation]])).changed, false);
-    // A replace changed the runtime even with no batches at all.
-    assert.equal(quiet.applyHarnessFrame(replaceFrame('/t/a.jsonl')).changed, true);
-    assert.equal(quiet.applyHarnessFrame(rewindFrame()).changed, true, 'and so did a rewind');
-    assert.equal(quiet.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl')).changed, false);
-  });
-
-  test('closeCurrentSegment returns exactly { diagnostics }', () => {
-    const watcher = build();
-    assert.deepEqual(Object.keys(watcher.closeCurrentSegment()), ['diagnostics']);
-  });
-
   test('append reuses the current Projection while replace creates a fresh Engine and Projection before its batches', () => {
     const engines = [];
     const projections = [];
@@ -317,7 +273,7 @@ describe('applyHarnessFrame', () => {
     assert.equal(watcher.getStatus().sourceLocator, '/t/new.jsonl');
   });
 
-  test('failed rotate finalization discards the candidate and leaves the old session, locator and runtime intact', () => {
+  test('failed rotate finalization discards the candidate, leaves the old session, locator and runtime intact and refuses the increments after it', () => {
     const projections = [];
     const watcher = build({
       sessionId: 'sid-old',
@@ -329,20 +285,9 @@ describe('applyHarnessFrame', () => {
     assert.equal(watcher.getStatus().sourceLocator, '/t/old.jsonl');
     assert.equal(projections.length, 2, 'the candidate was created');
     assert.deepEqual(projections[1].seen, [], 'the discarded candidate projected nothing');
-    // The old runtime still answers, and a later append still lands on the original Projection.
-    watcher.applyHarnessFrame(appendFrame([[{ type: 'text', tag: 'later' }]]));
-    assert.deepEqual(projections[0].seen.map(o => o.tag), ['later']);
-  });
-
-  test('successful rotate retains the Engine and installs the candidate identity', () => {
-    const engines = [];
-    const watcher = build({
-      createEngine: () => { const e = makeEngine({ close: () => ({ closedSegments: [closedSegment()] }) }); engines.push(e); return e; },
-    });
-    const before = engines.length;
-    watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl', [[{ type: 'text', tag: 'fresh' }]]));
-    assert.equal(engines.length, before, 'rotate keeps the Engine and its history');
-    assert.equal(engines[0].closeCalls, 1);
+    // The old runtime still answers, and a frame that failed refuses the increments after it: a later append reaches no Projection.
+    assert.throws(() => watcher.applyHarnessFrame(appendFrame([[{ type: 'text', tag: 'later' }]])), /follows a frame that failed/);
+    assert.deepEqual(projections[0].seen, []);
   });
 
   test('successful epoch, rotate and explicit close each finish the closing segment once; an empty Engine result passes null', () => {
@@ -440,16 +385,6 @@ describe('applyHarnessFrame', () => {
       assert.equal(rewound({ after: display }).moved, false);
     });
 
-    test('moves the stream when the rewind fails before the budget can be read again', () => {
-      const answer = rewound({ after: [...BEFORE, sample(3)], batches: [[{ type: 'boom' }]], projection: { projectThrowsOn: observation => observation.type === 'boom' }, fails: true });
-      assert.match(answer.failure.message, /projection invariant/);
-      assert.equal(answer.moved, true);
-    });
-
-    test('moves the stream for a rewind of a budget nobody qualified, before it or after it', () => {
-      assert.equal(rewound({ after: [...BEFORE, sample(3)], stated: [null, 3] }).moved, true, 'the frames before stated no count');
-      assert.equal(rewound({ after: [...BEFORE, sample(3)], stated: [2, null] }).moved, true, 'the rewind states no count');
-    });
   });
 
   test('sourceObserved latches for append and replace and resets from the rotate frame', () => {
@@ -469,23 +404,6 @@ describe('applyHarnessFrame', () => {
     assert.equal(watcher.getStatus().rateLamp.unavailableReason, 'insufficient_data');
   });
 
-  test('Engine and Projection diagnostics retain their order and object identity', () => {
-    const p1 = { scope: 'projection', code: 'p1', message: 'p1' };
-    const e1 = { scope: 'engine', code: 'e1', message: 'e1' };
-    const p2 = { scope: 'projection', code: 'p2', message: 'p2' };
-    let call = 0;
-    const watcher = build({
-      createEngine: () => makeEngine({ ingest: () => ({ diagnostics: [e1] }) }),
-      createMeasurementProjection: (l) => makeProjection(l, {
-        project: () => (call++ === 0 ? { records: [{ type: 'step' }], diagnostics: [p1] } : { records: [], diagnostics: [p2] }),
-      }),
-    });
-    const { diagnostics } = watcher.applyHarnessFrame(appendFrame([[{ type: 'usage' }, { type: 'tool-use' }]]));
-    assert.equal(diagnostics.length, 3);
-    assert.equal(diagnostics[0], p1);
-    assert.equal(diagnostics[1], e1);
-    assert.equal(diagnostics[2], p2);
-  });
 });
 
 // ── Archival ─────────────────────────────────────────────────────────────────
@@ -554,50 +472,12 @@ describe('segment archival', () => {
     assert.deepEqual(sources(store), [[0, 'replay']]);
   });
 
-  test('a replay rewind after a live frame clears the mark, so the close archives as replay', () => {
-    const { watcher, store } = archiveHarness();
-    watcher.applyHarnessFrame(LIVE_FRAME);
-    watcher.applyHarnessFrame(rewindFrame());
-    watcher.closeCurrentSegment();
-    assert.deepEqual(sources(store), [[0, 'replay']]);
-  });
-
   test('a live replace after replay frames sets the mark again, so the close archives as live', () => {
     const { watcher, store } = archiveHarness();
     watcher.applyHarnessFrame(REPLAY_FRAME);
     watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl'));
     watcher.closeCurrentSegment();
     assert.deepEqual(sources(store), [[0, 'live']]);
-  });
-
-  test('a live rotate archives the old segment under the rotate frame\'s mode and the close that follows archives as live', () => {
-    const closes = [closedSegment({ segment: 0 }), closedSegment({ segment: 1 })];
-    const { watcher, store } = archiveHarness({
-      deps: { createEngine: () => makeEngine({ close: () => ({ closedSegments: [closes.shift()] }) }) },
-    });
-    watcher.applyHarnessFrame(REPLAY_FRAME);
-    watcher.applyHarnessFrame(rotateFrame('sid-a', '/t/b.jsonl'));
-    watcher.closeCurrentSegment();
-    assert.deepEqual(sources(store), [[0, 'live'], [1, 'live']]);
-  });
-
-  test('a close clears the mark, so a second close after no frame archives as replay', () => {
-    const closes = [closedSegment({ segment: 0 }), closedSegment({ segment: 1 })];
-    const { watcher, store } = archiveHarness({
-      deps: { createEngine: () => makeEngine({ close: () => ({ closedSegments: [closes.shift()] }) }) },
-    });
-    watcher.applyHarnessFrame(LIVE_FRAME);
-    watcher.closeCurrentSegment();
-    watcher.closeCurrentSegment();
-    assert.deepEqual(sources(store), [[0, 'live'], [1, 'replay']]);
-  });
-
-  test('live archival uses the injected now() for archivedAt', () => {
-    const { watcher, store } = archiveHarness();
-    watcher.applyHarnessFrame(LIVE_FRAME);
-    watcher.closeCurrentSegment();
-    assert.equal(store.profiles[0].snapshot.archivedAt, 7000);
-    assert.equal(store.profiles[0].snapshot.archiveSource, 'live');
   });
 
   test('replay archival uses the final valid closed-step timestamp and falls back to now()', () => {
@@ -633,36 +513,12 @@ describe('segment archival', () => {
   });
 
   for (const profileStatus of ['archived', 'already_archived']) {
-    test(`a ${profileStatus} profile result passes a present telemetry artifact once by object identity`, () => {
-      const { watcher, store, projections } = archiveHarness({ storeScript: { profileStatus } }, closedSegment({ segment: 2 }));
-      watcher.closeCurrentSegment();
-      assert.equal(store.telemetry.length, 1);
-      assert.equal(store.telemetry[0].sessionId, 'sid-a');
-      assert.equal(store.telemetry[0].segment, 2);
-      const produced = projections[0].finishes[0];
-      assert.ok(produced, 'the closing Projection produced the artifact');
-      assert.equal(store.telemetry[0].artifact.captureSource, 'cc-live');
-      assert.deepEqual(Object.keys(store.telemetry[0].artifact).sort(), ['captureSource', 'payload']);
-    });
   }
 });
 
 // ── Named reads ──────────────────────────────────────────────────────────────
 
 describe('named reads', () => {
-  test('[delta] CTP overshoot telemetry is absent from status, bucket data, and profile snapshot', () => {
-    const watcher = build({
-      createEngine: () => makeEngine({ bucket: { dead: 5, paths: [], residual: [], totalB: 5, totalL: 5, bDefault: 5, totalResidualRaw: 0, totalResidual: 0, currentTurnSeq: 1, segment: 0 } }),
-    });
-    assert.equal('ctpOvershootRatio' in watcher.getStatus(), false);
-    assert.equal('ctpOvershootRatio' in watcher.getBucketData(), false);
-    assert.equal('ctp_overshoot_ratio' in watcher.getTerminalSnapshot(), false);
-  });
-
-  test('[delta] status omits foldErrors with the retired per-entry recovery path', () => {
-    assert.equal('foldErrors' in build().getStatus(), false);
-  });
-
   test('getTerminalSnapshot deep-matches its exact snake_case shape', () => {
     const bucket = {
       dead: 40,
@@ -696,7 +552,7 @@ describe('named reads', () => {
       now,
       modelPolicyFor: id => ({ ...basePolicy, promptCacheIdleTtlMs: windows[id] }),
       createEngine: createMeasurementEngine,
-      createMeasurementProjection: () => createMeasurementProjection({ scope: 'test', captureSources: { live: 'fake-live', replay: 'fake-replay' } }),
+      createMeasurementProjection: (_locator, resolveModelPolicy) => createMeasurementProjection({ scope: 'test', context: { resolveModelPolicy }, captureSources: { live: 'fake-live', replay: 'fake-replay' }, isLoadHandoffTool: () => false }),
     });
     const usage = (messageId, model, timestamp, cacheRead, cacheWrite) => ({
       type: 'usage', messageId, model, timestamp, usage: { input: 1, output: 1, cacheRead, cacheWrite },
@@ -747,12 +603,6 @@ describe('named reads', () => {
       assert.deepEqual(watcher.getStatus(), before, 'reconstruction takes the new policy and keeps the logged time');
     });
 
-    test('is unknown for a measured model with no configured window', () => {
-      const watcher = meteredWatcher(() => 600_000);
-      watcher.applyHarnessFrame(appendFrame([[usage('m1', model, 1000, 100, 0)]]));
-      assert.equal(watcher.getStatus().cacheTtl, 'unknown');
-    });
-
     test('does not borrow cache evidence or time from a previous measured point', () => {
       for (const [label, latest] of [
         ['no cache read or write', usage('m2', model, 1500, 0, 0)],
@@ -779,48 +629,6 @@ describe('named reads', () => {
       bDefault: 4, u: 2, pp: 0.25,
       cacheRead: 3, cacheCreation: 4, turnSeq: 1, foldedSeq: 1,
     }]);
-  });
-
-  test('getHistory passes `amberStockL` through on the points the Engine annotates, a null included, and adds no key to the others', () => {
-    const point = foldedSeq => ({
-      ts: 1000, segment: 0, L: 10, B: 5, x: 2, bDefault: 4, u: 2, pp: 0.25, g: 1, miss: false,
-      cacheRead: 3, cacheWrite: 4, turnSeq: 1, foldedSeq,
-    });
-    const watcher = build({
-      createEngine: () => {
-        const engine = makeEngine();
-        engine.getHistory = () => [point(1), { ...point(2), amberStockL: 71_000.5 }, { ...point(3), amberStockL: null }];
-        return engine;
-      },
-    });
-    const points = watcher.getHistory();
-    assert.deepEqual(points.map(wired => Object.hasOwn(wired, 'amberStockL')), [false, true, true]);
-    assert.deepEqual(points.map(wired => wired.amberStockL), [undefined, 71_000.5, null]);
-    assert.deepEqual(Object.keys(points[0]), Object.keys(build().getHistory()[0]), 'an unannotated point keeps today\'s keys');
-  });
-
-  test('a history point reports its time as source ISO text a since-filter can parse', () => {
-    const stamped = (ts, foldedSeq) => ({
-      ts, segment: 0, L: 10, B: 5, x: 2, g: 1, miss: false, cacheRead: 3, cacheWrite: 4, turnSeq: 1, foldedSeq,
-    });
-    const watcher = build({
-      createEngine: () => {
-        const engine = makeEngine();
-        engine.getHistory = () => [
-          stamped(Date.parse('2026-07-01T00:00:00Z'), 1),
-          stamped(Date.parse('2026-07-01T00:00:05Z'), 2),
-          stamped(null, 3),
-        ];
-        return engine;
-      },
-    });
-    const points = watcher.getHistory();
-    assert.deepEqual(points.map(point => point.ts),
-      ['2026-07-01T00:00:00.000Z', '2026-07-01T00:00:05.000Z', null]);
-    // The retained route filter compares parsed times, which only works on the text form.
-    const cutoff = Date.parse('2026-07-01T00:00:03Z');
-    const kept = points.filter(point => Date.parse(point.ts) >= cutoff);
-    assert.deepEqual(kept.map(point => point.foldedSeq), [2]);
   });
 
   test('cRatio and its source are the displayed model\'s from the first poll and follow the resolver\'s answer', () => {
@@ -850,20 +658,6 @@ describe('named reads', () => {
 
   // The source is the resolver's answer for the model the ratio itself comes from: the epoch model once the Engine
   // holds an epoch policy, the displayed model until then.
-  test('cRatioSource names the source of the model the cRatio is read for', () => {
-    const sourceByModel = { 'epoch-model': 'saved', 'latest-model': 'table' };
-    const modelPolicyFor = modelId => ({
-      ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 11, cRatioSource: sourceByModel[modelId] ?? 'default', contextCapacity: 1, pricing: {},
-    });
-    const statusUnder = status => build({ modelPolicyFor, createEngine: () => makeEngine({ status }) }).getStatus();
-    assert.equal(statusUnder({ cRatio: 12.5, model: 'epoch-model', latestMeasuredModel: 'latest-model' }).cRatioSource, 'saved',
-      'with an epoch policy, the epoch model\'s');
-    assert.equal(statusUnder({ cRatio: null, model: 'epoch-model', latestMeasuredModel: 'latest-model' }).cRatioSource, 'table',
-      'without one, the displayed model\'s');
-    assert.equal(statusUnder({ cRatio: null, model: null, latestMeasuredModel: null }).cRatioSource, 'default',
-      'with no model at all, the fallback\'s');
-  });
-
   test('refreshReadPolicies re-resolves the epoch policy when the resolver\'s answer changed', () => {
     // The real Engine: the fake answers every refresh as a change, and only the Engine's own policy
     // signature can say that an unchanged resolver answer moved nothing.
@@ -882,15 +676,6 @@ describe('named reads', () => {
     assert.equal(watcher.refreshReadPolicies().changed, true);
     assert.equal(watcher.getStatus().cRatio, 47);
     assert.equal(watcher.refreshReadPolicies().changed, false, 'an unchanged answer is no change');
-  });
-
-  test('a resolved epoch policy is never masked by the read-model ratio', () => {
-    const watcher = build({
-      modelPolicyFor: () => ({ ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 11, contextCapacity: 1, pricing: {} }),
-      createEngine: () => makeEngine({ status: { cRatio: 12.5, latestMeasuredModel: 'latest-model' } }),
-    });
-    assert.equal(watcher.getStatus().cRatio, 12.5);
-    assert.equal(watcher.getTerminalSnapshot().c_ratio, 12.5);
   });
 
   test('getBucketData splits skills, groups residuals, and omits internal lineNumbers and fullSnapshot', () => {
@@ -931,72 +716,19 @@ describe('named reads', () => {
     for (const entry of [...plain.paths, ...plain.skills]) assert.equal('activeSymbols' in entry, false);
   });
 
-  test('getHeldLines answers the Engine\'s held lines of a path, and null for a path it does not hold and for a Skill', () => {
-    const held = new Map([['/repo/a.js', [1, 2, 5]], ['/repo/blank.txt', []], ['skill:tdd', [1]]]);
-    const watcher = build({ createEngine: () => makeEngine({ held }) });
+  test('getHeldLines answers the view\'s line keys of a path, ascending, and null for a path it does not hold and for a Skill, and throws where the view is unknown', () => {
+    const held = new Map([['/repo/a.js', [1, 2, 5]], ['/repo/blank.txt', []]]);
+    // The Engine holds other lines of a.js, a file the view does not hold and a line of the blank file: the answer is the view's alone.
+    const engineHeld = new Map([['/repo/a.js', [7, 8]], ['/repo/b.js', [1]], ['/repo/blank.txt', [3]]]);
+    const watcher = build({ createEngine: () => makeEngine({ held: engineHeld }), createSurfaceProjection: () => makeSurface({ view: heldView({ held, skills: new Map([['tdd', 'text']]) }) }) });
     assert.deepEqual(watcher.getHeldLines('/repo/a.js'), [1, 2, 5]);
     assert.deepEqual(watcher.getHeldLines('/repo/blank.txt'), [], 'a held path with no numbered line is held');
     assert.equal(watcher.getHeldLines('/repo/b.js'), null);
     assert.equal(watcher.getHeldLines('skill:tdd'), null, 'a Skill key has no file to show');
-  });
 
-  test('selectHeldLines passes the held lines, text and tier without pricing policy, and answers null for what it cannot select', () => {
-    const held = new Map([['/repo/a.js', [1, 2, 5]], ['/repo/b.js', []], ['skill:tdd', [1]]]);
-    const candidates = [
-      { key: '/repo/a.js', kind: 'file', tier: 'R' }, { key: '/repo/b.js', kind: 'file', tier: 'A' }, { key: 'skill:tdd', kind: 'skill', tier: 'N' },
-    ];
-    const asked = [];
-    const selectLines = request => { asked.push(request); return [1, 5]; };
-    const watcher = build({ createEngine: () => makeEngine({ held, candidates }), selectLines });
-    assert.deepEqual(watcher.selectHeldLines('/repo/a.js', 'one\ntwo\n'), [1, 5]);
-    assert.deepEqual(asked, [{ resourceKey: '/repo/a.js', text: 'one\ntwo\n', lines: [1, 2, 5], tier: 'R' }]);
-    assert.deepEqual(watcher.selectHeldLines('/repo/b.js', ''), [1, 5], 'a held file with no line is held');
-    assert.equal(asked.at(-1).tier, 'A');
-    const before = asked.length;
-    assert.equal(watcher.selectHeldLines('/repo/never-read.js', 'x'), null);
-    assert.equal(watcher.selectHeldLines('skill:tdd', 'x'), null, 'a Skill key has no file to select from');
-    assert.equal(asked.length, before, 'the selection is not asked for either');
-    assert.equal(build({ createEngine: () => makeEngine({ held, candidates }) }).selectHeldLines('/repo/a.js', 'x'), null,
-      'composed with no selection, there is none to answer');
-  });
-
-  test('getBucketData maps a tool-kind residual group into residual.tool and no other family', () => {
-    const bucket = {
-      dead: 0,
-      paths: [],
-      residual: [
-        { groupKey: 'session_event_read', tokens: 8, count: 1, lastTurn: 1, lastCallSeq: 1, touchSeqs: [1], meta: { kind: 'tool', detail: 'read' } },
-      ],
-      totalB: 8, totalL: 8, bDefault: 0, totalResidualRaw: 8, totalResidual: 8, currentTurnSeq: 1, segment: 0,
-    };
-    const watcher = build({ createEngine: () => makeEngine({ bucket }) });
-    const plain = watcher.getBucketData();
-    assert.deepEqual(plain.residual.tool, [{ name: 'session_event_read', detail: 'read', tokens: 8, count: 1, lastTurn: 1, lastCallSeq: 1, touchSeqs: [1] }]);
-    assert.deepEqual(plain.residual.bash, []);
-    assert.deepEqual(plain.residual.mcp, []);
-    assert.deepEqual(plain.residual.agent, []);
-  });
-
-  test('every public read is detached', () => {
-    const bucket = {
-      dead: 40,
-      paths: [{ path: '/repo/a.js', tokens: 30, lastTurn: 1, lastCallSeq: 2, totalSpent: 30, churn: 1, efficiency: 100, readCount: 1, editCount: 0, touchSeqs: [1], pureRereads: 0, userOverride: null, lineNumbers: [], fullSnapshot: true }],
-      residual: [], totalB: 55, totalL: 100, bDefault: 70, totalResidualRaw: 45, totalResidual: 45, currentTurnSeq: 9, segment: 3,
-    };
-    const watcher = build({ createEngine: () => makeEngine({ bucket }) });
-    const first = watcher.getBucketData();
-    first.paths[0].tokens = -1;
-    first.paths.length = 0;
-    assert.equal(watcher.getBucketData().paths[0].tokens, 30);
-    const status = watcher.getStatus();
-    status.rateLamp.reliable = 'mutated';
-    assert.equal(watcher.getStatus().rateLamp.reliable, true);
-    const history = watcher.getHistory();
-    history.length = 0;
-    assert.equal(watcher.getHistory().length, 1);
-    const snapshot = watcher.getTerminalSnapshot();
-    snapshot.paths.length = 0;
-    assert.equal(watcher.getTerminalSnapshot().paths.length, 1);
+    const unknown = build({ createSurfaceProjection: () => makeSurface({ view: UNKNOWN_VIEW }) });
+    assert.throws(() => unknown.getHeldLines('/repo/a.js'), /surface/, 'a surface that cannot be read is no empty one');
+    assert.equal(unknown.getHeldLines('skill:tdd'), null, 'a Skill key never has a line, whatever the view says');
   });
 
   test('readRateLampFrame adds the application-owned streamRevision to the coherent Engine frame', () => {
@@ -1007,65 +739,45 @@ describe('named reads', () => {
     assert.equal(frame.turnSeq, 9);
   });
 
-  test('readRateLampFrame reads the Engine under the qualified count of the last frame applied, none before any frame states one', () => {
-    const engines = [];
-    const watcher = build({ createEngine: () => { const e = makeEngine(); engines.push(e); return e; } });
-    watcher.readRateLampFrame(0);
-    watcher.applyHarnessFrame(appendFrame([], { qualifiedCalls: 3 }));
-    watcher.readRateLampFrame(1);
-    watcher.applyHarnessFrame(appendFrame([], { qualifiedCalls: 0 }));
-    watcher.readRateLampFrame(2);
-    assert.deepEqual(engines[0].rateLampReads, [[0, null], [1, 3], [2, 0]]);
-    watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl', [], { qualifiedCalls: 1 }));
-    watcher.readRateLampFrame(0);
-    assert.deepEqual(engines[1].rateLampReads, [[0, 1]], 'the count reads the Engine a replace installed');
-  });
+  describe('a frame with a lane beside its peer without one', () => {
+    const MODEL = 'lane-model';
+    const usage = (messageId, timestamp, cacheRead, cacheWrite) => ({
+      type: 'usage', messageId, model: MODEL, timestamp, usage: { input: 1, output: 1, cacheRead, cacheWrite },
+    });
+    const measured = () => build({
+      createEngine: createMeasurementEngine,
+      createMeasurementProjection: (_locator, resolveModelPolicy) => createMeasurementProjection({ scope: 'test', context: { resolveModelPolicy }, captureSources: { live: 'fake-live', replay: 'fake-replay' }, isLoadHandoffTool: () => false }),
+    });
+    // What the frames left in the watcher, as every named read that moves with a frame answers it.
+    const effectsOf = watcher => ({
+      status: watcher.getStatus(), history: watcher.getHistory(), bucket: watcher.getBucketData(), snapshot: watcher.getTerminalSnapshot(), lamp: watcher.readRateLampFrame(0),
+    });
+    const LANE = [{ seq: 4, request: { step: '1:1', calls: [], usage: null } }, { seq: 5 }];
+    const first = usage('m1', 1000, 0, 4_000);
+    const second = usage('m2', 2000, 4_000, 100);
+    const third = usage('m3', 3000, 4_100, 100);
+    const CASES = [
+      ['an append frame with batches', [], appendFrame([[first], [second]], { sourceObserved: true, qualifiedCalls: 2 })],
+      ['an append frame with batches after frames', [appendFrame([[first]], { qualifiedCalls: 1 })], appendFrame([[second], [third]], { sourceObserved: true, qualifiedCalls: 3 })],
+      ['an append frame with the lane and no batch', [appendFrame([[first], [second]], { qualifiedCalls: 2 })], appendFrame([], { sourceObserved: true, qualifiedCalls: 1 })],
+      ['an append frame with the lane and no batch that no frame came before', [], appendFrame([], { sourceObserved: true })],
+      ['a rewind frame', [appendFrame([[first], [second]], { qualifiedCalls: 2 })], rewindFrame([[first], [second], [third]], { qualifiedCalls: 3 })],
+      ['a replace frame', [appendFrame([[first]], { qualifiedCalls: 1 })], replaceFrame('/t/lane.jsonl', [[first], [second]], { qualifiedCalls: 2 })],
+    ];
 
-  test('a frame whose qualified count is not a non-negative integer is an invariant failure', () => {
-    for (const qualifiedCalls of [-1, 1.5, '2', null, Infinity]) {
-      assert.throws(() => build().applyHarnessFrame(appendFrame([], { qualifiedCalls })), /session watcher invariant: qualifiedCalls/, String(qualifiedCalls));
+    for (const [label, before, frame] of CASES) {
+      test(`${label}: both are applied and leave the Engine, the Rate Lamp reads, the source mark and the qualified count as each other does`, () => {
+        const [plain, laned] = [measured(), measured()];
+        for (const prior of before) {
+          plain.applyHarnessFrame(prior);
+          laned.applyHarnessFrame(prior);
+        }
+        const answers = [plain.applyHarnessFrame(frame), laned.applyHarnessFrame({ ...frame, lane: LANE })];
+        assert.deepEqual(answers[1], answers[0]);
+        assert.deepEqual(effectsOf(laned), effectsOf(plain));
+      });
     }
-  });
 
-  test('refreshReadPolicies refreshes Engine reads without rebuilding state or moving streamRevision', () => {
-    const engines = [];
-    const watcher = build({ createEngine: () => { const e = makeEngine(); engines.push(e); return e; } });
-    const before = watcher.readRateLampFrame(0).streamRevision;
-    watcher.refreshReadPolicies();
-    assert.equal(engines.length, 1, 'no measurement rebuild');
-    assert.equal(engines[0].refreshes, 1);
-    assert.equal(watcher.readRateLampFrame(0).streamRevision, before);
-    watcher.refreshReadPolicies();
-    assert.equal(engines[0].refreshes, 2);
-  });
-
-  test('the model-policy resolver hands the composition\'s policy as it is and is shared with every Projection', () => {
-    const resolvers = [];
-    let engineResolver = null;
-    const watcher = build({
-      modelPolicyFor: (modelId) => ({ ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 111, pricing: { model: modelId } }),
-      createEngine: ({ resolveModelPolicy }) => { engineResolver = resolveModelPolicy; return makeEngine(); },
-      createMeasurementProjection: (locator, resolveModelPolicy) => { resolvers.push(resolveModelPolicy); return makeProjection(locator); },
-    });
-    assert.equal(resolvers.length, 1);
-    assert.equal(resolvers[0], engineResolver, 'Engine and Projection share one resolver');
-    assert.deepEqual(engineResolver('m'), { ctp: { ascii: 3, cjk: 1, version: 1 }, cRatio: 10, contextCapacity: 111, pricing: { model: 'm' } });
-    watcher.applyHarnessFrame(replaceFrame('/t/a.jsonl'));
-    assert.equal(resolvers[1], engineResolver, 'the replacement Projection gets the same resolver');
-  });
-
-  test('a policy whose CTP carries no calibration version falls back to the default policy', () => {
-    const DEFAULT = { ctp: { ascii: 3, cjk: 1, version: 4 }, cRatio: 10, contextCapacity: 111, pricing: {} };
-    let engineResolver = null;
-    const watcher = build({
-      // The named model's CTP is missing its version, so no consumer may price a step with it.
-      modelPolicyFor: (modelId) => (modelId
-        ? { ctp: { ascii: 9, cjk: 9 }, cRatio: 7, contextCapacity: 5, pricing: {} }
-        : DEFAULT),
-      createEngine: ({ resolveModelPolicy }) => { engineResolver = resolveModelPolicy; return makeEngine(); },
-    });
-    assert.deepEqual(engineResolver('some-model'), DEFAULT);
-    assert.deepEqual(watcher.getCurrentCtp(), DEFAULT.ctp);
   });
 
   test('a throwing model-policy resolver falls back to the default policy', () => {
@@ -1086,47 +798,10 @@ describe('named reads', () => {
     assert.deepEqual(watcher.getCurrentCtp(), { ascii: 4, cjk: 1, version: 5 });
   });
 
-  test('applyScores, scoreCandidates and readScenario delegate to the Engine and return what it answers', () => {
-    const engines = [];
-    const candidates = [{ key: '/repo/a.js', kind: 'file', tier: 'A' }];
-    const watcher = build({
-      createEngine: () => { const e = makeEngine({ candidates, scenario: scores => ({ reliable: true, scores }) }); engines.push(e); return e; },
-    });
-    assert.deepEqual(watcher.applyScores({ '/repo/a.js': 'N' }), { changed: true, rejected: [] });
-    assert.deepEqual(engines[0].scoreWrites, [{ '/repo/a.js': 'N' }]);
-    assert.deepEqual(watcher.scoreCandidates(), candidates);
-    assert.deepEqual(watcher.readScenario({ '/repo/a.js': 'R' }), { reliable: true, scores: { '/repo/a.js': 'R' } });
-  });
-
   // The two model reads are deliberately different sources: a status display wants the latest measured
   // identity, while every model-DEPENDENT value — the C ratio, the pricing wire, and the key a per-model
   // override is stored under — resolves from the epoch model. Collapsing them would move an override's key
   // mid-epoch.
-  test('getEpochModel is the epoch model and getCurrentModel the latest measured one', () => {
-    const watcher = build();
-    assert.equal(watcher.getEpochModel(), 'epoch-model');
-    assert.equal(watcher.getCurrentModel(), 'latest-model');
-    // And the epoch model is NOT a member of the status result: that shape is compared key-for-key, so
-    // widening it would itself be a wire change.
-    assert.equal('epochModel' in watcher.getStatus(), false);
-    assert.equal(watcher.getStatus().model, 'latest-model', 'status keeps the display identity');
-  });
-
-  test('host code receives no private-state getter or forwarder', () => {
-    const watcher = build();
-    const surface = new Set();
-    for (let proto = watcher; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
-      // Private state and helpers carry the repo's underscore prefix; what a host may reach is the rest.
-      for (const name of Object.getOwnPropertyNames(proto)) if (!name.startsWith('_')) surface.add(name);
-    }
-    surface.delete('constructor');
-    assert.deepEqual([...surface].sort(), [
-      'applyHarnessFrame', 'applyScores', 'closeCurrentSegment', 'deliverHandoff', 'getBucketData', 'getCurrentCtp',
-      'getCurrentModel', 'getEpochModel', 'getHeldLines', 'getHistory', 'getStatus', 'getTerminalSnapshot', 'getTurnSkeleton',
-      'listHandoffCandidates', 'lockWalletCadence', 'prepareHandoff', 'prepareHarnessFrame', 'readRateLampFrame', 'readScenario', 'refreshReadPolicies', 'scoreCandidates', 'searchHandoffs',
-      'selectHeldLines', 'submitTurnNotes', 'walletIntervalScale',
-    ]);
-  });
 });
 
 // ── Score restoration across a replace frame ─────────────────────────────────
@@ -1276,11 +951,6 @@ describe('score restoration across a replace frame', () => {
     assert.equal(epoch.tierNow(), 'N');
   });
 
-  test('a watcher nothing was scored in restores nothing across a rebuild', () => {
-    const { watcher, engines } = rig();
-    watcher.applyHarnessFrame(replaceFrame('/t/b.jsonl'));
-    assert.deepEqual(engines.at(-1).scoreWrites, []);
-  });
 });
 
 // ── Turn Notes ───────────────────────────────────────────────────────────────

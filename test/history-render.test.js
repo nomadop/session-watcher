@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { HISTORY_ROW_TOKENS, NOTE_PREVIEW_TOKENS } from '../lib/constants.js';
 import { truncationMarker } from '../lib/turn-history-budget.js';
 import {
-  CUT_LINE, isWithinRowCap, memberHeader, noHitLine, noNotesLine, noteLines, notReadLine, olderLine, outsideLine, renderHistory,
-  rowLines, unmatchedLiteralsLine,
+  CUT_LINE, OTHERS_FOLDER, folderLine, isWithinRowCap, memberHeader, noHitLine, noNotesLine, noteLines, notReadLine, olderLine, outsideLine, renderHistory,
+  rowLines, topicLine, unmatchedLiteralsLine,
 } from '../lib/history-render.js';
 
 const ASCII_CAP = HISTORY_ROW_TOKENS * 3;   // DEFAULT_CTP: three ASCII characters to a token
@@ -301,9 +301,25 @@ test('the row writer writes the prefix on the text it is given and applies no ca
 // ── The fixed lines of a search ────────────────────────────────────────────────
 
 test('the closing lines of a search are written here: the cut, the literals without a hit, a miss, the range outside, the members not read', () => {
-  assert.equal(CUT_LINE, 'cut: more hits not listed');
+  assert.equal(CUT_LINE, 'cut: more hits not listed; narrow range to list them');
   assert.equal(unmatchedLiteralsLine(['a b', 'say "hi"', 'new\nline']), 'no hit in the rows scanned: "a b", "say \\"hi\\"", "new\\nline"');
   assert.equal(noHitLine('S2:880-S6:4063'), 'no hit in S2:880-S6:4063');
   assert.equal(outsideLine('S2:880-S6:4063'), 'outside S2:880-S6:4063:');
   assert.equal(notReadLine(['S1', 'S4']), 'not read: S1, S4');
+});
+
+// ── The lines of a topic directory page ────────────────────────────────────────
+
+test('a topic that stands alone on a page is its title with its white space as one space, whole', () => {
+  assert.equal(topicLine('读 日志'), '读 日志');
+  assert.equal(topicLine('  two\t words \n and  more  '), 'two words and more');
+  const long = 'z'.repeat(ASCII_CAP * 4);
+  assert.equal(topicLine(long), long, 'no cut');
+});
+
+test('a folder line is the handle: the names from the root, each followed by a slash, no space between', () => {
+  assert.equal(folderLine(['战役二']), '战役二/');
+  assert.equal(folderLine(['战役二', OTHERS_FOLDER]), '战役二/(others)/');
+  assert.equal(folderLine(['a b', 'c d']), 'a b/c d/');
+  assert.equal(OTHERS_FOLDER, '(others)');
 });

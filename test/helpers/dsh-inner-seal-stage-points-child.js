@@ -18,7 +18,6 @@ console.error = (...args) => { stderrLines.push(args.map(String).join(' ')); rea
 
 const lines = (label, count) => Array.from({ length: count }, (_, index) => `${label} line ${index + 1}`);
 const textOf = rows => `${rows.join('\n')}\n`;
-const FILES = ['a.txt', 'b.txt', 'c.txt', 'd.txt'];
 // The time context's default refresh interval is ten minutes; a clock moved by this much has passed it.
 const PAST_TIME_REFRESH_MS = 11 * 60_000;
 // The plain turns a scenario runs while it waits for its last seals: room for three ranges of `SEAL_STEPS` steps beyond the long first turn.
@@ -94,7 +93,10 @@ function modelOf(dir) {
       else kind = state.chain > 0 ? 'tool' : 'text';
       state.carriers = carriers;
       if (kind === 'tool') state.chain = Math.max(0, state.chain - 1);
-      const path = join(dir, FILES[state.calls % FILES.length]);
+      // Each call reads a file of its own: a read of lines the context holds is blocked, a recall the quote counts out.
+      const file = `n${state.calls}.txt`;
+      writeFileSync(join(dir, file), textOf(lines(file, 30)));
+      const path = join(dir, file);
       const id = `call-${issued.length}`;
       switch (kind) {
         case 'tool': return { chunks: toolChunks(usage, { kind: 'tool-calls' }, id, path, true) };
@@ -162,7 +164,6 @@ async function sessionOf(rig, name) {
   const { call, harness, llm } = rig;
   const dir = join(ROOT, name);
   mkdirSync(dir, { recursive: true });
-  for (const file of FILES) writeFileSync(join(dir, file), textOf(lines(file, 30)));
   const selection = { provider: 'mock', model: 'loop-model' };
   const agent = await harness.create(`${name}-${Date.now().toString(16)}`, selection, { cwd: dir });
   await untilLive(call, agent.session.id);

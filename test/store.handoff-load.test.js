@@ -179,3 +179,33 @@ test('delivery failure for a secondary consumer: fail-closed, primary binding un
   const row = store._db.prepare("SELECT delivered_session_id FROM handoff WHERE handoff_id=?").get(id);
   assert.equal(row.delivered_session_id, 'consumerA', 'primary binding unchanged');
 });
+
+test('a failure of the read of the row propagates as the read\'s own error, with the transaction rolled back, where a failure of the delivery\'s writes answers fail-closed', async () => {
+  const id = await seed();
+  const noOpenTransaction = () => {
+    // A transaction left open would refuse a second `BEGIN`.
+    store._db.exec('BEGIN IMMEDIATE');
+    store._db.exec('ROLLBACK');
+  };
+  const read = store._stmts.loadHandoffToken;
+  store._stmts.loadHandoffToken = { get() { throw new Error('injected read failure'); } };
+  try {
+    assert.throws(() => store.deliverHandoffByToken('carry-lyric-gear', { sessionId: 'consumerA' }), { message: 'injected read failure' });
+  } finally {
+    store._stmts.loadHandoffToken = read;
+  }
+  noOpenTransaction();
+  assert.equal(store._db.prepare('SELECT delivered_session_id FROM handoff WHERE handoff_id=?').get(id).delivered_session_id, null, 'nothing was bound');
+  assert.equal(store._db.prepare('SELECT COUNT(*) c FROM handoff_load').get().c, 0, 'no attempt was recorded');
+
+  const stamp = store._stmts.markDelivered;
+  store._stmts.markDelivered = { run() { throw new Error('injected write failure'); } };
+  try {
+    assert.deepEqual(store.deliverHandoffByToken('carry-lyric-gear', { sessionId: 'consumerA' }), { ok: false, error: 'handoff_delivery_unavailable', retryable: true });
+  } finally {
+    store._stmts.markDelivered = stamp;
+  }
+  noOpenTransaction();
+  assert.equal(store._db.prepare('SELECT delivered_session_id FROM handoff WHERE handoff_id=?').get(id).delivered_session_id, null, 'the failed write bound nothing');
+  assert.equal(store.deliverHandoffByToken('carry-lyric-gear', { sessionId: 'consumerA' }).claimedNow, true, 'a later delivery binds');
+});

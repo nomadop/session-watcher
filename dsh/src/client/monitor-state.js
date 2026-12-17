@@ -1,7 +1,7 @@
 // dsh/src/client/monitor-state.js — the monitor view's pure state: the reducer of what is open, selected, filtered and how wide the drawer is, the rows the list shows, the previews and elapsed times the rows show, and the scroll and width measures.
 // Its defaults and bounds follow the native Stats and Trajectory tables (`totalSpan`, `clampDetailsWidth`, `BOTTOM_FOLLOW_THRESHOLD_PX`), without the trajectory table's tool column; a container too narrow for the drawer is left to a CSS container query.
 import { ACTIVE_STATUSES } from './monitor-store.js';
-import { ordinalsOf, paybackOf, settlementsOf, unexpectedMissOf, isColdCall, shownStatusOf } from '../../../public/lib/compactionEconomics.js';
+import { ordinalsOf, unexpectedMissOf, isColdCall, shownStatusOf } from '../../../lib/compaction-display.js';
 
 /** The width the drawer starts at. A resize keeps it between `DRAWER_MIN_WIDTH` and `DRAWER_MAX_WIDTH`, and leaves the list `LIST_MIN_WIDTH`. */
 export const DRAWER_DEFAULT_WIDTH = 420;
@@ -224,23 +224,22 @@ export const isWalletAlertWarned = ({ lamp }) => lamp !== 'green';
 
 /**
  * The host's rows in one order by native event seq, under the view `state`.
- * Each attempt has its own row `{ identity, kind: 'attempt', attempt, epoch, ordinal, shownStatus, missWarned, open, preview }`, `epoch` and `ordinal` as `ordinalsOf` gives them over all the attempts (a handoff takes no number from them), `shownStatus` as `shownStatusOf` gives it with `paybackOf` of all the attempts and handoffs, `missWarned` whether `unexpectedMissOf` over all the attempts names it, and an open one its call row `{ identity, kind: 'call', attempt, preview, warningKeys }`, with warning text keys from `costWarningsOf`,
+ * Each attempt has its own row `{ identity, kind: 'attempt', attempt, epoch, ordinal, shownStatus, missWarned, open, preview }`, `epoch` and `ordinal` as `ordinalsOf` gives them over all the attempts (a handoff takes no number from them), `shownStatus` as `shownStatusOf` gives it with the host's `payback` of `computed`, `missWarned` whether `unexpectedMissOf` over all the attempts names it, and an open one its call row `{ identity, kind: 'call', attempt, preview, warningKeys }`, with warning text keys from `costWarningsOf`,
  * and, where the open, committed attempt has a slot list, its slots in source order.
  * Calibration, handoff check and wallet alarm rows each get their segment and ordinal from `ordinalsOf` over their own unfiltered list.
- * Each handoff has its own row `{ identity, kind: 'handoff', handoff, open, preview }`, in front of it, whether it is open or not, the settlement row `{ identity, kind: 'settlement', handoff, settlement }` of the segment it cleared where `settlementsOf` has one, and an open one its content row `{ identity, kind: 'content', handoff, preview }`
+ * Each handoff has its own row `{ identity, kind: 'handoff', handoff, open, preview }`, in front of it, whether it is open or not, the settlement row `{ identity, kind: 'settlement', handoff, settlement }` of the segment it cleared where the host's `settlements` of `computed` has one, and an open one its content row `{ identity, kind: 'content', handoff, preview }`
  * and, only where it has an entry in `turnsByHandoff` (the turns lists by handoff id), a turn row `{ identity, kind: 'turn', handoff, at, turn, preview }` per block in page order, `turn` the host's `{ address, users, note }` and `at` its place among them.
  * An entry is the list itself or, while the list is being read or where it could not be read, `LEAVES_LOADING` or `LEAVES_FAILED`; an open group whose entry is one of those or an empty list has one placeholder row `{ identity, kind: 'placeholder', attempt | handoff, state }` in the place of its leaves, `state` being `loading`, `failed` or `empty`; a group with no entry, and a compaction that is not committed, has none.
  * Every group is closed unless the user opened it.
  * The filter shows attempt and handoff groups from `visibleGroups`, calibrations from `visibleScores`, handoff checks in All and Handoffs (only failures under Warnings only), and wallet alerts only in All (except sweet-zone alerts under Warnings only). Warnings only also hides unmarked call and slot rows; numbers, statuses and settlements still use the unfiltered lists.
  * `preview` is of an attempt or its call `{ output }`, the one-line response as the host displays it, `outputDisplay`, else the raw `output` of a host that sent none (null where there is no text to show), a reason in its place where the attempt failed or was cancelled; of a handoff or its content row `{ output }`, its next task in the same way; of a slot `{ input, output }`, its source as the host displays it, `inputDisplay`, else its `input`, and its C string; of a turn `{ input, output }`, its user texts end to end and its note.
+ * `computed` is what the host priced, `{ payback, settlements }` of the `inner-monitor` rows' answer: the progress by attempt id and the settlement of each cleared segment by the id of the handoff that cleared it. The rows price nothing of their own.
  */
-export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}, scores = [], walletAlerts = [], gates = []) {
+export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turnsByHandoff = {}, scores = [], walletAlerts = [], gates = [], { payback = {}, settlements = {} } = {}) {
   const ordinals = ordinalsOf(attempts);
   const scoreOrdinals = ordinalsOf(scores);
   const gateOrdinals = ordinalsOf(gates);
   const walletOrdinals = ordinalsOf(walletAlerts);
-  const payback = paybackOf(attempts, handoffs);
-  const settlements = settlementsOf(attempts, handoffs);
   const unexpectedMiss = unexpectedMissOf(attempts);
   const shown = visibleGroups(attempts, handoffs, state.filter);
   const { category, warned } = state.filter;
@@ -268,7 +267,7 @@ export function flattenRows(attempts, slotsByAttempt, state, handoffs = [], turn
     }
     const open = isOpen(state, id);
     if (handoff !== undefined) {
-      const settlement = settlements.get(id);
+      const settlement = settlements[id];
       if (settlement !== undefined) rows.push({ identity: rowIdentity({ kind: 'settlement', handoffId: id }), kind: 'settlement', handoff, settlement });
       const preview = wholePreview(handoff.nextTask);
       rows.push({ identity: rowIdentity({ kind: 'handoff', handoffId: id }), kind: 'handoff', handoff, open, preview });

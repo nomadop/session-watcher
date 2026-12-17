@@ -1,7 +1,8 @@
 // dsh/src/inner-monitor-read.js — the monitor projection and the read side of attempts, handoffs and settlements.
 // The kit supplies the DSH record and stream readers; the session reader supplies the log.
-import { callUsageOf, foldInputOf, isMainCall } from '../../lib/harness/dsh/transcript-observation.js';
-import { callSeqOf } from '../../lib/inner-seal/carrier.js';
+import { READ_OVERLAP_SHARE } from '../../lib/constants.js';
+import { callIdOf, callUsageOf, foldInputOf, isMainCall } from '../../lib/harness/dsh/transcript-observation.js';
+import { callSeqOf, userSlotSeqsOf } from '../../lib/inner-seal/carrier.js';
 import { attemptQuoteOf, isAttemptRecord, isScoreAttemptRecord } from '../../lib/inner-seal/attempt-record.js';
 import { GATE_PURPOSE, gateVerdictOf, isCallRecord, isCarrierCache, isGateVerdict } from '../../lib/inner-seal/call-record.js';
 import { SCORE_OUTCOMES, SEAL_OUTCOMES, SUMMARIZED_OUTCOME, isEndRecord } from '../../lib/inner-seal/end-record.js';
@@ -9,7 +10,11 @@ import { READ_BLOCK_RECORD_NAME, isReadBlockRecord } from '../../lib/inner-seal/
 import { READ_OVERLAP_RECORD_NAME, isReadOverlapRecord } from '../../lib/inner-seal/read-overlap-record.js';
 import { isQuote } from '../../lib/inner-seal/quote.js';
 import { carriesEvidence, stateOperationOf } from '../../lib/harness/dsh/carrier-table.js';
-import { carriedEvidence, carriedNote, renderCarried } from '../../lib/carried-evidence.js';
+import { carriedEvidence, carriedNote, isCarriedEvidenceSource, renderCarried, runsOf } from '../../lib/carried-evidence.js';
+import { prunedOf } from '../../lib/inner-seal/carrier-data.js';
+import { emptyTable, isTable, noteCarrier, noteRead } from '../../lib/carrier-state-table.js';
+import { returnedOf } from '../../lib/tool-evidence.js';
+import { callIdentityOf, carrierFactOf, isOriginalSuccess } from '../../lib/harness/dsh/recall-entries.js';
 import { eventFactOf } from '../../lib/harness/dsh/event-facts.js';
 import { eventReadTargetOf } from '../../lib/harness/dsh/event-read.js';
 import { pluginRecordType } from '../../lib/harness/dsh/plugin-record.js';
@@ -19,6 +24,7 @@ import {
   foldSourceFacts, initialSourceFacts, isSourceFacts, startsEpoch,
 } from '../../lib/measurement/source-facts.js';
 import { stockOf, uncachedOf } from '../../lib/measurement/usage.js';
+import { answerWireOf, listWireOf } from '../../lib/compaction-wire.js';
 import { checkpointTokenOf, loadedTokenOf } from './handoff-text.js';
 import { settlementRecallOf } from './monitor-settlement-recall.js';
 import { slotToolsOf, STATE_WARNING } from './inner-monitor-tools.js';
@@ -35,7 +41,7 @@ const READ_BLOCK_TYPE = pluginRecordType(READ_BLOCK_RECORD_NAME);
 /** The kind of slot warning a read the guard blocked raises. */
 const READ_BLOCK_WARNING = 'read-block';
 const READ_OVERLAP_TYPE = pluginRecordType(READ_OVERLAP_RECORD_NAME);
-/** The kind of slot warning a read the guard let through that returned mostly held lines raises. */
+/** The kind of slot warning a read raises that returned mostly held lines, which the guard let through and recorded, or mostly lines a seal pruned, which the answer shows. */
 const READ_OVERLAP_WARNING = 'read-overlap';
 const USAGE_FIELDS = ['input', 'output', 'cacheRead', 'cacheWrite'];
 
@@ -220,17 +226,25 @@ function foldEnd(state, { seq, time, data }) {
   return GATE_END_OUTCOMES.includes(data.outcome) ? amended(state, state.gates.findIndex(each => each.id === data.attempt), { end }, 'gates') : state;
 }
 
-// A carrier of any shape ends the calls being counted; only one of the shape the monitor reads is any attempt's.
+// The file lines a carrier's fact prunes: the rows of its seal's pruned record, none where the record holds no file line.
+const prunedRowsOf = fact => (fact === null ? 0 : fact.pruned.files.reduce((rows, { lines }) => rows + lines.length, 0));
+
+// A carrier of any shape ends the calls being counted, and one the table takes (`carrierFactOf`, the carrier the judge reads) changes the table whether or not an attempt is its own; only one of the shape the monitor reads is any attempt's.
 function foldCarrier(state, event) {
-  const sealed = { ...state, openCalls: 0, settlementBefore: null, postSeal: null };
+  const fact = carrierFactOf(event);
+  const sealed = {
+    ...state, carrierTable: fact === null ? state.carrierTable : noteCarrier(state.carrierTable, { ...fact, seq: event.seq }), openCalls: 0, settlementBefore: null, postSeal: null,
+  };
   if (!isCarrierShape(event)) return sealed;
   const { slots, verbatimSeqs } = event.data.source;
   if (event.surfaceOp?.op === 'replace' && Array.isArray(verbatimSeqs)) {
     sealed.verbatimSeqs = [...state.verbatimSeqs, ...verbatimSeqs.filter(isSeq)];
+    sealed.userSeqs = [...state.userSeqs, ...userSlotSeqsOf(event.data.source).filter(isSeq)];
   }
   const at = sealed.attempts.findIndex(each => each.call?.seq === callSeqOf(event.sourceEventSeqs));
   if (at < 0) return sealed;
-  const carrier = { seq: event.seq, time: event.time, slots: slots.length };
+  const rows = prunedRowsOf(fact);
+  const carrier = { seq: event.seq, time: event.time, slots: slots.length, ...(rows > 0 && { pruned: { rows, read: 0 } }) };
   const slotWarnings = {};
   const slotDispatches = {};
   const pending = state.postSeal?.pending ?? {};
@@ -259,6 +273,54 @@ function foldPostSealRequest(state, event) {
   return { ...state, postSeal: { ...postSeal, first: false, request } };
 }
 
+// Whether the lines a call returned of files make it a read worth a warning: the pruned lines reach `READ_OVERLAP_SHARE` of the lines attributed to it, compared as the guard compares its own share, and a line has no state in any carrier or the call sent lines of a file (`wrote`). It selects on the attribution alone and does not repeat the recall judge's verdict on the call.
+const isOverlap = ({ returned, pruned, none }, wrote) => pruned / returned >= READ_OVERLAP_SHARE && (none > 0 || wrote);
+
+// The state after the original success that `awaiting` names is read: the lines its Attribution Record (`recordOf`) attributes to the call, resource by resource, each count to the seal that last pruned it (`noteRead`) and make up the share the warning is selected by (`isOverlap`), and `awaiting` is clear whether the record gave a line or none. The table is the one the answer arrived at, since this runs before the next event is folded. A call with no record, an empty one or none the reader can give counts and warns of nothing.
+function settle(state, recordOf) {
+  const { awaiting } = state;
+  if (awaiting === null) return state;
+  const { wrote, reads } = returnedOf(recordOf(state.sessionId, awaiting));
+  let table = state.carrierTable;
+  const share = { returned: 0, pruned: 0, none: 0 };
+  const fresh = [];
+  for (const { path, fingerprints } of reads) {
+    const read = noteRead(table, path, fingerprints);
+    table = read.table;
+    fresh.push(...read.fresh);
+    share.returned += read.share.returned;
+    share.pruned += read.share.pruned;
+    share.none += read.share.none;
+  }
+  const cleared = { ...(table === state.carrierTable ? state : withReadBack(state, table, fresh)), awaiting: null };
+  return isOverlap(share, wrote) ? foldReadOverlap(cleared, awaiting) : cleared;
+}
+
+// The state with the table `table` and the rows `fresh` credits (`{ seal, rows }`, a seal appearing once for each resource of the call it is pruned of) added to the reading of the attempts those seals committed.
+function withReadBack(state, table, fresh) {
+  const gained = new Map();
+  for (const { seal, rows } of fresh) gained.set(seal, (gained.get(seal) ?? 0) + rows);
+  const credited = attempt => {
+    const rows = gained.get(attempt.carrier?.seq);
+    if (rows === undefined || attempt.carrier.pruned === undefined) return attempt;
+    return { ...attempt, carrier: { ...attempt.carrier, pruned: { ...attempt.carrier.pruned, read: attempt.carrier.pruned.read + rows } } };
+  };
+  return { ...state, carrierTable: table, attempts: state.attempts.map(credited) };
+}
+
+// The call `toolUseId` names waits as a `read-overlap` dispatch for the slot that holds the latest request after a seal, as the guard's record of the call makes it wait. A dispatch is that call when the identity of its request's turn and step and its call id is `toolUseId`, so a call id another step reuses is none of them.
+function foldReadOverlap(state, toolUseId) {
+  const request = state.postSeal?.request;
+  const dispatched = request?.calls.find(call => callIdOf(request.turn, request.step, call.callId) === toolUseId);
+  return dispatched === undefined ? state : withWaiting(state, request, { kind: READ_OVERLAP_WARNING, seq: dispatched.seq });
+}
+
+// An original success of a call that names a valid identity is read at the next event: the watcher fixes its Attribution Record in the commit of the frame the answer is in, which the registry's fold of the answer does not wait for.
+function foldResult(state, event) {
+  const identity = isOriginalSuccess(event) ? callIdentityOf(event.data, event.data?.message?.toolCallId) : null;
+  return identity === null ? state : { ...state, awaiting: identity.toolUseId };
+}
+
 function recallWarningOf(state, call) {
   const target = eventReadTargetOf(call.data);
   if (target === undefined || (target.sessionId !== undefined && target.sessionId !== state.sessionId) || target.seq >= call.seq) return;
@@ -267,10 +329,10 @@ function recallWarningOf(state, call) {
   if (state.verbatimSeqs.includes(target.seq)) return 'verbatim-recall';
 }
 
-/** Whether the event at `seq` of the session `state` folds is in the model's context whole: a carrier or a handoff payload of the open epoch, the read message and the follow-up of such a handoff's load, or a source whose text a carrier of the open epoch holds verbatim. Unlike `recallWarningOf`, which flags a read of a carrier or payload of any epoch, it keeps to the open epoch, since a clear takes the earlier ones out of the context and reading them is then the only way back. */
+/** Whether a read of the event at `seq` of the session `state` folds is refused: the event is a carrier or a handoff payload of the open epoch, the read message or the follow-up of such a handoff's load, or the first address of a slot a carrier of the open epoch marks as user verbatim (`userSeqs`). Unlike `recallWarningOf`, which flags a read of a carrier or payload of any epoch and of any seq of `verbatimSeqs`, among them the results of questions, it keeps to the open epoch, since a clear takes the earlier ones out of the context and reading them is then the only way back. */
 export function heldInContext(state, seq) {
   const { epoch } = state.source;
-  return state.verbatimSeqs.includes(seq)
+  return state.userSeqs.includes(seq)
     || state.source.carriers.some(carrier => carrier.seq === seq && carrier.epoch === epoch)
     || state.handoffs.some(handoff => handoff.epoch === epoch && (handoff.id === seq || handoff.readSeq === seq || handoff.followSeq === seq));
 }
@@ -281,9 +343,17 @@ function stateWarningOf(request, call) {
   if (operation !== undefined) return operation === 'write' ? STATE_WARNING.write : request.count === 1 ? STATE_WARNING.check : STATE_WARNING.mixed;
 }
 
-// The post-seal state with `dispatch` waiting for the slot that holds the message of `request`.
+// The post-seal state with `dispatch` waiting for the slot that holds the message of `request`; a dispatch of the same kind and `tool/call` seq that already waits is the one dispatch, and the post-seal state is then the one given.
 function withDispatch(postSeal, request, dispatch) {
-  return { ...postSeal, pending: { ...postSeal.pending, [request.seq]: [...postSeal.pending[request.seq] ?? [], dispatch] } };
+  const waiting = postSeal.pending[request.seq] ?? [];
+  if (waiting.some(({ kind, seq }) => kind === dispatch.kind && seq === dispatch.seq)) return postSeal;
+  return { ...postSeal, pending: { ...postSeal.pending, [request.seq]: [...waiting, dispatch] } };
+}
+
+// The state with `dispatch` waiting after a seal (`withDispatch`), the state itself where it already waits.
+function withWaiting(state, request, dispatch) {
+  const postSeal = withDispatch(state.postSeal, request, dispatch);
+  return postSeal === state.postSeal ? state : { ...state, postSeal };
 }
 
 // A dispatch of the latest request is remembered by its call id, which a record of the guard names later; a classified one also waits for its slot.
@@ -302,7 +372,7 @@ function foldReadRecord(state, record, holds, kind) {
   const request = postSeal?.request;
   if (!holds(record?.data) || !request || request.turn !== record.data.turn || request.step !== record.data.step) return state;
   const dispatched = request.calls.find(({ callId }) => callId === record.data.callId);
-  return dispatched === undefined ? state : { ...state, postSeal: withDispatch(postSeal, request, { kind, seq: dispatched.seq }) };
+  return dispatched === undefined ? state : withWaiting(state, request, { kind, seq: dispatched.seq });
 }
 
 // What a payload message holds: the JSON of its `load_handoff` call, which has to name a token; null for a message that holds no such delivery.
@@ -376,7 +446,9 @@ const isCallState = value => isObject(value) && isSeq(value.seq) && orNull(Numbe
   && (value.carrierCache === undefined || isCarrierCache(value.carrierCache));
 const isEndState = value => isObject(value) && isSeq(value.seq) && Number.isFinite(value.time)
   && ATTEMPT_END_OUTCOMES.includes(value.outcome) && isText(value.reason);
-const isCarrierState = value => isObject(value) && isSeq(value.seq) && Number.isFinite(value.time) && isSeq(value.slots);
+// The pruned file lines of a seal and how many of them were read back: at least one row, and never more read back than were pruned.
+const isPrunedReading = value => isObject(value) && isSeq(value.rows) && value.rows >= 1 && isSeq(value.read) && value.read <= value.rows;
+const isCarrierState = value => isObject(value) && isSeq(value.seq) && Number.isFinite(value.time) && isSeq(value.slots) && (value.pruned === undefined || isPrunedReading(value.pruned));
 const isAfterState = value => isObject(value) && isSeq(value.seq) && orNull(Number.isFinite)(value.stock) && orNull(Number.isFinite)(value.miss);
 const isHandoffState = value => isObject(value) && isSeq(value.id) && Number.isFinite(value.time) && (value.type === 'load' || value.type === 'continue')
   && isText(value.token) && orNull(isSeq)(value.handoffId) && orNull(Number.isFinite)(value.createdAt) && isSeq(value.epoch) && orNull(isSeq)(value.kept)
@@ -413,7 +485,9 @@ const stateSchema = {
       || !Array.isArray(value.handoffs) || !value.handoffs.every(isHandoffState) || !orNull(isText)(value.lastCheckpointToken)
       || !isSeq(value.lastCheckpointCalls) || !isSeq(value.openCalls) || !orNull(Number.isFinite)(value.settlementBefore)
       || !isPostSeal(value.postSeal) || !orNull(isText)(value.sessionId)
-      || !Array.isArray(value.verbatimSeqs) || !value.verbatimSeqs.every(isSeq)) {
+      || !Array.isArray(value.verbatimSeqs) || !value.verbatimSeqs.every(isSeq)
+      || !Array.isArray(value.userSeqs) || !value.userSeqs.every(isSeq)
+      || !isTable(value.carrierTable) || !orNull(isText)(value.awaiting)) {
       throw new Error('invalid inner monitor state');
     }
     return value;
@@ -425,7 +499,10 @@ const stateSchema = {
  * `walletAlerts` keeps one row per valid reminder record. Its id and time are the native log envelope's; its segment, readings and optional `calls` are those captured when the wallet fired.
  * `gates` keeps one summary per gate call, identified by the purpose its attempt record's request shows. `calls` is the count from its start record when present, and `verdict` is the `{ alertSeq, decision }` its call record carries (`gateVerdictOf`). The monitor is a display: which reminder is pending is the gate's, read from the log's event facts (`pendingAlertOf` of `handoff-gate.js`), and a gate whose start record was not written has no row here and still consumed its reminder.
  * The state keeps one summary per attempt in log order, keyed by the seq of its first record, and one per calibration in `scores`, `{ id, startedAt, calls, input, call, end, epoch }` (`calls` the main calls of the open Context Epoch it was started after, `end` the end record's `{ seq, time, outcome, reason, change }` with `change` the tiers the formal apply changed and its recorded readings, none for an outcome that applied nothing), built from the same attempt, call and end records and read as the attempts are. `lastMainUsage` is the last main call's usage as `callUsageOf` reads it; `source` is the measurement source fold over the same events. `handoffs` holds one summary per load and `lastCheckpointToken` is the token of the nearest checkpoint where `checkpointTokenOf` finds one. `openCalls` counts non-empty main calls after the latest carrier or checkpoint and `lastCheckpointCalls` is the count the nearest checkpoint ended. Neither count is the `stepN` of `innerSource`; a checkpoint's retained tail already precedes it in the log.
- * `verbatimSeqs` holds the original text sources recorded by carriers committed in the open epoch. After a carrier commits, `postSeal` tracks the main requests, with a failed settlement counting as the first request too, and the latest request keeps the call id and seq of each of its `tool/call` dispatches as `calls`. Each classified `tool/call` dispatch waits as `{ kind, seq }`, its kind and its own event seq, by the dispatching assistant message's seq until a carrier commits a slot that contains that message; so does an `inner-read-block` record of the guard that names a call of the latest request by turn, step and call id, as a `read-block` dispatch of that call's `tool/call` event, and an `inner-read-overlap` record the same way as a `read-overlap` one. The slot then keeps its kinds as `slotWarnings` and those dispatches as `slotDispatches`, which the slot detail alone reads to place each warning on the call it names, with no classification run again. `sessionId` distinguishes local recall targets from other sessions.
+ * `carrierTable` is the carrier state table of the open Context Epoch (`lib/carrier-state-table.js`), the one module the recall judge reads and writes it through: each carrier the judge reads (`carrierFactOf`), whether or not an attempt of the monitor is its own, notes into it, and a real epoch boundary empties it. What a call returned of file lines is read off its Attribution Record (`returnedOf` of `lib/tool-evidence.js`), whatever the tool, and counts into the table the rows of a pruned line it returns, matched by the line's fingerprint alone, whether or not the judge reads the call as a recall; this is a reading of fact, apart from the judge's pricing.
+ * `awaiting` is the identity (`callIdOf`) of the original success whose record is still to be read, null when none is: the registry folds an answer when it is published, while the watcher fixes the call's record in the commit of the frame the answer is in, and the two have no order. So the answer's own fold reads nothing and only notes `awaiting`; the next event the fold admits, an event whose `seq` and `time` the fold accepts, reads the record from `attributionOf(sessionId)`, ahead of its own fold and so against the table and the latest request after a seal as the answer found them, and clears `awaiting` whether or not the reader had a record. A record that is missing, empty, of a version the reader does not read or fails to read counts nothing, and one the reader gets later counts nothing either: the fold depends on the store's contents, and a log folded again later can give another reading. The last answer of a log is read when an event follows it.
+ * An attempt's `carrier.pruned` is `{ rows, read }`, present only where the carrier the table takes holds a pruned record of file lines: `rows` the file lines of that record and `read` how many of them answers of the epoch returned, each pruned row at most once, counted to the seal that last pruned it. A carrier no attempt of the monitor pairs by its call record (`callSeqOf`) still enters the table and counts into no attempt.
+ * `verbatimSeqs` holds the seqs of the original text sources and of the results of questions that the replacement carriers committed in the open epoch record, which the slot warning reads. `userSeqs` holds the first seqs of those carriers' user slots (`userSlotSeqsOf`), the results of questions not among them, and is what `heldInContext` reads. Both are cleared by a real Context Epoch boundary alone. After a carrier commits, `postSeal` tracks the main requests, with a failed settlement counting as the first request too, and the latest request keeps the call id and seq of each of its `tool/call` dispatches as `calls`. Each classified `tool/call` dispatch waits as `{ kind, seq }`, its kind and its own event seq, by the dispatching assistant message's seq until a carrier commits a slot that contains that message; so does an `inner-read-block` record of the guard that names a call of the latest request by turn, step and call id, as a `read-block` dispatch of that call's `tool/call` event, and an `inner-read-overlap` record the same way as a `read-overlap` one. The answer of any tool's call of the latest request whose Attribution Record attributes it mostly pruned lines (the share of pruned lines among the lines it attributes reaches `READ_OVERLAP_SHARE`, and a line has no state or the call sent lines of a file) waits as a `read-overlap` dispatch of its call's `tool/call` event the same way, whether or not it counted a row; the call is found by the full identity of its turn, step and call id, and its record is read when the next event is folded, as `awaiting` says; a kind and `tool/call` seq that already wait are one dispatch, however the two ways arrive. The slot then keeps its kinds as `slotWarnings` and those dispatches as `slotDispatches`, which the slot detail alone reads to place each warning on the call it names, with no classification run again. `sessionId` distinguishes local recall targets from other sessions.
  * `before` is the context of the last main call before the attempt began (its input, cache and output buckets, summed), a display apart from the measurement. A committed attempt's `after` is read from `source` and is none of this fold's choosing: null until a main call follows the carrier in its epoch, then `{ seq, stock, miss }` of the first one (its `seq` moves the row's `revision`, which `before`, a count of a call that precedes the attempt, has no need of), `stock` the sum of its input and cache buckets and `miss` its uncached input plus cache writes, each null where the measurement reads no usage of that call; neither looks past the call it names.
  * `settlementBefore` is the same context reading for the last main call after the most recent carrier or epoch boundary, skipping only interrupted calls that reported no usage. A retained call without valid usage clears it. Where `before` is missing, the attempt keeps this reading as `estimatedBefore` if available.
  * `epoch` is the count of Context Epoch boundaries the Source facts had folded when the attempt's first record arrived, so an attempt belongs to the epoch it began in, whichever epoch its later records land in.
@@ -434,13 +511,23 @@ const stateSchema = {
  * A handoff summary is `{ id, time, type, token, handoffId, createdAt, epoch, kept, skills, lineage, read, readSeq, followSeq, before, after, tailCalls }`, born at a payload message (`payloadOf`: the JSON of its `load_handoff` call, which names a token; any other payload makes no row), `id` its seq and `time` its event time. `type` is `continue` when `lastCheckpointToken` equals the payload's token and `load` otherwise, the checkpoint staying in place, so a later load of the same token reads as a continue until another checkpoint comes. `handoffId`, `createdAt`, `kept`, `skills` and `lineage` are the payload's own facts (`handoffRowsOf` says which), `epoch` the count of epoch boundaries folded before the payload, and the state keeps no summary, file text, lineage or notes: the log at the payload's seq holds them whole.
  * The read message and the follow-up that come after the payload attach to the newest row alone: the first read message, while neither it nor the follow-up has come, sets `read`, the count of its `read` calls, and `readSeq`; the latest message after the payload that opens by naming the row's token (`loadedTokenOf`) sets `followSeq`. `before` and `after` belong to a continue: `before` is the context of the last main call before the payload as `beforeOf` reads it, and `after` the first main call after it, `{ seq, stock, miss }` as an attempt's, each null where there is none, a load's always. `tailCalls` is a continue's `lastCheckpointCalls` as of its payload, null for a load.
  * Every text of an attempt the state keeps is cut to `PREVIEW_SOURCE_CHARS`; `outputDisplay` is cut after its strings are decoded, from the whole text. The tokens a handoff row and the last checkpoint keep are the store's generated load tokens, kept whole.
- * The fold is pure and writes nothing; for an event that changes nothing it answers the state it was given. That is every event that is neither a main call, a compact checkpoint nor an input, a dispatch outside the latest request after a seal, a block record that names no call of it, a record of any other shape, and a call or an end that names no attempt of the state; a carrier of any shape answers a new state, as it ends the calls being counted. A record the kit cannot read, as a stream holding records that are none, is left unread rather than thrown.
+ * The fold writes nothing and reads the attribution store only to settle `awaiting`; for an event that changes nothing it answers the state it was given. That is every event that is neither a main call, a compact checkpoint nor an input, nor an original success of a call, while nothing awaits, a dispatch outside the latest request after a seal, a block record that names no call of it, a record of any other shape, and a call or an end that names no attempt of the state; a carrier of any shape answers a new state, as it ends the calls being counted. A record the kit cannot read, as a stream holding records that are none, is left unread rather than thrown.
  *
  * @param {{ pluginRecordOf: (event: object) => ({ type: string, seq: number, time: number, data: unknown } | undefined),
  *   assembleAssistantStream: (stream: object[]) => { blocks: () => object[] },
  *   lastAssistantStreamChunk: (stream: object[], type: string) => (object|undefined) }} kit
+ * @param {{ attributionOf?: (sessionId: string) => ((toolUseId: string) => (object|null)) }} [options] `attributionOf(sessionId)(toolUseId)` answers the Attribution Record of that call of that session (`attributionReaderOf` of `dsh/src/attribution-reader.js`), null where there is none. Where it is not given no call has one, so nothing is read back and no warning is derived; a state with no `sessionId` has none either, and a reader that throws gives none.
  */
-export function innerMonitorProjection(kit) {
+export function innerMonitorProjection(kit, { attributionOf = () => () => null } = {}) {
+  // The record of a call, null wherever the reader cannot give one: this is the boundary at which a failing reader becomes the absence of evidence, so the fold of the event that settles it goes on.
+  const recordOf = (sessionId, toolUseId) => {
+    if (sessionId === null) return null;
+    try {
+      return attributionOf(sessionId)(toolUseId);
+    } catch {
+      return null;
+    }
+  };
   const fold = (state, event) => {
     if (isMainCall(event)) return foldMainCall(foldPostSealRequest(state, event), event);
     if (event.type === 'assistant/attempt') return foldPostSealRequest(state, event);
@@ -449,6 +536,7 @@ export function innerMonitorProjection(kit) {
     if (isHandoffReads(event)) return foldReads(state, event);
     if (isHandoffFollowUp(event)) return foldFollowUp(state, event);
     if (isCheckpoint(event)) return foldCheckpoint(state, event);
+    if (event.type === 'tool/result') return foldResult(state, event);
     const record = kit.pluginRecordOf(event);
     switch (record?.type) {
       case INNER_ATTEMPT_RECORD_TYPE: return foldStart(state, record);
@@ -463,21 +551,23 @@ export function innerMonitorProjection(kit) {
   };
   return {
     key: MONITOR_PROJECTION_KEY,
-    stateVersion: 23,
+    stateVersion: 26,
     stateSchema,
-    init: header => ({ attempts: [], scores: [], gates: [], walletAlerts: [], lastMainUsage: null, settlementBefore: null, source: initialSourceFacts(), handoffs: [], lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], sessionId: header?.id ?? null }),
-    apply(state, event) {
-      if (!isSeq(event.seq) || !Number.isFinite(event.time)) return state;
+    init: header => ({ attempts: [], scores: [], gates: [], walletAlerts: [], lastMainUsage: null, settlementBefore: null, source: initialSourceFacts(), handoffs: [], lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], userSeqs: [], sessionId: header?.id ?? null, carrierTable: emptyTable(), awaiting: null }),
+    // An event the fold admits first reads the record of the answer `awaiting` names, ahead of its own fold, then folds itself; an event it refuses reads nothing and leaves `awaiting` for the next admitted. A fold that throws answers the state it was given, `awaiting` as it was.
+    apply(prior, event) {
+      if (!isSeq(event.seq) || !Number.isFinite(event.time)) return prior;
       try {
+        const state = settle(prior, recordOf);
         if (event.type === 'tool/call') return foldToolCall(state, event);
         if (event.type === READ_BLOCK_TYPE) return foldReadRecord(state, kit.pluginRecordOf(event), isReadBlockRecord, READ_BLOCK_WARNING);
         if (event.type === READ_OVERLAP_TYPE) return foldReadRecord(state, kit.pluginRecordOf(event), isReadOverlapRecord, READ_OVERLAP_WARNING);
         const source = foldSourceFacts(state.source, foldInputOf(event));
-        const folded = isMonitorInput(event) || isMainCall(event) || event.type === 'assistant/attempt' || isCheckpoint(event) ? fold(state, event) : state;
+        const folded = isMonitorInput(event) || isMainCall(event) || event.type === 'assistant/attempt' || isCheckpoint(event) || event.type === 'tool/result' ? fold(state, event) : state;
         if (source === state.source) return folded;
-        return source.epoch === state.source.epoch ? { ...folded, source } : { ...folded, source, settlementBefore: null, postSeal: null, verbatimSeqs: [] };
+        return source.epoch === state.source.epoch ? { ...folded, source } : { ...folded, source, settlementBefore: null, postSeal: null, verbatimSeqs: [], userSeqs: [], carrierTable: emptyTable() };
       } catch {
-        return state;
+        return prior;
       }
     },
   };
@@ -533,19 +623,21 @@ function rowOf(attempt, entry, kit) {
 }
 
 /**
- * The rows of the attempts `state` folds, ascending by id: `{ id, revision, status, startedAt, endedAt, range, reason, slots, call, contextChange, trigger, stepN, cRatio, epoch }`.
+ * The rows of the attempts `state` folds, ascending by id: `{ id, revision, status, startedAt, endedAt, range, reason, slots, call, contextChange, trigger, stepN, cRatio, epoch, pruned }`.
  * `live` is the registry's entries of the session, `kit` the stream readers of `innerMonitorProjection`.
- * `status` is the first that holds of: a carrier, `committed`; an end record, its outcome, `failed`, `cancelled` or `summarized`; a live entry, its phase, `generating` or `validating`; else `unknown`. `revision` is the greatest seq of the facts folded for the attempt, the main call that fixed its `after` included, so a live entry's stream does not move it.
+ * `status` is the first that holds of: a carrier, `committed`; an end record, its outcome, `failed`, `cancelled` or `summarized`; a live entry, its phase, `generating` or `validating`; else `unknown`. `revision` is the greatest seq of the facts folded for the attempt, the main call that fixed its `after` included, so neither a live entry's stream nor the `pruned` reading, which a read of the epoch changes after the carrier, moves it.
  * `endedAt` is the event time of the carrier or end record the status rests on, `reason` the text of that end record, `slots` the count of the carrier's, each null where the status has none, an empty reason being none.
  * `trigger` is null for an attempt recorded without a quote, else `{ q, kappa }`: the quote's deviation and the tolerance it was compared with. It is read from the snapshot alone and decides no status. `stepN` is the quote's `n`, the counted steps of the range the attempt summarizes, null for an attempt recorded without a quote. `cRatio` is the quote's own, the cache write-to-read price ratio it was priced under, null where it could not be read and for an attempt recorded without a quote. `epoch` is the attempt's own, the zero-based count of epoch boundaries before its first record.
+ * `pruned` is null unless the attempt's carrier pruned file lines (a carrier with no pruned record, one that pruned skills alone and one whose record fails its shape show none), else `{ rows, read }`: the file lines the seal left out of its carrier and how many of them an original success of any tool's call in the same epoch returned of the same resource, by the Attribution Record of the call (the resource key is the one the record names, which `DSH-BASH-WORKDIR-NOT-A-BASE` in `docs/2026-09-27-dsh-plugin-deferred-minors.md` says may not be the one the call's path names), matched as the recall judge matches a line (the fingerprint of its text, whatever its number), each row at most once and counted to the seal that last pruned it. The reading trails the answer by one event (`awaiting`) and stays short where the record was not there when it was read. It is a reading of fact: a call the judge does not read as a recall counts, and the judge's pricing does not read it. The list alone carries it: a read changes it with no new fact of the attempt, so the call's detail, which the page keeps per revision, has none.
  * `contextChange` is null unless the attempt committed, else `{ before, after, delta, miss }`: the context before the seal, the stock of the first main call after it, `after - before` and the tokens of that call the cache did not serve, each null where its main call is missing or reported no valid usage.
- * The list supplies `estimatedBefore` separately where a committed attempt recorded it. `slotWarnings` maps the affected committed slots' keys to their warning kinds: the post-seal ones waiting for the slot that holds the dispatching message. The list can mark a collapsed group without reading the slots.
+ * The list supplies `pruned` and, where a committed attempt recorded it, `estimatedBefore` separately. `slotWarnings` maps the affected committed slots' keys to their warning kinds: the post-seal ones waiting for the slot that holds the dispatching message. The list can mark a collapsed group without reading the slots.
  * `call` is `{ state, endedAt, finish, thrown, input, output, outputDisplay, usage }`: `thrown` is the message of an error thrown while the call's stream was consumed or assembled, `input` the prompt and `output` the response text, `outputDisplay` that text as a list shows it (a reply object as the strings of its `notes`, a flat complete JSON object of strings as its strings, one to a line; any other text as it is; null where `output` is), and a field with nothing to read is null, `input` apart. `state` reads the transport alone: `received` where a finish chunk was observed and `error` where none was, whatever `thrown` says. With no call recorded, a live entry's stream is read as it stands: `generating` until the stream ends, then as a recorded call is; with neither, the call is `absent`.
  * A live entry of an attempt the state does not hold makes no row.
  */
 export function rowsOf(state, live, kit) {
   return state.attempts.map((attempt) => {
     const row = rowOf(withAfter(state, attempt), live.find(entry => entry.attempt === attempt.id), kit);
+    row.pruned = attempt.carrier?.pruned === undefined ? null : { ...attempt.carrier.pruned };
     if (row.status === 'committed' && attempt.estimatedBefore !== undefined) row.estimatedBefore = attempt.estimatedBefore;
     if (attempt.slotWarnings !== undefined) row.slotWarnings = Object.fromEntries(Object.entries(attempt.slotWarnings).map(([key, warnings]) => [key, [...warnings]]));
     return row;
@@ -739,6 +831,7 @@ const liveCall = (attempt, entry, kit) => ({
   ...liveReadout(entry, held => rowOf(attempt, held, kit), idsOf(attempt), kit),
   scores: null,
   carried: null,
+  carriedLines: null,
   quote: quoteOf(attempt),
 });
 
@@ -749,18 +842,62 @@ function recordedCall(attempt, log, kit) {
   const call = attempt.call === null ? null : recordOf(log, attempt.call.seq, INNER_CALL_RECORD_TYPE, kit);
   const end = row.reason === null ? null : recordOf(log, attempt.end.seq, INNER_END_RECORD_TYPE, kit);
   const ids = idsOf(attempt);
+  const carrier = ids.carrier === null ? null : carrierAt(log, ids.carrier).data;
   return {
     ...recordedReadout({ row: wholeRow(row, end, call), ids, start, call, log, kit }),
     scores: isObject(call?.scores) ? call.scores : null,
-    carried: ids.carrier === null ? null : carriedDetailOf(carrierAt(log, ids.carrier).data.source),
+    carried: carrier === null ? null : carriedDetailOf(carrier.source),
+    carriedLines: carrier === null ? null : carriedLinesOf(carrier),
     quote: quoteOf(attempt),
   };
 }
 
-// B of a carrier's source: the text it renders, null where B renders none, that text's fixed opening paragraph and the evidence the source changes as structure, which holds what B does not print; null where the source changes none.
+// B of a carrier's source: the text it renders, null where B renders none, that text's fixed opening paragraph and the evidence the source changes as structure, which holds what B does not print; null where the source changes none or is not in the shape of carried evidence, which the surface holds none of either.
 function carriedDetailOf(source) {
+  if (!isCarriedEvidenceSource(source)) return null;
   const evidence = carriedEvidence(source);
   return evidence === null ? null : { text: renderCarried(source), note: carriedNote(), ...evidence };
+}
+
+// The consecutive stretches of `texts`, a Map from line number to text, as `{ offset, lines: [{ number, text }] }` in line order.
+const lineRunsOf = texts => runsOf([...texts.keys()].sort((a, b) => a - b)).map(([first, last]) => ({
+  offset: first, lines: Array.from({ length: last - first + 1 }, (_, at) => ({ number: first + at, text: texts.get(first + at) })),
+}));
+
+/**
+ * The line-level view of what a carrier wrote and what its seal pruned, from the carrier event's `data` alone: `{ files, skills }`, null where it names no line and no skill.
+ * Each file is one resource, by its key `path`, under the seal-time `displayPath` (the key where the record has none) and `total` (null where it records none); two resources shown under one display path are two files. `runs` hold the written lines, the ones `omit` left out of B included, and the pruned lines, merged into runs of consecutive lines in line order; `selectedLines` are the written ones, an empty list where the seal wrote none. `tier` is the tier the pruned record gives the file, null where it names none.
+ * `skills` are the skills the source writes, `state` `written`, then those the pruned record names, `state` `pruned`; a removed skill is neither.
+ * The source is read where it is in the shape of carried evidence, the pruned record where `prunedOf` holds it; one failing its shape reads as none, the other stands. Nothing reads the disk, and the tier is the record's, not recomputed.
+ * @param {unknown} data the carrier event's data
+ */
+export function carriedLinesOf(data) {
+  const source = isCarriedEvidenceSource(data?.source) ? data.source : { paths: [] };
+  const pruned = prunedOf(data) ?? { files: [], skills: [] };
+  const held = new Map();
+  const fileOf = (path) => {
+    if (!held.has(path)) held.set(path, { path, displayPath: path, total: null, tier: null, written: new Map(), pruned: new Map() });
+    return held.get(path);
+  };
+  for (const { path, displayPath, totalLines, write = [] } of source.paths) {
+    const file = fileOf(path);
+    if (typeof displayPath === 'string' && displayPath !== '') file.displayPath = displayPath;
+    if (Number.isFinite(totalLines)) file.total = totalLines;
+    for (const [line, text] of write) file.written.set(line, text);
+  }
+  for (const { path, tier, lines } of pruned.files) {
+    const file = fileOf(path);
+    file.tier = tier;
+    for (const [line, text] of lines) file.pruned.set(line, text);
+  }
+  const files = [...held.values()].filter(file => file.written.size + file.pruned.size > 0).map(({ written, pruned: cut, ...file }) => ({
+    ...file, runs: lineRunsOf(new Map([...cut, ...written])), selectedLines: [...written.keys()].sort((a, b) => a - b),
+  }));
+  const skills = [
+    ...(source.skills ?? []).filter(skill => skill.removed !== true).map(({ name }) => ({ name, state: 'written' })),
+    ...pruned.skills.map(({ name }) => ({ name, state: 'pruned' })),
+  ];
+  return files.length + skills.length === 0 ? null : { files, skills };
 }
 
 // The carrier of the log at `seq`; a log that holds none there, or an event of another shape, is the caller's to convert.
@@ -866,8 +1003,8 @@ function segmentEventsOf(log, segment, through) {
   return events;
 }
 
-// A segment at a cut: the calls of its main-call steps, the pricing inputs and tail its settlement needs, the report-only recall evidence and the recall activity, all of the one fold of the log up to `through`, so that a read at the segment's last event and the same segment read after its clear answer alike. Move a mark off an excluded call without moving the Source's post: a later carrier or epoch boundary ends the chart's search for a landing.
-function settlementEvidenceOf(state, log, sessionId, segment, kit, { tailCalls, through = Number.POSITIVE_INFINITY } = {}) {
+// A segment at a cut: the calls of its main-call steps, the pricing inputs and tail its settlement needs, the report-only recall evidence and the recall activity, all of the one fold of the log up to `through`, so that a read at the segment's last event and the same segment read after its clear answer alike. `attributionOf(sessionId)` is the reader of the Attribution Records of the session's calls (`dsh/src/attribution-reader.js`), which the recall evidence reads the record the recall feed's gate asks for through; where it is not given no call has a record. Move a mark off an excluded call without moving the Source's post: a later carrier or epoch boundary ends the chart's search for a landing.
+export function settlementEvidenceOf(state, log, sessionId, segment, kit, { tailCalls, through = Number.POSITIVE_INFINITY, attributionOf = () => () => null } = {}) {
   const events = segmentEventsOf(log, segment, through);
   const cut = events.at(-1)?.seq ?? -1;
   const attempts = state.attempts.filter(attempt => attempt.epoch === segment && attempt.carrier !== null && attempt.carrier.seq <= cut);
@@ -892,7 +1029,7 @@ function settlementEvidenceOf(state, log, sessionId, segment, kit, { tailCalls, 
     pendingPost = false;
   }
   const tail = tailCalls ?? countedTail;
-  const { recall, activity } = settlementRecallOf({ events, log, attempts, postByAttempt, tailCalls: tail, sessionId, isNoise: isSettlementNoise });
+  const { recall, activity } = settlementRecallOf({ events, log, attempts, postByAttempt, tailCalls: tail, sessionId, isNoise: isSettlementNoise, recordOf: attributionOf(sessionId) });
   return {
     epoch: segment + 1, attempts: pricingOf(state, segment, kit, cut), tailCalls: tail, calls, cut: { segment, through: cut },
     ...(recall === undefined ? {} : { recall }), ...(activity === undefined ? {} : { activity }),
@@ -906,9 +1043,9 @@ function plainTextOf(event) {
   return text === '' ? null : text;
 }
 
-// The files a read message shows. One whose source carries `paths` lists the files the evidence changes, each by its display path with the line count and the lines its entry records; one with none, an older log's, lists the file each `read` call's logical arguments name, with no line count and no lines. Arguments that do not parse or name no file are the caller's to convert.
+// The files a read message shows. One whose source carries `paths` in the shape of carried evidence lists the files the evidence changes, each by its display path with the line count and the lines its entry records; one with none, an older log's, or with `paths` of another shape, lists the file each `read` call's logical arguments name, with no line count and no lines. Arguments that do not parse or name no file are the caller's to convert.
 function filesOf(message) {
-  if (carriesEvidence(message.source)) return (carriedEvidence(message.source)?.files ?? []).map(({ path, total, state, runs }) => ({ path, total: state === 'empty' ? 0 : total, runs }));
+  if (carriesEvidence(message.source) && isCarriedEvidenceSource(message.source)) return (carriedEvidence(message.source)?.files ?? []).map(({ path, total, state, runs }) => ({ path, total: state === 'empty' ? 0 : total, runs }));
   return loadCallsOf(message).filter(call => call.name === 'read').map((call) => {
     const { file_path: path } = JSON.parse(call.arguments);
     if (typeof path !== 'string') throw new Error(`the read call ${call.id} of the load read message names no file`);
@@ -945,20 +1082,32 @@ async function handoffDetailOf(handoff, row, log, turnsOf) {
   };
 }
 
+// A settlement detail as it is sent: the cut and the calls the chart draws, the recall activity where the segment has it (its `pruned` rows included, which `settlementPruned` takes back) and the results the host priced from the evidence; the evidence itself (the attempts, the tail count and the recall) is not sent.
+function detailOf(evidence) {
+  const {
+    epoch, cut, calls, activity,
+  } = evidence;
+  return {
+    epoch, cut, calls, ...(activity === undefined ? {} : { activity }), ...answerWireOf(evidence),
+  };
+}
+
 /**
  * The attempts and handoffs as the RPC channel reads them by session id.
- * `rows(sessionId)` answers `{ attempts, handoffs, scores, gates, walletAlerts }`: the `rowsOf`, `scoreRowsOf` and `gateRowsOf` rows over the projection and live entries, the `handoffRowsOf` rows and the recorded wallet reminders, each list ascending by id.
+ * `rows(sessionId)` answers `{ attempts, handoffs, scores, gates, walletAlerts, payback, settlements }`: the `rowsOf`, `scoreRowsOf` and `gateRowsOf` rows over the projection and live entries (a held session's list reads the projection's state alone, never its log, and the `pruned` reading of a seal row is that projection's own fold), the `handoffRowsOf` rows and the recorded wallet reminders, each list ascending by id, and beside them what `listWireOf` prices of the attempt and handoff rows it answers itself: `payback` the progress of each committed attempt by its id, a whole percent or null where it is not known, and `settlements` the base settlement of each cleared segment that has a priced row, by the id of the handoff that first cleared it, each `{}` where there is none. Neither is adjusted by recall evidence; they are the figures of `lib/compaction-economics.js` with the steps a compaction needs to pay back said as `neededWireOf` says them.
  * `score(sessionId, id)` and `gate(sessionId, id)` answer `{ row, ids, request, response, usage, timing }` of the calibration or handoff check whose attempt record is at seq `id`. They use the same readout as `call`, from the live entry or the log, with their own row and without carrier facts. `response` and `usage` are null when neither a live stream nor a call record exists.
  * `handoff(sessionId, id)` answers the detail of the handoff whose payload message is at seq `id`, `{ row, summary, files, lineage, historyNotes, turns, followUp }`, read from the log at the seqs the folded facts name: `row` is the row of `handoffRowsOf`; `summary` the payload's whole summary; `files` one `{ path, total, runs }` per file the read message's `paths` change, in the order of `carriedEvidence`, the path its display path, the file's line count, zero for an empty file and else the count its entry records with the lines it writes, and those lines as `runs`, each `{ offset, lines: [{ number, text }] }` a stretch of consecutive lines; a read message with no `paths` lists one file per `read` call, in call order, the path its logical arguments name, with a null line count and no runs; an empty list where the load has no read message; `lineage` the payload's lineage as sent, null where it has none; `historyNotes` the payload's `history_notes` text whole, null where it has none; `turns` what `turnsOf` answers for the handoff id the payload names, the blocks of the newest lineage member on the page a load of that handoff would inject now, `[{ address, users, note }]` in page order (`newestMemberBlocks`), empty where the payload holds no notes; `followUp` the whole text of the follow-up, null where the load has none.
- * `settlement(sessionId, id)` and `currentSettlement(sessionId)` answer one segment at one cut as `{ epoch, attempts, tailCalls, calls, cut, recall?, activity? }`: the continue whose payload message is at seq `id` cleared the segment `handoff.epoch − 1`, read up to its last event; the current one is the latest epoch of one stored snapshot (`readStored`, held or not), up to the snapshot's last event. `epoch` is the segment's display number, `attempts` the pricing inputs of its attempts that had begun by the cut (`id, status, epoch, contextChange, estimatedBefore, call.usage, stepN, cRatio`), a record that landed after it not yet there, so that a seal that commits later is an attempt in flight, `tailCalls` the main calls after its last carrier (a continue's own count for a clear, counted from the log for the current one), and `calls` the segment's main calls in log order, `{ seq, stock, post }`, excluding interrupted calls that reported no usage. `stock` is the input and cache stock of the call's usage as read by `callUsageOf`, or null where it reads none. `post` marks the Source's first call behind the carrier of a committed attempt of that segment (`afterOf`). If that call was excluded, the mark moves to the next retained call, if any, before the next carrier or epoch boundary; neither the movement nor the absence of a mark changes the attempt's readings. A chart can align these marks with the rows in order only when each carrier has a mark of its own. `cut` is `{ segment, through }`, the segment's index and the seq of the last event the answer read, which `settlementTarget` takes back.
- * `recall` is the report-only evidence of `settlementRecallOf` from that segment's log. `activity` is its recall activity, absent where the segment holds no committed seal: the judged and pure settlement steps after the first seal, whether those counts are proved to cover the axis, and the original events the pure steps read back, each with its landing on the axis and its reads; no text. A client that finds none is reading an answer of a host that does not send it.
+ * `settlement(sessionId, id)` and `currentSettlement(sessionId)` answer one segment at one cut as `{ epoch, cut, calls, activity?, base, report, curve, status }`: the continue whose payload message is at seq `id` cleared the segment `handoff.epoch − 1`, read up to its last event; the current one is the latest epoch of one stored snapshot (`readStored`, held or not), up to the snapshot's last event. `epoch` is the segment's display number and `calls` the segment's main calls in log order, `{ seq, stock, post }`, excluding interrupted calls that reported no usage. `stock` is the input and cache stock of the call's usage as read by `callUsageOf`, or null where it reads none. `post` marks the Source's first call behind the carrier of a committed attempt of that segment (`afterOf`). If that call was excluded, the mark moves to the next retained call, if any, before the next carrier or epoch boundary; neither the movement nor the absence of a mark changes the attempt's readings. A chart can align these marks with the rows in order only when each carrier has a mark of its own. `cut` is `{ segment, through }`, the segment's index and the seq of the last event the answer read, which `settlementTarget` and `settlementPruned` take back. `activity` is the recall activity of `settlementRecallOf` from that segment's log, absent where the segment holds no committed seal: the judged and pure settlement steps after the first seal, whether those counts are proved to cover the axis, the original events the pure steps read back, each with its landing on the axis and its reads, and, where a recall call read back a file or skill a seal pruned, `pruned`, one row for each such file or skill of each seal with the step the seal stands on and the steps that read it back, whatever their requests are judged, and for a file the numbers of the pruned lines they read back; no text.
+ *
+ * `base`, `report`, `curve` and `status` are the segment as the host priced it at that cut (`answerWireOf`): `base` the segment's settlement and `report` that settlement adjusted by the recall evidence, in the shape `settlementWireOf` and `reportWireOf` give, `curve` the cumulative net of the report, `status` `{ sealed, priced, partial }`. `report` and `curve` are null where the segment is not priced or holds no `activity`, and `report.recall` is null where there is no recall evidence to adjust by. They are priced from the evidence `settlementEvidenceOf` reads of the log at that cut, `{ epoch, attempts, tailCalls, calls, cut, recall?, activity? }`, which the answer does not send, so the detail never takes a figure of the list. `attempts` are the pricing inputs (`id, status, epoch, contextChange, estimatedBefore, call.usage, stepN, cRatio`) of every attempt of the segment that had begun by the cut, a record that landed after it not yet there, so that a seal that commits later is an attempt in flight and one that failed keeps the place among the attempts the list gives it. `tailCalls` are the main calls after the segment's last carrier, a continue's own count for a clear and counted from the log for the current one. `recall` is the report-only evidence of `settlementRecallOf`, which reads only the attempts committed with a carrier at or before the cut; the report's `recall` is what `settlementWithRecall` makes of it, its `writes` the write premium the recall copies pay at the step that first carries them. A cleared segment is read at the cut of its own end whatever came after the clear: `through` runs to the segment's last event and the posts come from the Source facts of the segment, so events appended later change none of its answers, whether the instance is held or only the log is. A held instance's projection is read before its log, which is asynchronous; the current segment reads one snapshot of both.
  * `settlementTarget(sessionId, { segment, through, seq })` answers `{ seq, type, text }` of the original event at `seq` where the segment `segment` read up to `through` confirms it as a recall target, `text` the text blocks of the event end to end and null where it holds none, and the closed `{ kind: 'not_target' }` where it confirms none. It reads one stored snapshot and folds the same evidence at that cut, so the log running on adds nothing; it keeps nothing.
- * `call(sessionId, attempt)` answers `{ row, ids, request, response, usage, scores, timing, carried, quote }` of the attempt whose id is `attempt`, `slots(sessionId, attempt)` answers `{ slots: [{ key, turn, step, source, input, inputDisplay, output }] }` and `slot(sessionId, attempt, key)` answers `{ key, number, seqs, turn, step, source, c, events: [{ seq, type, visible, blocks, raw }], tools, usage }` of the slot that starts at the seq `key`.
+ * `settlementPruned(sessionId, { segment, through, carrier, file })` answers `{ carrier, file, path, tier, lines: [{ number, text }] }` where the segment `segment` read up to `through` shows a file row of `activity.pruned` at the carrier `carrier` and the place `file` in its pruned record, `lines` the pruned lines the row's reads read back (the row's `lines`, ascending) with the text the record holds, and the closed `{ kind: 'not_target' }` where it shows none: a cut that has not that row, a skill's row, a place the record lacks or an event that is no carrier of the segment. It reads one stored snapshot and folds the same evidence at that cut, so the log running on adds nothing; the text is the record's and no disk is read; it keeps nothing.
+ * `call(sessionId, attempt)` answers `{ row, ids, request, response, usage, scores, timing, carried, carriedLines, quote }` of the attempt whose id is `attempt`, `slots(sessionId, attempt)` answers `{ slots: [{ key, turn, step, source, input, inputDisplay, output }] }` and `slot(sessionId, attempt, key)` answers `{ key, number, seqs, turn, step, source, c, events: [{ seq, type, visible, blocks, raw }], tools, usage }` of the slot that starts at the seq `key`.
  * The other reads use the held instance's projection, live entries and log when available. Otherwise they use `readStored` without live entries, so an attempt with no terminal record reads `unknown`. All reads answer `undefined` for a session that is neither held nor stored, independently of the measurement. A failed read is the caller's to convert: an attempt the monitor holds none of, a record, carrier or event the log lacks at a seq a fact names, a carrier of another shape, a slot no carrier slot starts at, a handoff the monitor holds none of and a load asked for its settlement, a payload, read message or follow-up the log lacks or holds in another shape at a seq a fact names, a read call of a read message with no `paths` whose arguments do not parse or name no file, and a rejected `readSession` all reject. A request header the log lacks is no failure, as `call` says.
  * `call` of an attempt with a live entry reads that entry alone: its request display with the tools it sent, its stream as it stands and the times of the folded facts, with no read of the log and no clock. Otherwise it reads the log once, for the attempt record, the call record, where its row shows a reason the end record and where the attempt committed its carrier, each at the seq the folded facts name; `response` and `usage` are null while no call is recorded.
- * `ids` are the seqs of the start, call, end and carrier facts, each but the start null where there is none. `row` omits the list's `estimatedBefore`, `slotWarnings` and the call's `outputDisplay`; its `reason` and its call's `thrown` are the whole text of the end and call records where the list cuts them.
+ * `ids` are the seqs of the start, call, end and carrier facts, each but the start null where there is none. `row` omits the list's `pruned`, `estimatedBefore`, `slotWarnings` and the call's `outputDisplay`; its `reason` and its call's `thrown` are the whole text of the end and call records where the list cuts them.
  * `request` is the attempt record's request display with the whole C tail and, beside the count of tools it sent, `definitions`: the tools of the request header the display names, else null with a `reason`.
- * `response` is `{ live, blocks, error, stream, finish, firstAt }`: the compact stream as recorded or streamed, the blocks the assembler reads from it (null with `error` where it refuses), its finish chunk and the time of its first record. `usage` is `{ folded, raw }`: `callUsageOf` of the stream's usage chunk and the chunk. `scores` is the object the call record keeps of the reply's `scores`, a key the model wrote as the tail listed it being the held key it names, any other key and every value as the model gave it, none checked; null where the record keeps none, while the call is live and while none is recorded. `timing` is `{ attempt, call }`, each the `{ startedAt, endedAt }` of the folded facts, the call starting when the attempt does. `carried` is B of the carrier of a committed attempt: `{ text, note, files, removed, skills }`, `text` the `renderCarried` of its source, null where B renders none, `note` the fixed paragraph that text opens with and `files`, `removed` and `skills` the evidence as `carriedEvidence` states it: what the carrier changes beyond the carriers before it, the withdrawals, removals and readable states B does not print included. It is null where the carrier changes none, for an attempt with no carrier and for one with a live entry, which reads no log. `quote` is the quote of the folded attempt, in flight or not, the estimate the seal triggered on before its summary and never the B its carrier committed; null where the attempt record kept none.
+ * `response` is `{ live, blocks, error, stream, finish, firstAt }`: the compact stream as recorded or streamed, the blocks the assembler reads from it (null with `error` where it refuses), its finish chunk and the time of its first record. `usage` is `{ folded, raw }`: `callUsageOf` of the stream's usage chunk and the chunk. `scores` is the object the call record keeps of the reply's `scores`, a key the model wrote as the tail listed it being the held key it names, any other key and every value as the model gave it, none checked; null where the record keeps none, while the call is live and while none is recorded. `timing` is `{ attempt, call }`, each the `{ startedAt, endedAt }` of the folded facts, the call starting when the attempt does. `carried` is B of the carrier of a committed attempt: `{ text, note, files, removed, skills }`, `text` the `renderCarried` of its source, null where B renders none, `note` the fixed paragraph that text opens with and `files`, `removed` and `skills` the evidence as `carriedEvidence` states it: what the carrier changes beyond the carriers before it, the withdrawals, removals and readable states B does not print included. It is null where the carrier changes none, for an attempt with no carrier and for one with a live entry, which reads no log. `carriedLines` is the line view of the committed carrier's writes and its pruned record, `carriedLinesOf` over the carrier's data, `{ files: [{ path, displayPath, total, tier, runs, selectedLines }], skills: [{ name, state }] }`: each file a resource by its key, its `runs` the written lines (the ones B leaves out as already carried included) and the pruned lines, `selectedLines` the written ones, `tier` the pruned record's tier or null, each skill `written` or `pruned`; null where the carrier names no line and no skill, for an attempt with no carrier and for one with a live entry. It is independent of `carried`, which can be null where it is not. `quote` is the quote of the folded attempt, in flight or not, the estimate the seal triggered on before its summary and never the B its carrier committed; null where the attempt record kept none.
  * `slots` and `slot` answer the closed `{ kind: 'not_committed' }` for an attempt with no carrier, whatever its call holds: only a carrier is evidence that a seal committed. A slot is the carrier's: `key` its first seq, `turn` and `step` the counted step among its events (`eventFactOf`), else null, `source` the `{ type, kind, category }` of its first event (`slotSourceOf`, `kind` null where the message records none, `category` the class the client names it by), which says nothing of the slot's other events, `number` its place among the carrier's slots, counted from one (it is no reference to the numbering of the summary request), `c` its C string and `output` that same whole text, so an empty `output` is an empty C string, which is no failure. `input` is the cut text of its events the call saw, in the slot's order, `inputDisplay` the same with each structured tool call named by `eventDisplayText`. The list names no seqs: the detail `slot` carries the slot's seqs.
  * An event is `visible` when its seq is in the range its call record keeps, the surface the call saw; the current surface and the carrier's cited sources decide nothing. The original a pruner replaced is not, and no node between replacements is added.
  * `tools` is `slotToolsOf`'s answer over the slot's own events and the one read of the log, `{ warnings, calls }` (`dsh/src/inner-monitor-tools.js`): one card per structured tool call of the slot's assistant messages, paired with the original result by the turn- and step-qualified identity the reducer names, and the warnings the fold's facts place on the cards. It is empty for a slot with no call, no result and no warning. No attachment is read and no result text is copied beside the events that hold it.
@@ -967,9 +1116,10 @@ async function handoffDetailOf(handoff, row, log, turnsOf) {
  * @param {{ sessionOf: (id: string) => (object|undefined), readMonitor: (session: object) => { attempts: object[], handoffs: object[] },
  *   live: (sessionId: string) => object[], kit: object, readSession: (sessionId: string) => Promise<{ events: object[] }>,
  *   nextTaskOf: (handoffId: number) => (string|null), turnsOf: (handoffId: number) => Promise<object[]>,
- *   readStored: (sessionId: string) => Promise<{ state: { attempts: object[], handoffs: object[] }, events: object[] }|undefined> }} options `nextTaskOf` is the next task the store holds under a handoff id, null where it holds none, read at each `rows`; `turnsOf` the blocks of the newest lineage member on the page a load of that handoff would inject now, from the store and the logs, read at each `handoff` and empty where the store holds none; `readMonitor` is the projection's state of a held session, `live` the registry's entries of a session id, `kit` the record and stream readers of `innerMonitorProjection`, `readSession` the session service's read of a whole log, called on the service, and `readStored` one snapshot of the session log with its state folded under the projection, `undefined` where the session is neither held nor stored
+ *   readStored: (sessionId: string) => Promise<{ state: { attempts: object[], handoffs: object[] }, events: object[] }|undefined>,
+ *   attributionOf?: (sessionId: string) => ((toolUseId: string) => (object|null)) }} options `nextTaskOf` is the next task the store holds under a handoff id, null where it holds none, read at each `rows`; `turnsOf` the blocks of the newest lineage member on the page a load of that handoff would inject now, from the store and the logs, read at each `handoff` and empty where the store holds none; `readMonitor` is the projection's state of a held session, `live` the registry's entries of a session id, `kit` the record and stream readers of `innerMonitorProjection`, `readSession` the session service's read of a whole log, called on the service, and `readStored` one snapshot of the session log with its state folded under the projection, `undefined` where the session is neither held nor stored. `attributionOf(sessionId)` answers the reader of the Attribution Records of the session's calls (`attributionReaderOf`), which each settlement reads the recall evidence of the log by: a call whose record it answers null for, and every call where it is not given, is judged by no evidence, so none of its calls but an event read, a skill load or a call a Read Block took is a recall.
  */
-export function createMonitorAccess({ sessionOf, readMonitor, live, kit, readSession, readStored, nextTaskOf, turnsOf }) {
+export function createMonitorAccess({ sessionOf, readMonitor, live, kit, readSession, readStored, nextTaskOf, turnsOf, attributionOf = () => () => null }) {
   // What one request reads of the session, all of one source. A session the host holds an instance of gives that instance's state, the registry's entries and, when the request needs it, a read of its log. One it holds none of gives the one snapshot of its stored log, which the state is folded from and the log is read from, with nothing in flight. `undefined` for a session that is neither.
   async function factsOf(sessionId) {
     const session = sessionOf(sessionId);
@@ -991,9 +1141,13 @@ export function createMonitorAccess({ sessionOf, readMonitor, live, kit, readSes
   return {
     async rows(sessionId) {
       const facts = await factsOf(sessionId);
-      return facts === undefined ? undefined : {
-        attempts: rowsOf(facts.state, facts.entries, kit), handoffs: handoffRowsOf(facts.state, nextTaskOf), scores: scoreRowsOf(facts.state, facts.entries, kit),
+      if (facts === undefined) return undefined;
+      const attempts = rowsOf(facts.state, facts.entries, kit);
+      const handoffs = handoffRowsOf(facts.state, nextTaskOf);
+      return {
+        attempts, handoffs, scores: scoreRowsOf(facts.state, facts.entries, kit),
         gates: gateRowsOf(facts.state, facts.entries, kit), walletAlerts: facts.state.walletAlerts.map(alert => ({ ...alert })),
+        ...listWireOf(attempts, handoffs),
       };
     },
     score: (sessionId, id) => auxiliary(sessionId, id, 'scores', 'calibration', scoreRowOf),
@@ -1008,20 +1162,34 @@ export function createMonitorAccess({ sessionOf, readMonitor, live, kit, readSes
       const facts = await factsOf(sessionId);
       if (facts === undefined) return undefined;
       const handoff = clearingOf(facts.state, id);
-      return settlementEvidenceOf(facts.state, await facts.log(), sessionId, handoff.epoch - 1, kit, { tailCalls: handoff.tailCalls });
+      const evidence = settlementEvidenceOf(facts.state, await facts.log(), sessionId, handoff.epoch - 1, kit, { tailCalls: handoff.tailCalls, attributionOf });
+      return detailOf(evidence);
     },
     async currentSettlement(sessionId) {
       // Do not combine a live projection with a log taken at another cut.
       const snapshot = await readStored(sessionId);
       if (snapshot === undefined) return undefined;
-      return settlementEvidenceOf(snapshot.state, logOf(snapshot), sessionId, snapshot.state.source.epoch, kit);
+      const evidence = settlementEvidenceOf(snapshot.state, logOf(snapshot), sessionId, snapshot.state.source.epoch, kit, { attributionOf });
+      return detailOf(evidence);
     },
     async settlementTarget(sessionId, { segment, through, seq }) {
       const snapshot = await readStored(sessionId);
       if (snapshot === undefined) return undefined;
       const log = logOf(snapshot);
-      const target = settlementEvidenceOf(snapshot.state, log, sessionId, segment, kit, { through }).activity?.targets.find(each => each.seq === seq);
+      const target = settlementEvidenceOf(snapshot.state, log, sessionId, segment, kit, { through, attributionOf }).activity?.targets.find(each => each.seq === seq);
       return target === undefined ? NOT_TARGET : { seq, type: target.type, text: plainTextOf(log.get(seq)) };
+    },
+    async settlementPruned(sessionId, { segment, through, carrier, file }) {
+      const snapshot = await readStored(sessionId);
+      if (snapshot === undefined) return undefined;
+      const log = logOf(snapshot);
+      const row = settlementEvidenceOf(snapshot.state, log, sessionId, segment, kit, { through, attributionOf })
+        .activity?.pruned?.find(each => each.kind === 'file' && each.carrier === carrier && each.index === file);
+      if (row === undefined) return NOT_TARGET;
+      // A row stands only on a carrier of the log whose pruned record holds the file at its index (`settlementRecallOf`), so the record is there.
+      const { path, tier, lines } = prunedOf(log.get(carrier).data).files[file];
+      const read = new Map(lines);
+      return { carrier, file, path, tier, lines: row.lines.map(number => ({ number, text: read.get(number) })) };
     },
     async call(sessionId, id) {
       const facts = await factsOf(sessionId);

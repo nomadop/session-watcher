@@ -46,21 +46,22 @@ function chartLabelOf({ steps, net, lowest, below }, recall, t, current) {
   ].join(t('monitor.payback.chart.separator'));
 }
 
-// The marks of a row's plot, each a share of the plot's width, the plot running from the seal to the segment's last step: the line of the steps taken to its end, the diamond at the steps needed with, between them, the steps beyond what was needed or the steps still missing, the line and the number that run off the plot where the steps needed are beyond it, and the sign of a compaction that never pays back.
+// The marks of a row's plot, each a share of the plot's width, the plot running from the seal to the segment's last step: the line of the steps taken to its end, the diamond at the steps needed with, between them, the steps beyond what was needed or the steps still missing, the line and the number that run off the plot where the steps needed are beyond it, and the sign of a compaction that never pays back. The steps needed are the host's `{ state: 'finite', steps }`, `{ state: 'unknown' }` or `{ state: 'never' }`: an unknown one has the line alone.
 function plotOf(row, steps) {
   const share = value => roundTo(Math.min(value, steps) / steps * PERCENT, 3);
   const end = share(row.follow);
   const plot = { end, diamond: null, surplus: null, missing: null, beyond: null, unbounded: false };
   const { needed } = row;
-  if (needed === null) return plot;
-  if (needed === Infinity) return { ...plot, unbounded: true };
-  if (needed > steps) return { ...plot, beyond: { left: end, label: String(needed) } };
-  const diamond = share(needed);
-  if (needed < row.follow) return { ...plot, diamond, surplus: { left: diamond, width: roundTo(end - diamond, 3) } };
-  return { ...plot, diamond, missing: needed > row.follow ? { left: end, width: roundTo(diamond - end, 3) } : null };
+  if (needed.state === 'unknown') return plot;
+  if (needed.state === 'never') return { ...plot, unbounded: true };
+  const count = needed.steps;
+  if (count > steps) return { ...plot, beyond: { left: end, label: String(count) } };
+  const diamond = share(count);
+  if (count < row.follow) return { ...plot, diamond, surplus: { left: diamond, width: roundTo(end - diamond, 3) } };
+  return { ...plot, diamond, missing: count > row.follow ? { left: end, width: roundTo(diamond - end, 3) } : null };
 }
 
-const neededText = row => (row.needed === null ? NOT_AVAILABLE : row.needed === Infinity ? UNBOUNDED : String(row.needed));
+const neededText = ({ needed }) => (needed.state === 'unknown' ? NOT_AVAILABLE : needed.state === 'never' ? UNBOUNDED : String(needed.steps));
 const gapText = row => (row.gap === null ? NOT_AVAILABLE : signedText(row.gap, String));
 
 // The whole numbers a row with figures shows its cost as: the cost, its cache rebuild and the rest of it, the summary call, so that the two parts add up to the cost shown.
@@ -72,7 +73,7 @@ function shownCostOf(row) {
 
 // The words a row is named by to a screen reader: the steps taken, the steps needed and, where there is one, the gap.
 function labelOf(row, t) {
-  const params = { ordinal: row.ordinal, actual: t('monitor.payback.steps', { count: row.follow }), needed: row.needed === null || row.needed === Infinity ? neededText(row) : t('monitor.payback.steps', { count: row.needed }) };
+  const params = { ordinal: row.ordinal, actual: t('monitor.payback.steps', { count: row.follow }), needed: row.needed.state === 'finite' ? t('monitor.payback.steps', { count: row.needed.steps }) : neededText(row) };
   return row.gap === null ? t('monitor.payback.row.labelNoGap', params) : t('monitor.payback.row.label', { ...params, gap: signedText(row.gap, String) });
 }
 
@@ -122,7 +123,7 @@ function formulaRowsOf(base, { saved, cost, recall }, t, format) {
   const rows = [line('net', net, { saved: shownSaved, cost: shownCost })];
   if (recall === undefined) return rows;
 
-  const { withdrawn, residence, cutCredit, requests, overlap } = recall;
+  const { withdrawn, residence, cutCredit, requests, overlap, writes } = recall;
   const cut = Math.round(cutCredit);
   rows.push(
     line('saved', shownSaved, {
@@ -130,8 +131,8 @@ function formulaRowsOf(base, { saved, cost, recall }, t, format) {
       cut: cut < 0 ? `(${signedText(cut, format)})` : format(Math.abs(cut)),
     }, [base.saved, withdrawn, residence, cutCredit]),
     line('cost', shownCost, {
-      base: format(base.cost), requests: format(requests), overlap: format(overlap),
-    }, [base.cost, requests, overlap]),
+      base: format(base.cost), requests: format(requests), overlap: format(overlap), writes: format(writes),
+    }, [base.cost, requests, overlap, writes]),
   );
   return rows;
 }
@@ -224,7 +225,7 @@ const point = (x, y) => `${x.toFixed(1)},${y.toFixed(1)}`;
 /**
  * The geometry of the cumulative net curve over a chart `width` wide, as plain numbers and texts: `{ width, height, gutter, labelX, plotWidth, plotHeight, zeroY, line, area, clips, ticks, lane, lowest, end, steps, clipNote }`.
  * The plot's vertical domain runs from the lowest net, or zero, to the highest, or, where `clipped`, to `CLIP_TOP_RATIO` times the depth. `ticks` are the axis' values (zero, the lowest net where it is below zero, the top) each `{ value, label, y, grid, clip }`; `lane` is the row of seals with their x positions; `lowest` and `end` are the marks of the lowest net and of the segment's end with their labels, `{ x, y, label }` and `{ x, y, above, arrow?, label }`, a label null where it would lie over one placed before it; `steps` the row of steps under the lane; `clipNote` the text that names the step the curve first goes over a clipped axis, null where the axis is not.
- * `curve` is `paybackCurveOf` of a settlement, `t` the translate.
+ * `curve` is the `curve` the host priced of a settlement (`paybackCurveOf`'s), `t` the translate.
  */
 export function curveGeometryOf(curve, width, clipped, t, current = false) {
   const { steps, net, lowest: lowestNet, seals } = curve;

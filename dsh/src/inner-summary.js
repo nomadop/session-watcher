@@ -50,24 +50,24 @@ function slotMessagesOf({ slots, session, events, range }) {
 /**
  * Streams one summary call over `session`'s active history and the tail message naming the slots that are not a user's own message; a user's slot is answered with its verbatim note, the model's notes filling the others in order, an empty note taking its slot's action cue.
  * The call's input is what `session` holds when the function is called, `index` included: the live `seq → eventFactOf` Map of its events, whose latest header (`headerSeqIn`) is the request header the call sends.
- * `held` is the files and skills the tail names as carried beside the notes: those of the seal's held view of `events` that `range` touched.
+ * `held` is the files and skills the tail names as carried beside the notes: those the session's surface view holds that the events `range` selects touched (`touchedOf`), as the caller has filtered them.
  * The tail's rows are cued from `events`, the frozen raw slice `slots` and `range` were taken over, as `session` projects each event of a slot that `range` selects.
- * The text of a stream that stopped with no tool call is read for the reply by `parseReply` with `kit.loads` as its recovery: its notes decide the outcome, its scores, each key lengthened against the held keys the tail lists by the working directory it was written by (`resolveScoreKeys`) and no other way changed, are only recorded in the call of a success.
+ * The text of a stream that stopped with no tool call is read for the reply by `parseReply` with `kit.loads` as its recovery: its notes decide the outcome, its scores, each key lengthened against the held keys the tail lists by the working directory it was written by (`resolveScoreKeys`) and no other way changed, are kept in the call record of a success, where the seal's commit reads them to prune.
  * An outcome that is no success is `{ ok: false, reason, call }`, with `failure` set to `FORMAT_FAILURE` exactly when the stream finished with tool-calls, stopped with a tool call, or stopped with text that is no reply (`parseReply`), and to `FILTER_FAILURE` exactly when the stream's finish is an error whose message holds `FILTER_TEXT`; these are the two replies the seal may ask for again, the other failures name no category.
  * `ctp` is the calibrated pair the seal priced the range under, the one its quote read, or the one the host reads for a pause's summary, which has no quote; given, a success also answers `sourceTokens`, one estimate for each slot of the tokens of the messages of that very call's `perSlot`, each priced as the quote prices a message (`requestTextOf`, `charsToTokens`), the sum unrounded and a slot with no message zero; without it the success has none. It is the monitor's, decides nothing of the seal and is read by nothing here.
- * The call goes through `createSessionCall` with purpose `SUMMARY_PURPOSE` and attempt metadata `{ range, quote }`. The seal settles the parsed outcome using the attempt's `recording` and the shared settlement signal before the call returns.
+ * The call goes through `createSessionCall` with purpose `SUMMARY_PURPOSE` and attempt metadata `{ range, quote, pruneRule }`, `pruneRule` the name of the rule the seal prunes by where one applies, which the attempt record keeps. The seal settles the parsed outcome using the attempt's `recording` and the shared settlement signal before the call returns.
  *
  * @param {{ session: object, index: Map<number, { header: boolean }>, events: { seq: number }[],
  *   selection: { provider: string, model: string, reasoningEffort?: string },
  *   slots: { seqs: number[], step?: { turn: number, step: number } }[], range: number[],
- *   held: { paths: Map<string, number[]>, skills: Map<string, string> }, signal: AbortSignal, ctp?: ({ ascii: number, cjk: number }|null), quote?: object,
+ *   held: { paths: Map<string, number[]>, skills: Map<string, string> }, signal: AbortSignal, ctp?: ({ ascii: number, cjk: number }|null), quote?: object, pruneRule?: string,
  *   sessionCall: Function,
  *   kit: { loads: (text: string) => unknown } }} options
  */
-export async function summarizeSlots({ sessionCall, session, index, events, selection, slots, range, held, signal, kit, ctp = null, quote }, settle = summary => summary) {
+export async function summarizeSlots({ sessionCall, session, index, events, selection, slots, range, held, signal, kit, ctp = null, quote, pruneRule }, settle = summary => summary) {
   const perSlot = slotMessagesOf({ slots, session, events, range });
   const { tailText, verbatim, askedCues, userSlots, askedCount } = planSummary(slots.map((slot, at) => slotFactsOf(slot, perSlot[at])), held, session.header.cwd);
-  return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, start: { range, quote } }, (answer, callSignal) => {
+  return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, start: { range, quote, pruneRule } }, (answer, callSignal) => {
     const { blocks, text, thrown, finish } = answer;
     const callOf = scores => callRecordOfAnswer(SUMMARY_PURPOSE, answer, { range, scores });
     const call = callOf();

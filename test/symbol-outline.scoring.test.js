@@ -5,7 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } fr
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { prepareSymbolGrammars, extractStructure, symbolPort } from '../lib/symbol-outline.js';
+import { MAX_SYMBOL_FILE_BYTES, prepareSymbolGrammars, extractStructure, symbolPort } from '../lib/symbol-outline.js';
 import { splitLines } from '../lib/line-align.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -247,9 +247,8 @@ test('symbolPort.load rejects with the grammar it could not load, leaves the oth
 });
 
 test('the port tells a text it never reads from one it may by the size bound, the bound itself allowed', () => {
-  const bound = 512 * 1024;
-  const text = '# H\n'.padEnd(bound, 'a');
-  assert.equal(text.length, bound);
+  const text = '# H\n'.padEnd(MAX_SYMBOL_FILE_BYTES, 'a');
+  assert.equal(text.length, MAX_SYMBOL_FILE_BYTES);
   assert.equal(symbolPort.eligible(text), true);
   assert.equal(symbolPort.eligible(`${text}a`), false);
 });

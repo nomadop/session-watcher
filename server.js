@@ -15,13 +15,14 @@ import { claudeCodeToolEvidenceProfile } from './lib/harness/claude-code/tool-ev
 import { createNodeWorkingTree } from './lib/working-tree.js';
 import { createResourceAttribution } from './lib/resource-attribution.js';
 import { createToolEvidenceInterpreter } from './lib/tool-evidence.js';
+import { createSurfaceProjection } from './lib/surface-projection.js';
 import { createFileValues } from './lib/file-valuation.js';
 import { readableTextOf } from './lib/working-tree-text.js';
 import { resolveClaudeCodeCacheTtl } from './lib/harness/claude-code/cache-ttl.js';
 import { advanceRateLampToCurrent, getLiveLedger, flushAll, getDebugCounters, isEnospcPaused } from './lib/rate-lamp-manager.js';
 import {
   statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, loadedHandoffPayload, isScoreMap, INVALID_SCORES_MESSAGE, scoreRejection,
-  heldFilePayload, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE,
+  heldFilePayload, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE, SURFACE_UNAVAILABLE_MESSAGE,
 } from './lib/wire.js';
 import {
   IDLE_HEARTBEAT_MS, ATTRIBUTION_LIMITS, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS,
@@ -37,7 +38,7 @@ import { sweepStaleState, sweepStalePortFiles, sweepStaleTurnNotes } from './lib
 import {
   formatLine,
 } from './lib/statusline-format.js';
-import { replaySessionTelemetry } from './lib/carry-sweep.js';
+import { replaySessionTelemetry } from './lib/harness/claude-code/carry-sweep.js';
 import { createHandoffComposition, unknownPrepareParameters, unknownPrepareReply } from './lib/handoff.js';
 import { PLUGIN_VERSION } from './lib/version.js';
 import { fromHandoff, forLoadedHandoff } from './lib/lineage.js';
@@ -176,9 +177,9 @@ function nodeWorkingTree() {
   return sharedWorkingTree;
 }
 
-// The interpreters the Measurement Projection is built with and the capture-time keys of Turn History: the one
-// interpreter over a matcher that reads `workingTree`, the process's Node tree when none is handed over; the matcher
-// and the interpreter take the same limits. `projectRoot`, as given, is the base of both ends: with none, a relative
+// What the two projections are built with and the capture-time keys of Turn History: the one attribution interpreter
+// over a matcher that reads `workingTree`, the process's Node tree when none is handed over, which the Surface Projection
+// matches calls with; the matcher and the interpreter take the same limits. `projectRoot`, as given, is the base of both ends: with none, a relative
 // path under no row `cwd` is attributed to nothing and has no key at capture, and neither the transcript's directory
 // nor the process's is a rung. The per-point file estimates read the same tree and take their structure model from `symbols` when a port is given
 // (`createFileValues`), beside which `onDiagnostic` takes each tree the port could not give.
@@ -188,15 +189,14 @@ function interpretersFor({ workingTree, projectRoot, symbols, onDiagnostic }) {
   const interpreter = createToolEvidenceInterpreter({
     attribution, profile: claudeCodeToolEvidenceProfile, limits: ATTRIBUTION_LIMITS,
   });
-  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ interpreter, tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
+  const { valueFiles, lazy, selectedLinesOf } = createFileValues({ tree, symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic });
   return {
     valueFiles,
     lazyValues: lazy,
     selectLines: selectedLinesOf,
     readText: path => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
-    interpretToolUse: interpreter.interpretToolUse,
-    completeToolResult: interpreter.completeToolResult,
-    interpretSkillPayload: claudeCodeToolEvidenceProfile.interpretSkillPayload,
+    surfaceInterpreter: { interpretCall: interpreter.interpretCall, completeCall: interpreter.completeCall },
+    isLoadHandoffTool: claudeCodeToolEvidenceProfile.isLoadHandoffTool,
     interpretTaskNotification: claudeCodeToolEvidenceProfile.interpretTaskNotification,
     resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: projectRoot }),
   };
@@ -237,7 +237,7 @@ export function createWatcherComposition({
   persistResourceScores = false,
 } = {}) {
   const {
-    interpretToolUse, completeToolResult, interpretSkillPayload, interpretTaskNotification, resourceKeysOf, valueFiles, lazyValues, selectLines, readText,
+    surfaceInterpreter, isLoadHandoffTool, interpretTaskNotification, resourceKeysOf, valueFiles, lazyValues, selectLines, readText,
   } = interpretersFor({ workingTree, projectRoot, symbols, onDiagnostic });
   return new SessionWatcher({
     sessionId,
@@ -254,11 +254,18 @@ export function createWatcherComposition({
     dialogueProjection: createClaudeCodeDialogueProjection(),
     createEngine: createMeasurementEngine,
     // The Projection is rebuilt per `replace` and per `rotate`, so the factory takes the effective model resolver and the
-    // readings of the files the application owns rather than closing over them. The locator the application hands first is not read: a
-    // relative path resolves against the row's own `cwd`, else `projectRoot`.
+    // readings of the files the application owns rather than closing over them. The locator the application hands first is not read.
     createMeasurementProjection: (_locator, resolveModelPolicy, readings) => createClaudeCodeMeasurementProjection({
-      cwd: projectRoot, projectRoot, resolveModelPolicy,
-      interpretToolUse, completeToolResult, interpretSkillPayload, interpretTaskNotification, valueFiles, lazyValues, readings,
+      resolveModelPolicy, isLoadHandoffTool, interpretTaskNotification, valueFiles, lazyValues, readings,
+    }),
+    // The Surface Projection is rebuilt per `replace` and per `rotate` like the Measurement Projection. Its diagnostics carry the scope
+    // `attribution_recall_failed` has always had, and the watcher states no recall for a log with no session.
+    createSurfaceProjection: (_locator, { recall }) => createSurfaceProjection({
+      scope: 'session-watcher',
+      interpreter: surfaceInterpreter,
+      skillPayload: claudeCodeToolEvidenceProfile.skillPayloadCounts,
+      sessionCwd: projectRoot,
+      recall: recall ?? undefined,
     }),
     resourceKeysOf,
     selectLines,
@@ -303,7 +310,7 @@ export function createDiagnosticsOutlet() {
 // is a real node:http.Server so callers do server.listen(0)/server.address()/server.close().
 // `turnService` and `turnReadService` are exposed for in-process MCP reuse — index.js cannot reach a
 // closure, and the turn tools deliberately have no HTTP route to fetch.
-export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, ratioOverride = null, cacheTtl, publicDir = join(__dirname, 'public'), store = null, disableTelemetrySweep = false, historyNotesBuilder: injectedHistoryNotesBuilder = buildLoadPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId, recordDiagnostics = createDiagnosticsOutlet() }) {
+export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, cacheTtl, publicDir = join(__dirname, 'public'), store = null, disableTelemetrySweep = false, historyNotesBuilder: injectedHistoryNotesBuilder = buildLoadPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId, recordDiagnostics = createDiagnosticsOutlet() }) {
   const app = express();
   const startMs = Date.now();
   const sseClients = new Set();
@@ -312,7 +319,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   // through to the module-level `getStore()` singleton — identical to the pre-injection behavior.
   // Resolution is LAZY (per call site, not once here) for the seam's sake, not for boot order: every
   // caller that reaches this factory outside a test — index.js, the CLI entry below, and
-  // lib/replay-server.js — calls initStore() first, so an eager `store || getStore()` would find the
+  // bin/replay-server.js — calls initStore() first, so an eager `store || getStore()` would find the
   // singleton ready in production. It would not in a test that needs no store at all:
   // test/server.test.js and test/server.poll-loop.test.js boot the app with neither an injected store
   // nor initStore(), and an eager resolve would throw "Store not initialized" at construction instead
@@ -573,11 +580,17 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
 
   // ── Held file ────────────────────────────────────────────────────────────────
   // The lines the active watcher holds of one path, read from the working tree now, with the lines its tier selects
-  // from that same text. A path it has no resource at is refused, so the route reads no file the session never held.
+  // from that same text. A path it has no resource at is refused, so the route reads no file the session never held; a watcher whose surface cannot
+  // be read answers `surface_unavailable` (503), which is no refusal of the path.
   app.post('/api/bucket/file', (req, res) => {
     const { path } = req.body || {};
     if (typeof path !== 'string') return res.status(400).json({ error: 'invalid_body', message: INVALID_BUCKET_FILE_MESSAGE });
-    const lineNumbers = activeWatcher.getHeldLines(path);
+    let lineNumbers;
+    try {
+      lineNumbers = activeWatcher.getHeldLines(path);
+    } catch {
+      return res.status(503).json({ error: 'surface_unavailable', message: SURFACE_UNAVAILABLE_MESSAGE });
+    }
     if (lineNumbers === null) return res.status(404).json({ error: 'not_held', message: NOT_HELD_MESSAGE });
     res.json(heldFilePayload(path, lineNumbers, nodeWorkingTree(), { fileBytes: ATTRIBUTION_LIMITS.fileBytes }, text => activeWatcher.selectHeldLines(path, text)));
   });
@@ -598,7 +611,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
     try {
       activate(watcher);
       const [{ ReplayController }, { openReplaySource }] = await Promise.all([
-        import('./lib/replay.js'), import('./lib/replay-source.js'),
+        import('./lib/replay.js'), import('./replay-assembly.js'),
       ]);
       const source = openReplaySource(replayPath);
       const { index } = source;
@@ -1263,9 +1276,7 @@ export function _setServerTestClock(nowMono) {
 }
 
 // Pure CLI-arg parser (exported for unit tests). #1: malformed numeric args must NEVER propagate
-// as NaN — a NaN ratio is not nullish, so the application's override gate admits it in place of the C ratio
-// the composition's lifetime-bound policy resolver answered, and poisons every metric silently; a NaN lbase
-// forces carried-baseline mode with a NaN total; a NaN/negative
+// as NaN — a NaN lbase forces carried-baseline mode with a NaN total; a NaN/negative
 // port misbinds server.listen so PORT= is never printed and the launcher times out at 10s. Each
 // numeric field validates with Number.isFinite and falls back to a safe default; drops are reported
 // via `warnings` (the caller prints them to stderr — stdout carries the PORT= line the launcher parses).
@@ -1275,23 +1286,13 @@ export function parseArgs(argv) {
 
   // lbase: parseInt semantics; non-finite (incl. 'abc') OR negative → null. A negative injected dead
   // makes baseline.total <= 0 → the restart gate's `baseline.total > 0` never passes → permanent
-  // calibrating (graceful, not a crash), so reject it up front and auto-detect instead. Mirrors the
-  // `ratio > 0` guard below.
+  // calibrating (graceful, not a crash), so reject it up front and auto-detect instead.
   const lbaseRaw = get('--lbase');
   let lbase = null;
   if (lbaseRaw != null) {
     const n = parseInt(lbaseRaw, 10);
     if (Number.isFinite(n) && n >= 0) lbase = n;
     else warnings.push(`ignoring invalid --lbase ${JSON.stringify(lbaseRaw)} (must be >= 0; using auto baseline)`);
-  }
-
-  // ratio: parseFloat semantics; non-finite OR <= 0 → null (cRatio must be > 0 → the model policy's own ratio).
-  const ratioRaw = get('--ratio');
-  let ratioOverride = null;
-  if (ratioRaw != null) {
-    const n = parseFloat(ratioRaw);
-    if (Number.isFinite(n) && n > 0) ratioOverride = n;
-    else warnings.push(`ignoring invalid --ratio ${JSON.stringify(ratioRaw)} (must be a number > 0; using model default)`);
   }
 
   // port: parseInt semantics; non-finite (NaN) or outside [0,65535] → 0 (ephemeral port, never crash).
@@ -1308,7 +1309,7 @@ export function parseArgs(argv) {
     transcript: get('--transcript'),
     project: get('--project'),
     session: get('--session'),
-    lbase, ratioOverride, wantPort,
+    lbase, wantPort,
     open: argv.includes('--open'),
     warnings,
   };
@@ -1317,7 +1318,7 @@ export function parseArgs(argv) {
 // CLI entry
 if (typeof __CLI_BUNDLE__ === 'undefined' && process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const argv = process.argv.slice(2);
-  const { transcript, project, session, lbase, ratioOverride, wantPort, open, warnings } = parseArgs(argv);
+  const { transcript, project, session, lbase, wantPort, open, warnings } = parseArgs(argv);
   for (const w of warnings) console.error(`session-watcher: ${w}`); // stderr only — stdout carries PORT=
   // Resolution priority (1:1 session↔transcript binding):
   //   1. --transcript wins (explicit file).
@@ -1355,7 +1356,7 @@ if (typeof __CLI_BUNDLE__ === 'undefined' && process.argv[1] && import.meta.url 
     cacheTtl,
   });
   let failOwner;   // forward-declared: the sink is defined below, beside the shutdown it reuses
-  const { server, startPolling, sseClients, stopTimers, startedAt } = createServer({ watcher, pollIntervalMs: 1000, sessionId, hookSessionId, projectsRoot, projectRoot, projectId, sourceLocator: jsonlPath, ratioOverride, cacheTtl, onIdleShutdown: () => shutdown(), onOwnerFatal: (error) => failOwner(error) });
+  const { server, startPolling, sseClients, stopTimers, startedAt } = createServer({ watcher, pollIntervalMs: 1000, sessionId, hookSessionId, projectsRoot, projectRoot, projectId, sourceLocator: jsonlPath, cacheTtl, onIdleShutdown: () => shutdown(), onOwnerFatal: (error) => failOwner(error) });
   server.listen(wantPort, '127.0.0.1', () => {   // loopback only — never expose local session data
     const port = server.address().port;
     mkdirSync(PORT_DIR, { recursive: true });

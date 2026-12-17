@@ -158,6 +158,53 @@ const SCENARIOS = {
     await rig.ctx.fiber.dispose();
   },
 
+  // A file the model read as A, which became B behind the loop before the seal, so that the carrier wrote B, and then A again. Over the carrier alone, before any read of A since the seal: lines both versions have are answered with the error, so that a pass is not the guard's habit, and the lines of A that B has not run, the disk being A and the carrier showing B; the read that ran proves them from then on.
+  async 'read-guard-roundtrip'() {
+    const rig = await session({ enabled: true });
+    const { agent, llm, session: log, at, files } = rig;
+    const asB = files['a.txt'].map((row, index) => (index >= 5 && index < 10 ? `${row}, as the other version has it` : row));
+    await turnOf(agent, llm, directive('read', { file_path: at('a.txt') }));
+    writeFileSync(at('a.txt'), textOf(asB));
+    await untilSealed({ agent, llm, session: log });
+    writeFileSync(at('a.txt'), textOf(files['a.txt']));
+
+    // What the carrier that landed writes of the file: B's lines 6 to 10 and the lines both versions have, none of them left out of its body.
+    const carrier = log.surface.nodes.map(seq => log.snapshotEvents()[seq]).findLast(isCarrierEvent);
+    const entry = carrier.data.source.paths.find(({ path }) => path === at('a.txt'));
+    assert.ok(entry !== undefined, 'the carrier carries the file');
+    const written = new Map(entry.write);
+    for (const [index, row] of asB.entries()) assert.equal(written.get(index + 1), row, `the carrier writes line ${index + 1} as B has it`);
+    assert.deepEqual((entry.omit ?? []).filter(line => line >= 6 && line <= 15), [], 'none of the lines read below is left out of its body');
+    assert.deepEqual(entry.withdraw ?? [], [], 'and none is withdrawn');
+
+    // Lines of A that B has as well, the first read of A since the seal: the carrier showed them, so the read is answered with the error.
+    const sameAt = log.seq;
+    await turnOf(agent, llm, directive('read', { file_path: at('a.txt'), offset: 11, limit: 5 }));
+    const [same] = callsAfter(log.snapshotEvents(), sameAt);
+    assert.equal(same.result.data.message.isError, true, 'a window both versions have is answered with the error');
+    assert.equal(textsOf(same.result.data.message.content), readBlockFeedback({ first: 11, last: 15, path: at('a.txt') }));
+    assert.ok(same.record !== undefined, 'the block is recorded');
+
+    // The lines of A that B does not have: the disk is A, the carrier shows B, and no call showed them as A has them, so the read runs as any read does.
+    const windowAt = log.seq;
+    await turnOf(agent, llm, directive('read', { file_path: at('a.txt'), offset: 6, limit: 5 }));
+    const [ran] = callsAfter(log.snapshotEvents(), windowAt);
+    assert.equal(ran.result.data.message.isError, false, `the read of A runs: ${textsOf(ran.result.data.message.content)}`);
+    assert.ok(textsOf(ran.result.data.message.content).includes('alpha line 6\n'), 'with the text of the disk');
+    assert.equal(ran.record, undefined, 'and no block is recorded');
+
+    // That read showed the lines as A has them, and what a call showed is proven: the same window is answered with the error now.
+    const againAt = log.seq;
+    await turnOf(agent, llm, directive('read', { file_path: at('a.txt'), offset: 6, limit: 5 }));
+    const [again] = callsAfter(log.snapshotEvents(), againAt);
+    assert.equal(again.result.data.message.isError, true, 'the read that ran proves its lines');
+    assert.equal(textsOf(again.result.data.message.content), readBlockFeedback({ first: 6, last: 10, path: at('a.txt') }));
+
+    assert.deepEqual(stderrLines.filter(line => line.includes('read_guard') || line.includes('inner_')), [], 'no diagnostic of the guard or the seal');
+    console.log(JSON.stringify({ blocked: same.record.data }));
+    await rig.ctx.fiber.dispose();
+  },
+
   // The same script with the mode off: no read is answered with the error, whatever the context holds.
   async 'read-guard-off'() {
     const rig = await session({ enabled: false });

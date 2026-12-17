@@ -6,7 +6,7 @@ import { constants, zstdCompressSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startReplayServer } from '../lib/replay-server.js';
+import { startReplayServer } from '../bin/replay-server.js';
 import { indexTranscript, ReplayController } from '../lib/replay.js';
 import { createWatcherComposition } from '../server.js';
 import { createClaudeCodeSourceDriver } from '../lib/harness/claude-code/source-driver.js';

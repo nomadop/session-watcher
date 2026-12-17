@@ -21,23 +21,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => { proc?.kill('SIGTERM'); if (tmp) rmSync(tmp, { recursive: true, force: true }); });
 
-// Task 2 (frontend redesign): the old single-file dashboard (#decisionChart, #paybackChart,
-// #statusbar, #lline, #stats, #stop-banner, window.__SW_decisionChart) is retired wholesale —
-// public/index.html is now a modular ES-module shell with stable slots. The chart/status/banner
-// UI is rebuilt as elements in later tasks (5/6/7/8); this test only verifies the new shell
-// bootstraps: slots are attached and the e2e handle (window.__SW_dashboard = { store, transport })
-// is live.
-test('new dashboard shell loads with slots and e2e handle', async ({ page }) => {
-  await page.goto(base);
-  await expect(page.locator('#sw-chrome')).toBeAttached();
-  await expect(page.locator('#sw-hero')).toBeAttached();
-  await expect(page.locator('#sw-history')).toBeAttached();
-  await expect(page.locator('#sw-buckets')).toBeAttached();
-  await expect(page.locator('#sw-terms')).toBeAttached();
-  await page.waitForFunction(() => window.__SW_dashboard?.store != null);
-  await page.waitForFunction(() => window.__SW_dashboard?.transport != null);
-});
-
 test('transport fetches status+history and pushes into the store after start()', async ({ page }) => {
   await page.goto(base);
   await page.waitForFunction(() => window.__SW_dashboard?.store?.getSnapshot()?.status != null);
@@ -47,33 +30,39 @@ test('transport fetches status+history and pushes into the store after start()',
   expect(snapshot.capabilities).not.toBeNull();
 });
 
-// Task 6: Hero Diptych — EOQ curve + aux-bar + burn meter
+// Task 6: Hero Diptych — position on the reference skeleton + aux-bar + rent meter
+// A status in the shape the server serves once the position is measured: the reference skeleton, the four
+// landmarks, and the rent meter the burn meter echoes.
+const reliableRateLamp = {
+  reliable: true,
+  basis: 'fullCarry',
+  L_read: 62976,
+  C_RATIO: 30,
+  x_display: 1.4586,
+  u: 0.3956,
+  pp: 0.4616,
+  mf: 0.4041,
+  br: 0.1866,
+  reference: { a: 1.0123, d: 1.2906 },
+  xSweet: 2.3028,
+  xBrAmberL: 1.6598,
+  xBrAmberR: 3.5846,
+  xBrRedR: 4.7437,
+  wallP: 31,
+  rentMeter: { cycleProgress: 0.45, depthActive: false, depthProgress: 0, backstopInterval: null, backstopLapCount: 0, depthHot: false },
+  billProgress: 0.45,
+  billCycleCount: 3,
+  currentTurnSeq: 7,
+};
+
+// The status the server serves for a measured position; the cases that need a live hero and aux share it.
+const measuredStatus = { model: 'claude-opus-4-8', rateLamp: reliableRateLamp };
+
+const heroRolesOf = (page) => page.evaluate(() =>
+  window.__SW_dashboard.charts.hero.data.datasets.map(d => d._swRole));
+
 test('hero diptych renders chart canvas in #sw-hero when landmarks available', async ({ page }) => {
-  const mockStatus = {
-    rateLamp: {
-      reliable: true,
-      C_RATIO: 10,
-      L_read: 63000,
-      lBase: 42000,
-      x_display: 1.5,
-      xBrAmberL: 1.2,
-      xSweet: 1.5,
-      xBrAmberR: 2.0,
-      xBrRedR: 3.5,
-      wallP: 11,
-      hBreak: 5.2,
-      billProgress: 0.45,
-      billCycleCount: 3,
-      currentTurnSeq: 7,
-      lastBillEvent: null,
-      band: 'entry_to_sweet',
-      burnRate: 0.19,
-      kStable: 940,
-    },
-    kAvg: 940,
-    baseline: { total: 42000, dead: 5000 },
-    model: 'claude-sonnet-4-20250514',
-  };
+  const mockStatus = { model: 'claude-sonnet-4-20250514', rateLamp: reliableRateLamp };
 
   await page.route('**/api/status', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify(mockStatus),
@@ -83,49 +72,38 @@ test('hero diptych renders chart canvas in #sw-hero when landmarks available', a
   }));
 
   await page.goto(base);
-  // Wait for hero chart to be created
-  await page.waitForFunction(() => window.__SW_dashboard?.charts?.hero != null, { timeout: 10000 });
+  await page.waitForFunction(() => window.__SW_dashboard?.store?.getSnapshot()?.status != null, { timeout: 10000 });
 
-  // Verify chart canvas is visible in #sw-hero
   const canvas = page.locator('#sw-hero canvas.sw-hero-canvas');
   await expect(canvas).toBeVisible();
 
-  // Verify position display shows x value
-  const xval = page.locator('#sw-hero .sw-hero-xval');
-  await expect(xval).toContainText('x:');
+  // The position reading carries the status's u.
+  await expect(page.locator('#sw-hero .sw-hero-uval')).toHaveText('0.4');
 
-  // Verify aux-bar gradient element exists
-  const auxBar = page.locator('#sw-hero .sw-aux-gradient');
-  await expect(auxBar).toBeAttached();
+  // The reference, the landmarks and the dot reach the chart.
+  const roles = await heroRolesOf(page);
+  expect(roles).toContain('reference');
+  expect(roles.filter(r => r === 'landmark')).toHaveLength(4);
+  expect(roles).toContain('dot');
 
-  // Verify burn meter fill bar exists
-  const burnFill = page.locator('#sw-hero .sw-burn-fill');
-  await expect(burnFill).toBeAttached();
+  await expect(page.locator('#sw-hero .sw-aux-gradient')).toBeAttached();
 
-  // Verify burn meter shows cycle count
-  const odometer = page.locator('#sw-hero .sw-burn-odometer');
-  await expect(odometer).toContainText('×3');
-
-  // Verify turns label
-  const turns = page.locator('#sw-hero .sw-burn-turns');
-  await expect(turns).toContainText('~6 turns');
+  // The cycle bar echoes rentMeter.cycleProgress.
+  const cycleWidth = await page.locator('#sw-hero .bar-fill.cycle').evaluate(el => el.style.width);
+  expect(cycleWidth).toBe('45%');
 });
 
-test('hero diptych shows placeholder when landmarks unavailable', async ({ page }) => {
+test('hero diptych draws no curve, dot or marker when landmarks unavailable', async ({ page }) => {
   const mockStatus = {
+    model: 'claude-sonnet-4-20250514',
     rateLamp: {
       reliable: false,
       C_RATIO: 10,
       L_read: 10000,
-      lBase: 42000,
       billProgress: null,
       billCycleCount: 0,
       currentTurnSeq: 1,
-      lastBillEvent: null,
     },
-    kAvg: 0,
-    baseline: { total: 42000, dead: 5000 },
-    model: 'claude-sonnet-4-20250514',
   };
 
   await page.route('**/api/status', route => route.fulfill({
@@ -138,18 +116,16 @@ test('hero diptych shows placeholder when landmarks unavailable', async ({ page 
   await page.goto(base);
   await page.waitForFunction(() => window.__SW_dashboard?.store?.getSnapshot()?.status != null, { timeout: 10000 });
 
-  // Hero chart should NOT be created when landmarks are unavailable
-  const heroChart = await page.evaluate(() => window.__SW_dashboard?.charts?.hero);
-  expect(heroChart).toBeFalsy();
+  expect(await heroRolesOf(page)).toEqual([]);
 
-  // Aux-bar placeholder should be visible
-  const placeholder = page.locator('#sw-hero .sw-aux-placeholder');
-  await expect(placeholder).toBeVisible();
+  // The depth bar frames no window and marks no position.
+  await expect(page.locator('#sw-hero .sw-aux-viewport-frame')).toBeHidden();
+  await expect(page.locator('#sw-hero .sw-aux-marker-amber')).toBeHidden();
+  await expect(page.locator('#sw-hero .sw-aux-marker-mint')).toBeHidden();
 
-  // Burn meter fill should be at 0% (billing unavailable)
-  const burnFill = page.locator('#sw-hero .sw-burn-fill');
-  const width = await burnFill.evaluate(el => el.style.width);
-  expect(width).toBe('0%');
+  // The cycle bar is empty: no rent meter arrived.
+  const cycleWidth = await page.locator('#sw-hero .bar-fill.cycle').evaluate(el => el.style.width);
+  expect(cycleWidth).toBe('0%');
 });
 
 // Task 5: history chart — per-segment paging, ratchet axes, footnote stats
@@ -217,17 +193,12 @@ test('pricing chip: fill prices and save → POST sent, chip updates', async ({ 
   // Use values that differ from current effective (offset by 1)
   const newRead = (parseFloat(currentReadPrice) || 3) + 1;
   const newWrite = (parseFloat(currentWritePrice) || 15) + 1;
-  const expectedRatio = (newWrite / newRead).toFixed(3);
 
   // Fill read and write prices
   const readInput = popover.locator('.sw-pricing-read');
   const writeInput = popover.locator('.sw-pricing-write');
   await readInput.fill(String(newRead));
   await writeInput.fill(String(newWrite));
-
-  // Ratio display should update
-  const ratioDisplay = popover.locator('.sw-pricing-ratio');
-  await expect(ratioDisplay).toContainText(`ratio = write/read = ${expectedRatio}`);
 
   // Save button should be enabled (dirty state)
   const saveBtn = popover.locator('.sw-pricing-save');
@@ -253,6 +224,12 @@ test('pricing chip: fill prices and save → POST sent, chip updates', async ({ 
 });
 
 test('pricing chip: reset button sends DELETE and reverts chip', async ({ page }) => {
+  // Reset is offered only over a saved or preset price, so the case saves one itself.
+  await fetch(`${base}/api/pricing`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ readPrice: 4, writePrice: 16 }),
+  });
+
   const deleteRequests = [];
   await page.route('**/api/pricing', async (route) => {
     if (route.request().method() === 'DELETE') {
@@ -292,18 +269,18 @@ test('history chart renders canvas, pagination, and footnote with multi-segment 
   for (let i = 0; i < 5; i++) {
     mockHistory.push({
       ts: new Date(Date.now() - 60000 + i * 1000).toISOString(),
-      segment: 0, L: 20000 + i * 10000, Lthreshold: 120000,
-      kAvg: 940, paybackP: i * 0.1, phi: 1 + i * 0.1,
-      miss: i === 2, cacheRead: 20000 + i * 10000, cacheCreation: 2000,
+      segment: 0, L: 20000 + i * 10000, B: 18000, bDefault: 18000, g: 900,
+      u: i * 0.1, pp: i * 0.1, miss: i === 2,
+      cacheRead: 20000 + i * 10000, cacheCreation: 2000, foldedSeq: i + 1,
     });
   }
   // Segment 1: 3 points
   for (let i = 0; i < 3; i++) {
     mockHistory.push({
       ts: new Date(Date.now() + i * 1000).toISOString(),
-      segment: 1, L: 10000 + i * 15000, Lthreshold: 120000,
-      kAvg: 850, paybackP: i * 0.2, phi: 1 + i * 0.2,
-      miss: false, cacheRead: 10000 + i * 15000, cacheCreation: 1500,
+      segment: 1, L: 10000 + i * 15000, B: 9000, bDefault: 9000, g: 850,
+      u: i * 0.2, pp: i * 0.2, miss: false,
+      cacheRead: 10000 + i * 15000, cacheCreation: 1500, foldedSeq: i + 1,
     });
   }
 
@@ -328,16 +305,14 @@ test('history chart renders canvas, pagination, and footnote with multi-segment 
   await expect(prevBtn).toBeAttached();
   await expect(nextBtn).toBeAttached();
 
-  // Verify page label shows segment info (follow=true means on last segment = 2/2)
-  const pageLabel = page.locator('#sw-history .sw-history-page');
-  await expect(pageLabel).toHaveText('Segment 2/2');
+  // Following the live data shows the last segment: 2 of 2.
+  await expect(page.locator('#sw-history .sw-history-page-num')).toHaveText('2');
+  await expect(page.locator('#sw-history .sw-history-page-total')).toHaveText('2');
 
-  // Verify footnote stats are displayed
-  await expect(page.locator('#sw-history .sw-fn-kavg')).toContainText('kAvg:');
-  await expect(page.locator('#sw-history .sw-fn-g')).toContainText('g:');
-  await expect(page.locator('#sw-history .sw-fn-segment')).toContainText('Segment: 2/2');
-  await expect(page.locator('#sw-history .sw-fn-calls')).toContainText('Calls: 3');
-  await expect(page.locator('#sw-history .sw-fn-conn')).toContainText('Conn:');
+  // The footnote reads the displayed page: its point count, and L and the basis B of its last point.
+  await expect(page.locator('#sw-history .sw-fn-calls')).toHaveText('3');
+  await expect(page.locator('#sw-history .sw-fn-l')).toHaveText('40k');
+  await expect(page.locator('#sw-history .sw-fn-base')).toHaveText('9k');
 });
 
 // ─── Task 10: Final Integration + E2E Validation ───────────────────────────
@@ -375,23 +350,16 @@ test('no console.error during normal dashboard operation', async ({ page }) => {
   });
   page.on('pageerror', err => consoleErrors.push(`[pageerror] ${err.message}`));
 
-  const mockStatus = {
-    model: 'claude-opus-4-8', L: 137000, Lstar: 375000, Lthreshold: 375000, restart: false,
-    metricsReliable: true, calibratingReason: null, phi: 2, paybackP: 0.5,
-    baseline: { total: 55000, fingerprint: 'fp' },
-    rateLamp: {
-      reliable: true, hBreak: 8, billProgress: 0.62, inDeepWater: false,
-      currentTurnSeq: 42, billCycleCount: 3,
-      C_RATIO: 10, L_read: 137000, lBase: 55000,
-      xBrAmberL: 1.3, xSweet: 1.6, xBrAmberR: 2.2, xBrRedR: 3.5, wallP: 11,
-      band: 'sweet', dhat: 0.6, targetL: 165000, kAvg: 3200,
-    },
-  };
-  const mockHistory = [
-    { ts: 't', segment: 0, L: 40000, Lthreshold: 120000, kAvg: 940, paybackP: 0, phi: 1, miss: false, cacheRead: 40000, cacheCreation: 2000 },
-    { ts: 't', segment: 0, L: 80000, Lthreshold: 120000, kAvg: 940, paybackP: 0.9, phi: 1.5, miss: false, cacheRead: 80000, cacheCreation: 2000 },
-    { ts: 't', segment: 1, L: 20000, Lthreshold: 120000, kAvg: 940, paybackP: 0, phi: 1, miss: false, cacheRead: 20000, cacheCreation: 2000 },
-  ];
+  const mockStatus = measuredStatus;
+  const mockHistory = [];
+  for (let i = 0; i < 3; i++) {
+    mockHistory.push({
+      ts: new Date(Date.now() - 60000 + i * 1000).toISOString(),
+      segment: i === 2 ? 1 : 0, L: 20000 + i * 20000, B: 18000, bDefault: 18000, g: 900,
+      u: i * 0.1, pp: i * 0.1, miss: false,
+      cacheRead: 20000 + i * 20000, cacheCreation: 2000, foldedSeq: i + 1,
+    });
+  }
 
   await page.route('**/api/status', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify(mockStatus),
@@ -408,196 +376,14 @@ test('no console.error during normal dashboard operation', async ({ page }) => {
   // Filter out known non-fatal external noise (Chart.js CDN, EventSource errors from poll fallback)
   const fatalErrors = consoleErrors.filter(msg =>
     !msg.includes('EventSource') &&
-    !msg.includes('cdn.jsdelivr') &&
-    !msg.includes('[sw]') // element update errors already caught and logged
+    !msg.includes('cdn.jsdelivr')
   );
   expect(fatalErrors).toHaveLength(0);
 });
 
-// Task 10c: Normal state — all elements visible, chart rendered, aux-bar has gradient, burn meter has fill
-test('normal state: all elements visible with valid rateLamp landmarks', async ({ page }) => {
-  const mockStatus = {
-    model: 'claude-opus-4-8', L: 137000, Lstar: 375000, Lthreshold: 375000, restart: false,
-    metricsReliable: true, calibratingReason: null, phi: 2, paybackP: 0.5,
-    baseline: { total: 55000, fingerprint: 'fp' },
-    rateLamp: {
-      reliable: true, hBreak: 8, billProgress: 0.62, inDeepWater: false,
-      currentTurnSeq: 42, billCycleCount: 3,
-      C_RATIO: 10, L_read: 137000, lBase: 55000,
-      xBrAmberL: 1.3, xSweet: 1.6, xBrAmberR: 2.2, xBrRedR: 3.5, wallP: 11,
-      band: 'sweet', dhat: 0.6, targetL: 165000, kAvg: 3200,
-    },
-  };
-  const mockHistory = [
-    { ts: 't', segment: 0, L: 40000, Lthreshold: 120000, kAvg: 940, paybackP: 0, phi: 1, miss: false, cacheRead: 40000, cacheCreation: 2000 },
-    { ts: 't', segment: 0, L: 80000, Lthreshold: 120000, kAvg: 940, paybackP: 0.9, phi: 1.5, miss: false, cacheRead: 80000, cacheCreation: 2000 },
-    { ts: 't', segment: 1, L: 20000, Lthreshold: 120000, kAvg: 940, paybackP: 0, phi: 1, miss: false, cacheRead: 20000, cacheCreation: 2000 },
-  ];
-
-  await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(mockStatus),
-  }));
-  await page.route('**/api/history', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(mockHistory),
-  }));
-
-  await page.goto(base);
-  await page.waitForFunction(() => window.__SW_dashboard?.charts?.hero != null, { timeout: 10000 });
-
-  // Chrome is visible
-  await expect(page.locator('#sw-chrome .sw-chrome-bar')).toBeVisible();
-
-  // Hero diptych chart canvas is visible
-  const heroCanvas = page.locator('#sw-hero canvas.sw-hero-canvas');
-  await expect(heroCanvas).toBeVisible();
-
-  // Hero shows current x position
-  const xval = page.locator('#sw-hero .sw-hero-xval');
-  await expect(xval).toContainText('x:');
-
-  // Aux-bar is visible (not the placeholder) and has a non-empty gradient background
-  const barWrap = page.locator('#sw-hero .sw-aux-bar-wrap');
-  await expect(barWrap).toBeVisible();
-
-  const gradientBg = await page.locator('#sw-hero .sw-aux-gradient').evaluate(el => el.style.background);
-  expect(gradientBg).not.toBe('none');
-  expect(gradientBg).not.toBe('');
-
-  // Burn meter fill bar has non-zero width (billProgress = 0.62 → ~62%)
-  const burnFill = page.locator('#sw-hero .sw-burn-fill');
-  await expect(burnFill).toBeAttached();
-  const fillWidth = await burnFill.evaluate(el => el.style.width);
-  expect(fillWidth).not.toBe('0%');
-  expect(fillWidth).not.toBe('');
-
-  // Burn meter odometer shows cycle count
-  const odometer = page.locator('#sw-hero .sw-burn-odometer');
-  await expect(odometer).toContainText('×3');
-
-  // History chart canvas is visible
-  await page.waitForFunction(() => window.__SW_dashboard?.charts?.history != null, { timeout: 10000 });
-  await expect(page.locator('#sw-history canvas.sw-history-canvas')).toBeVisible();
-
-  // Bucket tree placeholder is visible (always shown in v2.x)
-  await expect(page.locator('#sw-buckets .sw-buckets-placeholder')).toBeVisible();
-  await expect(page.locator('#sw-buckets .sw-buckets-unavailable')).toContainText('unavailable');
-
-  // Terms glossary is attached
-  await expect(page.locator('#sw-terms .sw-terms')).toBeAttached();
-  await expect(page.locator('#sw-terms .sw-terms-summary')).toContainText('Glossary');
-});
-
-// Task 10d: Calibrating state — hero shows placeholder, burn meter shows "—", chrome shows meta
-test('calibrating state: hero placeholder, burn meter dash, aux-bar hidden', async ({ page }) => {
-  const mockStatus = {
-    model: 'claude-opus-4-8', L: 5000, Lstar: null, Lthreshold: null, restart: false,
-    metricsReliable: false, calibratingReason: 'insufficient_data',
-    baseline: null,
-    rateLamp: { reliable: false },
-  };
-
-  await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(mockStatus),
-  }));
-  await page.route('**/api/history', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify([]),
-  }));
-
-  await page.goto(base);
-  await page.waitForFunction(() => window.__SW_dashboard?.store?.getSnapshot()?.status != null, { timeout: 10000 });
-
-  // Hero chart should NOT be created (no landmarks)
-  const heroChart = await page.evaluate(() => window.__SW_dashboard?.charts?.hero);
-  expect(heroChart).toBeFalsy();
-
-  // heroDiptych container exists but shows "Calibrating…" verdict
-  const verdictEl = page.locator('#sw-hero .sw-hero-verdict');
-  await expect(verdictEl).toContainText('Calibrating');
-
-  // depthAux shows placeholder text (bar is hidden, placeholder is visible)
-  const auxPlaceholder = page.locator('#sw-hero .sw-aux-placeholder');
-  await expect(auxPlaceholder).toBeVisible();
-
-  // Aux-bar wrap is hidden when landmarks unavailable
-  const barWrap = page.locator('#sw-hero .sw-aux-bar-wrap');
-  await expect(barWrap).toBeHidden();
-
-  // Burn meter fill is at 0% (billing ledger unavailable)
-  const burnFill = page.locator('#sw-hero .sw-burn-fill');
-  const fillWidth = await burnFill.evaluate(el => el.style.width);
-  expect(fillWidth).toBe('0%');
-
-  // Burn meter turns label shows "—" (breakEvenTurns not available)
-  const turnsEl = page.locator('#sw-hero .sw-burn-turns');
-  await expect(turnsEl).toContainText('—');
-});
-
-// Task 10e: Deep-water state — hero shows position past xExit, verdict warns
-test('deep-water state: hero shows deep/wall verdict when x > xExit', async ({ page }) => {
-  const mockStatus = {
-    model: 'claude-opus-4-8', L: 300000, Lstar: 375000, Lthreshold: 375000, restart: false,
-    metricsReliable: true, calibratingReason: null, phi: 3, paybackP: 0.9,
-    baseline: { total: 55000, fingerprint: 'fp' },
-    rateLamp: {
-      reliable: true, hBreak: 2, billProgress: 0.95, inDeepWater: true,
-      currentTurnSeq: 100, billCycleCount: 5,
-      C_RATIO: 10, L_read: 300000, lBase: 55000,
-      // x = 300000/55000 ≈ 5.45 which is > xExit (2.2) and > wallP (3.5)
-      xBrAmberL: 1.3, xSweet: 1.6, xBrAmberR: 2.2, xBrRedR: 3.0, wallP: 3.5,
-      band: 'wall', dhat: 0.9, targetL: 165000, kAvg: 3200,
-      br: 0.30, mf: 0.38,
-    },
-  };
-
-  await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(mockStatus),
-  }));
-  await page.route('**/api/history', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify([]),
-  }));
-
-  await page.goto(base);
-  await page.waitForFunction(() => window.__SW_dashboard?.charts?.hero != null, { timeout: 10000 });
-
-  // Hero chart is rendered
-  const heroCanvas = page.locator('#sw-hero canvas.sw-hero-canvas');
-  await expect(heroCanvas).toBeVisible();
-
-  // Verdict should show wall or deep warning (x ≈ 5.45 > wallP 3.5)
-  const verdictEl = page.locator('#sw-hero .sw-hero-verdict');
-  const verdictText = await verdictEl.textContent();
-  // x > wallP → 'At wall'
-  expect(verdictText).toMatch(/At wall|Deep/i);
-
-  // x value displayed should be greater than xExit
-  const xvalEl = page.locator('#sw-hero .sw-hero-xval');
-  const xvalText = await xvalEl.textContent();
-  // x ≈ 5.45
-  expect(xvalText).toContain('×');
-  const xNum = parseFloat(xvalText.replace(/[^0-9.]/g, ''));
-  expect(xNum).toBeGreaterThan(2.2); // > xExit
-
-  // Burn meter fill should be near 100% (billProgress = 0.95)
-  const burnFill = page.locator('#sw-hero .sw-burn-fill');
-  const fillWidth = await burnFill.evaluate(el => el.style.width);
-  const fillPct = parseFloat(fillWidth);
-  expect(fillPct).toBeGreaterThan(90);
-});
-
 // Task 10f: Aux-bar pixel alignment — verify it is positioned beneath hero chart with non-zero width
 test('aux-bar is positioned beneath hero chart canvas with non-zero width', async ({ page }) => {
-  const mockStatus = {
-    model: 'claude-opus-4-8', L: 137000, Lstar: 375000, Lthreshold: 375000, restart: false,
-    metricsReliable: true, calibratingReason: null, phi: 2, paybackP: 0.5,
-    baseline: { total: 55000, fingerprint: 'fp' },
-    rateLamp: {
-      reliable: true, hBreak: 8, billProgress: 0.62, inDeepWater: false,
-      currentTurnSeq: 42, billCycleCount: 3,
-      C_RATIO: 10, L_read: 137000, lBase: 55000,
-      xBrAmberL: 1.3, xSweet: 1.6, xBrAmberR: 2.2, xBrRedR: 3.5, wallP: 11,
-      band: 'sweet',
-    },
-  };
+  const mockStatus = measuredStatus;
 
   await page.route('**/api/status', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify(mockStatus),
@@ -624,7 +410,7 @@ test('aux-bar is positioned beneath hero chart canvas with non-zero width', asyn
   expect(auxBox).not.toBeNull();
 
   // Aux-bar must appear below the canvas (bottom of canvas <= top of aux bar, with tolerance)
-  expect(auxBox.y).toBeGreaterThanOrEqual(canvasBox.y);
+  expect(auxBox.y).toBeGreaterThanOrEqual(canvasBox.y + canvasBox.height - 2);
 
   // Aux-bar must have non-zero width
   expect(auxBox.width).toBeGreaterThan(0);
@@ -635,18 +421,7 @@ test('aux-bar is positioned beneath hero chart canvas with non-zero width', asyn
 
 // Task 10g: Full bootstrap sequence — featureDetect → store → mount all → transport → first update dispatches to all elements
 test('full bootstrap: store receives first update, all elements updated after transport.start()', async ({ page }) => {
-  const mockStatus = {
-    model: 'claude-opus-4-8', L: 137000, Lstar: 375000, Lthreshold: 375000, restart: false,
-    metricsReliable: true, calibratingReason: null, phi: 2, paybackP: 0.5,
-    baseline: { total: 55000, fingerprint: 'fp' },
-    rateLamp: {
-      reliable: true, hBreak: 8, billProgress: 0.62, inDeepWater: false,
-      currentTurnSeq: 42, billCycleCount: 3,
-      C_RATIO: 10, L_read: 137000, lBase: 55000,
-      xBrAmberL: 1.3, xSweet: 1.6, xBrAmberR: 2.2, xBrRedR: 3.5, wallP: 11,
-      band: 'sweet',
-    },
-  };
+  const mockStatus = measuredStatus;
 
   await page.route('**/api/status', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify(mockStatus),
@@ -668,14 +443,13 @@ test('full bootstrap: store receives first update, all elements updated after tr
   // Verify status was received
   expect(snapshot.status).not.toBeNull();
   expect(snapshot.status.model).toBe('claude-opus-4-8');
-  expect(snapshot.status.L).toBe(137000);
+  expect(snapshot.status.rateLamp.u).toBe(reliableRateLamp.u);
 
   // Verify capabilities were computed (featureDetect ran)
   expect(snapshot.capabilities).not.toBeNull();
   expect(snapshot.capabilities.eoqLandmarks).toBeDefined();
   expect(snapshot.capabilities.eoqLandmarks.available).toBe(true);
   expect(snapshot.capabilities.billingLedger.available).toBe(true);
-  expect(snapshot.capabilities.breakEvenTurns.available).toBe(true);
 
   // Verify history was received
   expect(Array.isArray(snapshot.history)).toBe(true);
@@ -687,50 +461,9 @@ test('full bootstrap: store receives first update, all elements updated after tr
 
 // ─── Task 9: v2 dashboard element assertions ───────────────────────────────
 
-// Shared mock for v2 tests that need rateLamp landmarks
-const v2MockStatus = {
-  model: 'claude-sonnet-4-20250514',
-  rateLamp: {
-    reliable: true,
-    C_RATIO: 10,
-    L_read: 63000,
-    lBase: 42000,
-    x_display: 1.5,
-    xBrAmberL: 1.2,
-    xSweet: 1.5,
-    xBrAmberR: 2.0,
-    xBrRedR: 3.5,
-    wallP: 11,
-    hBreak: 5.2,
-    billProgress: 0.45,
-    billCycleCount: 3,
-    currentTurnSeq: 7,
-    lastBillEvent: null,
-    band: 'entry_to_sweet',
-    burnRate: 0.19,
-    kStable: 940,
-  },
-  kAvg: 940,
-  baseline: { total: 42000, dead: 5000 },
-};
-
-test('v2: u reading shows in hero header', async ({ page }) => {
-  await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(v2MockStatus),
-  }));
-  await page.route('**/api/history', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify([]),
-  }));
-  await page.goto(base);
-  // Wait for hero to render
-  await page.waitForSelector('.eoq-u');
-  const text = await page.textContent('.eoq-u');
-  expect(text).toMatch(/u = /);
-});
-
 test('v2: viewport frame renders in aux bar', async ({ page }) => {
   await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(v2MockStatus),
+    status: 200, contentType: 'application/json', body: JSON.stringify(measuredStatus),
   }));
   await page.route('**/api/history', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify([]),
@@ -753,7 +486,7 @@ test('v2: history footnote has L and base fields', async ({ page }) => {
     });
   }
   await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(v2MockStatus),
+    status: 200, contentType: 'application/json', body: JSON.stringify(measuredStatus),
   }));
   await page.route('**/api/history', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify(mockHistory),
@@ -787,7 +520,7 @@ test('v2: history crosshair responds to hover', async ({ page }) => {
     });
   }
   await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(v2MockStatus),
+    status: 200, contentType: 'application/json', body: JSON.stringify(measuredStatus),
   }));
   await page.route('**/api/history', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify(mockHistory),
@@ -810,13 +543,15 @@ test('v2: Pareto toggle removed', async ({ page }) => {
 
 test('v2: old x reading removed from hero', async ({ page }) => {
   await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(v2MockStatus),
+    status: 200, contentType: 'application/json', body: JSON.stringify(measuredStatus),
   }));
   await page.route('**/api/history', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify([]),
   }));
   await page.goto(base);
   await page.waitForFunction(() => window.__SW_dashboard?.store?.getSnapshot()?.status != null, { timeout: 10000 });
+  // The hero has drawn the position, so an absent x reading is the page's and not an unrendered hero's.
+  await expect(page.locator('.eoq-u .sw-hero-uval')).toHaveText('0.4');
   const el = await page.$('.eoq-x');
   expect(el).toBeNull();
 });
@@ -835,7 +570,7 @@ test('v2: token label removed from aux', async ({ page }) => {
 // holds at every step (covers both the ratchet doubling math AND Chart.js scale recompute timing).
 test('history chart: Y-axis ratchets up so growing L is never clipped', async ({ page }) => {
   await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(v2MockStatus),
+    status: 200, contentType: 'application/json', body: JSON.stringify(measuredStatus),
   }));
   await page.route('**/api/history', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify([]),
@@ -923,7 +658,7 @@ const RATCHET_GROWTH_STRATEGIES = [
 // scales.y — this test locks that in and guards against future coupling.)
 test('history chart Y-axis stays correct when bucket selection events interleave with L growth', async ({ page }) => {
   await page.route('**/api/status', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify(v2MockStatus),
+    status: 200, contentType: 'application/json', body: JSON.stringify(measuredStatus),
   }));
   await page.route('**/api/history', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify([]),
@@ -978,7 +713,7 @@ test('history chart Y-axis stays correct when bucket selection events interleave
 for (const strat of RATCHET_GROWTH_STRATEGIES) {
   test(`history chart Y-axis contains growing L — ${strat.name}`, async ({ page }) => {
     await page.route('**/api/status', route => route.fulfill({
-      status: 200, contentType: 'application/json', body: JSON.stringify(v2MockStatus),
+      status: 200, contentType: 'application/json', body: JSON.stringify(measuredStatus),
     }));
     await page.route('**/api/history', route => route.fulfill({
       status: 200, contentType: 'application/json', body: JSON.stringify([]),

@@ -5,7 +5,6 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createDshMeasurementProjection } from '../lib/harness/dsh/measurement-projection.js';
 import { FILE_FILL_THRESHOLDS } from '../lib/constants.js';
 import {
   MODEL, OTHER_MODEL, dshObservations, dshRig, editableTree, makeEngine, readResultText, resolveModelPolicy, watchedTree,
@@ -16,21 +15,21 @@ const G = '/repo/src/g.js';
 const S = '/repo/src/s.js';
 const text = lines => `${lines.join('\n')}\n`;
 
-// A Projection with the valuation over the tree a test edits, and the calls it makes: `read` completes a whole or
+// A Projection with the valuation over the tree a test edits, beside the Surface Projection that completes its calls, and the calls it makes: `read` completes a whole or
 // partial read of a file and `edit` an edit of one, `usage` closes a step and answers the records the Projection states
-// for it. `frameCtx` is what every observation is projected under, where a test keeps or recalls Attribution Records; `onDiagnostic`
+// for it. `records` is `{ remember, recall }` where a test keeps or recalls Attribution Records: with a `remember` the frames are live; `onDiagnostic`
 // takes what the valuation reports beside `symbols`.
-function sessionOf(files, { symbols = null, onDiagnostic, tree = editableTree(files), frameCtx, readings } = {}) {
+function sessionOf(files, { symbols = null, onDiagnostic, tree = editableTree(files), records: attribution = {}, readings } = {}) {
   const rig = dshRig({ workingTree: tree.workingTree, symbols, onDiagnostic });
-  const projection = createDshMeasurementProjection({
-    cwd: '/repo', resolveModelPolicy, ...rig.interpreters, valueFiles: rig.valueFiles, readings,
+  const projection = rig.paired({
+    resolveModelPolicy, valueFiles: rig.valueFiles, readings, recall: attribution.recall ?? null, remember: attribution.remember ?? null,
   });
   let calls = 0;
   const records = [];
   const complete = (name, args, text, model) => {
     calls += 1;
     const { use, result } = dshObservations({ name, args, text, callId: `call_${calls}`, model });
-    for (const observation of [use, result]) records.push(...projection.project(observation, frameCtx).records);
+    for (const observation of [use, result]) records.push(...projection.project(observation).records);
   };
   return {
     tree,
@@ -38,7 +37,7 @@ function sessionOf(files, { symbols = null, onDiagnostic, tree = editableTree(fi
     set: next => tree.set(next),
     // A true epoch as the SessionWatcher takes it: the boundary, then the closed segment finished.
     epoch() {
-      records.push(...projection.project({ type: 'epoch-boundary', sourceOrdinal: calls, provenance: 'harness' }, frameCtx).records);
+      records.push(...projection.project({ type: 'epoch-boundary', sourceOrdinal: calls, provenance: 'harness' }).records);
       projection.finishSegment(null);
     },
     // The open epoch taken again from its start: the records it stated are gone and the calls are numbered from the
@@ -59,7 +58,7 @@ function sessionOf(files, { symbols = null, onDiagnostic, tree = editableTree(fi
       const { records: stated } = projection.project({
         type: 'usage', messageId: id, model, timestamp: 1, provenance: 'assistant', sourceOrdinal: calls,
         usage: { input: 0, output: 1, cacheRead: stock, cacheWrite: 0 },
-      }, frameCtx);
+      });
       records.push(...stated);
       return stated.find(record => record.type === 'file-values')?.values ?? null;
     },
@@ -312,12 +311,12 @@ describe('a rebuild of the same Source', () => {
   test('replaying the records over the disk the live run saw states the values the live run did, and matches nothing', () => {
     const store = storeOf();
     const liveTree = watchedTree(FILES);
-    const live = run(sessionOf(FILES, { tree: liveTree, frameCtx: store.live }));
+    const live = run(sessionOf(FILES, { tree: liveTree, records: store.live }));
     assert.ok(liveTree.calls.resolve > 0, 'the live run matches the calls against the tree');
     assert.equal(store.kept.size, 3);
 
     const replayTree = watchedTree(FILES);
-    const replayed = run(sessionOf(FILES, { tree: replayTree, frameCtx: store.replay }));
+    const replayed = run(sessionOf(FILES, { tree: replayTree, records: store.replay }));
     assert.equal(replayTree.calls.resolve, 0, 'the records stand in for matching');
     assert.ok(replayTree.calls.stat > 0, 'the values are read from the disk');
     assert.equal(kinds(live, 'file-values').length, 2);
@@ -327,12 +326,12 @@ describe('a rebuild of the same Source', () => {
 
   test('over a disk that has changed, the attribution stays and the values are those of the disk at the rebuild', () => {
     const store = storeOf();
-    const live = run(sessionOf(FILES, { frameCtx: store.live }));
+    const live = run(sessionOf(FILES, { records: store.live }));
 
     // F has lost its last line and grown a longer second one since: the held keys are the recorded 1 to 4, of which 1 to 3 are
     // lines the file has now. '/repo/src/f.js (total lines: 3)\n1: a1\n2: zz22\n3: a3' is 31 + 5 + 7 + 5 + 3 = 51 characters.
     const changed = { ...FILES, [F]: text(['a1', 'zz22', 'a3']) };
-    const replayed = run(sessionOf(changed, { frameCtx: store.replay }));
+    const replayed = run(sessionOf(changed, { records: store.replay }));
     assert.deepEqual(kinds(replayed, 'effect'), kinds(live, 'effect'), 'the attribution is the recorded one');
     const [first, second] = kinds(replayed, 'file-values').map(record => record.values);
     assert.deepEqual(first, [valuesOf(F, 51 / 4)]);
@@ -365,7 +364,7 @@ describe('the readings a rebuild takes again', () => {
   const FIRST_PASS = [[valuesOf(F, 55 / 4)], [valuesOf(G, 43 / 4)]];
 
   test('a rewind in place states the values of the first pass over a disk that has changed since, the files it reads again being the files of the same calls', () => {
-    const session = sessionOf(FILES, { frameCtx: recordsOf() });
+    const session = sessionOf(FILES, { records: recordsOf() });
     assert.deepEqual(run(session), FIRST_PASS);
 
     session.set({ [F]: text(['a1', 'a2', 'a3', 'a4', 'a5', 'a6']), [G]: text(['g1']) });
@@ -375,14 +374,14 @@ describe('the readings a rebuild takes again', () => {
 
   test('a Projection built after another over the same readings states the values of the first one, and reads the disk for a call the readings lack, keeping that reading for the next rebuild', () => {
     const readings = new Map();
-    const frameCtx = recordsOf();
-    const first = sessionOf(FILES, { frameCtx, readings });
+    const records = recordsOf();
+    const first = sessionOf(FILES, { records, readings });
     assert.deepEqual(run(first), FIRST_PASS);
 
     // The files read since have grown longer. The second Projection takes the calls of the first and one more, a read of a
     // third file.
     const grown = { [F]: text(['a1 grown', 'a2 grown', 'a3 grown', 'a4 grown']), [G]: text(['g1 grown', 'g2 grown']), [S]: text(['s1']) };
-    const second = sessionOf(grown, { frameCtx, readings });
+    const second = sessionOf(grown, { records, readings });
     second.read(F, ['a1', 'a2', 'a3', 'a4']);
     second.usage('u1');
     second.read(G, ['g1', 'g2']);
@@ -403,7 +402,7 @@ describe('the readings a rebuild takes again', () => {
 
   test('every epoch a replace projects again takes the readings of its own points, an epoch boundary and the segment it closes leaving the readings of the epochs before', () => {
     const readings = new Map();
-    const frameCtx = recordsOf();
+    const records = recordsOf();
     const play = (session) => {
       session.read(F, ['a1', 'a2', 'a3', 'a4']);
       session.usage('u1');
@@ -412,21 +411,21 @@ describe('the readings a rebuild takes again', () => {
       session.usage('u2');
       return stated(session);
     };
-    assert.deepEqual(play(sessionOf(FILES, { frameCtx, readings })), FIRST_PASS);
+    assert.deepEqual(play(sessionOf(FILES, { records, readings })), FIRST_PASS);
 
     const grown = { [F]: text(['a1 grown', 'a2 grown', 'a3 grown', 'a4 grown']), [G]: text(['g1 grown', 'g2 grown']) };
-    assert.deepEqual(play(sessionOf(grown, { frameCtx, readings })), FIRST_PASS);
-    assert.notDeepEqual(play(sessionOf(grown, { frameCtx, readings: new Map() })), FIRST_PASS, 'precondition: the grown disk is worth more');
+    assert.deepEqual(play(sessionOf(grown, { records, readings })), FIRST_PASS);
+    assert.notDeepEqual(play(sessionOf(grown, { records, readings: new Map() })), FIRST_PASS, 'precondition: the grown disk is worth more');
   });
 
   test('the values of a point keep the order its files were first touched in, a file read now ahead of one whose reading is kept', () => {
     const readings = new Map();
-    const first = sessionOf(FILES, { frameCtx: recordsOf(), readings });
+    const first = sessionOf(FILES, { records: recordsOf(), readings });
     first.read(F, ['a1', 'a2', 'a3', 'a4']);
     first.read(G, ['g1', 'g2']);
     first.usage('u1');
 
-    const second = sessionOf({ ...FILES, [S]: text(['s1']) }, { frameCtx: recordsOf(), readings });
+    const second = sessionOf({ ...FILES, [S]: text(['s1']) }, { records: recordsOf(), readings });
     second.read(S, ['s1']);
     second.read(G, ['g1', 'g2']);
     assert.deepEqual(second.usage('u1'), [valuesOf(S, 37 / 4), valuesOf(G, 43 / 4)]);
@@ -434,7 +433,7 @@ describe('the readings a rebuild takes again', () => {
 
   test('a point left out takes the reading it had for the files only its interval touched, and the reading of the last effect for a file two calls touched', () => {
     const readings = new Map();
-    const live = sessionOf(FILES, { frameCtx: recordsOf(), readings });
+    const live = sessionOf(FILES, { records: recordsOf(), readings });
     live.read(F, ['a1', 'a2', 'a3', 'a4'], { from: 1, to: 2 });
     live.read(G, ['g1', 'g2']);
     // '/repo/src/f.js (total lines: 4)\n1: a1\n2: a2' is 31 + 10 + 2 = 43 characters.

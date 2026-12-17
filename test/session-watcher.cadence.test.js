@@ -14,6 +14,10 @@ import { statusWireWithLedger } from '../lib/wire.js';
 import { BR_AMBER, walletIntervalFor } from '../lib/bill-regret.js';
 import { createRpcHandler } from '../dsh/src/rpc.js';
 import { DEFAULT_WALLET_CADENCE, WALLET_CADENCES } from '../lib/wallet-cadence.js';
+import { ccRig } from './helpers/attribution-fixtures.js';
+
+// The factory a watcher takes to project the surface.
+const { createSurfaceProjection } = ccRig();
 
 let dir;
 beforeEach(() => {
@@ -37,17 +41,20 @@ const step = (id, cacheRead) => ({
 const stockAt = k => 10_000 + 3_000 * k;
 
 // The k-th call of the epoch, one frame; with `qualified` the input states that every call so far counts toward the budget.
+// Each observation names the ordinal of its row, as a reducer gives it; the ordinals run on across the frames of a test.
+let ordinal = 0;
+const rowOf = observation => ({ sourceOrdinal: ordinal += 1, ...observation });
 const callFrame = (k, { qualified = false } = {}) => ({
-  transition: 'append', batches: [[{ records: [step(`s${k}`, stockAt(k))] }]], sourceObserved: true, captureMode: 'live',
+  transition: 'append', batches: [[rowOf({ records: [step(`s${k}`, stockAt(k))] })]], sourceObserved: true, captureMode: 'live',
   ...(qualified ? { qualifiedCalls: k } : {}),
 });
 // A Context Epoch opened at the entry `entry`, with its first call.
 const epochFrame = (entry, k) => ({
-  transition: 'append', batches: [[{ type: 'epoch-boundary', sourceEntryId: entry, records: [{ type: 'epoch' }] }, { records: [step(`${entry}-${k}`, stockAt(k))] }]],
+  transition: 'append', batches: [[rowOf({ type: 'epoch-boundary', sourceEntryId: entry, records: [{ type: 'epoch' }] }), rowOf({ records: [step(`${entry}-${k}`, stockAt(k))] })]],
   sourceObserved: true, captureMode: 'live',
 });
 const laterFrame = (entry, k) => ({
-  transition: 'append', batches: [[{ records: [step(`${entry}-${k}`, stockAt(k))] }]], sourceObserved: true, captureMode: 'live',
+  transition: 'append', batches: [[rowOf({ records: [step(`${entry}-${k}`, stockAt(k))] })]], sourceObserved: true, captureMode: 'live',
 });
 
 function newWatcher({ sessionId, read = null, store = getStore() }) {
@@ -59,6 +66,7 @@ function newWatcher({ sessionId, read = null, store = getStore() }) {
     dialogueSource: { read: async () => ({ status: 'unavailable', observations: [] }) },
     dialogueProjection: {},
     createEngine: createMeasurementEngine,
+    createSurfaceProjection,
     createMeasurementProjection: () => ({
       project: observation => ({ records: observation.records, diagnostics: [] }),
       finishSegment: () => ({ diagnostics: [], artifact: null }),

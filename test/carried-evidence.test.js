@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import nodePath from 'node:path';
 
 import {
-  CARRIED_WORDING, carriedEvidence, carriedNote, carriedOf, carryChanges, foldCarried, omitShown, renderCarried, runsOf,
+  CARRIED_WORDING, applyShown, carriedEvidence, carriedNote, carriedOf, carryChanges, foldCarried, foldShown, isCarriedEvidenceSource, omitShown,
+  renderCarried, runsOf,
 } from '../lib/carried-evidence.js';
 import { readTreeWindows } from '../lib/working-tree-text.js';
 import { createMemoryWorkingTree } from '../lib/working-tree.js';
@@ -262,6 +263,18 @@ describe('carriedOf', () => {
     });
     assert.deepEqual(answer.skills, [{ name: 'tdd', text: 'Test first.' }]);
   });
+
+  test('leaves a source that is not in the shape of carried evidence out whole, the sources around it in their order standing as they would alone', () => {
+    const before = carrier({ paths: [entryOf('/r/a.txt', 1, BODY)] });
+    const after = carrier({ paths: [entryOf('/r/a.txt', 20, BODY)] });
+    const current = {
+      paths: new Map([['/r/a.txt', { displayPath: '/r/a.txt', read: { status: 'readable', totalLines: 40, windows: [{ offset: 1, lines: [{ number: 1, text: BODY[0] }] }, { offset: 20, lines: [{ number: 20, text: BODY[0] }] }] } }]]),
+      skills: new Map(),
+    };
+    const unrecognized = [{ kind: KIND, v: 1, slots: [] }, carrier({ paths: [{ path: '', write: [[1, 'one']] }] }), carrier({ paths: [entryOf('/r/a.txt', 1, BODY), { path: '/r/b.txt', write: 'text' }] })];
+    for (const bad of unrecognized) assert.deepEqual(carriedOf([before, bad, after], current), carriedOf([before, after], current));
+    assert.deepEqual(carriedOf(unrecognized, current), carriedOf([], current), 'with none standing the chain carries nothing');
+  });
 });
 
 // ── The text and the structure of a source ───────────────────────────────────
@@ -407,5 +420,92 @@ describe('runsOf', () => {
   test('a single line is a run of its own, and no line is no run', () => {
     assert.deepEqual(runsOf([5]), [[5, 5]]);
     assert.deepEqual(runsOf([]), []);
+  });
+});
+
+describe('the shape of a source of carried evidence', () => {
+  const entry = (extra = {}) => ({ path: '/r/a.txt', displayPath: '/r/a.txt', state: 'readable', write: [[1, 'one'], [2, 'two']], ...extra });
+  const sound = (extra = {}) => carrier({ paths: [entry()], ...extra });
+
+  test('is held by a source whose fields are the ones the fold reads, and every field the fold takes as empty may be missing', () => {
+    assert.equal(isCarriedEvidenceSource(sound()), true);
+    assert.equal(isCarriedEvidenceSource(carrier({ paths: [] })), true);
+    assert.equal(isCarriedEvidenceSource(carrier({ paths: [{ path: '/r/a.txt' }] })), true, 'an entry that only names its path');
+    assert.equal(isCarriedEvidenceSource(sound({ removed: ['/r/b.txt'], skills: [{ name: 'tdd', text: 'Test first.' }, { name: 'grill', removed: true }] })), true);
+    assert.equal(isCarriedEvidenceSource(carrier({ paths: [entry({ withdraw: [3], omit: [1], reason: 'missing', state: 'unreadable', write: undefined })] })), true);
+    assert.equal(isCarriedEvidenceSource({ paths: [] }), true, 'no kind is asked of it: that is the host\'s to admit');
+  });
+
+  test('is held by no source the fold would take for something else: one of each shape that cannot be folded', () => {
+    const badSources = {
+      'not an object': 'carrier',
+      null: null,
+      'an array': [],
+      'no paths': { kind: KIND, v: 1, slots: [] },
+      'paths that are no array': carrier({ paths: {} }),
+      'an entry that is no object': carrier({ paths: ['/r/a.txt'] }),
+      'an entry without a path': carrier({ paths: [entry({ path: undefined })] }),
+      'a path that is no string': carrier({ paths: [entry({ path: 7 })] }),
+      'a path that is the empty string': carrier({ paths: [entry({ path: '' })] }),
+      'a state that is no string': carrier({ paths: [entry({ state: 1 })] }),
+      'a write that is no array': carrier({ paths: [entry({ write: 'one' })] }),
+      'a write entry that is no pair': carrier({ paths: [entry({ write: [[1]] })] }),
+      'a write entry whose line is no number': carrier({ paths: [entry({ write: [['1', 'one']] })] }),
+      'a write entry whose text is no string': carrier({ paths: [entry({ write: [[1, 5]] })] }),
+      'a withdraw that is no list of numbers': carrier({ paths: [entry({ withdraw: ['3'] })] }),
+      'an omit that is no list': carrier({ paths: [entry({ omit: 3 })] }),
+      'a removed that is no list of paths': sound({ removed: [4] }),
+      'a skills that is no array': sound({ skills: {} }),
+      'a skill without a name': sound({ skills: [{ text: 'x' }] }),
+      'a skill that is neither removed nor has text': sound({ skills: [{ name: 'tdd' }] }),
+    };
+    for (const [label, source] of Object.entries(badSources)) assert.equal(isCarriedEvidenceSource(source), false, label);
+  });
+});
+
+describe('the lines a chain of sources shows', () => {
+  const FILE = '/r/a.txt';
+  const write = (...lines) => lines.map(([number, text]) => [number, text]);
+  const wrote = (entries, rest) => carrier({ paths: entries.map(each => ({ path: FILE, displayPath: FILE, ...each })), ...rest });
+  const textsOf = (shown, path = FILE) => Object.fromEntries([...(shown.get(path) ?? [])].map(([line, proof]) => [line, proof.text]));
+
+  test('a source shows the lines it writes, each as its own text, and nothing of what it states of skills', () => {
+    const shown = foldShown([wrote([{ state: 'readable', write: write([1, 'one'], [3, 'three']) }], { skills: [{ name: 'tdd', text: 'Test first.' }] })]);
+    assert.deepEqual(textsOf(shown), { 1: 'one', 3: 'three' });
+    assert.deepEqual([...shown.keys()], [FILE]);
+  });
+
+  test('a later write wins, a withdrawal takes only what stood before it, and a withdrawn line shown again stands', () => {
+    const chain = [
+      wrote([{ write: write([1, 'one'], [2, 'two'], [3, 'three']) }]),
+      wrote([{ withdraw: [2], write: write([3, 'THREE']) }]),
+    ];
+    assert.deepEqual(textsOf(foldShown(chain)), { 1: 'one', 3: 'THREE' });
+    assert.deepEqual(textsOf(foldShown([...chain, wrote([{ write: write([2, 'two']) }])])), { 1: 'one', 2: 'two', 3: 'THREE' });
+    assert.deepEqual(textsOf(foldShown([wrote([{ withdraw: [1], write: write([1, 'again']) }])])), { 1: 'again' }, 'within one entry the write follows the withdrawal');
+  });
+
+  test('a line an entry omits is not shown by it: it takes nothing from a line another source shows, and what an earlier source showed of it stands', () => {
+    const shown = foldShown([wrote([{ write: write([1, 'one'], [2, 'two']) }]), wrote([{ write: write([1, 'one'], [2, 'two'], [3, 'three']), omit: [2, 3] }])]);
+    assert.deepEqual(textsOf(shown), { 1: 'one', 2: 'two' }, 'line 2 stands from the first source, line 3 shown by neither');
+    assert.deepEqual(textsOf(foldShown([wrote([{ write: write([1, 'one'], [2, 'two']), omit: [1] }])])), { 2: 'two' }, 'the omit of its own writes alone');
+  });
+
+  test('an unreadable or an empty state clears everything the path showed before it, and a path a later source removes is gone', () => {
+    const base = wrote([{ write: write([1, 'one'], [2, 'two']) }]);
+    assert.deepEqual(textsOf(foldShown([base, wrote([{ state: 'unreadable', reason: 'missing' }])])), {});
+    assert.deepEqual(textsOf(foldShown([base, wrote([{ state: 'empty' }])])), {});
+    assert.deepEqual(textsOf(foldShown([base, wrote([{ state: 'readable' }])])), { 1: 'one', 2: 'two' }, 'a readable state of a path says no line');
+    assert.equal(foldShown([base, carrier({ paths: [], removed: [FILE] })]).has(FILE), false);
+    assert.deepEqual(textsOf(foldShown([base, carrier({ paths: [], removed: [FILE] }), wrote([{ write: write([2, 'two']) }])])), { 2: 'two' });
+  });
+
+  test('is applied in place to the proofs it is given, and the proofs an earlier state holds are replaced, never edited', () => {
+    const shown = new Map([[FILE, new Map([[1, { fp: 1, chars: 3 }]])], ['/r/b.txt', new Map([[1, { text: 'bee' }]])]]);
+    const earlier = shown.get(FILE);
+    applyShown(shown, wrote([{ withdraw: [1], write: write([2, 'two']) }]));
+    assert.deepEqual([...earlier], [[1, { fp: 1, chars: 3 }]], 'the map a view of the earlier state holds is as it was');
+    assert.deepEqual(textsOf(shown), { 2: 'two' });
+    assert.deepEqual(textsOf(shown, '/r/b.txt'), { 1: 'bee' }, 'a path the source does not name is untouched');
   });
 });

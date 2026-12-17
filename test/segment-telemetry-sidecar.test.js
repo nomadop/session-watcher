@@ -4,7 +4,6 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createClaudeCodeMeasurementProjection } from '../lib/harness/claude-code/measurement-projection.js';
 import { readClaudeCodeRows, reduceClaudeCodeSnapshot } from '../lib/harness/claude-code/transcript-observation.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
 import { charsToTokens } from '../lib/token-estimate.js';
@@ -37,17 +36,10 @@ const STEP_USAGE = usage({ input: 7, output: 11, cacheRead: 13, cacheWrite: 17 }
 const FILES = Object.fromEntries(
   ['a', 'b', 'c'].map(name => [`/repo/lib/${name}.js`, linesText(READ_TEXT)]),
 );
-const { interpreters } = ccRig({ files: FILES, cwd: '/repo' });
+const rig = ccRig({ files: FILES, cwd: '/repo' });
 
-function makeProjection(overrides = {}) {
-  return createClaudeCodeMeasurementProjection({
-    cwd: '/repo',
-    projectRoot: '/repo',
-    resolveModelPolicy,
-    ...interpreters,
-    ...overrides,
-  });
-}
+// A Measurement Projection beside the Surface Projection that completes its calls.
+const makeProjection = () => rig.paired({ resolveModelPolicy });
 
 function makeEngine() {
   return createMeasurementEngine({
@@ -272,6 +264,23 @@ describe('Segment Telemetry sidecar', () => {
     assert.equal(payload.steps[0].toolCalls, 1);
   });
 
+  test('a use that arrives after its call completed opens no telemetry, so the token it names is no second one', () => {
+    for (const [name, firstToken, result, expected] of [
+      ['an explicit token', 'tk-first', 'Handoff loaded.', 'tk-first'],
+      ['a token its result resolves', null, JSON.stringify({ load_token: 'tk-result' }), 'tk-result'],
+    ]) {
+      const driven = harness();
+      driven.feed(chain([
+        userMessage({ uuid: 'u1', text: 'resume', timestamp: ts(1) }),
+        loadToolUse({ uuid: 'a1', messageId: 'm1', toolUseId: 't1', timestamp: ts(2), token: firstToken }),
+        toolResult({ uuid: 'r1', parentUuid: 'a1', toolUseId: 't1', content: result, timestamp: ts(3) }),
+        loadToolUse({ uuid: 'a2', messageId: 'm1', toolUseId: 't1', timestamp: ts(4), token: 'tk-late' }),
+      ]));
+      assert.equal(driven.close().artifact.payload.steps[0].loadToken, expected, name);
+      assert.deepEqual(driven.diagnostics.map(entry => entry.code), [], `${name}: the late use is a revision of a call that is past its result`);
+    }
+  });
+
   test('explicit load token is first-wins', () => {
     const driven = harness();
     driven.feed(chain([
@@ -433,32 +442,6 @@ describe('Segment Telemetry sidecar', () => {
     ]));
     const payload = driven.close().artifact.payload;
     assert.deepEqual(payload.events.map(event => event.path), ['/repo/lib/b.js']);
-  });
-
-  test('finishSegment with no epoch observation leaves no armed correlation', () => {
-    // The rotate and terminal-close shape: the segment boundary arrives as a `finishSegment` call, with no
-    // `epoch-boundary` observation anywhere in the source.
-    const rows = () => chain([
-      userMessage({ uuid: 'u1', text: 'read it', timestamp: ts(1) }),
-      readToolUse({ uuid: 'a1', messageId: 'm1', toolUseId: 't1', timestamp: ts(2) }),
-    ]);
-    const lateResult = {
-      type: 'tool-result', toolUseId: 't1', content: READ_RESULT, isError: undefined,
-      resultMeta: { annotation: undefined }, sourceOrdinal: 9, sourceEntryId: 'r9', timestamp: 9000,
-      provenance: 'harness',
-    };
-    // Control: before the close the same observation completes the armed correlation, so the silence asserted
-    // below is the close's and not a shape the Projection no longer reads.
-    const open = harness();
-    open.feed(rows());
-    assert.ok(open.projection.project(lateResult).records.some(record => record.type === 'effect'),
-      'control: the literal completes an armed correlation');
-
-    const driven = harness();
-    driven.feed(rows());
-    driven.close();
-    const late = driven.projection.project(lateResult);
-    assert.deepEqual(late.records, [], 'a result whose segment already closed completes nothing');
   });
 
   test('captureMode live maps to cc-live and replay maps to cc-replay', () => {

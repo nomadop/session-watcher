@@ -4,21 +4,24 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { composeWatcher } from '../../dsh/src/composition.js';
+import { composeWatcher, nodeWorkingTree } from '../../dsh/src/composition.js';
 import { eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
 import { innerSource } from '../../lib/inner-seal/source.js';
 import { INNER_QUOTE } from '../../lib/inner-seal/quote.js';
 import { SUMMARY_FILTER_RETRIES, SUMMARY_MAX_REQUESTS } from '../../lib/inner-seal/ladder.js';
-import { COALESCED_PERSIST_MS } from '../../lib/constants.js';
+import { COALESCED_PERSIST_MS, FILE_FILL_THRESHOLDS } from '../../lib/constants.js';
 import { modelPolicyFor } from '../../lib/model-policy.js';
 import { createDshSourceDriver } from '../../lib/harness/dsh/source-driver.js';
 import { STATE_WORDING } from '../../lib/inner-seal/state-block.js';
 import { CARRIER_TABLE } from '../../lib/harness/dsh/carrier-table.js';
 import { CARRIER_WORDING } from '../../lib/inner-seal/carrier.js';
+import { prunedOf } from '../../lib/inner-seal/carrier-data.js';
 import { foldCarried } from '../../lib/carried-evidence.js';
 import { closeStore, openStore } from '../../lib/store.js';
-import { splitLines } from '../../lib/line-align.js';
+import { fingerprintOf, normalizeLine, splitLines } from '../../lib/line-align.js';
+import { rowOf } from '../../lib/working-tree-text.js';
 import { assertEstimateReads, watchedTree } from './attribution-fixtures.js';
+import { SURFACE_KIT } from './dsh-mode-kit.js';
 import { unframed } from './reminder-frame.js';
 import {
   CARRIER_KIND, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, pinCRatio, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SEAL_WAIT_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf, untilLive,
@@ -713,6 +716,205 @@ const SCENARIOS = {
     }
     assert.deepEqual(stderrLines.filter(line => line.includes('inner_')), [], 'no inner diagnostic');
     console.log(JSON.stringify(evidence));
+    await ctx.fiber.dispose();
+  },
+
+  // Seals that prune by their own scoring, through the shipped host and the real tools. The first seal scores a file A (written whole), a file N (nothing written), a file read from its third line R (the head of its lines written) and the skill N; the second rewrites every line of the A file in place and scores it R, so the lines its selection leaves out keep the first carrier's text. Checked: what each carrier writes; its pruned record on the live log, the durable log, the monitor's call detail and the reads of the session's tools; and the held set and the shown proofs the surface rebuilds from the chain of carriers.
+  async 'loop-pruning'() {
+    let scores = {};
+    // A summary that scores as `scores` says when it is called.
+    async function* scoring(count) {
+      const text = JSON.stringify({ scores, notes: Object.fromEntries(Array.from({ length: count }, (_, index) => [String(index + 1), `summary of slot ${index + 1}`])) });
+      yield { type: 'block-start', index: 0, blockType: 'text' };
+      yield { type: 'text-delta', index: 0, text };
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } };
+      yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 9, cacheReadTokens: 900, cacheWriteTokens: 0 } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    }
+    const rig = await mountShippedLoop({ tools: true, skills: true, persistence: true, padding: REPLY_PADDING, reply, summary: scoring });
+    const { ctx, call, adapter, harness, llm } = rig;
+    const selection = { provider: 'mock', model: 'loop-model' };
+    const SHIFT_OLD = lines('shift-old line', 10);
+    const SHIFT_NEW = lines('shift-new line', 10);
+    const DROP = lines('drop line', 5);
+    const PART = lines('part row', 12);
+    const dir = join(ROOT, 'pruning');
+    mkdirSync(dir, { recursive: true });
+    for (const [name, rows] of [['shift.txt', SHIFT_OLD], ['drop.txt', DROP], ['part.txt', PART]]) writeFileSync(join(dir, name), textOf(rows));
+    const at = name => join(dir, name);
+    const agent = await harness.create(`pruning-${Date.now().toString(16)}`, selection, { cwd: dir });
+    const { session } = agent;
+    await untilLive(call, session.id);
+    assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
+
+    // The first range holds each read and the skill load in tool calls made together; plain turns fill both ranges up to the seal's step count, and the final answer of the turn before a sealing turn stays behind its carrier and opens the next range.
+    const opening = [
+      inOneStep(['read', { file_path: at('shift.txt') }], ['read', { file_path: at('drop.txt') }]),
+      inOneStep(['read', { file_path: at('part.txt'), offset: 3, limit: 10 }], ['skill', { name: SKILL }]),
+    ];
+    const plain = count => Array.from({ length: count }, (_, index) => `plain ${index + 1}`);
+    const FIRST = 'the first sealing turn';
+    const SECOND = 'the second sealing turn';
+    const script = [...opening, ...plain(SEAL_STEPS + 1 - 2 * opening.length), FIRST, ...plain(SEAL_STEPS - 1), SECOND];
+    const seals = [];
+    const chains = [];
+    for (const text of script) {
+      if (text === FIRST) scores = { [at('shift.txt')]: 'A', [at('drop.txt')]: 'N', [at('part.txt')]: 'R', [`skill:${SKILL}`]: 'N' };
+      if (text === SECOND) {
+        writeFileSync(at('shift.txt'), textOf(SHIFT_NEW));
+        scores = { [at('shift.txt')]: 'R' };
+      }
+      const at0 = session.seq;
+      const requestsAt = adapter.requests.length;
+      await turnOf(agent, llm, text);
+      if (text === FIRST || text === SECOND) {
+        seals.push(sealOf({ session, at: at0, adapter, requestsAt, selection, quiet: true }));
+        const events = session.snapshotEvents();
+        chains.push(session.surface.nodes.map(seq => events[seq]).filter(isCarrierEvent).map(event => event.data.source));
+      } else {
+        assert.equal(session.snapshotEvents().slice(at0).filter(event => event.type === INNER_CALL_RECORD_TYPE).length, 0, `${text} does not seal`);
+      }
+    }
+    const [first, second] = seals;
+    assert.deepEqual(chains.map(chain => chain.length), [1, 2], 'the second carrier follows the first on the surface');
+
+    // What the fill takes at tier R over single-line items of the candidate rows: the head of them, each row costing its own length, up to the first that does not fit.
+    const headOf = (rows, numbers) => {
+      const taken = [];
+      let left = FILE_FILL_THRESHOLDS.R;
+      for (const number of numbers) {
+        const cost = rowOf({ number, text: rows[number - 1] }).length;
+        if (cost > left) break;
+        taken.push(number);
+        left -= cost;
+      }
+      return taken;
+    };
+    const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+    const rowsAt = (rows, numbers) => numbers.map(number => [number, rows[number - 1]]);
+    const partKept = headOf(PART, range(3, 12));
+    const partCut = range(3, 12).filter(number => !partKept.includes(number));
+    const shiftKept = headOf(SHIFT_NEW, range(1, 10));
+    const shiftCut = range(1, 10).filter(number => !shiftKept.includes(number));
+    assert.ok(partKept.length > 0 && partCut.length > 0 && shiftKept.length > 0 && shiftCut.length > 0, 'fixture: tier R keeps some of the candidate lines and not all');
+
+    // What each carrier writes, and what its pruned record holds, in the order of the paths.
+    const sources = seals.map(seal => seal.carrier.data.source);
+    const entry = (source, name) => source.paths.find(each => each.path === at(name));
+    assert.deepEqual(entry(sources[0], 'shift.txt').write, rowsAt(SHIFT_OLD, range(1, 10)), 'tier A writes every candidate');
+    assert.deepEqual(entry(sources[0], 'drop.txt'), { path: at('drop.txt'), displayPath: entry(sources[0], 'drop.txt').displayPath, totalLines: 5, state: 'readable' }, 'tier N writes no line and leaves no stub');
+    assert.deepEqual(entry(sources[0], 'part.txt').write, rowsAt(PART, partKept), 'tier R writes the head of the candidates');
+    assert.equal(Object.hasOwn(sources[0], 'skills'), false, 'the skill scored N is not written');
+    assert.deepEqual(entry(sources[1], 'shift.txt').write, rowsAt(SHIFT_NEW, shiftKept), 'the second carrier writes the head of the rewritten lines');
+    assert.deepEqual(sources[1].paths.map(each => each.path), [at('shift.txt')], 'and nothing else changed');
+    const byPath = pruned => ({ ...pruned, files: [...pruned.files].sort((a, b) => a.path.localeCompare(b.path)) });
+    assert.deepEqual(byPath(prunedOf(first.carrier.data)), {
+      files: [
+        { path: at('drop.txt'), tier: 'N', lines: rowsAt(DROP, range(1, 5)) },
+        { path: at('part.txt'), tier: 'R', lines: rowsAt(PART, partCut) },
+      ],
+      skills: [{ name: SKILL }],
+    });
+    assert.deepEqual(prunedOf(second.carrier.data), { files: [{ path: at('shift.txt'), tier: 'R', lines: rowsAt(SHIFT_NEW, shiftCut) }], skills: [] });
+    for (const { carrier } of seals) assert.equal(Object.hasOwn(carrier.data.source, 'pruned'), false, 'the record is a field of the event, not of the source');
+
+    // Acceptance: after each seal the held set the surface projection holds is the fold of the carrier chain on the surface, line keys and fingerprints and skills.
+    const store = openStore(STORE_PATH);
+    try {
+      const composed = composeWatcher({
+        sessionId: session.id, cwd: dir, store, turnNotesRoot: join(ROOT, 'turn-notes'), readSession: async () => ({ events: [] }),
+        cacheTtl: () => null, workingTree: nodeWorkingTree(), surfaceKit: SURFACE_KIT,
+      });
+      const events = session.snapshotEvents();
+      const views = seals.map(({ carrier }) => composed.surfaceAt(events.slice(0, carrier.seq + 1)));
+      views.forEach((view, index) => {
+        const fold = foldCarried(chains[index]);
+        assert.deepEqual([...view.heldPaths().keys()].sort(), [...fold.paths.keys()].sort(), `seal ${index + 1}: the files held are the chain's`);
+        for (const [path, { lines: carried }] of fold.paths) {
+          const numbers = [...carried.keys()].sort((a, b) => a - b);
+          assert.deepEqual(view.heldPaths().get(path), numbers, `seal ${index + 1}: the lines held of ${path}`);
+          assert.deepEqual(view.heldOf(path).lines.map(({ key, fp }) => [key, fp]), numbers.map(number => [number, fingerprintOf(normalizeLine(carried.get(number)))]), `seal ${index + 1}: the text held of ${path}`);
+        }
+        assert.deepEqual([...view.heldSkills()].sort(), [...fold.skills].sort(), `seal ${index + 1}: the skills held`);
+      });
+      assert.deepEqual([...views[0].heldPaths().get(at('drop.txt'))], [], 'the file whose lines were all pruned stays held with none');
+      assert.equal(views[0].heldSkills().size, 0, 'and the skill scored N is not held');
+      assert.deepEqual(views[1].heldPaths().get(at('shift.txt')), range(1, 10), 'a pruned line stays held at the chain\'s old text');
+
+      // The shown proofs are the lines a carrier wrote: a pruned line has none of its pruned text, and the proof an earlier carrier gave a line's old text stays while a later carrier does not write it.
+      const shown = (view, name, rows, numbers) => view.shownOf(at(name), numbers.map(number => ({ number, text: rows[number - 1] })));
+      const all = (flag, numbers) => numbers.map(() => flag);
+      assert.deepEqual(shown(views[0], 'part.txt', PART, partKept), all(true, partKept), 'the written lines are proven');
+      assert.deepEqual(shown(views[0], 'part.txt', PART, partCut), all(false, partCut), 'the pruned lines are not');
+      assert.deepEqual(shown(views[0], 'drop.txt', DROP, range(1, 5)), all(false, range(1, 5)), 'a file pruned whole has no proof');
+      assert.deepEqual(shown(views[1], 'shift.txt', SHIFT_NEW, shiftKept), all(true, shiftKept), 'the lines the second carrier wrote are proven in their new text');
+      assert.deepEqual(shown(views[1], 'shift.txt', SHIFT_NEW, shiftCut), all(false, shiftCut), 'the new text of a pruned line has no proof');
+      assert.deepEqual(shown(views[1], 'shift.txt', SHIFT_OLD, shiftCut), all(true, shiftCut), 'the old text the first carrier wrote stays proven');
+      assert.deepEqual(shown(views[1], 'shift.txt', SHIFT_OLD, shiftKept), all(false, shiftKept), 'and the old text of a line the second carrier wrote is not');
+    } finally {
+      closeStore(store);
+    }
+
+    // The record on the durable log, as written beside the source.
+    const durable = await durableLog(ctx, session);
+    const onDisk = durable.events.filter(isCarrierEvent);
+    assert.deepEqual(onDisk.map(event => event.data.pruned), seals.map(seal => seal.carrier.data.pruned), 'the record is on the log as the seal wrote it');
+    assert.deepEqual(onDisk.map(event => prunedOf(event.data)), seals.map(seal => prunedOf(seal.carrier.data)));
+    assert.deepEqual(onDisk.map(event => event.data.source), sources, 'beside the carrier\'s source');
+
+    // The monitor's call detail shows the writes and the prunes of the committed carrier, from the log alone.
+    const detail = await call('inner-monitor/call', { sessionId: session.id, attempt: first.attempt.seq });
+    assert.equal(detail.ok, true, JSON.stringify(detail));
+    const { carriedLines } = detail.value;
+    const fileOf = name => carriedLines.files.find(file => file.path === at(name));
+    const runNumbers = file => file.runs.flatMap(run => run.lines.map(line => line.number));
+    assert.deepEqual([fileOf('shift.txt').tier, fileOf('shift.txt').selectedLines], [null, range(1, 10)]);
+    assert.deepEqual([fileOf('drop.txt').tier, fileOf('drop.txt').selectedLines, runNumbers(fileOf('drop.txt'))], ['N', [], range(1, 5)]);
+    assert.deepEqual([fileOf('part.txt').tier, fileOf('part.txt').selectedLines, runNumbers(fileOf('part.txt'))], ['R', partKept, range(3, 12)]);
+    assert.deepEqual(carriedLines.skills, [{ name: SKILL, state: 'pruned' }]);
+
+    // The tools: the carrier is in the session's own context, which `sw_event_read` refuses to read back, so a second session of the directory reads it. It answers the carrier as its text without the record, and the session service the native `session_event_read` reads through returns the event with it as it is.
+    const text = result => JSON.stringify(result);
+    const reader = await harness.create(`pruning-reader-${Date.now().toString(16)}`, selection, { cwd: dir });
+    const answer = await runTool(ctx, reader, 'sw_event_read', { session_id: session.id, seq: first.carrier.seq });
+    assert.notEqual(answer.isError, true, text(answer));
+    const answered = text(answer);
+    for (const number of partCut) assert.ok(!answered.includes(PART[number - 1]), `sw_event_read leaves out the pruned line ${number} of part.txt`);
+    for (const number of partKept) assert.ok(answered.includes(PART[number - 1]), `and keeps the written line ${number}`);
+    const fenced = /```json\n([\s\S]*?)\n```/.exec(answer.value);
+    assert.ok(fenced, 'the answer fences the target event as JSON');
+    const target = JSON.parse(fenced[1]);
+    assert.equal(target.seq, first.carrier.seq);
+    assert.ok(!Object.hasOwn(target.data, 'pruned'), 'the target event of the answer has no pruned field');
+    const window = await ctx.sessionQuery.readEvent({ sessionId: session.id, seq: first.carrier.seq });
+    assert.deepEqual(window.target.data.pruned, first.carrier.data.pruned, 'the native read returns the record with the event');
+
+    assert.deepEqual(stderrLines.filter(line => line.includes('inner_')), [], 'no inner diagnostic');
+    console.log(JSON.stringify({ pruning: { partKept, partCut, shiftKept, shiftCut, sealedRanges: seals.map(seal => seal.range.length) } }));
+    await ctx.fiber.dispose();
+  },
+
+  // The developer experiment's variable through the shipped host and the real loop: the parent starts this child with `SW_INNER_PRUNE_ARM` set to `mechanical`, and a seal over a file read in its range names that rule on its attempt record.
+  async 'loop-pruning-mechanical'() {
+    const rig = await mountShippedLoop({ tools: true, skills: true, persistence: true, padding: REPLY_PADDING, reply, summary });
+    const { ctx, call, harness, llm } = rig;
+    const selection = { provider: 'mock', model: 'loop-model' };
+    const dir = join(ROOT, 'pruning-mechanical');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'part.txt'), textOf(lines('part row', 12)));
+    const agent = await harness.create(`pruning-mechanical-${Date.now().toString(16)}`, selection, { cwd: dir });
+    const { session } = agent;
+    await untilLive(call, session.id);
+    assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
+
+    const FIRST = 'the sealing turn';
+    const script = [inOneStep(['read', { file_path: join(dir, 'part.txt'), offset: 3, limit: 10 }]), ...Array.from({ length: SEAL_STEPS - 1 }, (_, index) => `plain ${index + 1}`), FIRST];
+    for (const text of script) await turnOf(agent, llm, text);
+    const events = session.snapshotEvents();
+    const sealed = callRecordsOf(session).map(record => events[record.data.attempt]);
+    const attempts = events.filter(event => event.type === INNER_ATTEMPT_RECORD_TYPE);
+    assert.ok(sealed.length > 0 && sealed.every(attempt => attempt?.type === INNER_ATTEMPT_RECORD_TYPE), 'the turn sealed, and each call record names its attempt record');
+    assert.deepEqual(attempts.map(attempt => attempt.data.pruneRule), attempts.map(() => 'mechanical'), 'every attempt record names the rule');
     await ctx.fiber.dispose();
   },
 

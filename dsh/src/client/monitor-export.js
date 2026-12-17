@@ -1,7 +1,7 @@
 // dsh/src/client/monitor-export.js — the inner compaction monitor's export as Markdown: the session's attempts and handoffs as a list, and one attempt as a document of its slots with each slot's source events and C string whole.
-// It is a renderer of the display model (`monitor-model.js`), as the React pages are, and reads through a reader that resolves the monitor endpoints' payloads and rejects when a read fails. It imports its siblings and the economics model (`public/lib/compactionEconomics.js`), nothing else, so Node and the browser bundle load it alike.
+// It is a renderer of the display model (`monitor-model.js`), as the React pages are, and reads through a reader that resolves the monitor endpoints' payloads and rejects when a read fails; the progress and the settlements it lists are the host's, priced in the rows' answer. It imports its siblings and the display derivations (`lib/compaction-display.js`), nothing else, so Node and the browser bundle load it alike.
 import { slotTitleOf, PART_SEPARATOR } from './monitor-state.js';
-import { ordinalsOf, paybackOf, settlementsOf, shownStatusOf } from '../../../public/lib/compactionEconomics.js';
+import { ordinalsOf, shownStatusOf } from '../../../lib/compaction-display.js';
 import { parentMetaParts, handoffMetaParts, handoffTitle, settlementMetaParts, blockListParts, slotFactsOf } from './monitor-model.js';
 
 const MIN_FENCE_LENGTH = 3;
@@ -43,21 +43,21 @@ const settlementLine = (settlement, t) => [t('monitor.object.settlement', { epoc
 
 /**
  * The attempts and handoffs of the session as a Markdown list, a line per attempt or handoff in the order of their ids: an attempt's title by its segment and its place in that segment, its status and its meta, the seq in the meta being the id `exportAttempt` takes; a handoff's title by its segment and its meta, which the list of the monitor shows too, and in front of the line of a handoff that cleared a segment the line of that segment's settlement.
- * `reader.rows()` resolves the `inner-monitor` payload `{ attempts, handoffs }`, `now` is the clock a running span reads, and a read that rejects rejects the export.
+ * `reader.rows()` resolves the `inner-monitor` payload `{ attempts, handoffs?, payback, settlements }`, the last two as the host priced them, `now` is the clock a running span reads, and a read that rejects rejects the export.
  *
- * @param {{ reader: { rows: () => Promise<{ attempts: object[], handoffs?: object[] }> }, t: Function, now: number }} options
+ * @param {{ reader: { rows: () => Promise<{ attempts: object[], handoffs?: object[], payback: object, settlements: object }> }, t: Function, now: number }} options
  * @returns {Promise<string>}
  */
 export async function exportSession({ reader, t, now }) {
-  const { attempts, handoffs = [] } = await reader.rows();
+  const {
+    attempts, handoffs = [], payback, settlements,
+  } = await reader.rows();
   if (attempts.length === 0 && handoffs.length === 0) return `${t('monitor.rows.empty')}\n`;
   const ordinals = ordinalsOf(attempts);
-  const payback = paybackOf(attempts, handoffs);
-  const settlements = settlementsOf(attempts, handoffs);
   const lines = [
     ...attempts.map(attempt => ({ id: attempt.id, text: [titleOf(ordinals[attempt.id], attempt, payback, t), metaOf(attempt, now, t)].join(PART_SEPARATOR) })),
     ...handoffs.flatMap(handoff => [
-      ...(settlements.has(handoff.id) ? [{ id: handoff.id, text: settlementLine(settlements.get(handoff.id), t) }] : []),
+      ...(settlements[handoff.id] === undefined ? [] : [{ id: handoff.id, text: settlementLine(settlements[handoff.id], t) }]),
       { id: handoff.id, text: handoffLine(handoff, t) },
     ]),
   ].sort((a, b) => a.id - b.id);
@@ -73,13 +73,13 @@ export async function exportSession({ reader, t, now }) {
  * @returns {Promise<string>}
  */
 export async function exportAttempt({ reader, attemptId, t, now }) {
-  const { attempts, handoffs } = await reader.rows();
+  const { attempts, payback } = await reader.rows();
   const attempt = attempts.find(each => each.id === attemptId);
   if (attempt === undefined) throw new Error(`the inner monitor holds no attempt ${attemptId}`);
   const { slots } = await reader.slots(attemptId);
   const { scores } = await reader.call(attemptId);
   const chunks = [
-    `# ${titleOf(ordinalsOf(attempts)[attemptId], attempt, paybackOf(attempts, handoffs), t)}`, metaOf(attempt, now, t),
+    `# ${titleOf(ordinalsOf(attempts)[attemptId], attempt, payback, t)}`, metaOf(attempt, now, t),
     ...(scores === null ? [] : [`## ${t('monitor.call.scores')}`, fenced(JSON.stringify(scores, null, 2))]),
   ];
   // One slot at a time: a read of a slot reads the whole log, so the reads are not issued together.

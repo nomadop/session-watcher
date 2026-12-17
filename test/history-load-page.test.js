@@ -605,13 +605,18 @@ test('a carrier row a record stored before slots covers is taken: the block\'s i
   ]);
 });
 
-test('a topic whose literals lie only in a block the carrier region holds is left out of the keywords section, as one the notes show is', async () => {
+test('a topic whose literals lie only in a block the carrier region holds, or the notes show, is listed all the same, before the notes: the rest of the page is the page without keywords', async () => {
   const events = mainLog();
   seedMain('sess-region-kw', events);
   const keywords = [{ topic: 'region', literals: ['all pass'] }, { topic: 'notes', literals: ['client.js'] }];
   const page = await buildLoadPage({
     store, lineage: [member('sess-region-kw')], dialogueSource: sourceOf({ 'sess-region-kw': events }).dialogueSource, dialogueProjection, notice, keywords,
   });
+  const [head, ...rest] = groupsOf(await pageOf(events, 'sess-region-kw'));
 
-  assert.equal(page, await pageOf(events, 'sess-region-kw'), 'no section: block C is the region\'s and block A the notes\'');
+  assert.deepEqual(groupsOf(page), [head, [
+    'Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_grep as `topic`, '
+      + 'or a line ending in / (a folder of more topics) to history_topics as `folder`.',
+    'region', 'notes',
+  ].join('\n'), ...rest]);
 });

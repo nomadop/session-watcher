@@ -10,10 +10,13 @@ test('probeHealth returns true for a live /api/health, false otherwise', async (
     if (req.url === '/api/health') { res.setHeader('content-type','application/json'); res.end('{"ok":true}'); }
     else { res.statusCode = 404; res.end(); }
   });
-  await new Promise(r => srv.listen(0, r));
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
-  assert.equal(await probeHealth(port), true);
-  await new Promise(r => srv.close(r));
+  try {
+    assert.equal(await probeHealth(port), true);
+  } finally {
+    await new Promise(r => srv.close(r));
+  }
   assert.equal(await probeHealth(port), false); // now dead
 });
 

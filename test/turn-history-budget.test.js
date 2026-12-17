@@ -9,10 +9,12 @@ import {
   estimateTextTokens,
   estimateWireTokens,
   isWithinHistoryBudget,
+  lineWeight,
   safePrefix,
   safeSuffix,
   truncateToTokens,
   truncationMarker,
+  weightTokens,
 } from '../lib/turn-history-budget.js';
 import { charsToTokens, countsToTokens } from '../lib/token-estimate.js';
 import { DEFAULT_CTP } from '../lib/constants.js';
@@ -112,4 +114,53 @@ test('truncateToTokens cuts through a safe slice so no lone surrogate half is st
     const code = cut.charCodeAt(i);
     assert.ok(code >= 0xD800 && code <= 0xDBFF, 'every even index holds a high surrogate');
   }
+});
+
+// ── per-line weight ────────────────────────────────────────────────────────────
+
+// The weight of a page's lines adds up line by line; `weightTokens` of the sum is what `estimateTextTokens` says of the lines
+// joined by newlines, so the page selector can price a line apart from its page.
+const PAGES = [
+  [],
+  [''],
+  ['', ''],
+  ['a'],
+  ['ab', 'abc', 'abcd'],
+  ['日志'],
+  ['读 日志', 'fold tree/', '战役二/(others)/'],
+  ['a', '日', 'ab', '日日', 'abc日'],
+  ['x'.repeat(100), '读'.repeat(37), 'Fold Tree 与 目录'],
+  ['\u3000\u9FFF\uAC00\uD7AF\uF900\uFAFF', 'a\u2FFF', '😀'],
+];
+
+test('the weight of a line is its characters, a CJK character three, and its newline', () => {
+  assert.equal(lineWeight(''), 1);
+  assert.equal(lineWeight('abc'), 4);
+  assert.equal(lineWeight('日'), 4);
+  assert.equal(lineWeight('读 日志'), 3 * 3 + 1 + 1);
+  assert.equal(lineWeight('战役二/'), 3 * 3 + 1 + 1);
+});
+
+test('the weights of lines sum to what estimateTextTokens says of the whole page', () => {
+  for (const page of PAGES) {
+    const total = page.reduce((sum, line) => sum + lineWeight(line), 0);
+    assert.equal(weightTokens(total), estimateTextTokens(page.join('\n'), DEFAULT_CTP), JSON.stringify(page));
+  }
+});
+
+test('the agreement holds for every one of many generated pages, cut at every length', () => {
+  const alphabet = ['a', 'b', ' ', '/', '日', '志', '战', '(', ')', '😀'];
+  let seed = 7;
+  const next = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  for (let round = 0; round < 400; round++) {
+    const page = Array.from({ length: 1 + next(6) }, () => Array.from({ length: next(12) }, () => alphabet[next(alphabet.length)]).join(''));
+    const total = page.reduce((sum, line) => sum + lineWeight(line), 0);
+    assert.equal(weightTokens(total), estimateTextTokens(page.join('\n'), DEFAULT_CTP), JSON.stringify(page));
+  }
+});
+
+test('the weights are integers in units of a third of a token, as DEFAULT_CTP counts the characters', () => {
+  assert.ok(Number.isInteger(DEFAULT_CTP.ascii) && Number.isInteger(DEFAULT_CTP.ascii / DEFAULT_CTP.cjk));
+  assert.equal(weightTokens(DEFAULT_CTP.ascii - 1), 0);
+  assert.equal(weightTokens(DEFAULT_CTP.ascii), 1);
 });

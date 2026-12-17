@@ -1,4 +1,4 @@
-// File Valuation at the R, S, B and A tiers: what `valueOf` answers for the lines of a file the interpreter's scratch holds,
+// File Valuation at the R, S, B and A tiers: what `valueOf` answers for the lines of a file the surface holds,
 // and the lines `selectedLinesOf` says a tier shows. The tree is a stub that exposes only `stat` and `readText`, as the
 // valuation reads nothing else; a port is a stub that hands out a hand-written structure model unless a case names the real one.
 // Expected tokens are counted from texts written out here, never from the producer's rendering.
@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 
 import { createFileValues, createFileValuation } from '../lib/file-valuation.js';
 import { ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS } from '../lib/constants.js';
-import { createToolEvidenceInterpreter } from '../lib/tool-evidence.js';
 import { prepareSymbolGrammars, symbolPort } from '../lib/symbol-outline.js';
 import { CORPUS, GROUP_CORPUS } from './helpers/grammar-corpus.js';
 
@@ -253,7 +252,7 @@ describe('a file with no tree: one layer of its attributed lines, each an item i
 
   test('a port is not taken without a callback to report through', () => {
     assert.throws(() => createFileValuation({ tree: stubTree(), symbols: portOf([]), limits: LIMITS, thresholds: WIDE }), /onDiagnostic/);
-    assert.throws(() => createFileValues({ interpreter: { heldLinesOf: () => null }, tree: stubTree(), symbols: portOf([]), limits: LIMITS }), /onDiagnostic/);
+    assert.throws(() => createFileValues({ tree: stubTree(), symbols: portOf([]), limits: LIMITS }), /onDiagnostic/);
   });
 
   test('extraction is asked only for a file with a line to value', () => {
@@ -288,7 +287,7 @@ describe('R, S and B through the real symbol port', () => {
   test('a hashbang line is no code: where it and the line of code below it do not fit R together, the code is selected alone, in JavaScript and TypeScript', () => {
     // The argument is sized so that the second row takes four characters short of the threshold of R, and the hashbang's row more than that.
     const text = joined('#!/usr/bin/env node', `run("${'x'.repeat(FILE_FILL_THRESHOLDS.R - 15)}");`, '');
-    const { selectedLinesOf } = createFileValues({ interpreter: { heldLinesOf: () => null }, tree: stubTree(), symbols: symbolPort, limits: ATTRIBUTION_LIMITS, onDiagnostic: () => {} });
+    const { selectedLinesOf } = createFileValues({ tree: stubTree(), symbols: symbolPort, limits: ATTRIBUTION_LIMITS, onDiagnostic: () => {} });
     for (const ext of ['.js', '.ts']) assert.deepEqual(selectedLinesOf({ resourceKey: `/repo/cli${ext}`, text, lines: [1, 2], tier: 'R' }), [2], ext);
   });
 
@@ -304,7 +303,7 @@ describe('R, S and B through the real symbol port', () => {
 
   test('the five tiers nest, each a subset of the attributed lines, for every language and with no tree', () => {
     for (const symbols of [symbolPort, null]) {
-      const { selectedLinesOf } = createFileValues({ interpreter: { heldLinesOf: () => null }, tree: stubTree(), symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic: () => {} });
+      const { selectedLinesOf } = createFileValues({ tree: stubTree(), symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic: () => {} });
       for (const [ext, lines] of corpus) {
         const text = lines.join('\n');
         for (const held of heldSets(lines)) {
@@ -337,19 +336,19 @@ describe('R, S and B through the real symbol port', () => {
 
 // ── The valuation at the thresholds of the constants ────────────────────────
 
-const interpreter = createToolEvidenceInterpreter({
-  attribution: { attribute: () => { throw new Error('the valuation does not attribute'); } },
-  profile: { residualIdentity: () => null, isLoadHandoffTool: () => false, nonFileResource: () => null },
-  limits: ATTRIBUTION_LIMITS,
+// The lines the surface holds of each resource, resource key → line keys, and the request a Projection makes of the keys among them it asks about: a
+// key the surface holds nothing of is not asked, and one held with no line is asked with none.
+const entries = (...keys) => keys;
+const requestOf = (held, resourceKeys) => ({
+  resources: resourceKeys.filter(key => held.has(key)).map(resourceKey => ({ resourceKey, lines: held.get(resourceKey) })),
+  ctp: ONE,
 });
-// The scratch as the interpreter keeps it: resource key → line key → entry, of which only the keys are read.
-const entries = (...keys) => new Map(keys.map(key => [key, { chars: 1, cjk: 0, tokens: 1 }]));
 
-describe('createFileValues over the scratch of an interpreter', () => {
-  test('values the keys the scratch holds in the order given, an empty held set as zero, and leaves out a key it does not hold', () => {
-    const scratch = new Map([[KEY, entries(2, 1)], ['/repo/empty-held.txt', new Map()], ['/repo/gone.txt', entries(1)]]);
-    const values = createFileValues({ interpreter, tree: stubTree({ files: { [KEY]: 'alpha\nbeta\ngamma\n', '/repo/empty-held.txt': 'x\n', '/repo/unheld.txt': 'y\n' } }), symbols: null, limits: ATTRIBUTION_LIMITS })
-      .valueFiles({ scratch, resourceKeys: [KEY, '/repo/empty-held.txt', '/repo/gone.txt', '/repo/unheld.txt'], ctp: ONE });
+describe('createFileValues over the lines a surface holds', () => {
+  test('values the resources of the request in the order given, a file held with no line and a file that is gone as zero', () => {
+    const held = new Map([[KEY, entries(2, 1)], ['/repo/empty-held.txt', entries()], ['/repo/gone.txt', entries(1)]]);
+    const values = createFileValues({ tree: stubTree({ files: { [KEY]: 'alpha\nbeta\ngamma\n', '/repo/empty-held.txt': 'x\n', '/repo/unheld.txt': 'y\n' } }), symbols: null, limits: ATTRIBUTION_LIMITS })
+      .valueFiles(requestOf(held, [KEY, '/repo/empty-held.txt', '/repo/gone.txt']));
     // '/repo/a.txt (total lines: 3)\n1: alpha\n2: beta' is 28 + 1 + 8 + 1 + 7 = 45 characters, which every threshold holds.
     assert.deepEqual(values, [
       { resourceKey: KEY, R: 45, S: 45, B: 45, A: 45 },
@@ -361,7 +360,7 @@ describe('createFileValues over the scratch of an interpreter', () => {
   test('without a tree each production threshold keeps an exact fit and stops one character over', () => {
     const rows = ['x'.repeat(69), 'y'.repeat(285), 'z'.repeat(537), 'over'];
     const lines = [1, 2, 3, 4];
-    const { selectedLinesOf } = createFileValues({ interpreter, tree: stubTree(), symbols: null, limits: ATTRIBUTION_LIMITS });
+    const { selectedLinesOf } = createFileValues({ tree: stubTree(), symbols: null, limits: ATTRIBUTION_LIMITS });
     const at = (tier, rows) => selectedLinesOf({ resourceKey: KEY, text: joined(...rows), lines, tier });
     assert.deepEqual(TIERS.map(tier => at(tier, rows)), [[1], [1, 2], [1, 2, 3], lines]);
     for (const [index, tier] of ['R', 'S', 'B'].entries()) {
@@ -402,7 +401,7 @@ describe('createFileValues over a port that loads its grammars on demand', () =>
     };
   }
   const valuesOver = (port, files, reported = [], thresholds = HEAD_ONLY) => {
-    const valuation = createFileValues({ interpreter, tree: stubTree({ files }), symbols: port, limits: ATTRIBUTION_LIMITS, onDiagnostic: entry => reported.push(entry) });
+    const valuation = createFileValues({ tree: stubTree({ files }), symbols: port, limits: ATTRIBUTION_LIMITS, onDiagnostic: entry => reported.push(entry) });
     // `twin` is the valuation `createFileValuation` builds over the same port at `thresholds`, zero unless a case gives others, at which a fill takes the heads alone.
     const twin = createFileValuation({ tree: stubTree({ files }), symbols: port, limits: ATTRIBUTION_LIMITS, thresholds, onDiagnostic: entry => reported.push(entry) });
     return { ...valuation, twin };
@@ -429,9 +428,9 @@ describe('createFileValues over a port that loads its grammars on demand', () =>
   test('a value waits for the grammar of a supported file that has a usable line and for nothing else', () => {
     const port = coldPort();
     const files = { [JS]: TEXT, '/repo/n.md': '# n\n', '/repo/t.txt': 'text\n', '/repo/short.js': 'x\n' };
-    const scratch = new Map([[JS, entries(1, 2)], ['/repo/n.md', entries(1)], ['/repo/t.txt', entries(1)], ['/repo/short.js', entries(7)], ['/repo/gone.js', entries(1)]]);
+    const held = new Map([[JS, entries(1, 2)], ['/repo/n.md', entries(1)], ['/repo/t.txt', entries(1)], ['/repo/short.js', entries(7)], ['/repo/gone.js', entries(1)]]);
     const { lazy } = valuesOver(port, files);
-    const waitFor = resourceKey => lazy.prepare({ scratch, resourceKeys: [resourceKey], ctp: ONE }).wait;
+    const waitFor = resourceKey => lazy.prepare(requestOf(held, [resourceKey])).wait;
     for (const resourceKey of ['/repo/n.md', '/repo/t.txt', '/repo/short.js', '/repo/gone.js', '/repo/unheld.js']) assert.equal(waitFor(resourceKey), null, resourceKey);
     assert.deepEqual(port.loads, [], 'Markdown, a file of no grammar, a file with no usable line, a missing file and an unheld one ask for no load');
     const wait = waitFor(JS);
@@ -441,20 +440,20 @@ describe('createFileValues over a port that loads its grammars on demand', () =>
     assert.deepEqual(port.loads, ['.js']);
   });
 
-  test('once the grammar is loaded the values come from the text, lines and policy the point took, through the tree, whatever the file and the scratch have become', async () => {
+  test('once the grammar is loaded the values come from the text, lines and policy the point took, through the tree, whatever the file and the held lines have become', async () => {
     const port = coldPort();
     const files = { [JS]: TEXT };
-    const scratch = new Map([[JS, entries(1, 2, 3)]]);
+    const held = new Map([[JS, entries(1, 2, 3)]]);
     const reported = [];
     const { lazy, valueFiles } = valuesOver(port, files, reported);
-    const prepared = lazy.prepare({ scratch, resourceKeys: [JS], ctp: ONE });
+    const prepared = lazy.prepare(requestOf(held, [JS]));
     const header = '/repo/a.js (total lines: 3)';
     const truncated = joined(header, '1: function f() {').length;
-    const [early] = valueFiles({ scratch, resourceKeys: [JS], ctp: ONE });
+    const [early] = valueFiles(requestOf(held, [JS]));
     assert.equal(early.R, truncated, 'the synchronous entry values a grammar that is not loaded as no tree: the head of the lines');
     assert.deepEqual(reported, [treeUnavailable(JS, NOT_LOADED)]);
     files[JS] = 'changed\n';
-    scratch.set(JS, entries(1));
+    held.set(JS, entries(1));
     port.release();
     await prepared.wait();
     const [settled] = prepared.settle();
@@ -466,10 +465,10 @@ describe('createFileValues over a port that loads its grammars on demand', () =>
   test('a grammar that cannot be loaded ends the wait as a load that ended, reported under its extension and cause, and the file is valued as no tree; a later value asks again', async () => {
     const port = coldPort();
     const files = { [JS]: TEXT, '/repo/b.js': TEXT };
-    const scratch = new Map([[JS, entries(1, 2)], ['/repo/b.js', entries(1, 2)]]);
+    const held = new Map([[JS, entries(1, 2)], ['/repo/b.js', entries(1, 2)]]);
     const reported = [];
     const { lazy } = valuesOver(port, files, reported);
-    const prepared = lazy.prepare({ scratch, resourceKeys: [JS, '/repo/b.js'], ctp: ONE });
+    const prepared = lazy.prepare(requestOf(held, [JS, '/repo/b.js']));
     const wait = prepared.wait();
     port.fail(new Error('symbol grammars not loaded: tree-sitter-javascript.wasm'));
     assert.equal(await wait, undefined, 'the wait resolves');
@@ -478,7 +477,7 @@ describe('createFileValues over a port that loads its grammars on demand', () =>
     assert.deepEqual(values.map(({ R }) => R), [joined('/repo/a.js (total lines: 3)', '1: function f() {').length, joined('/repo/b.js (total lines: 3)', '1: function f() {').length]);
     assert.deepEqual(reported.slice(1), [treeUnavailable(JS, NOT_LOADED), treeUnavailable('/repo/b.js', NOT_LOADED)]);
 
-    const again = lazy.prepare({ scratch, resourceKeys: [JS], ctp: ONE });
+    const again = lazy.prepare(requestOf(held, [JS]));
     assert.equal(typeof again.wait, 'function', 'nothing of the failure is kept: the next value waits for the grammar again');
     again.wait();
     assert.deepEqual(port.loads, ['.js', '.js']);
@@ -505,13 +504,13 @@ describe('createFileValues over a port that loads its grammars on demand', () =>
     const port = { ...coldPort(), eligible: text => text.length < 100 };
     port.extract = () => { throw new Error('a text the port never outlines is not parsed'); };
     const long = `${'x'.repeat(100)}\nshort\n`;
-    const scratch = new Map([[JS, entries(1, 2)]]);
+    const held = new Map([[JS, entries(1, 2)]]);
     const reported = [];
     const { lazy, valueFiles, selectedLinesOf } = valuesOver(port, { [JS]: long }, reported);
-    const prepared = lazy.prepare({ scratch, resourceKeys: [JS], ctp: ONE });
+    const prepared = lazy.prepare(requestOf(held, [JS]));
     assert.equal(prepared.wait, null);
     const [value] = prepared.settle();
-    assert.deepEqual(valueFiles({ scratch, resourceKeys: [JS], ctp: ONE }), [value], 'and the synchronous entry answers it too, with the grammar not loaded');
+    assert.deepEqual(valueFiles(requestOf(held, [JS])), [value], 'and the synchronous entry answers it too, with the grammar not loaded');
     assert.deepEqual(port.loads, []);
     assert.deepEqual(selectedLinesOf({ resourceKey: JS, text: long, lines: [1, 2], tier: 'B' }), [1, 2]);
     assert.deepEqual(reported, []);

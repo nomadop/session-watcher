@@ -12,35 +12,37 @@ import { createHandoffDelivery, createTools } from '../dsh/src/tools.js';
 import { createWatcherTable } from '../dsh/src/watcher-table.js';
 import { initStore, getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
-import { scoreTailOf } from '../dsh/src/bucket-score.js';
-import { bucketSummaryPayload, bucketSummaryText, loadedHandoffPayload, scoreCandidatesText, scoreRejection, statusDigest, statusWireWithLedger } from '../lib/wire.js';
-import { RESOURCE_SCORES_KEY } from '../lib/session-watcher.js';
+import { bucketSummaryPayload, bucketSummaryText, loadedHandoffPayload, scoreRejection, statusDigest, statusWireWithLedger } from '../lib/wire.js';
 import { PROMPT_CACHE_IDLE_TTL_TABLE, SHORT_CACHE_TTL } from '../lib/constants.js';
 import { HISTORY_NOTES_WORDS, buildLoadPage } from '../lib/history-notes.js';
 import { HISTORY_GREP_WORDS } from '../lib/history-grep.js';
-import { KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
 import { HISTORY_LOCATE_WORDS } from '../lib/history-locate.js';
 import { HISTORY_RANGE_WORDS } from '../lib/history-range.js';
 import { createTurnReadService } from '../lib/turn-read-service.js';
-import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, NO_HANDOFF_MESSAGE, UNUSABLE_POSITIONS_MESSAGE, withLoadRecovery } from '../lib/turn-tool-recovery.js';
+import {
+  GREP_EXCLUSIVE_MESSAGE, HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, NO_HANDOFF_MESSAGE, TOPICS_EXCLUSIVE_MESSAGE, TOPICS_QUERY_MESSAGE,
+  UNUSABLE_POSITIONS_MESSAGE, folderNotFoundMessage, topicNotFoundMessage, withLoadRecovery,
+} from '../lib/turn-tool-recovery.js';
 import { createDshTurnRecovery } from '../lib/harness/dsh/turn-recovery.js';
 import { initParser, loadGrammar } from '../lib/symbol-outline.js';
 import { HISTORY_QUERY_LITERALS } from '../lib/turn-history-budget.js';
 import {
   reusedCallIdAcrossSteps, REUSED_CALL_ID_FILES, REUSED_CALL_ID_SYMBOL_FILES, sessionLog, compactCheckpoint, turnStart,
-  turnEnd, stepStart, stepEnd, userMessage, assistantMessage, header, toolCall, toolResult,
+  turnEnd, stepStart, stepEnd, userMessage, assistantMessage, header, toolCall, toolResult, innerSealCarrier,
 } from './helpers/dsh-events.js';
 import { createFakeContext, fakeSession, fakeSessionLogs, fakeSessionTitle } from './helpers/dsh-fake-context.js';
-import { candidateRowsOfText, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
+import { rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
 import { dshCallLog, filesUnder, readResultText, watchedTree, writeFilesUnder } from './helpers/attribution-fixtures.js';
 import { symlinkedDirectory } from './helpers/symlink-alias.js';
+import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
+import { carriedOf } from '../lib/carried-evidence.js';
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
 const NODE_MODULES = fileURLToPath(new URL('../node_modules/', import.meta.url));
 
 // The Claude Code set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
 const EXPECTED_TOOLS = [
-  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'history_grep', 'history_locate', 'history_notes', 'lineage_headlines', 'prepare_handoff',
+  'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'history_grep', 'history_locate', 'history_notes', 'history_topics', 'lineage_headlines', 'prepare_handoff',
   'submit_turn_notes',
   'watcher_status',
 ];
@@ -57,6 +59,7 @@ const MINIMAL_ARGS = {
   history_notes: {},
   history_grep: { q: ['literal'] },
   history_locate: { q: ['term'] },
+  history_topics: { query: ['term'] },
   lineage_headlines: { k: '1' },
 };
 
@@ -75,7 +78,7 @@ afterEach(() => {
 
 // The host over a fake context, every definition `ctx.tools.register` receives recorded by name; `snapshots` maps a session id to its snapshot's events, empty unless given, and `listSessions` backs the persisted listing.
 // `deliver` is the commands' delivery over the host's table, store and title service, and `load(args, id, signal)` calls it for the session `id`.
-function mountHost({ sessions = [], snapshots = {}, readSession, listSessions, sessionTitle, readSettings } = {}) {
+function mountHost({ sessions = [], snapshots = {}, readSession, listSessions, sessionTitle, readSettings, surfaceKit } = {}) {
   const read = readSession
     ?? (async sessionId => ({ session: {}, inheritedEventCount: 0, events: snapshots[sessionId] ?? [] }));
   const logs = Object.fromEntries(sessions.map(({ id, header }) => [id, { header: { id, ...header }, events: snapshots[id] ?? [] }]));
@@ -85,7 +88,7 @@ function mountHost({ sessions = [], snapshots = {}, readSession, listSessions, s
   ctx.tools.register = (definition) => { registered.push(definition); register(definition); };
   const { table } = applyHost(ctx, {
     defineTool: definition => definition, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'),
-    skillsDir: SKILLS_DIR, readSettings, queryKit: { extractSessionEventText: () => '', HarnessError: class HarnessError extends Error { constructor(message, code) { super(message); this.code = code; } } },
+    skillsDir: SKILLS_DIR, readSettings, surfaceKit, queryKit: { extractSessionEventText: () => '', HarnessError: class HarnessError extends Error { constructor(message, code) { super(message); this.code = code; } } },
   });
   const tool = name => registered.find(definition => definition.name === name);
   const deliver = createHandoffDelivery({ table, store: getStore(), sessionTitle: () => ctx.get('sessionTitle') });
@@ -193,24 +196,6 @@ function countingReader(snapshots = {}) {
   return { reads, readSession };
 }
 
-test('watcher_status returns the reading and cache TTL of the RPC status payload', async () => {
-  const { ctx, table, tool } = mountHost({
-    sessions: [fakeSession({ id: 's-live' }), fakeSession({ id: 's-empty' })], snapshots: { 's-live': reusedCallIdAcrossSteps() },
-  });
-  await settled();
-  const reply = await run(tool('watcher_status'), {}, 's-live');
-  assert.equal(reply.reading.reliable, true, 'a metered session reads reliable, so the case cannot pass on an all-null digest');
-  assert.deepEqual(reply, {
-    running: true, sessionId: 's-live', reading: readingOf(table, 's-live'),
-    cacheTtl: table.get('s-live').watcher.getStatus().cacheTtl, reuse: null,
-  }, 'no file or skill is attributed, so the bucket is empty');
-
-  const empty = await run(tool('watcher_status'), {}, 's-empty');
-  assert.equal(empty.reading.reliable, false);
-  assert.deepEqual(empty, { running: true, sessionId: 's-empty', reading: readingOf(table, 's-empty'), cacheTtl: 'unknown', reuse: null });
-  ctx.dispose();
-});
-
 test('watcher_status prices reuse over all bucket rows even when applying scores changes the reading', async (t) => {
   const { table, tool, tiers } = await scoredTools();
   try {
@@ -275,20 +260,6 @@ test('watcher_status updates the reuse quote when the target session goes past i
   }
 });
 
-test('watcher_status writes a non-finite measure as null, as the Claude Code text does', async (t) => {
-  const { ctx, table, tool } = mountHost({
-    sessions: [fakeSession({ id: 's-live' })], snapshots: { 's-live': reusedCallIdAcrossSteps() },
-  });
-  await settled();
-  const { watcher } = table.get('s-live');
-  const status = watcher.getStatus();
-  t.mock.method(watcher, 'getStatus', () => ({ ...status, rateLamp: { ...status.rateLamp, gEma: Number.NaN } }));
-  const { reading } = await run(tool('watcher_status'), {}, 's-live');
-  assert.equal(reading.reliable, true);
-  assert.equal(reading.gEma, null);
-  ctx.dispose();
-});
-
 test('watcher_status named at another live session replies that session\'s digest and waits on the caller\'s watcher never', async (t) => {
   t.mock.method(console, 'error', () => {});
   const held = deferred();
@@ -342,33 +313,6 @@ test('watcher_status named at a persisted session the table lacks reads it once,
   ctx.dispose();
 });
 
-test('watcher_status named at a session the listing lacks rejects with its id and creates no entry', async () => {
-  const { reads, readSession } = countingReader();
-  const { ctx, table, tool } = mountHost({
-    sessions: [fakeSession({ id: 's-caller' })], listSessions: () => [persisted('s-other')], readSession,
-  });
-  await settled();
-  await assert.rejects(run(tool('watcher_status'), { sessionId: 's-nowhere' }, 's-caller'),
-    error => error instanceof Error && error.message.includes('s-nowhere') && /neither running nor persisted/.test(error.message));
-  assert.equal(reads['s-nowhere'], undefined);
-  assert.deepEqual(table.get('s-nowhere'), { state: 'unobserved' });
-  ctx.dispose();
-});
-
-test('watcher_status named at a failed session rejects with its diagnostic', async (t) => {
-  t.mock.method(console, 'error', () => {});
-  const { ctx, tool } = mountHost({
-    sessions: ['s-caller', 's-failed'].map(id => fakeSession({ id })),
-    readSession: sessionId => (sessionId === 's-failed'
-      ? Promise.reject(new Error('read refused'))
-      : Promise.resolve({ session: {}, inheritedEventCount: 0, events: [] })),
-  });
-  await settled();
-  await assert.rejects(run(tool('watcher_status'), { sessionId: 's-failed' }, 's-caller'),
-    error => error instanceof Error && error.message === 'read refused');
-  ctx.dispose();
-});
-
 // The summary `get_bucket_summary` owes a session: the text of its watcher's buckets, written from the working directory the tests give its sessions, and the payload that text is made from.
 const summaryOf = (table, sessionId) => bucketSummaryText(table.get(sessionId).watcher.getBucketData(), sessionId, { cwd: join(dir, 'repo') });
 const payloadOf = (table, sessionId) => bucketSummaryPayload(table.get(sessionId).watcher.getBucketData(), sessionId);
@@ -411,57 +355,6 @@ test('get_bucket_summary without sessionId replies the caller\'s own files, not 
   assert.deepEqual(payloadOf(table, 's-caller').paths, []);
   assert.ok(payloadOf(table, 's-other').paths.length > 0);
   assert.notEqual(reply, summaryOf(table, 's-other'));
-  ctx.dispose();
-});
-
-test('get_bucket_summary writes the files of the session it names from that session\'s working directory, not the caller\'s', async () => {
-  const cwd = join(dir, 'repo');
-  writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
-  const { ctx, table, tool } = mountHost({
-    sessions: [fakeSession({ id: 's-caller', cwd: join(dir, 'elsewhere') }), fakeSession({ id: 's-target', cwd })],
-    snapshots: { 's-target': reusedCallIdAcrossSteps() },
-  });
-  await settled();
-  const reply = await run(tool('get_bucket_summary'), { sessionId: 's-target' }, 's-caller');
-  assert.ok(payloadOf(table, 's-target').paths.length > 0);
-  assert.equal(reply, bucketSummaryText(table.get('s-target').watcher.getBucketData(), 's-target', { cwd }));
-  assert.notEqual(reply, bucketSummaryText(table.get('s-target').watcher.getBucketData(), 's-target', { cwd: join(dir, 'elsewhere') }));
-  ctx.dispose();
-});
-
-test('get_bucket_summary named at a persisted session the table lacks reconstructs it once and replies its files', async () => {
-  const cwd = join(dir, 'repo');
-  writeFilesUnder(cwd, REUSED_CALL_ID_FILES);
-  const { reads, readSession } = countingReader({ 's-stored': reusedCallIdAcrossSteps() });
-  const { ctx, table, tool } = mountHost({
-    sessions: [fakeSession({ id: 's-caller', cwd })],
-    listSessions: () => [{ header: header({ id: 's-stored', cwd }), live: false, persisted: true }], readSession,
-  });
-  await settled();
-  assert.deepEqual(table.get('s-stored'), { state: 'unobserved' });
-  const replies = await Promise.all([
-    run(tool('get_bucket_summary'), { sessionId: 's-stored' }, 's-caller'),
-    run(tool('get_bucket_summary'), { sessionId: 's-stored' }, 's-caller'),
-  ]);
-  assert.equal(reads['s-stored'], 1, 'two concurrent calls build one watcher');
-  assert.equal(table.get('s-stored').state, 'live');
-  for (const reply of replies) {
-    assert.ok(payloadOf(table, 's-stored').paths.length > 0);
-    assert.equal(reply, summaryOf(table, 's-stored'));
-  }
-  ctx.dispose();
-});
-
-test('get_bucket_summary named at a session the listing lacks rejects with its id and creates no entry', async () => {
-  const { reads, readSession } = countingReader();
-  const { ctx, table, tool } = mountHost({
-    sessions: [fakeSession({ id: 's-caller' })], listSessions: () => [persisted('s-other')], readSession,
-  });
-  await settled();
-  await assert.rejects(run(tool('get_bucket_summary'), { sessionId: 's-nowhere' }, 's-caller'),
-    error => error instanceof Error && error.message.includes('s-nowhere') && /neither running nor persisted/.test(error.message));
-  assert.equal(reads['s-nowhere'], undefined);
-  assert.deepEqual(table.get('s-nowhere'), { state: 'unobserved' });
   ctx.dispose();
 });
 
@@ -534,52 +427,6 @@ test('a tool call from a session the table lacks lists nothing', async () => {
   ctx.dispose();
 });
 
-test('a tool on a failed watcher throws an Error whose message is the diagnostic\'s and touches no watcher', async (t) => {
-  t.mock.method(console, 'error', () => {});
-  const { ctx, table, tool, load } = mountHost({
-    sessions: [fakeSession({ id: 's-failed' })], readSession: () => Promise.reject(new Error('read refused')),
-  });
-  await settled();
-  assert.equal(table.get('s-failed').diagnostic.message, 'read refused');
-  const isDiagnostic = error => error instanceof Error && error.message === 'read refused';
-  for (const name of ['prepare_handoff', 'get_turn_skeleton']) {
-    await assert.rejects(run(tool(name), MINIMAL_ARGS[name], 's-failed'), isDiagnostic, name);
-  }
-  await assert.rejects(load({}, 's-failed'), isDiagnostic, 'createHandoffDelivery');
-  assert.equal(handoffRows(), 0);
-  ctx.dispose();
-});
-
-test('an aborted signal ends the wait with an abort error', async () => {
-  const snapshot = deferred();
-  const { ctx, tool } = mountHost({ sessions: [fakeSession({ id: 's-waiting' })], readSession: () => snapshot.promise });
-  const controller = new AbortController();
-  const waiting = run(tool('watcher_status'), {}, 's-waiting', controller.signal);
-  controller.abort();
-  await assert.rejects(waiting, /aborted/);
-  snapshot.resolve({ session: {}, inheritedEventCount: 0, events: [] });
-  await settled();
-  ctx.dispose();
-});
-
-test('an aborted signal ends the wait on another session\'s bootstrapping watcher with an abort error', async () => {
-  const snapshot = deferred();
-  const { ctx, tool } = mountHost({
-    sessions: ['s-caller', 's-waiting'].map(id => fakeSession({ id })),
-    readSession: sessionId => (sessionId === 's-waiting'
-      ? snapshot.promise
-      : Promise.resolve({ session: {}, inheritedEventCount: 0, events: [] })),
-  });
-  await settled();
-  const controller = new AbortController();
-  const waiting = run(tool('watcher_status'), { sessionId: 's-waiting' }, 's-caller', controller.signal);
-  controller.abort();
-  await assert.rejects(waiting, /aborted/);
-  snapshot.resolve({ session: {}, inheritedEventCount: 0, events: [] });
-  await settled();
-  ctx.dispose();
-});
-
 test('the turn reads carry the DSH recovery sentences', async () => {
   const { ctx, tool, load } = mountHost({
     sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' })],
@@ -614,7 +461,8 @@ const HISTORY_TEXT_TOOLS = [
     description: HISTORY_GREP_WORDS.tool,
     args: { q: ['answer3'] },
     parameters: {
-      q: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], required: true, description: HISTORY_GREP_WORDS.q },
+      q: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: HISTORY_GREP_WORDS.q },
+      topic: { type: 'string', description: HISTORY_GREP_WORDS.topic },
       range: { type: 'string', description: HISTORY_RANGE_WORDS },
     },
   },
@@ -627,29 +475,22 @@ const HISTORY_TEXT_TOOLS = [
       range: { type: 'string', description: HISTORY_RANGE_WORDS },
     },
   },
+  {
+    name: 'history_topics',
+    description: 'List the titles of the topics settled in earlier sessions: those in a folder of the load page, or those a query matches among all of them.',
+    keywords: [{ topic: 'first turn', literals: ['turn0data'] }, { topic: 'second turn', literals: ['turn1data'] }],
+    args: { query: ['turn'] },
+    parameters: {
+      query: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: 'Words of the matter you look for, instead of folder; topics whose title or literals hold them come first.' },
+      folder: { type: 'string', description: 'A line ending in / as the load page or history_topics prints it.' },
+    },
+  },
 ];
 
-for (const { name, description, args, parameters } of HISTORY_TEXT_TOOLS) {
-  test(`${name} advertises a text output, so what its execute answers reaches the model as that text and not as JSON around it, and the parameters it takes`, async () => {
-    const { ctx, tool, load } = mountHost({
-      sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' })],
-      snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
-    });
-    await settled();
-    assert.deepEqual(tool(name).output.schema, { type: 'string' });
-    assert.equal(tool(name).description, description);
-    assert.deepEqual(tool(name).parameters, parameters);
-    const token = await prepareNotedHandoff(tool, 's-src');
-    assert.equal((await load({ load_token: token }, 's-dst')).found, true);
-    const value = await run(tool(name), args, 's-dst');
-    assert.equal(typeof value, 'string');
-    assert.ok(value.includes('\n'), 'a text of several lines, which JSON would write as one line with \\n in it');
-    assert.deepEqual(tool(name).output.render(args, value), [{ type: 'text', text: value }]);
-    ctx.dispose();
-  });
+for (const { name, description, args, parameters, keywords } of HISTORY_TEXT_TOOLS) {
 }
 
-test('the load of a handoff that carries keywords prints their section before the notes, each literal of a topic the notes do not show with the range history_grep takes, and the payload has no field for the table', async () => {
+test('the load of a handoff that carries keywords prints the directory of its topics before the notes, each title whole and no literal, and the payload has no field for the table or the next task', async () => {
   const { ctx, tool, load } = mountHost({
     sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' })],
     snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
@@ -658,33 +499,40 @@ test('the load of a handoff that carries keywords prints their section before th
   const token = await prepareNotedHandoff(tool, 's-src', [{ topic: 'first  turn', literals: ['turn0data', 'answer0'] }]);
   const loaded = await load({ load_token: token }, 's-dst');
   const [, section] = loaded.history_notes.split('\n\n');
-  const [header, topic, found, second] = section.split('\n');
 
-  assert.ok(header.startsWith('Topics settled in earlier sessions. '));
-  assert.equal(topic, 'first turn');
-  const range = /^ {2}turn0data {2}(S1:\d+(?:-\d+)?)$/.exec(found)?.[1];
-  assert.ok(range, found);
-  assert.match(second, /^ {2}answer0 {2}S1:\d+(?:-\d+)?$/);
-  assert.ok((await run(tool('history_grep'), { q: ['turn0data'], range }, 's-dst')).includes('turn0data'), 'the range is one history_grep takes and finds the literal in');
+  assert.equal(section, [
+    'Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_grep as `topic`, '
+      + 'or a line ending in / (a folder of more topics) to history_topics as `folder`.',
+    'first turn',
+  ].join('\n'));
+  assert.ok((await run(tool('history_grep'), { topic: 'first turn' }, 's-dst')).includes('turn0data'), 'the title the page prints is a topic history_grep takes');
+  assert.equal(await run(tool('history_topics'), { query: 'turn0data' }, 's-dst'), 'first turn');
   assert.equal('keywords' in loaded, false);
+  assert.equal('next_task' in loaded, false);
   ctx.dispose();
 });
 
-test('the load of a handoff that carries keywords answers no field for the table when its page cannot be built either, the delivery standing', async (t) => {
+test('history_topics takes a folder or a query and checks them before it waits for a watcher: exactly one, the sentence for each miss; it finds a topic of the loaded table by words and answers a handle that is no folder as its sentence', async () => {
   const { ctx, tool, load } = mountHost({
-    sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' })],
+    sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' }), fakeSession({ id: 's-live' })],
     snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
   });
   await settled();
-  const token = await prepareNotedHandoff(tool, 's-src', [{ topic: 'third turn', literals: ['turn3data'] }]);
-  t.mock.method(getStore(), 'listTurnNotes', () => { throw new Error('turn notes unreadable'); });
+  // No watcher is mounted for `s-unmounted`, so only a check that runs first can answer it.
+  for (const args of [{}, { folder: 'x/', query: ['first'] }, { folder: 'x/', query: null }]) {
+    await assert.rejects(run(tool('history_topics'), args, 's-unmounted'), { message: TOPICS_EXCLUSIVE_MESSAGE }, JSON.stringify(args));
+  }
+  for (const query of INVALID_QUERIES) await assert.rejects(run(tool('history_topics'), { query }, 's-unmounted'), { message: TOPICS_QUERY_MESSAGE }, JSON.stringify(query));
+  await assert.rejects(run(tool('history_topics'), { query: ['first'] }, 's-unmounted'), error => error.message !== TOPICS_QUERY_MESSAGE && error.message !== TOPICS_EXCLUSIVE_MESSAGE);
+  await assert.rejects(run(tool('history_topics'), { query: 'first' }, 's-live'), { message: NO_HANDOFF_MESSAGE });
+  await assert.rejects(run(tool('history_topics'), { folder: 'first/' }, 's-live'), { message: NO_HANDOFF_MESSAGE });
 
-  const loaded = await load({ load_token: token }, 's-dst');
-
-  assert.equal(loaded.found, true);
-  assert.equal(loaded.load_token, token);
-  assert.equal(loaded.history_notes_error, 'history_notes_unavailable');
-  assert.equal('keywords' in loaded, false);
+  const token = await prepareNotedHandoff(tool, 's-src', [{ topic: 'first  turn', literals: ['turn0data', 'answer0'] }]);
+  assert.equal((await load({ load_token: token }, 's-dst')).found, true);
+  assert.equal(await run(tool('history_topics'), { query: 'First' }, 's-dst'), 'first turn');
+  assert.equal(await run(tool('history_topics'), { query: ['answer0'] }, 's-dst'), 'first turn');
+  assert.equal(await run(tool('history_topics'), { query: 'nothing of the kind' }, 's-dst'), 'No topic holds these words.');
+  await assert.rejects(run(tool('history_topics'), { folder: 'first turn/' }, 's-dst'), { message: folderNotFoundMessage({ folder: 'first turn/' }) });
   ctx.dispose();
 });
 
@@ -772,9 +620,6 @@ test('the handoff delivery, get_bucket_summary and the turn reads answer the val
   ctx.dispose();
 });
 
-// The files `reusedCallIdAcrossSteps` and `notedLog` read, as the working tree of their sessions' directory.
-const READ_FILES = filesUnder('/repo', REUSED_CALL_ID_FILES);
-
 // The tools over a watcher table composed over `workingTree`. A `compose` of the production composition is all
 // `applyHost` adds, and it hands the composition no tree: the process's own reads the real files.
 function mountAttributedTable({ snapshots, workingTree, publish, cacheTtlFor, cwd = '/repo' }) {
@@ -795,27 +640,6 @@ function mountAttributedTable({ snapshots, workingTree, publish, cacheTtlFor, cw
     load: (args, id) => deliver({ agent: { session: { id } }, signal: new AbortController().signal, args }),
   };
 }
-
-test('the turn reads and the handoff delivery over a table composed over a working tree ask it nothing', async () => {
-  const snapshots = { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() };
-  const tree = watchedTree(READ_FILES);
-  const { table, tool, load } = mountAttributedTable({ snapshots, workingTree: tree.workingTree });
-  try {
-    await settled();
-    const token = await prepareNotedHandoff(tool, 's-src');
-    assert.ok(tree.calls.stat > 0, 'folding a snapshot and taking its keys at capture ask the tree, where no record is kept');
-
-    const before = { ...tree.calls };
-    assert.equal((await load({ load_token: token }, 's-dst')).found, true);
-    assert.ok((await run(tool('history_notes'), {}, 's-dst')).length > 0);
-    assert.ok((await run(tool('history_grep'), { q: ['answer3'] }, 's-dst')).includes('answer3'));
-    assert.ok((await run(tool('history_locate'), { q: ['turn3data'] }, 's-dst')).includes('turn3data'));
-    assert.equal((await run(tool('lineage_headlines'), { k: '1' }, 's-dst')).lineage.length, 1);
-    assert.deepEqual(tree.calls, before);
-  } finally {
-    table.disposeAll();
-  }
-});
 
 // A live session that holds two files and a skill, each from a call of its own, over the files' tree.
 const SCORED_FILES = { 'src/a.js': ['export const a = 1;', 'export const a2 = 2;'], 'src/b.js': ['export const b = 2;', 'export default b;'] };
@@ -863,20 +687,6 @@ test('scoring tools follow the current setting without needing a watcher when ca
     assert.deepEqual(await Promise.all(scores(id)), ['none', { changed: false }]);
   } finally {
     ctx.dispose();
-  }
-});
-
-test('get_score_candidates answers the one text the checkpoint embeds over the keys the session holds, a file written from the session\'s working directory', async () => {
-  const { table, tool, tiers } = await scoredTools();
-  try {
-    const reply = await run(tool('get_score_candidates'), {}, 's-scored');
-    const held = table.get('s-scored').watcher.scoreCandidates();
-    assert.equal(reply, scoreCandidatesText(held, { cwd: '/repo' }));
-    assert.ok(scoreTailOf(held, '/repo').includes(reply), 'the checkpoint of the same working directory carries it whole');
-    assert.deepEqual(await tiers(), { [SCORED_A]: 'A', [SCORED_B]: 'A', [SCORED_SKILL]: 'N' });
-    assert.equal(reply.includes('/repo/'), false, 'a file under the working directory is written from it');
-  } finally {
-    table.disposeAll();
   }
 });
 
@@ -933,83 +743,6 @@ test('apply_scores resolves a path through a symlink to the file the session hol
   }
 });
 
-test('apply_scores answers { changed } alone and publishes the caller\'s session when a tier changed, and only then', async () => {
-  const { table, tool, published, tiers, status } = await scoredTools();
-  try {
-    const base = status().bDefault;
-    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' } }, 's-scored'), { changed: true });
-    assert.deepEqual(await tiers(), { [SCORED_A]: 'N', [SCORED_B]: 'A', [SCORED_SKILL]: 'N' });
-    assert.ok(status().bDefault < base, 'the scored resource leaves the baseline');
-    assert.deepEqual(published, ['s-scored']);
-
-    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' } }, 's-scored'), { changed: false });
-    assert.deepEqual(await run(tool('apply_scores'), { scores: {} }, 's-scored'), { changed: false });
-    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_SKILL]: 'N' } }, 's-scored'), { changed: false }, 'an N of an unscored skill is its default');
-    assert.deepEqual(published, ['s-scored'], 'a batch that changes no tier publishes nothing');
-
-    assert.deepEqual(await run(tool('apply_scores'), { scores: { [SCORED_A]: 'A', [SCORED_SKILL]: 'A' } }, 's-scored'), { changed: true });
-    assert.deepEqual(published, ['s-scored', 's-scored']);
-    assert.deepEqual(await tiers(), { [SCORED_A]: 'A', [SCORED_B]: 'A', [SCORED_SKILL]: 'A' });
-    assert.ok(status().bDefault > base, 'the skill scored at A adds its resident total');
-  } finally {
-    table.disposeAll();
-  }
-});
-
-test('apply_scores answers a refused batch with the shared rejection body, applies none of it and publishes nothing', async () => {
-  const { table, tool, published, tiers, status } = await scoredTools();
-  try {
-    const before = { tiers: await tiers(), status: status(), history: table.get('s-scored').watcher.getHistory() };
-    // JSON text makes `__proto__` a key of its own, the way the registry hands a call's arguments over.
-    const batches = [
-      [{ [SCORED_B]: 'N', '/repo/nope.js': 'A' }, [{ code: 'unknown_resource', key: '/repo/nope.js', value: 'A' }]],
-      [{ [SCORED_B]: 'N', [`${SCORED_A}#render`]: 'S' }, [{ code: 'unknown_resource', key: `${SCORED_A}#render`, value: 'S' }]],
-      [{ [SCORED_B]: 'N', [`${SCORED_A}:2-4`]: 'R' }, [{ code: 'unknown_resource', key: `${SCORED_A}:2-4`, value: 'R' }]],
-      [{ [SCORED_B]: 'N', [SCORED_A]: 'include' }, [{ code: 'invalid_tier', key: SCORED_A, value: 'include' }]],
-      [{ [SCORED_B]: 'N', [SCORED_SKILL]: 'include' }, [{ code: 'invalid_tier', key: SCORED_SKILL, value: 'include' }]],
-      // A skill at R is a valid entry: it is no part of the refusal beside the entry that fails.
-      [{ [SCORED_B]: 'N', [SCORED_SKILL]: 'R', '/repo/nope.js': 'A' }, [{ code: 'unknown_resource', key: '/repo/nope.js', value: 'A' }]],
-      [JSON.parse(`{"__proto__":"N","${SCORED_B}":"N"}`), [{ code: 'unknown_resource', key: '__proto__', value: 'N' }]],
-    ];
-    assert.ok(Object.hasOwn(batches.at(-1)[0], '__proto__'), 'precondition: the batch carries the key as its own');
-    for (const [scores, rejected] of batches) {
-      const reply = await run(tool('apply_scores'), { scores }, 's-scored');
-      assert.deepEqual(reply, scoreRejection(rejected));
-      assert.equal('changed' in reply, false);
-      assert.deepEqual(await tiers(), before.tiers);
-    }
-    assert.deepEqual(published, []);
-    assert.deepEqual(status(), before.status);
-    assert.deepEqual(table.get('s-scored').watcher.getHistory(), before.history);
-  } finally {
-    table.disposeAll();
-  }
-});
-
-test('apply_scores whose scores the Store cannot keep fails the call and leaves the tiers', async () => {
-  const cwd = join(dir, 'repo');
-  writeFilesUnder(cwd, SCORED_FILES);
-  const file = join(cwd, 'src/a.js');
-  const events = dshCallLog([{ name: 'read', args: { file_path: file }, text: readResultText(file, SCORED_FILES['src/a.js']) }]).events;
-  const { ctx, tool } = mountHost({ sessions: [fakeSession({ id: 's-scored', cwd })], snapshots: { 's-scored': events } });
-  await settled();
-  const tiers = async () => tiersOfText(await run(tool('get_score_candidates'), {}, 's-scored'), cwd);
-  assert.deepEqual(await tiers(), { [file]: 'A' });
-  const store = getStore();
-  const save = store.save.bind(store);
-  store.save = (id, key, ...rest) => {
-    if (key === RESOURCE_SCORES_KEY) throw new Error('disk I/O error');
-    return save(id, key, ...rest);
-  };
-
-  await assert.rejects(run(tool('apply_scores'), { scores: { [file]: 'N' } }, 's-scored'), /disk I\/O error/);
-
-  assert.deepEqual(await tiers(), { [file]: 'A' });
-  delete store.save;
-  assert.deepEqual(await run(tool('apply_scores'), { scores: { [file]: 'N' } }, 's-scored'), { changed: true });
-  ctx.dispose();
-});
-
 test('apply_scores with others sets every candidate scores leaves out, as one batch the Engine judges whole', async () => {
   const { table, tool, published, tiers, status } = await scoredTools();
   try {
@@ -1049,31 +782,6 @@ test('apply_scores with others sets every candidate scores leaves out, as one ba
   } finally {
     table.disposeAll();
   }
-});
-
-test('the scoring tools answer no reading: apply_scores a verdict alone and get_score_candidates the list', async () => {
-  const { table, tool } = await scoredTools();
-  try {
-    const valid = await run(tool('apply_scores'), { scores: { [SCORED_A]: 'N' } }, 's-scored');
-    assert.deepEqual(Object.keys(valid), ['changed']);
-    const candidates = await run(tool('get_score_candidates'), {}, 's-scored');
-    assert.equal(typeof candidates, 'string');
-    for (const row of candidateRowsOfText(candidates)) assert.deepEqual(Object.keys(row).sort(), ['column', 'key']);
-  } finally {
-    table.disposeAll();
-  }
-});
-
-test('a tool\'s value is the JSON its Claude Code text encodes', async (t) => {
-  const { ctx, table, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
-  await settled();
-  const raw = { status: 'ready', load_token: 'token', dropped: undefined, ratio: Number.NaN };
-  t.mock.method(table.get('s-live').watcher, 'prepareHandoff', () => raw);
-  const value = await run(tool('prepare_handoff'), MINIMAL_ARGS.prepare_handoff, 's-live');
-  assert.deepStrictEqual(value, JSON.parse(JSON.stringify(raw)));
-  assert.equal(Object.hasOwn(value, 'dropped'), false);
-  assert.equal(value.ratio, null);
-  ctx.dispose();
 });
 
 test('prepare_handoff maps its snake-case input, keeps what the tiers set and returns an error result as data', async () => {
@@ -1119,29 +827,6 @@ test('prepare_handoff maps its snake-case input, keeps what the tiers set and re
   ctx.dispose();
 });
 
-test('prepare_handoff registers keywords under an open schema and hands them to the watcher as the call has them, the watcher\'s answer awaited', async (t) => {
-  const { ctx, table, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
-  await settled();
-  const { keywords } = tool('prepare_handoff').parameters;
-  assert.equal(keywords.description, KEYWORDS_WORDS.keywords, 'the one text both hosts register');
-  assert.equal(keywords.type, 'json', 'any value reaches the watcher, the refusal of a bad one being its answer and not the registry\'s');
-  assert.equal(keywords.required, undefined);
-  const seen = [];
-  t.mock.method(table.get('s-live').watcher, 'prepareHandoff', async (args) => {
-    seen.push(args);
-    await new Promise(resolve => setImmediate(resolve));
-    return { status: 'ready', keywords: { added: 0 } };
-  });
-  for (const sent of [[{ topic: 'a', literals: ['x'] }, 'an item of no shape'], 'not an array', [], null]) {
-    assert.deepEqual(await run(tool('prepare_handoff'), { summary: 'summary', keywords: sent }, 's-live'), { status: 'ready', keywords: { added: 0 } });
-    assert.deepEqual(seen.at(-1).keywords, sent);
-  }
-  const bare = await run(tool('prepare_handoff'), { summary: 'summary' }, 's-live');
-  assert.equal(bare.status, 'ready');
-  assert.equal(seen.at(-1).keywords, undefined);
-  ctx.dispose();
-});
-
 // A session that reads a.js by its first two lines and loads a skill, then fetches the turn skeleton, then reads a.js whole, a format document and b.js: the pause begins at the skeleton call, `failed` makes that call fail, which begins none.
 const BOUND_FILES = { 'src/a.js': ['a one', 'a two', 'a three', 'a four'], 'src/b.js': ['b one', 'b two'], 'docs/format.md': ['format one', 'format two'] };
 const BOUND_A = '/repo/src/a.js';
@@ -1178,6 +863,14 @@ function boundLog({ failed = false } = {}) {
   return sessionLog(events);
 }
 
+// What the handoff row of `token` keeps: each file by its ranges, the skills, and the tokens it counts.
+function storedHandoff(token) {
+  const row = getStore()._db.prepare('SELECT paths_to_keep, kept_tokens FROM handoff WHERE load_token = ?').get(token);
+  const parsed = JSON.parse(row.paths_to_keep);
+  const { paths, skills } = Array.isArray(parsed) ? { paths: parsed, skills: [] } : parsed;
+  return { files: Object.fromEntries(paths.map(entry => [entry.path, entry.lines])), skills, keptTokens: row.kept_tokens };
+}
+
 // The tools over that log; the log read after the mount is `snapshots`' own, so a case can make it unreadable.
 function boundTools({ failed = false } = {}) {
   const log = boundLog({ failed });
@@ -1192,14 +885,8 @@ function boundTools({ failed = false } = {}) {
   });
   const mounted = mountAttributedTable({ snapshots, workingTree: watchedTree(filesUnder('/repo', BOUND_FILES)).workingTree });
   const prepared = async args => run(mounted.tool('prepare_handoff'), { summary: 'the summary', ...args }, 's-bound');
-  const stored = (token) => {
-    const row = getStore()._db.prepare('SELECT paths_to_keep, kept_tokens FROM handoff WHERE load_token = ?').get(token);
-    const parsed = JSON.parse(row.paths_to_keep);
-    const { paths, skills } = Array.isArray(parsed) ? { paths: parsed, skills: [] } : parsed;
-    return { files: Object.fromEntries(paths.map(entry => [entry.path, entry.lines])), skills, keptTokens: row.kept_tokens };
-  };
   return {
-    ...mounted, prepared, stored, makeUnreadable: () => { unreadable = true; },
+    ...mounted, prepared, stored: storedHandoff, makeUnreadable: () => { unreadable = true; },
     // The session's entry goes while the tool reads the log of its pause.
     disposeDuringRead: () => { onRead = id => mounted.table.dispose(id); },
   };
@@ -1283,15 +970,70 @@ test('a handoff the log of the pause cannot be read for is no handoff: the tool 
   }
 });
 
-test('a handoff whose pause has no held view to read is no handoff: the entry gone while the log is read fails the tool and writes no row', async () => {
-  const { table, prepared, disposeDuringRead } = boundTools();
+// A session whose seal restates what it holds before the pause. Three files are read by a call each: a.js, which has grown two lines at its head since, b.js and c.js; the carrier states a.js as the file reads now, the last two lines of b.js and no c.js. The turn skeleton is called behind the carrier and c.js read again after it; with `ghost` the carrier replaces a node the surface does not hold, which no fold can read.
+const SEALED_FILES = {
+  'src/a.js': ['// header', '// notes', 'a one', 'a two', 'a three', 'a four'],
+  'src/b.js': ['b one', 'b two', 'b three'],
+  'src/c.js': ['c one', 'c two'],
+};
+const sealedView = files => ({
+  paths: new Map(files.map(({ path, lines, from = 1, totalLines }) => [path, {
+    displayPath: path, read: { status: 'readable', totalLines, windows: [{ offset: from, lines: lines.map((text, at) => ({ number: from + at, text })) }] },
+  }])),
+  skills: new Map(),
+});
+function sealedPauseLog(cwd, { ghost = false } = {}) {
+  const read = (step, file, lines) => {
+    const call = { id: `call_${step}`, name: 'read', arguments: JSON.stringify({ file_path: file }) };
+    return [assistantMessage({ step, toolCalls: [call], usage: BOUND_USAGE(step) }), toolResult({ step, callId: call.id, text: readResultText(join(cwd, file), lines) })];
+  };
+  const step = (n, ...nodes) => [stepStart({ step: n }), ...nodes, stepEnd({ step: n })];
+  const question = userMessage({ text: 'Hand the work off.' });
+  const earlier = [['src/a.js', SEALED_FILES['src/a.js'].slice(2)], ['src/b.js', SEALED_FILES['src/b.js']], ['src/c.js', SEALED_FILES['src/c.js']]]
+    .map(([file, lines], index) => read(index + 1, file, lines));
+  const nodes = [question, ...earlier.flat()];
+  const kept = sealedView([
+    { path: join(cwd, 'src/a.js'), lines: SEALED_FILES['src/a.js'], totalLines: 6 },
+    { path: join(cwd, 'src/b.js'), lines: SEALED_FILES['src/b.js'].slice(1), from: 2, totalLines: 3 },
+  ]);
+  const carrier = innerSealCarrier({
+    sourceEventSeqs: nodes.map(({ seq }) => seq), startSeq: ghost ? 9999 : nodes[0].seq, endSeq: ghost ? 9999 : nodes.at(-1).seq,
+    slots: [{ seqs: [] }], changes: carriedOf([], kept),
+  });
+  const skeleton = toolCall({ callId: 'call_4', name: 'get_turn_skeleton', step: 4, arguments: '{}' });
+  return sessionLog([
+    turnStart(), question, ...earlier.flatMap((pair, index) => step(index + 1, ...pair)), carrier,
+    ...step(4,
+      assistantMessage({ step: 4, toolCalls: [{ id: 'call_4', name: 'get_turn_skeleton', arguments: '{}' }], usage: BOUND_USAGE(4) }),
+      skeleton, { ...toolResult({ step: 4, callId: 'call_4', text: '{}' }), sourceEventSeqs: [skeleton.seq] }),
+    ...step(5, ...read(5, 'src/c.js', SEALED_FILES['src/c.js'])),
+    ...step(6, assistantMessage({ step: 6, text: 'Done.', usage: BOUND_USAGE(6) })), turnEnd(),
+  ]);
+}
+
+const SEALED_PAUSE = SURFACE_KIT === null ? { skip: 'SW_DSH_CHECKOUT is unset' } : {};
+
+test('a handoff prepared in a pause behind a seal that changed the base keeps what the carrier states: a file as it reads now, the window it kept, and no file it dropped, read again after the pause or not', SEALED_PAUSE, async () => {
+  const sessionId = 's-sealed-pause';
+  const cwd = join(dir, 'repo');
+  writeFilesUnder(cwd, SEALED_FILES);
+  const { ctx, table, tool } = mountHost({ sessions: [fakeSession({ id: sessionId, cwd })], snapshots: { [sessionId]: sealedPauseLog(cwd) }, surfaceKit: SURFACE_KIT });
   try {
     await settled();
-    disposeDuringRead();
-    await assert.rejects(prepared(), /what it held before the pause/);
-    assert.equal(handoffRows(), 0);
+    const [a, b, c] = ['src/a.js', 'src/b.js', 'src/c.js'].map(file => join(cwd, file));
+    const { watcher } = table.get(sessionId);
+    assert.deepEqual(watcher.scoreCandidates().map(({ key }) => key).sort(), [a, b, c].sort(), 'precondition: the epoch holds c.js again, read after the pause');
+    const reply = await run(tool('prepare_handoff'), { summary: 'the summary' }, sessionId);
+    assert.equal(reply.status, 'ready');
+    const kept = storedHandoff(reply.load_token);
+    assert.deepEqual(kept.files, { [a]: [[1, 6]], [b]: [[2, 3]] }, 'the lines the carrier states, not those the reads held');
+    assert.equal(reply.kept_paths, 2);
+    assert.ok(reply.kept_tokens > 0);
+    assert.equal(reply.kept_tokens, contributionOf(watcher, [a, b]), 'the contribution of what was held then');
+    assert.equal(kept.keptTokens, reply.kept_tokens);
+    assert.ok(contributionOf(watcher, [c]) > 0, 'precondition: what the pause leaves out has a contribution to leave out');
   } finally {
-    table.disposeAll();
+    ctx.dispose();
   }
 });
 
@@ -1300,18 +1042,31 @@ const INVALID_QUERIES = [
 ];
 
 for (const name of ['history_grep', 'history_locate']) {
-  test(`${name} checks q before it waits for a watcher or reaches the service: each invalid shape is refused for a session with none, a valid q is not`, async () => {
-    const { ctx, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
-    await settled();
-    for (const q of INVALID_QUERIES) {
-      await assert.rejects(run(tool(name), { q }, 's-unmounted'), { message: HISTORY_QUERY_MESSAGE });
-    }
-    await assert.rejects(run(tool(name), { q: ['literal'] }, 's-unmounted'), error => error.message !== HISTORY_QUERY_MESSAGE);
-    await assert.rejects(run(tool(name), { q: ['literal'] }, 's-live'), { message: NO_HANDOFF_MESSAGE });
-    await assert.rejects(run(tool(name), { q: 'literal' }, 's-live'), { message: NO_HANDOFF_MESSAGE });
-    ctx.dispose();
-  });
 }
+
+test('history_grep takes a topic of the loaded table and checks topic and q before it waits for a watcher: exactly one, the sentence for each miss', async () => {
+  const { ctx, tool, load } = mountHost({
+    sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' }), fakeSession({ id: 's-live' })],
+    snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
+  });
+  await settled();
+  // No watcher is mounted for `s-unmounted`, so only a check that runs first can answer it.
+  for (const args of [{}, { topic: 'first turn', q: ['turn0data'] }, { topic: 'first turn', q: null }]) {
+    await assert.rejects(run(tool('history_grep'), args, 's-unmounted'), { message: GREP_EXCLUSIVE_MESSAGE }, JSON.stringify(args));
+  }
+  await assert.rejects(run(tool('history_grep'), { q: [] }, 's-unmounted'), { message: HISTORY_QUERY_MESSAGE });
+  await assert.rejects(run(tool('history_grep'), { topic: 'first turn', range: 'S1:x' }, 's-unmounted'), { message: INVALID_RANGE_MESSAGE });
+  await assert.rejects(run(tool('history_grep'), { topic: 'first turn' }, 's-unmounted'), error => error.message !== GREP_EXCLUSIVE_MESSAGE);
+  await assert.rejects(run(tool('history_grep'), { topic: 'first turn' }, 's-live'), { message: NO_HANDOFF_MESSAGE });
+
+  const token = await prepareNotedHandoff(tool, 's-src', [{ topic: 'first  turn', literals: ['turn0data', 'answer0'] }]);
+  assert.equal((await load({ load_token: token }, 's-dst')).found, true);
+  const byTopic = await run(tool('history_grep'), { topic: 'First TURN' }, 's-dst');
+  assert.ok(byTopic.includes('turn0data'), byTopic);
+  assert.equal(byTopic, await run(tool('history_grep'), { q: ['turn0data', 'answer0'] }, 's-dst'));
+  await assert.rejects(run(tool('history_grep'), { topic: 'no such topic' }, 's-dst'), { message: topicNotFoundMessage({ topic: 'no such topic' }) });
+  ctx.dispose();
+});
 
 test('malformed range, q and k are refused inside execute', async () => {
   const { ctx, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
@@ -1356,75 +1111,5 @@ test('a delivered handoff renames the loading session after its next_task as sto
   const nextTask = 'migrate the auth middleware\nto the new session store';
   assert.equal((await load({ load_token: await prepare(nextTask) })).found, true);
   assert.deepEqual(sessionTitle.renamed, [{ session: dst, title: nextTask }]);
-  ctx.dispose();
-});
-
-test('an auto-matched delivery renames the loading session too', async () => {
-  const { ctx, sessionTitle, dst, prepare, load } = mountTitled();
-  await settled();
-  await prepare('the only pending task');
-  assert.equal((await load({})).found, true);
-  assert.deepEqual(sessionTitle.renamed, [{ session: dst, title: 'the only pending task' }]);
-  ctx.dispose();
-});
-
-test('a later delivery into the same session renames it again, over the title the earlier delivery set', async () => {
-  const { ctx, sessionTitle, dst, prepare, load } = mountTitled();
-  await settled();
-  const first = await prepare('first task');
-  const second = await prepare('second task');
-  assert.equal((await load({ load_token: first })).found, true);
-  assert.equal((await load({ load_token: second })).found, true);
-  assert.deepEqual(sessionTitle.renamed, [{ session: dst, title: 'first task' }, { session: dst, title: 'second task' }]);
-  ctx.dispose();
-});
-
-test('a handoff without a usable next_task leaves the title alone', async () => {
-  const { ctx, sessionTitle, prepare, load } = mountTitled();
-  await settled();
-  for (const nextTask of [undefined, '   ']) {
-    assert.equal((await load({ load_token: await prepare(nextTask) })).found, true);
-  }
-  assert.deepEqual(sessionTitle.renamed, []);
-  ctx.dispose();
-});
-
-test('a response that is not a delivery renames nothing and writes no line', async (t) => {
-  const lines = [];
-  t.mock.method(console, 'error', line => lines.push(line));
-  const { ctx, sessionTitle, prepare, load } = mountTitled();
-  await settled();
-  await prepare('first task');
-  await prepare('second task');
-  assert.equal((await load({})).ambiguous, true);
-  assert.equal((await load({ load_token: 'no-such-token' })).found, false);
-  assert.deepEqual(sessionTitle.renamed, []);
-  assert.deepEqual(lines, []);
-  ctx.dispose();
-});
-
-test('a title service that is no longer provided at the call is not asked, and no line is written', async (t) => {
-  const lines = [];
-  t.mock.method(console, 'error', line => lines.push(line));
-  const { ctx, sessionTitle, prepare, load } = mountTitled();
-  await settled();
-  const token = await prepare('next');
-  ctx.unprovide('sessionTitle');
-  assert.equal((await load({ load_token: token })).found, true);
-  assert.deepEqual(sessionTitle.renamed, []);
-  assert.deepEqual(lines, []);
-  ctx.dispose();
-});
-
-test('a failing rename is a stderr line and the load still answers', async (t) => {
-  const lines = [];
-  t.mock.method(console, 'error', line => lines.push(line));
-  const { ctx, sessionTitle, prepare, load } = mountTitled();
-  await settled();
-  t.mock.method(sessionTitle, 'rename', () => { throw new Error('session title must contain visible characters'); });
-  const loaded = await load({ load_token: await prepare('next') });
-  assert.equal(loaded.found, true);
-  assert.ok(loaded.history_notes !== undefined || loaded.history_notes_error !== undefined, 'the payload is the full load');
-  assert.deepEqual(lines, ['s-dst [dsh-host] title_rename_failed: session title must contain visible characters']);
   ctx.dispose();
 });

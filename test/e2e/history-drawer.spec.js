@@ -604,3 +604,12 @@ test('几何与 a11y：desktop 440px、窄屏满宽、打开设 .sw-wrap inert �
   const narrow = await page.locator(HISTORY_DRAWER).boundingBox();
   expect(Math.round(narrow.width)).toBe(700);
 });
+
+test('drawer: under reduced motion neither opening nor closing the drawer is animated', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setupPage(page);
+  const transitionOf = () => page.locator(HISTORY_DRAWER).evaluate(el => getComputedStyle(el).transitionDuration);
+  expect(await transitionOf(), 'closed').toBe('0s');
+  await openDrawer(page);
+  expect(await transitionOf(), 'open').toBe('0s');
+});
