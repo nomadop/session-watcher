@@ -1,4 +1,5 @@
-// test/helpers/recall-stated.js — what the recall projection states of the requests of the frames a DSH source driver makes: the classification and the bill of each request as a receiver holds them once it has applied the frames in order.
+// test/helpers/recall-stated.js — what the recall projection states of the requests of the frames a DSH source driver makes: the classification of each request as a receiver holds them once it has applied the frames in order.
+import { stateSameOf } from '../../lib/harness/dsh/carrier-table.js';
 import { createRecallProjection } from '../../lib/inner-seal/recall-projection.js';
 
 /**
@@ -15,10 +16,10 @@ export const completionsOf = (frame, records) => (frame.batches ?? []).flat()
  * The facts a receiver holds once it has applied `frames` in order, the last fact of each request standing: a replace frame starts over and a rewind frame takes its epoch's again. `records` (by `toolUseId`) are the Attribution Records the surface fixes of the calls of the frames: each frame is staged with the completions of its own `tool-result` observations (`completionsOf`).
  * @param {object[]} frames
  * @param {Record<string, object>} [records]
- * @returns {Map<number, { kind: 'recall', seq: number, recall: (object|null), verdict: string }>} by the seq of the request
+ * @returns {Map<number, { kind: 'recall', seq: number, verdict: string }>} by the seq of the request
  */
 export function statedOf(frames, records = {}) {
-  const projection = createRecallProjection();
+  const projection = createRecallProjection({ same: stateSameOf });
   let stated = new Map();
   for (const frame of frames) {
     if (frame.transition === 'replace') stated = new Map();
@@ -30,9 +31,6 @@ export function statedOf(frames, records = {}) {
   }
   return stated;
 }
-
-/** Every request of `frames` that states a recall, as `[seq, recall]`. */
-export const recallsOf = (frames, records) => [...statedOf(frames, records).values()].filter(fact => fact.recall !== null).map(fact => [fact.seq, fact.recall]);
 
 /** Every request of `frames` that states what it is, as `[seq, verdict]`. */
 export const verdictsOf = (frames, records) => [...statedOf(frames, records).values()].map(fact => [fact.seq, fact.verdict]);

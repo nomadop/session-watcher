@@ -5,6 +5,7 @@ import { createDshSourceDriver } from '../../lib/harness/dsh/source-driver.js';
 import { createSurfaceFacts } from '../../lib/harness/dsh/surface-facts.js';
 import { eventFactOf } from '../../lib/harness/dsh/event-facts.js';
 import { advanceRateLampToCurrent, releaseSession } from '../../lib/rate-lamp-manager.js';
+import { createSurfaceTrace } from './surface-trace.js'; // SW_SURFACE_TRACE_V1
 
 const HOST_SCOPE = 'dsh-host';
 
@@ -45,6 +46,7 @@ const PASS_THROUGH_NAMES = {
  * The watcher table.
  * An entry is `bootstrapping` from `ensure` until its snapshot installs, then `live`; a rejected snapshot or a throw on the frame path makes it `failed`, its terminal state, holding the one diagnostic that failed it.
  * `ensure` throws once `disposeAll` has run, the table's terminal transition, and plants no entry.
+ * `appear` is `ensure` for the session's `session/created`: an entry the table already holds for the session is ended, in any state, and a fresh one is planted from the instance's own log, which holds the end-seed no `session/event` published. The ended entry archives nothing, its Rate Lamp session is released and its removal is announced, and one `revival_dropped_live_events` line says so when it was still bootstrapping with events no frame had applied; its waiters of `waitLive` wait on the fresh entry, or reject with the error of the `ensure` that failed to plant it. Like `ensure`, it throws once `disposeAll` has run.
  * `dispose` archives a `live` entry and removes it, marks a `bootstrapping` one so its snapshot installs, archives and removes it, and removes a `failed` one, each archive under the mode the watcher's own live mark decides; every removal and every failure releases the session from the Rate Lamp manager.
  * `disposeAll` ends every entry at once, whatever frames and disposals it holds in flight: a `live` entry is archived as of the frames that have landed and removed, a `bootstrapping` or `failed` one removed, and the table's continuations of an entry afterwards write, report and announce nothing; the valuation of a frame still waiting for a grammar under an injected loading port may yet report a load that fails through the composition's own diagnostic line.
  * `cacheTtlFor(route)` maps the route of an `assistant/message` to the cache lifetime its entry's model policy prices under; each frame is applied under the lifetime of the route its own event declared, which the entry's `cacheTtl` takes when the frame lands and no earlier.
@@ -55,6 +57,7 @@ const PASS_THROUGH_NAMES = {
  * Each entry also keeps the `seq → eventFactOf` Map of its session's raw events, the index the inner-seal trigger reads (`innerSource`) and the auxiliary call reads for the request header it sends (`headerSeqIn`), apart from the measurement: `feed` adds an event before it looks at the entry's state, so a failed or bootstrapping entry still takes the facts, and the snapshot's events merge in before the model-name warm-up, which alone makes `eventFacts(sessionId)` answer the Map, `null` for an unobserved session, one whose snapshot was rejected (no retry until a disposed entry is built again) and one not yet merged. Disposal drops the Map with the entry.
  * `surfaceBefore(sessionId, seq)` reads the session's log once through `readSession` and answers the view the entry's composition `surfaceAt` gives of the events ahead of `seq`, in every state of the entry's measurement and a view that may be unknown (`known` false), and null when the entry is gone once the log has been read; a read that fails rejects. The entry's composition is the one that builds it, with the `surfaceKit` its driver translates the live log through, so the cut reads as the live view read there.
  * `surfaceView(sessionId)` answers the view the entry's watcher last committed (`SessionWatcher.surfaceView`) for an entry that is `live`, has no frame in flight and holds a known view, and null for any other entry or session: a frame that waits for its grammar is out of sight until it lands, so a reader of the table is answered nothing meanwhile, where the watcher's own `surfaceView()` already answers the view committed before it.
+ * `surfaceTrace` (SW_SURFACE_TRACE_V1, temporary) turns on the probe of `surface-trace.js`: a line for each thing that retires an entry's surface view or fails the entry, and for the entry's creation and its turning live, which tell a view read while the entry warms up from one that was retired; off, the table writes nothing more.
  * `surfaceKit` is `{ foldSurface, projections }`, the host's surface fold and the message projections it folds with (`createSurfaceFacts`): each entry's driver takes the surface facts of its own log through a translation built over it, so the frames carry them. A table with none states none, and every view it reads is known.
  * `epochProgress(sessionId)` answers `{ watcher, epoch, calls, seals }` for an entry that is `live` and null for any other state or session: the entry's watcher beside how far its Source's open epoch has come (`progress` of the driver), as of the last frame that landed while one waits, and the `seals` the open epoch has taken, in order. It reads what the fold has taken and waits for nothing.
  * A seal is a `rewind` frame, a carrier that changed a batch. Once it has landed it is recorded as `{ calls, before, after }`: `calls` the main calls the driver had taken when the frame was made, which a seal never lowers, and `before` what `sealReading` read of the watcher as the frame was prepared, which is once the frames ahead of it have landed, `after` what it read as the frame had landed, each null where none could be taken. A reading that throws is one `seal_reading_failed` line and the frame goes on. The two moments are the only ones at which the watcher shows the state on either side of a seal; a new epoch drops the seals of the one before.
@@ -69,10 +72,10 @@ const PASS_THROUGH_NAMES = {
  *   modelNames?: { warm: (pairs: object[]) => Promise<unknown>, pairsOf: (events: object[]) => object[],
  *     mapEvent: (event: object) => object },
  *   surfaceKit?: { foldSurface: (events: object[], projections: object[]) => { nodes: number[] }, projections: object[] },
- *   sealReading?: (watcher: object) => (object|null) }} options
+ *   sealReading?: (watcher: object) => (object|null), surfaceTrace?: boolean }} options
  */
 export function createWatcherTable({
-  compose, readSession, cacheTtlFor = () => null, innerModeOn = () => false, modelNames = PASS_THROUGH_NAMES, onWalletReminders, surfaceKit, sealReading = () => null,
+  compose, readSession, cacheTtlFor = () => null, innerModeOn = () => false, modelNames = PASS_THROUGH_NAMES, onWalletReminders, surfaceKit, sealReading = () => null, surfaceTrace = false,
 }) {
   const entries = new Map();
   const listeners = new Set();
@@ -107,9 +110,11 @@ export function createWatcherTable({
   }
 
   function fail(entry, diagnostic) {
+    const from = entry.state; // SW_SURFACE_TRACE_V1
     entry.state = 'failed';
     entry.diagnostic = diagnostic;
     writeDiagnostic(entry.sessionId, diagnostic);
+    entry.trace?.failed(entry.sessionId, from, diagnostic); // SW_SURFACE_TRACE_V1
     releaseSession(entry.sessionId);
     settleWaiters(entry, waiter => waiter.reject(new Error(diagnostic.message)));
     notify(entry.sessionId);
@@ -272,6 +277,7 @@ export function createWatcherTable({
       }
       for (const event of snapshot.events) entry.facts.set(event.seq, eventFactOf(event));
       entry.sourceReady = true;
+      entry.trace?.sourceReady(); // SW_SURFACE_TRACE_V1
       if (entry.state !== 'bootstrapping') return;
       await modelNames.warm(modelNames.pairsOf([...snapshot.events, ...entry.pending.map(({ event }) => event)]));
       if (entry.state !== 'bootstrapping') return;
@@ -291,6 +297,7 @@ export function createWatcherTable({
       }
       entry.committedProgress = entry.driver.progress();
       entry.state = 'live';
+      entry.trace?.live(entry.sessionId); // SW_SURFACE_TRACE_V1
       const view = liveView(entry);
       settleWaiters(entry, waiter => waiter.resolve(view));
       notify(entry.sessionId);
@@ -315,17 +322,54 @@ export function createWatcherTable({
       // The seals that have landed, in order, each of the epoch it was made in (`sealOf`); `epochProgress` answers those of the open one.
       seals: [],
     };
+    // SW_SURFACE_TRACE_V1
+    entry.trace = surfaceTrace ? createSurfaceTrace({
+      emit: text => writeDiagnostic(sessionId, hostDiagnostic('surface_trace', text)), progressOf: () => entry.driver?.progress() ?? null,
+    }) : undefined;
+    entry.trace?.created(sessionId); // SW_SURFACE_TRACE_V1
     const { watcher, dialogueSource, dialogueProjection, surfaceAt } = compose({
       sessionId, cwd: session.header.cwd, cacheTtl: () => entry.cacheTtl,
+      onSurface: entry.trace === undefined ? undefined : event => { // SW_SURFACE_TRACE_V1
+        if (event.state === 'down') entry.trace.down(sessionId, event, () => ({ entryState: entry.state, inflight: entry.inflight }));
+        else entry.trace.restored(sessionId);
+      },
     });
     Object.assign(entry, { watcher, dialogueSource, dialogueProjection, surfaceAt });
     entry.driver = createDshSourceDriver({
       sessionId, onDiagnostics: diagnostics => writeAll(sessionId, diagnostics), qualifyCalls: () => innerModeOn(sessionId),
-      surface: surfaceKit === undefined ? undefined : createSurfaceFacts(surfaceKit),
+      surface: surfaceKit === undefined ? undefined : createSurfaceFacts(entry.trace === undefined ? surfaceKit : { ...surfaceKit, onFold: outcome => entry.trace.fold(sessionId, outcome) }), // SW_SURFACE_TRACE_V1
     });
     const reading = readSession(sessionId);
     entries.set(sessionId, entry);
     void bootstrap(entry, reading);
+  }
+
+  // The session's instance has appeared (`session/created`): every entry the table holds for it is stale, since it was built from the persisted log, failed, or is a closing or disposed one that drops the events of the instance, and the instance's own log holds events no `session/event` published (the end-seed a revived session's constructor appends), which an entry planted before it never sees. The stale entry ends without archiving, under the state `removed` its continuations find and leave by, and the waiters on it move to the fresh entry; a fresh entry that cannot be planted rejects them with the error that stopped it.
+  function appear(session) {
+    if (closed) throw new Error('the watcher table is closed');
+    const stale = entries.get(session.id);
+    if (stale === undefined) {
+      ensure(session);
+      return;
+    }
+    if (stale.state === 'bootstrapping' && stale.pending.length > 0) {
+      writeDiagnostic(session.id, hostDiagnostic('revival_dropped_live_events',
+        `the revival ended an entry that held ${stale.pending.length} events no frame had applied; the wallet samples and Attribution Records of that stretch may be missing`));
+    }
+    const waiters = new Set(stale.waiters);
+    stale.waiters.clear();
+    remove(stale);
+    try {
+      ensure(session);
+    } catch (error) {
+      for (const waiter of waiters) {
+        waiter.release();
+        waiter.reject(error);
+      }
+      throw error;
+    }
+    const fresh = entries.get(session.id);
+    for (const waiter of waiters) fresh.waiters.add(waiter);
   }
 
   function feed(sessionId, event) {
@@ -471,5 +515,5 @@ export function createWatcherTable({
     }
   }
 
-  return { ensure, feed, dispose, disposeAll, get, waitLive, live, onChange, eventFacts, surfaceBefore, surfaceView, epochProgress, sourceCalls, recordReminders };
+  return { ensure, appear, feed, dispose, disposeAll, get, waitLive, live, onChange, eventFacts, surfaceBefore, surfaceView, epochProgress, sourceCalls, recordReminders };
 }

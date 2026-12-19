@@ -22,24 +22,26 @@ function entriesOf() {
     plain: () => entry({}),
     sealed: () => entry({ sealed: true }),
     epochStart: () => entry({ epochStart: true }),
-    carrier: ({ written = [], skills = [], pruned = {} } = {}, { sealed = false } = {}) => entry({
-      ...(sealed ? { sealed: true } : {}), carrier: { written, skills, pruned: { files: [], skills: [], ...pruned } },
+    // A carrier that shows `state` (`{ asOfSeq, items }`) carries it as the entry of the adapter does; one that shows none leaves the field out.
+    carrier: ({ written = [], skills = [], pruned = {}, state } = {}, { sealed = false } = {}) => entry({
+      ...(sealed ? { sealed: true } : {}), carrier: { written, skills, pruned: { files: [], skills: [], ...pruned }, ...(state === undefined ? {} : { state }) },
     }),
     request: (calls, step = STEP) => entry({ request: { step, calls } }),
-    dispatch: (callId, step = STEP) => entry({ dispatch: { step, callId } }),
+    // A dispatch names the state item `state` (`{ key, operation }`) the table matched the call to, where it is a state call.
+    dispatch: (callId, step = STEP, state) => entry({ dispatch: { step, callId, ...(state === undefined ? {} : { state }) } }),
     block: (callId, step = STEP) => entry({ block: { step, callId } }),
-    // An answer: `ok` for an original answer the host did not mark an error, `evidence` what the feed read of its Attribution Record. Its `toolUseId` is the feed's key and the judge does not read it.
-    result: (callId, { step = STEP, skipped, ok, evidence } = {}) => entry({
+    // An answer: `ok` for an original answer the host did not mark an error, `evidence` what the feed read of its Attribution Record, `state` what it read of the answer of a state call (`{ key, value }` or `{ key, proof: false }`). Its `toolUseId` is the feed's key and the judge does not read it.
+    result: (callId, { step = STEP, skipped, ok, evidence, state } = {}) => entry({
       result: {
-        step, callId, toolUseId: `${step}:${callId}`, ...(skipped === undefined ? {} : { skipped }), ...(ok === true ? { ok } : {}), ...(evidence === undefined ? {} : { evidence }),
+        step, callId, toolUseId: `${step}:${callId}`, ...(skipped === undefined ? {} : { skipped }), ...(ok === true ? { ok } : {}), ...(evidence === undefined ? {} : { evidence }), ...(state === undefined ? {} : { state }),
       },
     }),
   };
 }
 
 // A judge fed `entries` in order: what each entry answered, the sample of the latest request touched and its verdict after the last entry.
-function judged(entries) {
-  const judge = createRecallJudge();
+function judged(entries, options) {
+  const judge = createRecallJudge(options);
   const answers = entries.map(entry => judge.push(entry));
   const { sample } = answers.findLast(answer => answer !== undefined);
   return { answers, sample, verdict: () => judgeOf(sample) };
@@ -587,4 +589,168 @@ test('the seal of a hit is the seq of the carrier entry that last pruned the lin
   assert.deepEqual(sealsOf(settled(first, both).call), [[first.seq, A, 1], [first.seq, A, 1], [both.seq, B, 1]], 'each pruned line of the read, a seal for each');
   const start = log.epochStart();
   assert.equal(settled(first, both, start, log.sealed()).call.settled, 'other', 'an epoch start');
+});
+
+// A call that reads a state item of the block (S1, S9, S11). The state block of an epoch is what the latest carrier that shows `state` shows of each item; a request sees the block as it stood when the request opened, and a state call is a recall where it was dispatched as a read of an item, was answered by an original answer and carries the value the block shows for the item.
+const WD = 'workingDirectory';
+const GIT = 'git';
+const stateOf = (items, asOfSeq = 0) => ({ asOfSeq, items });
+const valued = value => ({ value });
+const read = key => ({ key, operation: 'read' });
+// The `same` the caller hands the judge, as the table's items give it: an item refuses what is no text, and compares two texts by equality.
+const textOf = value => {
+  if (typeof value !== 'string' || value === '') throw new Error('the value is no text');
+  return value;
+};
+const same = (key, a, b) => textOf(a) === textOf(b);
+
+// A sealed carrier that shows `block`, and the request of one call named a state read of `key`, its dispatch and its answer carrying `value`, each built where the log has it.
+const shows = (log, block) => log.carrier({ state: block }, { sealed: true });
+const askOf = (log, key, value, { operation = 'read', answer } = {}) => [
+  log.request([call('s')]), log.dispatch('s', STEP, { key, operation }), log.result('s', { ok: true, state: { key, value }, ...answer }),
+];
+// The verdict of the log `build` writes, judged by `given` as the `same` the caller hands in.
+const verdictOf = (build, given = same) => judged(build(entriesOf()), { same: given }).verdict();
+
+test('a call dispatched as a read of a state item and answered with the value the block of its request shows for the item is a recall: pure, of kind other and with no target, reads or seal (S1)', () => {
+  const log = entriesOf();
+  const { answers, verdict } = judged([shows(log, stateOf({ [WD]: valued('/ws') })), ...askOf(log, WD, '/ws')], { same });
+  const { call: settled } = answers.at(-1);
+
+  assert.equal(verdict(), 'pure');
+  assert.equal(settled.settled, 'recall');
+  assert.equal(settled.kind, 'other');
+  for (const field of ['target', 'reads', 'seal']) assert.equal(settled[field], undefined, field);
+});
+
+test('the comparison is the `same` handed in, asked with the item\'s key, the value the block stores and the value the answer returned (S5)', () => {
+  const asymmetric = (key, shown, answered) => key === WD && shown === 'in block' && answered === 'in answer';
+
+  assert.equal(verdictOf(log => [shows(log, stateOf({ [WD]: valued('in block') })), ...askOf(log, WD, 'in answer')], asymmetric), 'pure');
+  assert.equal(verdictOf(log => [shows(log, stateOf({ [WD]: valued('in answer') })), ...askOf(log, WD, 'in block')], asymmetric), 'other', 'the two values the other way round');
+});
+
+test('a state call is a recall only where an original answer carries the value of the block for the item the call stands for, and only for a read: another value, the value of another item, an answer that is no original success and a write that returns the same value are none (S1, S4)', () => {
+  const block = stateOf({ [WD]: valued('/ws'), [GIT]: valued('## main') });
+  const verdictWith = (value, spec) => verdictOf(log => [shows(log, block), ...askOf(log, WD, value, spec)]);
+
+  assert.equal(verdictWith('/ws'), 'pure', 'the case that proves');
+  assert.equal(verdictWith('/other'), 'other', 'another value');
+  assert.equal(verdictWith('/ws', { answer: { state: { key: GIT, value: '/ws' } } }), 'other', 'the item\'s value, answered as another item\'s');
+  assert.equal(verdictWith('/ws', { answer: { ok: false } }), 'other', 'an answer that is no original success');
+  assert.equal(verdictWith('/ws', { operation: 'write' }), 'other', 'a write');
+});
+
+test('a call named a state read that proves nothing is none, whatever else its answer holds: the pruned lines it returned make it no recall of files, and a comparison that refuses its values throws nothing (S11)', () => {
+  const block = stateOf({ [WD]: valued('/ws') });
+  const refusing = () => { throw new Error('the value is no text'); };
+  const withFiles = (dispatch, answer) => verdictOf(log => [
+    log.carrier({ ...CARRIED_AND_PRUNED, state: block }, { sealed: true }),
+    log.request([call('s')]), dispatch(log), log.result('s', { ok: true, evidence: evidenceOf(returned(A, 'cut one')), ...answer }),
+  ]);
+
+  assert.equal(withFiles(log => log.dispatch('s'), {}), 'pure', 'the control: the same lines recall a call no dispatch named');
+  assert.equal(withFiles(log => log.dispatch('s', STEP, read(WD)), { state: { key: WD, proof: false } }), 'other');
+  assert.equal(verdictOf(log => [shows(log, block), ...askOf(log, WD, '/ws')], refusing), 'other');
+});
+
+test('a state call is unknown until its answer, and the first answer settles it: a later one rewrites neither a recall nor a none (S11)', () => {
+  const block = stateOf({ [WD]: valued('/ws') });
+  const later = (log, value) => log.result('s', { ok: true, state: { key: WD, value } });
+
+  assert.equal(verdictOf(log => [shows(log, block), ...askOf(log, WD, '/ws').slice(0, 2)]), 'unknown');
+  assert.equal(verdictOf(log => [shows(log, block), ...askOf(log, WD, '/ws'), later(log, '/other')]), 'pure');
+  assert.equal(verdictOf(log => [shows(log, block), ...askOf(log, WD, '/other'), later(log, '/ws')]), 'other');
+});
+
+test('a step with an equal state call and an ordinary call is other unless the ordinary call recalls too (S1)', () => {
+  const stepOf = (log, ordinary) => {
+    const ask = log.plain();
+    const opening = shows(log, stateOf({ [WD]: valued('/ws') }));
+    return [ask, opening, log.request([call('s'), ordinary(ask)]), log.dispatch('s', STEP, read(WD)), log.result('s', { ok: true, state: { key: WD, value: '/ws' } })];
+  };
+
+  assert.equal(verdictOf(log => [...stepOf(log, () => call('f')), log.dispatch('f'), log.result('f', { ok: true })]), 'other', 'an ordinary call that returned no lines');
+  assert.equal(verdictOf(log => [...stepOf(log, ask => call('e', ask.seq)), log.dispatch('e')]), 'pure', 'an event read the loop dispatched');
+});
+
+test('the block a request sees is the state of the latest carrier of the epoch that shows one: a later block replaces the earlier, a carrier with no state leaves it standing, and an item the latest block lacks is not taken from an earlier one (S9)', () => {
+  const answerOf = (carriers, key, value) => verdictOf(log => [
+    shows(log, stateOf({ [WD]: valued('/a'), [GIT]: valued('## one') })), ...carriers.map(carrier => carrier(log)), ...askOf(log, key, value),
+  ]);
+  const later = log => log.carrier({ state: stateOf({ [GIT]: valued('## two') }, 5) });
+  const bare = log => log.carrier({ written: [{ path: A, lines: ['x'] }] });
+
+  assert.equal(answerOf([], WD, '/a'), 'pure');
+  assert.equal(answerOf([later], GIT, '## two'), 'pure', 'the later block');
+  assert.equal(answerOf([later], GIT, '## one'), 'other', 'the earlier block is replaced');
+  assert.equal(answerOf([later], WD, '/a'), 'other', 'the item the latest block lacks is not borrowed');
+  assert.equal(answerOf([later, bare], GIT, '## two'), 'pure', 'a carrier with no state leaves the block');
+  assert.equal(answerOf([bare], WD, '/a'), 'pure');
+});
+
+test('a request keeps the block it saw when it opened: a carrier committed after the request changes what its answers are compared with in no way (S9)', () => {
+  const answerOf = (value, blockAfter) => verdictOf((log) => {
+    const opening = shows(log, stateOf({ [WD]: valued('/a') }));
+    const request = log.request([call('s')]);
+    const after = log.carrier({ state: blockAfter });
+    const dispatch = log.dispatch('s', STEP, read(WD));
+    return [opening, request, after, dispatch, log.result('s', { ok: true, state: { key: WD, value } })];
+  });
+
+  assert.equal(answerOf('/a', stateOf({ [WD]: valued('/b') })), 'pure');
+  assert.equal(answerOf('/b', stateOf({ [WD]: valued('/b') })), 'other');
+  assert.equal(answerOf('/a', stateOf({ [GIT]: valued('## main') })), 'pure', 'a later block that lacks the item takes nothing from the request');
+});
+
+test('an item the block marks unchanged is a recall only where a carrier of the same epoch showed the item in full before; the value compared is the stored one (S9)', () => {
+  const full = (log, extra = {}) => log.carrier({ state: stateOf({ [WD]: valued('/a') }) }, extra);
+  const unchanged = (log, extra = {}) => log.carrier({ state: stateOf({ [WD]: { value: '/a', unchanged: true } }) }, extra);
+  const elsewhere = log => log.carrier({ state: stateOf({ [GIT]: valued('## main') }) });
+  const answerOf = (carriers, value = '/a') => verdictOf(log => [...carriers.map(carrier => carrier(log)), ...askOf(log, WD, value)]);
+
+  assert.equal(answerOf([log => full(log, { sealed: true }), unchanged]), 'pure', 'shown in full before');
+  assert.equal(answerOf([log => full(log, { sealed: true }), unchanged, unchanged]), 'pure', 'a chain of marks that stands on one full show');
+  assert.equal(answerOf([log => full(log, { sealed: true }), elsewhere, unchanged]), 'pure', 'other carriers between do not matter');
+  assert.equal(answerOf([log => unchanged(log, { sealed: true })]), 'other', 'the first block of the epoch marks it unchanged: what it points to is no part of this epoch');
+  assert.equal(answerOf([log => full(log, { sealed: true }), unchanged], '/b'), 'other', 'the stored value still decides');
+  assert.equal(answerOf([log => unchanged(log, { sealed: true }), full]), 'pure', 'a full show after: the latest block is the explicit one');
+});
+
+test('an entry that starts an epoch clears the block and what was shown in full: the first request after it sees none, and a mark that points before the epoch proves nothing (S1, S9)', () => {
+  const log = entriesOf();
+  const explicit = log.carrier({ state: stateOf({ [WD]: valued('/a') }) }, { sealed: true });
+  const restart = log.epochStart();
+  const sealed = log.sealed();
+  const unchanged = log.carrier({ state: stateOf({ [WD]: { value: '/a', unchanged: true } }) });
+  const ask = [log.request([call('s')]), log.dispatch('s', STEP, read(WD)), log.result('s', { ok: true, state: { key: WD, value: '/a' } })];
+
+  assert.equal(judged([explicit, ...ask], { same }).verdict(), 'pure');
+  assert.equal(judged([explicit, restart, sealed, ...ask], { same }).verdict(), 'other', 'the block of the epoch before is gone');
+  assert.equal(judged([explicit, restart, sealed, unchanged, ...ask], { same }).verdict(), 'other', 'a full show of the epoch before is no earlier show');
+});
+
+test('a request before the first seal of its epoch is not judged, and a block shown before the seal is the block the first request after it sees (S1)', () => {
+  const verdictOfSeal = sealed => verdictOf((log) => {
+    const block = log.carrier({ state: stateOf({ [WD]: valued('/a') }) });
+    return [block, ...(sealed ? [log.sealed()] : []), ...askOf(log, WD, '/a')];
+  });
+
+  assert.equal(verdictOfSeal(false), null);
+  assert.equal(verdictOfSeal(true), 'pure');
+});
+
+test('a carrier whose state is malformed replaces the earlier block and proves nothing of what it holds badly, and an item that is well formed beside a malformed one still proves (S9)', () => {
+  const log = entriesOf();
+  const good = log.carrier({ state: stateOf({ [WD]: valued('/a'), [GIT]: valued('## main') }) }, { sealed: true });
+  const verdictOf = (state, key = WD, value = '/a') => judged([good, log.carrier({ state }), log.request([call('s')]), log.dispatch('s', STEP, read(key)), log.result('s', { ok: true, state: { key, value } })], { same }).verdict();
+
+  assert.equal(verdictOf(stateOf({ [WD]: valued('/a') })), 'pure', 'the case that proves');
+  assert.equal(verdictOf('oops'), 'other', 'no object: the earlier block is not borrowed');
+  assert.equal(verdictOf(null), 'other');
+  assert.equal(verdictOf({ asOfSeq: 1, items: ['/a'] }), 'other');
+  assert.equal(verdictOf(stateOf({ [WD]: '/a' })), 'other', 'an item that is no object');
+  assert.equal(verdictOf(stateOf({ [WD]: { unchanged: true } })), 'other', 'an item with no value');
+  assert.equal(verdictOf(stateOf({ [WD]: { value: '/a', unchanged: 'yes' } })), 'other', 'a mark that is no mark');
+  assert.equal(verdictOf(stateOf({ [WD]: '/b', [GIT]: valued('## main') }), GIT, '## main'), 'pure', 'the other item is well formed');
 });

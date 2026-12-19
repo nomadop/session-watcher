@@ -6,7 +6,7 @@ import { computeFullCarryBurnRate } from '../../lib/rate-lamp.js';
 import { realPathOf } from '../../lib/real-path.js';
 import { SCORE_TIERS } from '../../lib/resource-key.js';
 import { isScoreMap, scoreBatchOf, scoreCandidatesText } from '../../lib/wire.js';
-import { handoffPhaseOf } from './handoff-gate.js';
+import { handoffPhaseOf } from './handoff-phase.js';
 import { cancelCauseText, closeCall, streamFailureOf } from './session-call.js';
 import { hostDiagnostic, writeDiagnostic } from './watcher-table.js';
 

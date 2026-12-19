@@ -287,80 +287,44 @@ test('landmarksOf returns every landmark ordered and finite, or every landmark n
   assert.deepEqual(landmarksOf({ a: 1, d: 0.5 }, 0), nulls);
 });
 
-// ── Recall priced into the interval fold ─────────────────────────────────────
+// ── Recall in the interval fold ──────────────────────────────────────────────
 
-// A frame whose interval holds recall: `priced` extra main calls whose net bills, in read-price units, sum to `net`.
-const recalled = (f, recall) => ({ ...f, recall: { priced: 0, net: 0, ...recall } });
 // A frame carrying what the Engine states for the expected recall stock: `p` the share of main calls that are pure recall, `S` the stock of the call's own request.
 const expecting = (f, p, S) => ({ ...f, p, S });
 
-test('a closed interval that holds a priced recall request pays its net bill beside the ordinary slots of the other calls, and moves only those slots: the independent oracle', () => {
-  // m = 4 main calls, k = 1 of them an extra request whose net bill A = 10, B = 5, R = 2, so K = R·B = 10. The left endpoint stands at
+test('every call an interval spans is one ordinary slot: the fixed part prices them all at the physical rate, the movable arm and the rent too, however much recall the interval holds: the independent oracle', () => {
+  // The interval ending at frame 3 spans m = 4 main calls, whatever recall the frame states. B = 5, R = 2. Its left endpoint stands at
   // gPhys = 2 (the resident growth alone) and gBar = 5 (that growth plus 3 of expected recall stock, the share 0.6 of min(S, B) = 5 over the base 0 before it).
-  // The endpoints' ordinary rents are 2 and 4 above the baseline, which average q = 3: the rent is 3·3 + 10 = 19, not the 4·3 + 10 = 22 a request
-  // priced twice would give. Then Δu = 4·√(5/20) = 2, Λ = 4·√(2·10·5) = 40 and F = (4−1)·(5 + 2·2) = 27.
+  // The endpoints' stocks stand 2 and 4 above the baseline, a rent of 2/(R·B) = 0.2 and 4/(R·B) = 0.4 whose average 0.3 a slot over 4 slots is 1.2, no bill added.
+  // Then Δu = 4·√(5/20) = 2, Λ = 4·√(2·10·5) = 40 and F = 4·(5 + 2·2) = 36; the first interval (1 call, left endpoint at no rate) adds F = 5 and no Λ.
   const frames = [
     expecting(at(frame(1, 5, null), 1), 0, 5),
-    expecting(recalled(at(frame(2, 7, 2), 2), { priced: 1, net: 3 }), 0.6, 7),
-    expecting(recalled(at(frame(3, 9, 4), 6), { priced: 1, net: 10 }), 0.6, 9),
+    expecting(at(frame(2, 7, 2), 2), 0.6, 7),
+    expecting(at(frame(3, 9, 4), 6), 0.6, 9),
   ];
   const [, first, second] = integratePath(frames, { dead: 5, R: 2, selector: all }).points;
-  assert.equal(first.mfLocal, 0, 'an interval whose every call is an extra request has nothing to move');
-  near(first.deltaW, 3 / 10);
+  assert.equal(first.mfLocal, 0, 'an interval whose left endpoint holds no rate has nothing to move');
+  near(first.deltaW, 0.1);
   near(second.u, 2);
-  near(second.mfLocal, 40 / 67);
-  near(second.mf, 40 / 67);
-  near(second.deltaW, 1.9);
+  near(second.mfLocal, 40 / 76);
+  near(second.mf, 40 / 81);
+  near(second.deltaW, 1.2);
   near(second.pp, 0.25);
-  near(second.br, 0.25 * 40 / 67);
-  // The wallet turns that bill into laps at the interval its own exchange fraction gives.
-  const interval = walletIntervalFor(second.mfLocal, BR_AMBER);
-  near(interval, 1.5665234423, 1e-9);
-  near(second.deltaW / interval, 1.2128768384, 1e-9);
+  near(second.br, 0.25 * 40 / 81);
 });
 
-test('a frame that states no recall and one that states none priced are the same path, bit for bit, and the resident rate is the rate of both', () => {
-  const plain = [at(frame(1, DEAD, null, { r: 700 }), 1), at(frame(2, DEAD + 333, 333), 4), at(frame(3, DEAD + 901, 568, { r: 900 }, { r: 200 }), 6), at(frame(4, DEAD + 1130, 229), 7)];
-  const stated = plain.map(f => recalled(f, {}));
-  const bare = integratePath(plain, { dead: DEAD, R, selector: all });
-  const said = integratePath(stated, { dead: DEAD, R, selector: all });
-  assert.deepEqual(said, bare);
-  assert.equal(bare.gBar, bare.gPhys);
-  assert.equal(bare.gBar, (333 + 368 + 229) / 6);
-});
-
-test('the bill a priced request paid is no growth of the rate: a path with no estimate has the resident rate whatever its requests cost', () => {
-  const frames = [
-    at(frame(1, DEAD, null), 1),
-    recalled(at(frame(2, DEAD + 100, 100), 2), { priced: 1, net: 60 }),
-    recalled(at(frame(3, DEAD + 200, 100), 5), { priced: 3, net: 7000 }),
-  ];
-  const { gBar, gPhys } = integratePath(frames, { dead: DEAD, R, selector: all });
-  assert.equal(gPhys, 200 / 4);
-  assert.equal(gBar, 200 / 4, 'the 60 and the 7000 are paid on deltaW alone; reading them as a drift of the rate would add to it');
-});
-
-test('an interval of extra requests alone on a left endpoint with no growth owes its real bill and moves nothing: no 0/0, no fixed part, no phase', () => {
-  const frames = [at(frame(1, DEAD, null), 1), recalled(at(frame(2, DEAD + 500, 500), 4), { priced: 3, net: 7000 })];
-  const [, closed] = integratePath(frames, { dead: DEAD, R, selector: all }).points;
-  near(closed.deltaW, 7000 / (R * DEAD));
-  assert.equal(closed.mfLocal, 0);
-  assert.equal(closed.mf, 0);
-  assert.equal(closed.u, 0);
-  assert.equal(closed.pp, null);
-  assert.equal(walletIntervalFor(closed.mfLocal, BR_AMBER), Infinity, 'the bill counts while the wallet clock stands still');
-});
-
-test('the fixed part of an interval is its ordinary slots priced at the physical rate; the movable arm weighs every call at the mixed rate', () => {
-  // Left endpoint: gPhys 0 (no resident growth), gBar 40 (the share 0.04 of min(S, B) = 1000 over the base 0 before it).
+test('the fixed part of an interval prices every call at the physical rate and the movable arm every call at the mixed rate, which lifts the interval\'s fraction above the ceiling a path of resident growth alone has', () => {
+  // Left endpoint: gPhys 0 (no resident growth), gBar 40 (the share 0.04 of min(S, B) = 1000 over the base 0 before it). The interval spans 2 calls:
+  // Λ = 2·√(2·10·1000·40) and F = 2·(1000 + 10·0); pricing the fixed part at the mixed rate would give F = 2·(1000 + 10·40).
   const frames = [
     expecting(at(frame(1, DEAD, null), 1), 0, 2000),
-    expecting(recalled(at(frame(2, DEAD, 0), 2), { priced: 1, net: 40 }), 0.04, 2000),
-    expecting(recalled(at(frame(3, DEAD, 0), 4), { priced: 1, net: 50 }), 0.04, 2000),
+    expecting(at(frame(2, DEAD, 0), 2), 0.04, 2000),
+    expecting(at(frame(3, DEAD, 0), 4), 0.04, 2000),
   ];
   const [, , second] = integratePath(frames, { dead: DEAD, R, selector: all }).points;
   const arm = Math.sqrt(2 * R * DEAD * 40);
-  near(second.mfLocal, 2 * arm / (1 * (DEAD + R * 0) + 2 * arm));
+  near(second.mfLocal, 2 * arm / (2 * DEAD + 2 * arm));
+  assert.ok(second.mfLocal > Math.SQRT2 - 1, 'a path of resident growth alone is held to 1/(1+√2), the expectation is not');
 });
 
 // ── Expected recall growth ───────────────────────────────────────────────────
@@ -442,7 +406,7 @@ test('a total that falls below zero reads as no growth', () => {
 test('the expectation moves neither the physical rate nor the bill: deltaW and gPhys are those of the same path with no estimate', () => {
   const bare = [
     at(frame(1, DEAD, null, { r: 700 }), 1),
-    recalled(at(frame(2, DEAD + 333, 333), 4), { priced: 1, net: 9000 }),
+    at(frame(2, DEAD + 333, 333), 4),
     at(frame(3, DEAD + 901, 568, { r: 900 }, { r: 200 }), 6),
   ];
   const shares = [0.1, 0.4, 0.2];

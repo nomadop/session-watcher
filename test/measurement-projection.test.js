@@ -303,12 +303,12 @@ describe('shared Measurement Projection', () => {
       type: 'usage', messageId: id, model: 'fake-model', timestamp: 1000, provenance: 'assistant', sourceOrdinal: seq,
       usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
     });
-    const said = (seq, verdict, recall = null) => ({ kind: 'recall', seq, recall, verdict });
+    const said = (seq, verdict) => ({ kind: 'recall', seq, verdict });
     // One request: its main call, its usage step unless `id` is null (a call that reported none), and the fact that states it where it has a verdict. The step it answers is read after the previous request was committed and before its own is.
-    const request = (projection, seq, verdict, recall, { id = `m${seq}` } = {}) => {
+    const request = (projection, seq, verdict, { id = `m${seq}` } = {}) => {
       projection.project(mainCall(seq), at());
       const step = id === null ? undefined : projection.project(usage(id, seq), at()).records[0];
-      if (verdict !== undefined) projection.projectFact(said(seq, verdict, recall), at());
+      if (verdict !== undefined) projection.projectFact(said(seq, verdict), at());
       return step;
     };
     // The decay of one classified main call, from the half-life the contract names: a weight halves over 32 of them.
@@ -340,11 +340,11 @@ describe('shared Measurement Projection', () => {
       assert.equal(request(projection, 3, 'pure').p, 0, 'zero is an estimate, not an absence');
     });
 
-    test('the share advances on main calls, not on usage steps: a request that reported none, and a pure request whose bill is unknown, count as they are', () => {
+    test('the share advances on main calls, not on usage steps: a request that reported none counts as it is', () => {
       const projection = makeProjection();
-      request(projection, 1, 'pure', { net: null }, { id: null });
-      request(projection, 2, 'pure', null, { id: null });
-      near(request(projection, 3, 'other').p, alpha + (1 - alpha) * alpha, 'two pure requests, neither with a usage or with a bill');
+      request(projection, 1, 'pure', { id: null });
+      request(projection, 2, 'pure', { id: null });
+      near(request(projection, 3, 'other').p, alpha + (1 - alpha) * alpha, 'two pure requests, neither with a usage');
     });
 
     test('a Source that classifies no request states no share: nothing is carried until the first verdict, and a request with none moves nothing', () => {
@@ -374,91 +374,72 @@ describe('shared Measurement Projection', () => {
       assert.equal(request(second, 1, 'pure').p, undefined);
     });
 
-    test('a request is committed once, as the last thing stated of it when the next main call opens: unknown, pure and then other counts one sample of other, and nothing is carried', () => {
+    test('a request is committed once, as the last thing stated of it when the next main call opens: unknown, pure and then other counts one sample of other', () => {
       const projection = makeProjection();
       request(projection, 1, 'pure');
       projection.project(mainCall(2), at());
       projection.project(usage('m2', 2), at());
-      for (const fact of [said(2, 'unknown', { net: null }), said(2, 'pure', { net: 7 }), said(2, 'other')]) projection.projectFact(fact, at());
+      for (const fact of [said(2, 'unknown'), said(2, 'pure'), said(2, 'other')]) projection.projectFact(fact, at());
       const next = request(projection, 3, 'other');
 
       near(next.p, (1 - alpha) * alpha, 'one sample, not one for each thing stated');
-      assert.equal('recall' in next, false, 'the bill of a request that ended as no recall is none');
     });
 
-    test('other and then pure counts one sample of pure and carries the bill the request ended with', () => {
+    test('other and then pure counts one sample of pure', () => {
       const projection = makeProjection();
       request(projection, 1, 'pure');
       projection.project(mainCall(2), at());
-      for (const fact of [said(2, 'other'), said(2, 'pure', { net: 7 })]) projection.projectFact(fact, at());
+      for (const fact of [said(2, 'other'), said(2, 'pure')]) projection.projectFact(fact, at());
       const next = request(projection, 3, 'other');
 
       near(next.p, (1 - alpha) * alpha + alpha);
-      assert.deepEqual(next.recall, { priced: 1, net: 7 });
     });
 
-    test('a request carries its bill on the step of the next one that has a usage, with the bills of the requests between that reported none; one with no bill carries none', () => {
-      const projection = makeProjection();
-      request(projection, 1, 'pure', { net: 3 }, { id: null });
-      request(projection, 2, 'pure', { net: 4 }, { id: null });
-      request(projection, 3, 'unknown', { net: null }, { id: null });
-      const step = request(projection, 4, 'pure', { net: 5 });
-      assert.deepEqual(step.recall, { priced: 2, net: 7 });
-      assert.deepEqual(request(projection, 5, 'pure', { net: null }).recall, { priced: 1, net: 5 }, 'a request carries its bill on a later step than its own');
-      assert.equal('recall' in request(projection, 6, 'other'), false);
-    });
-
-    test('a request still unknown when the next main call opens is skipped, and what is stated of it afterwards changes nothing: not the share, not the bill, not the facts of the requests after it', () => {
+    test('a request still unknown when the next main call opens is skipped, and what is stated of it afterwards changes nothing: not the share, not the facts of the requests after it', () => {
       const projection = makeProjection();
       request(projection, 1, 'pure');
-      request(projection, 2, 'unknown', { net: null });
+      request(projection, 2, 'unknown');
       const opened = request(projection, 3);
       near(opened.p, alpha, 'the unknown request counts no sample');
-      assert.equal('recall' in opened, false);
 
-      assert.deepEqual(projection.projectFact(said(2, 'pure', { net: 9 }), at()), { records: [], diagnostics: [] });
+      assert.deepEqual(projection.projectFact(said(2, 'pure'), at()), { records: [], diagnostics: [] });
       assert.deepEqual(projection.projectFact(said(2, 'other'), at()), { records: [], diagnostics: [] });
       const later = request(projection, 4);
       near(later.p, alpha, 'the late fact of an old request rewrites nothing');
-      assert.equal('recall' in later, false);
       const last = request(projection, 5);
       near(last.p, alpha, 'request 3 stated nothing: it is no sample');
     });
 
-    test('the classification not yet committed goes with the epoch, as the estimate does: the bill of the last request of an epoch is carried by no step', () => {
+    test('the classification not yet committed goes with the epoch, as the estimate does: the last request of an epoch counts in no share of the next', () => {
       const projection = makeProjection();
-      request(projection, 1, 'pure', { net: 5 });
+      request(projection, 1, 'pure');
       projection.project(epochBoundary());
       const first = request(projection, 2, 'other');
       assert.equal(first.p, undefined);
-      assert.equal('recall' in first, false);
       const second = request(projection, 3, 'other');
       assert.equal(second.p, 0, 'the first classified request of the new epoch');
-      assert.equal('recall' in second, false);
     });
 
     test('a rewind of the epoch takes the classification not yet committed and the estimate with it', () => {
       const projection = makeProjection();
       request(projection, 1, 'pure');
-      request(projection, 2, 'pure', { net: 5 });
+      request(projection, 2, 'pure');
       projection.rewindEpoch();
       const first = request(projection, 3, 'other');
       assert.equal(first.p, undefined);
-      assert.equal('recall' in first, false);
     });
 
     test('finishing a segment alone keeps the classification not yet committed, as it keeps the estimate', () => {
       const projection = makeProjection();
-      request(projection, 1, 'pure', { net: 5 });
+      request(projection, 1, 'pure');
       projection.finishSegment({ segment: 1, steps: [closedStep('m1', 1)] }, { captureMode: 'live' });
       const next = request(projection, 2, 'other');
       near(next.p, alpha);
-      assert.deepEqual(next.recall, { priced: 1, net: 5 });
     });
 
     test('a fact states no record, and one for a request that was never opened states nothing', () => {
       const projection = makeProjection();
-      assert.deepEqual(projection.projectFact(said(1, 'pure', { net: 3 }), at()), { records: [], diagnostics: [] });
+      assert.deepEqual(projection.projectFact(said(1, 'pure'), at()), { records: [], diagnostics: [] });
       assert.equal(request(projection, 2, 'other').p, undefined, 'the fact before any main call counted no sample');
       assert.equal(request(projection, 3, 'other').p, 0, 'and left only the sample of the request before it');
     });
@@ -467,7 +448,7 @@ describe('shared Measurement Projection', () => {
 
 describe('a rewound epoch', () => {
   const mainCall = seq => ({ type: 'main-call', sourceOrdinal: seq });
-  const said = (seq, verdict, recall = null) => ({ kind: 'recall', seq, recall, verdict });
+  const said = (seq, verdict) => ({ kind: 'recall', seq, verdict });
   const usage = (id, seq) => ({
     type: 'usage', messageId: id, model: 'fake-model', timestamp: 1000, provenance: 'assistant', sourceOrdinal: seq,
     usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
@@ -476,28 +457,27 @@ describe('a rewound epoch', () => {
   const run = (projection, items) => items.flatMap(item => (item.kind === undefined ? projection.project(item, at()) : projection.projectFact(item, at())).records);
   const stepsOf = records => records.filter(record => record.type === 'step');
 
-  // A closed epoch whose last main call is a pure request with a bill that no main call opened behind: the epoch ends with it uncommitted.
-  const CLOSED = [mainCall(1), usage('c1', 1), said(1, 'pure'), mainCall(2), usage('c2', 2), said(2, 'other'), mainCall(3), said(3, 'pure', { net: 3 })];
-  // The epoch after it: three main calls, the first of which reads, whose first request is pure with a bill.
+  // A closed epoch whose last main call is a pure request that no main call opened behind: the epoch ends with it uncommitted.
+  const CLOSED = [mainCall(1), usage('c1', 1), said(1, 'pure'), mainCall(2), usage('c2', 2), said(2, 'other'), mainCall(3), said(3, 'pure')];
+  // The epoch after it: three main calls, the first of which reads, whose first request is pure.
   const OPEN = [
     mainCall(4), toolUse({ toolUseId: 't1', messageId: 'o1', path: 'a.js' }), toolResult({ toolUseId: 't1' }),
-    completion({ toolUseId: 't1', issuingStepId: 'o1', path: 'a.js' }), usage('o1', 4), said(4, 'pure', { net: 3 }),
+    completion({ toolUseId: 't1', issuingStepId: 'o1', path: 'a.js' }), usage('o1', 4), said(4, 'pure'),
     mainCall(5), usage('o2', 5), said(5, 'other'),
     mainCall(6), usage('o3', 6),
   ];
 
-  // What a pass states, the count of main calls read as the distance from the pass's first step and the bill owed ahead of the
-  // epoch left to the first step, whose frame the position reads neither of.
+  // What a pass states, the count of main calls read as the distance from the pass's first step.
   function readsOf(records) {
     const first = stepsOf(records)[0];
     return records.map((record) => {
       if (record.type !== 'step') return record;
-      const { mainCallOrdinal, recall, ...rest } = record;
-      return { ...rest, ordinalFrom: mainCallOrdinal - first.mainCallOrdinal, ...(record === first || recall === undefined ? {} : { recall }) };
+      const { mainCallOrdinal, ...rest } = record;
+      return { ...rest, ordinalFrom: mainCallOrdinal - first.mainCallOrdinal };
     });
   }
 
-  test('the epoch taken again states what it stated the first time: its reads, its estimate, the bills of its calls and the distance between its main calls', () => {
+  test('the epoch taken again states what it stated the first time: its reads, its estimate and the distance between its main calls', () => {
     const projection = makeProjection();
     run(projection, CLOSED);
     projection.project(epochBoundary(), at());
@@ -507,8 +487,6 @@ describe('a rewound epoch', () => {
 
     assert.deepEqual(readsOf(second), readsOf(first));
     assert.deepEqual(stepsOf(first).map(record => record.mainCallOrdinal), [4, 5, 6], 'control: the first pass counted on from the closed epoch');
-    assert.equal('recall' in stepsOf(first)[0], false, 'control: the bill the closed epoch ended on rode no step');
-    assert.deepEqual(stepsOf(first)[1].recall, { priced: 1, net: 3 }, 'control: the bill of a request rides the step after it');
     assert.ok(first.some(record => record.type === 'effect'), 'control: the read charged its resource');
     assert.ok(stepsOf(second)[1].p > 0, 'the estimate the first request moved is read by the second');
   });

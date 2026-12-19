@@ -229,6 +229,47 @@ test('the rows of a pause\'s summary are the carrier region when the log holds n
   ]);
 });
 
+// A carrier over rows 1–2 and a pause's summary over rows 4–5; the skeleton call at row 7 ends the member at row 6, so rows
+// 8–9 are the handoff's own and no row of the member. `extra` is a slot the summary adds behind the two it holds.
+function pauseLog(extra = []) {
+  return sessionLog([
+    systemMessage(),
+    userMessage({ text: 'Add retries to the client' }),                              // 1
+    assistantMessage({ text: 'retries added' }),                                     // 2
+    innerSealCarrier({
+      sourceEventSeqs: [1, 2], slots: [{ seqs: [1], text: 'user: Add retries to the client' }, { seqs: [2], text: 'client retries' }],
+      changes: { verbatimSeqs: [1] },
+    }),                                                                              // 3
+    userMessage({ text: 'Ship it' }),                                                // 4
+    assistantMessage({ text: 'shipped' }),                                           // 5
+    assistantMessage({ text: 'checked' }),                                           // 6
+    assistantMessage({ text: 'handing off', toolCalls: [{ id: 'sk', name: 'get_turn_skeleton' }] }), // 7
+    toolResult({ callId: 'sk', text: 'skeleton' }),                                  // 8
+    assistantMessage({ text: 'pausing' }),                                           // 9
+    innerEnd({
+      attempt: 0, outcome: 'summarized', reason: '', verbatimSeqs: [4],
+      slots: [{ seqs: [4], text: 'user: Ship it' }, { seqs: [5], text: 'tests pass' }, ...extra],
+    }),                                                                              // 10
+  ]);
+}
+const pauseNotes = (events) => {
+  record(events, 'sess-pause', 1, { u: 'Add retries to the client', note: 'note A', end: 2 });
+  record(events, 'sess-pause', 4, { u: 'Ship it', note: 'note B', end: 6 });
+  return events;
+};
+
+// `CONTEXT.md` Turn Page Operation: the carrier region is made of the rows of the member; an entry whose source seqs are not all rows the newest member holds is no row of it.
+test('a summary entry whose source seqs the newest member does not all hold changes nothing the page delivers, whether none of them or only the first is a row of the member', async () => {
+  const baseline = await pageOf(pauseNotes(pauseLog()), 'sess-pause');
+  assert.deepEqual(groupsOf(baseline), [
+    HEAD, 'S1  sess-pause', ['S1:1-2', 'S1:1 U: Add retries to the client', '| note A'].join('\n'),
+    ['S1:4-6', 'S1:4 U: Ship it', '| note B'].join('\n'),
+    'S1  sess-pause', ['| seq 2: client retries', '| seq 5: tests pass'].join('\n'),
+  ]);
+  assert.equal(await pageOf(pauseNotes(pauseLog([{ seqs: [8, 9], text: 'skeleton read' }])), 'sess-pause'), baseline, 'no seq is a row of the member');
+  assert.equal(await pageOf(pauseNotes(pauseLog([{ seqs: [6, 8], text: 'checked, skeleton read' }])), 'sess-pause'), baseline, 'only the first seq is');
+});
+
 // Slot P (1–2) opens on the user; row 3 is in no slot; Q (4–7) and R (8–10) open on the model; one carrier seals `seqs`,
 // each row a slot of its own; the user turn at 12 is unsealed.
 function boundsLog(seqs) {

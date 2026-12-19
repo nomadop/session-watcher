@@ -4,7 +4,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { attributionReaderOf } from '../dsh/src/attribution-reader.js';
-import { settlementRecallOf } from '../dsh/src/monitor-settlement-recall.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { prunedRecordOf } from '../lib/inner-seal/carrier-data.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
@@ -13,8 +12,8 @@ import {
   compactionPrune, prunedResult, readResult, skillResult, toolResult,
 } from './helpers/dsh-events.js';
 import { lookupOf, recordOf } from './helpers/attribution-records.js';
-import { SESSION, opening, stepOf } from './helpers/dsh-settlement.js';
-import { recallsOf, verdictsOf } from './helpers/recall-stated.js';
+import { SESSION, opening, settledRecall as settled, stepOf } from './helpers/dsh-settlement.js';
+import { verdictsOf } from './helpers/recall-stated.js';
 
 const A = '/repo/a.js';
 // The seal's carrier: a.js has its first line carried and its second and third pruned, the skill `notes` is carried and `tidy` pruned.
@@ -38,18 +37,6 @@ function stepWith({ turn, step, calls, lines = PRUNED_LINES, blocked = [], usage
   };
   const records = Object.fromEntries(calls.filter(({ id, name }) => name === 'read' && !blocked.includes(id)).map(({ id }) => [`${turn}:${step}:${id}`, recordOf({ read: [{ path: A, lines }] })]));
   return { ...stepOf({ turn, step, calls, blocked, answerOf, ...(usage === undefined ? {} : { usage }) }), records };
-}
-
-// What the settlement of `events` after the seal `sealed` makes of recall, where `post` is the request the seal's first call behind it is and `tailCalls` the steps after the seal, reading the Attribution Records `records` (by `toolUseId`) as the store answers them, or `recordOf` where one is given; with neither it reads none.
-function settled(events, sealed, {
-  post, tailCalls, records, recordOf: reader = records === undefined ? undefined : lookupOf(records), ...options
-}) {
-  const [start, call, carrier] = sealed.events;
-  const attempt = { id: start.seq, carrier: { seq: carrier.seq }, call: { seq: call.seq }, quote: start.data.quote };
-  return settlementRecallOf({
-    events, log: new Map(events.map(event => [event.seq, event])), attempts: [attempt], postByAttempt: new Map(post === undefined ? [] : [[start.seq, post]]),
-    tailCalls, sessionId: SESSION, isNoise: () => false, recordOf: reader, ...options,
-  });
 }
 
 const weight = text => charsToTokens(text, modelPolicyFor('deepseek-v4-pro').ctp);
@@ -180,15 +167,13 @@ const cold = events => [driverOf().install(events)];
 // What the log holds up to and including the event `event`, read as the cut installed whole: the entry of an event that makes no frame is owed to the next one.
 const coldAt = (log, event) => cold(log.slice(0, log.indexOf(event) + 1));
 
-test('a request that only re-reads pruned lines of a file, or reloads a pruned skill, is a pure request on its recall fact with the net bill an event read has', () => {
+test('a request that only re-reads pruned lines of a file, or reloads a pruned skill, is a pure request on its recall fact', () => {
   const log = opening({ carrier: CARRIER });
   const file = stepWith({ turn: 2, step: 1, calls: [readOf('f')] });
   const skill = stepWith({ turn: 2, step: 2, calls: [skillOf('s')] });
   const frames = cold([...log.events, ...file.events, ...skill.events]);
 
-  // The seal's recorded ratio is 2: 600 cached and 20 uncached tokens cost 600 + 2·20, and the call behind the seal paid its (2 − 1)·20 rebuild with the seal.
   assert.deepEqual(verdictsOf(frames, file.records), [[file.request.seq, 'pure'], [skill.request.seq, 'pure']]);
-  assert.deepEqual(recallsOf(frames, file.records), [[file.request.seq, { net: 620 }], [skill.request.seq, { net: 640 }]]);
 });
 
 test('a request that is a file read or a skill load and no recall states no recall fact: a mixed one, carried lines only, a skill that is carried, a file read with no record or none that answers', () => {
@@ -205,10 +190,8 @@ test('a request that is a file read or a skill load and no recall states no reca
 
   // The fourth step reads pruned lines of a.js: with its record it is a recall, and with none its answer proves nothing.
   assert.deepEqual(verdictsOf(cold(events), records), [[mixed.request.seq, 'other'], [carried.request.seq, 'other'], [skill.request.seq, 'other'], [reread.request.seq, 'pure']]);
-  assert.deepEqual(recallsOf(cold(events), records), [[reread.request.seq, { net: 640 }]]);
   for (const none of [{}, undefined]) {
     assert.deepEqual(verdictsOf(cold(events), none), steps.map(step => [step.request.seq, 'other']), 'with no record of any call');
-    assert.deepEqual(recallsOf(cold(events), none), []);
   }
 });
 
@@ -225,13 +208,12 @@ test('a file re-read waits as unknown until its answer proves its lines, and the
     if (frame !== null) seen.push(frame);
   }
   const seq = recall.request.seq;
-  const heldAt = event => [verdictsOf(coldAt(all, event), records), recallsOf(coldAt(all, event), records)];
+  const heldAt = event => verdictsOf(coldAt(all, event), records);
 
-  assert.deepEqual(heldAt(recall.request), [[[seq, 'unknown']], [[seq, { net: null }]]], 'the request, pruned lines standing');
-  assert.deepEqual(heldAt(recall.dispatched[0]), [[[seq, 'unknown']], [[seq, { net: null }]]], 'dispatched');
-  assert.deepEqual(heldAt(recall.answers[0]), [[[seq, 'pure']], [[seq, { net: 620 }]]], 'the answer proves the lines');
+  assert.deepEqual(heldAt(recall.request), [[seq, 'unknown']], 'the request, pruned lines standing');
+  assert.deepEqual(heldAt(recall.dispatched[0]), [[seq, 'unknown']], 'dispatched');
+  assert.deepEqual(heldAt(recall.answers[0]), [[seq, 'pure']], 'the answer proves the lines');
   assert.deepEqual(verdictsOf(seen, records), verdictsOf(cold(all), records));
-  assert.deepEqual(recallsOf(seen, records), recallsOf(cold(all), records));
   assert.deepEqual(seen.filter(frame => frame.transition === 'rewind'), [], 'the answer replays nothing');
 });
 
@@ -251,5 +233,4 @@ test('a file read whose lines no seal pruned waits as unknown at its request and
   assert.deepEqual(verdictsOf(coldAt(all, recall.request), records), [[recall.request.seq, 'unknown']], 'waiting at the request');
   assert.deepEqual(verdictsOf(coldAt(all, recall.answers[0]), records), [[recall.request.seq, 'other']], 'none by the answer');
   assert.deepEqual(verdictsOf(seen, records), [[recall.request.seq, 'other']]);
-  assert.deepEqual(recallsOf(seen, records), []);
 });

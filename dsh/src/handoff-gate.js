@@ -2,7 +2,7 @@
 // It knows no Cordis and imports no DSH package: the stream values reach it by parameter, the switch, the session's event facts and the call entry by the host.
 import { callRecordOfAnswer, cancelCauseText, closeCall, streamFailureOf } from './session-call.js';
 import { GATE_PURPOSE } from '../../lib/inner-seal/call-record.js';
-import { autoEntryOf } from '../../lib/harness/dsh/auto-entry.js';
+import { handoffPhaseOf, pendingAlertOf } from './handoff-phase.js';
 
 // The line of work the gate asks about, as both tails name it.
 const LINE = 'the line of work the user\'s requests ask of this conversation';
@@ -25,81 +25,6 @@ const REPLY_DECISIONS = new Map([['DO NOT HANDOFF', 'CONTINUE'], ['DO HANDOFF', 
 /** What a reply's text decides: `CONTINUE` for `DO NOT HANDOFF` and `HANDOFF` for `DO HANDOFF` as the whole text apart from the white space around it, undefined for any other text. */
 export function gateReplyOf(text) {
   return REPLY_DECISIONS.get(text?.trim());
-}
-
-// The epoch the log has open, the seq of the newest event that opened one (`opened`, -1 for none), the newest reminder each epoch has stated (`newest`), and the verdicts, each `{ seq, alertSeq, decision }`, over the facts `index` holds.
-function remindersOf(index) {
-  let epoch = 0;
-  let opened = -1;
-  const newest = new Map();
-  const verdicts = [];
-  for (const [seq, fact] of index) {
-    if (fact.epoch) {
-      epoch += 1;
-      if (seq > opened) opened = seq;
-    }
-    if (fact.walletAlert !== null && !(newest.get(fact.walletAlert.epoch)?.alertSeq > seq)) newest.set(fact.walletAlert.epoch, { alertSeq: seq });
-    if (fact.gateVerdict !== null) verdicts.push({ seq, ...fact.gateVerdict });
-  }
-  return { epoch, opened, newest, verdicts };
-}
-
-/**
- * The wallet reminder the gate has still to judge, `{ alertSeq }`, or null, read from the facts `index` holds of the session's events (`eventFacts`: `seq → eventFactOf`): the newest reminder (`walletAlert`) of the open Context Epoch, the epoch its own record states, which no verdict (`gateVerdict`) names. The open epoch is the count of events that open one (`epoch`). A verdict names a reminder by the seq it carries, so the epoch a verdict or a reminder was written in decides nothing, and a reminder recorded late for an epoch that has ended is never the newest of the open one.
- * Nothing is kept: the index is the log's own facts, fed live and built again from the stored log, so a live read and a cold one answer alike, and a monitor that is absent or failed takes nothing from it.
- * @param {Map<number, { epoch: boolean, walletAlert: ({ epoch: number }|null), gateVerdict: ({ alertSeq: number }|null) }>} index
- */
-export function pendingAlertOf(index) {
-  const { epoch, newest, verdicts } = remindersOf(index);
-  const alert = newest.get(epoch);
-  return alert === undefined || verdicts.some(({ alertSeq }) => alertSeq === alert.alertSeq) ? null : alert;
-}
-
-// The seq of the first `get_turn_skeleton` call after `opened` that a succeeded result answers: the result names the call's id and cites its seq. Null where none is.
-function pauseSeqOf(index, opened) {
-  let pause = null;
-  for (const [, fact] of index) {
-    if (fact.succeeded == null) continue;
-    for (const callSeq of fact.succeeded.callSeqs) {
-      if (callSeq > opened && index.get(callSeq)?.skeletonCall === fact.succeeded.callId && (pause === null || callSeq < pause)) pause = callSeq;
-    }
-  }
-  return pause;
-}
-
-// Whether a result after `pauseSeq` reads as a ready handoff and answers, by its id and the seq it cites, a logged `prepare_handoff` call.
-function readyAfter(index, pauseSeq) {
-  for (const [seq, fact] of index) {
-    if (seq > pauseSeq && fact.ready != null && fact.succeeded?.callId === fact.ready.callId
-      && fact.succeeded.callSeqs.some(callSeq => index.get(callSeq)?.prepareCall === fact.ready.callId)) return true;
-  }
-  return false;
-}
-
-/**
- * The phase of a handoff in the open Context Epoch, `{ phase, pauseSeq }`, read from the facts `index` holds of the session's events and the surface `nodes`; the epoch opens at the newest event that opens one (`epoch`).
- * The pause is the first `get_turn_skeleton` call of the epoch (`skeletonCall`, a logged `tool/call`) answered by a result that succeeded (`succeeded`: it cites the call's seq and names its id), `pauseSeq` that call's seq: from it on the phase is `paused`, or `ready` once a result after it reads as a ready handoff answering a logged `prepare_handoff` call (`prepareCall`), whatever the verdicts, the entry or the switches, and it lasts to the end of the epoch. A handoff the model began by hand pauses as an automatic one does.
- * Outside a pause the epoch's newest verdict decides (an epoch's newest verdict by seq, naming a reminder of the open epoch): anything but a `HANDOFF` is `none`; a `HANDOFF` whose entry (`autoEntryOf`) stands on the surface behind it is `entered`, one whose entry was added behind it and the surface no longer holds is over and `none`, and one with no entry behind it is `judged`.
- * Nothing is kept: the arguments are the log's facts and the surface, so a live read and a cold one answer alike.
- * @param {Map<number, object>} index the `seq → fact` Map of the session's events
- * @param {number[]} nodes the surface's seqs in model-visible order
- * @returns {{ phase: 'none'|'judged'|'entered'|'paused'|'ready', pauseSeq: number|null }}
- */
-export function handoffPhaseOf(index, nodes) {
-  const { epoch, opened, verdicts } = remindersOf(index);
-  const pauseSeq = pauseSeqOf(index, opened);
-  if (pauseSeq !== null) return { phase: readyAfter(index, pauseSeq) ? 'ready' : 'paused', pauseSeq };
-  let latest = null;
-  for (const verdict of verdicts) {
-    if (index.get(verdict.alertSeq)?.walletAlert?.epoch === epoch && (latest === null || verdict.seq > latest.seq)) latest = verdict;
-  }
-  if (latest === null || latest.decision !== 'HANDOFF') return { phase: 'none', pauseSeq: null };
-  const entry = autoEntryOf(index, nodes);
-  if (entry !== null && entry.seq > latest.seq) return { phase: 'entered', pauseSeq: null };
-  for (const [seq, fact] of index) {
-    if (seq > latest.seq && fact.autoEntry) return { phase: 'none', pauseSeq: null };
-  }
-  return { phase: 'judged', pauseSeq: null };
 }
 
 /**

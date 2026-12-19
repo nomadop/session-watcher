@@ -1593,9 +1593,9 @@ function memberRowInterval(observations, { createdAt } = {}) {
   let frame = observations.slice(boundary + 1, end).find((observation) => observation.frame === HANDOFF_FRAME), stop = Math.min(frame?.sourceOrdinal ?? 1 / 0, late < 0 ? 1 / 0 : observations[late].sourceOrdinal);
   return { from: boundary < 0 ? -1 / 0 : observations[boundary].sourceOrdinal, to: stop - 1 };
 }
-var TURN_SKELETON_TOOL, PREPARE_HANDOFF_TOOL, HANDOFF_FRAME, REPLAY_FRAME, isHandoffFrameCall, holdsRow, init_member_rows = __esm({
+var TURN_SKELETON_TOOL, PREPARE_HANDOFF_TOOL, SKILL_TOOL, HANDOFF_FRAME, REPLAY_FRAME, isHandoffFrameCall, holdsRow, init_member_rows = __esm({
   "lib/member-rows.js"() {
-    TURN_SKELETON_TOOL = "get_turn_skeleton", PREPARE_HANDOFF_TOOL = "prepare_handoff", HANDOFF_FRAME = "handoff", REPLAY_FRAME = "replay", isHandoffFrameCall = (name) => name.endsWith(TURN_SKELETON_TOOL) || name.endsWith(PREPARE_HANDOFF_TOOL);
+    TURN_SKELETON_TOOL = "get_turn_skeleton", PREPARE_HANDOFF_TOOL = "prepare_handoff", SKILL_TOOL = "skill", HANDOFF_FRAME = "handoff", REPLAY_FRAME = "replay", isHandoffFrameCall = (name) => name.endsWith(TURN_SKELETON_TOOL) || name.endsWith(PREPARE_HANDOFF_TOOL);
     holdsRow = ({ from, to }, row) => from <= row && row <= to;
   }
 });
@@ -1666,6 +1666,58 @@ function classifyPipe(firstCmd, baseType) {
   };
   return baseType === "cat" ? pipeTools[0] === "head" && pipeTools.slice(1).every((t) => t === "head") ? "head" : (pipeTools[0] === "grep" || pipeTools[0] === "rg") && /(?:^|\s)-[A-Za-z]*n/.test(pipeStages[0]) && !/(?:^|\s)-[A-Za-z]*[clL]/.test(pipeStages[0]) && pipeStages.slice(1).every(keepsLines) ? "grep-n" : null : baseType === "head" ? pipeTools.every((t) => t === "head") ? "head" : null : baseType === "grep-n" ? pipeStages.every(keepsLines) ? "grep-n" : null : baseType;
 }
+function shellList(command) {
+  if (typeof command != "string") return refused("empty-command");
+  let segments = [], quote = "", start = 0, comment = null, op = null, textAt = (at) => command.slice(start, comment ?? at).trim(), boundary = (at, joins, length) => {
+    let text2 = textAt(at);
+    if (text2 !== "")
+      segments.push({ text: text2, op }), op = joins;
+    else if (joins !== "newline")
+      return !1;
+    return start = at + length, comment = null, !0;
+  };
+  for (let i = 0; i < command.length; i++) {
+    let c = command[i], next = command[i + 1];
+    if (quote === "'") {
+      c === "'" && (quote = "");
+      continue;
+    }
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "$" || c === "`") return refused("expansion", c);
+    if (quote !== "") {
+      c === quote && (quote = "");
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if ((c === ">" || c === "<") && next === "&") {
+      i++;
+      continue;
+    }
+    if (c === "#" && (i === start || COMMENT_AFTER.test(command[i - 1]))) {
+      for (comment = i; i + 1 < command.length && command[i + 1] !== `
+`; ) i++;
+      continue;
+    }
+    if (c === "|" && next === "&") return refused("unsupported-operator", "|&");
+    if (c === "&" && next !== "&" || "(){}".includes(c)) return refused("unsupported-operator", c);
+    let joins = { "&": "&&", ";": ";", "\n": "newline" }[c] ?? (c === "|" ? next === "|" ? "||" : "|" : null);
+    if (joins === null) continue;
+    let length = joins === "&&" || joins === "||" ? 2 : 1;
+    if (!boundary(i, joins, length)) return refused("empty-segment");
+    i += length - 1;
+  }
+  if (quote !== "") return refused("unclosed-quote");
+  let text = textAt(command.length);
+  if (text !== "") segments.push({ text, op });
+  else if (CONTINUING.has(op)) return refused("empty-segment");
+  return segments.length === 0 ? refused("empty-command") : { ok: !0, segments };
+}
 function redactCmd(cmd) {
   return String(cmd).replace(/\b[A-Za-z_]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIALS)\s*=\s*\S+/gi, (m) => m.split("=")[0] + "=***").replace(/(--?(?:token|api[-_]?key|password|pass|secret)[=\s]+)\S+/gi, "$1***").replace(/\b(Bearer)\s+\S+/gi, "$1 ***").replace(/(\bhttps?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@").replace(/\/(home|Users|root)\/[^/\s]+/g, "~").replace(/\b\w+@\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, "***@<ip>");
 }
@@ -1728,17 +1780,61 @@ function bashFeature(command) {
   }
   return detail = redactCmd(detail), detail.length > 40 && (detail = detail.slice(0, 40)), { name, detail };
 }
-var LEADING_COMMENT_RE, CD_PREAMBLE_RE, ECHO_PREAMBLE_RE, FN_PREAMBLE_RE, SED_LINE_DROP_RE, init_bash_feature = __esm({
+var LEADING_COMMENT_RE, CD_PREAMBLE_RE, ECHO_PREAMBLE_RE, FN_PREAMBLE_RE, SED_LINE_DROP_RE, CONTINUING, COMMENT_AFTER, refused, init_bash_feature = __esm({
   "lib/bash-feature.js"() {
     LEADING_COMMENT_RE = /^(\s*#[^\n]*(\n|$))+/, CD_PREAMBLE_RE = /^cd\s+\S+\s*(?:&&|;)\s*/, ECHO_PREAMBLE_RE = /^echo\s+("[^"$`\\\n]*"|'[^'\n]*'|[^\s"'$`;&|<>]+)\s*(?:&&|;)\s*/, FN_PREAMBLE_RE = /^fn\w+\s*&&\s*/;
     SED_LINE_DROP_RE = /^sed\s+-n\s+(?:-e\s+)?(['"]?)[\d,$p;\s]+\1$/;
+    CONTINUING = /* @__PURE__ */ new Set(["&&", "||", "|"]), COMMENT_AFTER = /[ \t|;]/u, refused = (reason, operator) => ({ ok: !1, reason, ...operator === void 0 ? {} : { operator } });
+  }
+});
+
+// .claude-plugin/plugin.json
+var plugin_default, init_plugin = __esm({
+  ".claude-plugin/plugin.json"() {
+    plugin_default = {
+      name: "session-watcher",
+      description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off by command without rewriting it.",
+      version: "0.13.2",
+      author: {
+        name: "nomad"
+      },
+      homepage: "https://github.com/nomadop/session-watcher",
+      repository: "https://github.com/nomadop/session-watcher",
+      license: "MIT",
+      mcpServers: {
+        "session-watcher": {
+          command: "node",
+          args: [
+            "${CLAUDE_PLUGIN_ROOT}/dist/index.js"
+          ]
+        }
+      },
+      keywords: [
+        "claude-code",
+        "long-running-sessions",
+        "context-management",
+        "session-handoff",
+        "context-cost",
+        "dashboard",
+        "statusline",
+        "mcp"
+      ]
+    };
+  }
+});
+
+// lib/plugin-id.js
+var PLUGIN_ID, init_plugin_id = __esm({
+  "lib/plugin-id.js"() {
+    init_plugin();
+    PLUGIN_ID = plugin_default.name;
   }
 });
 
 // lib/resource-key.js
-var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, defaultTierOf, SCORE_TIERS, init_resource_key = __esm({
+var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, HANDOFF_SKILL, LOAD_SKILL, isHandoffOwnSkillKey, defaultTierOf, SCORE_TIERS, init_resource_key = __esm({
   "lib/resource-key.js"() {
-    SKILL_RESOURCE_PREFIX = "skill:", isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX), skillKeyOf = (name) => `${SKILL_RESOURCE_PREFIX}${name}`, skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length), defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A", SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
+    SKILL_RESOURCE_PREFIX = "skill:", isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX), skillKeyOf = (name) => `${SKILL_RESOURCE_PREFIX}${name}`, skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length), HANDOFF_SKILL = "sw-handoff", LOAD_SKILL = "sw-load", isHandoffOwnSkillKey = (resourceKey, canonicalSkillName3) => isSkillKey(resourceKey) && [HANDOFF_SKILL, LOAD_SKILL].includes(canonicalSkillName3(skillNameOf(resourceKey))), defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A", SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
   }
 });
 
@@ -1777,6 +1873,10 @@ function residualIdentity(name, input) {
   }
   return name.startsWith(MCP_PREFIX) ? { groupKey: mcpDisplay(name), kind: "mcp", detail: "" } : { groupKey: name, kind: "tool", detail: "" };
 }
+function canonicalSkillName(name) {
+  let own2 = `${PLUGIN_ID}:`;
+  return name.startsWith(own2) ? name.slice(own2.length) : name;
+}
 function isLoadHandoffTool(name) {
   return name.endsWith("load_handoff");
 }
@@ -1803,12 +1903,14 @@ function interpretTaskNotification(observation) {
 var MCP_PREFIX, TASK_ID_RE, TASK_SUMMARY_RE, AGENT_FINISHED_RE, TASK_ID_PREFIX_CHARS, claudeCodeToolEvidenceProfile, init_tool_evidence_profile = __esm({
   "lib/harness/claude-code/tool-evidence-profile.js"() {
     init_bash_feature();
+    init_plugin_id();
     init_resource_key();
     init_token_estimate();
     MCP_PREFIX = "mcp__", TASK_ID_RE = /<task-id>([^<]+)<\/task-id>/, TASK_SUMMARY_RE = /<summary>([^<]*)<\/summary>/, AGENT_FINISHED_RE = /^Agent "(.+)" finished$/, TASK_ID_PREFIX_CHARS = 8;
     claudeCodeToolEvidenceProfile = {
       residualIdentity,
       isLoadHandoffTool,
+      canonicalSkillName,
       nonFileResource,
       skillPayloadCounts,
       interpretTaskNotification
@@ -2203,9 +2305,9 @@ var ZSTD_MAGIC, GZIP_MAGIC, init_log_frames = __esm({
 });
 
 // lib/measurement/usage.js
-var stockOf, uncachedOf, init_usage = __esm({
+var stockOf, init_usage = __esm({
   "lib/measurement/usage.js"() {
-    stockOf = ({ input, cacheRead, cacheWrite }) => input + cacheRead + cacheWrite, uncachedOf = ({ input, cacheWrite }) => input + cacheWrite;
+    stockOf = ({ input, cacheRead, cacheWrite }) => input + cacheRead + cacheWrite;
   }
 });
 
@@ -2502,8 +2604,13 @@ var REMINDER_CLOSE, ESCAPED_CLOSE, escapeReminder, init_system_reminder = __esm(
 });
 
 // lib/inner-seal/state-block.js
-var init_state_block = __esm({
+var STATE_WORDING, STATE_GUIDANCE, init_state_block = __esm({
   "lib/inner-seal/state-block.js"() {
+    STATE_WORDING = {
+      heading: () => "Session state:",
+      unchanged: "unchanged since last shown",
+      empty: "(empty)"
+    }, STATE_GUIDANCE = `The latest \`${STATE_WORDING.heading()}\` block in this conversation shows each value as of the point it stands at. Take a value from it instead of running the tool or command its line names; run that tool or command when the task needs a value the block does not show, or when a call after the block changed it.`;
   }
 });
 
@@ -21104,7 +21211,7 @@ var require_vary = __commonJS({
 var require_response = __commonJS({
   "node_modules/express/lib/response.js"(exports, module) {
     "use strict";
-    var Buffer2 = require_safe_buffer().Buffer, contentDisposition = require_content_disposition(), createError = require_http_errors(), deprecate = require_depd()("express"), encodeUrl = require_encodeurl(), escapeHtml = require_escape_html(), http = __require("http"), isAbsolute3 = require_utils2().isAbsolute, onFinished = require_on_finished(), path = __require("path"), statuses = require_statuses(), merge = require_utils_merge(), sign2 = require_cookie_signature().sign, normalizeType = require_utils2().normalizeType, normalizeTypes = require_utils2().normalizeTypes, setCharset = require_utils2().setCharset, cookie = require_cookie(), send = require_send(), extname3 = path.extname, mime = send.mime, resolve4 = path.resolve, vary = require_vary(), res = Object.create(http.ServerResponse.prototype);
+    var Buffer2 = require_safe_buffer().Buffer, contentDisposition = require_content_disposition(), createError = require_http_errors(), deprecate = require_depd()("express"), encodeUrl = require_encodeurl(), escapeHtml = require_escape_html(), http = __require("http"), isAbsolute4 = require_utils2().isAbsolute, onFinished = require_on_finished(), path = __require("path"), statuses = require_statuses(), merge = require_utils_merge(), sign2 = require_cookie_signature().sign, normalizeType = require_utils2().normalizeType, normalizeTypes = require_utils2().normalizeTypes, setCharset = require_utils2().setCharset, cookie = require_cookie(), send = require_send(), extname3 = path.extname, mime = send.mime, resolve4 = path.resolve, vary = require_vary(), res = Object.create(http.ServerResponse.prototype);
     module.exports = res;
     var charsetRegExp = /;\s*charset\s*=/;
     res.status = function(code) {
@@ -21162,7 +21269,7 @@ var require_response = __commonJS({
         throw new TypeError("path argument is required to res.sendFile");
       if (typeof path2 != "string")
         throw new TypeError("path must be a string to res.sendFile");
-      if (typeof options == "function" && (done = options, opts = {}), !opts.root && !isAbsolute3(path2))
+      if (typeof options == "function" && (done = options, opts = {}), !opts.root && !isAbsolute4(path2))
         throw new TypeError("path must be absolute or specify root to res.sendFile");
       var pathname = encodeURI(path2), file = send(req, pathname, opts);
       sendfile(res2, file, opts, function(err) {
@@ -22701,7 +22808,7 @@ var HISTORY_TOKEN_BUDGET, HISTORY_QUERY_LITERALS, CARRIER_TOKEN_BUDGET, CJK_WEIG
   "lib/turn-history-budget.js"() {
     init_constants();
     init_token_estimate();
-    HISTORY_TOKEN_BUDGET = 5e3, HISTORY_QUERY_LITERALS = 8, CARRIER_TOKEN_BUDGET = 2e3;
+    HISTORY_TOKEN_BUDGET = 3e3, HISTORY_QUERY_LITERALS = 8, CARRIER_TOKEN_BUDGET = 2e3;
     CJK_WEIGHT = DEFAULT_CTP.ascii / DEFAULT_CTP.cjk;
     CJK_ONE = new RegExp(CJK_RE.source);
   }
@@ -23304,24 +23411,24 @@ function settleKeywords(base, { items }, reasonOf) {
       outcomes.push({ refused: [item.refusal] });
       continue;
     }
-    let refused = [], target = byKey.get(item.key), literals = target ? target.literals : [];
+    let refused2 = [], target = byKey.get(item.key), literals = target ? target.literals : [];
     for (let entry of item.entries) {
       if (entry.refusal) {
-        refused.push(entry.refusal);
+        refused2.push(entry.refusal);
         continue;
       }
       let reason = reasonOf(entry.literal);
       if (reason !== null) {
-        refused.push({ topic: item.topic, literal: entry.literal, reason });
+        refused2.push({ topic: item.topic, literal: entry.literal, reason });
         continue;
       }
       literals.push(entry.literal), added += 1, target === void 0 && (target = { topic: item.topic, literals }, table.push(target), byKey.set(item.key, target));
     }
-    outcomes.push({ refused, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
+    outcomes.push({ refused: refused2, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
   }
   let rejected = [], announced = /* @__PURE__ */ new Set();
-  for (let { refused, key, topic, sent } of outcomes)
-    rejected.push(...refused), sent && !byKey.has(key) && !announced.has(key) && (announced.add(key), rejected.push({ topic, reason: KEYWORD_REASONS.topicNotStored }));
+  for (let { refused: refused2, key, topic, sent } of outcomes)
+    rejected.push(...refused2), sent && !byKey.has(key) && !announced.has(key) && (announced.add(key), rejected.push({ topic, reason: KEYWORD_REASONS.topicNotStored }));
   return { table, added, rejected };
 }
 async function proveKeywords({ reader, literals }) {
@@ -24641,17 +24748,19 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         createRecallProjection: createRecallProjection2 = null,
         modelPolicyFor: modelPolicyFor2,
         resourceKeysOf = null,
+        canonicalSkillName: canonicalSkillName3 = null,
         selectLines = null,
         readText = null,
         persistResourceScores = !1,
         readWalletCadence = null,
         onBudgetRestamp = null,
+        onSurface = null,
         now = () => Date.now()
       } = {}) {
         invariant2(store !== null && typeof store == "object", "store is required"), invariant2(dialogueProjection !== null && typeof dialogueProjection == "object", "dialogueProjection is required"), invariant2(
           dialogueSource !== null && typeof dialogueSource == "object" && typeof dialogueSource.read == "function",
           "dialogueSource is required and exposes read"
-        ), invariant2(handoffComposition !== null && typeof handoffComposition == "object", "handoffComposition is required"), invariant2(typeof loaderVersion == "string" && loaderVersion.length > 0, "loaderVersion is required"), invariant2(typeof turnNotesRoot == "string" && turnNotesRoot.length > 0, "turnNotesRoot is required and has no fallback"), invariant2(typeof createEngine == "function", "createEngine must be a function"), invariant2(typeof createMeasurementProjection2 == "function", "createMeasurementProjection must be a function"), invariant2(typeof createSurfaceProjection2 == "function", "createSurfaceProjection must be a function"), invariant2(createRecallProjection2 === null || typeof createRecallProjection2 == "function", "createRecallProjection must be a function"), invariant2(typeof modelPolicyFor2 == "function", "modelPolicyFor must be a function"), invariant2(resourceKeysOf === null || typeof resourceKeysOf == "function", "resourceKeysOf must be a function"), invariant2(selectLines === null || typeof selectLines == "function", "selectLines must be a function"), invariant2(readText === null || typeof readText == "function", "readText must be a function"), invariant2(readWalletCadence === null || typeof readWalletCadence == "function", "readWalletCadence must be a function"), invariant2(onBudgetRestamp === null || typeof onBudgetRestamp == "function", "onBudgetRestamp must be a function"), invariant2(typeof now == "function", "now must be a function"), this._projectId = projectId, this._projectRoot = projectRoot, this._turnNotesRoot = turnNotesRoot, this._loaderVersion = loaderVersion, this._store = store, this._dialogueSource = dialogueSource, this._dialogueProjection = dialogueProjection, this._handoff = handoffComposition, this._createEngine = createEngine, this._createProjection = createMeasurementProjection2, this._createSurface = createSurfaceProjection2, this._createRecall = createRecallProjection2, this._modelPolicyFor = modelPolicyFor2, this._resourceKeysOf = resourceKeysOf, this._selectLines = selectLines, this._readText = readText, this._now = now, this._persistResourceScores = persistResourceScores === !0, this._readWalletCadence = readWalletCadence, this._onBudgetRestamp = onBudgetRestamp, this._startMs = now(), this._sessionId = sessionId, this._sourceLocator = sourceLocator, this._hasObservedSource = !1, this._streamRevision = 0, this._qualifiedCalls = null, this._applying = !1, this._prepared = null, this._liveMark = !1, this._epochStart = null, this._scoreSnapshot = null, this._scoresLoaded = !1, this._walletCadence = null, this._readings = /* @__PURE__ */ new Map(), this._surface = null, this._surfaceView = null, this._surfaceDown = !1, this._recall = createRecallProjection2 === null ? null : createRecallProjection2(), this._resolveModelPolicy = (modelId) => readPolicy(this._modelPolicyFor, modelId) ?? readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null), this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy }), this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings), this._installSurface(this._newSurface(this._sourceLocator, this._sessionId)), this._surfaceView = this._surface.current();
+        ), invariant2(handoffComposition !== null && typeof handoffComposition == "object", "handoffComposition is required"), invariant2(typeof loaderVersion == "string" && loaderVersion.length > 0, "loaderVersion is required"), invariant2(typeof turnNotesRoot == "string" && turnNotesRoot.length > 0, "turnNotesRoot is required and has no fallback"), invariant2(typeof createEngine == "function", "createEngine must be a function"), invariant2(typeof createMeasurementProjection2 == "function", "createMeasurementProjection must be a function"), invariant2(typeof createSurfaceProjection2 == "function", "createSurfaceProjection must be a function"), invariant2(createRecallProjection2 === null || typeof createRecallProjection2 == "function", "createRecallProjection must be a function"), invariant2(typeof modelPolicyFor2 == "function", "modelPolicyFor must be a function"), invariant2(resourceKeysOf === null || typeof resourceKeysOf == "function", "resourceKeysOf must be a function"), invariant2(canonicalSkillName3 === null || typeof canonicalSkillName3 == "function", "canonicalSkillName must be a function"), invariant2(selectLines === null || typeof selectLines == "function", "selectLines must be a function"), invariant2(readText === null || typeof readText == "function", "readText must be a function"), invariant2(readWalletCadence === null || typeof readWalletCadence == "function", "readWalletCadence must be a function"), invariant2(onBudgetRestamp === null || typeof onBudgetRestamp == "function", "onBudgetRestamp must be a function"), invariant2(onSurface === null || typeof onSurface == "function", "onSurface must be a function"), invariant2(typeof now == "function", "now must be a function"), this._projectId = projectId, this._projectRoot = projectRoot, this._turnNotesRoot = turnNotesRoot, this._loaderVersion = loaderVersion, this._store = store, this._dialogueSource = dialogueSource, this._dialogueProjection = dialogueProjection, this._handoff = handoffComposition, this._createEngine = createEngine, this._createProjection = createMeasurementProjection2, this._createSurface = createSurfaceProjection2, this._createRecall = createRecallProjection2, this._modelPolicyFor = modelPolicyFor2, this._resourceKeysOf = resourceKeysOf, this._canonicalSkillName = canonicalSkillName3 ?? ((name) => name), this._selectLines = selectLines, this._readText = readText, this._now = now, this._persistResourceScores = persistResourceScores === !0, this._readWalletCadence = readWalletCadence, this._onBudgetRestamp = onBudgetRestamp, this._onSurface = onSurface, this._startMs = now(), this._sessionId = sessionId, this._sourceLocator = sourceLocator, this._hasObservedSource = !1, this._streamRevision = 0, this._qualifiedCalls = null, this._applying = !1, this._prepared = null, this._liveMark = !1, this._epochStart = null, this._scoreSnapshot = null, this._scoresLoaded = !1, this._walletCadence = null, this._readings = /* @__PURE__ */ new Map(), this._surface = null, this._surfaceView = null, this._surfaceDown = !1, this._recall = createRecallProjection2 === null ? null : createRecallProjection2(), this._resolveModelPolicy = (modelId) => readPolicy(this._modelPolicyFor, modelId) ?? readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null), this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy }), this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings), this._installSurface(this._newSurface(this._sourceLocator, this._sessionId)), this._surfaceView = this._surface.current();
       }
       // ── Frame application ──────────────────────────────────────────────────────
       /**
@@ -24681,7 +24790,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
        * @returns {{ changed: boolean, diagnostics: object[] }}
        */
       applyHarnessFrame(frame) {
-        return this._checkFrame(frame), this._inFrame(() => this._apply(frame, null));
+        return this._checkFrame(frame), this._inFrame(() => this._apply(frame, null), frame);
       }
       /**
        * Apply one HarnessFrame in two steps, for an input whose points may wait for a symbol grammar that is not loaded yet.
@@ -24697,7 +24806,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
        */
       prepareHarnessFrame(frame) {
         this._checkFrame(frame);
-        let plan = this._inFrame(() => this._prepare(frame));
+        let plan = this._inFrame(() => this._prepare(frame), frame);
         return this._prepared = plan, { wait: plan.wait, commit: () => this._commit(plan) };
       }
       _checkFrame(frame) {
@@ -24713,19 +24822,19 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       // period, so a call made from inside it, by a reader of the Projection or of the valuation, is refused by `_checkFrame` where it is made: the frame being
       // worked on would otherwise be overwritten by one that was staged after it. A throw out of it retires the surface view, for a frame that failed on the way is
       // applied in part. The checks of `_checkFrame` and `_commit` are outside it, where nothing has been touched.
-      _inFrame(run) {
+      _inFrame(run, frame) {
         this._applying = !0;
         try {
           return run();
         } catch (error) {
-          throw this._deactivateSurface(), error;
+          throw this._deactivateSurface("frame", frame, error), error;
         } finally {
           this._applying = !1;
         }
       }
       // The one place a failed frame retires the surface: the view reads as unknown and the increments that follow are refused.
-      _deactivateSurface() {
-        this._surfaceDown = !0, this._surfaceView = UNKNOWN_VIEW;
+      _deactivateSurface(site, frame, error) {
+        this._surfaceDown = !0, this._surfaceView = UNKNOWN_VIEW, this._onSurface?.({ state: "down", site, transition: frame.transition, error });
       }
       /**
        * The view of what the main surface holds as of the last frame applied: a frame is part of it from the moment its application ends, and a frame
@@ -24745,7 +24854,8 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       // A source with a new surface takes increments again. The view readers see is not touched: a frame's application publishes it when it ends (`_apply`),
       // so a reader inside the application of a rebuild still sees the view before it, an unknown one of a source whose frame failed included.
       _installSurface(surface) {
-        this._surface = surface, this._surfaceDown = !1;
+        let restored = this._surfaceDown;
+        this._surface = surface, this._surfaceDown = !1, restored && this._onSurface?.({ state: "restored" });
       }
       // The session a frame's batches bind: a rotate's own, else the source's.
       _sessionOf(frame) {
@@ -24791,14 +24901,14 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         }), plan.deferrals.length > 0 && (plan.wait = Promise.all(plan.deferrals.map(({ wait }) => wait())).then(() => {
           plan.settled = !0;
         }, (error) => {
-          throw this._prepared === plan && (this._prepared = null, this._deactivateSurface()), error;
+          throw this._prepared === plan && (this._prepared = null, this._deactivateSurface("grammar", plan.frame, error)), error;
         })), plan;
       }
       _commit(plan) {
         return invariant2(this._prepared === plan, "this is not the frame prepared"), invariant2(plan.wait === null || plan.settled === !0, "the wait of the prepared frame has not settled"), this._prepared = null, this._inFrame(() => {
           for (let { settle } of plan.deferrals) settle();
           return this._apply(plan.frame, plan);
-        });
+        }, plan.frame);
       }
       // The one application of a frame behind both entries: `plan` is null for a frame applied at once, whose observations are projected as the
       // Engine takes them, else the plan `_prepare` made of it. Both entries run it inside `_inFrame`.
@@ -25223,13 +25333,13 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       }
       // ── Handoff operations ─────────────────────────────────────────────────────
       // What the tiers in force keep, as the next session will read it: each non-N file read once from the Working Tree now, with
-      // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A; and
+      // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A, bar the handoff's own (`isHandoffOwnSkillKey`, by the harness's canonical name of the skill), which no handoff keeps and whose tokens the contribution leaves out; and
       // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
       // moved since that point, so the selection and the contribution can differ.
       // Only the resources the surface view holds count, in the selection and in the contribution alike: a file the view holds at no line is not held, and a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
       // `held` is the view of an earlier point of the log (a pause's cut, `surfaceAt` of the composition), else the one the last applied frame left; one that is unknown throws (`_readableView`).
       _keptByTiers(held = null) {
-        let view = this._readableView(held ?? this._surfaceView), lines = view.heldPaths(), heldSkills = view.heldSkills(), inView = (key) => isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : (lines.get(key)?.length ?? 0) > 0, files = [], skills = [];
+        let view = this._readableView(held ?? this._surfaceView), lines = view.heldPaths(), heldSkills = view.heldSkills(), inView = (key) => !isHandoffOwnSkillKey(key, this._canonicalSkillName) && (isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : (lines.get(key)?.length ?? 0) > 0), files = [], skills = [];
         for (let { key, kind, tier } of this._engine.scoreCandidates()) {
           if (tier === "N" || !inView(key)) continue;
           if (kind === "skill") {
@@ -25560,14 +25670,13 @@ function createPathFold({ dead, R, selector }) {
       let B2 = baselineOf(dead, carried, selector), x = frame.L / B2, E = frame.p === void 0 ? null : frame.p * Math.min(frame.S, B2);
       if (prev === null)
         return absorb(frame, calls, E), prev = { B: B2, g: rate(), gPhys: physicalRate(), L: frame.L, ordinal: frame.mainCallOrdinal }, { seq: frame.seq, bDefault: B2, x, u: 0, pp: null, mf: null, mfLocal: null, br: null, deltaW: null };
-      let slots = calls - (frame.recall?.priced ?? 0);
       u += calls * Math.sqrt(prev.g / (2 * R * prev.B));
-      let V = Math.sqrt(2 * R * prev.B * prev.g), lambdaHere = calls * V, fixedHere = slots * (prev.B + R * prev.gPhys);
+      let V = Math.sqrt(2 * R * prev.B * prev.g), lambdaHere = calls * V, fixedHere = calls * (prev.B + R * prev.gPhys);
       lambda += lambdaHere, F += fixedHere;
       let mfLocal = lambdaHere > 0 ? lambdaHere / (fixedHere + lambdaHere) : 0, pp = u > 0 ? (u - 1) * (u - 1) / (2 * u) : null, mf = lambda > 0 ? lambda / (F + lambda) : 0, br = pp === null ? null : mf * pp, deltaW = null;
       if (prev.B > 0) {
         let rPrev = computeFullCarryBurnRate({ L_read: prev.L, B_post: prev.B, B_rebuild: prev.B, cRatio: R }), rNow = computeFullCarryBurnRate({ L_read: frame.L, B_post: B2, B_rebuild: prev.B, cRatio: R });
-        deltaW = slots * (0.5 * (rPrev + rNow)) + (frame.recall?.net ?? 0) / (R * prev.B);
+        deltaW = calls * (0.5 * (rPrev + rNow));
       }
       return absorb(frame, calls, E), prev = { B: B2, g: rate(), gPhys: physicalRate(), L: frame.L, ordinal: frame.mainCallOrdinal }, { seq: frame.seq, bDefault: B2, x, u, pp, mf, mfLocal, br, deltaW };
     }
@@ -25835,7 +25944,7 @@ function diagnostic2(code, message) {
 }
 function createMeasurementEngine({ resolveModelPolicy } = {}) {
   invariant4(typeof resolveModelPolicy == "function", "resolveModelPolicy must be a function");
-  let segmentSeq = 0, turnSeq = 0, pendingTurn = !1, foldedSeq = 0, calls = [], origin = originOf(), epochModel = null, latestMeasuredModel = null, epochPolicy = null, stepsById = /* @__PURE__ */ new Map(), segmentSteps = [], pendingResiduals = [], gEma = null, ledger = createResidentLedger(), dead = 0, sessionFloor = 0, settlementCursor = null, deferred = { total: 0, byPath: /* @__PURE__ */ new Map() }, resourceGrowth = /* @__PURE__ */ new Map(), tiers = /* @__PURE__ */ new Map(), frames = [], heldRecall = null, recordedTokens = /* @__PURE__ */ new Map(), pendingFileValues = /* @__PURE__ */ new Map(), recordedFileValues = /* @__PURE__ */ new Map(), defaultFold = null, segmentStartTurn = 0, segmentOutputSum = 0, segmentUsageCount = 0, segmentInputSum = 0, segmentFirstTs = null, segmentLastTs = null, segmentLPeak = 0, segmentGMin = 1 / 0;
+  let segmentSeq = 0, turnSeq = 0, pendingTurn = !1, foldedSeq = 0, calls = [], origin = originOf(), epochModel = null, latestMeasuredModel = null, epochPolicy = null, stepsById = /* @__PURE__ */ new Map(), segmentSteps = [], pendingResiduals = [], gEma = null, ledger = createResidentLedger(), dead = 0, sessionFloor = 0, settlementCursor = null, deferred = { total: 0, byPath: /* @__PURE__ */ new Map() }, resourceGrowth = /* @__PURE__ */ new Map(), tiers = /* @__PURE__ */ new Map(), frames = [], recordedTokens = /* @__PURE__ */ new Map(), pendingFileValues = /* @__PURE__ */ new Map(), recordedFileValues = /* @__PURE__ */ new Map(), defaultFold = null, segmentStartTurn = 0, segmentOutputSum = 0, segmentUsageCount = 0, segmentInputSum = 0, segmentFirstTs = null, segmentLastTs = null, segmentLPeak = 0, segmentGMin = 1 / 0;
   function originOf() {
     return { calls: calls.length, turnSeq, pendingTurn, foldedSeq };
   }
@@ -25843,7 +25952,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     segmentSeq += 1, resetEpoch(), origin = originOf();
   }
   function resetEpoch() {
-    epochModel = null, latestMeasuredModel = null, epochPolicy = null, stepsById = /* @__PURE__ */ new Map(), segmentSteps = [], pendingResiduals = [], gEma = G_FLOOR, ledger = createResidentLedger(), dead = 0, sessionFloor = 0, settlementCursor = null, deferred = { total: 0, byPath: /* @__PURE__ */ new Map() }, resourceGrowth = /* @__PURE__ */ new Map(), tiers = /* @__PURE__ */ new Map(), frames = [], heldRecall = null, recordedTokens = /* @__PURE__ */ new Map(), pendingFileValues = /* @__PURE__ */ new Map(), recordedFileValues = /* @__PURE__ */ new Map(), defaultFold = null, segmentStartTurn = turnSeq, segmentOutputSum = 0, segmentUsageCount = 0, segmentInputSum = 0, segmentFirstTs = null, segmentLastTs = null, segmentLPeak = 0, segmentGMin = 1 / 0;
+    epochModel = null, latestMeasuredModel = null, epochPolicy = null, stepsById = /* @__PURE__ */ new Map(), segmentSteps = [], pendingResiduals = [], gEma = G_FLOOR, ledger = createResidentLedger(), dead = 0, sessionFloor = 0, settlementCursor = null, deferred = { total: 0, byPath: /* @__PURE__ */ new Map() }, resourceGrowth = /* @__PURE__ */ new Map(), tiers = /* @__PURE__ */ new Map(), frames = [], recordedTokens = /* @__PURE__ */ new Map(), pendingFileValues = /* @__PURE__ */ new Map(), recordedFileValues = /* @__PURE__ */ new Map(), defaultFold = null, segmentStartTurn = turnSeq, segmentOutputSum = 0, segmentUsageCount = 0, segmentInputSum = 0, segmentFirstTs = null, segmentLastTs = null, segmentLPeak = 0, segmentGMin = 1 / 0;
   }
   function readModelPolicy(raw) {
     if (raw === null || typeof raw != "object") return null;
@@ -25877,7 +25986,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     return JSON.stringify(parts);
   }
   let tierIn = (scores, resourceKey) => scores.get(resourceKey) ?? defaultTierOf(resourceKey);
-  function recordFrame(step, growth, mainCallOrdinal, recall, p) {
+  function recordFrame(step, growth, mainCallOrdinal, p) {
     let resourceTokens = /* @__PURE__ */ new Map(), totals = ledger.residentTotals(), present = /* @__PURE__ */ new Set();
     for (let { resourceKey, tokens } of totals)
       present.add(resourceKey), recordedTokens.get(resourceKey) !== tokens && (resourceTokens.set(resourceKey, tokens), recordedTokens.set(resourceKey, tokens));
@@ -25896,7 +26005,6 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       resourceTokens,
       mainCallOrdinal,
       S: stockOf(step.usage),
-      ...recall === null ? {} : { recall },
       ...p === null ? {} : { p },
       ...fileValues.length === 0 ? {} : { fileValues }
     };
@@ -25965,12 +26073,6 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     for (let key of USAGE_KEYS)
       invariant4(isTokenCount2(raw[key]), `step usage ${key} must be a non-negative finite number`);
     return { input: raw.input, output: raw.output, cacheRead: raw.cacheRead, cacheWrite: raw.cacheWrite };
-  }
-  function readRecall(raw) {
-    return raw === void 0 ? null : (invariant4(raw !== null && typeof raw == "object", "step recall must be an object"), invariant4(Number.isSafeInteger(raw.priced) && raw.priced >= 0, "step recall count must be a non-negative integer"), invariant4(isTokenCount2(raw.net), "step recall net must be a non-negative finite number"), { priced: raw.priced, net: raw.net });
-  }
-  function mergedRecall(held, recall) {
-    return held === null || recall === null ? held ?? recall : { priced: held.priced + recall.priced, net: held.net + recall.net };
   }
   function readShare(raw) {
     return raw === void 0 ? null : (invariant4(typeof raw == "number" && raw >= 0 && raw <= 1, "step share must be a number between 0 and 1"), raw);
@@ -26099,9 +26201,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       epochCalls: record.epochCalls,
       stamp: null
     };
-    stepsById.set(step.id, step), segmentSteps.push(step), calls.push(step), segmentOutputSum += usage.output, segmentUsageCount += 1, segmentInputSum += usage.input, Number.isFinite(timestamp) && (segmentFirstTs === null && (segmentFirstTs = timestamp), segmentLastTs = timestamp), updateSegmentExtrema(L);
-    let recall = mergedRecall(heldRecall, readRecall(record.recall));
-    totalStock > 0 ? (settlementCursor = { L, totalStock, residentTotal, resourceTotals: new Map(totals.map((t) => [t.resourceKey, t.tokens])) }, heldRecall = null, stampNewFrame(step, recordFrame(step, growth, record.mainCallOrdinal, recall, share))) : heldRecall = recall, result.newCalls += 1;
+    stepsById.set(step.id, step), segmentSteps.push(step), calls.push(step), segmentOutputSum += usage.output, segmentUsageCount += 1, segmentInputSum += usage.input, Number.isFinite(timestamp) && (segmentFirstTs === null && (segmentFirstTs = timestamp), segmentLastTs = timestamp), updateSegmentExtrema(L), totalStock > 0 && (settlementCursor = { L, totalStock, residentTotal, resourceTotals: new Map(totals.map((t) => [t.resourceKey, t.tokens])) }, stampNewFrame(step, recordFrame(step, growth, record.mainCallOrdinal, share))), result.newCalls += 1;
   }
   function ingestStep(record, result) {
     invariant4(typeof record.id == "string" && record.id.length > 0, "step id must be a non-empty string");
@@ -26579,7 +26679,7 @@ function createMeasurementProjection({
     lazyValues === null || valueFiles !== void 0 && typeof lazyValues.warm == "function" && typeof lazyValues.prepare == "function",
     "lazyValues must be { warm, prepare } beside valueFiles"
   );
-  let sidecarByStepId = /* @__PURE__ */ new Map(), projectedBoundaries = 0, mainCalls = 0, recallSince = { priced: 0, net: 0 }, share = null, pending = null, touched = /* @__PURE__ */ new Map(), usageIds = /* @__PURE__ */ new Set(), epochCtp = null;
+  let sidecarByStepId = /* @__PURE__ */ new Map(), projectedBoundaries = 0, mainCalls = 0, share = null, pending = null, touched = /* @__PURE__ */ new Map(), usageIds = /* @__PURE__ */ new Set(), epochCtp = null;
   function endEpoch() {
     touched = /* @__PURE__ */ new Map(), usageIds = /* @__PURE__ */ new Set(), epochCtp = null;
   }
@@ -26588,8 +26688,8 @@ function createMeasurementProjection({
   }
   function commitPending() {
     if (pending === null) return;
-    let { verdict, recall } = pending;
-    (verdict === "pure" || verdict === "other") && (share = (1 - RECALL_SHARE_ALPHA) * (share ?? 0) + (verdict === "pure" ? RECALL_SHARE_ALPHA : 0)), Number.isFinite(recall?.net) && recall.net >= 0 && (recallSince = { priced: recallSince.priced + 1, net: recallSince.net + recall.net });
+    let { verdict } = pending;
+    (verdict === "pure" || verdict === "other") && (share = (1 - RECALL_SHARE_ALPHA) * (share ?? 0) + (verdict === "pure" ? RECALL_SHARE_ALPHA : 0));
   }
   function takeFacts() {
     let facts = sidecarByStepId;
@@ -26697,15 +26797,14 @@ function createMeasurementProjection({
         records.push({ type: "turn-boundary" });
         break;
       case "main-call":
-        commitPending(), mainCalls += 1, pending = { seq: observation.sourceOrdinal, verdict: null, recall: null };
+        commitPending(), mainCalls += 1, pending = { seq: observation.sourceOrdinal, verdict: null };
         break;
       case "usage": {
         if (!usageIds.has(observation.messageId) && (usageIds.add(observation.messageId), usageIds.size === 1 && (epochCtp = context.resolveModelPolicy(observation.model ?? null).ctp), valueFiles && touched.size > 0)) {
           let stated = fileValuesOf(touched, frameCtx);
           touched = /* @__PURE__ */ new Map(), stated !== null && records.push(stated);
         }
-        let recall = recallSince;
-        recallSince = { priced: 0, net: 0 }, records.push({
+        records.push({
           type: "step",
           id: observation.messageId,
           model: observation.model ?? null,
@@ -26718,7 +26817,6 @@ function createMeasurementProjection({
           },
           mainCallOrdinal: mainCalls,
           ...observation.epochCalls === void 0 ? {} : { epochCalls: observation.epochCalls },
-          ...recall.priced > 0 ? { recall } : {},
           ...share === null ? {} : { p: share }
         });
         break;
@@ -26749,7 +26847,7 @@ function createMeasurementProjection({
         projectRestatement(fact, records);
         break;
       case "recall":
-        pending !== null && fact.seq === pending.seq && (pending = { seq: pending.seq, verdict: fact.verdict ?? null, recall: fact.recall ?? null });
+        pending !== null && fact.seq === pending.seq && (pending = { seq: pending.seq, verdict: fact.verdict ?? null });
         break;
       default:
         break;
@@ -26863,7 +26961,7 @@ function createResolver({ path, homeDir }) {
 function createNodeWorkingTree({ path, homeDir, cacheEntries, cacheChars } = {}) {
   let resolve4 = createResolver({ path, homeDir });
   requireBound("cacheEntries", cacheEntries), requireBound("cacheChars", cacheChars);
-  let cache = /* @__PURE__ */ new Map(), cachedChars = 0, orNull2 = (attempt) => {
+  let cache = /* @__PURE__ */ new Map(), cachedChars = 0, orNull = (attempt) => {
     try {
       return attempt();
     } catch {
@@ -26882,11 +26980,11 @@ function createNodeWorkingTree({ path, homeDir, cacheEntries, cacheChars } = {})
   }
   return {
     resolve: resolve4,
-    stat: (file) => orNull2(() => {
+    stat: (file) => orNull(() => {
       let st = statSync3(file);
       return { size: st.size, isFile: st.isFile() };
     }),
-    readText: (file) => orNull2(() => {
+    readText: (file) => orNull(() => {
       let st = statSync3(file);
       if (!st.isFile()) return null;
       let hit = cache.get(file);
@@ -27012,12 +27110,13 @@ function createFileValuation({ tree, symbols, limits, thresholds, onDiagnostic }
      * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read, which are the lines
      * of the rendering its value prices: none at N, every usable attributed line at A, and the fill's at R, S and B, an empty list where
      * the fill takes none. Null where the file has no usable attributed line, whatever the tier. A needs no tree, and R, S and B wait for
-     * none: with the tree not to be had now they select as a file with no tree. Nothing is read here, and none is stored.
+     * none: with the tree not to be had now they select as a file with no tree. A `threshold`, in the unit of `thresholds`, selects the
+     * fill at that threshold whatever `tier` is, N and A included, which are not fills. Nothing is read here, and none is stored.
      * @returns {?number[]}
      */
-    selectedLinesOf({ resourceKey, text, lines, tier }) {
+    selectedLinesOf({ resourceKey, text, lines, tier, threshold }) {
       let evidence = evidenceOf({ resourceKey, text, lines });
-      return evidence === null ? null : tier === "N" ? [] : tier === "A" ? evidence.usable : filled(evidence, modelOf(evidence, deps), thresholds[tier]);
+      return evidence === null ? null : threshold !== void 0 ? filled(evidence, modelOf(evidence, deps), threshold) : tier === "N" ? [] : tier === "A" ? evidence.usable : filled(evidence, modelOf(evidence, deps), thresholds[tier]);
     }
   };
 }
@@ -27712,7 +27811,7 @@ var package_default, init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.13.1",
+      version: "0.13.2",
       description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
       type: "module",
       license: "MIT",
@@ -45224,7 +45323,7 @@ function keywordSectionOf({ table, nextTask, group }) {
 async function carrierRegionOf(reader) {
   let index = reader.members.length - 1, member = reader.members[index], { blocks, userRows } = await reader.blocksOf(index);
   if (blocks.length === 0 || blocks[0].unavailable) return null;
-  let stored = new Set(userRows), candidates = (await reader.carrierRows()).filter((row) => admitsTurn(member, row.time) && !(row.user && stored.has(row.seq))), linesOf2 = (row) => row.user ? rowLines({ address: formatAddress(member.label, row.seq), kind: "U", text: row.text }) : noteLines(row.text), taken = [];
+  let stored = new Set(userRows), interval = await reader.intervalOf(index), candidates = (await reader.carrierRows()).filter((row) => admitsTurn(member, row.time) && row.seqs.every((seq) => holdsRow(interval, seq)) && !(row.user && stored.has(row.seq))), linesOf2 = (row) => row.user ? rowLines({ address: formatAddress(member.label, row.seq), kind: "U", text: row.text }) : noteLines(row.text), taken = [];
   for (let i = candidates.length - 1; i >= 0 && coveringBlock(blocks, candidates[i].seq) !== null; i--) {
     let next = [candidates[i], ...taken];
     if (estimateTextTokens(next.flatMap(linesOf2).join(`
@@ -45256,6 +45355,7 @@ var HISTORY_NOTES_WORDS, logRow, blockItem, LOAD_PAGE_NOTICE, storedText, init_h
     init_history_range();
     init_history_render();
     init_history_topics();
+    init_member_rows();
     init_topic_directory();
     init_turn_history_budget();
     init_turn();
@@ -45562,18 +45662,18 @@ var TURN_NOTICE, init_turn_recovery = __esm({
 
 // lib/inner-seal/seal-chain.js
 function createSealChain() {
-  let attempts = /* @__PURE__ */ new Map(), callAttempt = /* @__PURE__ */ new Map(), epoch = 0, seal = null;
+  let attempts = /* @__PURE__ */ new Map(), callAttempt = /* @__PURE__ */ new Map(), epoch = 0;
   function push({ seq, epochStart, attempt, call, commit }) {
-    if (epochStart === !0 && (seal = null), attempt !== void 0 && attempts.set(seq, { epoch, ratio: attempt.ratio ?? null, callSeq: null }), call !== void 0) {
+    if (attempt !== void 0 && attempts.set(seq, { epoch, callSeq: null }), call !== void 0) {
       let named = attempts.get(call.attempt);
       named !== void 0 && (named.callSeq = seq, callAttempt.set(seq, call.attempt));
     }
     let sealed = !1;
     if (commit !== void 0) {
       let holder = attempts.get(callAttempt.get(commit.call));
-      holder !== void 0 && holder.epoch === epoch && holder.callSeq === commit.call && (seal = { carrier: seq, ratio: holder.ratio }, sealed = !0);
+      sealed = holder !== void 0 && holder.epoch === epoch && holder.callSeq === commit.call;
     }
-    return epochStart === !0 && (epoch += 1), { sealed, seal };
+    return epochStart === !0 && (epoch += 1), { sealed };
   }
   return { push };
 }
@@ -45660,11 +45760,18 @@ function judgeOf({ sealed, tools, calls }) {
   let states = tools.map(({ id }) => callRecallOf(calls.get(id)));
   return states.includes("other") || states.length === 0 ? "other" : states.includes("unknown") ? "unknown" : "pure";
 }
-function createRecallJudge() {
-  let seen = /* @__PURE__ */ new Set(), table = emptyTable(), skills = /* @__PURE__ */ new Map(), first, latest, sealed = !1, targetOf = (event, requestSeq) => event !== void 0 && event >= first && event < requestSeq && seen.has(event) ? event : void 0;
+function createRecallJudge({ same } = {}) {
+  let seen = /* @__PURE__ */ new Set(), table = emptyTable(), skills = /* @__PURE__ */ new Map(), stateBlock = /* @__PURE__ */ new Map(), shown = /* @__PURE__ */ new Set(), frozen = stateBlock, named = /* @__PURE__ */ new Map(), first, latest, sealed = !1, targetOf = (event, requestSeq) => event !== void 0 && event >= first && event < requestSeq && seen.has(event) ? event : void 0;
+  function noteState(state) {
+    let items = state?.items !== null && typeof state?.items == "object" && !Array.isArray(state.items) ? Object.entries(state.items) : [], next = /* @__PURE__ */ new Map(), full = [];
+    for (let [key, item] of items)
+      item === null || typeof item != "object" || item.value === void 0 || (item.unchanged === void 0 ? (next.set(key, item.value), full.push(key)) : item.unchanged === !0 && shown.has(key) && next.set(key, item.value));
+    for (let key of full) shown.add(key);
+    stateBlock = next;
+  }
   function open({ seq, request }) {
     let tools = request.calls.map(({ id }) => ({ id }));
-    skills = /* @__PURE__ */ new Map();
+    skills = /* @__PURE__ */ new Map(), frozen = stateBlock, named = /* @__PURE__ */ new Map();
     let calls = new Map(request.calls.map(({ id, event, skill }) => {
       let kind = event !== void 0 ? "event" : skill !== void 0 ? "skill" : "other", call = { kind, target: targetOf(event, seq), dispatched: !1, skipped: !1, resulted: !1, blocked: !1 };
       return kind === "skill" && skills.set(id, skill), (!sealed || kind === "skill" && skillStateOf(table, skill) !== "pruned") && (call.settled = "other"), [id, call];
@@ -45680,10 +45787,18 @@ function createRecallJudge() {
     }
     returned === 0 || none > 0 || pruned === 0 || (call.settled = "recall", call.reads = reads);
   }
+  function settleState(call, naming, { skipped, ok, state }) {
+    let key = naming?.key;
+    if (call.settled = "other", !(naming?.operation !== "read" || skipped === !0 || ok !== !0) && !(state === null || typeof state != "object" || state.key !== key || state.value === void 0 || !frozen.has(key)))
+      try {
+        same(key, frozen.get(key), state.value) === !0 && (call.settled = "recall");
+      } catch {
+      }
+  }
   function settle(call, id, answer) {
     if (call.settled === void 0) {
       if (call.kind === "other")
-        settleReads(call, answer);
+        named.has(id) ? settleState(call, named.get(id), answer) : settleReads(call, answer);
       else if (call.kind === "skill") {
         let name = skills.get(id), recalls = answer.ok === !0 && skillStateOf(table, name) === "pruned";
         call.settled = recalls ? "recall" : "other", recalls && (call.seal = skillSealOf(table, name));
@@ -45691,18 +45806,18 @@ function createRecallJudge() {
     }
   }
   function reset() {
-    seen.clear(), table = emptyTable(), skills = /* @__PURE__ */ new Map(), first = void 0, latest = void 0, sealed = !1;
+    seen.clear(), table = emptyTable(), skills = /* @__PURE__ */ new Map(), stateBlock = /* @__PURE__ */ new Map(), shown = /* @__PURE__ */ new Set(), frozen = stateBlock, named = /* @__PURE__ */ new Map(), first = void 0, latest = void 0, sealed = !1;
   }
   function push(entry) {
     let { seq, request, dispatch, block, result } = entry;
-    entry.epochStart === !0 && reset(), entry.carrier !== void 0 && (table = noteCarrier(table, { ...entry.carrier, seq })), entry.sealed === !0 && (sealed = !0), first ??= seq;
+    entry.epochStart === !0 && reset(), entry.carrier !== void 0 && (table = noteCarrier(table, { ...entry.carrier, seq }), entry.carrier.state !== void 0 && noteState(entry.carrier.state)), entry.sealed === !0 && (sealed = !0), first ??= seq;
     let touched;
     if (request !== void 0)
       latest = open(entry), touched = { sample: latest };
     else if (latest?.sealed === !0) {
       if (dispatch !== void 0 && dispatch.step === latest.step) {
         let call = latest.calls.get(dispatch.callId);
-        call !== void 0 && (call.dispatched = !0), touched = { sample: latest, call };
+        call !== void 0 && (call.dispatched = !0, call.kind === "other" && dispatch.state !== void 0 && named.set(dispatch.callId, dispatch.state)), touched = { sample: latest, call };
       } else if (block !== void 0 && block.step === latest.step) {
         let call = latest.calls.get(block.callId);
         call !== void 0 && (call.blocked = !0), touched = { sample: latest, call };
@@ -45713,7 +45828,7 @@ function createRecallJudge() {
     }
     return seen.add(seq), touched;
   }
-  return { push, reset };
+  return { push, reset, table: () => table };
 }
 var isInitiated, init_recall_judge = __esm({
   "lib/recall-judge.js"() {
@@ -45722,89 +45837,76 @@ var isInitiated, init_recall_judge = __esm({
   }
 });
 
-// lib/request-price.js
-function requestCostOf(usage, ratio) {
-  let { input, cacheRead, cacheWrite } = usage ?? {};
-  return [input, cacheRead, cacheWrite, ratio].every(Number.isFinite) ? cacheRead + ratio * (input + cacheWrite) : null;
-}
-var rebuildPremiumOf, init_request_price = __esm({
-  "lib/request-price.js"() {
-    rebuildPremiumOf = (miss, ratio) => (ratio - 1) * miss;
-  }
-});
-
 // lib/inner-seal/recall-feed.js
-function createRecallFeed({ retain = !1, recordOf = () => null } = {}) {
-  let chain = createSealChain(), judge = createRecallJudge(), posted = /* @__PURE__ */ new WeakSet(), latest = null, samples = /* @__PURE__ */ new Map(), steps = /* @__PURE__ */ new Map();
+function createRecallFeed({ retain = !1, recordOf = () => null, same } = {}) {
+  let chain = createSealChain(), judge = createRecallJudge({ same }), latest = null, named = /* @__PURE__ */ new Map(), samples = /* @__PURE__ */ new Map(), steps = /* @__PURE__ */ new Map();
+  function stateOf({ key, operation, read }, text) {
+    if (operation !== "read" || typeof read != "function" || typeof text != "string") return { key, proof: !1 };
+    try {
+      let value = read(text);
+      return value === void 0 ? { key, proof: !1 } : { key, value };
+    } catch {
+      return { key, proof: !1 };
+    }
+  }
   function withEvidence(entry) {
     let { result } = entry;
     if (result?.ok !== !0 || latest === null || result.step !== latest.sample.step) return entry;
     let call = latest.sample.calls.get(result.callId);
-    return call?.kind === "other" && call.settled === void 0 ? { ...entry, result: { ...result, evidence: returnedOf(recordOf(result.toolUseId)) } } : entry;
-  }
-  function recallOf({ usage, seal, post }, verdict) {
-    if (verdict === "unknown") return { net: null };
-    if (verdict !== "pure") return null;
-    if (usage === null || !isTrusted(seal.ratio)) return { net: null };
-    let cost = requestCostOf(usage, seal.ratio), net = post ? cost - rebuildPremiumOf(uncachedOf(usage), seal.ratio) : cost;
-    return Number.isFinite(net) && net >= 0 ? { net } : { net: null };
-  }
-  function factOf2(call) {
-    let verdict = judgeOf(call.sample);
-    return verdict === null ? { recall: null, verdict: null } : { recall: recallOf(call, verdict), verdict };
+    if (call?.kind !== "other" || call.settled !== void 0) return entry;
+    let naming = named.get(result.callId);
+    return { ...entry, result: { ...result, ...naming === void 0 ? { evidence: returnedOf(recordOf(result.toolUseId)) } : { state: stateOf(naming, result.text) } } };
   }
   function keep(seq, step, sample) {
     samples.set(seq, sample), steps.has(step) || steps.set(step, /* @__PURE__ */ new Map());
     for (let [id, call] of sample.calls) steps.get(step).set(id, call);
   }
   function push(entry) {
-    let { sealed, seal } = chain.push(entry);
-    entry.epochStart === !0 && (latest = null, samples.clear(), steps.clear());
-    let touched = judge.push(withEvidence(sealed ? { ...entry, sealed: !0 } : entry)), result = { ...touched === void 0 ? {} : { touched }, stated: [], sealed, seal };
+    let { sealed } = chain.push(entry);
+    entry.epochStart === !0 && (latest = null, samples.clear(), steps.clear()), (entry.request !== void 0 || entry.epochStart === !0) && (named = /* @__PURE__ */ new Map());
+    let touched = judge.push(withEvidence(sealed ? { ...entry, sealed: !0 } : entry)), { dispatch } = entry;
+    dispatch?.state !== void 0 && latest !== null && dispatch.step === latest.sample.step && named.set(dispatch.callId, dispatch.state);
+    let result = { ...touched === void 0 ? {} : { touched }, stated: [], sealed };
     if (touched === void 0) return result;
     if (entry.request !== void 0) {
-      let post = seal !== null && !posted.has(seal);
-      seal !== null && posted.add(seal), latest = { seq: entry.seq, sample: touched.sample, usage: entry.request.usage ?? null, seal, post }, retain && keep(entry.seq, entry.request.step, touched.sample);
-      let fact = factOf2(latest);
-      return fact.verdict !== null && (result.stated = [{ seq: entry.seq, ...fact }]), result;
+      latest = { seq: entry.seq, sample: touched.sample }, retain && keep(entry.seq, entry.request.step, touched.sample);
+      let verdict = judgeOf(touched.sample);
+      return verdict !== null && (result.stated = [{ seq: entry.seq, verdict }]), result;
     }
-    return result.stated = [{ seq: latest.seq, ...factOf2(latest) }], result;
+    return result.stated = [{ seq: latest.seq, verdict: judgeOf(latest.sample) }], result;
   }
   return {
     push,
     verdictOf: (seq) => samples.has(seq) ? judgeOf(samples.get(seq)) : null,
-    callOf: (step, callId) => steps.get(step)?.get(callId)
+    callOf: (step, callId) => steps.get(step)?.get(callId),
+    table: () => judge.table()
   };
 }
-var isTrusted, init_recall_feed = __esm({
+var init_recall_feed = __esm({
   "lib/inner-seal/recall-feed.js"() {
     init_seal_chain();
     init_recall_judge();
-    init_usage();
-    init_request_price();
     init_tool_evidence();
-    isTrusted = (ratio) => Number.isFinite(ratio) && ratio > 0;
   }
 });
 
 // lib/inner-seal/recall-projection.js
-function newFeed() {
+function newFeed(same) {
   let state = { completions: /* @__PURE__ */ new Map(), given: /* @__PURE__ */ new Map() };
-  return state.feed = createRecallFeed({ recordOf: (toolUseId) => state.completions.get(toolUseId) ?? null }), state;
+  return state.feed = createRecallFeed({ recordOf: (toolUseId) => state.completions.get(toolUseId) ?? null, same }), state;
 }
-function createRecallProjection() {
-  let committed = newFeed();
+function createRecallProjection({ same } = {}) {
+  let committed = newFeed(same);
   function stage(frame, surfacePlan) {
-    let state = frame.transition === "append" ? committed : newFeed(), completions = (surfacePlan?.facts ?? []).filter(({ kind }) => kind === "completion"), merged2 = 0, places = (frame.batches ?? []).flatMap((batch, at) => batch.map((observation, index) => ({ ordinal: observation.sourceOrdinal, at, index }))), lead = [], afterAt = /* @__PURE__ */ new Map(), cursor = 0;
+    let state = frame.transition === "append" ? committed : newFeed(same), completions = (surfacePlan?.facts ?? []).filter(({ kind }) => kind === "completion"), merged2 = 0, places = (frame.batches ?? []).flatMap((batch, at) => batch.map((observation, index) => ({ ordinal: observation.sourceOrdinal, at, index }))), lead = [], afterAt = /* @__PURE__ */ new Map(), cursor = 0;
     for (let entry of frame.lane ?? []) {
       for (entry.epochStart === !0 && state.given.clear(); merged2 < completions.length && completions[merged2].at <= entry.seq; merged2 += 1) state.completions.set(completions[merged2].toolUseId, completions[merged2].record);
       for (; cursor < places.length && places[cursor].ordinal <= entry.seq; ) cursor += 1;
       let { stated } = state.feed.push(entry);
-      for (let { seq, recall, verdict } of stated) {
-        let last = state.given.get(seq);
-        if (verdict === null || last !== void 0 && last.verdict === verdict && sameBill(last.recall, recall)) continue;
-        state.given.set(seq, { recall, verdict });
-        let fact = { kind: "recall", seq, recall, verdict };
+      for (let { seq, verdict } of stated) {
+        if (verdict === null || state.given.get(seq) === verdict) continue;
+        state.given.set(seq, verdict);
+        let fact = { kind: "recall", seq, verdict };
         if (cursor === 0)
           lead.push(fact);
         else {
@@ -45823,10 +45925,9 @@ function createRecallProjection() {
   }
   return { stage };
 }
-var sameBill, init_recall_projection = __esm({
+var init_recall_projection = __esm({
   "lib/inner-seal/recall-projection.js"() {
     init_recall_feed();
-    sameBill = (a, b) => a === null || b === null ? a === b : a.net === b.net;
   }
 });
 
@@ -45879,6 +45980,16 @@ function readyOf(message) {
     return null;
   }
 }
+function callsHandoffSkill(blocks) {
+  return blocks.some((block) => {
+    if (block?.type !== "tool-call" || block.name !== SKILL_TOOL) return !1;
+    try {
+      return JSON.parse(block.arguments)?.name === HANDOFF_SKILL;
+    } catch {
+      return !1;
+    }
+  });
+}
 function succeededOf(event) {
   let message = event.data?.message;
   return event.type !== "tool/result" || isPrunedResult(event) || message?.isError === !0 || typeof message?.toolCallId != "string" || !Array.isArray(event.sourceEventSeqs) ? null : { callId: message.toolCallId, callSeqs: event.sourceEventSeqs };
@@ -45899,13 +46010,17 @@ function eventFactOf(event) {
     walletAlert: event.type === WALLET_ALERT_RECORD_TYPE ? walletAlertOf(event.data) : null,
     gateVerdict: event.type === CALL_TYPE ? gateVerdictOf(event.data) : null,
     autoEntry: event.type === "user/message" && message?.source?.kind === AUTO_HANDOFF_KIND,
+    handoffLoad: loadsHandoffSkill(event, message, blocks),
+    userInput: event.type === "user/message" && message?.source?.kind === "user",
+    handoffGesture: event.type === "user/message" && message?.source?.kind === "user" && holdsHandoffGesture(message),
+    injection: event.type === "user/message" && message?.source?.kind !== "user",
     prepareCall: loggedCallOf(event, PREPARE_HANDOFF_TOOL),
     ready: event.type === "tool/result" ? readyOf(event.data?.message) : null,
     succeeded: succeededOf(event),
     pruned: isPrunedResult(event) ? { turn: event.data?.turn, step: event.data?.step, callId: event.data?.message?.toolCallId } : null
   };
 }
-var CHECKPOINT_KIND, END_TYPE, CALL_TYPE, isSummarizedEnd, textOf2, loggedCallOf, isPrunedResult, init_event_facts = __esm({
+var CHECKPOINT_KIND, END_TYPE, CALL_TYPE, isSummarizedEnd, textOf2, loadsHandoffSkill, holdsHandoffGesture, loggedCallOf, isPrunedResult, init_event_facts = __esm({
   "lib/harness/dsh/event-facts.js"() {
     init_load_message();
     init_carrier();
@@ -45916,10 +46031,12 @@ var CHECKPOINT_KIND, END_TYPE, CALL_TYPE, isSummarizedEnd, textOf2, loggedCallOf
     init_plugin_record();
     init_source_facts();
     init_transcript_observation2();
+    init_resource_key();
     init_member_rows();
     CHECKPOINT_KIND = "compact-checkpoint", END_TYPE = pluginRecordType(END_RECORD_NAME), CALL_TYPE = pluginRecordType(CALL_RECORD_NAME), isSummarizedEnd = (event) => event.type === END_TYPE && isEndRecord(event.data) && event.data.outcome === SUMMARIZED_OUTCOME;
     textOf2 = (message) => (Array.isArray(message?.content) ? message.content : []).filter((block) => block?.type === "text" && typeof block.text == "string").map((block) => block.text).join("");
-    loggedCallOf = (event, name) => event.type === "tool/call" && event.data?.name === name && typeof event.data.callId == "string" ? event.data.callId : null;
+    loadsHandoffSkill = (event, message, blocks) => event.type === "user/message" ? message?.source?.kind === "skill-invocation" && message.source.name === HANDOFF_SKILL : callsHandoffSkill(blocks), holdsHandoffGesture = (message) => Array.isArray(message?.content) && message.content.every((block) => block?.type === "text" && typeof block.text == "string") && new RegExp(`^/${HANDOFF_SKILL}([ \\t][^\\n]*)?$`, "u").test(message.content.map((block) => block.text).join(`
+`).trim()), loggedCallOf = (event, name) => event.type === "tool/call" && event.data?.name === name && typeof event.data.callId == "string" ? event.data.callId : null;
     isPrunedResult = (event) => event.type === "tool/result" && event.surfaceOp?.op === "replace";
   }
 });
@@ -45929,7 +46046,7 @@ function slotRowsOf({ slots, verbatimSeqs }, time) {
   let verbatim = new Set(verbatimSeqs);
   return slots.map(({ seqs, labels, text }) => {
     let user = verbatim.has(seqs[0]) ? labels === void 0 ? userTextOf(text) : text : null;
-    return { time, seq: seqs[0], text: user ?? `${CARRIER_WORDING.slotLine(seqs, labels)}${text}`, user: user !== null };
+    return { time, seq: seqs[0], seqs: [...seqs], text: user ?? `${CARRIER_WORDING.slotLine(seqs, labels)}${text}`, user: user !== null };
   });
 }
 function carrierRowsOf(events) {
@@ -46088,6 +46205,291 @@ var init_measurement_projection3 = __esm({
   }
 });
 
+// lib/inner-seal/git-state.js
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+function gitStateValueOf(command, { output, complete } = {}) {
+  if (complete !== !0 || typeof output != "string") return null;
+  let text = output.endsWith(`
+`) ? output.slice(0, -1) : output, list = shellList(command), pwd = list.ok && list.segments[0].text === "pwd", preamble = pwd ? text.indexOf(`
+`) + 1 : 0, value = text.slice(preamble);
+  return pwd && preamble === 0 || value === "" ? null : value;
+}
+var execFileAsync, STATUS_COMMAND, LOG_COMMAND, GIT_STATE_ITEM, init_git_state = __esm({
+  "lib/inner-seal/git-state.js"() {
+    init_bash_feature();
+    execFileAsync = promisify(execFile), STATUS_COMMAND = ["status", "--short", "--branch"], LOG_COMMAND = ["log", "-1", "--oneline"], GIT_STATE_ITEM = Object.freeze({
+      key: "git",
+      label: `Git, as \`git ${STATUS_COMMAND.join(" ")} && git ${LOG_COMMAND.join(" ")}\` would show:`,
+      multiline: !0,
+      normalize: (value) => {
+        if (typeof value != "string" || value === "") throw new Error("the git state is not a text");
+        return value;
+      },
+      isEmpty: () => !1,
+      same: (a, b) => a === b,
+      text: (value) => value
+    });
+  }
+});
+
+// lib/inner-seal/git-state-warning.js
+function wordsOf2(text) {
+  let parts = [], word = "", started = !1, quote = "", endWord = () => {
+    started && parts.push({ word }), word = "", started = !1;
+  };
+  for (let i = 0; i < text.length; i++) {
+    let c = text[i], next = text[i + 1];
+    if (quote !== "")
+      c === quote ? quote = "" : c === "\\" && quote === '"' && next !== void 0 && '"\\$`\n'.includes(next) ? (next !== `
+` && (word += next), i++) : word += c;
+    else if (c === '"' || c === "'")
+      quote = c, started = !0;
+    else if (c === "\\")
+      next !== void 0 && next !== `
+` && (word += next, started = !0), i++;
+    else if (/\s/u.test(c))
+      endWord();
+    else if (c === ">" || c === "<") {
+      let descriptor = started && /^\d+$/u.test(word) ? word : "";
+      descriptor === "" && endWord(), word = "", started = !1;
+      let doubled = next === c || next === "&";
+      parts.push({ operator: `${descriptor}${c}${doubled ? next : ""}` }), doubled && i++;
+    } else
+      word += c, started = !0;
+  }
+  if (quote !== "") return null;
+  endWord();
+  let words = [], redirected = !1;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].operator === void 0) {
+      words.push(parts[i].word);
+      continue;
+    }
+    let target = parts[++i]?.word, copied = /^[0-2]?[<>]&$/u.test(parts[i - 1].operator) && /^[0-2]$/u.test(target ?? ""), discarded = /^[0-2]?>>?$/u.test(parts[i - 1].operator) && target === "/dev/null";
+    if (!copied && !discarded) return null;
+    redirected = !0;
+  }
+  return { words, redirected };
+}
+function isFilter([exe, ...args]) {
+  return exe === "cat" ? args.every((arg) => arg === "-" || arg === "--") : exe !== "head" && exe !== "tail" ? !1 : args.length === 0 || args.length === 1 && args[0] === "-" ? !0 : args.length === 1 ? /^-n?\d+$|^--lines=\d+$/u.test(args[0]) : args.length === 2 && ["-n", "--lines"].includes(args[0]) && /^\d+$/u.test(args[1]);
+}
+function isBranchListing(args) {
+  let listing = args.length === 0;
+  for (let i = 0; i < args.length; i++) {
+    let arg = args[i];
+    if (BRANCH_LISTING_FLAGS.includes(arg))
+      listing ||= ["--list", "--all", "-a", "-av", "-avv", "-r", "--remotes", "--show-current"].includes(arg);
+    else if (/^(?:--sort|--format|--abbrev|--contains|--no-contains|--merged|--no-merged|--points-at)=/u.test(arg))
+      listing ||= /^--(?:contains|no-contains|merged|no-merged|points-at)=/u.test(arg);
+    else if (BRANCH_SELECTORS.includes(arg))
+      listing = !0, args[i + 1] !== void 0 && !args[i + 1].startsWith("-") && i++;
+    else if (!(listing && !arg.startsWith("-") && args.includes("--list")))
+      return !1;
+  }
+  return !0;
+}
+function isConfigRead(args) {
+  return !CONFIG_WRITE_SUBCOMMANDS.includes(args[0]) && args.some((arg) => CONFIG_READ_FLAGS.includes(arg)) && !args.some((arg) => CONFIG_WRITE_FLAG.test(arg));
+}
+function isRead(sub, args) {
+  if (args.some(isExternal)) return !1;
+  switch (sub) {
+    case "status":
+      return !args.some((arg) => arg === "--verbose" || /^-[A-Za-z]*v/u.test(arg));
+    case "log":
+      return !args.some(isPatch);
+    case "diff":
+    case "show":
+      return args.some((arg) => isSummary(arg) || sub === "show" && ["-s", "--no-patch"].includes(arg)) && !args.some(isPatch) && !(sub === "show" && args.some((arg) => !arg.startsWith("-") && arg.includes(":"))) && !(sub === "diff" && args.includes("--no-index"));
+    case "branch":
+      return isBranchListing(args);
+    case "rev-parse":
+      return args.length > 0 && !args.some((arg) => ["--parseopt", "--sq-quote", "--revs-only", "--flags"].includes(arg));
+    case "remote":
+      return args.length === 0 || args.every((arg) => arg === "-v" || arg === "--verbose") || args[0] === "get-url" && args.slice(1).every((arg) => !arg.startsWith("-") || ["--push", "--all"].includes(arg));
+    case "worktree":
+      return args[0] === "list" && args.slice(1).every((arg) => ["-v", "--verbose", "--porcelain", "-z"].includes(arg));
+    case "tag":
+      return args.length === 0 || args.some((arg) => ["--list", "-l"].includes(arg)) && !args.some((arg) => TAG_WRITE_OPTION.test(arg));
+    case "reflog":
+      return args[0] === "show";
+    case "config":
+      return isConfigRead(args);
+    case "show-ref":
+    case "describe":
+    case "merge-base":
+    case "ls-files":
+    case "ls-tree":
+    case "for-each-ref":
+      return !0;
+    default:
+      return !1;
+  }
+}
+function gitOf(words) {
+  let [, ...args] = words, i = 0;
+  for (; i < args.length && args[i].startsWith("-"); i++)
+    if (args[i] === "-C") {
+      if (i++, args[i] !== "" && !isLiteralPath(args[i])) return null;
+    } else if (args[i] === "-c") {
+      if (!SAFE_CONFIG.test(args[++i] ?? "")) return null;
+    } else if (!SAFE_GLOBAL_OPTIONS.includes(args[i]))
+      return null;
+  let sub = args[i++];
+  return /^[a-z][a-z0-9-]*$/u.test(sub ?? "") ? { sub, args: args.slice(i) } : null;
+}
+function withoutPrefix(words) {
+  let rest = words;
+  for (; SAFE_ENVIRONMENT.test(rest[0] ?? ""); ) rest = rest.slice(1);
+  if (rest[0] === "env")
+    for (rest = rest.slice(1); SAFE_ENVIRONMENT.test(rest[0] ?? ""); ) rest = rest.slice(1);
+  return rest[0] === "command" && rest[1] === "git" ? rest.slice(1) : rest;
+}
+function isWideGitRead(command) {
+  let list = shellList(command);
+  if (!list.ok) return !1;
+  let pipelines = [];
+  for (let { text, op } of list.segments) {
+    if (op === "||") return !1;
+    op === "|" ? pipelines.at(-1).push(text) : pipelines.push([text]);
+  }
+  let reads = [];
+  for (let [stage, ...filters] of pipelines) {
+    let command2 = wordsOf2(stage), filtered = filters.map(wordsOf2);
+    if (command2 === null || filtered.some((filter) => filter === null || filter.redirected || !isFilter(filter.words))) return !1;
+    let words = withoutPrefix(command2.words), [exe, ...args] = words;
+    if (exe === "cd") {
+      let target = args.at(-1);
+      if (reads.length > 0 || filters.length > 0 || command2.redirected || !(args.length === 1 || args.length === 2 && args[0] === "--") || !isLiteralPath(target)) return !1;
+    } else if (exe === "pwd") {
+      if (filters.length > 0 || !args.every((arg) => ["-L", "-P", "--"].includes(arg))) return !1;
+    } else if (exe === "echo") {
+      if (filters.length > 0 || !args.every((arg) => !arg.startsWith("-") && !/[\\*?[\]]/u.test(arg))) return !1;
+    } else if (exe === "git") {
+      let git = gitOf(words);
+      if (git === null) return !1;
+      reads.push(git);
+    } else
+      return !1;
+  }
+  return reads.length > 0 && reads.every(({ sub, args }) => isRead(sub, args));
+}
+var SAFE_ENVIRONMENT, SAFE_CONFIG, SAFE_GLOBAL_OPTIONS, isLiteralPath, isExternal, isPatch, isSummary, BRANCH_LISTING_FLAGS, BRANCH_SELECTORS, TAG_WRITE_OPTION, CONFIG_READ_FLAGS, CONFIG_WRITE_FLAG, CONFIG_WRITE_SUBCOMMANDS, init_git_state_warning = __esm({
+  "lib/inner-seal/git-state-warning.js"() {
+    init_bash_feature();
+    SAFE_ENVIRONMENT = /^(?:GIT_OPTIONAL_LOCKS=0|GIT_PAGER=(?:cat|)|PAGER=cat|LC_ALL=[\w.]+|LANG=[\w.]+)$/u, SAFE_CONFIG = /^(?:(?:color\.[\w.-]+|core\.quotepath|advice\.[\w.-]+|pager\.[\w.-]+|log\.abbrevcommit)=(?:true|false|auto|always|never|no|yes|0|1)|core\.fsmonitor=(?:false|no|0))$/iu, SAFE_GLOBAL_OPTIONS = ["--no-pager", "--no-optional-locks", "--literal-pathspecs", "--no-replace-objects"], isLiteralPath = (path) => typeof path == "string" && path !== "" && path !== "-" && !/[~*?[\]]/u.test(path);
+    isExternal = (arg) => /^--(?:output(?:-indicator-\w+)?|ext-diff|textconv|exec|paginate)(?:=|$)/u.test(arg), isPatch = (arg) => /^(?:-[pPuUwL](?:\d|$)|--(?:patch(?:-with-stat)?|word-diff(?:-regex)?|raw|full-diff|color-words|binary|ext-diff|textconv)(?:=|$))/u.test(arg) || /^-[A-Za-z]*[pU][A-Za-z]*$/u.test(arg), isSummary = (arg) => /^--(?:stat|shortstat|numstat|name-only|name-status|summary|dirstat(?:-by-file)?|compact-summary)(?:=|$)/u.test(arg), BRANCH_LISTING_FLAGS = ["--list", "-a", "-r", "-v", "-vv", "-av", "-avv", "--all", "--remotes", "--verbose", "--show-current", "--no-color", "--color=never", "--no-column", "--column", "--ignore-case", "--no-abbrev"], BRANCH_SELECTORS = ["--contains", "--no-contains", "--merged", "--no-merged", "--points-at"], TAG_WRITE_OPTION = /^-(?:d|f|a|s|u|m|F)$|^--(?:delete|force|annotate|sign|local-user|message|file)/u, CONFIG_READ_FLAGS = ["--get", "--get-all", "--get-regexp", "--list", "-l"], CONFIG_WRITE_FLAG = /^(?:--(?:unset|add|replace|remove|rename|edit)|-e)/u, CONFIG_WRITE_SUBCOMMANDS = ["set", "unset", "rename-section", "remove-section", "edit"];
+  }
+});
+
+// lib/harness/dsh/carrier-table.js
+import { isAbsolute as isAbsolute2 } from "node:path";
+function todoItemsOf(value) {
+  if (value === null) return [];
+  if (!Array.isArray(value) || !value.every(isTodoItem)) throw new Error("the todo list is neither null nor a list of items with a content text and a status text");
+  return value.map(({ content, status }) => ({ content, status }));
+}
+function textEntriesOf(value, fields, what) {
+  if (!Array.isArray(value) || !value.every((entry) => entry !== null && typeof entry == "object" && fields.every((field) => typeof entry[field] == "string")))
+    throw new Error(`the ${what} is not a list of entries with ${fields.join(" and ")} texts`);
+  return value.map((entry) => Object.fromEntries(fields.map((field) => [field, entry[field]])));
+}
+function listedRows(text, none, row) {
+  if (text === none) return [];
+  let matches = text.split(`
+`).map((line) => row.exec(line));
+  return matches.every((match) => match !== null) ? matches.map(({ groups: { id, label } }) => ({ id, label })) : void 0;
+}
+function argumentsOf(call) {
+  try {
+    return JSON.parse(call.arguments);
+  } catch {
+    return;
+  }
+}
+function stateCallOf(call) {
+  if (typeof call?.name != "string") return;
+  let item = itemOf(call);
+  if (item === void 0) return;
+  let operation = typeof item.operation == "function" ? item.operation(call) : item.operation ?? "read";
+  return operation !== "read" || item.reading === void 0 ? { key: item.key, operation } : { key: item.key, operation, read: readerOf(item, item.facts?.(argumentsOf(call)) ?? {}) };
+}
+function stateSameOf(key, shown, answered) {
+  let item = CARRIER_TABLE.stateItems.find((item2) => item2.key === key);
+  if (item === void 0) throw new Error(`the state block has no item ${key}`);
+  return item.same(item.normalize(shown), item.normalize(answered));
+}
+var carriesEvidence, isTodoItem, sameEntries, entryList, AGENT_FIELDS, TODO_FIELDS, SUBAGENT_ROW, JOB_ROW, SHELL_MARKER, stateItem, CARRIER_TABLE, itemOf, readerOf, init_carrier_table = __esm({
+  "lib/harness/dsh/carrier-table.js"() {
+    init_carrier();
+    init_git_state();
+    init_git_state_warning();
+    init_load_message();
+    carriesEvidence = (source) => source?.kind === INNER_SEAL_KIND || source?.kind === LOAD_MESSAGE_KIND && Array.isArray(source.paths), isTodoItem = (item) => item !== null && typeof item == "object" && typeof item.content == "string" && typeof item.status == "string";
+    sameEntries = (fields, a, b) => a.length === b.length && a.every((entry, at) => fields.every((field) => entry[field] === b[at][field])), entryList = (entries) => entries.map(({ id, label }) => `${id} \u2014 ${label}`).join("; "), AGENT_FIELDS = ["id", "label"], TODO_FIELDS = ["content", "status"];
+    SUBAGENT_ROW = /^(?<id>\S+) \[running\] — (?<label>.*)$/, JOB_ROW = /^(?<id>\S+) \[[^\]\s]+\] (?:running|stopping) — (?<label>.*)$/, SHELL_MARKER = /^\[(?:stderr\]|output truncated; |sandbox: |timed out after \d+ms\]|stopped: |killed by signal: |exit code: \d+\]|still running after \d+ms; )/m, stateItem = ({ tool, label, ...rest }) => Object.freeze({ ...rest, tool, label: label(tool) });
+    CARRIER_TABLE = Object.freeze({
+      addresses: "Work done in this session. Each line opens with the seq numbers of its events in this session's log, which the session history tools can read for detail a line leaves out. A line marked user: is that message's full text, word for word.",
+      imageReadTool: "read_image",
+      stateItems: Object.freeze([
+        stateItem({
+          key: "workingDirectory",
+          tool: "working_directory",
+          label: (tool) => `Working directory, as ${tool} would show:`,
+          operation: (call) => typeof argumentsOf(call)?.cd == "string" ? "write" : "read",
+          normalize: (value) => {
+            if (typeof value != "string" || value === "") throw new Error("the working directory is not a path text");
+            return value;
+          },
+          isEmpty: () => !1,
+          same: (a, b) => a === b,
+          text: (value) => value,
+          reading: (_facts, text) => isAbsolute2(text) ? text : void 0
+        }),
+        stateItem({
+          key: "subagents",
+          tool: "list_agents",
+          label: (tool) => `Running subagents, as ${tool} would show:`,
+          normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "subagent list"),
+          isEmpty: (entries) => entries.length === 0,
+          same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
+          text: entryList,
+          facts: (args) => ({ children: args?.scope === void 0 || args.scope === "children" }),
+          reading: ({ children }, text) => children ? listedRows(text, "(no subagents)", SUBAGENT_ROW) : void 0
+        }),
+        stateItem({
+          key: "jobs",
+          tool: "job_list",
+          label: (tool) => `Running jobs, as ${tool} would show:`,
+          normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "job list"),
+          isEmpty: (entries) => entries.length === 0,
+          same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
+          text: entryList,
+          reading: (_facts, text) => listedRows(text, "(no background jobs)", JOB_ROW)
+        }),
+        stateItem({
+          key: "todos",
+          tool: "todo_write",
+          operation: "write",
+          label: (tool) => `Todo list, as ${tool} last left it:`,
+          normalize: todoItemsOf,
+          isEmpty: (items) => items.length === 0,
+          same: (a, b) => sameEntries(TODO_FIELDS, a, b),
+          text: (items) => JSON.stringify(items)
+        }),
+        Object.freeze({
+          ...GIT_STATE_ITEM,
+          matchesCall: (call) => call.name === "bash" && isWideGitRead(argumentsOf(call)?.command),
+          facts: (args) => ({ command: args.command }),
+          reading: ({ command }, text) => gitStateValueOf(command, { output: text, complete: !SHELL_MARKER.test(text) }) ?? void 0
+        })
+      ])
+    }), itemOf = (call) => CARRIER_TABLE.stateItems.find((item) => item.matchesCall?.(call) ?? item.tool === call.name), readerOf = (item, facts) => (text) => item.reading(facts, text);
+  }
+});
+
 // lib/harness/dsh/event-read.js
 function eventReadTargetOf(call) {
   if (!(call?.name !== EVENT_READ_TOOL && call?.name !== NATIVE_EVENT_READ))
@@ -46124,10 +46526,7 @@ var PRUNED_FIELD, isObject7, isNonEmptyString, isPrunedLine, isPrunedFile, isPru
 });
 
 // lib/inner-seal/quote.js
-function isQuote(value) {
-  return isObject8(value) && isSeq4(value.n) && (value.pureN === void 0 || isSeq4(value.pureN) && value.pureN <= value.n) && QUOTE_QUANTITIES.every((key) => orNull(Number.isFinite)(value[key])) && Number.isFinite(value.fee) && Number.isFinite(value.kappa) && [null, "left", "right"].includes(value.arm) && value.trigger === "quote";
-}
-var INNER_QUOTE, KAPPA_PRESETS, NO_RESULT, isObject8, isSeq4, orNull, QUOTE_QUANTITIES, init_quote = __esm({
+var INNER_QUOTE, KAPPA_PRESETS, NO_RESULT, init_quote = __esm({
   "lib/inner-seal/quote.js"() {
     init_token_estimate();
     INNER_QUOTE = Object.freeze({ minSteps: 8, cPerStep: 200, fee: 1e4 }), KAPPA_PRESETS = Object.freeze({
@@ -46136,22 +46535,22 @@ var INNER_QUOTE, KAPPA_PRESETS, NO_RESULT, isObject8, isSeq4, orNull, QUOTE_QUAN
       M2: Object.freeze({ p: 4, alpha: 2.456 }),
       S3: Object.freeze({ p: 5, alpha: 0.7706 }),
       X3: Object.freeze({ p: 5, alpha: 0.22 })
-    }), NO_RESULT = Object.freeze({ nRef: null, N: null, jRef: null, q: null, arm: null }), isObject8 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq4 = (value) => Number.isSafeInteger(value) && value >= 0, orNull = (holds) => (value) => value === null || holds(value), QUOTE_QUANTITIES = ["lA", "bEst", "cEst", "sEst", "cRatio", "nRef", "N", "jRef", "q"];
+    }), NO_RESULT = Object.freeze({ nRef: null, N: null, jRef: null, q: null, arm: null });
   }
 });
 
 // lib/inner-seal/attempt-record.js
-var ATTEMPT_RECORD_NAME, isObject9, isSeq5, hasRequestShell, isAttemptRecord, attemptQuoteOf, init_attempt_record = __esm({
+var ATTEMPT_RECORD_NAME, isObject8, isSeq4, hasRequestShell, isAttemptRecord, init_attempt_record = __esm({
   "lib/inner-seal/attempt-record.js"() {
     init_quote();
-    ATTEMPT_RECORD_NAME = "inner-attempt", isObject9 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq5 = (value) => Number.isSafeInteger(value) && value >= 0, hasRequestShell = (data) => isObject9(data) && data.v === 1 && isObject9(data.request) && isObject9(data.request.messages) && isObject9(data.request.messages.tail), isAttemptRecord = (data) => hasRequestShell(data) && isObject9(data.range) && isSeq5(data.range.first) && isSeq5(data.range.last) && isSeq5(data.range.count), attemptQuoteOf = (data) => isQuote(data.quote) ? data.quote : null;
+    ATTEMPT_RECORD_NAME = "inner-attempt", isObject8 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq4 = (value) => Number.isSafeInteger(value) && value >= 0, hasRequestShell = (data) => isObject8(data) && data.v === 1 && isObject8(data.request) && isObject8(data.request.messages) && isObject8(data.request.messages.tail), isAttemptRecord = (data) => hasRequestShell(data) && isObject8(data.range) && isSeq4(data.range.first) && isSeq4(data.range.last) && isSeq4(data.range.count);
   }
 });
 
 // lib/inner-seal/read-block-record.js
-var READ_BLOCK_RECORD_NAME, isObject10, isIndex3, isText5, isReadBlockRecord, init_read_block_record = __esm({
+var READ_BLOCK_RECORD_NAME, isObject9, isIndex3, isText5, isReadBlockRecord, init_read_block_record = __esm({
   "lib/inner-seal/read-block-record.js"() {
-    READ_BLOCK_RECORD_NAME = "inner-read-block", isObject10 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isIndex3 = (value) => Number.isSafeInteger(value) && value >= 0, isText5 = (value) => typeof value == "string" && value !== "", isReadBlockRecord = (data) => isObject10(data) && data.v === 1 && isIndex3(data.turn) && isIndex3(data.step) && isText5(data.callId) && isText5(data.path) && isIndex3(data.first) && isIndex3(data.last) && data.first <= data.last;
+    READ_BLOCK_RECORD_NAME = "inner-read-block", isObject9 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isIndex3 = (value) => Number.isSafeInteger(value) && value >= 0, isText5 = (value) => typeof value == "string" && value !== "", isReadBlockRecord = (data) => isObject9(data) && data.v === 1 && isIndex3(data.turn) && isIndex3(data.step) && isText5(data.callId) && isText5(data.path) && isIndex3(data.first) && isIndex3(data.last) && data.first <= data.last;
   }
 });
 
@@ -46190,30 +46589,44 @@ function carrierFactOf(event) {
   return {
     written: source.paths.map(({ path, write = [] }) => ({ path, lines: textsOf2(write) })),
     skills: (source.skills ?? []).filter((skill) => skill.removed !== !0).map(({ name }) => name),
-    pruned: { files: pruned?.files.map(({ path, lines }) => ({ path, lines: textsOf2(lines) })) ?? [], skills: pruned?.skills.map(({ name }) => name) ?? [] }
+    pruned: { files: pruned?.files.map(({ path, lines }) => ({ path, lines: textsOf2(lines) })) ?? [], skills: pruned?.skills.map(({ name }) => name) ?? [] },
+    ...source.state === void 0 ? {} : { state: source.state }
   };
 }
 function callFactOf(data, id) {
   let identity = callIdentityOf(data, id);
   return identity === null ? null : { step: identity.step, callId: identity.callId };
 }
+function singleTextOf(message) {
+  let [block, ...rest] = Array.isArray(message?.content) ? message.content : [];
+  return rest.length === 0 && block?.type === "text" && typeof block.text == "string" ? block.text : void 0;
+}
 function answerFactOf(event) {
   let { data } = event, identity = callIdentityOf(data, data?.message?.toolCallId);
-  return identity === null || event.surfaceOp !== "append" ? null : {
+  if (identity === null || event.surfaceOp !== "append") return null;
+  let ok = isOriginalSuccess(event), text = ok ? singleTextOf(data.message) : void 0;
+  return {
     ...identity,
     ...data.error?.code === ABORTED_BEFORE_DISPATCH ? { skipped: !0 } : {},
-    ...isOriginalSuccess(event) ? { ok: !0 } : {}
+    ...ok ? { ok: !0 } : {},
+    ...text === void 0 ? {} : { text }
   };
 }
-function factsOf(event, context, input) {
+function dispatchFactOf(data) {
+  let call = callFactOf(data, data?.callId);
+  if (call === null) return null;
+  let state = stateCallOf(data);
+  return state === void 0 ? call : { ...call, state };
+}
+function factsOf(event, context) {
   let { type, data } = event;
-  return isMainCall(event) ? { request: { ...requestFactOf(event, context), usage: admittedUsageOf(input) } } : type === "tool/call" ? factOf("dispatch", callFactOf(data, data?.callId)) : type === READ_BLOCK_TYPE ? event.ignorable === !0 && isReadBlockRecord(data) ? factOf("block", callFactOf(data, data.callId)) : {} : type === "tool/result" ? factOf("result", answerFactOf(event)) : {};
+  return isMainCall(event) ? { request: requestFactOf(event, context) } : type === "tool/call" ? factOf("dispatch", dispatchFactOf(data)) : type === READ_BLOCK_TYPE ? event.ignorable === !0 && isReadBlockRecord(data) ? factOf("block", callFactOf(data, data.callId)) : {} : type === "tool/result" ? factOf("result", answerFactOf(event)) : {};
 }
 function recordFactsOf(event) {
   if (event.ignorable !== !0) return {};
   if (event.type === ATTEMPT_TYPE) {
     let tail = event.data?.request?.messages?.tail;
-    return isAttemptRecord(event.data) && Array.isArray(tail?.content) ? { attempt: { ratio: attemptQuoteOf(event.data)?.cRatio ?? null } } : {};
+    return isAttemptRecord(event.data) && Array.isArray(tail?.content) ? { attempt: !0 } : {};
   }
   return event.type === CALL_TYPE2 && isCallRecord(event.data) ? { call: { attempt: event.data.attempt } } : {};
 }
@@ -46224,7 +46637,7 @@ function commitFactOf(event, input) {
 }
 function createRecallEntries({ sessionId }) {
   function push(event, input) {
-    let facts = factsOf(event, { sessionId }, input), carrier = carrierFactOf(event);
+    let facts = factsOf(event, { sessionId }), carrier = carrierFactOf(event);
     return { entry: {
       seq: event.seq,
       ...startsEpoch(input) ? { epochStart: !0 } : {},
@@ -46243,13 +46656,14 @@ function createFoldInputs({ sessionId }) {
     return { ...input, lane: entries.push(event, input).entry };
   };
 }
-var ATTEMPT_TYPE, CALL_TYPE2, READ_BLOCK_TYPE, SKILL_TOOL, ABORTED_BEFORE_DISPATCH, stepKey, isIndex4, isId3, callIdentityOf, isOriginalSuccess, admittedUsageOf, factOf, init_recall_entries = __esm({
+var ATTEMPT_TYPE, CALL_TYPE2, READ_BLOCK_TYPE, ABORTED_BEFORE_DISPATCH, stepKey, isIndex4, isId3, callIdentityOf, isOriginalSuccess, factOf, init_recall_entries = __esm({
   "lib/harness/dsh/recall-entries.js"() {
     init_event_facts();
     init_event_read();
     init_plugin_record();
     init_transcript_observation2();
     init_carried_evidence();
+    init_carrier_table();
     init_carrier();
     init_carrier_data();
     init_attempt_record();
@@ -46258,8 +46672,9 @@ var ATTEMPT_TYPE, CALL_TYPE2, READ_BLOCK_TYPE, SKILL_TOOL, ABORTED_BEFORE_DISPAT
     init_recall_judge();
     init_read_block_record();
     init_source_facts();
-    ATTEMPT_TYPE = pluginRecordType(ATTEMPT_RECORD_NAME), CALL_TYPE2 = pluginRecordType(CALL_RECORD_NAME), READ_BLOCK_TYPE = pluginRecordType(READ_BLOCK_RECORD_NAME), SKILL_TOOL = "skill", ABORTED_BEFORE_DISPATCH = "ABORTED_BEFORE_DISPATCH", stepKey = ({ turn, step } = {}) => `${turn}:${step}`, isIndex4 = (value) => Number.isSafeInteger(value) && value >= 0, isId3 = (value) => typeof value == "string" && value !== "", callIdentityOf = (data, id) => isIndex4(data?.turn) && isIndex4(data?.step) && isId3(id) ? { step: stepKey(data), callId: id, toolUseId: callIdOf(data.turn, data.step, id) } : null, isOriginalSuccess = ({ surfaceOp, data }) => surfaceOp === "append" && data?.message?.isError !== !0 && (data?.error === void 0 || data?.error === null);
-    admittedUsageOf = ({ observations }) => observations.find((observation) => observation.type === "usage")?.usage ?? null, factOf = (key, fact) => fact === null ? {} : { [key]: fact };
+    init_member_rows();
+    ATTEMPT_TYPE = pluginRecordType(ATTEMPT_RECORD_NAME), CALL_TYPE2 = pluginRecordType(CALL_RECORD_NAME), READ_BLOCK_TYPE = pluginRecordType(READ_BLOCK_RECORD_NAME), ABORTED_BEFORE_DISPATCH = "ABORTED_BEFORE_DISPATCH", stepKey = ({ turn, step } = {}) => `${turn}:${step}`, isIndex4 = (value) => Number.isSafeInteger(value) && value >= 0, isId3 = (value) => typeof value == "string" && value !== "", callIdentityOf = (data, id) => isIndex4(data?.turn) && isIndex4(data?.step) && isId3(id) ? { step: stepKey(data), callId: id, toolUseId: callIdOf(data.turn, data.step, id) } : null, isOriginalSuccess = ({ surfaceOp, data }) => surfaceOp === "append" && data?.message?.isError !== !0 && (data?.error === void 0 || data?.error === null);
+    factOf = (key, fact) => fact === null ? {} : { [key]: fact };
   }
 });
 
@@ -46340,123 +46755,21 @@ var init_source_driver2 = __esm({
   }
 });
 
-// lib/inner-seal/git-state.js
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-function isGitStateCommand(command) {
-  if (typeof command != "string") return !1;
-  let [status, head, ...rest] = command.trim().split(/[ \t]*&&[ \t]*/u);
-  return rest.length === 0 && /^git[ \t]+status(?:[ \t]+--?[\w=-]+)*$/u.test(status) && (head === void 0 || head.split(/[ \t]+/u).join(" ") === `git ${LOG_COMMAND.join(" ")}`);
-}
-var execFileAsync, STATUS_COMMAND, LOG_COMMAND, GIT_STATE_ITEM, init_git_state = __esm({
-  "lib/inner-seal/git-state.js"() {
-    execFileAsync = promisify(execFile), STATUS_COMMAND = ["status", "--short", "--branch"], LOG_COMMAND = ["log", "-1", "--oneline"];
-    GIT_STATE_ITEM = Object.freeze({
-      key: "git",
-      label: `Git, as \`git ${STATUS_COMMAND.join(" ")} && git ${LOG_COMMAND.join(" ")}\` would show:`,
-      multiline: !0,
-      normalize: (value) => {
-        if (typeof value != "string" || value === "") throw new Error("the git state is not a text");
-        return value;
-      },
-      isEmpty: () => !1,
-      same: (a, b) => a === b,
-      text: (value) => value
-    });
-  }
-});
-
-// lib/harness/dsh/carrier-table.js
-function todoItemsOf(value) {
-  if (value === null) return [];
-  if (!Array.isArray(value) || !value.every(isTodoItem)) throw new Error("the todo list is neither null nor a list of items with a content text and a status text");
-  return value.map(({ content, status }) => ({ content, status }));
-}
-function textEntriesOf(value, fields, what) {
-  if (!Array.isArray(value) || !value.every((entry) => entry !== null && typeof entry == "object" && fields.every((field) => typeof entry[field] == "string")))
-    throw new Error(`the ${what} is not a list of entries with ${fields.join(" and ")} texts`);
-  return value.map((entry) => Object.fromEntries(fields.map((field) => [field, entry[field]])));
-}
-function argumentsOf(call) {
-  try {
-    return JSON.parse(call.arguments);
-  } catch {
-    return;
-  }
-}
-var carriesEvidence, isTodoItem, sameEntries, entryList, AGENT_FIELDS, TODO_FIELDS, stateItem, CARRIER_TABLE, init_carrier_table = __esm({
-  "lib/harness/dsh/carrier-table.js"() {
-    init_carrier();
-    init_git_state();
-    init_load_message();
-    carriesEvidence = (source) => source?.kind === INNER_SEAL_KIND || source?.kind === LOAD_MESSAGE_KIND && Array.isArray(source.paths), isTodoItem = (item) => item !== null && typeof item == "object" && typeof item.content == "string" && typeof item.status == "string";
-    sameEntries = (fields, a, b) => a.length === b.length && a.every((entry, at) => fields.every((field) => entry[field] === b[at][field])), entryList = (entries) => entries.map(({ id, label }) => `${id} \u2014 ${label}`).join("; "), AGENT_FIELDS = ["id", "label"], TODO_FIELDS = ["content", "status"], stateItem = ({ tool, label, ...rest }) => Object.freeze({ ...rest, tool, label: label(tool) });
-    CARRIER_TABLE = Object.freeze({
-      addresses: "Work done in this session. Each line opens with the seq numbers of its events in this session's log, which the session history tools can read for detail a line leaves out. A line marked user: is that message's full text, word for word.",
-      imageReadTool: "read_image",
-      stateItems: Object.freeze([
-        stateItem({
-          key: "workingDirectory",
-          tool: "working_directory",
-          label: (tool) => `Working directory, as ${tool} would show:`,
-          operation: (call) => typeof argumentsOf(call)?.cd == "string" ? "write" : "read",
-          normalize: (value) => {
-            if (typeof value != "string" || value === "") throw new Error("the working directory is not a path text");
-            return value;
-          },
-          isEmpty: () => !1,
-          same: (a, b) => a === b,
-          text: (value) => value
-        }),
-        stateItem({
-          key: "subagents",
-          tool: "list_agents",
-          label: (tool) => `Running subagents, as ${tool} would show:`,
-          normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "subagent list"),
-          isEmpty: (entries) => entries.length === 0,
-          same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
-          text: entryList
-        }),
-        stateItem({
-          key: "jobs",
-          tool: "job_list",
-          label: (tool) => `Running jobs, as ${tool} would show:`,
-          normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "job list"),
-          isEmpty: (entries) => entries.length === 0,
-          same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
-          text: entryList
-        }),
-        stateItem({
-          key: "todos",
-          tool: "todo_write",
-          operation: "write",
-          label: (tool) => `Todo list, as ${tool} last left it:`,
-          normalize: todoItemsOf,
-          isEmpty: (items) => items.length === 0,
-          same: (a, b) => sameEntries(TODO_FIELDS, a, b),
-          text: (items) => JSON.stringify(items)
-        }),
-        Object.freeze({ ...GIT_STATE_ITEM, matchesCall: (call) => call.name === "bash" && isGitStateCommand(argumentsOf(call)?.command) })
-      ])
-    });
-  }
-});
-
 // lib/harness/dsh/surface-facts.js
-function createSurfaceFacts({ foldSurface, projections }) {
+function createSurfaceFacts({ foldSurface, projections, onFold }) {
   let events = [], registered = /* @__PURE__ */ new Map(), sources = [], stated = (at, rebase, removed = []) => ({ at, sources: [...sources], pruned: [...new Set(registered.values())], rebase, ...removed.length > 0 ? { removed } : {} });
   function push(event) {
     if (events.push(event), isPrunedResult(event))
       return registered.set(event.seq, callIdOf(event.data?.turn, event.data?.step, event.data?.message?.toolCallId)), stated(event.seq, !1);
     if (!foldsAt(event)) return null;
-    let nodes, removed = [];
+    let nodes, removed = [], phase = "fold";
     try {
       let folded = foldSurface(events, projections);
-      ({ nodes } = folded), isReplacement(event) && (removed = folded.replacements.findLast(({ seq }) => seq === event.seq).shadowedSeqs.filter((seq) => holdsCall(events[seq])));
-    } catch {
-      return { at: event.seq, unknown: !0 };
+      phase = "facts", { nodes } = folded, isReplacement(event) && (removed = folded.replacements.findLast(({ seq }) => seq === event.seq).shadowedSeqs.filter((seq) => holdsCall(events[seq])));
+    } catch (error) {
+      return onFold?.({ at: event.seq, unknown: !0, phase, error }), { at: event.seq, unknown: !0 };
     }
-    sources = nodes.map((seq) => events[seq]).filter((node) => node?.type === "user/message" && carriesEvidence(node.data?.source)).map((node) => node.data.source);
+    onFold?.({ at: event.seq, unknown: !1 }), sources = nodes.map((seq) => events[seq]).filter((node) => node?.type === "user/message" && carriesEvidence(node.data?.source)).map((node) => node.data.source);
     let onSurface = new Set(nodes);
     for (let seq of registered.keys()) onSurface.has(seq) || registered.delete(seq);
     return stated(event.seq, isReplacement(event) && event.data?.source?.kind === INNER_SEAL_KIND, removed);
@@ -46504,14 +46817,15 @@ function pathClue({ name, input, replayed, content, isError, resultMeta }) {
   let stated = resultMeta?.meta?.path;
   return stated !== void 0 && stated !== result.reported ? null : { argument, reported: result.reported, rows: result.rows };
 }
-var MCP_PREFIX2, AGENT_TOOLS, FOOTER, ROW, FIRST_ROW, PATH_OPEN, PATH_CLOSE, dshToolEvidenceProfile, init_tool_evidence_profile2 = __esm({
+var MCP_PREFIX2, AGENT_TOOLS, canonicalSkillName2, FOOTER, ROW, FIRST_ROW, PATH_OPEN, PATH_CLOSE, dshToolEvidenceProfile, init_tool_evidence_profile2 = __esm({
   "lib/harness/dsh/tool-evidence-profile.js"() {
     init_bash_feature();
     init_line_align();
     init_resource_key();
     MCP_PREFIX2 = "mcp__", AGENT_TOOLS = /* @__PURE__ */ new Set(["subagent", "subagent_fork", "workflow", "send_message"]);
+    canonicalSkillName2 = (name) => name;
     FOOTER = /^\((?:End of file - total \d+ lines|Showing lines \d+-\d+ of \d+\. Use offset=\d+ to continue\.|Output capped\. Showing lines \d+-\d+\. Use offset=\d+ to continue\.)\)$/, ROW = /^\d+: /, FIRST_ROW = 3, PATH_OPEN = "<path>", PATH_CLOSE = "</path>";
-    dshToolEvidenceProfile = { residualIdentity: residualIdentity2, isLoadHandoffTool: isLoadHandoffTool2, nonFileResource: nonFileResource2, pathClue };
+    dshToolEvidenceProfile = { residualIdentity: residualIdentity2, isLoadHandoffTool: isLoadHandoffTool2, canonicalSkillName: canonicalSkillName2, nonFileResource: nonFileResource2, pathClue };
   }
 });
 
@@ -46556,6 +46870,7 @@ function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
     readText: (path) => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
     surfaceInterpreter: { interpretCall: interpreter.interpretCall, completeCall: interpreter.completeCall },
     isLoadHandoffTool: dshToolEvidenceProfile.isLoadHandoffTool,
+    canonicalSkillName: dshToolEvidenceProfile.canonicalSkillName,
     resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: cwd })
   };
 }
@@ -46572,9 +46887,10 @@ function composeWatcher({
   persistResourceScores = !1,
   readWalletCadence,
   onBudgetRestamp,
-  surfaceKit
+  surfaceKit,
+  onSurface
 }) {
-  let dialogueSource = createDshDialogueSource({ readSession }), dialogueProjection = createDshDialogueProjection({ loadedTokenOf }), { surfaceInterpreter, isLoadHandoffTool: isLoadHandoffTool3, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic }), policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
+  let dialogueSource = createDshDialogueSource({ readSession }), dialogueProjection = createDshDialogueProjection({ loadedTokenOf }), { surfaceInterpreter, isLoadHandoffTool: isLoadHandoffTool3, canonicalSkillName: canonicalSkillName3, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic }), policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
   return { watcher: new SessionWatcher({
     sessionId,
     sourceLocator: sessionId,
@@ -46604,14 +46920,17 @@ function composeWatcher({
       recall: recall ?? void 0
     }),
     // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace`, `rotate` and `rewind` of the source.
-    createRecallProjection,
+    createRecallProjection: () => createRecallProjection({ same: stateSameOf }),
     resourceKeysOf,
+    canonicalSkillName: canonicalSkillName3,
     selectLines,
     readText,
     modelPolicyFor: policyFor,
     persistResourceScores,
     readWalletCadence,
-    onBudgetRestamp
+    onBudgetRestamp,
+    onSurface
+    // SW_SURFACE_TRACE_V1
   }), dialogueSource, dialogueProjection, surfaceAt: (events) => {
     let driver = createDshSourceDriver({
       sessionId,
@@ -46650,6 +46969,7 @@ var DSH_TURN_NOTES_ROOT, init_composition = __esm({
     init_history_turn_rules2();
     init_handoff_text();
     init_measurement_projection3();
+    init_carrier_table();
     init_source_driver2();
     init_surface_facts();
     init_tool_evidence_profile2();
@@ -46661,7 +46981,7 @@ var DSH_TURN_NOTES_ROOT, init_composition = __esm({
 // server.js
 import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { dirname as dirname2, join as join6, resolve as resolve3, isAbsolute as isAbsolute2, normalize as normalize2 } from "node:path";
+import { dirname as dirname2, join as join6, resolve as resolve3, isAbsolute as isAbsolute3, normalize as normalize2 } from "node:path";
 import { readdirSync as readdirSync3, statSync as statSync6, mkdirSync as mkdirSync3, unlinkSync as unlinkSync3, openSync as openSync2, writeSync, closeSync as closeSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 function safeSessionId(sessionId) {
@@ -46690,7 +47010,7 @@ function shouldIdleShutdown({ sseClientsSize, lastRequestMono, now }) {
 }
 function nodeWorkingTree2() {
   return sharedWorkingTree2 ??= createNodeWorkingTree({
-    path: { isAbsolute: isAbsolute2, resolve: resolve3, normalize: normalize2 },
+    path: { isAbsolute: isAbsolute3, resolve: resolve3, normalize: normalize2 },
     homeDir: homedir3(),
     cacheEntries: WORKING_TREE_CACHE_ENTRIES,
     cacheChars: WORKING_TREE_CACHE_CHARS
@@ -46709,6 +47029,7 @@ function interpretersFor2({ workingTree, projectRoot, symbols, onDiagnostic }) {
     readText: (path) => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
     surfaceInterpreter: { interpretCall: interpreter.interpretCall, completeCall: interpreter.completeCall },
     isLoadHandoffTool: claudeCodeToolEvidenceProfile.isLoadHandoffTool,
+    canonicalSkillName: claudeCodeToolEvidenceProfile.canonicalSkillName,
     interpretTaskNotification: claudeCodeToolEvidenceProfile.interpretTaskNotification,
     resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: projectRoot })
   };
@@ -46734,6 +47055,7 @@ function createWatcherComposition({
   let {
     surfaceInterpreter,
     isLoadHandoffTool: isLoadHandoffTool3,
+    canonicalSkillName: canonicalSkillName3,
     interpretTaskNotification: interpretTaskNotification2,
     resourceKeysOf,
     valueFiles,
@@ -46775,6 +47097,7 @@ function createWatcherComposition({
       recall: recall ?? void 0
     }),
     resourceKeysOf,
+    canonicalSkillName: canonicalSkillName3,
     selectLines,
     readText,
     // The C ratio is a function of the model AND the prompt-cache lifetime this host declared, and that
@@ -47258,15 +47581,15 @@ data: ${JSON.stringify({ type: "scan" })}
       }
       let port = server.address()?.port, url = port ? `http://127.0.0.1:${port}` : null, out = { ok: !0, old_session_id: oldSessionId, new_session_id: newSessionId, url };
       return warning && (out.warning = warning), out;
-    }, refused = (error) => {
+    }, refused2 = (error) => {
       throw failOwner(error), error;
     }, result;
     try {
       result = applyFrame(frame);
     } catch (error) {
-      return refused(error);
+      return refused2(error);
     }
-    return result instanceof Promise ? result.then(rotatedTo, refused) : rotatedTo(result);
+    return result instanceof Promise ? result.then(rotatedTo, refused2) : rotatedTo(result);
   }
   app.post("/api/rotate", async (req, res) => {
     let { session_id, transcript_path } = req.body || {};
@@ -47661,7 +47984,7 @@ function parseCliArgs(argv) {
 }
 
 // bin/session-watcher.js
-var VERSION2 = "0.13.1", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
+var VERSION2 = "0.13.2", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
 if (isMain) {
   let args = parseCliArgs(process.argv.slice(2));
   args.command === "help" && (console.log(`Usage: session-watcher <command> [options]

@@ -6,7 +6,7 @@ import test, { describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createFileValues, createFileValuation } from '../lib/file-valuation.js';
-import { ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS } from '../lib/constants.js';
+import { ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS, MERGED_FILL_CAP } from '../lib/constants.js';
 import { prepareSymbolGrammars, symbolPort } from '../lib/symbol-outline.js';
 import { CORPUS, GROUP_CORPUS } from './helpers/grammar-corpus.js';
 
@@ -196,6 +196,29 @@ describe('R, S and B, the structure filled at the three thresholds', () => {
     const symbols = { supports: () => true, extract: () => { asked++; return FN_MODEL; } };
     valueOf({ ...fn, symbols, lines: ALL_SEVEN });
     assert.equal(asked, 1);
+  });
+});
+
+describe('a selection that takes a fill threshold in place of a tier', () => {
+  // Sixty rows of a line's number and ten letters: a row costs 19 or 21 units (the first eighteen cost 360 together), so the fills at the three tier thresholds and at the cap differ.
+  const text = Array.from({ length: 60 }, (_, index) => `row ${index + 1} xxxxxxxxxx`).join('\n');
+  const lines = Array.from({ length: 60 }, (_, index) => index + 1);
+  const upTo = last => Array.from({ length: last }, (_, index) => index + 1);
+  const select = (threshold, tier) => valuationOf({ files: { [KEY]: text }, thresholds: FILE_FILL_THRESHOLDS, limits: { fileBytes: 10_000 } })
+    .selectedLinesOf({ resourceKey: KEY, text, lines, ...(tier === undefined ? {} : { tier }), ...(threshold === undefined ? {} : { threshold }) });
+
+  test('M5 the lines are the fill at the threshold, between S and B, and tier is not read', () => {
+    const atS = select(undefined, 'S');
+    const atB = select(undefined, 'B');
+    assert.deepEqual(atS, upTo(18));
+    assert.deepEqual(atB, upTo(43));
+    const merged = select(MERGED_FILL_CAP, undefined);
+    assert.deepEqual(merged, upTo(29));
+    assert.ok(merged.length > atS.length && merged.length < atB.length);
+    assert.deepEqual(select(MERGED_FILL_CAP, 'N'), merged, 'N and A are tier semantics, which a given threshold replaces');
+    assert.deepEqual(select(MERGED_FILL_CAP, 'A'), merged);
+    assert.deepEqual(select(undefined, 'N'), [], 'without a threshold N still selects nothing');
+    assert.deepEqual(select(undefined, 'A'), lines, 'without a threshold A still selects every usable line');
   });
 });
 

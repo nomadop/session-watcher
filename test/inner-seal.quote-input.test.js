@@ -15,6 +15,8 @@ const carrier = paths => ({ kind: 'test-carrier', v: 1, slots: [], paths });
 const written = (path, lines) => ({ path, displayPath: path, totalLines: lines.length, state: 'readable', write: lines.map((text, at) => [at + 1, text]) });
 const readOf = lines => ({ status: 'readable', totalLines: lines.length, windows: [{ offset: 1, lines: lines.map((text, at) => ({ number: at + 1, text })) }] });
 const currentOf = (paths, skills = []) => ({ paths: new Map(paths), skills: new Map(skills) });
+// A prune that leaves the changes as they are: the arms' own prunes are pinned where they are built.
+const prune = changes => changes;
 
 // The composition the host's quote made inline before the estimate moved here.
 const inlineOf = ({ earlier, current, texts = TEXTS }) => {
@@ -25,7 +27,7 @@ const inlineOf = ({ earlier, current, texts = TEXTS }) => {
 test('the estimate is the request texts priced under the pair beside the B the changes against the earlier carriers render', () => {
   const earlier = [carrier([written('/r/a.txt', ['alpha', 'beta'])])];
   const current = currentOf([['/r/a.txt', { displayPath: '/r/a.txt', read: readOf(['alpha', 'BETA']) }]], [['tdd', 'Test first.']]);
-  const answer = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current, ctp: CTP });
+  const answer = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current, ctp: CTP, prune });
   assert.deepEqual(answer, inlineOf({ earlier, current }));
   const rendered = renderCarried(carriedOf(earlier, current));
   assert.ok(rendered.includes('BETA') && rendered.includes('Test first.') && !rendered.includes('alpha'), 'only what changed is carried');
@@ -42,12 +44,12 @@ test('a held file the read cannot read is stated unreadable, and a file the earl
   const unreadable = currentOf([
     ['/r/a.txt', { displayPath: '/r/a.txt', read: { status: 'unreadable', reason: 'missing' } }],
   ]);
-  const withUnreadable = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current: unreadable, ctp: CTP });
+  const withUnreadable = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current: unreadable, ctp: CTP, prune });
   assert.deepEqual(withUnreadable, inlineOf({ earlier, current: unreadable }));
   assert.ok(withUnreadable.bEst > 0, 'the unreadable state is carried');
 
   const dropped = currentOf([['/r/a.txt', { displayPath: '/r/a.txt', read: readOf(['alpha']) }]]);
-  const withRemoved = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current: dropped, ctp: CTP });
+  const withRemoved = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current: dropped, ctp: CTP, prune });
   assert.deepEqual(withRemoved, inlineOf({ earlier, current: dropped }));
   assert.equal(withRemoved.bEst, 0);
   assert.equal(withRemoved.sEst, withRemoved.lA - withRemoved.cEst);
@@ -68,17 +70,17 @@ test('a held file that cannot be read leaves the other held files their changes:
   };
   const bText = renderCarried(expected);
   assert.ok(bText.includes('TWO') && bText.includes('/r/a.txt') && !bText.includes('one'), 'the unreadable file is stated and the readable one carries only its changed line');
-  const answer = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current, ctp: CTP });
+  const answer = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current, ctp: CTP, prune });
   const lA = 5000 / CTP.ascii;
   const bEst = bText.length / CTP.ascii;
   const cEst = INNER_QUOTE.cPerStep * N;
   assert.deepEqual(answer, { n: N, lA, bEst, cEst, sEst: lA - bEst - cEst });
   assert.deepEqual(answer, inlineOf({ earlier, current }));
-  const alone = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current: currentOf([current.paths.entries().next().value]), ctp: CTP });
+  const alone = quoteEstimateOf({ n: N, texts: TEXTS, earlier, current: currentOf([current.paths.entries().next().value]), ctp: CTP, prune });
   assert.ok(alone.bEst < answer.bEst, 'the readable file adds its own tokens');
 });
 
 test('no earlier carrier and nothing held leaves B no tokens, and no request text leaves A none', () => {
-  const none = quoteEstimateOf({ n: N, texts: [], earlier: [], current: currentOf([]), ctp: CTP });
+  const none = quoteEstimateOf({ n: N, texts: [], earlier: [], current: currentOf([]), ctp: CTP, prune });
   assert.deepEqual(none, { n: N, lA: 0, bEst: 0, cEst: INNER_QUOTE.cPerStep * N, sEst: -INNER_QUOTE.cPerStep * N });
 });

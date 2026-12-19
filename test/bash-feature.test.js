@@ -1,6 +1,6 @@
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { bashFeature, redactCmd } from '../lib/bash-feature.js';
+import { bashFeature, redactCmd, shellList } from '../lib/bash-feature.js';
 import { redactCmd as redactCmdFrontend } from '../public/lib/redaction.js';
 
 describe('bashFeature', () => {
@@ -116,5 +116,65 @@ describe('redactCmd', () => {
   test('the dashboard copy produces identical output', () => {
     const all = CASES.map(([cmd]) => cmd).concat(['npm test', 'git log --oneline']);
     for (const cmd of all) assert.equal(redactCmd(cmd), redactCmdFrontend(cmd), cmd);
+  });
+});
+
+// `shellList` is the lexing the identification of a Git read (`lib/inner-seal/git-state-warning.js`) and the answer rules of the strict reading (`lib/inner-seal/git-state.js`) share; the identification decides which operators it admits.
+describe('shellList', () => {
+  const listOf = command => {
+    const answer = shellList(command);
+    assert.equal(answer.ok, true, command);
+    return answer.segments.map(({ text, op }) => [text, op]);
+  };
+
+  test('a command line is split into its commands at an unquoted newline, as at `;`, `&&`, `||` and `|`, each keeping the operator that joined it (S12)', () => {
+    assert.deepEqual(listOf('git log -5 --oneline\nnpm test'), [['git log -5 --oneline', null], ['npm test', 'newline']]);
+    assert.deepEqual(listOf('a && b; c | d || e\nf'), [['a', null], ['b', '&&'], ['c', ';'], ['d', '|'], ['e', '||'], ['f', 'newline']]);
+    assert.deepEqual(listOf('\n\ngit status\n'), [['git status', null]], 'blank lines around a command join nothing');
+  });
+
+  test('a `|`, `&&` or `;` inside quotes or a comment is no boundary, and a comment is no part of its command (S12)', () => {
+    assert.deepEqual(listOf('echo \'a; #|b\'; git status -s | tail -1 | cat'), [["echo 'a; #|b'", null], ['git status -s', ';'], ['tail -1', '|'], ['cat', '|']]);
+    assert.deepEqual(listOf('echo "a && b | c" \'d || e\''), [['echo "a && b | c" \'d || e\'', null]]);
+    assert.deepEqual(listOf('git status # && git log\nnpm test'), [['git status', null], ['npm test', 'newline']]);
+  });
+
+  test('a line continued after `&&`, `||` or `|` stays joined by that operator, across blank lines and comment lines, and a `#` inside a word starts no comment (S12)', () => {
+    assert.deepEqual(listOf('git status &&\n\n  git log -1 --oneline'), [['git status', null], ['git log -1 --oneline', '&&']]);
+    assert.deepEqual(listOf('a ||\n# note | &&\nb'), [['a', null], ['b', '||']]);
+    assert.deepEqual(listOf('a |\nb'), [['a', null], ['b', '|']]);
+    assert.deepEqual(listOf('git status;\ngit log'), [['git status', null], ['git log', ';']], 'a `;` is no continuation but stays the operator across the break');
+    assert.deepEqual(listOf('git log --format=%h#x'), [['git log --format=%h#x', null]]);
+  });
+
+  test('the arena\'s smoke commands with continuations and operators in comments split where the shell splits them (S12)', () => {
+    assert.deepEqual(
+      listOf('# lead\npwd; cd /ws &&\n# note | &&\ngit -C . -c core.fsmonitor=false status --short 2>&1 | head -n 1 # | suspicious\n'),
+      [['pwd', null], ['cd /ws', ';'], ['git -C . -c core.fsmonitor=false status --short 2>&1', '&&'], ['head -n 1', '|']],
+    );
+  });
+
+  test('what the lexing does not read is refused, named by its kind: an expansion, a background or grouping operator, a `|&`, an unclosed quote, an empty command and a dangling or doubled operator (S12)', () => {
+    const refusal = command => {
+      const answer = shellList(command);
+      assert.equal(answer.ok, false, command);
+      return answer.reason;
+    };
+    assert.equal(refusal('git -C "$DIR" status'), 'expansion');
+    assert.equal(refusal('git log `echo -1`'), 'expansion');
+    assert.equal(refusal('git status &'), 'unsupported-operator');
+    assert.equal(refusal('git status &> out'), 'unsupported-operator');
+    assert.equal(refusal('(git status)'), 'unsupported-operator');
+    assert.equal(refusal('{ git status; }'), 'unsupported-operator');
+    assert.equal(refusal('git status |& head'), 'unsupported-operator');
+    assert.equal(refusal('git log "x'), 'unclosed-quote');
+    assert.equal(refusal(''), 'empty-command');
+    assert.equal(refusal('# only a comment'), 'empty-command');
+    assert.equal(refusal('git status &&'), 'empty-segment');
+    assert.equal(refusal('git status |'), 'empty-segment');
+    assert.equal(refusal('git status ;; git log'), 'empty-segment');
+    assert.equal(refusal('&& git status'), 'empty-segment');
+    assert.equal(shellList('git log --format=\'$x\' 2>&1').ok, true, 'a `$` inside single quotes and a `2>&1` are neither');
+    assert.equal(shellList('git status;').ok, true, 'a closing `;` is no dangling operator');
   });
 });

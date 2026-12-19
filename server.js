@@ -197,6 +197,7 @@ function interpretersFor({ workingTree, projectRoot, symbols, onDiagnostic }) {
     readText: path => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
     surfaceInterpreter: { interpretCall: interpreter.interpretCall, completeCall: interpreter.completeCall },
     isLoadHandoffTool: claudeCodeToolEvidenceProfile.isLoadHandoffTool,
+    canonicalSkillName: claudeCodeToolEvidenceProfile.canonicalSkillName,
     interpretTaskNotification: claudeCodeToolEvidenceProfile.interpretTaskNotification,
     resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: projectRoot }),
   };
@@ -237,7 +238,7 @@ export function createWatcherComposition({
   persistResourceScores = false,
 } = {}) {
   const {
-    surfaceInterpreter, isLoadHandoffTool, interpretTaskNotification, resourceKeysOf, valueFiles, lazyValues, selectLines, readText,
+    surfaceInterpreter, isLoadHandoffTool, canonicalSkillName, interpretTaskNotification, resourceKeysOf, valueFiles, lazyValues, selectLines, readText,
   } = interpretersFor({ workingTree, projectRoot, symbols, onDiagnostic });
   return new SessionWatcher({
     sessionId,
@@ -268,6 +269,7 @@ export function createWatcherComposition({
       recall: recall ?? undefined,
     }),
     resourceKeysOf,
+    canonicalSkillName,
     selectLines,
     readText,
     // The C ratio is a function of the model AND the prompt-cache lifetime this host declared, and that

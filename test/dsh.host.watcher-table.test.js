@@ -46,23 +46,25 @@ afterEach(() => {
 
 const sessionOf = id => ({ id, header: { cwd: '/repo' } });
 
-// A `readSession` whose every call the test settles by session id.
+// A `readSession` whose every call the test settles by session id: `settle` and `reject` answer the latest read of the session, `settleRead` the one at an index.
 function fakeReader() {
   const pending = new Map();
   const calls = [];
+  const latest = sessionId => pending.get(sessionId).at(-1);
   return {
     calls,
     readSession(sessionId) {
       calls.push(sessionId);
-      return new Promise((resolve, reject) => pending.set(sessionId, { resolve, reject }));
+      return new Promise((resolve, reject) => pending.set(sessionId, [...(pending.get(sessionId) ?? []), { resolve, reject }]));
     },
-    settle(sessionId, events) { pending.get(sessionId).resolve({ session: {}, inheritedEventCount: 0, events }); },
-    reject(sessionId, error) { pending.get(sessionId).reject(error); },
+    settle(sessionId, events) { latest(sessionId).resolve({ session: {}, inheritedEventCount: 0, events }); },
+    settleRead(sessionId, index, events) { pending.get(sessionId)[index].resolve({ session: {}, inheritedEventCount: 0, events }); },
+    reject(sessionId, error) { latest(sessionId).reject(error); },
   };
 }
 
 // A table over `composeWatcher` and the temporary store, under the handed `modelNames` or the table's own default; `composed` keeps what each `compose` returned, by session id, and `adapt` may replace members of the composition before the table receives it.
-function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree, surfaceKit, sealReading } = {}) {
+function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree, surfaceKit, sealReading, surfaceTrace } = {}) {
   const reader = fakeReader();
   const composed = new Map();
   const table = createWatcherTable({
@@ -71,9 +73,10 @@ function buildTable({ cacheTtlFor, modelNames, adapt = composition => compositio
     ...(modelNames ? { modelNames } : {}),
     ...(surfaceKit ? { surfaceKit } : {}),
     ...(sealReading ? { sealReading } : {}),
-    compose: ({ sessionId, cwd, cacheTtl }) => {
+    ...(surfaceTrace ? { surfaceTrace } : {}),
+    compose: ({ sessionId, cwd, cacheTtl, onSurface }) => {
       const composition = adapt(composeWatcher({
-        sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, symbols, workingTree, surfaceKit,
+        sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, symbols, workingTree, surfaceKit, onSurface,
         onDiagnostic: diagnostic => writeDiagnostic(sessionId, diagnostic),
       }), sessionId);
       composed.set(sessionId, composition);
@@ -321,6 +324,171 @@ test('waitLive resolves with the live entry after install, rejects with an Error
   const missing = error => error instanceof Error && error.message.includes('s-wait-marked');
   await assert.rejects(orphaned, missing);
   await assert.rejects(table.waitLive('s-wait-marked', new AbortController().signal), missing);
+});
+
+test('appear ends the entry the table holds for a session and plants a fresh one from the instance\'s own log: whatever state the old one was in, it archives nothing and leaves nothing behind that reaches the fresh entry', async (t) => {
+  captureStderr(t);
+  const log = reusedCallIdAcrossSteps();
+  const persisted = log.slice(0, FIRST_STEP_END + 1);
+  const reference = buildTable();
+  reference.table.ensure(sessionOf('s-reference'));
+  reference.reader.settle('s-reference', log);
+  await settled();
+
+  // live: built from the persisted log
+  const { table, reader } = buildTable();
+  const heard = listen(table);
+  table.ensure(sessionOf('s-live'));
+  reader.settle('s-live', persisted);
+  await settled();
+  const stale = table.get('s-live');
+  assert.equal(stale.state, 'live');
+  assert.notEqual(getLiveLedger('s-live'), null);
+  heard.length = 0;
+  table.appear(sessionOf('s-live'));
+  assert.deepEqual(table.get('s-live'), { state: 'bootstrapping' }, 'a fresh entry bootstraps in the stale one\'s place');
+  assert.ok(heard.length > 0, 'the removal of the stale entry is announced');
+  assert.equal(getLiveLedger('s-live'), null, 'the stale entry\'s session was released');
+  reader.settle('s-live', log);
+  await settled();
+  const fresh = table.get('s-live');
+  assert.equal(fresh.state, 'live');
+  assert.notEqual(fresh.watcher, stale.watcher);
+  assertMeasuresAlike(fresh.watcher, reference.table.get('s-reference').watcher);
+  assert.deepEqual(archivedSources('s-live'), [], 'the stale prefix was archived by nobody');
+  table.dispose('s-live');
+  assert.deepEqual(archivedSources('s-live'), [{ segment: 0, capture_source: 'dsh-replay' }], 'the fresh entry archives the whole log, once');
+
+  // failed
+  table.ensure(sessionOf('s-failed'));
+  reader.reject('s-failed', new Error('snapshot unavailable'));
+  await settled();
+  assert.equal(table.get('s-failed').state, 'failed');
+  table.appear(sessionOf('s-failed'));
+  reader.settle('s-failed', log);
+  await settled();
+  assert.equal(table.get('s-failed').state, 'live', 'a failed entry is rebuilt');
+
+  // bootstrapping and disposed: the read the stale entry waits on may settle after it
+  table.ensure(sessionOf('s-disposed'));
+  table.dispose('s-disposed');
+  table.appear(sessionOf('s-disposed'));
+  reader.settle('s-disposed', log);
+  await settled();
+  const rebuilt = table.get('s-disposed');
+  assert.equal(rebuilt.state, 'live', 'the disposal marked the stale entry, not the fresh one');
+  reader.settleRead('s-disposed', 0, persisted);
+  await settled();
+  assert.equal(table.get('s-disposed').watcher, rebuilt.watcher, 'the stale read settling late touches nothing');
+  assert.equal(table.get('s-disposed').watcher.getHistory().length, reference.table.get('s-reference').watcher.getHistory().length);
+  assert.deepEqual(archivedSources('s-disposed'), [], 'the stale entry\'s disposal archived nothing');
+  assert.notEqual(getLiveLedger('s-disposed'), null, 'the stale entry\'s late ending did not release the fresh one');
+
+  // no entry: appear plants like ensure
+  table.appear(sessionOf('s-new'));
+  assert.deepEqual(table.get('s-new'), { state: 'bootstrapping' });
+});
+
+test('appear writes one line naming the dropped events when it ends an entry that is still bootstrapping with events waiting in it, and writes none for any other case', async (t) => {
+  const lines = captureStderr(t);
+  const log = reusedCallIdAcrossSteps();
+  const dropped = id => lines.filter(line => line.startsWith(`${id} [dsh-host] revival_dropped_live_events:`));
+  const { table, reader } = buildTable();
+
+  // bootstrapping with events fed: the events were not counted by the entry that ends
+  table.ensure(sessionOf('s-fed'));
+  table.feed('s-fed', log[0]);
+  table.feed('s-fed', log[1]);
+  table.appear(sessionOf('s-fed'));
+  assert.equal(dropped('s-fed').length, 1);
+  assert.match(dropped('s-fed')[0], /2 events/u);
+  reader.settle('s-fed', log);
+  await settled();
+  assert.equal(table.get('s-fed').state, 'live');
+
+  // the same, with a disposal marked on it
+  table.ensure(sessionOf('s-fed-disposed'));
+  table.feed('s-fed-disposed', log[0]);
+  table.dispose('s-fed-disposed');
+  table.appear(sessionOf('s-fed-disposed'));
+  assert.equal(dropped('s-fed-disposed').length, 1);
+
+  // bootstrapping with nothing waiting
+  table.ensure(sessionOf('s-empty'));
+  table.appear(sessionOf('s-empty'));
+  // live, failed, no entry
+  table.ensure(sessionOf('s-live'));
+  reader.settle('s-live', log);
+  await settled();
+  table.feed('s-live', log[0]);
+  table.appear(sessionOf('s-live'));
+  table.ensure(sessionOf('s-failed'));
+  reader.reject('s-failed', new Error('snapshot unavailable'));
+  await settled();
+  table.appear(sessionOf('s-failed'));
+  table.appear(sessionOf('s-new'));
+  for (const id of ['s-empty', 's-live', 's-failed', 's-new']) assert.deepEqual(dropped(id), [], id);
+});
+
+test('appear on an entry with frames in flight and a disposal behind them: the stale entry\'s retirement finds it removed, archives nothing and leaves the fresh entry its own', async () => {
+  const A = '/repo/src/a.js';
+  const B = '/repo/src/b.js';
+  const readOf = (path, lines) => ({ name: 'read', args: { file_path: path.replace('/repo/', '') }, text: readResultText(path, lines) });
+  const files = { [A]: 'export function a() { return 1; }\n', [B]: 'export function b() { return 2; }\n' };
+  const log = dshCallLog([readOf(A, ['export function a() { return 1; }']), readOf(B, ['export function b() { return 2; }'])]).events;
+  const messages = log.flatMap((event, at) => (event.type === 'assistant/message' ? [at] : []));
+  const first = log.slice(0, messages[0] + 1);
+  await prepareSymbolGrammars();
+  const port = gatedPort();
+  const { table, reader } = buildTable({ symbols: port, workingTree: editableTree(files).workingTree });
+  table.ensure(sessionOf('s-closing'));
+  reader.settle('s-closing', first);
+  await settled();
+  const stale = table.get('s-closing');
+  assert.equal(stale.state, 'live');
+  for (const event of log.slice(messages[0] + 1)) table.feed('s-closing', event);
+  table.dispose('s-closing');
+  assert.equal(table.get('s-closing').state, 'live', 'the entry holds its frame in flight and waits to retire behind it');
+
+  table.appear(sessionOf('s-closing'));
+  reader.settle('s-closing', first);
+  port.release();
+  await settled();
+  const fresh = table.get('s-closing');
+  assert.equal(fresh.state, 'live');
+  assert.notEqual(fresh.watcher, stale.watcher);
+  assert.equal(fresh.watcher.getHistory().length, 1, 'the events the closing entry took are not the fresh entry\'s');
+  assert.deepEqual(archivedSources('s-closing'), [], 'the stale entry\'s retirement archived nothing');
+  table.feed('s-closing', log.at(-1));
+  assert.equal(table.get('s-closing').state, 'live', 'the fresh entry takes the events the closing one dropped');
+});
+
+test('appear hands the waiters of the stale entry to the fresh one, and rejects them with the error that stopped the fresh one from being planted; after disposeAll it throws', async () => {
+  const log = reusedCallIdAcrossSteps();
+  let composes = 0;
+  const { table, reader } = buildTable({
+    adapt: (composition, sessionId) => {
+      if (sessionId === 's-refused' && (composes += 1) > 1) throw new Error('composition refused');
+      return composition;
+    },
+  });
+  const signal = new AbortController().signal;
+
+  table.ensure(sessionOf('s-handed'));
+  const waiting = table.waitLive('s-handed', signal);
+  table.appear(sessionOf('s-handed'));
+  reader.settle('s-handed', log);
+  const entry = await waiting;
+  assert.equal(entry.watcher, table.get('s-handed').watcher, 'the waiter is answered with the fresh entry');
+
+  table.ensure(sessionOf('s-refused'));
+  const refused = table.waitLive('s-refused', signal);
+  assert.throws(() => table.appear(sessionOf('s-refused')), /composition refused/);
+  await assert.rejects(refused, /composition refused/);
+  assert.deepEqual(table.get('s-refused'), { state: 'unobserved' });
+
+  table.disposeAll();
+  assert.throws(() => table.appear(sessionOf('s-after')), /table is closed/);
 });
 
 test('disposeAll archives every live watcher and one throwing dispose does not stop the rest', async (t) => {
@@ -983,6 +1151,128 @@ test('with the host\'s surface kit an entry answers the view of a log the fold r
   assert.equal(equipped.table.surfaceView('s-unreadable'), null);
   assert.equal(equipped.table.get('s-unreadable').watcher.surfaceView(), UNKNOWN_VIEW);
   assert.equal(bare.table.surfaceView('s-unreadable').known, true, 'a table with no kit states no unknown');
+});
+
+const TRACE_MARKER = 'SW_SURFACE_TRACE_V1';
+const traceLines = lines => lines.filter(line => line.includes(TRACE_MARKER));
+const traceOf = line => JSON.parse(line.slice(line.indexOf(`${TRACE_MARKER} `) + TRACE_MARKER.length + 1));
+
+test('SW_SURFACE_TRACE_V1: a surface the fold cannot read leaves the entry live with an unknown view, and the probe names the fold as the producer once, beside the session id; with the switch off the stderr is the same lines without it', WITH_KIT, async (t) => {
+  const read = READ_LOG();
+  const log = [...read, sealOf(read, { ghost: 9999 })];
+  const run = async (surfaceTrace) => {
+    const lines = captureStderr(t);
+    const { table, reader } = buildTable({ workingTree: editableTree(READ_FILES).workingTree, surfaceKit: SURFACE_KIT, surfaceTrace });
+    table.ensure(sessionOf('s-fold'));
+    reader.settle('s-fold', log);
+    await settled();
+    assert.equal(table.get('s-fold').state, 'live', 'the entry is not failed: only its view is unknown');
+    assert.equal(table.surfaceView('s-fold'), null);
+    return lines.splice(0);
+  };
+  const off = await run(false);
+  const on = await run(true);
+  assert.deepEqual(traceLines(off), []);
+  assert.deepEqual(on.filter(line => !line.includes(TRACE_MARKER)), off, 'nothing else changes');
+  assert.deepEqual(traceLines(on).map(line => traceOf(line).event), ['entry-created', 'surface-down', 'entry-live'], 'the fold that threw once, between the entry created and live');
+  const line = traceLines(on)[1];
+  assert.ok(line.startsWith(`s-fold [dsh-host] surface_trace: ${TRACE_MARKER} `), line);
+  const fields = traceOf(line);
+  assert.deepEqual({ ...fields, error: typeof fields.error, stack: typeof fields.stack, ts: typeof fields.ts }, {
+    id: 's-fold', event: 'surface-down', site: 'fold', at: log.length - 1, error: 'string', stack: 'string', frame: { epoch: 0, calls: 2 }, ts: 'number',
+  });
+});
+
+// A table whose second frame throws `failure` out of the symbol port when a grammar is asked for, with the probe on; the stderr lines of that frame and the table.
+async function tableAtFailingFrame(t, failure) {
+  const lines = captureStderr(t);
+  const A = '/repo/src/a.js';
+  const LINE = 'export function a() { return 1; }';
+  const readOf = (path, text) => ({ name: 'read', args: { file_path: path.replace('/repo/', '') }, text: readResultText(path, [text]) });
+  const B_LINE = 'export function b() { return 2; }';
+  const files = { [A]: `${LINE}\n`, '/repo/src/b.js': `${B_LINE}\n` };
+  const log = dshCallLog([readOf(A, LINE), readOf('/repo/src/b.js', B_LINE)]).events;
+  const messages = log.flatMap((event, at) => (event.type === 'assistant/message' ? [at] : []));
+  await prepareSymbolGrammars();
+  const port = gatedPort();
+  const { table, reader } = buildTable({ symbols: port, workingTree: editableTree(files).workingTree, surfaceTrace: true });
+  const asked = port.load;
+  port.load = (ext) => { if (port.broken) throw failure; return asked(ext); };
+  table.ensure(sessionOf('s-grammar'));
+  reader.settle('s-grammar', log.slice(0, messages[0] + 1));
+  await settled();
+  for (const event of log.slice(messages[0] + 1, messages[1])) table.feed('s-grammar', event);
+  lines.length = 0;
+  port.broken = true;
+  table.feed('s-grammar', log[messages[1]]);
+  await settled();
+  return { table, lines };
+}
+
+test('SW_SURFACE_TRACE_V1: a frame that throws while the symbol port of the host is asked for a grammar retires the surface and then fails the entry, and the probe tells the three in that order: the surface going down at the frame, the regular diagnostic, the entry failing from live', async (t) => {
+  const { table, lines } = await tableAtFailingFrame(t, new Error('the grammar did not load'));
+
+  assert.equal(table.get('s-grammar').state, 'failed');
+  assert.equal(lines.length, 3);
+  const [down, regular, failed] = lines;
+  assert.equal(traceOf(down).site, 'frame');
+  assert.equal(traceOf(down).error, 'the grammar did not load');
+  assert.equal(traceOf(down).event, 'surface-down');
+  assert.deepEqual(traceOf(down).frame, { epoch: 0, calls: 2 });
+  assert.equal(regular, 's-grammar [dsh-host] frame_application_failed: the grammar did not load');
+  assert.ok(failed.startsWith(`s-grammar [dsh-host] surface_trace: ${TRACE_MARKER} `));
+  assert.deepEqual({ ...traceOf(failed), ts: 0 }, {
+    id: 's-grammar', event: 'entry-failed', from: 'live', code: 'frame_application_failed', message: 'the grammar did not load', ts: 0,
+  });
+});
+
+test('SW_SURFACE_TRACE_V1: an error that cannot be put into a line (its stack throws when read) costs the probe its line and the frame nothing: the entry fails on the original error, and the probe still tells the entry failing', async (t) => {
+  const failure = new Error('the grammar did not load');
+  Object.defineProperty(failure, 'stack', { get() { throw new Error('the stack cannot be read'); } });
+  const { table, lines } = await tableAtFailingFrame(t, failure);
+
+  assert.equal(table.get('s-grammar').state, 'failed');
+  assert.equal(table.get('s-grammar').diagnostic.message, 'the grammar did not load');
+  assert.equal(lines[0], 's-grammar [dsh-host] frame_application_failed: the grammar did not load');
+  assert.deepEqual(traceLines(lines).map(line => traceOf(line).event), ['entry-failed'], 'no surface-down line, the other lines unharmed');
+});
+
+// An ignorable event of a type the fold does not know, which states a replacement of the surface: the fold reads the log, the surface facts cannot read its account of a replacement that never took place.
+const opaqueReplacement = (seq, at) => ({ type: 'plugin:session-watcher/opaque', seq, time: seq, data: {}, ignorable: true, surfaceOp: { op: 'replace', startSeq: at, endSeq: at } });
+
+test('SW_SURFACE_TRACE_V1: the entry that appear rebuilds is created and turns live again, beside the entry it ended', WITH_KIT, async (t) => {
+  const lines = captureStderr(t);
+  const log = [...READ_LOG()];
+  const { table, reader } = buildTable({ workingTree: editableTree(READ_FILES).workingTree, surfaceKit: SURFACE_KIT, surfaceTrace: true });
+  table.ensure(sessionOf('s-twice'));
+  reader.settle('s-twice', log);
+  await settled();
+  table.appear(sessionOf('s-twice'));
+  reader.settle('s-twice', log);
+  await settled();
+  assert.deepEqual(traceLines(lines).map(line => traceOf(line).event), ['entry-created', 'entry-live', 'entry-created', 'entry-live']);
+});
+
+test('SW_SURFACE_TRACE_V1: a fold that reads but whose account the surface facts cannot translate leaves the entry live with an unknown view, and the probe names that boundary: once for a run of unknowns, again after the facts read one', WITH_KIT, async (t) => {
+  const read = READ_LOG();
+  const at = read.findIndex(event => event.type === 'user/message');
+  const [bad1, bad2] = [read.length, read.length + 1].map(seq => opaqueReplacement(seq, at));
+  const carrier = { ...sealOf(read), seq: read.length + 2 };
+  const bad3 = opaqueReplacement(read.length + 3, at);
+  const log = [...read, bad1, bad2, carrier, bad3];
+  const lines = captureStderr(t);
+  const { table, reader } = buildTable({ workingTree: editableTree(READ_FILES).workingTree, surfaceKit: SURFACE_KIT, surfaceTrace: true });
+  table.ensure(sessionOf('s-facts'));
+  reader.settle('s-facts', log);
+  await settled();
+
+  assert.equal(table.get('s-facts').state, 'live');
+  assert.equal(table.surfaceView('s-facts'), null);
+  const down = traceLines(lines).map(traceOf).filter(({ event }) => event === 'surface-down');
+  assert.deepEqual(down.map(({ event, site, at: seq }) => [event, site, seq]), [['surface-down', 'facts', bad1.seq], ['surface-down', 'facts', bad3.seq]]);
+  assert.match(down[0].error, /Cannot read properties of undefined/, 'the original error is carried');
+  assert.equal(typeof down[0].stack, 'string');
+  assert.deepEqual(down[0].frame, { epoch: 0, calls: 2 });
 });
 
 test('the read guard over the real table lets a read through while a frame waits for a grammar and records nothing, then blocks the same read once the frame has landed', async (t) => {

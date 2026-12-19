@@ -67,7 +67,7 @@ function slotMessagesOf({ slots, session, events, range }) {
 export async function summarizeSlots({ sessionCall, session, index, events, selection, slots, range, held, signal, kit, ctp = null, quote, pruneRule }, settle = summary => summary) {
   const perSlot = slotMessagesOf({ slots, session, events, range });
   const { tailText, verbatim, askedCues, userSlots, askedCount } = planSummary(slots.map((slot, at) => slotFactsOf(slot, perSlot[at])), held, session.header.cwd);
-  return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, start: { range, quote, pruneRule } }, (answer, callSignal) => {
+  return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, events, start: { range, quote, pruneRule } }, (answer, callSignal) => {
     const { blocks, text, thrown, finish } = answer;
     const callOf = scores => callRecordOfAnswer(SUMMARY_PURPOSE, answer, { range, scores });
     const call = callOf();

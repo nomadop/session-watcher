@@ -10,7 +10,8 @@ import { applyHost, HOST_INJECT } from '../dsh/src/host.js';
 import { openStore, closeStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
-import { reusedCallIdAcrossSteps, userMessage, requestHeader } from './helpers/dsh-events.js';
+import { reusedCallIdAcrossSteps, userMessage, requestHeader, innerSealCarrier } from './helpers/dsh-events.js';
+import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
 import { runShippedScenario, shippedEntrySkip } from './helpers/dsh-shipped-entry.js';
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
@@ -262,6 +263,94 @@ test('the plugin loads on a real context, measures an appended session, serves i
   } finally {
     closeStore(store);
   }
+});
+
+test('a persisted-only session revived by DSH has its entry rebuilt from the live instance: the end-seed no session/event published is in the log the surface folds, so a carrier appended to the instance reaches the view the table answers', {
+  skip, timeout: 30_000,
+}, async (t) => {
+  const [
+    { Context }, { SessionStore }, { SystemPrompt }, { ToolRuntime, defineTool }, { SkillRegistry }, { SessionQueryEngine },
+    connectionPlugin, { WebServer }, jsonlPersistence, { LlmRuntime },
+  ] = await Promise.all([
+    CORDIS,
+    'packages/core/session/lib/index.js',
+    'packages/core/system-prompt/lib/index.js',
+    'packages/core/tools/lib/index.js',
+    'packages/skill/skill/lib/index.js',
+    'packages/session-query/session-query/lib/index.js',
+    'packages/client/connection/lib/index.js',
+    'packages/host/webserver/lib/index.js',
+    'packages/session/session-persistence-jsonl/lib/index.js',
+    'packages/llm/llm/lib/index.js',
+  ].map(fromCheckout));
+
+  const dir = mkdtempSync(join(tmpdir(), 'sw-dsh-revival-'));
+  _resetRateLampManagerForTest();
+  const ctx = new Context();
+  t.after(async () => {
+    await ctx.fiber.dispose();
+    _resetRateLampManagerForTest();
+    closeStoreGlobal();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  ctx.provide('credentials', new RecordCredentials());
+  await ctx.plugin(SessionStore);
+  await ctx.plugin(SystemPrompt);
+  await ctx.plugin(ToolRuntime);
+  await ctx.plugin(SkillRegistry);
+  await ctx.plugin(jsonlPersistence, { root: join(dir, 'sessions') });
+  await ctx.plugin(class extends SessionQueryEngine {});
+  await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
+  await ctx.plugin(connectionPlugin);
+  await ctx.plugin(LlmRuntime);
+  let table;
+  await ctx.plugin({
+    name: 'session-watcher',
+    inject: HOST_INJECT,
+    apply(pluginCtx) {
+      ({ table } = applyHost(pluginCtx, { defineTool, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), skillsDir: SKILLS_DIR, surfaceKit: SURFACE_KIT }));
+    },
+  });
+  const authority = `127.0.0.1:${ctx.webServer.port}`;
+  const login = new URL(ctx.connection.authenticatedUrl(`http://${authority}`));
+  let cookie;
+  ctx.connection.authorizeIndex(
+    { headers: { host: authority }, method: 'GET', url: `${login.pathname}${login.search}` },
+    { writeHead(_status, headers) { cookie = headers?.['set-cookie']?.split(';', 1)[0]; }, end() {} },
+  );
+  const { call } = channelClient(ctx, authority, cookie);
+
+  // The session ended: its log is persisted and nothing holds its instance.
+  const id = 'smoke-revived';
+  const log = reusedCallIdAcrossSteps();
+  const revival = ctx.sessions.prepare(id, { meta: { cwd: dir }, seed: log });
+  const handle = await ctx.sessionPersistence.create(revival.header);
+  await handle.append(log);
+  await handle.close();
+  assert.deepEqual(valueOf(await call('status', { sessionId: id }), 'status'), { state: 'bootstrapping' }, 'the first request makes the entry from the persisted log');
+  const stale = await table.waitLive(id, AbortSignal.timeout(5000));
+
+  // Revived: the constructor appended the end-seed before the instance was announced, and no listener was told.
+  const endSeed = revival.snapshotEvents().at(-1);
+  assert.equal(endSeed.type, 'session/end-seed');
+  ctx.sessions.enter(revival);
+  ctx.sessions.announce(revival);
+  const fresh = await table.waitLive(id, AbortSignal.timeout(5000));
+  assert.notEqual(fresh.watcher, stale.watcher, 'the instance\'s appearance rebuilt the entry');
+
+  // A carrier only the live feed delivers: the line it writes is shown once the surface folds it over the log that holds the end-seed.
+  const first = log.findIndex(event => event.type === 'user/message');
+  const path = join(dir, 'held.txt');
+  const text = 'a line only the carrier establishes';
+  const lines = [{ number: 1, text }];
+  const carrier = innerSealCarrier({
+    sourceEventSeqs: [first], startSeq: first, endSeq: first, slots: [{ seqs: [] }],
+    changes: { paths: [{ path, displayPath: path, totalLines: 1, state: 'readable', write: [[1, text]] }] },
+  });
+  assert.deepEqual(table.surfaceView(id)?.shownOf(path, lines), [false], 'before the carrier the line is not shown');
+  const appended = revival.append(carrier.type, carrier.data, { surfaceOp: carrier.surfaceOp, sourceEventSeqs: carrier.sourceEventSeqs });
+  assert.equal(appended.seq, endSeed.seq + 1, 'the carrier follows the end-seed no event published');
+  assert.deepEqual(table.surfaceView(id)?.shownOf(path, lines), [true], 'the view stays known across the end-seed and holds the carrier\'s line');
 });
 
 // ── The shipped entry on a real Cordis context ───────────────────────────────

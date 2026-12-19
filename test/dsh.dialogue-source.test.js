@@ -67,8 +67,8 @@ test('read lists each inner-seal carrier slot as a row when asked: an A row is t
   const { carrierRows } = await source.read('session-a', { carrierRows: true });
 
   assert.deepEqual(carrierRows, [
-    { time: events[3].time, seq: 0, text: 'Fix the parser', user: true },
-    { time: events[3].time, seq: 1, text: 'seq 1, 2: read the parser\nfound the bug', user: false },
+    { time: events[3].time, seq: 0, seqs: [0], text: 'Fix the parser', user: true },
+    { time: events[3].time, seq: 1, seqs: [1, 2], text: 'seq 1, 2: read the parser\nfound the bug', user: false },
   ]);
 });
 
@@ -92,8 +92,8 @@ test('read lists the slots of a carrier whose slots carry labels as the carrier 
   const { carrierRows } = await source.read('session-a', { carrierRows: true });
 
   assert.deepEqual(carrierRows, [
-    { time: events[3].time, seq: 0, text: 'Fix the parser', user: true },
-    { time: events[3].time, seq: 1, text: `${CARRIER_WORDING.slotLine([1, 2], [L.assistant, 'read'])}read the parser\nfound the bug`, user: false },
+    { time: events[3].time, seq: 0, seqs: [0], text: 'Fix the parser', user: true },
+    { time: events[3].time, seq: 1, seqs: [1, 2], text: `${CARRIER_WORDING.slotLine([1, 2], [L.assistant, 'read'])}read the parser\nfound the bug`, user: false },
   ]);
 });
 
@@ -130,9 +130,9 @@ test('read lists the slots of the newest summary after the last carrier as rows 
   const { carrierRows } = await source.read('session-a', { carrierRows: true });
 
   assert.deepEqual(carrierRows, [
-    { time: events[2].time, seq: 0, text: 'seq 0, 1: looked at the parser', user: false },
-    { time: events[5].time, seq: 3, text: 'Now the lexer', user: true },
-    { time: events[5].time, seq: 4, text: 'seq 4: read the lexer', user: false },
+    { time: events[2].time, seq: 0, seqs: [0, 1], text: 'seq 0, 1: looked at the parser', user: false },
+    { time: events[5].time, seq: 3, seqs: [3], text: 'Now the lexer', user: true },
+    { time: events[5].time, seq: 4, seqs: [4], text: 'seq 4: read the lexer', user: false },
   ]);
 });
 
@@ -148,8 +148,8 @@ test('read lists the slots of a summary whose slots carry labels as rows the sam
   const { carrierRows } = await source.read('session-a', { carrierRows: true });
 
   assert.deepEqual(carrierRows, [
-    { time: events[2].time, seq: 0, text: 'Now the lexer', user: true },
-    { time: events[2].time, seq: 1, text: `${CARRIER_WORDING.slotLine([1], [L.assistant])}read the lexer`, user: false },
+    { time: events[2].time, seq: 0, seqs: [0], text: 'Now the lexer', user: true },
+    { time: events[2].time, seq: 1, seqs: [1], text: `${CARRIER_WORDING.slotLine([1], [L.assistant])}read the lexer`, user: false },
   ]);
 });
 
@@ -164,7 +164,7 @@ test('read lists the rows of a summary in a log with no carrier, and only those 
 
   const { carrierRows } = await source.read('session-a', { carrierRows: true });
 
-  assert.deepEqual(carrierRows, [{ time: events[3].time, seq: 0, text: 'seq 0, 2: the newest summary', user: false }]);
+  assert.deepEqual(carrierRows, [{ time: events[3].time, seq: 0, seqs: [0, 2], text: 'seq 0, 2: the newest summary', user: false }]);
 });
 
 test('read lists no row of a summary that lies before the last carrier, one that did not summarize, or one that reads as no summary', async () => {
@@ -181,7 +181,7 @@ test('read lists no row of a summary that lies before the last carrier, one that
 
   const { carrierRows } = await source.read('session-a', { carrierRows: true });
 
-  assert.deepEqual(carrierRows, [{ time: events[2].time, seq: 0, text: 'seq 0: sealed', user: false }]);
+  assert.deepEqual(carrierRows, [{ time: events[2].time, seq: 0, seqs: [0], text: 'seq 0: sealed', user: false }]);
 });
 
 test('read lists no row of a summary unless asked', async () => {

@@ -24,6 +24,10 @@ test('the prune arm variable reaches the seal through the shipped host and the r
   runShippedScenario(t, 'loop-pruning-mechanical', CHECKOUT, { ...LOOP, env: { SW_INNER_PRUNE_ARM: 'mechanical' } });
 });
 
+test('M8 the merged arm through the shipped host and the real loop, with no variable set: the carrier state table of the earlier seal reaches the commit, so the lines it pruned are reread lines the formal tier the quote read decides, and a tier the user writes after the quote changes neither the B the quote priced nor the lines the carrier writes', SHIPPED, (t) => {
+  runShippedScenario(t, 'loop-merged-reread', CHECKOUT, LOOP);
+});
+
 test('the stock entries beside the seal, each firing alone: the step pressure after /sw-continue, its first seal and a second compacts all before the second carrier, and the seal recounts from that checkpoint over its kept tail, the old carrier at its head ordinary source, its B only what the new epoch read, in the same later segment under the user\'s overrides and the lamp\'s clocks', SHIPPED, (t) => {
   runShippedScenario(t, 'loop-stock', CHECKOUT, LOOP);
 });

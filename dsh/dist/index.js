@@ -37705,6 +37705,7 @@ var ATTRIBUTION_LIMITS = {
   evidenceFloor: 3
 };
 var FILE_FILL_THRESHOLDS = Object.freeze({ R: 72, S: 360, B: 900 });
+var MERGED_FILL_CAP = 600;
 var C_CUE_TEXT_CHARS = 60;
 var SLOT_CUE_CHARS = C_CUE_TEXT_CHARS;
 var SLOT_SEGMENTATION = Object.freeze({
@@ -39491,6 +39492,7 @@ var STATE_WORDING = {
   unchanged: "unchanged since last shown",
   empty: "(empty)"
 };
+var STATE_GUIDANCE = `The latest \`${STATE_WORDING.heading()}\` block in this conversation shows each value as of the point it stands at. Take a value from it instead of running the tool or command its line names; run that tool or command when the task needs a value the block does not show, or when a call after the block changed it.`;
 var checkedCut = (asOfSeq) => {
   if (!Number.isSafeInteger(asOfSeq)) throw new Error("the session state names no session seq as its cut");
   return asOfSeq;
@@ -39627,6 +39629,7 @@ ${outside.join("\n")}` }];
 // lib/member-rows.js
 var TURN_SKELETON_TOOL = "get_turn_skeleton";
 var PREPARE_HANDOFF_TOOL = "prepare_handoff";
+var SKILL_TOOL = "skill";
 var HANDOFF_FRAME = "handoff";
 var REPLAY_FRAME = "replay";
 var isHandoffFrameCall = (name2) => name2.endsWith(TURN_SKELETON_TOOL) || name2.endsWith(PREPARE_HANDOFF_TOOL);
@@ -40081,6 +40084,19 @@ function foldSourceFacts(facts, input) {
   return facts;
 }
 
+// lib/resource-key.js
+var SKILL_RESOURCE_PREFIX = "skill:";
+var isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX);
+var skillKeyOf = (name2) => `${SKILL_RESOURCE_PREFIX}${name2}`;
+var skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length);
+var HANDOFF_SKILL = "sw-handoff";
+var LOAD_SKILL = "sw-load";
+var isHandoffOwnSkillKey = (resourceKey, canonicalSkillName2) => isSkillKey(resourceKey) && [HANDOFF_SKILL, LOAD_SKILL].includes(canonicalSkillName2(skillNameOf(resourceKey)));
+var defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
+var SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
+var FILE_TIERS = "- a file, as far as it was read: N nothing; R its outline; S its outline with the opening of each part; B its code without the comments; A all of it.";
+var SKILL_TIERS = "- a skill: N none of it; A its text.";
+
 // lib/harness/dsh/event-facts.js
 var CHECKPOINT_KIND = "compact-checkpoint";
 var END_TYPE = pluginRecordType(END_RECORD_NAME);
@@ -40104,6 +40120,18 @@ function readyOf(message) {
     return null;
   }
 }
+function callsHandoffSkill(blocks) {
+  return blocks.some((block) => {
+    if (block?.type !== "tool-call" || block.name !== SKILL_TOOL) return false;
+    try {
+      return JSON.parse(block.arguments)?.name === HANDOFF_SKILL;
+    } catch {
+      return false;
+    }
+  });
+}
+var loadsHandoffSkill = (event, message, blocks) => event.type === "user/message" ? message?.source?.kind === "skill-invocation" && message.source.name === HANDOFF_SKILL : callsHandoffSkill(blocks);
+var holdsHandoffGesture = (message) => Array.isArray(message?.content) && message.content.every((block) => block?.type === "text" && typeof block.text === "string") && new RegExp(`^/${HANDOFF_SKILL}([ \\t][^\\n]*)?$`, "u").test(message.content.map((block) => block.text).join("\n").trim());
 var loggedCallOf = (event, name2) => event.type === "tool/call" && event.data?.name === name2 && typeof event.data.callId === "string" ? event.data.callId : null;
 function succeededOf(event) {
   const message = event.data?.message;
@@ -40129,6 +40157,10 @@ function eventFactOf(event) {
     walletAlert: event.type === WALLET_ALERT_RECORD_TYPE ? walletAlertOf(event.data) : null,
     gateVerdict: event.type === CALL_TYPE ? gateVerdictOf(event.data) : null,
     autoEntry: event.type === "user/message" && message?.source?.kind === AUTO_HANDOFF_KIND,
+    handoffLoad: loadsHandoffSkill(event, message, blocks),
+    userInput: event.type === "user/message" && message?.source?.kind === "user",
+    handoffGesture: event.type === "user/message" && message?.source?.kind === "user" && holdsHandoffGesture(message),
+    injection: event.type === "user/message" && message?.source?.kind !== "user",
     prepareCall: loggedCallOf(event, PREPARE_HANDOFF_TOOL),
     ready: event.type === "tool/result" ? readyOf(event.data?.message) : null,
     succeeded: succeededOf(event),
@@ -40155,7 +40187,7 @@ function slotRowsOf({ slots, verbatimSeqs }, time) {
   const verbatim = new Set(verbatimSeqs);
   return slots.map(({ seqs, labels: labels2, text }) => {
     const user = verbatim.has(seqs[0]) ? labels2 === void 0 ? userTextOf(text) : text : null;
-    return { time, seq: seqs[0], text: user ?? `${CARRIER_WORDING.slotLine(seqs, labels2)}${text}`, user: user !== null };
+    return { time, seq: seqs[0], seqs: [...seqs], text: user ?? `${CARRIER_WORDING.slotLine(seqs, labels2)}${text}`, user: user !== null };
   });
 }
 var isCarrier2 = (event) => event.type === "user/message" && event.data?.source?.kind === INNER_SEAL_KIND;
@@ -40452,7 +40484,7 @@ function serializeResult(result) {
 }
 
 // lib/turn-history-budget.js
-var HISTORY_TOKEN_BUDGET = 5e3;
+var HISTORY_TOKEN_BUDGET = 3e3;
 var HISTORY_QUERY_LITERALS = 8;
 var CARRIER_TOKEN_BUDGET = 2e3;
 function safePrefix(text, limit) {
@@ -41291,17 +41323,17 @@ function settleKeywords(base, { items }, reasonOf2) {
       outcomes.push({ refused: [item.refusal] });
       continue;
     }
-    const refused = [];
+    const refused2 = [];
     let target = byKey.get(item.key);
     const literals = target ? target.literals : [];
     for (const entry of item.entries) {
       if (entry.refusal) {
-        refused.push(entry.refusal);
+        refused2.push(entry.refusal);
         continue;
       }
       const reason = reasonOf2(entry.literal);
       if (reason !== null) {
-        refused.push({ topic: item.topic, literal: entry.literal, reason });
+        refused2.push({ topic: item.topic, literal: entry.literal, reason });
         continue;
       }
       literals.push(entry.literal);
@@ -41312,12 +41344,12 @@ function settleKeywords(base, { items }, reasonOf2) {
         byKey.set(item.key, target);
       }
     }
-    outcomes.push({ refused, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
+    outcomes.push({ refused: refused2, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
   }
   const rejected = [];
   const announced = /* @__PURE__ */ new Set();
-  for (const { refused, key, topic, sent } of outcomes) {
-    rejected.push(...refused);
+  for (const { refused: refused2, key, topic, sent } of outcomes) {
+    rejected.push(...refused2);
     if (sent && !byKey.has(key) && !announced.has(key)) {
       announced.add(key);
       rejected.push({ topic, reason: KEYWORD_REASONS.topicNotStored });
@@ -43194,7 +43226,8 @@ async function carrierRegionOf(reader) {
   const { blocks, userRows } = await reader.blocksOf(index);
   if (blocks.length === 0 || blocks[0].unavailable) return null;
   const stored = new Set(userRows);
-  const candidates = (await reader.carrierRows()).filter((row) => admitsTurn(member, row.time) && !(row.user && stored.has(row.seq)));
+  const interval = await reader.intervalOf(index);
+  const candidates = (await reader.carrierRows()).filter((row) => admitsTurn(member, row.time) && row.seqs.every((seq) => holdsRow(interval, seq)) && !(row.user && stored.has(row.seq)));
   const linesOf4 = (row) => row.user ? rowLines({ address: formatAddress(member.label, row.seq), kind: "U", text: row.text }) : noteLines(row.text);
   let taken = [];
   for (let i = candidates.length - 1; i >= 0; i--) {
@@ -43761,16 +43794,6 @@ import { join as join3 } from "node:path";
 // lib/session-watcher.js
 import { join as join2 } from "node:path";
 import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync, rmSync } from "node:fs";
-
-// lib/resource-key.js
-var SKILL_RESOURCE_PREFIX = "skill:";
-var isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX);
-var skillKeyOf = (name2) => `${SKILL_RESOURCE_PREFIX}${name2}`;
-var skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length);
-var defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
-var SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
-var FILE_TIERS = "- a file, as far as it was read: N nothing; R its outline; S its outline with the opening of each part; B its code without the comments; A all of it.";
-var SKILL_TIERS = "- a skill: N none of it; A its text.";
 
 // lib/held-read.js
 function isLineHeld(line, entry) {
@@ -45180,11 +45203,13 @@ var SessionWatcher = class {
     createRecallProjection: createRecallProjection2 = null,
     modelPolicyFor: modelPolicyFor2,
     resourceKeysOf = null,
+    canonicalSkillName: canonicalSkillName2 = null,
     selectLines = null,
     readText = null,
     persistResourceScores = false,
     readWalletCadence = null,
     onBudgetRestamp = null,
+    onSurface = null,
     now = () => Date.now()
   } = {}) {
     invariant2(store !== null && typeof store === "object", "store is required");
@@ -45202,10 +45227,12 @@ var SessionWatcher = class {
     invariant2(createRecallProjection2 === null || typeof createRecallProjection2 === "function", "createRecallProjection must be a function");
     invariant2(typeof modelPolicyFor2 === "function", "modelPolicyFor must be a function");
     invariant2(resourceKeysOf === null || typeof resourceKeysOf === "function", "resourceKeysOf must be a function");
+    invariant2(canonicalSkillName2 === null || typeof canonicalSkillName2 === "function", "canonicalSkillName must be a function");
     invariant2(selectLines === null || typeof selectLines === "function", "selectLines must be a function");
     invariant2(readText === null || typeof readText === "function", "readText must be a function");
     invariant2(readWalletCadence === null || typeof readWalletCadence === "function", "readWalletCadence must be a function");
     invariant2(onBudgetRestamp === null || typeof onBudgetRestamp === "function", "onBudgetRestamp must be a function");
+    invariant2(onSurface === null || typeof onSurface === "function", "onSurface must be a function");
     invariant2(typeof now === "function", "now must be a function");
     this._projectId = projectId;
     this._projectRoot = projectRoot;
@@ -45221,12 +45248,14 @@ var SessionWatcher = class {
     this._createRecall = createRecallProjection2;
     this._modelPolicyFor = modelPolicyFor2;
     this._resourceKeysOf = resourceKeysOf;
+    this._canonicalSkillName = canonicalSkillName2 ?? ((name2) => name2);
     this._selectLines = selectLines;
     this._readText = readText;
     this._now = now;
     this._persistResourceScores = persistResourceScores === true;
     this._readWalletCadence = readWalletCadence;
     this._onBudgetRestamp = onBudgetRestamp;
+    this._onSurface = onSurface;
     this._startMs = now();
     this._sessionId = sessionId;
     this._sourceLocator = sourceLocator;
@@ -45283,7 +45312,7 @@ var SessionWatcher = class {
    */
   applyHarnessFrame(frame) {
     this._checkFrame(frame);
-    return this._inFrame(() => this._apply(frame, null));
+    return this._inFrame(() => this._apply(frame, null), frame);
   }
   /**
    * Apply one HarnessFrame in two steps, for an input whose points may wait for a symbol grammar that is not loaded yet.
@@ -45299,7 +45328,7 @@ var SessionWatcher = class {
    */
   prepareHarnessFrame(frame) {
     this._checkFrame(frame);
-    const plan = this._inFrame(() => this._prepare(frame));
+    const plan = this._inFrame(() => this._prepare(frame), frame);
     this._prepared = plan;
     return { wait: plan.wait, commit: () => this._commit(plan) };
   }
@@ -45322,21 +45351,22 @@ var SessionWatcher = class {
   // period, so a call made from inside it, by a reader of the Projection or of the valuation, is refused by `_checkFrame` where it is made: the frame being
   // worked on would otherwise be overwritten by one that was staged after it. A throw out of it retires the surface view, for a frame that failed on the way is
   // applied in part. The checks of `_checkFrame` and `_commit` are outside it, where nothing has been touched.
-  _inFrame(run) {
+  _inFrame(run, frame) {
     this._applying = true;
     try {
       return run();
     } catch (error) {
-      this._deactivateSurface();
+      this._deactivateSurface("frame", frame, error);
       throw error;
     } finally {
       this._applying = false;
     }
   }
   // The one place a failed frame retires the surface: the view reads as unknown and the increments that follow are refused.
-  _deactivateSurface() {
+  _deactivateSurface(site, frame, error) {
     this._surfaceDown = true;
     this._surfaceView = UNKNOWN_VIEW;
+    this._onSurface?.({ state: "down", site, transition: frame.transition, error });
   }
   /**
    * The view of what the main surface holds as of the last frame applied: a frame is part of it from the moment its application ends, and a frame
@@ -45356,8 +45386,10 @@ var SessionWatcher = class {
   // A source with a new surface takes increments again. The view readers see is not touched: a frame's application publishes it when it ends (`_apply`),
   // so a reader inside the application of a rebuild still sees the view before it, an unknown one of a source whose frame failed included.
   _installSurface(surface) {
+    const restored = this._surfaceDown;
     this._surface = surface;
     this._surfaceDown = false;
+    if (restored) this._onSurface?.({ state: "restored" });
   }
   // The session a frame's batches bind: a rotate's own, else the source's.
   _sessionOf(frame) {
@@ -45425,7 +45457,7 @@ var SessionWatcher = class {
       }, (error) => {
         if (this._prepared === plan) {
           this._prepared = null;
-          this._deactivateSurface();
+          this._deactivateSurface("grammar", plan.frame, error);
         }
         throw error;
       });
@@ -45439,7 +45471,7 @@ var SessionWatcher = class {
     return this._inFrame(() => {
       for (const { settle: settle3 } of plan.deferrals) settle3();
       return this._apply(plan.frame, plan);
-    });
+    }, plan.frame);
   }
   // The one application of a frame behind both entries: `plan` is null for a frame applied at once, whose observations are projected as the
   // Engine takes them, else the plan `_prepare` made of it. Both entries run it inside `_inFrame`.
@@ -45945,7 +45977,7 @@ var SessionWatcher = class {
   }
   // ── Handoff operations ─────────────────────────────────────────────────────
   // What the tiers in force keep, as the next session will read it: each non-N file read once from the Working Tree now, with
-  // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A; and
+  // the lines its tier selects (`selectHeldLines`'s rule), none where it selects none, a file that cannot be read or holds none of its held lines left out; each skill at A, bar the handoff's own (`isHandoffOwnSkillKey`, by the harness's canonical name of the skill), which no handoff keeps and whose tokens the contribution leaves out; and
   // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
   // moved since that point, so the selection and the contribution can differ.
   // Only the resources the surface view holds count, in the selection and in the contribution alike: a file the view holds at no line is not held, and a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
@@ -45954,7 +45986,7 @@ var SessionWatcher = class {
     const view = this._readableView(held ?? this._surfaceView);
     const lines = view.heldPaths();
     const heldSkills = view.heldSkills();
-    const inView = (key) => isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : (lines.get(key)?.length ?? 0) > 0;
+    const inView = (key) => !isHandoffOwnSkillKey(key, this._canonicalSkillName) && (isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : (lines.get(key)?.length ?? 0) > 0);
     const files = [];
     const skills = [];
     for (const { key, kind, tier } of this._engine.scoreCandidates()) {
@@ -46338,11 +46370,10 @@ function createPathFold({ dead, R, selector }) {
         prev = { B: B2, g: rate(), gPhys: physicalRate(), L: frame.L, ordinal: frame.mainCallOrdinal };
         return { seq: frame.seq, bDefault: B2, x, u: 0, pp: null, mf: null, mfLocal: null, br: null, deltaW: null };
       }
-      const slots = calls - (frame.recall?.priced ?? 0);
       u += calls * Math.sqrt(prev.g / (2 * R * prev.B));
       const V = Math.sqrt(2 * R * prev.B * prev.g);
       const lambdaHere = calls * V;
-      const fixedHere = slots * (prev.B + R * prev.gPhys);
+      const fixedHere = calls * (prev.B + R * prev.gPhys);
       lambda += lambdaHere;
       F += fixedHere;
       const mfLocal = lambdaHere > 0 ? lambdaHere / (fixedHere + lambdaHere) : 0;
@@ -46353,7 +46384,7 @@ function createPathFold({ dead, R, selector }) {
       if (prev.B > 0) {
         const rPrev = computeFullCarryBurnRate({ L_read: prev.L, B_post: prev.B, B_rebuild: prev.B, cRatio: R });
         const rNow = computeFullCarryBurnRate({ L_read: frame.L, B_post: B2, B_rebuild: prev.B, cRatio: R });
-        deltaW = slots * (0.5 * (rPrev + rNow)) + (frame.recall?.net ?? 0) / (R * prev.B);
+        deltaW = calls * (0.5 * (rPrev + rNow));
       }
       absorb(frame, calls, E);
       prev = { B: B2, g: rate(), gPhys: physicalRate(), L: frame.L, ordinal: frame.mainCallOrdinal };
@@ -46742,7 +46773,6 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
   let resourceGrowth = /* @__PURE__ */ new Map();
   let tiers = /* @__PURE__ */ new Map();
   let frames = [];
-  let heldRecall = null;
   let recordedTokens = /* @__PURE__ */ new Map();
   let pendingFileValues = /* @__PURE__ */ new Map();
   let recordedFileValues = /* @__PURE__ */ new Map();
@@ -46779,7 +46809,6 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     resourceGrowth = /* @__PURE__ */ new Map();
     tiers = /* @__PURE__ */ new Map();
     frames = [];
-    heldRecall = null;
     recordedTokens = /* @__PURE__ */ new Map();
     pendingFileValues = /* @__PURE__ */ new Map();
     recordedFileValues = /* @__PURE__ */ new Map();
@@ -46827,7 +46856,7 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
     return JSON.stringify(parts);
   }
   const tierIn = (scores, resourceKey) => scores.get(resourceKey) ?? defaultTierOf(resourceKey);
-  function recordFrame(step, growth, mainCallOrdinal, recall, p) {
+  function recordFrame(step, growth, mainCallOrdinal, p) {
     const resourceTokens = /* @__PURE__ */ new Map();
     const totals = ledger.residentTotals();
     const present = /* @__PURE__ */ new Set();
@@ -46857,7 +46886,6 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       resourceTokens,
       mainCallOrdinal,
       S: stockOf(step.usage),
-      ...recall === null ? {} : { recall },
       ...p === null ? {} : { p },
       ...fileValues.length === 0 ? {} : { fileValues }
     };
@@ -46932,17 +46960,6 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       invariant4(isTokenCount2(raw[key]), `step usage ${key} must be a non-negative finite number`);
     }
     return { input: raw.input, output: raw.output, cacheRead: raw.cacheRead, cacheWrite: raw.cacheWrite };
-  }
-  function readRecall(raw) {
-    if (raw === void 0) return null;
-    invariant4(raw !== null && typeof raw === "object", "step recall must be an object");
-    invariant4(Number.isSafeInteger(raw.priced) && raw.priced >= 0, "step recall count must be a non-negative integer");
-    invariant4(isTokenCount2(raw.net), "step recall net must be a non-negative finite number");
-    return { priced: raw.priced, net: raw.net };
-  }
-  function mergedRecall(held, recall) {
-    if (held === null || recall === null) return held ?? recall;
-    return { priced: held.priced + recall.priced, net: held.net + recall.net };
   }
   function readShare(raw) {
     if (raw === void 0) return null;
@@ -47142,13 +47159,9 @@ function createMeasurementEngine({ resolveModelPolicy } = {}) {
       segmentLastTs = timestamp;
     }
     updateSegmentExtrema(L);
-    const recall = mergedRecall(heldRecall, readRecall(record.recall));
     if (totalStock > 0) {
       settlementCursor = { L, totalStock, residentTotal, resourceTotals: new Map(totals.map((t) => [t.resourceKey, t.tokens])) };
-      heldRecall = null;
-      stampNewFrame(step, recordFrame(step, growth, record.mainCallOrdinal, recall, share));
-    } else {
-      heldRecall = recall;
+      stampNewFrame(step, recordFrame(step, growth, record.mainCallOrdinal, share));
     }
     result.newCalls += 1;
   }
@@ -47670,7 +47683,7 @@ function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
 // package.json
 var package_default2 = {
   name: "@nomadop/session-watcher",
-  version: "0.13.1",
+  version: "0.13.2",
   description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
   type: "module",
   license: "MIT",
@@ -47753,10 +47766,8 @@ function createSealChain() {
   const attempts = /* @__PURE__ */ new Map();
   const callAttempt = /* @__PURE__ */ new Map();
   let epoch = 0;
-  let seal = null;
   function push({ seq, epochStart, attempt, call, commit }) {
-    if (epochStart === true) seal = null;
-    if (attempt !== void 0) attempts.set(seq, { epoch, ratio: attempt.ratio ?? null, callSeq: null });
+    if (attempt !== void 0) attempts.set(seq, { epoch, callSeq: null });
     if (call !== void 0) {
       const named = attempts.get(call.attempt);
       if (named !== void 0) {
@@ -47767,13 +47778,10 @@ function createSealChain() {
     let sealed = false;
     if (commit !== void 0) {
       const holder = attempts.get(callAttempt.get(commit.call));
-      if (holder !== void 0 && holder.epoch === epoch && holder.callSeq === commit.call) {
-        seal = { carrier: seq, ratio: holder.ratio };
-        sealed = true;
-      }
+      sealed = holder !== void 0 && holder.epoch === epoch && holder.callSeq === commit.call;
     }
     if (epochStart === true) epoch += 1;
-    return { sealed, seal };
+    return { sealed };
   }
   return { push };
 }
@@ -47876,6 +47884,7 @@ function noteRead(table, path, fingerprints) {
     fresh: [...fresh].map(([seal, rows]) => ({ seal, rows }))
   };
 }
+var lineStateOf = (table, path, fingerprint) => stateIn(own(table.files, path), fingerprint);
 var skillStateOf = (table, name2) => own(table.skills, name2);
 var skillSealOf = (table, name2) => own(table.skillSeals, name2) ?? null;
 var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -47930,17 +47939,39 @@ function judgeOf({ sealed, tools, calls }) {
   if (states.includes("other") || states.length === 0) return "other";
   return states.includes("unknown") ? "unknown" : "pure";
 }
-function createRecallJudge() {
+function createRecallJudge({ same } = {}) {
   const seen = /* @__PURE__ */ new Set();
   let table = emptyTable();
   let skills = /* @__PURE__ */ new Map();
+  let stateBlock = /* @__PURE__ */ new Map();
+  let shown = /* @__PURE__ */ new Set();
+  let frozen = stateBlock;
+  let named = /* @__PURE__ */ new Map();
   let first;
   let latest;
   let sealed = false;
   const targetOf2 = (event, requestSeq) => event !== void 0 && event >= first && event < requestSeq && seen.has(event) ? event : void 0;
+  function noteState(state) {
+    const items = state?.items !== null && typeof state?.items === "object" && !Array.isArray(state.items) ? Object.entries(state.items) : [];
+    const next = /* @__PURE__ */ new Map();
+    const full = [];
+    for (const [key, item] of items) {
+      if (item === null || typeof item !== "object" || item.value === void 0) continue;
+      if (item.unchanged === void 0) {
+        next.set(key, item.value);
+        full.push(key);
+      } else if (item.unchanged === true && shown.has(key)) {
+        next.set(key, item.value);
+      }
+    }
+    for (const key of full) shown.add(key);
+    stateBlock = next;
+  }
   function open({ seq, request }) {
     const tools = request.calls.map(({ id }) => ({ id }));
     skills = /* @__PURE__ */ new Map();
+    frozen = stateBlock;
+    named = /* @__PURE__ */ new Map();
     const calls = new Map(request.calls.map(({ id, event, skill }) => {
       const kind = event !== void 0 ? "event" : skill !== void 0 ? "skill" : "other";
       const call = { kind, target: targetOf2(event, seq), dispatched: false, skipped: false, resulted: false, blocked: false };
@@ -47968,10 +47999,21 @@ function createRecallJudge() {
     call.settled = "recall";
     call.reads = reads;
   }
+  function settleState(call, naming, { skipped, ok, state }) {
+    const key = naming?.key;
+    call.settled = "other";
+    if (naming?.operation !== "read" || skipped === true || ok !== true) return;
+    if (state === null || typeof state !== "object" || state.key !== key || state.value === void 0 || !frozen.has(key)) return;
+    try {
+      if (same(key, frozen.get(key), state.value) === true) call.settled = "recall";
+    } catch {
+    }
+  }
   function settle3(call, id, answer) {
     if (call.settled !== void 0) return;
     if (call.kind === "other") {
-      settleReads(call, answer);
+      if (named.has(id)) settleState(call, named.get(id), answer);
+      else settleReads(call, answer);
     } else if (call.kind === "skill") {
       const name2 = skills.get(id);
       const recalls = answer.ok === true && skillStateOf(table, name2) === "pruned";
@@ -47983,6 +48025,10 @@ function createRecallJudge() {
     seen.clear();
     table = emptyTable();
     skills = /* @__PURE__ */ new Map();
+    stateBlock = /* @__PURE__ */ new Map();
+    shown = /* @__PURE__ */ new Set();
+    frozen = stateBlock;
+    named = /* @__PURE__ */ new Map();
     first = void 0;
     latest = void 0;
     sealed = false;
@@ -47990,7 +48036,10 @@ function createRecallJudge() {
   function push(entry) {
     const { seq, request, dispatch, block, result } = entry;
     if (entry.epochStart === true) reset();
-    if (entry.carrier !== void 0) table = noteCarrier(table, { ...entry.carrier, seq });
+    if (entry.carrier !== void 0) {
+      table = noteCarrier(table, { ...entry.carrier, seq });
+      if (entry.carrier.state !== void 0) noteState(entry.carrier.state);
+    }
     if (entry.sealed === true) sealed = true;
     first ??= seq;
     let touched;
@@ -48000,7 +48049,10 @@ function createRecallJudge() {
     } else if (latest?.sealed === true) {
       if (dispatch !== void 0 && dispatch.step === latest.step) {
         const call = latest.calls.get(dispatch.callId);
-        if (call !== void 0) call.dispatched = true;
+        if (call !== void 0) {
+          call.dispatched = true;
+          if (call.kind === "other" && dispatch.state !== void 0) named.set(dispatch.callId, dispatch.state);
+        }
         touched = { sample: latest, call };
       } else if (block !== void 0 && block.step === latest.step) {
         const call = latest.calls.get(block.callId);
@@ -48019,43 +48071,33 @@ function createRecallJudge() {
     seen.add(seq);
     return touched;
   }
-  return { push, reset };
+  return { push, reset, table: () => table };
 }
-
-// lib/request-price.js
-function requestCostOf(usage, ratio) {
-  const { input, cacheRead, cacheWrite } = usage ?? {};
-  if (![input, cacheRead, cacheWrite, ratio].every(Number.isFinite)) return null;
-  return cacheRead + ratio * (input + cacheWrite);
-}
-var rebuildPremiumOf = (miss, ratio) => (ratio - 1) * miss;
 
 // lib/inner-seal/recall-feed.js
-var isTrusted = (ratio) => Number.isFinite(ratio) && ratio > 0;
-function createRecallFeed({ retain = false, recordOf: recordOf2 = () => null } = {}) {
+function createRecallFeed({ retain = false, recordOf: recordOf2 = () => null, same } = {}) {
   const chain = createSealChain();
-  const judge = createRecallJudge();
-  const posted = /* @__PURE__ */ new WeakSet();
+  const judge = createRecallJudge({ same });
   let latest = null;
+  let named = /* @__PURE__ */ new Map();
   const samples = /* @__PURE__ */ new Map();
   const steps = /* @__PURE__ */ new Map();
+  function stateOf2({ key, operation, read }, text) {
+    if (operation !== "read" || typeof read !== "function" || typeof text !== "string") return { key, proof: false };
+    try {
+      const value = read(text);
+      return value === void 0 ? { key, proof: false } : { key, value };
+    } catch {
+      return { key, proof: false };
+    }
+  }
   function withEvidence(entry) {
     const { result } = entry;
     if (result?.ok !== true || latest === null || result.step !== latest.sample.step) return entry;
     const call = latest.sample.calls.get(result.callId);
-    return call?.kind === "other" && call.settled === void 0 ? { ...entry, result: { ...result, evidence: returnedOf(recordOf2(result.toolUseId)) } } : entry;
-  }
-  function recallOf({ usage, seal, post }, verdict) {
-    if (verdict === "unknown") return { net: null };
-    if (verdict !== "pure") return null;
-    if (usage === null || !isTrusted(seal.ratio)) return { net: null };
-    const cost = requestCostOf(usage, seal.ratio);
-    const net = post ? cost - rebuildPremiumOf(uncachedOf(usage), seal.ratio) : cost;
-    return Number.isFinite(net) && net >= 0 ? { net } : { net: null };
-  }
-  function factOf2(call) {
-    const verdict = judgeOf(call.sample);
-    return verdict === null ? { recall: null, verdict: null } : { recall: recallOf(call, verdict), verdict };
+    if (call?.kind !== "other" || call.settled !== void 0) return entry;
+    const naming = named.get(result.callId);
+    return { ...entry, result: { ...result, ...naming === void 0 ? { evidence: returnedOf(recordOf2(result.toolUseId)) } : { state: stateOf2(naming, result.text) } } };
   }
   function keep(seq, step, sample) {
     samples.set(seq, sample);
@@ -48063,45 +48105,46 @@ function createRecallFeed({ retain = false, recordOf: recordOf2 = () => null } =
     for (const [id, call] of sample.calls) steps.get(step).set(id, call);
   }
   function push(entry) {
-    const { sealed, seal } = chain.push(entry);
+    const { sealed } = chain.push(entry);
     if (entry.epochStart === true) {
       latest = null;
       samples.clear();
       steps.clear();
     }
+    if (entry.request !== void 0 || entry.epochStart === true) named = /* @__PURE__ */ new Map();
     const touched = judge.push(withEvidence(sealed ? { ...entry, sealed: true } : entry));
-    const result = { ...touched === void 0 ? {} : { touched }, stated: [], sealed, seal };
+    const { dispatch } = entry;
+    if (dispatch?.state !== void 0 && latest !== null && dispatch.step === latest.sample.step) named.set(dispatch.callId, dispatch.state);
+    const result = { ...touched === void 0 ? {} : { touched }, stated: [], sealed };
     if (touched === void 0) return result;
     if (entry.request !== void 0) {
-      const post = seal !== null && !posted.has(seal);
-      if (seal !== null) posted.add(seal);
-      latest = { seq: entry.seq, sample: touched.sample, usage: entry.request.usage ?? null, seal, post };
+      latest = { seq: entry.seq, sample: touched.sample };
       if (retain) keep(entry.seq, entry.request.step, touched.sample);
-      const fact = factOf2(latest);
-      if (fact.verdict !== null) result.stated = [{ seq: entry.seq, ...fact }];
+      const verdict = judgeOf(touched.sample);
+      if (verdict !== null) result.stated = [{ seq: entry.seq, verdict }];
       return result;
     }
-    result.stated = [{ seq: latest.seq, ...factOf2(latest) }];
+    result.stated = [{ seq: latest.seq, verdict: judgeOf(latest.sample) }];
     return result;
   }
   return {
     push,
     verdictOf: (seq) => samples.has(seq) ? judgeOf(samples.get(seq)) : null,
-    callOf: (step, callId) => steps.get(step)?.get(callId)
+    callOf: (step, callId) => steps.get(step)?.get(callId),
+    table: () => judge.table()
   };
 }
 
 // lib/inner-seal/recall-projection.js
-var sameBill = (a, b) => a === null || b === null ? a === b : a.net === b.net;
-function newFeed() {
+function newFeed(same) {
   const state = { completions: /* @__PURE__ */ new Map(), given: /* @__PURE__ */ new Map() };
-  state.feed = createRecallFeed({ recordOf: (toolUseId) => state.completions.get(toolUseId) ?? null });
+  state.feed = createRecallFeed({ recordOf: (toolUseId) => state.completions.get(toolUseId) ?? null, same });
   return state;
 }
-function createRecallProjection() {
-  let committed = newFeed();
+function createRecallProjection({ same } = {}) {
+  let committed = newFeed(same);
   function stage(frame, surfacePlan) {
-    const state = frame.transition === "append" ? committed : newFeed();
+    const state = frame.transition === "append" ? committed : newFeed(same);
     const completions = (surfacePlan?.facts ?? []).filter(({ kind }) => kind === "completion");
     let merged2 = 0;
     const places = (frame.batches ?? []).flatMap((batch, at) => batch.map((observation, index) => ({ ordinal: observation.sourceOrdinal, at, index })));
@@ -48113,11 +48156,10 @@ function createRecallProjection() {
       for (; merged2 < completions.length && completions[merged2].at <= entry.seq; merged2 += 1) state.completions.set(completions[merged2].toolUseId, completions[merged2].record);
       while (cursor < places.length && places[cursor].ordinal <= entry.seq) cursor += 1;
       const { stated } = state.feed.push(entry);
-      for (const { seq, recall, verdict } of stated) {
-        const last = state.given.get(seq);
-        if (verdict === null || last !== void 0 && last.verdict === verdict && sameBill(last.recall, recall)) continue;
-        state.given.set(seq, { recall, verdict });
-        const fact = { kind: "recall", seq, recall, verdict };
+      for (const { seq, verdict } of stated) {
+        if (verdict === null || state.given.get(seq) === verdict) continue;
+        state.given.set(seq, verdict);
+        const fact = { kind: "recall", seq, verdict };
         if (cursor === 0) {
           lead.push(fact);
         } else {
@@ -48272,12 +48314,14 @@ function createFileValuation({ tree, symbols, limits, thresholds, onDiagnostic }
      * The line numbers, ascending, that `tier` shows of the file whose readable text the caller has just read, which are the lines
      * of the rendering its value prices: none at N, every usable attributed line at A, and the fill's at R, S and B, an empty list where
      * the fill takes none. Null where the file has no usable attributed line, whatever the tier. A needs no tree, and R, S and B wait for
-     * none: with the tree not to be had now they select as a file with no tree. Nothing is read here, and none is stored.
+     * none: with the tree not to be had now they select as a file with no tree. A `threshold`, in the unit of `thresholds`, selects the
+     * fill at that threshold whatever `tier` is, N and A included, which are not fills. Nothing is read here, and none is stored.
      * @returns {?number[]}
      */
-    selectedLinesOf({ resourceKey, text, lines, tier }) {
+    selectedLinesOf({ resourceKey, text, lines, tier, threshold }) {
       const evidence = evidenceOf({ resourceKey, text, lines });
       if (evidence === null) return null;
+      if (threshold !== void 0) return filled(evidence, modelOf(evidence, deps), threshold);
       if (tier === "N") return [];
       if (tier === "A") return evidence.usable;
       return filled(evidence, modelOf(evidence, deps), thresholds[tier]);
@@ -48444,7 +48488,6 @@ function createMeasurementProjection({
   let sidecarByStepId = /* @__PURE__ */ new Map();
   let projectedBoundaries = 0;
   let mainCalls = 0;
-  let recallSince = { priced: 0, net: 0 };
   let share = null;
   let pending = null;
   let touched = /* @__PURE__ */ new Map();
@@ -48462,12 +48505,9 @@ function createMeasurementProjection({
   }
   function commitPending() {
     if (pending === null) return;
-    const { verdict, recall } = pending;
+    const { verdict } = pending;
     if (verdict === "pure" || verdict === "other") {
       share = (1 - RECALL_SHARE_ALPHA) * (share ?? 0) + (verdict === "pure" ? RECALL_SHARE_ALPHA : 0);
-    }
-    if (Number.isFinite(recall?.net) && recall.net >= 0) {
-      recallSince = { priced: recallSince.priced + 1, net: recallSince.net + recall.net };
     }
   }
   function takeFacts() {
@@ -48621,7 +48661,7 @@ function createMeasurementProjection({
       case "main-call":
         commitPending();
         mainCalls += 1;
-        pending = { seq: observation.sourceOrdinal, verdict: null, recall: null };
+        pending = { seq: observation.sourceOrdinal, verdict: null };
         break;
       case "usage": {
         if (!usageIds.has(observation.messageId)) {
@@ -48633,8 +48673,6 @@ function createMeasurementProjection({
             if (stated !== null) records.push(stated);
           }
         }
-        const recall = recallSince;
-        recallSince = { priced: 0, net: 0 };
         records.push({
           type: "step",
           id: observation.messageId,
@@ -48648,7 +48686,6 @@ function createMeasurementProjection({
           },
           mainCallOrdinal: mainCalls,
           ...observation.epochCalls === void 0 ? {} : { epochCalls: observation.epochCalls },
-          ...recall.priced > 0 ? { recall } : {},
           ...share === null ? {} : { p: share }
         });
         break;
@@ -48682,7 +48719,7 @@ function createMeasurementProjection({
         projectRestatement(fact, records);
         break;
       case "recall":
-        if (pending !== null && fact.seq === pending.seq) pending = { seq: pending.seq, verdict: fact.verdict ?? null, recall: fact.recall ?? null };
+        if (pending !== null && fact.seq === pending.seq) pending = { seq: pending.seq, verdict: fact.verdict ?? null };
         break;
       default:
         break;
@@ -48741,6 +48778,633 @@ function createDshMeasurementProjection({
     lazyValues,
     readings
   });
+}
+
+// lib/harness/dsh/carrier-table.js
+import { isAbsolute } from "node:path";
+
+// lib/inner-seal/git-state.js
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+// lib/bash-feature.js
+var LEADING_COMMENT_RE = /^(\s*#[^\n]*(\n|$))+/;
+var DISPLAY_CHARS = 40;
+var CD_PREAMBLE_RE = /^cd\s+\S+\s*(?:&&|;)\s*/;
+var ECHO_PREAMBLE_RE = /^echo\s+("[^"$`\\\n]*"|'[^'\n]*'|[^\s"'$`;&|<>]+)\s*(?:&&|;)\s*/;
+var FN_PREAMBLE_RE = /^fn\w+\s*&&\s*/;
+function stripShellPreamble(command) {
+  let rest = String(command || "").trim().replace(LEADING_COMMENT_RE, "").trim();
+  for (; ; ) {
+    let m = rest.match(CD_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    m = rest.match(ECHO_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    m = rest.match(FN_PREAMBLE_RE);
+    if (m) {
+      rest = rest.slice(m[0].length);
+      continue;
+    }
+    return rest;
+  }
+}
+var SED_LINE_DROP_RE = /^sed\s+-n\s+(?:-e\s+)?(['"]?)[\d,$p;\s]+\1$/;
+function splitByPipe(s) {
+  const stages = [];
+  let current = "";
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === '"') {
+      current += s[i++];
+      while (i < s.length && s[i] !== '"') {
+        if (s[i] === "\\") {
+          current += s[i++];
+          if (i < s.length) current += s[i++];
+          continue;
+        }
+        current += s[i++];
+      }
+      if (i < s.length) current += s[i++];
+    } else if (s[i] === "'") {
+      current += s[i++];
+      while (i < s.length && s[i] !== "'") current += s[i++];
+      if (i < s.length) current += s[i++];
+    } else if (s[i] === "\\" && i + 1 < s.length && s[i + 1] === "|") {
+      let trailingBS = 0;
+      for (let k = current.length - 1; k >= 0 && current[k] === "\\"; k--) trailingBS++;
+      if (trailingBS % 2 === 1) {
+        i++;
+        const trimmed2 = current.trim();
+        if (trimmed2) stages.push(trimmed2);
+        current = "";
+        i++;
+      } else {
+        current += s[i++];
+        current += s[i++];
+      }
+    } else if (s[i] === "|" && i + 1 < s.length && s[i + 1] === "|") {
+      return null;
+    } else if (s[i] === "|") {
+      const trimmed2 = current.trim();
+      if (trimmed2) stages.push(trimmed2);
+      current = "";
+      i++;
+    } else {
+      current += s[i++];
+    }
+  }
+  const trimmed = current.trim();
+  if (trimmed) stages.push(trimmed);
+  return stages;
+}
+function classifyPipe(firstCmd, baseType) {
+  const allStages = splitByPipe(firstCmd);
+  if (allStages === null) return null;
+  if (allStages.length < 2) return baseType;
+  const pipeStages = allStages.slice(1);
+  const pipeTools = pipeStages.map((s) => s.trim().split(/\s+/)[0]);
+  const keepsLines = (stage) => {
+    const trimmed = stage.trim();
+    return trimmed.split(/\s+/)[0] === "head" || SED_LINE_DROP_RE.test(trimmed);
+  };
+  if (baseType === "cat") {
+    if (pipeTools[0] === "head" && pipeTools.slice(1).every((t) => t === "head")) return "head";
+    if ((pipeTools[0] === "grep" || pipeTools[0] === "rg") && /(?:^|\s)-[A-Za-z]*n/.test(pipeStages[0]) && !/(?:^|\s)-[A-Za-z]*[clL]/.test(pipeStages[0]) && pipeStages.slice(1).every(keepsLines)) return "grep-n";
+    return null;
+  }
+  if (baseType === "head") return pipeTools.every((t) => t === "head") ? "head" : null;
+  if (baseType === "grep-n") return pipeStages.every(keepsLines) ? "grep-n" : null;
+  return baseType;
+}
+var CONTINUING = /* @__PURE__ */ new Set(["&&", "||", "|"]);
+var COMMENT_AFTER = /[ \t|;]/u;
+var refused = (reason, operator) => ({ ok: false, reason, ...operator === void 0 ? {} : { operator } });
+function shellList(command) {
+  if (typeof command !== "string") return refused("empty-command");
+  const segments = [];
+  let quote = "";
+  let start = 0;
+  let comment = null;
+  let op = null;
+  const textAt = (at) => command.slice(start, comment ?? at).trim();
+  const boundary = (at, joins, length) => {
+    const text2 = textAt(at);
+    if (text2 !== "") {
+      segments.push({ text: text2, op });
+      op = joins;
+    } else if (joins !== "newline") {
+      return false;
+    }
+    start = at + length;
+    comment = null;
+    return true;
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    const next = command[i + 1];
+    if (quote === "'") {
+      if (c === "'") quote = "";
+      continue;
+    }
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "$" || c === "`") return refused("expansion", c);
+    if (quote !== "") {
+      if (c === quote) quote = "";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if ((c === ">" || c === "<") && next === "&") {
+      i++;
+      continue;
+    }
+    if (c === "#" && (i === start || COMMENT_AFTER.test(command[i - 1]))) {
+      comment = i;
+      while (i + 1 < command.length && command[i + 1] !== "\n") i++;
+      continue;
+    }
+    if (c === "|" && next === "&") return refused("unsupported-operator", "|&");
+    if (c === "&" && next !== "&" || "(){}".includes(c)) return refused("unsupported-operator", c);
+    const joins = { "&": "&&", ";": ";", "\n": "newline" }[c] ?? (c === "|" ? next === "|" ? "||" : "|" : null);
+    if (joins === null) continue;
+    const length = joins === "&&" || joins === "||" ? 2 : 1;
+    if (!boundary(i, joins, length)) return refused("empty-segment");
+    i += length - 1;
+  }
+  if (quote !== "") return refused("unclosed-quote");
+  const text = textAt(command.length);
+  if (text !== "") segments.push({ text, op });
+  else if (CONTINUING.has(op)) return refused("empty-segment");
+  return segments.length === 0 ? refused("empty-command") : { ok: true, segments };
+}
+function redactCmd(cmd) {
+  return String(cmd).replace(/\b[A-Za-z_]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIALS)\s*=\s*\S+/gi, (m) => m.split("=")[0] + "=***").replace(/(--?(?:token|api[-_]?key|password|pass|secret)[=\s]+)\S+/gi, "$1***").replace(/\b(Bearer)\s+\S+/gi, "$1 ***").replace(/(\bhttps?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@").replace(/\/(home|Users|root)\/[^/\s]+/g, "~").replace(/\b\w+@\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, "***@<ip>");
+}
+function pipeActorDisplay(cmd) {
+  const stripped = stripShellPreamble(cmd);
+  const firstLine = stripped.split("\n")[0].split(";")[0];
+  const catMatch = firstLine.match(/^cat\s+(?:-[A-Za-z]*\s*)*['"]?([^\s|;><'"]+)/);
+  const headMatch = !catMatch && firstLine.match(/^head\s+(?:-[A-Za-z]*\s*\d*\s+)*['"]?([^\s|;><'"]+)/);
+  const sourceMatch = catMatch || headMatch;
+  if (!sourceMatch) return null;
+  const allStages = splitByPipe(firstLine);
+  if (allStages === null || allStages.length < 2) return null;
+  if (classifyPipe(firstLine, catMatch ? "cat" : "head") !== null) return null;
+  const filePath = sourceMatch[1];
+  const actorTool = allStages[1].trim().split(/\s+/)[0];
+  return {
+    name: actorTool.length > DISPLAY_CHARS ? actorTool.slice(0, DISPLAY_CHARS) : actorTool,
+    detail: filePath.length > DISPLAY_CHARS ? filePath.slice(-DISPLAY_CHARS) : filePath
+  };
+}
+function bashFeature(command) {
+  if (!command || !String(command).trim()) return { name: "(bash)", detail: "" };
+  let cmd = String(command).trim();
+  cmd = cmd.replace(LEADING_COMMENT_RE, "").trim();
+  if (!cmd) return { name: "(bash)", detail: "" };
+  const pipeActorResult = pipeActorDisplay(cmd);
+  if (pipeActorResult) return pipeActorResult;
+  cmd = cmd.split("|")[0].trim();
+  cmd = cmd.replace(/^source\s+\S+\s*;\s*/i, "");
+  cmd = stripShellPreamble(cmd);
+  while (/^(sudo|env|time|nohup)\s+/.test(cmd)) cmd = cmd.replace(/^(sudo|env|time|nohup)\s+/, "");
+  for (; ; ) {
+    const before = cmd;
+    cmd = cmd.replace(/^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)(?:\s+|\s*(?:&&|;)\s*))+/, "");
+    cmd = stripShellPreamble(cmd.replace(/^(?:&&|;)\s*/, ""));
+    if (cmd === before) break;
+  }
+  const firstLine = cmd.split("\n")[0];
+  const tokens = firstLine.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+  if (tokens.length === 0) return { name: "(bash)", detail: "" };
+  const tool = tokens[0];
+  if (tool.includes("/") || tool.includes("=")) return { name: "(script)", detail: "" };
+  let name2;
+  let argsStart;
+  if (tool === "git") {
+    let i = 1;
+    while (i < tokens.length && tokens[i].startsWith("-")) {
+      if (tokens[i] === "-C" || tokens[i] === "-c") i += 2;
+      else break;
+    }
+    const sub = i < tokens.length ? tokens[i] : "";
+    name2 = sub ? `git ${sub}` : "git";
+    argsStart = i + 1;
+  } else if (tool === "bash" || tool === "sh") {
+    const script = tokens[1] || "";
+    const basename2 = script.includes("/") ? script.split("/").pop() : script;
+    name2 = basename2 ? `${tool} ${basename2}` : tool;
+    argsStart = 2;
+  } else if ((tool === "npm" || tool === "pnpm" || tool === "yarn") && tokens.length > 1) {
+    const sub = tokens[1] || "";
+    if (sub.startsWith("-")) {
+      name2 = tool;
+      argsStart = 1;
+    } else {
+      name2 = `${tool} ${sub}`;
+      argsStart = 2;
+    }
+  } else if (tool === "docker" && tokens.length > 1 && !tokens[1].startsWith("-")) {
+    name2 = `${tool} ${tokens[1]}`;
+    argsStart = 2;
+  } else {
+    name2 = tool;
+    argsStart = 1;
+  }
+  if (name2.length > DISPLAY_CHARS) name2 = name2.slice(0, DISPLAY_CHARS);
+  let detail = "";
+  for (const arg of tokens.slice(argsStart)) {
+    if (/^(?:&&|;|>>?|<<?|&)$/.test(arg)) break;
+    if (arg.startsWith("-")) continue;
+    const urlMatch = arg.match(/^https?:\/\/([^/\s:@]+)/);
+    if (urlMatch) {
+      detail = urlMatch[1];
+      break;
+    }
+    if (!arg.startsWith("$") && !arg.startsWith('"') && !arg.startsWith("'")) {
+      detail = arg;
+      break;
+    }
+  }
+  detail = redactCmd(detail);
+  if (detail.length > DISPLAY_CHARS) detail = detail.slice(0, DISPLAY_CHARS);
+  return { name: name2, detail };
+}
+
+// lib/inner-seal/git-state.js
+var execFileAsync = promisify(execFile);
+var STATUS_COMMAND = ["status", "--short", "--branch"];
+var LOG_COMMAND = ["log", "-1", "--oneline"];
+var BRANCH_LINE_START = "## ";
+var GIT_SAFE_OPTIONS = ["-c", "core.fsmonitor=false"];
+var STATUS_LISTING = "git status --short";
+var GIT_STATUS_LINE_LIMIT = 20;
+var GIT_READ_TIMEOUT_MS = 5e3;
+var linesOf2 = (text) => text.split("\n").filter((line, at, all) => line !== "" || at < all.length - 1);
+var leftNotice = (count) => `\u2026 and ${count} more not shown; \`${STATUS_LISTING}\` lists them all`;
+var GIT_ENV = { LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" };
+async function runGit(args, { cwd, signal, timeoutMs }) {
+  try {
+    const { stdout } = await execFileAsync("git", [...GIT_SAFE_OPTIONS, ...args], { cwd, signal, timeout: timeoutMs, encoding: "utf8", env: { ...process.env, ...GIT_ENV } });
+    return { stdout };
+  } catch (error) {
+    if (typeof error.code === "number") return { exit: error.stderr };
+    throw error;
+  }
+}
+async function readGitState({ cwd, signal, timeoutMs = GIT_READ_TIMEOUT_MS }) {
+  if (typeof cwd !== "string" || cwd === "") throw new Error("the git state has no working directory to be read in");
+  const options = { cwd, signal, timeoutMs };
+  const status = await runGit(STATUS_COMMAND, options);
+  if ("exit" in status) {
+    if (/not a git repository/i.test(status.exit)) return null;
+    throw new Error(`git ${STATUS_COMMAND.join(" ")} failed: ${status.exit.trim()}`);
+  }
+  const [branch, ...entries] = linesOf2(status.stdout);
+  if (!branch?.startsWith(BRANCH_LINE_START)) throw new Error(`git ${STATUS_COMMAND.join(" ")} printed no branch line`);
+  const log = await runGit(LOG_COMMAND, options);
+  const heads = "exit" in log ? [] : linesOf2(log.stdout);
+  if (heads.length > 1 || heads.length === 1 && heads[0] === "") throw new Error(`git ${LOG_COMMAND.join(" ")} did not print one line`);
+  const left = entries.length - GIT_STATUS_LINE_LIMIT;
+  return [branch, ...entries.slice(0, GIT_STATUS_LINE_LIMIT), ...left > 0 ? [leftNotice(left)] : [], ...heads].join("\n");
+}
+var GIT_STATE_ITEM = Object.freeze({
+  key: "git",
+  label: `Git, as \`git ${STATUS_COMMAND.join(" ")} && git ${LOG_COMMAND.join(" ")}\` would show:`,
+  multiline: true,
+  normalize: (value) => {
+    if (typeof value !== "string" || value === "") throw new Error("the git state is not a text");
+    return value;
+  },
+  isEmpty: () => false,
+  same: (a, b) => a === b,
+  text: (value) => value
+});
+function gitStateValueOf(command, { output, complete } = {}) {
+  if (complete !== true || typeof output !== "string") return null;
+  const text = output.endsWith("\n") ? output.slice(0, -1) : output;
+  const list = shellList(command);
+  const pwd = list.ok && list.segments[0].text === "pwd";
+  const preamble = pwd ? text.indexOf("\n") + 1 : 0;
+  const value = text.slice(preamble);
+  return pwd && preamble === 0 || value === "" ? null : value;
+}
+
+// lib/inner-seal/git-state-warning.js
+var SAFE_ENVIRONMENT = /^(?:GIT_OPTIONAL_LOCKS=0|GIT_PAGER=(?:cat|)|PAGER=cat|LC_ALL=[\w.]+|LANG=[\w.]+)$/u;
+var SAFE_CONFIG = /^(?:(?:color\.[\w.-]+|core\.quotepath|advice\.[\w.-]+|pager\.[\w.-]+|log\.abbrevcommit)=(?:true|false|auto|always|never|no|yes|0|1)|core\.fsmonitor=(?:false|no|0))$/iu;
+var SAFE_GLOBAL_OPTIONS = ["--no-pager", "--no-optional-locks", "--literal-pathspecs", "--no-replace-objects"];
+var isLiteralPath = (path) => typeof path === "string" && path !== "" && path !== "-" && !/[~*?[\]]/u.test(path);
+function wordsOf2(text) {
+  const parts = [];
+  let word = "";
+  let started = false;
+  let quote = "";
+  const endWord = () => {
+    if (started) parts.push({ word });
+    word = "";
+    started = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (quote !== "") {
+      if (c === quote) {
+        quote = "";
+      } else if (c === "\\" && quote === '"' && next !== void 0 && '"\\$`\n'.includes(next)) {
+        if (next !== "\n") word += next;
+        i++;
+      } else {
+        word += c;
+      }
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      started = true;
+    } else if (c === "\\") {
+      if (next !== void 0 && next !== "\n") {
+        word += next;
+        started = true;
+      }
+      i++;
+    } else if (/\s/u.test(c)) {
+      endWord();
+    } else if (c === ">" || c === "<") {
+      const descriptor = started && /^\d+$/u.test(word) ? word : "";
+      if (descriptor === "") endWord();
+      word = "";
+      started = false;
+      const doubled = next === c || next === "&";
+      parts.push({ operator: `${descriptor}${c}${doubled ? next : ""}` });
+      if (doubled) i++;
+    } else {
+      word += c;
+      started = true;
+    }
+  }
+  if (quote !== "") return null;
+  endWord();
+  const words = [];
+  let redirected = false;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].operator === void 0) {
+      words.push(parts[i].word);
+      continue;
+    }
+    const target = parts[++i]?.word;
+    const copied = /^[0-2]?[<>]&$/u.test(parts[i - 1].operator) && /^[0-2]$/u.test(target ?? "");
+    const discarded = /^[0-2]?>>?$/u.test(parts[i - 1].operator) && target === "/dev/null";
+    if (!copied && !discarded) return null;
+    redirected = true;
+  }
+  return { words, redirected };
+}
+function isFilter([exe, ...args]) {
+  if (exe === "cat") return args.every((arg) => arg === "-" || arg === "--");
+  if (exe !== "head" && exe !== "tail") return false;
+  if (args.length === 0 || args.length === 1 && args[0] === "-") return true;
+  if (args.length === 1) return /^-n?\d+$|^--lines=\d+$/u.test(args[0]);
+  return args.length === 2 && ["-n", "--lines"].includes(args[0]) && /^\d+$/u.test(args[1]);
+}
+var isExternal = (arg) => /^--(?:output(?:-indicator-\w+)?|ext-diff|textconv|exec|paginate)(?:=|$)/u.test(arg);
+var isPatch = (arg) => /^(?:-[pPuUwL](?:\d|$)|--(?:patch(?:-with-stat)?|word-diff(?:-regex)?|raw|full-diff|color-words|binary|ext-diff|textconv)(?:=|$))/u.test(arg) || /^-[A-Za-z]*[pU][A-Za-z]*$/u.test(arg);
+var isSummary = (arg) => /^--(?:stat|shortstat|numstat|name-only|name-status|summary|dirstat(?:-by-file)?|compact-summary)(?:=|$)/u.test(arg);
+var BRANCH_LISTING_FLAGS = ["--list", "-a", "-r", "-v", "-vv", "-av", "-avv", "--all", "--remotes", "--verbose", "--show-current", "--no-color", "--color=never", "--no-column", "--column", "--ignore-case", "--no-abbrev"];
+var BRANCH_SELECTORS = ["--contains", "--no-contains", "--merged", "--no-merged", "--points-at"];
+var TAG_WRITE_OPTION = /^-(?:d|f|a|s|u|m|F)$|^--(?:delete|force|annotate|sign|local-user|message|file)/u;
+var CONFIG_READ_FLAGS = ["--get", "--get-all", "--get-regexp", "--list", "-l"];
+var CONFIG_WRITE_FLAG = /^(?:--(?:unset|add|replace|remove|rename|edit)|-e)/u;
+var CONFIG_WRITE_SUBCOMMANDS = ["set", "unset", "rename-section", "remove-section", "edit"];
+function isBranchListing(args) {
+  let listing = args.length === 0;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (BRANCH_LISTING_FLAGS.includes(arg)) {
+      listing ||= ["--list", "--all", "-a", "-av", "-avv", "-r", "--remotes", "--show-current"].includes(arg);
+    } else if (/^(?:--sort|--format|--abbrev|--contains|--no-contains|--merged|--no-merged|--points-at)=/u.test(arg)) {
+      listing ||= /^--(?:contains|no-contains|merged|no-merged|points-at)=/u.test(arg);
+    } else if (BRANCH_SELECTORS.includes(arg)) {
+      listing = true;
+      if (args[i + 1] !== void 0 && !args[i + 1].startsWith("-")) i++;
+    } else if (!(listing && !arg.startsWith("-") && args.includes("--list"))) {
+      return false;
+    }
+  }
+  return true;
+}
+function isConfigRead(args) {
+  return !CONFIG_WRITE_SUBCOMMANDS.includes(args[0]) && args.some((arg) => CONFIG_READ_FLAGS.includes(arg)) && !args.some((arg) => CONFIG_WRITE_FLAG.test(arg));
+}
+function isRead(sub, args) {
+  if (args.some(isExternal)) return false;
+  switch (sub) {
+    case "status":
+      return !args.some((arg) => arg === "--verbose" || /^-[A-Za-z]*v/u.test(arg));
+    case "log":
+      return !args.some(isPatch);
+    case "diff":
+    case "show":
+      return args.some((arg) => isSummary(arg) || sub === "show" && ["-s", "--no-patch"].includes(arg)) && !args.some(isPatch) && !(sub === "show" && args.some((arg) => !arg.startsWith("-") && arg.includes(":"))) && !(sub === "diff" && args.includes("--no-index"));
+    case "branch":
+      return isBranchListing(args);
+    case "rev-parse":
+      return args.length > 0 && !args.some((arg) => ["--parseopt", "--sq-quote", "--revs-only", "--flags"].includes(arg));
+    case "remote":
+      return args.length === 0 || args.every((arg) => arg === "-v" || arg === "--verbose") || args[0] === "get-url" && args.slice(1).every((arg) => !arg.startsWith("-") || ["--push", "--all"].includes(arg));
+    case "worktree":
+      return args[0] === "list" && args.slice(1).every((arg) => ["-v", "--verbose", "--porcelain", "-z"].includes(arg));
+    case "tag":
+      return args.length === 0 || args.some((arg) => ["--list", "-l"].includes(arg)) && !args.some((arg) => TAG_WRITE_OPTION.test(arg));
+    case "reflog":
+      return args[0] === "show";
+    case "config":
+      return isConfigRead(args);
+    case "show-ref":
+    case "describe":
+    case "merge-base":
+    case "ls-files":
+    case "ls-tree":
+    case "for-each-ref":
+      return true;
+    default:
+      return false;
+  }
+}
+function gitOf(words) {
+  const [, ...args] = words;
+  let i = 0;
+  for (; i < args.length && args[i].startsWith("-"); i++) {
+    if (args[i] === "-C") {
+      i++;
+      if (args[i] !== "" && !isLiteralPath(args[i])) return null;
+    } else if (args[i] === "-c") {
+      if (!SAFE_CONFIG.test(args[++i] ?? "")) return null;
+    } else if (!SAFE_GLOBAL_OPTIONS.includes(args[i])) {
+      return null;
+    }
+  }
+  const sub = args[i++];
+  return /^[a-z][a-z0-9-]*$/u.test(sub ?? "") ? { sub, args: args.slice(i) } : null;
+}
+function withoutPrefix(words) {
+  let rest = words;
+  while (SAFE_ENVIRONMENT.test(rest[0] ?? "")) rest = rest.slice(1);
+  if (rest[0] === "env") {
+    rest = rest.slice(1);
+    while (SAFE_ENVIRONMENT.test(rest[0] ?? "")) rest = rest.slice(1);
+  }
+  return rest[0] === "command" && rest[1] === "git" ? rest.slice(1) : rest;
+}
+function isWideGitRead(command) {
+  const list = shellList(command);
+  if (!list.ok) return false;
+  const pipelines = [];
+  for (const { text, op } of list.segments) {
+    if (op === "||") return false;
+    if (op === "|") pipelines.at(-1).push(text);
+    else pipelines.push([text]);
+  }
+  const reads = [];
+  for (const [stage, ...filters] of pipelines) {
+    const command2 = wordsOf2(stage);
+    const filtered = filters.map(wordsOf2);
+    if (command2 === null || filtered.some((filter) => filter === null || filter.redirected || !isFilter(filter.words))) return false;
+    const words = withoutPrefix(command2.words);
+    const [exe, ...args] = words;
+    if (exe === "cd") {
+      const target = args.at(-1);
+      if (reads.length > 0 || filters.length > 0 || command2.redirected || !(args.length === 1 || args.length === 2 && args[0] === "--") || !isLiteralPath(target)) return false;
+    } else if (exe === "pwd") {
+      if (filters.length > 0 || !args.every((arg) => ["-L", "-P", "--"].includes(arg))) return false;
+    } else if (exe === "echo") {
+      if (filters.length > 0 || !args.every((arg) => !arg.startsWith("-") && !/[\\*?[\]]/u.test(arg))) return false;
+    } else if (exe === "git") {
+      const git = gitOf(words);
+      if (git === null) return false;
+      reads.push(git);
+    } else {
+      return false;
+    }
+  }
+  return reads.length > 0 && reads.every(({ sub, args }) => isRead(sub, args));
+}
+
+// lib/harness/dsh/carrier-table.js
+var carriesEvidence = (source) => source?.kind === INNER_SEAL_KIND || source?.kind === LOAD_MESSAGE_KIND && Array.isArray(source.paths);
+var isTodoItem = (item) => item !== null && typeof item === "object" && typeof item.content === "string" && typeof item.status === "string";
+function todoItemsOf(value) {
+  if (value === null) return [];
+  if (!Array.isArray(value) || !value.every(isTodoItem)) throw new Error("the todo list is neither null nor a list of items with a content text and a status text");
+  return value.map(({ content, status }) => ({ content, status }));
+}
+function textEntriesOf(value, fields, what) {
+  if (!Array.isArray(value) || !value.every((entry) => entry !== null && typeof entry === "object" && fields.every((field) => typeof entry[field] === "string"))) {
+    throw new Error(`the ${what} is not a list of entries with ${fields.join(" and ")} texts`);
+  }
+  return value.map((entry) => Object.fromEntries(fields.map((field) => [field, entry[field]])));
+}
+var sameEntries = (fields, a, b) => a.length === b.length && a.every((entry, at) => fields.every((field) => entry[field] === b[at][field]));
+var entryList = (entries) => entries.map(({ id, label }) => `${id} \u2014 ${label}`).join("; ");
+var AGENT_FIELDS = ["id", "label"];
+var TODO_FIELDS = ["content", "status"];
+function listedRows(text, none, row) {
+  if (text === none) return [];
+  const matches2 = text.split("\n").map((line) => row.exec(line));
+  return matches2.every((match) => match !== null) ? matches2.map(({ groups: { id, label } }) => ({ id, label })) : void 0;
+}
+var SUBAGENT_ROW = /^(?<id>\S+) \[running\] — (?<label>.*)$/;
+var JOB_ROW = /^(?<id>\S+) \[[^\]\s]+\] (?:running|stopping) — (?<label>.*)$/;
+var SHELL_MARKER = /^\[(?:stderr\]|output truncated; |sandbox: |timed out after \d+ms\]|stopped: |killed by signal: |exit code: \d+\]|still running after \d+ms; )/m;
+var stateItem = ({ tool, label, ...rest }) => Object.freeze({ ...rest, tool, label: label(tool) });
+function argumentsOf(call) {
+  try {
+    return JSON.parse(call.arguments);
+  } catch {
+    return void 0;
+  }
+}
+var CARRIER_TABLE = Object.freeze({
+  addresses: `Work done in this session. Each line opens with the seq numbers of its events in this session's log, which the session history tools can read for detail a line leaves out. A line marked user: is that message's full text, word for word.`,
+  imageReadTool: "read_image",
+  stateItems: Object.freeze([
+    stateItem({
+      key: "workingDirectory",
+      tool: "working_directory",
+      label: (tool) => `Working directory, as ${tool} would show:`,
+      operation: (call) => typeof argumentsOf(call)?.cd === "string" ? "write" : "read",
+      normalize: (value) => {
+        if (typeof value !== "string" || value === "") throw new Error("the working directory is not a path text");
+        return value;
+      },
+      isEmpty: () => false,
+      same: (a, b) => a === b,
+      text: (value) => value,
+      reading: (_facts, text) => isAbsolute(text) ? text : void 0
+    }),
+    stateItem({
+      key: "subagents",
+      tool: "list_agents",
+      label: (tool) => `Running subagents, as ${tool} would show:`,
+      normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "subagent list"),
+      isEmpty: (entries) => entries.length === 0,
+      same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
+      text: entryList,
+      facts: (args) => ({ children: args?.scope === void 0 || args.scope === "children" }),
+      reading: ({ children }, text) => children ? listedRows(text, "(no subagents)", SUBAGENT_ROW) : void 0
+    }),
+    stateItem({
+      key: "jobs",
+      tool: "job_list",
+      label: (tool) => `Running jobs, as ${tool} would show:`,
+      normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "job list"),
+      isEmpty: (entries) => entries.length === 0,
+      same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
+      text: entryList,
+      reading: (_facts, text) => listedRows(text, "(no background jobs)", JOB_ROW)
+    }),
+    stateItem({
+      key: "todos",
+      tool: "todo_write",
+      operation: "write",
+      label: (tool) => `Todo list, as ${tool} last left it:`,
+      normalize: todoItemsOf,
+      isEmpty: (items) => items.length === 0,
+      same: (a, b) => sameEntries(TODO_FIELDS, a, b),
+      text: (items) => JSON.stringify(items)
+    }),
+    Object.freeze({
+      ...GIT_STATE_ITEM,
+      matchesCall: (call) => call.name === "bash" && isWideGitRead(argumentsOf(call)?.command),
+      facts: (args) => ({ command: args.command }),
+      reading: ({ command }, text) => gitStateValueOf(command, { output: text, complete: !SHELL_MARKER.test(text) }) ?? void 0
+    })
+  ])
+});
+var itemOf = (call) => CARRIER_TABLE.stateItems.find((item) => item.matchesCall?.(call) ?? item.tool === call.name);
+var readerOf = (item, facts) => (text) => item.reading(facts, text);
+function stateCallOf(call) {
+  if (typeof call?.name !== "string") return void 0;
+  const item = itemOf(call);
+  if (item === void 0) return void 0;
+  const operation = typeof item.operation === "function" ? item.operation(call) : item.operation ?? "read";
+  if (operation !== "read" || item.reading === void 0) return { key: item.key, operation };
+  return { key: item.key, operation, read: readerOf(item, item.facts?.(argumentsOf(call)) ?? {}) };
+}
+var stateOperationOf = (call) => stateCallOf(call)?.operation;
+function stateSameOf(key, shown, answered) {
+  const item = CARRIER_TABLE.stateItems.find((item2) => item2.key === key);
+  if (item === void 0) throw new Error(`the state block has no item ${key}`);
+  return item.same(item.normalize(shown), item.normalize(answered));
 }
 
 // lib/measurement/source-fold.js
@@ -49015,7 +49679,6 @@ var isReadBlockRecord = (data) => isObject11(data) && data.v === 1 && isIndex3(d
 var ATTEMPT_TYPE = pluginRecordType(ATTEMPT_RECORD_NAME);
 var CALL_TYPE2 = pluginRecordType(CALL_RECORD_NAME);
 var READ_BLOCK_TYPE = pluginRecordType(READ_BLOCK_RECORD_NAME);
-var SKILL_TOOL = "skill";
 var ABORTED_BEFORE_DISPATCH = "ABORTED_BEFORE_DISPATCH";
 var stepKey = ({ turn, step } = {}) => `${turn}:${step}`;
 var isIndex4 = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -49059,29 +49722,42 @@ function carrierFactOf(event) {
   return {
     written: source.paths.map(({ path, write = [] }) => ({ path, lines: textsOf2(write) })),
     skills: (source.skills ?? []).filter((skill) => skill.removed !== true).map(({ name: name2 }) => name2),
-    pruned: { files: pruned?.files.map(({ path, lines }) => ({ path, lines: textsOf2(lines) })) ?? [], skills: pruned?.skills.map(({ name: name2 }) => name2) ?? [] }
+    pruned: { files: pruned?.files.map(({ path, lines }) => ({ path, lines: textsOf2(lines) })) ?? [], skills: pruned?.skills.map(({ name: name2 }) => name2) ?? [] },
+    ...source.state === void 0 ? {} : { state: source.state }
   };
 }
-var admittedUsageOf = ({ observations }) => observations.find((observation) => observation.type === "usage")?.usage ?? null;
 var factOf = (key, fact) => fact === null ? {} : { [key]: fact };
 function callFactOf(data, id) {
   const identity = callIdentityOf(data, id);
   return identity === null ? null : { step: identity.step, callId: identity.callId };
 }
+function singleTextOf(message) {
+  const [block, ...rest] = Array.isArray(message?.content) ? message.content : [];
+  return rest.length === 0 && block?.type === "text" && typeof block.text === "string" ? block.text : void 0;
+}
 function answerFactOf(event) {
   const { data } = event;
   const identity = callIdentityOf(data, data?.message?.toolCallId);
   if (identity === null || event.surfaceOp !== "append") return null;
+  const ok = isOriginalSuccess(event);
+  const text = ok ? singleTextOf(data.message) : void 0;
   return {
     ...identity,
     ...data.error?.code === ABORTED_BEFORE_DISPATCH ? { skipped: true } : {},
-    ...isOriginalSuccess(event) ? { ok: true } : {}
+    ...ok ? { ok: true } : {},
+    ...text === void 0 ? {} : { text }
   };
 }
-function factsOf(event, context, input) {
+function dispatchFactOf(data) {
+  const call = callFactOf(data, data?.callId);
+  if (call === null) return null;
+  const state = stateCallOf(data);
+  return state === void 0 ? call : { ...call, state };
+}
+function factsOf(event, context) {
   const { type, data } = event;
-  if (isMainCall(event)) return { request: { ...requestFactOf(event, context), usage: admittedUsageOf(input) } };
-  if (type === "tool/call") return factOf("dispatch", callFactOf(data, data?.callId));
+  if (isMainCall(event)) return { request: requestFactOf(event, context) };
+  if (type === "tool/call") return factOf("dispatch", dispatchFactOf(data));
   if (type === READ_BLOCK_TYPE) return event.ignorable === true && isReadBlockRecord(data) ? factOf("block", callFactOf(data, data.callId)) : {};
   if (type === "tool/result") return factOf("result", answerFactOf(event));
   return {};
@@ -49090,7 +49766,7 @@ function recordFactsOf(event) {
   if (event.ignorable !== true) return {};
   if (event.type === ATTEMPT_TYPE) {
     const tail = event.data?.request?.messages?.tail;
-    return isAttemptRecord(event.data) && Array.isArray(tail?.content) ? { attempt: { ratio: attemptQuoteOf(event.data)?.cRatio ?? null } } : {};
+    return isAttemptRecord(event.data) && Array.isArray(tail?.content) ? { attempt: true } : {};
   }
   return event.type === CALL_TYPE2 && isCallRecord(event.data) ? { call: { attempt: event.data.attempt } } : {};
 }
@@ -49101,7 +49777,7 @@ function commitFactOf(event, input) {
 }
 function createRecallEntries({ sessionId }) {
   function push(event, input) {
-    const facts = factsOf(event, { sessionId }, input);
+    const facts = factsOf(event, { sessionId });
     const carrier = carrierFactOf(event);
     const entry = {
       seq: event.seq,
@@ -49124,19 +49800,19 @@ function createFoldInputs({ sessionId }) {
 }
 function recallReadOf(events, { sessionId, recordOf: recordOf2 }) {
   const entries = createRecallEntries({ sessionId });
-  const feed = createRecallFeed({ retain: true, recordOf: recordOf2 });
+  const feed = createRecallFeed({ retain: true, recordOf: recordOf2, same: stateSameOf });
   for (const event of events.slice(Math.max(events.findLastIndex((each) => eventFactOf(each).epoch), 0))) {
     const { marker } = eventFactOf(event);
-    const input = marker === "checkpoint" || marker === "carrier" || isMainCall(event) ? foldInputOf(event) : { seq: event.seq, observations: [] };
+    const input = marker === "checkpoint" || marker === "carrier" ? foldInputOf(event) : { seq: event.seq, observations: [] };
     feed.push(entries.push(event, input).entry);
   }
-  const { verdictOf } = feed;
+  const { verdictOf, table } = feed;
   const omits = (event) => {
     if (event.type === "assistant/message") return verdictOf(event.seq) === "pure";
     const identity = event.type === "tool/result" ? callIdentityOf(event.data, event.data?.message?.toolCallId) : null;
     return identity !== null && callRecallOf(feed.callOf(identity.step, identity.callId)) === "recall";
   };
-  return { verdictOf, omits };
+  return { verdictOf, omits, table };
 }
 
 // lib/harness/dsh/source-driver.js
@@ -49235,149 +49911,11 @@ function createDshSourceDriver({ sessionId, onDiagnostics, qualifyCalls = () => 
   return { install, feed, drain, progress: () => fold.progress() };
 }
 
-// lib/inner-seal/git-state.js
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-var execFileAsync = promisify(execFile);
-var STATUS_COMMAND = ["status", "--short", "--branch"];
-var LOG_COMMAND = ["log", "-1", "--oneline"];
-var BRANCH_LINE_START = "## ";
-var GIT_SAFE_OPTIONS = ["-c", "core.fsmonitor=false"];
-function isGitStateCommand(command) {
-  if (typeof command !== "string") return false;
-  const [status, head, ...rest] = command.trim().split(/[ \t]*&&[ \t]*/u);
-  return rest.length === 0 && /^git[ \t]+status(?:[ \t]+--?[\w=-]+)*$/u.test(status) && (head === void 0 || head.split(/[ \t]+/u).join(" ") === `git ${LOG_COMMAND.join(" ")}`);
-}
-var STATUS_LISTING = "git status --short";
-var GIT_STATUS_LINE_LIMIT = 20;
-var GIT_READ_TIMEOUT_MS = 5e3;
-var linesOf2 = (text) => text.split("\n").filter((line, at, all) => line !== "" || at < all.length - 1);
-var leftNotice = (count) => `\u2026 and ${count} more not shown; \`${STATUS_LISTING}\` lists them all`;
-var GIT_ENV = { LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" };
-async function runGit(args, { cwd, signal, timeoutMs }) {
-  try {
-    const { stdout } = await execFileAsync("git", [...GIT_SAFE_OPTIONS, ...args], { cwd, signal, timeout: timeoutMs, encoding: "utf8", env: { ...process.env, ...GIT_ENV } });
-    return { stdout };
-  } catch (error) {
-    if (typeof error.code === "number") return { exit: error.stderr };
-    throw error;
-  }
-}
-async function readGitState({ cwd, signal, timeoutMs = GIT_READ_TIMEOUT_MS }) {
-  if (typeof cwd !== "string" || cwd === "") throw new Error("the git state has no working directory to be read in");
-  const options = { cwd, signal, timeoutMs };
-  const status = await runGit(STATUS_COMMAND, options);
-  if ("exit" in status) {
-    if (/not a git repository/i.test(status.exit)) return null;
-    throw new Error(`git ${STATUS_COMMAND.join(" ")} failed: ${status.exit.trim()}`);
-  }
-  const [branch, ...entries] = linesOf2(status.stdout);
-  if (!branch?.startsWith(BRANCH_LINE_START)) throw new Error(`git ${STATUS_COMMAND.join(" ")} printed no branch line`);
-  const log = await runGit(LOG_COMMAND, options);
-  const heads = "exit" in log ? [] : linesOf2(log.stdout);
-  if (heads.length > 1 || heads.length === 1 && heads[0] === "") throw new Error(`git ${LOG_COMMAND.join(" ")} did not print one line`);
-  const left = entries.length - GIT_STATUS_LINE_LIMIT;
-  return [branch, ...entries.slice(0, GIT_STATUS_LINE_LIMIT), ...left > 0 ? [leftNotice(left)] : [], ...heads].join("\n");
-}
-var GIT_STATE_ITEM = Object.freeze({
-  key: "git",
-  label: `Git, as \`git ${STATUS_COMMAND.join(" ")} && git ${LOG_COMMAND.join(" ")}\` would show:`,
-  multiline: true,
-  normalize: (value) => {
-    if (typeof value !== "string" || value === "") throw new Error("the git state is not a text");
-    return value;
-  },
-  isEmpty: () => false,
-  same: (a, b) => a === b,
-  text: (value) => value
-});
-
-// lib/harness/dsh/carrier-table.js
-var carriesEvidence = (source) => source?.kind === INNER_SEAL_KIND || source?.kind === LOAD_MESSAGE_KIND && Array.isArray(source.paths);
-var isTodoItem = (item) => item !== null && typeof item === "object" && typeof item.content === "string" && typeof item.status === "string";
-function todoItemsOf(value) {
-  if (value === null) return [];
-  if (!Array.isArray(value) || !value.every(isTodoItem)) throw new Error("the todo list is neither null nor a list of items with a content text and a status text");
-  return value.map(({ content, status }) => ({ content, status }));
-}
-function textEntriesOf(value, fields, what) {
-  if (!Array.isArray(value) || !value.every((entry) => entry !== null && typeof entry === "object" && fields.every((field) => typeof entry[field] === "string"))) {
-    throw new Error(`the ${what} is not a list of entries with ${fields.join(" and ")} texts`);
-  }
-  return value.map((entry) => Object.fromEntries(fields.map((field) => [field, entry[field]])));
-}
-var sameEntries = (fields, a, b) => a.length === b.length && a.every((entry, at) => fields.every((field) => entry[field] === b[at][field]));
-var entryList = (entries) => entries.map(({ id, label }) => `${id} \u2014 ${label}`).join("; ");
-var AGENT_FIELDS = ["id", "label"];
-var TODO_FIELDS = ["content", "status"];
-var stateItem = ({ tool, label, ...rest }) => Object.freeze({ ...rest, tool, label: label(tool) });
-function argumentsOf(call) {
-  try {
-    return JSON.parse(call.arguments);
-  } catch {
-    return void 0;
-  }
-}
-var CARRIER_TABLE = Object.freeze({
-  addresses: `Work done in this session. Each line opens with the seq numbers of its events in this session's log, which the session history tools can read for detail a line leaves out. A line marked user: is that message's full text, word for word.`,
-  imageReadTool: "read_image",
-  stateItems: Object.freeze([
-    stateItem({
-      key: "workingDirectory",
-      tool: "working_directory",
-      label: (tool) => `Working directory, as ${tool} would show:`,
-      operation: (call) => typeof argumentsOf(call)?.cd === "string" ? "write" : "read",
-      normalize: (value) => {
-        if (typeof value !== "string" || value === "") throw new Error("the working directory is not a path text");
-        return value;
-      },
-      isEmpty: () => false,
-      same: (a, b) => a === b,
-      text: (value) => value
-    }),
-    stateItem({
-      key: "subagents",
-      tool: "list_agents",
-      label: (tool) => `Running subagents, as ${tool} would show:`,
-      normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "subagent list"),
-      isEmpty: (entries) => entries.length === 0,
-      same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
-      text: entryList
-    }),
-    stateItem({
-      key: "jobs",
-      tool: "job_list",
-      label: (tool) => `Running jobs, as ${tool} would show:`,
-      normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "job list"),
-      isEmpty: (entries) => entries.length === 0,
-      same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
-      text: entryList
-    }),
-    stateItem({
-      key: "todos",
-      tool: "todo_write",
-      operation: "write",
-      label: (tool) => `Todo list, as ${tool} last left it:`,
-      normalize: todoItemsOf,
-      isEmpty: (items) => items.length === 0,
-      same: (a, b) => sameEntries(TODO_FIELDS, a, b),
-      text: (items) => JSON.stringify(items)
-    }),
-    Object.freeze({ ...GIT_STATE_ITEM, matchesCall: (call) => call.name === "bash" && isGitStateCommand(argumentsOf(call)?.command) })
-  ])
-});
-function stateOperationOf(call) {
-  if (typeof call?.name !== "string") return void 0;
-  const item = CARRIER_TABLE.stateItems.find((item2) => item2.matchesCall?.(call) ?? item2.tool === call.name);
-  if (item === void 0) return void 0;
-  return typeof item.operation === "function" ? item.operation(call) : item.operation ?? "read";
-}
-
 // lib/harness/dsh/surface-facts.js
 var isReplacement = (event) => event.surfaceOp?.op === "replace";
 var holdsCall = (event) => event?.type === "tool/result" || event?.type === "assistant/message" && Array.isArray(event.data?.message?.content) && event.data.message.content.some((block) => block?.type === "tool-call");
 var foldsAt = (event) => event.type === "user/message" && carriesEvidence(event.data?.source) || isReplacement(event) && !isPrunedResult(event);
-function createSurfaceFacts({ foldSurface: foldSurface2, projections }) {
+function createSurfaceFacts({ foldSurface: foldSurface2, projections, onFold }) {
   const events = [];
   const registered = /* @__PURE__ */ new Map();
   let sources = [];
@@ -49391,208 +49929,23 @@ function createSurfaceFacts({ foldSurface: foldSurface2, projections }) {
     if (!foldsAt(event)) return null;
     let nodes;
     let removed = [];
+    let phase = "fold";
     try {
       const folded = foldSurface2(events, projections);
+      phase = "facts";
       ({ nodes } = folded);
       if (isReplacement(event)) removed = folded.replacements.findLast(({ seq }) => seq === event.seq).shadowedSeqs.filter((seq) => holdsCall(events[seq]));
-    } catch {
+    } catch (error) {
+      onFold?.({ at: event.seq, unknown: true, phase, error });
       return { at: event.seq, unknown: true };
     }
+    onFold?.({ at: event.seq, unknown: false });
     sources = nodes.map((seq) => events[seq]).filter((node) => node?.type === "user/message" && carriesEvidence(node.data?.source)).map((node) => node.data.source);
     const onSurface = new Set(nodes);
     for (const seq of registered.keys()) if (!onSurface.has(seq)) registered.delete(seq);
     return stated(event.seq, isReplacement(event) && event.data?.source?.kind === INNER_SEAL_KIND, removed);
   }
   return { push };
-}
-
-// lib/bash-feature.js
-var LEADING_COMMENT_RE = /^(\s*#[^\n]*(\n|$))+/;
-var DISPLAY_CHARS = 40;
-var CD_PREAMBLE_RE = /^cd\s+\S+\s*(?:&&|;)\s*/;
-var ECHO_PREAMBLE_RE = /^echo\s+("[^"$`\\\n]*"|'[^'\n]*'|[^\s"'$`;&|<>]+)\s*(?:&&|;)\s*/;
-var FN_PREAMBLE_RE = /^fn\w+\s*&&\s*/;
-function stripShellPreamble(command) {
-  let rest = String(command || "").trim().replace(LEADING_COMMENT_RE, "").trim();
-  for (; ; ) {
-    let m = rest.match(CD_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    m = rest.match(ECHO_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    m = rest.match(FN_PREAMBLE_RE);
-    if (m) {
-      rest = rest.slice(m[0].length);
-      continue;
-    }
-    return rest;
-  }
-}
-var SED_LINE_DROP_RE = /^sed\s+-n\s+(?:-e\s+)?(['"]?)[\d,$p;\s]+\1$/;
-function splitByPipe(s) {
-  const stages = [];
-  let current = "";
-  let i = 0;
-  while (i < s.length) {
-    if (s[i] === '"') {
-      current += s[i++];
-      while (i < s.length && s[i] !== '"') {
-        if (s[i] === "\\") {
-          current += s[i++];
-          if (i < s.length) current += s[i++];
-          continue;
-        }
-        current += s[i++];
-      }
-      if (i < s.length) current += s[i++];
-    } else if (s[i] === "'") {
-      current += s[i++];
-      while (i < s.length && s[i] !== "'") current += s[i++];
-      if (i < s.length) current += s[i++];
-    } else if (s[i] === "\\" && i + 1 < s.length && s[i + 1] === "|") {
-      let trailingBS = 0;
-      for (let k = current.length - 1; k >= 0 && current[k] === "\\"; k--) trailingBS++;
-      if (trailingBS % 2 === 1) {
-        i++;
-        const trimmed2 = current.trim();
-        if (trimmed2) stages.push(trimmed2);
-        current = "";
-        i++;
-      } else {
-        current += s[i++];
-        current += s[i++];
-      }
-    } else if (s[i] === "|" && i + 1 < s.length && s[i + 1] === "|") {
-      return null;
-    } else if (s[i] === "|") {
-      const trimmed2 = current.trim();
-      if (trimmed2) stages.push(trimmed2);
-      current = "";
-      i++;
-    } else {
-      current += s[i++];
-    }
-  }
-  const trimmed = current.trim();
-  if (trimmed) stages.push(trimmed);
-  return stages;
-}
-function classifyPipe(firstCmd, baseType) {
-  const allStages = splitByPipe(firstCmd);
-  if (allStages === null) return null;
-  if (allStages.length < 2) return baseType;
-  const pipeStages = allStages.slice(1);
-  const pipeTools = pipeStages.map((s) => s.trim().split(/\s+/)[0]);
-  const keepsLines = (stage) => {
-    const trimmed = stage.trim();
-    return trimmed.split(/\s+/)[0] === "head" || SED_LINE_DROP_RE.test(trimmed);
-  };
-  if (baseType === "cat") {
-    if (pipeTools[0] === "head" && pipeTools.slice(1).every((t) => t === "head")) return "head";
-    if ((pipeTools[0] === "grep" || pipeTools[0] === "rg") && /(?:^|\s)-[A-Za-z]*n/.test(pipeStages[0]) && !/(?:^|\s)-[A-Za-z]*[clL]/.test(pipeStages[0]) && pipeStages.slice(1).every(keepsLines)) return "grep-n";
-    return null;
-  }
-  if (baseType === "head") return pipeTools.every((t) => t === "head") ? "head" : null;
-  if (baseType === "grep-n") return pipeStages.every(keepsLines) ? "grep-n" : null;
-  return baseType;
-}
-function redactCmd(cmd) {
-  return String(cmd).replace(/\b[A-Za-z_]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIALS)\s*=\s*\S+/gi, (m) => m.split("=")[0] + "=***").replace(/(--?(?:token|api[-_]?key|password|pass|secret)[=\s]+)\S+/gi, "$1***").replace(/\b(Bearer)\s+\S+/gi, "$1 ***").replace(/(\bhttps?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@").replace(/\/(home|Users|root)\/[^/\s]+/g, "~").replace(/\b\w+@\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, "***@<ip>");
-}
-function pipeActorDisplay(cmd) {
-  const stripped = stripShellPreamble(cmd);
-  const firstLine = stripped.split("\n")[0].split(";")[0];
-  const catMatch = firstLine.match(/^cat\s+(?:-[A-Za-z]*\s*)*['"]?([^\s|;><'"]+)/);
-  const headMatch = !catMatch && firstLine.match(/^head\s+(?:-[A-Za-z]*\s*\d*\s+)*['"]?([^\s|;><'"]+)/);
-  const sourceMatch = catMatch || headMatch;
-  if (!sourceMatch) return null;
-  const allStages = splitByPipe(firstLine);
-  if (allStages === null || allStages.length < 2) return null;
-  if (classifyPipe(firstLine, catMatch ? "cat" : "head") !== null) return null;
-  const filePath = sourceMatch[1];
-  const actorTool = allStages[1].trim().split(/\s+/)[0];
-  return {
-    name: actorTool.length > DISPLAY_CHARS ? actorTool.slice(0, DISPLAY_CHARS) : actorTool,
-    detail: filePath.length > DISPLAY_CHARS ? filePath.slice(-DISPLAY_CHARS) : filePath
-  };
-}
-function bashFeature(command) {
-  if (!command || !String(command).trim()) return { name: "(bash)", detail: "" };
-  let cmd = String(command).trim();
-  cmd = cmd.replace(LEADING_COMMENT_RE, "").trim();
-  if (!cmd) return { name: "(bash)", detail: "" };
-  const pipeActorResult = pipeActorDisplay(cmd);
-  if (pipeActorResult) return pipeActorResult;
-  cmd = cmd.split("|")[0].trim();
-  cmd = cmd.replace(/^source\s+\S+\s*;\s*/i, "");
-  cmd = stripShellPreamble(cmd);
-  while (/^(sudo|env|time|nohup)\s+/.test(cmd)) cmd = cmd.replace(/^(sudo|env|time|nohup)\s+/, "");
-  for (; ; ) {
-    const before = cmd;
-    cmd = cmd.replace(/^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"\n]*"|'[^'\n]*'|[^\s"']*)(?:\s+|\s*(?:&&|;)\s*))+/, "");
-    cmd = stripShellPreamble(cmd.replace(/^(?:&&|;)\s*/, ""));
-    if (cmd === before) break;
-  }
-  const firstLine = cmd.split("\n")[0];
-  const tokens = firstLine.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
-  if (tokens.length === 0) return { name: "(bash)", detail: "" };
-  const tool = tokens[0];
-  if (tool.includes("/") || tool.includes("=")) return { name: "(script)", detail: "" };
-  let name2;
-  let argsStart;
-  if (tool === "git") {
-    let i = 1;
-    while (i < tokens.length && tokens[i].startsWith("-")) {
-      if (tokens[i] === "-C" || tokens[i] === "-c") i += 2;
-      else break;
-    }
-    const sub = i < tokens.length ? tokens[i] : "";
-    name2 = sub ? `git ${sub}` : "git";
-    argsStart = i + 1;
-  } else if (tool === "bash" || tool === "sh") {
-    const script = tokens[1] || "";
-    const basename2 = script.includes("/") ? script.split("/").pop() : script;
-    name2 = basename2 ? `${tool} ${basename2}` : tool;
-    argsStart = 2;
-  } else if ((tool === "npm" || tool === "pnpm" || tool === "yarn") && tokens.length > 1) {
-    const sub = tokens[1] || "";
-    if (sub.startsWith("-")) {
-      name2 = tool;
-      argsStart = 1;
-    } else {
-      name2 = `${tool} ${sub}`;
-      argsStart = 2;
-    }
-  } else if (tool === "docker" && tokens.length > 1 && !tokens[1].startsWith("-")) {
-    name2 = `${tool} ${tokens[1]}`;
-    argsStart = 2;
-  } else {
-    name2 = tool;
-    argsStart = 1;
-  }
-  if (name2.length > DISPLAY_CHARS) name2 = name2.slice(0, DISPLAY_CHARS);
-  let detail = "";
-  for (const arg of tokens.slice(argsStart)) {
-    if (/^(?:&&|;|>>?|<<?|&)$/.test(arg)) break;
-    if (arg.startsWith("-")) continue;
-    const urlMatch = arg.match(/^https?:\/\/([^/\s:@]+)/);
-    if (urlMatch) {
-      detail = urlMatch[1];
-      break;
-    }
-    if (!arg.startsWith("$") && !arg.startsWith('"') && !arg.startsWith("'")) {
-      detail = arg;
-      break;
-    }
-  }
-  detail = redactCmd(detail);
-  if (detail.length > DISPLAY_CHARS) detail = detail.slice(0, DISPLAY_CHARS);
-  return { name: name2, detail };
 }
 
 // lib/harness/dsh/tool-evidence-profile.js
@@ -49611,6 +49964,7 @@ function residualIdentity(name2, input) {
 function isLoadHandoffTool(name2) {
   return name2.endsWith("load_handoff");
 }
+var canonicalSkillName = (name2) => name2;
 function nonFileResource({ name: name2, input }) {
   return name2 === "skill" && input.name ? { resourceKey: skillKeyOf(input.name) } : null;
 }
@@ -49639,7 +49993,7 @@ function pathClue({ name: name2, input, replayed, content, isError, resultMeta }
   if (stated !== void 0 && stated !== result.reported) return null;
   return { argument, reported: result.reported, rows: result.rows };
 }
-var dshToolEvidenceProfile = { residualIdentity, isLoadHandoffTool, nonFileResource, pathClue };
+var dshToolEvidenceProfile = { residualIdentity, isLoadHandoffTool, canonicalSkillName, nonFileResource, pathClue };
 
 // dsh/src/node-working-tree.js
 import nodePath from "node:path";
@@ -49752,6 +50106,7 @@ function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
     readText: (path) => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
     surfaceInterpreter: { interpretCall: interpreter.interpretCall, completeCall: interpreter.completeCall },
     isLoadHandoffTool: dshToolEvidenceProfile.isLoadHandoffTool,
+    canonicalSkillName: dshToolEvidenceProfile.canonicalSkillName,
     resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: cwd })
   };
 }
@@ -49768,11 +50123,12 @@ function composeWatcher({
   persistResourceScores = false,
   readWalletCadence,
   onBudgetRestamp,
-  surfaceKit
+  surfaceKit,
+  onSurface
 }) {
   const dialogueSource = createDshDialogueSource({ readSession });
   const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
-  const { surfaceInterpreter, isLoadHandoffTool: isLoadHandoffTool2, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
+  const { surfaceInterpreter, isLoadHandoffTool: isLoadHandoffTool2, canonicalSkillName: canonicalSkillName2, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   const policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
   const watcher = new SessionWatcher({
     sessionId,
@@ -49803,14 +50159,17 @@ function composeWatcher({
       recall: recall ?? void 0
     }),
     // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace`, `rotate` and `rewind` of the source.
-    createRecallProjection,
+    createRecallProjection: () => createRecallProjection({ same: stateSameOf }),
     resourceKeysOf,
+    canonicalSkillName: canonicalSkillName2,
     selectLines,
     readText,
     modelPolicyFor: policyFor,
     persistResourceScores,
     readWalletCadence,
-    onBudgetRestamp
+    onBudgetRestamp,
+    onSurface
+    // SW_SURFACE_TRACE_V1
   });
   const surfaceAt = (events) => {
     const driver = createDshSourceDriver({
@@ -49878,14 +50237,76 @@ var attributionReaderOf = (store) => (sessionId) => (toolUseId) => {
   }
 };
 
+// dsh/src/surface-trace.js
+var SURFACE_TRACE_ENV = "SW_SURFACE_TRACE_V1";
+var SURFACE_TRACE_MARKER = "SW_SURFACE_TRACE_V1";
+var STACK_FRAMES = 4;
+var squash = (text) => String(text).replace(/\s+/g, " ").trim();
+var messageOf2 = (error) => error instanceof Error ? error.message : String(error);
+var stackHeadOf = (error) => error instanceof Error && typeof error.stack === "string" ? squash(error.stack.split("\n").filter((line) => /^\s+at /.test(line)).slice(0, STACK_FRAMES).join(" | ")) : null;
+function createSurfaceTrace({ emit, progressOf = () => null, now = () => Date.now() }) {
+  let createdAt = null;
+  let sourceReadyAt = null;
+  let downAt = null;
+  let unknown = false;
+  const guarded = (body) => (...args) => {
+    try {
+      body(...args);
+    } catch {
+    }
+  };
+  const write = (sessionId, fields, ts = now()) => emit(`${SURFACE_TRACE_MARKER} ${JSON.stringify({ id: sessionId, ...fields, ts })}`);
+  const progress = () => {
+    try {
+      return progressOf();
+    } catch {
+      return null;
+    }
+  };
+  return {
+    created: guarded((sessionId) => {
+      createdAt = now();
+      write(sessionId, { event: "entry-created" }, createdAt);
+    }),
+    sourceReady: guarded(() => {
+      sourceReadyAt = now();
+    }),
+    live: guarded((sessionId) => {
+      write(sessionId, { event: "entry-live", from: "bootstrapping", createdAt, sourceReadyAt });
+    }),
+    down: guarded((sessionId, { site, transition, error }, sample) => {
+      downAt = now();
+      write(sessionId, { event: "surface-down", site, transition, error: messageOf2(error), stack: stackHeadOf(error), frame: progress(), ...sample() });
+    }),
+    restored: guarded((sessionId) => {
+      const at = downAt;
+      downAt = null;
+      write(sessionId, { event: "surface-restored", downFor: at === null ? null : now() - at });
+    }),
+    failed: guarded((sessionId, from, { code, message }) => {
+      write(sessionId, { event: "entry-failed", from, code, message });
+    }),
+    // One line for a run of unknown facts of the same entry, the latch cleared by a fact that is known.
+    fold: guarded((sessionId, outcome) => {
+      if (!outcome.unknown) {
+        unknown = false;
+        return;
+      }
+      if (unknown) return;
+      unknown = true;
+      write(sessionId, { event: "surface-down", site: outcome.phase, at: outcome.at, error: messageOf2(outcome.error), stack: stackHeadOf(outcome.error), frame: progress() });
+    })
+  };
+}
+
 // dsh/src/watcher-table.js
 var HOST_SCOPE = "dsh-host";
 function writeDiagnostic(sessionId, { scope, code, message }) {
   const line = `[${scope}] ${code}: ${message}`;
   console.error(sessionId == null ? line : `${sessionId} ${line}`);
 }
-var messageOf2 = (error) => error instanceof Error ? error.message : String(error);
-var hostDiagnostic = (code, error) => ({ scope: HOST_SCOPE, code, message: messageOf2(error) });
+var messageOf3 = (error) => error instanceof Error ? error.message : String(error);
+var hostDiagnostic = (code, error) => ({ scope: HOST_SCOPE, code, message: messageOf3(error) });
 function handlerFailed(error) {
   return hostDiagnostic("handler_failed", error);
 }
@@ -49910,7 +50331,8 @@ function createWatcherTable({
   modelNames = PASS_THROUGH_NAMES,
   onWalletReminders,
   surfaceKit,
-  sealReading = () => null
+  sealReading = () => null,
+  surfaceTrace = false
 }) {
   const entries = /* @__PURE__ */ new Map();
   const listeners = /* @__PURE__ */ new Set();
@@ -49942,9 +50364,11 @@ function createWatcherTable({
     entry.waiters.clear();
   }
   function fail(entry, diagnostic4) {
+    const from = entry.state;
     entry.state = "failed";
     entry.diagnostic = diagnostic4;
     writeDiagnostic(entry.sessionId, diagnostic4);
+    entry.trace?.failed(entry.sessionId, from, diagnostic4);
     releaseSession(entry.sessionId);
     settleWaiters(entry, (waiter) => waiter.reject(new Error(diagnostic4.message)));
     notify(entry.sessionId);
@@ -50082,6 +50506,7 @@ function createWatcherTable({
       }
       for (const event of snapshot.events) entry.facts.set(event.seq, eventFactOf(event));
       entry.sourceReady = true;
+      entry.trace?.sourceReady();
       if (entry.state !== "bootstrapping") return;
       await modelNames.warm(modelNames.pairsOf([...snapshot.events, ...entry.pending.map(({ event }) => event)]));
       if (entry.state !== "bootstrapping") return;
@@ -50100,6 +50525,7 @@ function createWatcherTable({
       }
       entry.committedProgress = entry.driver.progress();
       entry.state = "live";
+      entry.trace?.live(entry.sessionId);
       const view = liveView(entry);
       settleWaiters(entry, (waiter) => waiter.resolve(view));
       notify(entry.sessionId);
@@ -50135,21 +50561,59 @@ function createWatcherTable({
       // The seals that have landed, in order, each of the epoch it was made in (`sealOf`); `epochProgress` answers those of the open one.
       seals: []
     };
+    entry.trace = surfaceTrace ? createSurfaceTrace({
+      emit: (text) => writeDiagnostic(sessionId, hostDiagnostic("surface_trace", text)),
+      progressOf: () => entry.driver?.progress() ?? null
+    }) : void 0;
+    entry.trace?.created(sessionId);
     const { watcher, dialogueSource, dialogueProjection, surfaceAt } = compose({
       sessionId,
       cwd: session.header.cwd,
-      cacheTtl: () => entry.cacheTtl
+      cacheTtl: () => entry.cacheTtl,
+      onSurface: entry.trace === void 0 ? void 0 : (event) => {
+        if (event.state === "down") entry.trace.down(sessionId, event, () => ({ entryState: entry.state, inflight: entry.inflight }));
+        else entry.trace.restored(sessionId);
+      }
     });
     Object.assign(entry, { watcher, dialogueSource, dialogueProjection, surfaceAt });
     entry.driver = createDshSourceDriver({
       sessionId,
       onDiagnostics: (diagnostics) => writeAll(sessionId, diagnostics),
       qualifyCalls: () => innerModeOn(sessionId),
-      surface: surfaceKit === void 0 ? void 0 : createSurfaceFacts(surfaceKit)
+      surface: surfaceKit === void 0 ? void 0 : createSurfaceFacts(entry.trace === void 0 ? surfaceKit : { ...surfaceKit, onFold: (outcome) => entry.trace.fold(sessionId, outcome) })
+      // SW_SURFACE_TRACE_V1
     });
     const reading = readSession(sessionId);
     entries.set(sessionId, entry);
     void bootstrap(entry, reading);
+  }
+  function appear(session) {
+    if (closed) throw new Error("the watcher table is closed");
+    const stale = entries.get(session.id);
+    if (stale === void 0) {
+      ensure(session);
+      return;
+    }
+    if (stale.state === "bootstrapping" && stale.pending.length > 0) {
+      writeDiagnostic(session.id, hostDiagnostic(
+        "revival_dropped_live_events",
+        `the revival ended an entry that held ${stale.pending.length} events no frame had applied; the wallet samples and Attribution Records of that stretch may be missing`
+      ));
+    }
+    const waiters = new Set(stale.waiters);
+    stale.waiters.clear();
+    remove(stale);
+    try {
+      ensure(session);
+    } catch (error) {
+      for (const waiter of waiters) {
+        waiter.release();
+        waiter.reject(error);
+      }
+      throw error;
+    }
+    const fresh = entries.get(session.id);
+    for (const waiter of waiters) fresh.waiters.add(waiter);
   }
   function feed(sessionId, event) {
     const entry = entries.get(sessionId);
@@ -50274,7 +50738,7 @@ function createWatcherTable({
       entry.unrecorded.shift();
     }
   }
-  return { ensure, feed, dispose, disposeAll, get, waitLive, live: live2, onChange, eventFacts, surfaceBefore, surfaceView, epochProgress, sourceCalls, recordReminders };
+  return { ensure, appear, feed, dispose, disposeAll, get, waitLive, live: live2, onChange, eventFacts, surfaceBefore, surfaceView, epochProgress, sourceCalls, recordReminders };
 }
 
 // dsh/src/model-names.js
@@ -50441,7 +50905,7 @@ function selectLineagePositions(entries, ranges) {
 }
 
 // lib/resource-list.js
-import { isAbsolute } from "node:path";
+import { isAbsolute as isAbsolute2 } from "node:path";
 var COLUMN_GAP = "  ";
 var HOME_MARK = "~/";
 var LEADING_DOT_SLASH = /^\.\//u;
@@ -50475,7 +50939,7 @@ function resolveScoreKeys(scores, candidateKeys, places, realOf) {
     return cwd === null ? null : `${cwd}/${key.replace(LEADING_DOT_SLASH, "")}`;
   };
   const realOfSafely = (path) => {
-    if (!isAbsolute(path)) return null;
+    if (!isAbsolute2(path)) return null;
     try {
       return realOf(path);
     } catch {
@@ -50494,7 +50958,7 @@ function resolveScoreKeys(scores, candidateKeys, places, realOf) {
     return soleAtRealPath.get(real) ?? null;
   };
   const aliasOf = (key) => {
-    const path = isAbsolute(key) ? key : joinedOf(key);
+    const path = isAbsolute2(key) ? key : joinedOf(key);
     const real = path === null ? null : realOfSafely(path);
     return real === null ? null : candidateAt(real);
   };
@@ -50660,6 +51124,90 @@ async function loadedHandoffPayload(core, { store, historyNotesBuilder, dialogue
   }
 }
 
+// dsh/src/handoff-phase.js
+function remindersOf(index) {
+  let epoch = 0;
+  let opened = -1;
+  const newest = /* @__PURE__ */ new Map();
+  const verdicts = [];
+  for (const [seq, fact] of index) {
+    if (fact.epoch) {
+      epoch += 1;
+      if (seq > opened) opened = seq;
+    }
+    if (fact.walletAlert !== null && !(newest.get(fact.walletAlert.epoch)?.alertSeq > seq)) newest.set(fact.walletAlert.epoch, { alertSeq: seq });
+    if (fact.gateVerdict !== null) verdicts.push({ seq, ...fact.gateVerdict });
+  }
+  return { epoch, opened, newest, verdicts };
+}
+function pendingAlertOf(index) {
+  const { epoch, newest, verdicts } = remindersOf(index);
+  const alert = newest.get(epoch);
+  return alert === void 0 || verdicts.some(({ alertSeq }) => alertSeq === alert.alertSeq) ? null : alert;
+}
+function pauseSeqOf(index, opened) {
+  let pause = null;
+  for (const [, fact] of index) {
+    if (fact.succeeded == null) continue;
+    for (const callSeq of fact.succeeded.callSeqs) {
+      if (callSeq > opened && index.get(callSeq)?.skeletonCall === fact.succeeded.callId && (pause === null || callSeq < pause)) pause = callSeq;
+    }
+  }
+  return pause;
+}
+function readyAfter(index, pauseSeq) {
+  for (const [seq, fact] of index) {
+    if (seq > pauseSeq && fact.ready != null && fact.succeeded?.callId === fact.ready.callId && fact.succeeded.callSeqs.some((callSeq) => index.get(callSeq)?.prepareCall === fact.ready.callId)) return true;
+  }
+  return false;
+}
+function handoffPhaseOf(index, nodes) {
+  const { epoch, opened, verdicts } = remindersOf(index);
+  const pauseSeq = pauseSeqOf(index, opened);
+  if (pauseSeq !== null) return { phase: readyAfter(index, pauseSeq) ? "ready" : "paused", pauseSeq };
+  let latest = null;
+  for (const verdict of verdicts) {
+    if (index.get(verdict.alertSeq)?.walletAlert?.epoch === epoch && (latest === null || verdict.seq > latest.seq)) latest = verdict;
+  }
+  if (latest === null || latest.decision !== "HANDOFF") return { phase: "none", pauseSeq: null };
+  const entry = autoEntryOf(index, nodes);
+  if (entry !== null && entry.seq > latest.seq) return { phase: "entered", pauseSeq: null };
+  for (const [seq, fact] of index) {
+    if (seq > latest.seq && fact.autoEntry) return { phase: "none", pauseSeq: null };
+  }
+  return { phase: "judged", pauseSeq: null };
+}
+function beginsAt(index, nodes, at) {
+  if (!index.get(nodes[at]).injection) return at;
+  let from = at - 1;
+  while (from >= 0 && index.get(nodes[from]).injection) from -= 1;
+  return from >= 0 && index.get(nodes[from]).handoffGesture ? from : at;
+}
+function handoffStartOf(index, nodes) {
+  const { opened } = remindersOf(index);
+  const pauseSeq = pauseSeqOf(index, opened);
+  if (pauseSeq === null) return null;
+  const entry = autoEntryOf(index, nodes)?.seq;
+  const beginnings = [];
+  nodes.forEach((seq, at) => {
+    const fact = index.get(seq);
+    if (seq < pauseSeq && (seq === entry || seq > opened && fact.handoffLoad)) beginnings.push({ at, from: beginsAt(index, nodes, at) });
+  });
+  if (beginnings.length > 0) {
+    let { from } = beginnings.at(-1);
+    for (let j = beginnings.length - 2; j >= 0; j -= 1) {
+      if (nodes.slice(beginnings[j].at + 1, from).some((seq) => index.get(seq).userInput)) break;
+      ({ from } = beginnings[j]);
+    }
+    return nodes[from];
+  }
+  const { turn, step } = index.get(pauseSeq).owner;
+  return nodes.find((seq) => seq < pauseSeq && index.get(seq).step?.turn === turn && index.get(seq).step?.step === step) ?? null;
+}
+function nodesBefore(nodes, start) {
+  return start === null ? nodes : nodes.slice(0, nodes.indexOf(start));
+}
+
 // dsh/src/session-call.js
 import { addAbortListener } from "node:events";
 
@@ -50733,15 +51281,30 @@ function cancelCauseText(cause, fallback) {
   if (!CANCEL_KINDS.includes(cause?.kind)) return fallback(cause);
   return cause.kind === "hook" && typeof cause.reason === "string" ? `hook: ${cause.reason}` : cause.kind;
 }
-async function streamSessionCall({ llm, session, index, selection, tailText, purpose, signal, claimedMessages = [], kit, observer = NO_OBSERVER, carrier = NO_CARRIER, dispatchSignal = signal }) {
+async function streamSessionCall({ llm, session, index, selection, tailText, purpose, signal, claimedMessages = [], events, readSession, kit, observer = NO_OBSERVER, carrier = NO_CARRIER, dispatchSignal = signal }) {
   const { provider, model, reasoningEffort } = selection;
   const chosen = { provider, model, ...reasoningEffort === void 0 ? {} : { reasoningEffort } };
   const tools = session.requestHeader()?.tools;
   const tail = { role: "user", content: [{ type: "text", text: tailText }] };
-  const input = { throughSeq: session.seq - 1, headerSeq: headerSeqIn(index, { latest: true }), tail };
+  const { nodes } = session.surface;
+  const start = handoffStartOf(index, nodes);
+  let history;
+  if (start === null) {
+    history = session.deriveMessages();
+  } else {
+    if (events === void 0 && readSession === void 0) throw new Error(`the surface of session ${session.id} stops at a handoff's start, and no event read was given to project it from`);
+    const bySeq = new Map((events ?? (await readSession(session.id)).events).map((event) => [event.seq, event]));
+    history = nodesBefore(nodes, start).flatMap((seq) => {
+      const event = bySeq.get(seq);
+      if (event === void 0) throw new Error(`the event read of session ${session.id} holds no event ${seq} of its surface`);
+      const message = session.deriveEventMessage(event);
+      return message === null ? [] : [message];
+    });
+  }
+  const input = { throughSeq: (start ?? session.seq) - 1, headerSeq: headerSeqIn(index, { latest: true }), tail };
   const options = {
     ...chosen,
-    messages: [...session.deriveMessages(), ...claimedMessages, tail],
+    messages: [...history, ...claimedMessages, tail],
     ...tools === void 0 ? {} : { tools },
     toolHistory: session.toolHistory(),
     sessionId: session.id,
@@ -50814,8 +51377,8 @@ function closeCall({ session, recording, purpose, answer, outcome, reason = "", 
   }
   recording.end({ outcome, reason, change });
 }
-function createSessionCall({ llm, kit, monitor, carrier }) {
-  return async function sessionCall({ session, index, selection, tailText, purpose, signal, claimedMessages = [], start = {} }, settle3) {
+function createSessionCall({ llm, kit, monitor, carrier, readSession }) {
+  return async function sessionCall({ session, index, selection, tailText, purpose, signal, claimedMessages = [], events, start = {} }, settle3) {
     signal.throwIfAborted();
     const recording = monitor.begin(session, start);
     const settlement = claimedMessages.length === 0 ? new AbortController() : null;
@@ -50826,7 +51389,7 @@ function createSessionCall({ llm, kit, monitor, carrier }) {
     try {
       let answer;
       try {
-        answer = await streamSessionCall({ llm, session, index, selection, tailText, purpose, signal: callSignal, dispatchSignal: signal, claimedMessages, kit, observer: recording, carrier });
+        answer = await streamSessionCall({ llm, session, index, selection, tailText, purpose, signal: callSignal, dispatchSignal: signal, claimedMessages, events, readSession, kit, observer: recording, carrier });
       } catch (error) {
         recording.failed(error, { cancelled: callSignal.aborted || signal.aborted && error === signal.reason, cancelReason: signal.reason });
         throw error;
@@ -50839,122 +51402,6 @@ function createSessionCall({ llm, kit, monitor, carrier }) {
     } finally {
       subscription?.[Symbol.dispose]();
     }
-  };
-}
-
-// dsh/src/handoff-gate.js
-var LINE = "the line of work the user's requests ask of this conversation";
-var tailOf = (condition) => `Handoff checkpoint. Do not continue the work and call no tool. Reply DO NOT HANDOFF if ${condition} Otherwise reply DO HANDOFF, and nothing else.`;
-var GATE_TAIL = tailOf(`the end of ${LINE} is in view: the stage at hand is its last, as the user, a plan or a brief says, and only its closing steps are left, such as a verification, a result still awaited or the final report.`);
-var GATE_TAIL_STRICT = tailOf(`${LINE} is done: all that is left is to report what it has established. Work whose verification, review or other result is still awaited is not done.`);
-var STRICT_ZONES = /* @__PURE__ */ new Set(["amber", "red"]);
-var REPLY_DECISIONS = /* @__PURE__ */ new Map([["DO NOT HANDOFF", "CONTINUE"], ["DO HANDOFF", "HANDOFF"]]);
-function gateReplyOf(text) {
-  return REPLY_DECISIONS.get(text?.trim());
-}
-function remindersOf(index) {
-  let epoch = 0;
-  let opened = -1;
-  const newest = /* @__PURE__ */ new Map();
-  const verdicts = [];
-  for (const [seq, fact] of index) {
-    if (fact.epoch) {
-      epoch += 1;
-      if (seq > opened) opened = seq;
-    }
-    if (fact.walletAlert !== null && !(newest.get(fact.walletAlert.epoch)?.alertSeq > seq)) newest.set(fact.walletAlert.epoch, { alertSeq: seq });
-    if (fact.gateVerdict !== null) verdicts.push({ seq, ...fact.gateVerdict });
-  }
-  return { epoch, opened, newest, verdicts };
-}
-function pendingAlertOf(index) {
-  const { epoch, newest, verdicts } = remindersOf(index);
-  const alert = newest.get(epoch);
-  return alert === void 0 || verdicts.some(({ alertSeq }) => alertSeq === alert.alertSeq) ? null : alert;
-}
-function pauseSeqOf(index, opened) {
-  let pause = null;
-  for (const [, fact] of index) {
-    if (fact.succeeded == null) continue;
-    for (const callSeq of fact.succeeded.callSeqs) {
-      if (callSeq > opened && index.get(callSeq)?.skeletonCall === fact.succeeded.callId && (pause === null || callSeq < pause)) pause = callSeq;
-    }
-  }
-  return pause;
-}
-function readyAfter(index, pauseSeq) {
-  for (const [seq, fact] of index) {
-    if (seq > pauseSeq && fact.ready != null && fact.succeeded?.callId === fact.ready.callId && fact.succeeded.callSeqs.some((callSeq) => index.get(callSeq)?.prepareCall === fact.ready.callId)) return true;
-  }
-  return false;
-}
-function handoffPhaseOf(index, nodes) {
-  const { epoch, opened, verdicts } = remindersOf(index);
-  const pauseSeq = pauseSeqOf(index, opened);
-  if (pauseSeq !== null) return { phase: readyAfter(index, pauseSeq) ? "ready" : "paused", pauseSeq };
-  let latest = null;
-  for (const verdict of verdicts) {
-    if (index.get(verdict.alertSeq)?.walletAlert?.epoch === epoch && (latest === null || verdict.seq > latest.seq)) latest = verdict;
-  }
-  if (latest === null || latest.decision !== "HANDOFF") return { phase: "none", pauseSeq: null };
-  const entry = autoEntryOf(index, nodes);
-  if (entry !== null && entry.seq > latest.seq) return { phase: "entered", pauseSeq: null };
-  for (const [seq, fact] of index) {
-    if (seq > latest.seq && fact.autoEntry) return { phase: "none", pauseSeq: null };
-  }
-  return { phase: "judged", pauseSeq: null };
-}
-function createHandoffGate({ enabled, eventFacts, sourceCalls, sessionCall, kit }) {
-  return async function gate({ session, signal, modelSelection, claimedMessages }) {
-    if (!enabled()) return null;
-    const index = eventFacts(session.id);
-    if (index === null) return null;
-    if (handoffPhaseOf(index, session.surface.nodes).phase !== "none") return null;
-    const pending = pendingAlertOf(index);
-    if (pending === null) return null;
-    const { lamp } = index.get(pending.alertSeq).walletAlert;
-    const calls = sourceCalls?.(session.id);
-    return sessionCall({
-      session,
-      index,
-      selection: modelSelection,
-      tailText: STRICT_ZONES.has(lamp) ? GATE_TAIL_STRICT : GATE_TAIL,
-      purpose: GATE_PURPOSE,
-      signal,
-      claimedMessages,
-      start: calls === void 0 ? void 0 : { gate: { calls } }
-    }, (call, callSignal) => {
-      const { recording } = call;
-      const end = (outcome, reason) => closeCall({ session, recording, purpose: GATE_PURPOSE, answer: call, outcome, reason });
-      if (callSignal.aborted) {
-        end("cancelled", cancelCauseText(callSignal.reason, kit.errorChain));
-        throw callSignal.reason;
-      }
-      const failure5 = streamFailureOf(call);
-      if (failure5 !== null) {
-        end("failed", failure5);
-        throw new Error(`the handoff gate of session ${session.id} failed: ${failure5}`);
-      }
-      const decision = gateReplyOf(call.text);
-      if (decision === void 0) {
-        end("failed", "the reply is neither DO HANDOFF nor DO NOT HANDOFF");
-        throw new Error(`the handoff gate of session ${session.id} failed: its reply is neither DO HANDOFF nor DO NOT HANDOFF`);
-      }
-      const live2 = eventFacts(session.id);
-      if (live2 === null || pendingAlertOf(live2)?.alertSeq !== pending.alertSeq) {
-        const reason = "the reminder is no longer pending";
-        end("failed", reason);
-        throw new Error(`the handoff gate of session ${session.id} failed: ${reason}`);
-      }
-      try {
-        recording.recordCall(callRecordOfAnswer(GATE_PURPOSE, call, { gateVerdict: { alertSeq: pending.alertSeq, decision } }));
-      } catch (error) {
-        recording.failed(error, { cancelled: false });
-        throw new Error(`the handoff gate of session ${session.id} could not record its verdict: ${kit.errorChain(error)}`, { cause: error });
-      }
-      recording.committed();
-      return { decision };
-    });
   };
 }
 
@@ -51773,6 +52220,14 @@ function createSignalHub() {
   };
 }
 
+// lib/request-price.js
+function requestCostOf(usage, ratio) {
+  const { input, cacheRead, cacheWrite } = usage ?? {};
+  if (![input, cacheRead, cacheWrite, ratio].every(Number.isFinite)) return null;
+  return cacheRead + ratio * (input + cacheWrite);
+}
+var rebuildPremiumOf = (miss, ratio) => (ratio - 1) * miss;
+
 // lib/reuse-table.js
 var REUSE_SHARES = [["25%", 0.25], ["50%", 0.5], ["75%", 0.75], ["100%", 1]];
 var REUSE_WARMUP_CALLS = 15;
@@ -52228,11 +52683,11 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 // dsh/src/load.js
 import { randomUUID } from "node:crypto";
 import { statSync as statSync4 } from "node:fs";
-import { isAbsolute as isAbsolute2, resolve as resolve2 } from "node:path";
+import { isAbsolute as isAbsolute3, resolve as resolve2 } from "node:path";
 var NO_ROUTE = "No model route is known for this session yet.";
-var messageOf3 = (error) => error instanceof Error ? error.message : String(error);
+var messageOf4 = (error) => error instanceof Error ? error.message : String(error);
 function locate(path, cwd, projectDir) {
-  const candidates = isAbsolute2(path) ? [path] : [resolve2(cwd, path), ...projectDir ? [resolve2(projectDir, path)] : []];
+  const candidates = isAbsolute3(path) ? [path] : [resolve2(cwd, path), ...projectDir ? [resolve2(projectDir, path)] : []];
   return candidates.find((candidate) => statSync4(candidate, { throwIfNoEntry: false })?.isFile()) ?? null;
 }
 function planReads({ paths_to_keep: entries = [], project_dir: projectDir }, { cwd }) {
@@ -52275,7 +52730,7 @@ async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cw
   try {
     payload = await deliver({ agent, signal, args });
   } catch (error) {
-    return failed(`Loading failed: ${messageOf3(error)}`);
+    return failed(`Loading failed: ${messageOf4(error)}`);
   }
   const refusal = refusalOf(payload, token);
   if (refusal !== null) return failed(refusal);
@@ -52335,7 +52790,7 @@ async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cw
       messages.push(kit.createUserMessage(loadMessageInput({ route, calls: readCalls, paths })));
     }
   } catch (error) {
-    return failed(`Loading did not finish: ${messageOf3(error)}`);
+    return failed(`Loading did not finish: ${messageOf4(error)}`);
   }
   return {
     loaded: {
@@ -52433,7 +52888,7 @@ var NOT_SAVED = "Clearing finished, but the session could not be saved.";
 var NOTHING_TO_CLEAR = "No history to clear.";
 var clearedText = ({ count, shadowedTokenCount }, token) => `Cleared ${count} history items (~${shadowedTokenCount} tokens); loaded handoff ${token}.`;
 var notLoadedText = (reason, token) => `Context cleared, but the handoff was not loaded: ${reason}. Run /sw-load ${token} in a new session of this workspace.`;
-var messageOf4 = (error) => error instanceof Error ? error.message : String(error);
+var messageOf5 = (error) => error instanceof Error ? error.message : String(error);
 function nodesAfterHead(session, meter) {
   const { nodes } = meter.measure(session);
   const first = nodes.length > 0 && session.eventAt(nodes[0].seq).type === "system/message" ? 1 : 0;
@@ -52441,7 +52896,7 @@ function nodesAfterHead(session, meter) {
 }
 function closeWithError(session, lifecycle, cause) {
   try {
-    session.append("compaction/end", { ...lifecycle, error: messageOf4(cause) });
+    session.append("compaction/end", { ...lifecycle, error: messageOf5(cause) });
   } catch {
   }
 }
@@ -52460,7 +52915,7 @@ function clearSurface({ session, meter, kit, commandId, token, turn = null }) {
     checkpoint = kit.createUserMessage({ content, source: kit.compactCheckpointSource(compactionId, commandId) });
     startEvent = session.append("compaction/start", lifecycle);
   } catch (cause) {
-    throw new ClearError("start", `clearing could not start: ${messageOf4(cause)}`, { cause });
+    throw new ClearError("start", `clearing could not start: ${messageOf5(cause)}`, { cause });
   }
   const shadowedSeqs = range.map((node) => node.seq);
   const shadowedRange = { start: shadowedSeqs[0], end: shadowedSeqs.at(-1) };
@@ -52483,12 +52938,12 @@ function clearSurface({ session, meter, kit, commandId, token, turn = null }) {
     });
   } catch (cause) {
     closeWithError(session, lifecycle, cause);
-    throw new ClearError("commit", `clearing did not finish: ${messageOf4(cause)}`, { cause });
+    throw new ClearError("commit", `clearing did not finish: ${messageOf5(cause)}`, { cause });
   }
   try {
     session.append("compaction/end", lifecycle);
   } catch (cause) {
-    throw new ClearError("commit", `clearing did not close: ${messageOf4(cause)}`, { cause });
+    throw new ClearError("commit", `clearing did not close: ${messageOf5(cause)}`, { cause });
   }
   return { count: shadowedSeqs.length, shadowedTokenCount };
 }
@@ -52668,7 +53123,6 @@ function registerSkills(ctx, { skillsDir }) {
     });
   }
 }
-var HANDOFF_SKILL = "sw-handoff";
 function autoEntryText({ skillsDir }) {
   const directory = join4(skillsDir, HANDOFF_SKILL);
   const body = readFileSync4(join4(directory, "AUTO.md"), "utf8").trim();
@@ -52697,7 +53151,7 @@ function foldMode(state, input) {
 // dsh/src/inner-mode.js
 var MODE_RECORD_TYPE = pluginRecordType("inner-mode");
 var MODE_PROJECTION_KEY = "session-watcher/inner-mode";
-var messageOf5 = (error) => error instanceof Error ? error.message : String(error);
+var messageOf6 = (error) => error instanceof Error ? error.message : String(error);
 var isModeInput = (event) => event.type === "turn/start" || event.type === MODE_RECORD_TYPE;
 var stateSchema = {
   parse(value) {
@@ -52736,7 +53190,7 @@ function createModeInheritance({ sessionOf, readMode, readSettings, readSession,
     try {
       [first] = (await readSession(session.id)).events;
     } catch (error) {
-      refuse(`the first event of the subagent could not be read (${messageOf5(error)}), so it is not known whether the subagent is new; this subagent stays off`);
+      refuse(`the first event of the subagent could not be read (${messageOf6(error)}), so it is not known whether the subagent is new; this subagent stays off`);
       return;
     }
     if (first?.type === "session/end-seed") return;
@@ -52797,20 +53251,20 @@ function slotFactsOf(slot, messages) {
 
 // lib/harness/dsh/slot-labels.js
 var { labels } = CARRIER_WORDING;
-var messageOf6 = (event) => event.data?.message ?? event.data;
+var messageOf7 = (event) => event.data?.message ?? event.data;
 function callNamesOf(bySeq) {
   const names = /* @__PURE__ */ new Map();
   for (const event of bySeq.values()) {
     if (event.type !== "assistant/message") continue;
-    const content = messageOf6(event)?.content;
+    const content = messageOf7(event)?.content;
     for (const block of Array.isArray(content) ? content : []) if (block?.type === "tool-call") names.set(callIdOf(event.data?.turn, event.data?.step, block.id), block.name);
   }
   return names;
 }
 function labelOf2(event, names) {
-  if (event.type === "user/message") return messageOf6(event)?.source?.kind === "user" ? labels.user : labels.harness;
+  if (event.type === "user/message") return messageOf7(event)?.source?.kind === "user" ? labels.user : labels.harness;
   if (event.type === "assistant/message") return labels.assistant;
-  if (event.type === "tool/result") return names.get(callIdOf(event.data?.turn, event.data?.step, messageOf6(event)?.toolCallId)) ?? labels.harness;
+  if (event.type === "tool/result") return names.get(callIdOf(event.data?.turn, event.data?.step, messageOf7(event)?.toolCallId)) ?? labels.harness;
   return labels.harness;
 }
 function labelSlots(slots, bySeq) {
@@ -52819,7 +53273,6 @@ function labelSlots(slots, bySeq) {
 }
 
 // lib/inner-seal/prune.js
-var isTier = (value) => SCORE_TIERS.includes(value);
 var candidatesOf = (entry) => {
   const left = new Set(entry.omit);
   return (entry.write ?? []).filter(([number]) => !left.has(number));
@@ -52827,14 +53280,6 @@ var candidatesOf = (entry) => {
 function writing(entry, write) {
   const { write: _written, ...rest } = entry;
   return write.length > 0 ? { ...rest, write } : rest;
-}
-function scoringStrategy({ scores, selectLines }) {
-  return ({ entry, candidates, current }) => {
-    const tier = scores?.[entry.path];
-    if (!isTier(tier)) return null;
-    const keep = selectLines({ resourceKey: entry.path, text: current.paths.get(entry.path).read.text, lines: candidates.map(([number]) => number), tier });
-    return keep === null ? null : { keep, tier };
-  };
 }
 function zeroKeptOf(changes, pruned) {
   const prunedAt = new Map((pruned?.files ?? []).map(({ path, lines }) => [path, new Set(lines.map(([number]) => number))]));
@@ -52896,15 +53341,48 @@ function mechanicalStrategy({ earlier, selectLines }) {
   };
 }
 
+// lib/inner-seal/merged-prune.js
+var CAP = "cap";
+var RECORD_CEILING = "B";
+var isTier = (value) => SCORE_TIERS.includes(value);
+function mergedStrategy({ stage, selectLines, table, formalTierOf, scores }) {
+  return ({ entry, candidates, current }) => {
+    const numbers = candidates.map(([number]) => number);
+    const text = current.paths.get(entry.path).read.text;
+    const asked = /* @__PURE__ */ new Map();
+    const sel = (key) => {
+      if (!asked.has(key)) {
+        const lines = selectLines({ resourceKey: entry.path, text, lines: numbers, ...key === CAP ? { threshold: MERGED_FILL_CAP } : { tier: key } });
+        asked.set(key, lines === null ? null : new Set(lines));
+      }
+      return asked.get(key);
+    };
+    const formal = formalTierOf === null ? null : formalTierOf(entry.path);
+    const fingerprints = fingerprintsOf(candidates.map(([, line]) => line));
+    const reread = formal === null ? [] : numbers.filter((_, index) => lineStateOf(table, entry.path, fingerprints[index]) === "pruned");
+    const t = stage === "commit" && isTier(scores?.[entry.path]) ? scores[entry.path] : null;
+    const keys = stage === "quote" ? [CAP] : [["N", "R", "S"].includes(t) ? t : CAP];
+    if (reread.length > 0) keys.push(formal, ...stage === "commit" ? [t ?? CAP] : []);
+    const sets = new Map(keys.map((key) => [key, sel(key)]));
+    if ([...sets.values()].includes(null)) return null;
+    const keep = new Set(sets.get(keys[0]));
+    for (const number of reread) {
+      if (keys.slice(1).every((key) => sets.get(key).has(number))) keep.add(number);
+    }
+    const tier = t === null || SCORE_TIERS.indexOf(t) > SCORE_TIERS.indexOf(RECORD_CEILING) ? RECORD_CEILING : t;
+    return { keep: [...keep].sort((a, b) => a - b), tier };
+  };
+}
+
 // lib/inner-seal/prune-arm.js
 import { createHash as createHash4 } from "node:crypto";
 var PRUNE_ARM_ENV = "SW_INNER_PRUNE_ARM";
-var PRUNE_ARM_SETTINGS = ["split", "score", "mechanical"];
+var PRUNE_ARM_SETTINGS = ["split", "merged", "mechanical"];
 function pruneArmOf(setting, { sessionId, epochStart }) {
-  if (!PRUNE_ARM_SETTINGS.includes(setting)) return null;
+  if (!PRUNE_ARM_SETTINGS.includes(setting)) return "merged";
   if (setting !== "split") return setting;
   const [first] = createHash4("sha256").update(`${sessionId}\0${epochStart() ?? ""}`).digest();
-  return first < 128 ? "score" : "mechanical";
+  return first < 128 ? "merged" : "mechanical";
 }
 
 // lib/inner-seal/touched.js
@@ -52924,7 +53402,7 @@ function withoutPaths(held, dropped) {
 // lib/inner-seal/quote-input.js
 function quoteEstimateOf({ n, texts, earlier, current, ctp, prune }) {
   const changes = carriedOf(earlier, current);
-  return estimateInnerA({ n, texts, bText: renderCarried(prune === void 0 ? changes : prune(changes)), ctp });
+  return estimateInnerA({ n, texts, bText: renderCarried(prune(changes)), ctp });
 }
 
 // lib/inner-seal/ladder.js
@@ -53003,7 +53481,7 @@ function heldSectionOf(held, cwd) {
     ...groups.flatMap(({ title, lines }) => [title, ...lines])
   ].join("\n");
 }
-var TAIL_TEMPLATE2 = `Write concise continuity notes for the slots below. Each note replaces its slot in this conversation; the same task continues from the notes and from everything outside the slots.
+var TAIL_TEMPLATE2 = `Context checkpoint, sent by the harness and not by the user. Do not continue the work, including any step a skill or protocol above has under way, and call no tool. Write concise continuity notes for the slots below. Each note replaces its slot in this conversation; the same task continues from the notes and from everything outside the slots.
 
 Finding the slots
 The slots are messages of this conversation, listed oldest first. A row names each tool call of its slot by the call's id, exactly as the call carries it in this conversation, with the tool's name, whether it failed and the text of its arguments (whole when short, else its opening and ending); a tool result row names the id of the call it answers. Locate those slots by the id. A row also gives who wrote the slot and its text (whole when short, else its opening and ending); a slot without a tool call is located by that text, and where two such rows read alike, their order decides. A row \`user, no note\` marks where a user's own message falls among the slots; it is kept word for word, takes no note and no number.
@@ -53011,7 +53489,7 @@ The slots are messages of this conversation, listed oldest first. A row names ea
 Slots, oldest first:
 {rows}
 
-Reply with one JSON object, as plain text and nothing else, with no code fence, with two keys. "scores" gives each file and skill listed under Held below its tier, keyed exactly as listed, each exactly once and no other key; it is {} when none is listed. "notes" has the slot numbers "1" to "{N}" as its keys, each exactly once, and no other key, and the value of key "i" is the note for slot [i]: every value follows its own key, as in {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "notes": {"1": "\u2026", "2": "\u2026", "3": "\u2026"}} for three slots. An empty string is valid for a slot with nothing worth keeping. A slot holding only a subagent's or job's message sent while it still works toward its full report takes an empty string, since that report brings its content back, unless the message asks the work a question or for a permission; the message that answers its whole assignment is that report, and a message it sends after that report is kept. Answer in text, without calling a tool.
+Reply with one JSON object, as plain text and nothing else, with no code fence, with two keys. "scores" gives each file and skill listed under Held below its tier, keyed exactly as listed, each exactly once and no other key; it is {} when none is listed. "notes" has the slot numbers "1" to "{N}" as its keys, each exactly once, and no other key, and the value of key "i" is the note for slot [i]: every value follows its own key, as in {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "notes": {"1": "\u2026", "2": "\u2026", "3": "\u2026"}} for three slots. An empty string is valid for a slot with nothing worth keeping. A slot holding only a subagent's or job's message sent while it still works toward its full report takes an empty string, since that report brings its content back, unless the message asks the work a question or for a permission; the message that answers its whole assignment is that report, and a message it sends after that report is kept.
 
 Writing each note
 A note keeps what the task needs once its slot is gone. Its length follows the substance: a slot with little in it gets a clause. Use only what the slot shows. Everything before slot [1] \u2014 the system prompt, workspace instructions such as AGENTS.md or CLAUDE.md, the opening request and every later message up to slot [1] \u2014 stays in the conversation as it is: it helps you read the slots and never goes into a note, slot [1]'s included. Workspace instructions the harness attaches inside a slot stay in force by themselves too and are not retold.
@@ -53095,7 +53573,7 @@ function slotMessagesOf({ slots, session, events, range }) {
 async function summarizeSlots({ sessionCall, session, index, events, selection, slots, range, held, signal, kit, ctp = null, quote, pruneRule }, settle3 = (summary) => summary) {
   const perSlot = slotMessagesOf({ slots, session, events, range });
   const { tailText, verbatim, askedCues, userSlots, askedCount } = planSummary(slots.map((slot, at) => slotFactsOf(slot, perSlot[at])), held, session.header.cwd);
-  return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, start: { range, quote, pruneRule } }, (answer, callSignal) => {
+  return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, events, start: { range, quote, pruneRule } }, (answer, callSignal) => {
     const { blocks, text, thrown, finish: finish2 } = answer;
     const callOf = (scores) => callRecordOfAnswer(SUMMARY_PURPOSE, answer, { range, scores });
     const call = callOf();
@@ -53126,7 +53604,7 @@ async function summarizeSlots({ sessionCall, session, index, events, selection, 
 var INNER_CALL_RECORD_TYPE = pluginRecordType(CALL_RECORD_NAME);
 var INNER_ATTEMPT_RECORD_TYPE = pluginRecordType(ATTEMPT_RECORD_NAME);
 var INNER_END_RECORD_TYPE = pluginRecordType(END_RECORD_NAME);
-var messageOf7 = (error) => error instanceof Error ? error.message : String(error);
+var messageOf8 = (error) => error instanceof Error ? error.message : String(error);
 var USAGE_FIELDS = ["inputTokens", "cacheReadTokens", "cacheWriteTokens"];
 function diagnose({ session, recordSeq, call, range, kit }) {
   const usage = kit.lastAssistantStreamChunk(call.stream, "usage")?.usage;
@@ -53245,7 +53723,7 @@ function stateAt(session, readState, earlier, git) {
       stateItems: CARRIER_TABLE.stateItems,
       tools,
       earlier,
-      failed: (item, error) => writeDiagnostic(session.id, hostDiagnostic("inner_state_failed", `${item.key}: ${messageOf7(error)}`))
+      failed: (item, error) => writeDiagnostic(session.id, hostDiagnostic("inner_state_failed", `${item.key}: ${messageOf8(error)}`))
     });
   } catch (error) {
     writeDiagnostic(session.id, hostDiagnostic("inner_state_failed", error));
@@ -53259,11 +53737,12 @@ function historyReadOf(meter, session) {
     return { error };
   }
 }
-async function quoteOf({ session, agent, signal, range, stepN, sealSteps, events, attributionOf, held, bySeq, readUnobserved: readUnobserved2, ctpOf, cRatio, preset, history, arm, selectLinesFor }) {
+async function quoteOf({ session, agent, signal, range, stepN, sealSteps, events, attributionOf, held, bySeq, readUnobserved: readUnobserved2, ctpOf, cRatio, preset, history, arm, selectLinesFor, formalTiersOf }) {
   let estimate = null;
   let ctp = null;
   let pureN = 0;
   let zero = [];
+  let basis = null;
   try {
     const read = ctpOf(session.id);
     if (read === null) throw new Error(`session ${session.id} has no model policy to price its range under`);
@@ -53280,6 +53759,7 @@ async function quoteOf({ session, agent, signal, range, stepN, sealSteps, events
     const pure = [...sealSteps.values()].filter((seq) => recall.verdictOf(seq) === "pure").length;
     let prune;
     let zeroed = [];
+    let based = null;
     if (arm === "mechanical") {
       const strategy = mechanicalStrategy({ earlier, selectLines: selectLinesFor(session.id) });
       prune = (changes) => {
@@ -53287,10 +53767,15 @@ async function quoteOf({ session, agent, signal, range, stepN, sealSteps, events
         zeroed = zeroKeptOf(changes, pruned);
         return left;
       };
+    } else {
+      based = { table: recall.table(), formalTierOf: formalTiersOf(session.id) };
+      const strategy = mergedStrategy({ stage: "quote", selectLines: selectLinesFor(session.id), ...based });
+      prune = (changes) => pruneChanges({ changes, current, strategy }).changes;
     }
     estimate = quoteEstimateOf({ n: stepN - pure, texts, earlier, current, ctp, prune });
     pureN = pure;
     zero = zeroed;
+    basis = based;
   } catch (error) {
     writeDiagnostic(session.id, hostDiagnostic("inner_quote_failed", error));
   }
@@ -53301,7 +53786,7 @@ async function quoteOf({ session, agent, signal, range, stepN, sealSteps, events
     writeDiagnostic(session.id, hostDiagnostic("inner_quote_failed", error));
   }
   if (history.error !== void 0) writeDiagnostic(session.id, hostDiagnostic("inner_quote_failed", history.error));
-  return { quote: innerQuote({ n: stepN, pureN, estimate, cRatio: ratio, preset, summaryReadCost: history.tokens }), ctp, zero };
+  return { quote: innerQuote({ n: stepN, pureN, estimate, cRatio: ratio, preset, summaryReadCost: history.tokens }), ctp, zero, basis };
 }
 async function requestSummary({ sessionCall, session, range, quote, pruneRule, ctp, index, events, selection, fallback, slots, held, signal, kit }, commit) {
   const ladder = createRetryLadder({ selection, fallback });
@@ -53324,7 +53809,7 @@ async function requestSummary({ sessionCall, session, range, quote, pruneRule, c
             settle3();
           } catch (error) {
             if (callSignal.aborted) return callSignal.reason;
-            return new Error(`inner seal of session ${session.id} failed: ${reason}; its call record could not be appended: ${messageOf7(error)}`, { cause: error });
+            return new Error(`inner seal of session ${session.id} failed: ${reason}; its call record could not be appended: ${messageOf8(error)}`, { cause: error });
           }
           return callSignal.aborted ? callSignal.reason : new Error(`inner seal of session ${session.id} failed: ${reason}`);
         };
@@ -53351,11 +53836,16 @@ function summarizedAfter(facts, seq) {
   }
   return false;
 }
-function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readFile, readUnobserved: readUnobserved2, selectLinesFor, readState, readGit, cRatio, ctpOf, attributionOf = () => () => null, attachments, meter, kit, sessionCall, readSettings, gate, autoHandoffEnabled, recordReminders, autoEntryText: autoEntryText2, pruneSetting }) {
+function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readFile, readUnobserved: readUnobserved2, selectLinesFor, readState, readGit, cRatio, ctpOf, formalTiersOf, attributionOf = () => () => null, attachments, meter, kit, sessionCall, readSettings, gate, autoHandoffEnabled, recordReminders, autoEntryText: autoEntryText2, pruneSetting }) {
   const reportedInvalid = /* @__PURE__ */ new Set();
+  const reportedUnreadable = /* @__PURE__ */ new WeakSet();
+  const pausedRangeOf = (facts, nodes, source) => {
+    const before = new Set(nodesBefore(nodes, handoffStartOf(facts, nodes)));
+    return (source ?? innerSource(facts, nodes)).range.filter((seq) => before.has(seq));
+  };
   const askOf = (facts, nodes, source) => {
     const { phase, pauseSeq } = handoffPhaseOf(facts, nodes);
-    if (pauseSeq !== null) return summarizedAfter(facts, pauseSeq) ? null : "summarize";
+    if (pauseSeq !== null) return summarizedAfter(facts, pauseSeq) || pausedRangeOf(facts, nodes, source).length === 0 ? null : "summarize";
     if (phase === "judged" && autoHandoffEnabled()) return null;
     return (source ?? innerSource(facts, nodes)).sealStepN < INNER_QUOTE.minSteps ? null : "seal";
   };
@@ -53395,19 +53885,24 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
     const source = innerSource(facts, nodes);
     const ask = askOf(facts, nodes, source);
     if (ask === null) return onward(payload, next);
-    const arm = ask === "seal" ? pruneArmOf(pruneSetting, { sessionId: session.id, epochStart: () => epochStartOf(events, facts) }) : null;
+    const arm = ask === "seal" ? pruneArmOf(pruneSetting, { sessionId: session.id, epochStart: () => epochStartOf(events, facts) }) : void 0;
     const view = readableViewOf(surfaceView, session.id);
     if (view === null) {
-      writeDiagnostic(session.id, hostDiagnostic("inner_surface_unavailable", "the surface view of the session could not be read, so no quote or summary was asked for"));
+      if (!reportedUnreadable.has(session)) {
+        reportedUnreadable.add(session);
+        writeDiagnostic(session.id, hostDiagnostic("inner_surface_unavailable", "the surface view of the session could not be read, so no quote or summary was asked for"));
+      }
       return onward(payload, next);
     }
+    reportedUnreadable.delete(session);
     const held = heldOf(view);
     const bySeq = new Map(events.map((event) => [event.seq, event]));
     let quote;
     let ctp;
     let zero = [];
+    let basis = null;
     if (ask === "seal") {
-      ({ quote, ctp, zero } = await quoteOf({
+      ({ quote, ctp, zero, basis } = await quoteOf({
         session,
         agent,
         signal,
@@ -53424,7 +53919,8 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
         preset,
         history,
         arm,
-        selectLinesFor
+        selectLinesFor,
+        formalTiersOf
       }));
       if (signal.aborted) throw signal.reason;
       if (quote.trigger === null) return onward(payload, next);
@@ -53435,7 +53931,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
       ctp = ctpOf(session.id);
     }
     const summarizeOnly = ask === "summarize";
-    const range = summarizeOnly ? source.range : source.sealRange;
+    const range = summarizeOnly ? pausedRangeOf(facts, nodes, source) : source.sealRange;
     const slots = labelSlots(skeletonSlots(facts, nodes, range), bySeq);
     const originals = range.flatMap((seq) => facts.get(seq).originals);
     const replaced = [...range, ...originals];
@@ -53444,7 +53940,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
       session,
       range,
       quote,
-      pruneRule: arm ?? void 0,
+      pruneRule: arm,
       ctp,
       index,
       events,
@@ -53485,7 +53981,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
         current = await currentOf(heldOf(committed), readFile, agent, callSignal);
         git = await gitAhead(readGit, session, callSignal);
       } catch (error) {
-        throw failed2(messageOf7(error));
+        throw failed2(messageOf8(error));
       }
       const checkSeal = () => {
         checkRange();
@@ -53499,7 +53995,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
         const earlier = retainedSources(session, range, bySeq);
         const carried = carriedOf(earlier, current);
         const selectLines = selectLinesFor(session.id);
-        const strategy = arm === "mechanical" ? mechanicalStrategy({ earlier, selectLines }) : scoringStrategy({ scores: summary.call.scores, selectLines });
+        const strategy = arm === "mechanical" ? mechanicalStrategy({ earlier, selectLines }) : mergedStrategy({ stage: "commit", selectLines, scores: summary.call.scores, ...basis });
         const { changes, pruned } = pruneChanges({ changes: carried, current, scores: summary.call.scores, strategy });
         const source2 = assembleCarrierSource({
           slots,
@@ -53514,7 +54010,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
         message = kit.createUserMessage({ content: renderCarrier(source2, CARRIER_TABLE), source: source2, ...pruned === null ? {} : { pruned } });
         shadowedTokenCount = meter.measure(session).nodes.filter((node) => shadowed.has(node.seq)).reduce((sum, node) => sum + node.heuristicTokens, 0);
       } catch (error) {
-        throw failed2(messageOf7(error));
+        throw failed2(messageOf8(error));
       }
       const recordSeq = settle3();
       checkSeal();
@@ -53531,6 +54027,70 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
     });
     signal.throwIfAborted();
     return onward(payload, next);
+  };
+}
+
+// dsh/src/handoff-gate.js
+var LINE = "the line of work the user's requests ask of this conversation";
+var tailOf = (condition) => `Handoff checkpoint. Do not continue the work and call no tool. Reply DO NOT HANDOFF if ${condition} Otherwise reply DO HANDOFF, and nothing else.`;
+var GATE_TAIL = tailOf(`the end of ${LINE} is in view: the stage at hand is its last, as the user, a plan or a brief says, and only its closing steps are left, such as a verification, a result still awaited or the final report.`);
+var GATE_TAIL_STRICT = tailOf(`${LINE} is done: all that is left is to report what it has established. Work whose verification, review or other result is still awaited is not done.`);
+var STRICT_ZONES = /* @__PURE__ */ new Set(["amber", "red"]);
+var REPLY_DECISIONS = /* @__PURE__ */ new Map([["DO NOT HANDOFF", "CONTINUE"], ["DO HANDOFF", "HANDOFF"]]);
+function gateReplyOf(text) {
+  return REPLY_DECISIONS.get(text?.trim());
+}
+function createHandoffGate({ enabled, eventFacts, sourceCalls, sessionCall, kit }) {
+  return async function gate({ session, signal, modelSelection, claimedMessages }) {
+    if (!enabled()) return null;
+    const index = eventFacts(session.id);
+    if (index === null) return null;
+    if (handoffPhaseOf(index, session.surface.nodes).phase !== "none") return null;
+    const pending = pendingAlertOf(index);
+    if (pending === null) return null;
+    const { lamp } = index.get(pending.alertSeq).walletAlert;
+    const calls = sourceCalls?.(session.id);
+    return sessionCall({
+      session,
+      index,
+      selection: modelSelection,
+      tailText: STRICT_ZONES.has(lamp) ? GATE_TAIL_STRICT : GATE_TAIL,
+      purpose: GATE_PURPOSE,
+      signal,
+      claimedMessages,
+      start: calls === void 0 ? void 0 : { gate: { calls } }
+    }, (call, callSignal) => {
+      const { recording } = call;
+      const end = (outcome, reason) => closeCall({ session, recording, purpose: GATE_PURPOSE, answer: call, outcome, reason });
+      if (callSignal.aborted) {
+        end("cancelled", cancelCauseText(callSignal.reason, kit.errorChain));
+        throw callSignal.reason;
+      }
+      const failure5 = streamFailureOf(call);
+      if (failure5 !== null) {
+        end("failed", failure5);
+        throw new Error(`the handoff gate of session ${session.id} failed: ${failure5}`);
+      }
+      const decision = gateReplyOf(call.text);
+      if (decision === void 0) {
+        end("failed", "the reply is neither DO HANDOFF nor DO NOT HANDOFF");
+        throw new Error(`the handoff gate of session ${session.id} failed: its reply is neither DO HANDOFF nor DO NOT HANDOFF`);
+      }
+      const live2 = eventFacts(session.id);
+      if (live2 === null || pendingAlertOf(live2)?.alertSeq !== pending.alertSeq) {
+        const reason = "the reminder is no longer pending";
+        end("failed", reason);
+        throw new Error(`the handoff gate of session ${session.id} failed: ${reason}`);
+      }
+      try {
+        recording.recordCall(callRecordOfAnswer(GATE_PURPOSE, call, { gateVerdict: { alertSeq: pending.alertSeq, decision } }));
+      } catch (error) {
+        recording.failed(error, { cancelled: false });
+        throw new Error(`the handoff gate of session ${session.id} could not record its verdict: ${kit.errorChain(error)}`, { cause: error });
+      }
+      recording.committed();
+      return { decision };
+    });
   };
 }
 
@@ -53681,7 +54241,7 @@ function createReadGuard({ readMode, surfaceView, eventFacts, workingTree, fsOf,
 }
 
 // dsh/src/inner-monitor.js
-var reasonOf = (error, { cancelled, cancelReason }) => cancelled ? cancelCauseText(cancelReason, () => messageOf7(error)) : messageOf7(error);
+var reasonOf = (error, { cancelled, cancelReason }) => cancelled ? cancelCauseText(cancelReason, () => messageOf8(error)) : messageOf8(error);
 function createInnerMonitor({ appendPluginRecord: appendPluginRecord2, publish }) {
   const active = /* @__PURE__ */ new Set();
   return {
@@ -54163,7 +54723,7 @@ function settlementRecallOf({ events, log, attempts, postByAttempt, tailCalls, s
   let sample;
   let open = null;
   const entries = createRecallEntries({ sessionId });
-  const feed = createRecallFeed({ recordOf: recordOf2 });
+  const feed = createRecallFeed({ recordOf: recordOf2, same: stateSameOf });
   let skillNames = /* @__PURE__ */ new Map();
   for (const event of events) {
     const { seq, type, data } = event;
@@ -54724,7 +55284,7 @@ function innerMonitorProjection(kit, { attributionOf = () => () => null } = {}) 
   };
   return {
     key: MONITOR_PROJECTION_KEY,
-    stateVersion: 26,
+    stateVersion: 27,
     stateSchema: stateSchema2,
     init: (header) => ({ attempts: [], scores: [], gates: [], walletAlerts: [], lastMainUsage: null, settlementBefore: null, source: initialSourceFacts(), handoffs: [], lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], userSeqs: [], sessionId: header?.id ?? null, carrierTable: emptyTable(), awaiting: null }),
     // An event the fold admits first reads the record of the answer `awaiting` names, ahead of its own fold, then folds itself; an event it refuses reads nothing and leaves `awaiting` for the next admitted. A fold that throws answers the state it was given, `awaiting` as it was.
@@ -54902,7 +55462,7 @@ function responseOf(stream, kit, live2) {
   try {
     blocks = kit.assembleAssistantStream(stream).blocks();
   } catch (thrown) {
-    error = messageOf7(thrown);
+    error = messageOf8(thrown);
   }
   const first = stream.length === 0 ? null : timeOfRecord(stream[0]);
   return { live: live2, blocks, error, stream, finish: kit.lastAssistantStreamChunk(stream, "finish") ?? null, firstAt: Number.isFinite(first) ? first : null };
@@ -55294,7 +55854,7 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
 var HOST_INJECT = ["sessions", "sessionQuery", "tools", "skills", "llm"];
 var INNER_INJECT = ["sessionProjections", "agents", "fs", "attachments", "tokenMeter"];
 var SESSION_NOT_FOUND = "SESSION_QUERY_SESSION_NOT_FOUND";
-function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, skillsDir, commandKit, queryKit, innerKit, surfaceKit, readSettings, carrierInstallTarget, symbols, grammars: grammars2 }) {
+function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, skillsDir, commandKit, queryKit, innerKit, surfaceKit, readSettings, carrierInstallTarget, symbols, grammars: grammars2, pruneArmValue, surfaceTrace }) {
   const store = initStore(storePath);
   ctx.effect(() => () => {
     try {
@@ -55338,6 +55898,8 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     readSession,
     modelNames,
     surfaceKit,
+    surfaceTrace,
+    // SW_SURFACE_TRACE_V1
     onWalletReminders: innerKit === void 0 ? void 0 : (sessionId) => {
       queueMicrotask(() => guarded(sessionId, () => recordReminders(sessionId)));
     },
@@ -55346,7 +55908,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     sealReading: clockReadingOf,
     cacheTtlFor: (route) => cacheTtlForRetention(readCacheRetention(route)),
     // A host that passes neither `symbols` nor `grammars` has no port, so every file is valued as one with no tree and no entry waits.
-    compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
+    compose: ({ sessionId, cwd, cacheTtl, onSurface }) => composeWatcher({
       sessionId,
       cwd,
       cacheTtl,
@@ -55356,6 +55918,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
       workingTree,
       symbols: grammars2?.port ?? symbols,
       surfaceKit,
+      onSurface,
       onDiagnostic: (diagnostic4) => writeDiagnostic(sessionId, diagnostic4),
       persistResourceScores: true,
       readWalletCadence: readSettings === void 0 ? void 0 : () => readSettings().reminderCadence,
@@ -55378,7 +55941,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
   const hub = createSignalHub();
   table.onChange((sessionId) => hub.publish(sessionId));
   const monitor = innerKit === void 0 ? null : createInnerMonitor({ appendPluginRecord: innerKit.appendPluginRecord, publish: hub.publish });
-  const sessionCall = innerKit === void 0 ? null : createSessionCall({ llm: ctx.llm, kit: innerKit, monitor, carrier: carrierEvidence });
+  const sessionCall = innerKit === void 0 ? null : createSessionCall({ llm: ctx.llm, kit: innerKit, monitor, carrier: carrierEvidence, readSession });
   ctx.on("agent/pre-step", createEpochModelName({
     awaitsEpochModel: (sessionId) => {
       const entry = table.get(sessionId);
@@ -55413,7 +55976,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
   };
   for (const session of ctx.sessions.list()) guarded(session.id, () => table.ensure(session));
   ctx.on("session/created", (session) => {
-    guarded(session.id, () => table.ensure(session));
+    guarded(session.id, () => table.appear(session));
     guarded(session.id, () => hub.publish(session.id));
   }, { global: true });
   ctx.on("session/event", (session, event) => guarded(session.id, () => {
@@ -55482,6 +56045,12 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     const entry = table.get(sessionId);
     return entry.state === "live" ? modelPolicyFor(entry.watcher.getEpochModel() ?? "").ctp : null;
   };
+  const formalTiersOf = (sessionId) => {
+    const entry = table.get(sessionId);
+    if (entry.state !== "live") return null;
+    const tiers = new Map(entry.watcher.scoreCandidates().map(({ key, tier }) => [key, tier]));
+    return (key) => tiers.get(key) ?? defaultTierOf(key);
+  };
   ctx.inject(["commands", "tokenMeter", "workingDirectory", "fs"], (child) => {
     child.commands.register(createContinueCommand({
       table,
@@ -55508,6 +56077,13 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     for (const session of ctx.sessions.list()) hub.publish(session.id);
   });
   if (innerKit !== void 0) {
+    ctx.inject(["systemPrompt"], (child) => {
+      child.systemPrompt.section({
+        name: "session-state-guidance",
+        order: child.systemPrompt.getSectionOrder("TOOL_SESSION_QUERY"),
+        text: ({ agent }) => agent !== void 0 && innerModeOn(agent.session.id) ? STATE_GUIDANCE : ""
+      });
+    });
     ctx.inject(INNER_INJECT, async (child) => {
       const modeProjection = innerModeProjection(innerKit);
       const handle = await child.sessionProjections.register(modeProjection);
@@ -55530,10 +56106,9 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
         }
       });
       const gate = createHandoffGate({ enabled: autoHandoffEnabled, eventFacts: table.eventFacts, sourceCalls: table.sourceCalls, sessionCall, kit: innerKit });
-      const pruneValue = process.env[PRUNE_ARM_ENV];
-      const pruneSetting = PRUNE_ARM_SETTINGS.includes(pruneValue) ? pruneValue : void 0;
-      if (pruneValue !== void 0 && pruneSetting === void 0) {
-        writeDiagnostic(null, hostDiagnostic("prune_arm_invalid", `${PRUNE_ARM_ENV}=${JSON.stringify(pruneValue)} is none of ${PRUNE_ARM_SETTINGS.join(", ")}; read as unset`));
+      const pruneSetting = PRUNE_ARM_SETTINGS.includes(pruneArmValue) ? pruneArmValue : void 0;
+      if (pruneArmValue !== void 0 && pruneSetting === void 0) {
+        writeDiagnostic(null, hostDiagnostic("prune_arm_invalid", `${PRUNE_ARM_ENV}=${JSON.stringify(pruneArmValue)} is none of ${PRUNE_ARM_SETTINGS.join(", ")}; read as unset, the merged arm`));
       }
       child.on("agent/pre-step", createInnerSeal({
         readMode: (session) => handle.stateOf(session),
@@ -55542,12 +56117,13 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
         surfaceView: (sessionId) => table.surfaceView(sessionId),
         readFile: readFileThrough(child.fs),
         readUnobserved: readUnobservedThrough(child.fs),
-        // The selector of the handoff tiers uses the current symbol port the watchers value through when it is requested, at the commit or at a mechanical quote, and writes the diagnostics of a tree the port cannot give under the session being quoted or sealed.
+        // The selector of the handoff tiers uses the current symbol port the watchers value through when it is requested, at the quote and at the commit, and writes the diagnostics of a tree the port cannot give under the session being quoted or sealed.
         selectLinesFor: (sessionId) => selectedLinesFor({ workingTree, symbols: grammars2?.port ?? symbols, onDiagnostic: (diagnostic4) => writeDiagnostic(sessionId, diagnostic4) }),
         readState: stateOf2(child),
         readGit: gitStateOf,
         cRatio: ratioOf,
         ctpOf,
+        formalTiersOf,
         attributionOf,
         readSettings,
         attachments: child.attachments,
@@ -56027,9 +56603,9 @@ function structureOfTree(root, text, language) {
       }
     }
     if (pending.length) groups.push(pending);
-    return { items: groups.map((nodes) => itemOf(nodes, container)), comments: [], next: 0 };
+    return { items: groups.map((nodes) => itemOf2(nodes, container)), comments: [], next: 0 };
   };
-  const itemOf = (nodes, container) => {
+  const itemOf2 = (nodes, container) => {
     const start = startRow(nodes[0]);
     const end = endRow(nodes.at(-1));
     const at = nodes[0].startIndex;
@@ -56430,6 +57006,9 @@ function apply(ctx, config) {
       autoHandoff: config.autoHandoff.get()
     }),
     carrierInstallTarget: () => CARRIER_INSTALL_TARGET,
+    pruneArmValue: process.env[PRUNE_ARM_ENV],
+    surfaceTrace: process.env[SURFACE_TRACE_ENV] === "1",
+    // SW_SURFACE_TRACE_V1
     storePath: defaultDbPath(),
     turnNotesRoot: DSH_TURN_NOTES_ROOT,
     // The build copies `skills/` beside the bundle.

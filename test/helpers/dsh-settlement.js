@@ -1,5 +1,6 @@
 // test/helpers/dsh-settlement.js — one session's settlement fixtures over `dsh-events.js`: the monitor's access over a synthetic log, a priced seal, a `/sw-continue` clear and the recall steps a segment holds, in the record shapes DSH writes.
 import { createMonitorAccess, innerMonitorProjection, settlementEvidenceOf } from '../../dsh/src/inner-monitor-read.js';
+import { settlementRecallOf } from '../../dsh/src/monitor-settlement-recall.js';
 import { prunedRecordOf } from '../../lib/inner-seal/carrier-data.js';
 import { lookupOf, recordOf } from './attribution-records.js';
 import {
@@ -70,6 +71,20 @@ export function pricedSeal(range, n = range.length, { cRatio = 2, carrier: carri
   });
   const carrier = innerSealCarrier({ sourceEventSeqs: [call.seq, ...seqs], slots: [{ seqs: [seqs[0]], text: 'summary' }], ...carrierFields });
   return { start, carrier, events: [start, call, carrier] };
+}
+
+/**
+ * What the settlement of `events` after the seal `sealed` makes of recall, where `post` is the request the seal's first call behind it is and `tailCalls` the steps after the seal, reading the Attribution Records `records` (by `toolUseId`) as the store answers them, or `recordOf` where one is given; with neither it reads none.
+ */
+export function settledRecall(events, sealed, {
+  post, tailCalls, records, recordOf: reader = records === undefined ? undefined : lookupOf(records), ...options
+}) {
+  const [start, call, carrier] = sealed.events;
+  const attempt = { id: start.seq, carrier: { seq: carrier.seq }, call: { seq: call.seq }, quote: start.data.quote };
+  return settlementRecallOf({
+    events, log: new Map(events.map(event => [event.seq, event])), attempts: [attempt], postByAttempt: new Map(post === undefined ? [] : [[start.seq, post]]),
+    tailCalls, sessionId: SESSION, isNoise: () => false, recordOf: reader, ...options,
+  });
 }
 
 /** A seal that failed: its attempt and end records, no carrier. */

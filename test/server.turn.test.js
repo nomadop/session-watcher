@@ -20,6 +20,7 @@ import {
   writeTranscript,
 } from './helpers/transcript-fixtures.js';
 import { _seedDeliveredHandoff } from './helpers/handoff-seed.js';
+import { HISTORY_TOKEN_BUDGET } from '../lib/turn-history-budget.js';
 import { writeKeywords } from '../lib/handoff-keywords.js';
 import { ccRig } from './helpers/attribution-fixtures.js';
 
@@ -624,7 +625,7 @@ describe('Turn page — load 负载形态与 history_* 工具', () => {
 
     // 10 user/assistant pairs — enough to overflow the notes budget, so the page closes on an older line.
     // uText is short and distinct per entry (turn{i}data) so disjointness is assertable by content.
-    // note is long (3000 'n' chars) to drive the overflow: 6 entries exceed the budget, 5 fit.
+    // note is long (three fifths of the budget in 'n' chars) to drive the overflow: 6 entries exceed the budget, 5 fit.
     const indices = Array.from({ length: 10 }, (_, i) => i);
     const entries = indices.flatMap(i => [
       userMessage({ uuid: `u-tp-${i}`, parentUuid: i === 0 ? null : `a-tp-${i - 1}`,
@@ -646,7 +647,7 @@ describe('Turn page — load 负载形态与 history_* 工具', () => {
       anchorUuid: `u-tp-${i}`,
       uText: `turn${i}data`,
       uOriginalChars: `turn${i}data`.length,
-      note: 'n'.repeat(3000),
+      note: 'n'.repeat(HISTORY_TOKEN_BUDGET * 3 / 5),
       searchTerms: `turn${i}data`,
       sourceTimestamp: Date.parse(ts(i * 2 + 1)),
     })));

@@ -83,7 +83,6 @@ test('a file in tier N is given its finite A, and every other part of the frame 
     growth: { stock: 400, resources: { [SKILL]: 20 } }, resourceTokens: { [SKILL]: 20 }, ordinal: 7,
     fileValues: [entry(F, at(11, 22, 45))],
   });
-  source.recall = { priced: 1, net: 3 };
   source.S = 3000;
   source.p = 0.25;
   const scored = scorer.score(source);
@@ -93,7 +92,6 @@ test('a file in tier N is given its finite A, and every other part of the frame 
   assert.equal(scored.L, 2000);
   assert.equal(scored.seq, 2);
   assert.equal(scored.mainCallOrdinal, 7);
-  assert.deepEqual(scored.recall, { priced: 1, net: 3 });
   assert.equal(scored.S, 3000);
   assert.equal(scored.p, 0.25);
 });

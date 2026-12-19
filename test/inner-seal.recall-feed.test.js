@@ -1,4 +1,4 @@
-// The recall feed (`lib/inner-seal/recall-feed.js`): the judge driven from neutral entries, the request it judged related to its main call, and the bill of a recall request, with the lookups a cold reader makes of the samples it keeps.
+// The recall feed (`lib/inner-seal/recall-feed.js`): the judge driven from neutral entries, the request it judged related to its main call, with the lookups a cold reader makes of the samples it keeps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -10,10 +10,6 @@ const NO_CHANGE = { written: [], skills: [], pruned: { files: [], skills: [] } }
 const FILE = '/repo/a.js';
 // A carrier that wrote the first line of a file and pruned two of its lines.
 const PRUNING = { written: [{ path: FILE, lines: ['alpha'] }], skills: [], pruned: { files: [{ path: FILE, lines: ['beta', 'gamma'] }], skills: ['tidy'] } };
-// 600 tokens read from the cache and 20 uncached: at the price ratio 2 they cost 600 + 2·20.
-const USAGE = { input: 20, output: 5, cacheRead: 600, cacheWrite: 0 };
-const COST = 640;
-const PREMIUM = 20;
 
 // A log of entries: `add` stamps each with the next seq, so that they run in log order.
 function logOf() {
@@ -25,12 +21,12 @@ function logOf() {
     entries.push(entry);
     return entry;
   };
-  const seal = ({ ratio = 2, carrier = NO_CHANGE } = {}) => {
-    const attempt = add({ attempt: { ratio } });
+  const seal = ({ carrier = NO_CHANGE } = {}) => {
+    const attempt = add({ attempt: true });
     const call = add({ call: { attempt: attempt.seq } });
     return add({ commit: { call: call.seq }, carrier });
   };
-  const request = ({ step = '1:1', calls = [], usage = USAGE } = {}) => add({ request: { step, usage, calls } });
+  const request = ({ step = '1:1', calls = [] } = {}) => add({ request: { step, calls } });
   const read = (target, id = 'a') => ({ id, event: target.seq });
   const dispatch = (call, step = '1:1') => add({ dispatch: { step, callId: call.id } });
   const answer = (call, step = '1:1', fields = {}) => add({ result: { step, callId: call.id, toolUseId: `${step}:${call.id}`, ...fields } });
@@ -55,7 +51,7 @@ test('an entry that touches no request states nothing and gives no touched; a re
   const { out } = feedOver(log.entries);
   const at = entry => out[log.entries.indexOf(entry)];
 
-  assert.deepEqual(at(ask), { stated: [], sealed: false, seal: null });
+  assert.deepEqual(at(ask), { stated: [], sealed: false });
   assert.equal('touched' in at(ask), false);
   assert.equal(at(request).touched.sample.seq, request.seq);
   assert.equal('call' in at(request).touched, false);
@@ -64,7 +60,7 @@ test('an entry that touches no request states nothing and gives no touched; a re
   assert.equal(at(answer).touched.call.resulted, true);
 });
 
-test('a carrier entry that completes a seal reports sealed and the seal, and the judge reads it as sealed whatever the entry says: a request after it is judged and one before is not', () => {
+test('a carrier entry that completes a seal reports sealed, and the judge reads it as sealed whatever the entry says: a request after it is judged and one before is not', () => {
   const log = logOf();
   const ask = log.add();
   const before = log.request({ step: '1:1' });
@@ -74,14 +70,13 @@ test('a carrier entry that completes a seal reports sealed and the seal, and the
   const at = entry => out[log.entries.indexOf(entry)];
 
   assert.deepEqual(at(sealed).sealed, true);
-  assert.deepEqual(at(sealed).seal, { carrier: sealed.seq, ratio: 2 });
   assert.deepEqual(at(before).stated, [], 'a request no seal precedes states nothing');
   assert.equal(at(before).touched.sample.sealed, false);
   assert.equal(at(after).touched.sample.sealed, true);
-  assert.deepEqual(at(after).stated, [{ seq: after.seq, recall: { net: null }, verdict: 'unknown' }]);
+  assert.deepEqual(at(after).stated, [{ seq: after.seq, verdict: 'unknown' }]);
 });
 
-test('a request that is none states its verdict and no bill, and a request with no call is none; a call of another tool is unknown until its answer, which, where it attributes no file line, makes it none', () => {
+test('a request that is none states its verdict, and a request with no call is none; a call of another tool is unknown until its answer, which, where it attributes no file line, makes it none', () => {
   const log = logOf();
   log.seal();
   const plain = log.request({ step: '1:1' });
@@ -89,12 +84,12 @@ test('a request that is none states its verdict and no bill, and a request with 
   const answer = log.answer({ id: 'g' }, '1:2', { ok: true });
   const run = feedOver(log.entries);
 
-  assert.deepEqual(statedOf(run, plain, log.entries), [{ seq: plain.seq, recall: null, verdict: 'other' }]);
-  assert.deepEqual(statedOf(run, grep, log.entries), [{ seq: grep.seq, recall: { net: null }, verdict: 'unknown' }]);
-  assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: grep.seq, recall: null, verdict: 'other' }]);
+  assert.deepEqual(statedOf(run, plain, log.entries), [{ seq: plain.seq, verdict: 'other' }]);
+  assert.deepEqual(statedOf(run, grep, log.entries), [{ seq: grep.seq, verdict: 'unknown' }]);
+  assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: grep.seq, verdict: 'other' }]);
 });
 
-test('a request that may still prove a recall states a bill of null and the verdict unknown, and the dispatch of its call states the request it belongs to as pure with the bill of its usage', () => {
+test('a request that may still prove a recall states the verdict unknown, and the dispatch of its call states the request it belongs to as pure', () => {
   const log = logOf();
   const ask = log.add();
   log.seal();
@@ -104,105 +99,9 @@ test('a request that may still prove a recall states a bill of null and the verd
   const dispatch = log.dispatch(call, '1:2');
   const run = feedOver(log.entries);
 
-  assert.deepEqual(statedOf(run, request, log.entries), [{ seq: request.seq, recall: { net: null }, verdict: 'unknown' }]);
-  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, recall: { net: COST }, verdict: 'pure' }]);
+  assert.deepEqual(statedOf(run, request, log.entries), [{ seq: request.seq, verdict: 'unknown' }]);
+  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, verdict: 'pure' }]);
   assert.equal(statedOf(run, post, log.entries)[0].verdict, 'other');
-});
-
-test('the first main call behind a seal pays net of the rebuild premium, however late its call is proved, and a later call of the seal pays the whole bill', () => {
-  const log = logOf();
-  const ask = log.add();
-  log.seal();
-  const call = log.read(ask);
-  const first = log.request({ step: '1:1', calls: [call] });
-  const dispatched = log.dispatch(call, '1:1');
-  const second = log.request({ step: '1:2', calls: [log.read(ask, 'b')] });
-  const proved = log.dispatch({ id: 'b' }, '1:2');
-  const run = feedOver(log.entries);
-
-  assert.deepEqual(statedOf(run, first, log.entries), [{ seq: first.seq, recall: { net: null }, verdict: 'unknown' }]);
-  assert.deepEqual(statedOf(run, dispatched, log.entries), [{ seq: first.seq, recall: { net: COST - PREMIUM }, verdict: 'pure' }]);
-  assert.deepEqual(statedOf(run, proved, log.entries), [{ seq: second.seq, recall: { net: COST }, verdict: 'pure' }]);
-});
-
-test('the first main call is the post of the seal that stood when it was issued, though a request that is none comes first behind an earlier seal: each seal has its own', () => {
-  const log = logOf();
-  const ask = log.add();
-  log.seal();
-  log.request({ step: '1:1' });
-  log.seal({ ratio: 3 });
-  const call = log.read(ask);
-  const request = log.request({ step: '1:2', calls: [call] });
-  const dispatch = log.dispatch(call, '1:2');
-  const run = feedOver(log.entries);
-
-  // 600 + 3·20, less the premium (3 − 1)·20 of the second seal.
-  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, recall: { net: 600 + 3 * 20 - 2 * 20 }, verdict: 'pure' }]);
-});
-
-test('a request keeps the seal it was issued under: the dispatch that proves it after a later seal is priced at the ratio and the post of its own', () => {
-  const log = logOf();
-  const ask = log.add();
-  log.seal();
-  log.request({ step: '1:1' });
-  const call = log.read(ask);
-  const request = log.request({ step: '1:2', calls: [call] });
-  log.seal({ ratio: 5 });
-  const dispatch = log.dispatch(call, '1:2');
-  const run = feedOver(log.entries);
-
-  assert.deepEqual(statedOf(run, request, log.entries), [{ seq: request.seq, recall: { net: null }, verdict: 'unknown' }]);
-  // The first seal recorded the price ratio 2: 600 cached and 20 uncached tokens cost 600 + 2·20, where the later seal's ratio 5 would make it 700.
-  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, recall: { net: COST }, verdict: 'pure' }]);
-});
-
-test('the first request that follows a seal is its post, and the request of a later seal pays the premium of that seal, not of the one before', () => {
-  const log = logOf();
-  const ask = log.add();
-  log.seal();
-  const call = log.read(ask);
-  const request = log.request({ step: '1:1', calls: [call] });
-  log.seal({ ratio: 5 });
-  const dispatch = log.dispatch(call, '1:1');
-  const run = feedOver(log.entries);
-
-  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, recall: { net: COST - PREMIUM }, verdict: 'pure' }]);
-});
-
-test('a recall whose usage is missing, or whose seal recorded no trusted price ratio, is a recall of a bill unknown', () => {
-  const stateOf = ({ ratio, usage }) => {
-    const log = logOf();
-    const ask = log.add();
-    log.seal({ ratio });
-    const call = log.read(ask);
-    log.request({ step: '1:1' });
-    const request = log.request({ step: '1:2', calls: [call], usage });
-    const dispatch = log.dispatch(call, '1:2');
-    return { request, stated: statedOf(feedOver(log.entries), dispatch, log.entries) };
-  };
-
-  for (const fields of [{ ratio: 2, usage: null }, { ratio: null }, { ratio: 0 }, { ratio: -1 }, { ratio: Number.NaN }, { ratio: Number.POSITIVE_INFINITY }]) {
-    const { request, stated } = stateOf(fields);
-    assert.deepEqual(stated, [{ seq: request.seq, recall: { net: null }, verdict: 'pure' }], JSON.stringify(fields));
-  }
-});
-
-test('a recall whose bill net of the premium is negative, or no finite number, is a recall of a bill unknown', () => {
-  const unknownFor = (usage) => {
-    const log = logOf();
-    const ask = log.add();
-    log.seal({ ratio: 2 });
-    const call = log.read(ask);
-    const request = log.request({ step: '1:1', calls: [call], usage });
-    const dispatch = log.dispatch(call, '1:1');
-    return [statedOf(feedOver(log.entries), dispatch, log.entries), request.seq];
-  };
-  // A usage that reports a negative cache read: the bill 2·20 − 100 is below the premium of the post.
-  const [negative, negativeSeq] = unknownFor({ input: 20, output: 0, cacheRead: -100, cacheWrite: 0 });
-  assert.deepEqual(negative, [{ seq: negativeSeq, recall: { net: null }, verdict: 'pure' }]);
-  // Finite inputs whose bill overflows to Infinity: the net is no finite number.
-  const [overflow, overflowSeq] = unknownFor({ input: Number.MAX_VALUE, output: 0, cacheRead: 0, cacheWrite: 0 });
-  assert.deepEqual(overflow, [{ seq: overflowSeq, recall: { net: null }, verdict: 'pure' }]);
 });
 
 test('an epoch start clears the latest request: the answer of a request of the epoch before touches nothing and states nothing', () => {
@@ -219,23 +118,22 @@ test('an epoch start clears the latest request: the answer of a request of the e
   assert.equal('touched' in run.out[log.entries.indexOf(dispatch)], false);
 });
 
-test('a request and its bill are the epoch\'s: after an epoch start a request is judged by the seal of the new epoch alone and the post of that seal is its first request', () => {
+test('a request is judged by the seal of its own epoch: after an epoch start a request before the new epoch\'s seal states nothing, and one behind it states its verdict', () => {
   const log = logOf();
   const old = log.add();
-  log.seal({ ratio: 2 });
+  log.seal();
   log.request({ step: '1:1', calls: [log.read(old)] });
   log.add({ epochStart: true });
   const ask = log.add();
   const unsealed = log.request({ step: '2:1', calls: [log.read(ask, 'u')] });
-  log.seal({ ratio: 4 });
+  log.seal();
   const call = log.read(ask);
   const request = log.request({ step: '2:2', calls: [call] });
   const dispatch = log.dispatch(call, '2:2');
   const run = feedOver(log.entries);
 
   assert.deepEqual(statedOf(run, unsealed, log.entries), []);
-  // 600 + 4·20, less the premium 3·20 of the new epoch's seal: its first request is this one.
-  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, recall: { net: 600 + 4 * 20 - 3 * 20 }, verdict: 'pure' }]);
+  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, verdict: 'pure' }]);
 });
 
 test('a block record makes its call a recall though it was none at once, and the entry that carries it states the request pure', () => {
@@ -247,8 +145,8 @@ test('a block record makes its call a recall though it was none at once, and the
   const block = log.add({ block: { step: '1:2', callId: 'a' } });
   const run = feedOver(log.entries);
 
-  assert.deepEqual(statedOf(run, request, log.entries), [{ seq: request.seq, recall: null, verdict: 'other' }], 'a skill no carrier pruned is none at once');
-  assert.deepEqual(statedOf(run, block, log.entries), [{ seq: request.seq, recall: { net: COST }, verdict: 'pure' }]);
+  assert.deepEqual(statedOf(run, request, log.entries), [{ seq: request.seq, verdict: 'other' }], 'a skill no carrier pruned is none at once');
+  assert.deepEqual(statedOf(run, block, log.entries), [{ seq: request.seq, verdict: 'pure' }]);
 });
 
 // ── The evidence of a call of another tool: its Attribution Record ───────────
@@ -277,9 +175,9 @@ test('a call of another tool is a recall by its answer when its Attribution Reco
   const { asked, recordOf: ask } = recordsOf(new Map([[key, returning('beta', 'alpha', 'gamma')]]));
   const run = feedOver(log.entries, { recordOf: ask });
 
-  assert.deepEqual(statedOf(run, request, log.entries), [{ seq: request.seq, recall: { net: null }, verdict: 'unknown' }], 'unknown before its answer');
-  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, recall: { net: null }, verdict: 'unknown' }], 'and when dispatched');
-  assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: request.seq, recall: { net: COST }, verdict: 'pure' }]);
+  assert.deepEqual(statedOf(run, request, log.entries), [{ seq: request.seq, verdict: 'unknown' }], 'unknown before its answer');
+  assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, verdict: 'unknown' }], 'and when dispatched');
+  assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: request.seq, verdict: 'pure' }]);
   assert.deepEqual(asked, [key]);
 });
 
@@ -297,7 +195,7 @@ test('a call whose record is missing, empty, short of a fingerprint, with a line
   for (const [name, record] of cases) {
     const { log, answer, key, request } = readLog();
     const run = feedOver(log.entries, { recordOf: recordsOf(new Map(record === undefined ? [] : [[key, record]])).recordOf });
-    assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: request.seq, recall: null, verdict: 'other' }], name);
+    assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: request.seq, verdict: 'other' }], name);
   }
 });
 
@@ -305,7 +203,7 @@ test('a feed given no recordOf finds no record for any answer: a call of another
   const { log, answer, request } = readLog();
   const run = feedOver(log.entries);
 
-  assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: request.seq, recall: null, verdict: 'other' }]);
+  assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: request.seq, verdict: 'other' }]);
 });
 
 test('the record is asked only for the answer that can settle a call of another tool: an answer not `ok`, a skill load, an event read, a call a seal did not precede and a second answer of a call ask none', () => {
@@ -333,9 +231,55 @@ test('the record is read when the answer arrives, and what the judge settled by 
   const run = feedOver(before, { recordOf: recordsOf(held).recordOf });
   held.set(key, returning('beta'));
 
-  assert.deepEqual(run.feed.push(answer).stated, [{ seq: request.seq, recall: { net: COST }, verdict: 'pure' }], 'the record that is there when the answer arrives');
+  assert.deepEqual(run.feed.push(answer).stated, [{ seq: request.seq, verdict: 'pure' }], 'the record that is there when the answer arrives');
   held.set(key, returning('alpha'));
-  assert.deepEqual(run.feed.push({ ...answer, seq: answer.seq + 1 }).stated, [{ seq: request.seq, recall: { net: COST }, verdict: 'pure' }], 'a second answer of the call settles nothing');
+  assert.deepEqual(run.feed.push({ ...answer, seq: answer.seq + 1 }).stated, [{ seq: request.seq, verdict: 'pure' }], 'a second answer of the call settles nothing');
+});
+
+// ── The state read of a call the dispatch names: the reading it carries, run on the answer's text ──
+
+const DIRECTORY = { asOfSeq: 1, items: { workingDirectory: { value: '/repo' } } };
+const same = (_key, shown, answered) => shown === answered;
+// A log whose seal shows the block `DIRECTORY` and pruned the lines a record could return of a file, one request of one call that the dispatch names a `read` or write of the working directory, answered with `text`.
+function stateLog({ read, text, operation = 'read' }) {
+  const log = logOf();
+  log.seal({ carrier: { ...PRUNING, state: DIRECTORY } });
+  const call = { id: 'd' };
+  log.request({ step: '1:1' });
+  const request = log.request({ step: '1:2', calls: [call] });
+  const dispatch = log.add({ dispatch: { step: '1:2', callId: 'd', state: { key: 'workingDirectory', operation, ...(read === undefined ? {} : { read }) } } });
+  const answer = log.answer(call, '1:2', { ok: true, ...(text === undefined ? {} : { text }) });
+  return { log, request, dispatch, answer, key: '1:2:d' };
+}
+
+test('S13 the feed runs the reading the dispatch carries on the text of the answer and hands the judge its value: the call waits unknown for its answer, is a recall where the block shows that value and none otherwise, and its record is never asked', () => {
+  for (const [text, verdict] of [['/repo', 'pure'], ['/elsewhere', 'other']]) {
+    const { log, request, dispatch, answer, key } = stateLog({ read: value => value, text });
+    const { asked, recordOf: ask } = recordsOf(new Map([[key, returning('beta')]]));
+    const run = feedOver(log.entries, { recordOf: ask, same });
+
+    assert.deepEqual(statedOf(run, dispatch, log.entries), [{ seq: request.seq, verdict: 'unknown' }], 'unanswered');
+    assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: request.seq, verdict }], text);
+    assert.deepEqual(asked, [], 'the call is judged by its answer alone');
+  }
+});
+
+test('S11 a call the dispatch names a state read is none, never judged by the files its record returned, where its reading proves nothing: it answers no value or throws, the answer has no text, or the call is a write', () => {
+  const cases = [
+    ['a reading that answers no value', { read: () => undefined, text: '/repo' }],
+    ['a reading that throws', { read: () => { throw new Error('refused'); }, text: '/repo' }],
+    ['an answer with no text', { read: () => '/repo' }],
+    ['a write', { operation: 'write', text: '/repo' }],
+  ];
+
+  for (const [why, fields] of cases) {
+    const { log, request, answer, key } = stateLog(fields);
+    const { asked, recordOf: ask } = recordsOf(new Map([[key, returning('beta')]]));
+    const run = feedOver(log.entries, { recordOf: ask, same });
+
+    assert.deepEqual(statedOf(run, answer, log.entries), [{ seq: request.seq, verdict: 'other' }], why);
+    assert.deepEqual(asked, [], why);
+  }
 });
 
 test('with retain, the call a recall settled keeps the pruned lines its answer returned and the seal that pruned them, and a skill load that recalls keeps its seal', () => {

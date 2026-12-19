@@ -254,6 +254,18 @@ describe('prepareHandoff', () => {
     assert.equal(entry.symbolRanges, undefined);
   });
 
+  test('the handoff\'s own skills are kept at no tier, and the tokens they contribute are not counted, while another skill at A is kept as ever', async () => {
+    const state = resources([
+      { key: SKILL, tier: 'A', bContribution: 120 },
+      { key: 'skill:sw-handoff', tier: 'A', bContribution: 300 },
+      { key: 'skill:sw-load', tier: 'A', bContribution: 70 },
+    ]);
+    const { watcher, store } = compose({ state });
+    const result = await watcher.prepareHandoff({ summary: 'own skills' });
+    assert.deepEqual(payloadOf(handoffRow(store, result.load_token)).skills, ['tdd']);
+    assert.equal(result.kept_tokens, 120);
+  });
+
   test('the surface view bounds the kept set: a resource it lacks is neither kept nor counted, a file takes the lines the view holds and a skill is kept where the view holds it', async () => {
     const view = skills => ({
       known: true,

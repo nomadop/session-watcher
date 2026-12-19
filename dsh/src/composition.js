@@ -19,6 +19,7 @@ import { createDshDialogueSource } from '../../lib/harness/dsh/dialogue-source.j
 import { createDshDialogueProjection } from '../../lib/harness/dsh/history-turn-rules.js';
 import { loadedTokenOf } from './handoff-text.js';
 import { createDshMeasurementProjection } from '../../lib/harness/dsh/measurement-projection.js';
+import { stateSameOf } from '../../lib/harness/dsh/carrier-table.js';
 import { createDshSourceDriver } from '../../lib/harness/dsh/source-driver.js';
 import { createSurfaceFacts } from '../../lib/harness/dsh/surface-facts.js';
 import { dshToolEvidenceProfile } from '../../lib/harness/dsh/tool-evidence-profile.js';
@@ -48,6 +49,7 @@ function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
     readText: path => readableTextOf(tree, path, ATTRIBUTION_LIMITS),
     surfaceInterpreter: { interpretCall: interpreter.interpretCall, completeCall: interpreter.completeCall },
     isLoadHandoffTool: dshToolEvidenceProfile.isLoadHandoffTool,
+    canonicalSkillName: dshToolEvidenceProfile.canonicalSkillName,
     resourceKeysOf: (pair, capture) => interpreter.resourceKeysOf(pair, { ...capture, sessionCwd: cwd }),
   };
 }
@@ -75,11 +77,11 @@ function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
  *   surfaceAt: (events: object[]) => object }} `surfaceAt` answers a view of `lib/surface-projection.js`
  */
 export function composeWatcher({
-  sessionId, cwd, store, turnNotesRoot, readSession, cacheTtl, workingTree, symbols = null, onDiagnostic, persistResourceScores = false, readWalletCadence, onBudgetRestamp, surfaceKit,
+  sessionId, cwd, store, turnNotesRoot, readSession, cacheTtl, workingTree, symbols = null, onDiagnostic, persistResourceScores = false, readWalletCadence, onBudgetRestamp, surfaceKit, onSurface,
 }) {
   const dialogueSource = createDshDialogueSource({ readSession });
   const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
-  const { surfaceInterpreter, isLoadHandoffTool, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
+  const { surfaceInterpreter, isLoadHandoffTool, canonicalSkillName, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   const policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
   const watcher = new SessionWatcher({
     sessionId,
@@ -106,14 +108,16 @@ export function composeWatcher({
       recall: recall ?? undefined,
     }),
     // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace`, `rotate` and `rewind` of the source.
-    createRecallProjection,
+    createRecallProjection: () => createRecallProjection({ same: stateSameOf }),
     resourceKeysOf,
+    canonicalSkillName,
     selectLines,
     readText,
     modelPolicyFor: policyFor,
     persistResourceScores,
     readWalletCadence,
     onBudgetRestamp,
+    onSurface, // SW_SURFACE_TRACE_V1
   });
   const surfaceAt = (events) => {
     // The prefix is folded as the live log is, one frame of its own whose reducer diagnostics, like the plan's, were reported when the live driver and projection took the same events.
@@ -136,7 +140,8 @@ export function composeWatcher({
 /**
  * The selector a seal prunes its candidate lines by: the file valuation's `selectedLinesOf` over `workingTree` (the process's Node tree when none is handed over), with the thresholds and the structure port `symbols` the handoff tiers take, so a seal and a handoff select alike. A caller given a port passes `onDiagnostic` beside it, which takes each tree the port could not give.
  * @param {{ workingTree?: object, symbols?: ?object, onDiagnostic?: (diagnostic: object) => void }} options
- * @returns {(request: { resourceKey: string, text: string, lines: number[], tier: string }) => ?number[]}
+ * A request gives `threshold`, `tier` or both: `threshold` selects the fill at that threshold and `tier` is then not read and may be omitted; without `threshold`, `tier` is required (`selectedLinesOf` of `lib/file-valuation.js`).
+ * @returns {(request: { resourceKey: string, text: string, lines: number[], tier?: string, threshold?: number }) => ?number[]}
  */
 export function selectedLinesFor({ workingTree, symbols = null, onDiagnostic }) {
   return createFileValues({ tree: workingTree ?? nodeWorkingTree(), symbols, limits: ATTRIBUTION_LIMITS, onDiagnostic }).selectedLinesOf;

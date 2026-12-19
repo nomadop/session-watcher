@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { createFoldInputs } from '../lib/harness/dsh/recall-entries.js';
 import { createRecallProjection } from '../lib/inner-seal/recall-projection.js';
-import { completionsOf, recallsOf, verdictsOf } from './helpers/recall-stated.js';
+import { completionsOf, verdictsOf } from './helpers/recall-stated.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { createSourceFold } from '../lib/measurement/source-fold.js';
 import {
@@ -436,40 +436,37 @@ test('a session that asks for no qualified calls gets no frame for an event that
 const recallDriver = () => createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {} });
 
 const coldFrames = (events, options) => [(options === undefined ? recallDriver() : createDshSourceDriver({ sessionId: SESSION, onDiagnostics: () => {}, ...options })).install(events)];
-const coldRecalls = events => recallsOf(coldFrames(events));
 const coldVerdicts = events => verdictsOf(coldFrames(events));
 // What the log holds up to and including the event `event`, read as the cut installed whole.
-const recallsAt = (log, event) => coldRecalls(log.slice(0, log.indexOf(event) + 1));
 const verdictsAt = (log, event) => coldVerdicts(log.slice(0, log.indexOf(event) + 1));
 const rewindsOf = frames => frames.filter(frame => frame.transition === 'rewind');
 
-test('a request that only reads events back is priced on its own fact after the first seal, the call behind the seal net of the rebuild the seal paid, and the monitor\'s settlement judges the same requests pure', () => {
+test('a request that only reads events back is pure on its own fact after the first seal, and the monitor\'s settlement judges the same requests pure', () => {
   const { ask, events } = opening();
   const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const refused = stepOf({ turn: 2, step: 2, calls: [readCall('b', ask.seq)], isError: true, answer: 'Error: already in your context' });
   const log = [...events, ...post.events, ...refused.events];
 
-  // The seal's recorded ratio is 2, so a call of 20 uncached and 600 cached tokens costs 600 + 2·20; the call behind the seal paid its (2 − 1)·20 rebuild with the seal.
-  assert.deepEqual(coldRecalls(log), [[post.request.seq, { net: 620 }], [refused.request.seq, { net: 640 }]]);
+  assert.deepEqual(coldVerdicts(log), [[post.request.seq, 'pure'], [refused.request.seq, 'pure']]);
 
   const { recall } = evidenceOver(log);
   assert.deepEqual(recall.steps.map(step => [step.seq, step.post !== undefined]), [[post.request.seq, true], [refused.request.seq, false]]);
 });
 
-test('a seal whose attempt record holds no message tail is a seal the monitor shows no attempt of, and the requests behind it are priced on no fact', () => {
+test('a seal whose attempt record holds no message tail is a seal the monitor shows no attempt of, and the requests behind it are judged on no fact', () => {
   const { ask, events, sealed } = opening();
   const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const log = [...events, ...post.events];
-  assert.deepEqual(coldRecalls(log), [[post.request.seq, { net: 620 }]]);
+  assert.deepEqual(coldVerdicts(log), [[post.request.seq, 'pure']]);
   assert.equal(evidenceOver(log).recall.steps.filter(step => 'usage' in step).length, 1);
 
   sealed.start.data.request.messages.tail = { role: 'user', content: 'not a list of blocks' };
-  assert.deepEqual(coldRecalls(log), []);
+  assert.deepEqual(coldVerdicts(log), []);
   const { recall } = evidenceOver(log);
   assert.deepEqual(recall?.steps.filter(step => 'usage' in step) ?? [], []);
 });
 
-test('a request that is no recall is priced on no fact: one aborted before dispatch, one never started, a mixed one, one with no tool, and a read before the first seal', () => {
+test('a request that is no recall is other: one aborted before dispatch, one never started, a mixed one, one with no tool, and a read before the first seal states none', () => {
   const early = stepOf({ turn: 1, step: 0, calls: [readCall('e', 0)] });
   const { ask, events } = opening();
   const skipped = stepOf({
@@ -481,19 +478,18 @@ test('a request that is no recall is priced on no fact: one aborted before dispa
   const plain = stepOf({ turn: 2, step: 5, text: 'plain' });
   const log = [...early.events, ...events, ...skipped.events, ...unstarted.events, ...mixed.events, ...plain.events];
 
-  assert.deepEqual(coldRecalls(log), []);
+  assert.deepEqual(coldVerdicts(log), [skipped, unstarted, mixed, plain].map(step => [step.request.seq, 'other']));
   const { recall } = evidenceOver(log);
   assert.deepEqual(recall?.steps.filter(step => 'usage' in step) ?? [], []);
 });
 
-test('a request of reads the guard blocked is stated as a recall once every call has its record, the Source built live and cold alike, and before that it waits as a recall of unknown bill; a read answered with no Attribution Record is none', () => {
+test('a request of reads the guard blocked is stated as a recall once every call has its record, the Source built live and cold alike, and before that it waits as unknown; a read answered with no Attribution Record is none', () => {
   const { events } = opening();
   const file = id => ({ id, name: 'read', arguments: JSON.stringify({ file_path: 'a.js' }) });
   const both = stepOf({ turn: 2, step: 1, calls: [file('a'), file('b')], blocked: ['a', 'b'], isError: true, answer: 'Error: already in your context' });
   const half = stepOf({ turn: 2, step: 2, calls: [file('c'), file('d')], blocked: ['c'] });
   const log = [...events, ...both.events, ...half.events];
-  // The seal's recorded ratio is 2: the call behind the seal pays 600 + 2·20 less the (2 − 1)·20 rebuild the seal paid.
-  assert.deepEqual(coldRecalls(log), [[both.request.seq, { net: 620 }]]);
+  assert.deepEqual(coldVerdicts(log), [[both.request.seq, 'pure'], [half.request.seq, 'other']]);
 
   const driver = recallDriver();
   const seen = [driver.install(events)];
@@ -502,33 +498,12 @@ test('a request of reads the guard blocked is stated as a recall once every call
     const frame = driver.feed(event);
     if (frame !== null) seen.push(frame);
   }
-  assert.deepEqual(recallsAt(log, both.dispatched[1]), [[both.request.seq, { net: null }]], 'a request whose reads have no record yet waits on their answers');
-  assert.deepEqual(recallsAt(log, both.records[0]), [[both.request.seq, { net: null }]], 'one record of two leaves it so');
-  assert.deepEqual(recallsAt(log, both.records[1]), [[both.request.seq, { net: 620 }]], 'the last record states the recall');
-  assert.deepEqual(recallsAt(log, half.end), [[both.request.seq, { net: 620 }]], 'a read answered with no Attribution Record keeps its request ordinary');
-  assert.deepEqual(recallsOf(seen), coldRecalls(log));
+  assert.deepEqual(verdictsAt(log, both.dispatched[1]), [[both.request.seq, 'unknown']], 'a request whose reads have no record yet waits on their answers');
+  assert.deepEqual(verdictsAt(log, both.records[0]), [[both.request.seq, 'unknown']], 'one record of two leaves it so');
+  assert.deepEqual(verdictsAt(log, both.records[1]), [[both.request.seq, 'pure']], 'the last record states the recall');
+  assert.deepEqual(verdictsAt(log, half.end), [[both.request.seq, 'pure'], [half.request.seq, 'other']], 'a read answered with no Attribution Record keeps its request ordinary');
+  assert.deepEqual(verdictsOf(seen), coldVerdicts(log));
   assert.deepEqual(rewindsOf(seen), [], 'a record of the guard replays nothing');
-});
-
-test('a call behind the seal that reported no usage keeps the seal\'s rebuild: its own bill is unknown and no later call is deducted in its place', () => {
-  const { ask, events } = opening();
-  const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
-  delete post.request.data.usage;
-  const later = stepOf({ turn: 2, step: 2, calls: [readCall('b', ask.seq)] });
-
-  assert.deepEqual(coldRecalls([...events, ...post.events, ...later.events]), [[post.request.seq, { net: null }], [later.request.seq, { net: 640 }]]);
-  assert.deepEqual(coldVerdicts([...events, ...post.events, ...later.events]), [[post.request.seq, 'pure'], [later.request.seq, 'pure']], 'the call with no usage is a recall request of unknown bill all the same');
-});
-
-test('a request the reducer rejects whole has no usage in the measurement, so it keeps the seal\'s rebuild as an unknown bill whatever its raw event reports, and a call that does carry a usage is priced as before', () => {
-  const { ask, events } = opening();
-  const rejected = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
-  // The raw event reports a valid usage, but a model that is no string fails the reducer's shape check and no usage Observation is admitted.
-  rejected.request.data.message.source.model = 42;
-  const later = stepOf({ turn: 2, step: 2, calls: [readCall('b', ask.seq)] });
-
-  assert.deepEqual(coldRecalls([...events, ...rejected.events, ...later.events]), [[rejected.request.seq, { net: null }], [later.request.seq, { net: 640 }]]);
-  assert.deepEqual(coldVerdicts([...events, ...rejected.events, ...later.events]), [[rejected.request.seq, 'pure'], [later.request.seq, 'pure']]);
 });
 
 test('the facts belong to the request\'s seq: a clear whose tail count the log does not bear leaves the report with no step to place it on, and the facts as they are', () => {
@@ -542,18 +517,18 @@ test('the facts belong to the request\'s seq: a clear whose tail count the log d
 
   assert.equal(recall.partial, true);
   assert.deepEqual(recall.steps, []);
-  assert.deepEqual(coldRecalls(log), [[post.request.seq, { net: 620 }]]);
+  assert.deepEqual(coldVerdicts(log), [[post.request.seq, 'pure']]);
 });
 
-test('a clear starts the recall facts over: a new epoch with no seal prices nothing, whatever seal and ratio the epoch before it ended on', () => {
+test('a clear starts the recall facts over: a new epoch with no seal classifies nothing, whatever seal the epoch before it ended on', () => {
   const { ask, events } = opening();
   const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const cleared = clear('amber-falcon', { from: ask, to: post.request });
   const fresh = stepOf({ turn: 3, step: 1, text: 'a fresh start' });
   const reread = stepOf({ turn: 3, step: 2, calls: [readCall('b', fresh.request.seq)] });
 
-  // The first epoch's own request is priced on the seal it follows; the new epoch has none, so a read of its own event is an ordinary call.
-  assert.deepEqual(coldRecalls([...events, ...post.events, ...cleared.events, ...fresh.events, ...reread.events]), [[post.request.seq, { net: 620 }]]);
+  // The first epoch's own request is judged on the seal it follows; the new epoch has none, so a read of its own event states nothing.
+  assert.deepEqual(coldVerdicts([...events, ...post.events, ...cleared.events, ...fresh.events, ...reread.events]), [[post.request.seq, 'pure']]);
 });
 
 test('a clear starts the recall facts over: a new epoch that is sealed counts a read of its own events and no read of the epoch before it', () => {
@@ -565,14 +540,14 @@ test('a clear starts the recall facts over: a new epoch that is sealed counts a 
   const older = stepOf({ turn: 3, step: 2, calls: [readCall('c', ask.seq)] });
   const own = stepOf({ turn: 3, step: 3, calls: [readCall('d', second.request.seq)] });
 
-  // The call behind the new seal reads the epoch before it, which no call of this one can recall, and keeps the seal's rebuild with it; the next reads an event of its own epoch and pays its whole bill.
+  // The call behind the new seal reads the epoch before it, which no call of this one can recall; the next reads an event of its own epoch.
   assert.deepEqual(
-    coldRecalls([...events, ...post.events, ...cleared.events, ...second.events, ...sealed.events, ...older.events, ...own.events]),
-    [[post.request.seq, { net: 620 }], [own.request.seq, { net: 640 }]],
+    coldVerdicts([...events, ...post.events, ...cleared.events, ...second.events, ...sealed.events, ...older.events, ...own.events]),
+    [[post.request.seq, 'pure'], [older.request.seq, 'other'], [own.request.seq, 'pure']],
   );
 });
 
-test('a request that may yet prove a recall is stated as one of unknown bill, and the evidence that settles it states it again at its own cut and replays nothing: the dispatch that proves it, the answer that frees it, none of an ordinary call or of a dispatch that leaves it open', () => {
+test('a request that may yet prove a recall is stated as unknown, and the evidence that settles it states it again at its own cut and replays nothing: the dispatch that proves it, the answer that frees it, none of an ordinary call or of a dispatch that leaves it open', () => {
   const { ask, events } = opening();
   const two = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq), readCall('b', ask.seq)] });
   const cancelled = stepOf({
@@ -590,16 +565,15 @@ test('a request that may yet prove a recall is stated as one of unknown bill, an
     if (frame !== null) seen.push(frame);
   }
 
-  const unknown = seq => [seq, { net: null }];
-  // The call behind the seal is the first of the two, and the seal's recorded ratio is 2: 600 + 2·20 less the (2 − 1)·20 rebuild the seal paid.
-  assert.deepEqual(recallsAt(log, two.request), [unknown(two.request.seq)], 'the request is stated as a recall whose bill is unknown, in its own slot');
-  assert.deepEqual(recallsAt(log, two.dispatched[0]), [unknown(two.request.seq)], 'a dispatch that leaves it open leaves the fact as it is');
-  assert.deepEqual(recallsAt(log, two.dispatched[1]), [[two.request.seq, { net: 620 }]]);
-  assert.deepEqual(recallsAt(log, cancelled.request), [[two.request.seq, { net: 620 }], unknown(cancelled.request.seq)]);
-  assert.deepEqual(recallsAt(log, cancelled.answers[0]), [[two.request.seq, { net: 620 }]], 'an answer with no dispatch frees the request: it is no recall');
-  assert.deepEqual(recallsAt(log, ordinary.request), [[two.request.seq, { net: 620 }], unknown(ordinary.request.seq)], 'a call of another tool waits on its answer');
-  assert.deepEqual(recallsAt(log, ordinary.answers[0]), [[two.request.seq, { net: 620 }]], 'and an answer with no Attribution Record makes it ordinary');
-  assert.deepEqual(recallsOf(seen), coldRecalls(log), 'the frames the driver made state what the cut installed whole does');
+  const proven = [two.request.seq, 'pure'];
+  assert.deepEqual(verdictsAt(log, two.request), [[two.request.seq, 'unknown']], 'the request is stated as unknown, in its own slot');
+  assert.deepEqual(verdictsAt(log, two.dispatched[0]), [[two.request.seq, 'unknown']], 'a dispatch that leaves it open leaves the fact as it is');
+  assert.deepEqual(verdictsAt(log, two.dispatched[1]), [proven]);
+  assert.deepEqual(verdictsAt(log, cancelled.request), [proven, [cancelled.request.seq, 'unknown']]);
+  assert.deepEqual(verdictsAt(log, cancelled.answers[0]), [proven, [cancelled.request.seq, 'other']], 'an answer with no dispatch frees the request: it is no recall');
+  assert.deepEqual(verdictsAt(log, ordinary.request), [proven, [cancelled.request.seq, 'other'], [ordinary.request.seq, 'unknown']], 'a call of another tool waits on its answer');
+  assert.deepEqual(verdictsAt(log, ordinary.answers[0]), [proven, [cancelled.request.seq, 'other'], [ordinary.request.seq, 'other']], 'and an answer with no Attribution Record makes it ordinary');
+  assert.deepEqual(verdictsOf(seen), coldVerdicts(log), 'the frames the driver made state what the cut installed whole does');
   assert.deepEqual(rewindsOf(seen), [], 'no evidence replays the Source');
 });
 
@@ -617,12 +591,12 @@ test('the Source built live and the one read cold at the same cut hold the same 
     const frame = live.feed(event);
     if (frame !== null) frames.push(frame);
   }
-  assert.deepEqual(recallsOf(frames), coldRecalls(log));
-  assert.equal(recallsOf(frames).length, 2);
+  assert.deepEqual(verdictsOf(frames), coldVerdicts(log));
+  assert.equal(verdictsOf(frames).length, 2);
 });
 
 // ── The verdict on the Source's frames ───────────────────────────────────────
-// Behind the first seal, each request is stated as one of `pure`, `other` or `unknown`, one reading the monitor's settlement shares, and independent of the call's bill. The production Projection turns those facts into the share each measured point reads, once the next main call has opened.
+// Behind the first seal, each request is stated as one of `pure`, `other` or `unknown`, one reading the monitor's settlement shares. The production Projection turns those facts into the share each measured point reads, once the next main call has opened.
 
 // The decay of one classified main call from its half-life of 32.
 const ALPHA = 1 - 2 ** (-1 / 32);
@@ -635,7 +609,7 @@ function pointsOf(frames, records = {}) {
   let points = new Map();
   const take = (records) => {
     for (const record of records) {
-      if (record.type === 'step') points.set(Number(/(\d+)$/.exec(record.id)[1]), { p: record.p, ordinal: record.mainCallOrdinal, recall: record.recall });
+      if (record.type === 'step') points.set(Number(/(\d+)$/.exec(record.id)[1]), { p: record.p, ordinal: record.mainCallOrdinal });
     }
   };
   for (const frame of frames) {
@@ -676,7 +650,7 @@ function liveFrames(log, cut) {
   return { frames, replays };
 }
 
-test('every main call behind the first seal states what its request is, whatever its bill: a recall, one that is none and one that may still prove one, the call behind the seal and a call with no usage among them', () => {
+test('every main call behind the first seal states what its request is: a recall, one that is none and one that may still prove one, the call behind the seal and a call with no usage among them', () => {
   const { ask, events } = opening();
   const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const ordinary = stepOf({ turn: 2, step: 2, text: 'working' });
@@ -689,18 +663,16 @@ test('every main call behind the first seal states what its request is, whatever
   assert.deepEqual(coldVerdicts(log), [
     [post.request.seq, 'pure'], [ordinary.request.seq, 'other'], [mixed.request.seq, 'other'], [open.request.seq, 'unknown'], [quiet.request.seq, 'pure'],
   ], 'the head stands before the seal and states none');
-  assert.deepEqual(coldRecalls(log), [[post.request.seq, { net: 620 }], [open.request.seq, { net: null }], [quiet.request.seq, { net: null }]], 'the bills are as they were');
 });
 
-test('a seal that recorded no quote still lets its calls be classified: a recall behind it is pure with no bill, a call that is none is other', () => {
+test('a seal that recorded no quote still lets its calls be classified: a recall behind it is pure, a call that is none is other', () => {
   const { ask, events, sealed } = opening();
   delete sealed.start.data.quote;
   const post = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const ordinary = stepOf({ turn: 2, step: 2, text: 'working' });
   const log = [...events, ...post.events, ...ordinary.events];
   assert.deepEqual(coldVerdicts(log), [[post.request.seq, 'pure'], [ordinary.request.seq, 'other']]);
-  assert.deepEqual(coldRecalls(log), [[post.request.seq, { net: null }]]);
-  near(shareAt(coldPoints(log), ordinary.request), ALPHA, 'the recall with no bill counts once');
+  near(shareAt(coldPoints(log), ordinary.request), ALPHA, 'the recall counts once');
 });
 
 test('a read before the first seal and a seal the log does not show whole classify nothing, and the Source states no share for them', () => {
@@ -713,9 +685,8 @@ test('a read before the first seal and a seal the log does not show whole classi
   for (const point of coldPoints([...early.events, ...events, ...post.events]).values()) assert.equal(point.p, undefined);
 });
 
-test('a request that proves a recall on a bill that stays unknown replays nothing, and its successors read it from the next main call', () => {
-  const { ask, events, sealed } = opening();
-  delete sealed.start.data.quote;
+test('a request that proves a recall replays nothing, and its successors read it from the next main call', () => {
+  const { ask, events } = opening();
   const first = stepOf({ turn: 2, step: 1, calls: [readCall('a', ask.seq)] });
   const two = stepOf({ turn: 2, step: 2, calls: [readCall('b', ask.seq), readCall('c', ask.seq)] });
   const next = stepOf({ turn: 2, step: 3, text: 'working' });
@@ -723,7 +694,7 @@ test('a request that proves a recall on a bill that stays unknown replays nothin
   const cut = events.length;
 
   const { frames, replays } = liveFrames(log, cut);
-  // The dispatch of a lone read proves its request and the second of two does: the bill is unknown on both sides of each, so only the verdict moves, and nothing replays the Source for it.
+  // The dispatch of a lone read proves its request and the second of two does: only the verdict moves, and nothing replays the Source for it.
   assert.deepEqual(replays, []);
   assert.deepEqual(verdictsOf(frames), [[first.request.seq, 'pure'], [two.request.seq, 'pure'], [next.request.seq, 'other']]);
   const points = pointsOf(frames);
@@ -733,9 +704,8 @@ test('a request that proves a recall on a bill that stays unknown replays nothin
   assert.deepEqual(shapeOf(points), shapeOf(coldPoints(log)), 'the Source built live and the one read cold at the same cut hold the same shares');
 });
 
-test('a read the guard blocks is classified unknown until its record arrives and pure after, with no quote to price it, and the next main call is the first to read the change', () => {
-  const { events, sealed } = opening();
-  delete sealed.start.data.quote;
+test('a read the guard blocks is classified unknown until its record arrives and pure after, and the next main call is the first to read the change', () => {
+  const { events } = opening();
   const file = { id: 'a', name: 'read', arguments: JSON.stringify({ file_path: 'a.js' }) };
   const before = stepOf({ turn: 2, step: 1, text: 'working' });
   const guarded = stepOf({ turn: 2, step: 2, calls: [file], blocked: ['a'], isError: true, answer: 'Error: already in your context' });
@@ -771,7 +741,7 @@ test('only a seal replays the Source: a request\'s dispatch, its record, its ans
   assert.deepEqual([...new Set(frames.slice(1).map(frame => frame.transition))], ['append']);
 });
 
-test('a classification and a bill that do not change replay nothing: an ordinary call\'s tool events, a dispatch that leaves a request unknown, and an answer that frees nothing', () => {
+test('a classification that does not change replays nothing: an ordinary call\'s tool events, a dispatch that leaves a request unknown, and an answer that frees nothing', () => {
   const { ask, events } = opening();
   const ordinary = stepOf({ turn: 2, step: 1, calls: [{ id: 'file', name: 'read', arguments: '{"file_path":"b.js"}' }], text: 'working' });
   const two = stepOf({ turn: 2, step: 2, calls: [readCall('a', ask.seq), readCall('b', ask.seq)] });
@@ -872,10 +842,8 @@ test('a file re-read waits as unknown until its answer proves its lines, which r
   const keyedAt = event => coldFrames(all.slice(0, all.indexOf(event) + 1));
 
   assert.deepEqual(verdictsOf(keyedAt(recall.request), records), [[seq, 'unknown']], 'the request waits on its answer');
-  assert.deepEqual(recallsOf(keyedAt(recall.request), records), [[seq, { net: null }]]);
   assert.deepEqual(verdictsOf(keyedAt(recall.dispatched[0]), records), [[seq, 'unknown']], 'a dispatch does not prove its lines');
   assert.deepEqual(verdictsOf(keyedAt(recall.answers[0]), records), [[seq, 'pure']]);
-  assert.deepEqual(recallsOf(keyedAt(recall.answers[0]), records), [[seq, { net: 620 }]]);
   assert.deepEqual(verdictsOf(keyedAt(recall.answers[0])), [[seq, 'other']], 'the same answer with no record is none');
 
   const driver = recallDriver();
@@ -891,28 +859,6 @@ test('a file re-read waits as unknown until its answer proves its lines, which r
   assert.equal(shareAt(points, recall.request), undefined, 'the request\'s own point does not read its own verdict');
   near(shareAt(points, next.request), ALPHA, 'the next main call is the first to read it');
   assert.deepEqual(shapeOf(points), shapeOf(pointsOf(keyedAt(next.end), records)), 'the Source built live and the one read cold hold the same shares');
-});
-
-test('a pure recall whose bill is unknown stays an ordinary slot of its interval, and one whose bill is known pays it with the next step', () => {
-  const quoted = opening({ carrier: PRUNED_CARRIER });
-  const unquoted = opening({ carrier: PRUNED_CARRIER });
-  delete unquoted.sealed.start.data.quote;
-  const stepsOf = log => {
-    const recall = rereadStep({ turn: 2, step: 1, calls: [fileRead('f', 'a.js')] });
-    const next = stepOf({ turn: 2, step: 2, text: 'working' });
-    return { events: [...log.events, ...recall.events, ...next.events], request: recall.request, next: next.request, records: recall.records };
-  };
-  const [priced, free] = [quoted, unquoted].map(log => {
-    const read = stepsOf(log);
-    return { ...read, points: pointsOf(coldFrames(read.events), read.records) };
-  });
-
-  assert.deepEqual(verdictsOf(coldFrames(free.events), free.records), [[free.request.seq, 'pure'], [free.next.seq, 'other']]);
-  assert.deepEqual(recallsOf(coldFrames(free.events), free.records), [[free.request.seq, { net: null }]]);
-  assert.deepEqual(priced.points.get(priced.next.seq).recall, { priced: 1, net: 620 }, 'the step after it carries its bill');
-  assert.equal(free.points.get(free.next.seq).recall, undefined, 'no bill to price: the call stays an ordinary slot');
-  assert.equal(priced.points.get(priced.request.seq).recall, undefined, 'the request carries no bill of its own');
-  assert.equal(free.points.get(free.request.seq).ordinal, priced.points.get(priced.request.seq).ordinal, 'and counts as a main call all the same');
 });
 
 test('an Epoch clears what the seals pruned and a later seal does not: a re-read of the lines is a recall behind the second seal of an Epoch and none in the Epoch after a clear', () => {
@@ -935,7 +881,7 @@ test('an Epoch clears what the seals pruned and a later seal does not: a re-read
   assert.deepEqual(verdicts.at(-1), [nextEpoch.request.seq, 'other'], 'the lines the first Epoch\'s seal pruned are no longer pruned');
 });
 
-test('a log installed whole and one installed as a prefix with the rest fed one event at a time hold the same verdicts and bills, at every cut', () => {
+test('a log installed whole and one installed as a prefix with the rest fed one event at a time hold the same verdicts, at every cut', () => {
   const log = opening({ carrier: PRUNED_CARRIER });
   const mixed = rereadStep({ turn: 2, step: 1, calls: [readCall('e', log.ask.seq), fileRead('f', 'a.js')] });
   const work = stepOf({ turn: 2, step: 2, text: 'work' });
@@ -954,7 +900,6 @@ test('a log installed whole and one installed as a prefix with the rest fed one 
       if (frame !== null) frames.push(frame);
     }
     assert.deepEqual(verdictsOf(frames, records), verdictsOf(cold, records), `the verdicts of a prefix of ${cut} events`);
-    assert.deepEqual(recallsOf(frames, records), recallsOf(cold, records), `the bills of a prefix of ${cut} events`);
   }
 });
 
@@ -1135,7 +1080,7 @@ test('the events of the bootstrap queue that make no frame at the queue\'s end a
   assert.deepEqual(seqsOf(driver.feed(next.request).lane).slice(0, tail), log.slice(-tail).map(event => event.seq));
 });
 
-test('the lane holds one entry for each event, and the entry of a main call states the usage the reducer admitted for it, a seal\'s withdrawal of the usage from the batches included', () => {
+test('the lane holds one entry for each event, and a main call has its request entry, one whose usage a seal withdrew from the batches included', () => {
   const log = laneLog();
   const frame = laneDriver().install(log);
   assert.deepEqual(seqsOf(frame.lane), log.map(event => event.seq));
@@ -1143,8 +1088,4 @@ test('the lane holds one entry for each event, and the entry of a main call stat
   const requests = frame.lane.filter(entry => entry.request !== undefined);
   assert.deepEqual(requests.map(entry => entry.seq), log.filter(event => event.type === 'assistant/message').map(event => event.seq));
   assert.equal(requests.some(entry => !usages.has(entry.seq)), true, 'a seal took the usage of some request out of the batches');
-  for (const entry of requests) {
-    assert.equal(typeof entry.request.usage?.cacheRead, 'number', `the usage of the request at ${entry.seq}`);
-    if (usages.has(entry.seq)) assert.equal(entry.request.usage, usages.get(entry.seq), 'the one the batch holds, where it holds one');
-  }
 });

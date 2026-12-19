@@ -1,4 +1,4 @@
-// Under the score rule the host's inner child hands its seal the selector it prunes by: `selectLinesFor(sessionId)`, the selection of the handoff tiers over the symbol port the host's watchers value through (the optional grammars' port where the host has them, else `symbols`), taken at each commit, with the diagnostics of a tree the port could not give written under the committing session. Mounted through `applyHost` over a fake context and a real detached `Session` of the checkout `SW_DSH_CHECKOUT` names, driven by a pre-step the seal answers, over a file on the disk the session's `read` call showed. Without the checkout every case skips.
+// The host's inner child hands its seal the selector it prunes by: `selectLinesFor(sessionId)`, the selection of the handoff tiers and of a fill threshold over the symbol port the host's watchers value through (the optional grammars' port where the host has them, else `symbols`), taken at the quote and at each commit, with the diagnostics of a tree the port could not give written under the committing session. Mounted through `applyHost` over a fake context and a real detached `Session` of the checkout `SW_DSH_CHECKOUT` names, driven by a pre-step the seal answers, over a file on the disk the session's `read` call showed. Without the checkout every case skips.
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -159,14 +159,12 @@ test('the optional grammars\' port answers in place of `symbols`, as it does for
   assert.ok(writtenOf(carrier, file).includes(12), 'the grammars\' port selected');
 });
 
-test('a tree the port cannot give at the selection is one line of the committing session beside the lines the watcher\'s own valuation writes: the line is the selection\'s, so a seal with no score for the file writes one fewer', { skip }, async (t) => {
+test('a tree the port cannot give at the selection is a line of the committing session, and the file is selected in line order', { skip }, async (t) => {
   const file = join(dir, 'held.txt');
   const failing = () => ({ supports: () => true, extract: () => { throw new Error('the grammar is not loaded'); } });
-  const treeLines = lines => lines.filter(line => line.includes('tree_unavailable'));
-  const scored = await sealThroughHost(t, sessionReading('s-host-prune-diag-scored', file), { [file]: 'S' }, { symbols: failing() });
-  const unscored = await sealThroughHost(t, sessionReading('s-host-prune-diag-unscored', file), {}, { symbols: failing() });
-
-  assert.equal(treeLines(scored.lines).length - treeLines(unscored.lines).length, 1);
-  assert.ok(treeLines(scored.lines).every(line => line.startsWith('s-host-prune-diag-scored')), 'every line names the session');
-  assert.deepEqual(writtenOf(scored.carrier, file), headAtS(), 'the file is selected in line order');
+  const { carrier, lines } = await sealThroughHost(t, sessionReading('s-host-prune-diag-scored', file), { [file]: 'S' }, { symbols: failing() });
+  const treeLines = lines.filter(line => line.includes('tree_unavailable'));
+  assert.ok(treeLines.length > 0, 'the failed tree is reported');
+  assert.ok(treeLines.every(line => line.startsWith('s-host-prune-diag-scored')), 'every line names the session');
+  assert.deepEqual(writtenOf(carrier, file), headAtS(), 'the file is selected in line order');
 });

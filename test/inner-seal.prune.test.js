@@ -1,4 +1,4 @@
-// The pruning of a seal's evidence by the seal's own score (`lib/inner-seal/prune.js`): which candidate lines and skills `pruneChanges` leaves out of what a carrier would write, the pruned record it answers, and the entries and the chain it leaves as they were. Lines are chosen by the real selector of the handoff tiers (`createFileValues`) at its production thresholds, over a stub port that hands out a hand-written structure model or over no port; the gate cases use a recording selector.
+// The executor that prunes a seal's evidence (`lib/inner-seal/prune.js`): which candidate lines and skills `pruneChanges` leaves out of what a carrier would write by the strategy it is handed, the pruned record it answers, and the entries and the chain it leaves as they were. Lines are chosen by the real selector of the handoff tiers (`createFileValues`) at its production thresholds, over a stub port that hands out a hand-written structure model or over no port; the gate cases use a recording selector.
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import nodePath from 'node:path';
@@ -7,8 +7,8 @@ import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
 import { carriedOf, foldCarried, isCarriedEvidenceSource } from '../lib/carried-evidence.js';
 import { createFileValues } from '../lib/file-valuation.js';
 import { prunedOf } from '../lib/inner-seal/carrier-data.js';
-import { pruneChanges, scoringStrategy } from '../lib/inner-seal/prune.js';
-import { skillKeyOf } from '../lib/resource-key.js';
+import { pruneChanges } from '../lib/inner-seal/prune.js';
+import { SCORE_TIERS, skillKeyOf } from '../lib/resource-key.js';
 import { createMemoryWorkingTree } from '../lib/working-tree.js';
 import { readTreeWindows } from '../lib/working-tree-text.js';
 
@@ -17,8 +17,14 @@ const OTHER = '/repo/o.js';
 const FILE_BYTES = 100_000;
 const joined = (...lines) => lines.join('\n');
 
-// The scores and the selector as the strategy `scoringStrategy` makes of them.
-const pruneByScore = ({ scores, selectLines, ...rest }) => pruneChanges({ ...rest, scores, strategy: scoringStrategy({ scores, selectLines }) });
+// A strategy that selects each file at the tier its score names and answers none for a file with no legal score: a stand-in with which the executor's cases hand it a tier, the arms' own strategies being pinned in their modules.
+const byTier = ({ scores, selectLines }) => ({ entry, candidates, current }) => {
+  const tier = scores?.[entry.path];
+  if (!SCORE_TIERS.includes(tier)) return null;
+  const keep = selectLines({ resourceKey: entry.path, text: current.paths.get(entry.path).read.text, lines: candidates.map(([number]) => number), tier });
+  return keep === null ? null : { keep, tier };
+};
+const pruneByScore = ({ scores, selectLines, ...rest }) => pruneChanges({ ...rest, scores, strategy: byTier({ scores, selectLines }) });
 
 // A stub port: the same hand-written structure model for every text it is asked about, and the texts it was asked for.
 function portOf(model) {
@@ -55,7 +61,7 @@ const linesOf = (...numbers) => numbers.map(number => FLAT_LINES[number - 1]);
 
 const flatChanges = () => changesOf(currentOf({ [KEY]: FLAT }));
 
-describe('a file with a legal tier keeps the candidate lines its tier selects', () => {
+describe('a file the strategy selects at a tier keeps the candidate lines the tier selects', () => {
   const noTree = selectorOver(null);
   const cases = [['N', []], ['R', [1]], ['S', [1, 2]], ['B', [1, 2, 3]], ['A', [1, 2, 3, 4]]];
   for (const [tier, kept] of cases) {
@@ -131,37 +137,12 @@ describe('a file with a legal tier keeps the candidate lines its tier selects', 
   });
 });
 
-describe('the gate: a file is looked at only with a non-omitted candidate and a legal tier', () => {
-  // The text of the read is a property that throws, so a file whose text is taken fails the case.
-  const trapped = () => {
-    const current = currentOf({ [KEY]: joined('one', 'two', '') });
-    const read = current.paths.get(KEY).read;
-    current.paths.set(KEY, { displayPath: KEY, read: { ...read, get text() { throw new Error('the whole file text was taken'); } } });
-    return current;
-  };
+describe('the gate: a file is looked at only with a non-omitted candidate', () => {
   const changes = () => ({ paths: [{ path: KEY, displayPath: KEY, state: 'readable', totalLines: 2, write: [[1, 'one'], [2, 'two']] }] });
   const never = () => {
     const { calls, selectLines } = recording(() => { throw new Error('the selector was asked'); });
     return { calls, selectLines };
   };
-
-  const unscored = [
-    ['no scores at all', undefined],
-    ['scores that are null', null],
-    ['scores with no key for the file', { [OTHER]: 'N' }],
-    ['a tier outside the tiers', { [KEY]: 'X' }],
-    ['a tier in the wrong case', { [KEY]: 'n' }],
-    ['a score that is not a string', { [KEY]: 3 }],
-  ];
-  for (const [title, scores] of unscored) {
-    test(`${title}: neither the text nor the selector is touched and every candidate is carried`, () => {
-      const { calls, selectLines } = never();
-      const input = changes();
-      const result = pruneByScore({ changes: input, current: trapped(), scores, selectLines });
-      assert.deepEqual(calls, []);
-      assert.deepEqual(result, { changes: changes(), pruned: null });
-    });
-  }
 
   test('an entry whose written lines are all left out by `omit`, or that writes none, is not asked about at N', () => {
     const { calls, selectLines } = never();

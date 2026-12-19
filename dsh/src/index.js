@@ -15,7 +15,9 @@ import { applyHost, HOST_INJECT } from './host.js';
 import { OFFICIAL_CARRIER_BUNDLE } from './carrier-cache-switch.js';
 import { DSH_TURN_NOTES_ROOT } from './composition.js';
 import { KAPPA_PRESETS } from '../../lib/inner-seal/quote.js';
+import { PRUNE_ARM_ENV } from '../../lib/inner-seal/prune-arm.js';
 import { DEFAULT_WALLET_CADENCE, WALLET_CADENCES } from '../../lib/wallet-cadence.js';
+import { SURFACE_TRACE_ENV } from './surface-trace.js'; // SW_SURFACE_TRACE_V1
 import { GRAMMAR_GROUPS } from './grammar-groups.js';
 import { createSymbolGrammars } from './symbol-grammars.js';
 
@@ -70,6 +72,8 @@ export function apply(ctx, config) {
       autoHandoff: config.autoHandoff.get(),
     }),
     carrierInstallTarget: () => CARRIER_INSTALL_TARGET,
+    pruneArmValue: process.env[PRUNE_ARM_ENV],
+    surfaceTrace: process.env[SURFACE_TRACE_ENV] === '1', // SW_SURFACE_TRACE_V1
     storePath: defaultDbPath(),
     turnNotesRoot: DSH_TURN_NOTES_ROOT,
     // The build copies `skills/` beside the bundle.

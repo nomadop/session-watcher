@@ -1,4 +1,4 @@
-// The recall stage of a `SessionWatcher` (`createRecallProjection` of `lib/session-watcher.js`): the lane of each frame is judged behind the surface and ahead of the measurement, the classification of a request is committed once when the next main call opens, and its net bill is carried by the next measured point that can take it.
+// The recall stage of a `SessionWatcher` (`createRecallProjection` of `lib/session-watcher.js`): the lane of each frame is judged behind the surface and ahead of the measurement, the classification of a request is committed once when the next main call opens, and every call, a recall request's included, is one ordinary slot of the interval it closes.
 // The real watcher, Engine and Measurement Projection run over the frames the DSH source driver makes of authored logs (`test/helpers/dsh-settlement.js`), the Recall Projection real or left out; what is read is the step records the Projection states, which the Engine keeps in a frame of its own, and the Engine's public readings.
 // The price ratio of the Engine is 2 and the seals record the same, so the closed forms are small numbers; the stocks are cache reads alone, whose cost is their own count.
 import test, { describe } from 'node:test';
@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
 import { createRecallProjection } from '../lib/inner-seal/recall-projection.js';
+import { stateSameOf } from '../lib/harness/dsh/carrier-table.js';
 import { createDshMeasurementProjection } from '../lib/harness/dsh/measurement-projection.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
@@ -38,7 +39,7 @@ const makeStore = () => ({
 });
 
 // A watcher over the real Engine and the DSH Measurement Projection, with the Recall Projection `recall` gives (the real one unless it is false, or a factory), and the step records the Projection states of the open epoch's last pass, by the seq of the request they belong to.
-function rigOf({ recall = true } = {}) {
+function rigOf({ recall = true, onSurface } = {}) {
   const rig = dshRig();
   const log = [];
   let openFrom = 0;
@@ -78,6 +79,7 @@ function rigOf({ recall = true } = {}) {
     ...(recall === false ? {} : { createRecallProjection: recall === true ? createRecallProjection : recall }),
     modelPolicyFor: modelId => ({ ...modelPolicyFor(modelId), cRatio: RATIO }),
     now: () => 1000,
+    ...(onSurface === undefined ? {} : { onSurface }),
   });
   const steps = () => log.map(record => ({ ...record, seq: Number(/(\d+)$/.exec(record.id)[1]) })).sort((a, b) => a.seq - b.seq);
   return { watcher, steps };
@@ -116,14 +118,13 @@ const readingsOf = ({ watcher }) => ({
   samples: watcher.readRateLampFrame(0).samples.map(({ deltaW, mf, position }) => ({ deltaW, mf, position })),
 });
 
-// The step records as the position reads them: by request, the share the step read and the extra requests it carries, the count of main calls as its distance from the first step's, and the bill the epoch's first step carries left out, which its frame reads none of.
+// The step records as the position reads them: by request, the share the step read and the count of main calls as its distance from the first step's.
 function shapeOf({ steps }) {
   const all = steps();
-  return all.map((step, index) => ({
+  return all.map(step => ({
     seq: step.seq,
     from: step.mainCallOrdinal - all[0].mainCallOrdinal,
     ...(step.p === undefined ? {} : { p: step.p }),
-    ...(index === 0 || step.recall === undefined ? {} : { recall: step.recall }),
   }));
 }
 const stepOfSeq = (rig, { request }) => rig.steps().find(step => step.seq === request.seq);
@@ -154,29 +155,52 @@ function ladder({ recallAt = 1500 } = {}) {
 }
 
 describe('the recall stage of a watcher', () => {
-  test('a watcher that is given no recall projection reads no classification and prices no request, and reads as a watcher whose frames carry no lane', () => {
+  test('a watcher that is given no recall projection reads no classification, and reads as a watcher whose frames carry no lane', () => {
     const { events, J } = ladder();
     const frames = liveFrames(events);
     const without = run(frames, { recall: false });
     const bare = run(frames.map(({ lane: _lane, ...frame }) => frame));
     const given = run(frames);
 
-    assert.deepEqual(without.steps().filter(step => step.p !== undefined || step.recall !== undefined), []);
+    assert.deepEqual(without.steps().filter(step => step.p !== undefined), []);
     assert.deepEqual(readingsOf(without), readingsOf(bare));
-    assert.deepEqual(stepOfSeq(given, J).recall, { priced: 1, net: 1500 }, 'control: the injected projection moves what the watcher reads');
+    near(stepOfSeq(given, J).p, ALPHA, 'control: the injected projection moves what the watcher reads');
   });
 
-  test('a request is committed once, when the next main call opens: its step reads no classification of its own and carries no bill of its own, and the next one reads and carries them', () => {
+  test('a request is committed once, when the next main call opens: its step reads no classification of its own, and the next one reads it', () => {
     const { events, P, R, J, K } = ladder();
     const rig = run(liveFrames(events));
 
     assert.equal(stepOfSeq(rig, P).p, undefined);
     assert.equal(stepOfSeq(rig, R).p, 0, 'P was other: zero is an estimate');
-    assert.equal('recall' in stepOfSeq(rig, R), false, 'R carries no bill of its own');
     near(stepOfSeq(rig, J).p, (1 - ALPHA) * 0 + ALPHA, 'J reads R');
-    assert.deepEqual(stepOfSeq(rig, J).recall, { priced: 1, net: 1500 }, 'J carries the bill of R');
-    assert.equal('recall' in stepOfSeq(rig, K), false);
     near(stepOfSeq(rig, K).p, (1 - ALPHA) * ALPHA);
+  });
+});
+
+describe('a request of state reads', () => {
+  const BLOCK = { asOfSeq: 9, items: { workingDirectory: { value: '/repo/app' } } };
+  const polling = (step, stock, answer) => stepOf({ turn: 2, step, calls: [{ id: `w${step}`, name: 'working_directory', arguments: '{}' }], answer, usage: tokens(0, 5, stock) });
+  const ladderOf = (answer) => {
+    const head = stepOf({ turn: 1, step: 1, admit: ['please work'], text: 'working', usage: tokens(0, 5, 1000) });
+    const [ask] = head.admitted;
+    const sealed = pricedSeal([ask, head.request], 1, { carrier: { changes: { state: BLOCK } } });
+    const P = ordinary(1, 1200);
+    const R = polling(2, 1500, answer);
+    const J = ordinary(3, 2200);
+    return { P, R, J, events: [...head.events, ...sealed.events, ...eventsOf(P, R, J)] };
+  };
+  const withState = () => createRecallProjection({ same: stateSameOf });
+
+  test('S1 its classification is committed once, when the next main call opens, however the log reached the watcher: the answer the block shows is read by the next step as a recall, and an answer that differs from it as none', () => {
+    const { events, R, J } = ladderOf('/repo/app');
+    for (const [way, frames] of [['live', liveFrames(events)], ['cold', coldFrames(events)]]) {
+      const rig = run(frames, { recall: withState });
+      assert.equal(stepOfSeq(rig, R).p, 0, `${way}: R reads no classification of its own`);
+      near(stepOfSeq(rig, J).p, ALPHA, `${way}: J reads R as a recall`);
+    }
+    const differing = ladderOf('/repo/elsewhere');
+    near(stepOfSeq(run(liveFrames(differing.events), { recall: withState }), differing.J).p, 0, 'the answer that differs from the block');
   });
 });
 
@@ -185,7 +209,7 @@ describe('the recall stage of a watcher', () => {
 describe('a request whose classification changes, committed once', () => {
   const alphaAfter = (...samples) => samples.reduce((share, sample) => (1 - ALPHA) * share + (sample === 'pure' ? ALPHA : 0), 0);
 
-  test('unknown, pure and then other, a read the loop dispatched and then answered as one it never started: the next main call counts one sample of other, and nothing is carried', () => {
+  test('unknown, pure and then other, a read the loop dispatched and then answered as one it never started: the next main call counts one sample of other', () => {
     const { ask, events: opening } = sealedHead();
     const S = rereading(1, 1100, ask);
     const R = rereading(2, 1200, ask, aborted);
@@ -196,11 +220,10 @@ describe('a request whose classification changes, committed once', () => {
     assert.deepEqual(framesAfter(opening, [...opening, ...eventsOf(S, R, J)]).filter(frame => frame.transition === 'rewind'), [], 'a change of classification replays nothing');
     near(stepOfSeq(rig, R).p, alphaAfter('pure'));
     near(stepOfSeq(rig, J).p, alphaAfter('pure', 'other'), 'one sample, whatever R was on the way');
-    assert.equal('recall' in stepOfSeq(rig, J), false, 'R ended as no recall: no bill');
     assert.deepEqual(shapeOf(run(coldFrames([...opening, ...eventsOf(S, R, J)]))), shapeOf(rig));
   });
 
-  test('other and then pure, a read the guard blocked: the next main call counts one sample of pure and carries the bill of the request', () => {
+  test('other and then pure, a read the guard blocked: the next main call counts one sample of pure', () => {
     const { ask, events: opening } = sealedHead();
     const S = rereading(1, 1100, ask);
     const file = { id: 'g', name: 'read', arguments: JSON.stringify({ file_path: 'b.js' }) };
@@ -211,7 +234,6 @@ describe('a request whose classification changes, committed once', () => {
 
     assert.deepEqual(framesAfter(opening, [...opening, ...eventsOf(S, R, J)]).filter(frame => frame.transition === 'rewind'), []);
     near(stepOfSeq(rig, J).p, alphaAfter('pure', 'pure'));
-    assert.deepEqual(stepOfSeq(rig, J).recall, { priced: 1, net: 1400 });
     assert.deepEqual(shapeOf(run(coldFrames([...opening, ...eventsOf(S, R, J)]))), shapeOf(rig));
   });
 });
@@ -219,7 +241,7 @@ describe('a request whose classification changes, committed once', () => {
 // ── A request still open when the next one opens ─────────────────────────────
 
 describe('a request still unknown when the next main call opens', () => {
-  test('is skipped: it counts no sample and carries no bill, and the proof that reaches it afterwards is ignored and replays nothing', () => {
+  test('is skipped: it counts no sample, and the proof that reaches it afterwards is ignored and replays nothing', () => {
     const { ask, events: opening } = sealedHead();
     const S = rereading(1, 1100, ask);
     // A read that the model requested and the loop has neither dispatched nor answered when the next step opens.
@@ -237,9 +259,7 @@ describe('a request still unknown when the next main call opens', () => {
     assert.deepEqual(framesAfter(opening, log).filter(frame => frame.transition === 'rewind'), [], 'no frame replays the epoch for it');
     near(stepOfSeq(rig, R).p, ALPHA);
     near(stepOfSeq(rig, J).p, ALPHA, 'R is skipped: the share stands where S left it');
-    assert.equal('recall' in stepOfSeq(rig, J), false);
     near(stepOfSeq(rig, K).p, (1 - ALPHA) * ALPHA, 'J counted as other, and the proof R has now is no sample');
-    assert.equal('recall' in stepOfSeq(rig, K), false);
     assert.deepEqual(shapeOf(run(coldFrames(log))), shapeOf(rig));
   });
 });
@@ -250,7 +270,7 @@ describe('a seal between the request and the next main call', () => {
   // The three ways the same log reaches a watcher: fed live, installed whole, and installed as a prefix behind the bootstrap queue.
   const pathsOf = (events, cut) => [liveFrames(events), coldFrames(events), queuedFrames(events, cut)].map(frames => run(frames));
 
-  test('the bill of a request whose usage the seal took off the batches is the one its lane entry holds, the one it has with no seal behind it, and the next measured point carries it', () => {
+  test('the classification of a request whose usage the seal took off the batches is the one it has with no seal behind it, and the next measured point reads it however the log reached the watcher', () => {
     const { ask, events: opening } = sealedHead();
     // The events are made in the order of the log, so that their seqs ascend with it.
     const P = ordinary(1, 1200);
@@ -261,38 +281,15 @@ describe('a seal between the request and the next main call', () => {
     const whole = [...opening, ...eventsOf(P, R), ...sealR.events, ...eventsOf(J, K)];
     const unsealed = [...opening, ...eventsOf(P, R, J, K)];
 
-    const bill = { priced: 1, net: 1500 };
-    assert.deepEqual(stepOfSeq(run(coldFrames(unsealed)), J).recall, bill);
+    near(stepOfSeq(run(coldFrames(unsealed)), J).p, ALPHA, 'P was other and R pure');
     const [live, cold, queued] = pathsOf(whole, opening.length + 3);
     for (const rig of [live, cold, queued]) {
       assert.equal(rig.steps().some(step => step.seq === R.request.seq), false, 'the seal took the usage of R off its batch');
-      assert.deepEqual(stepOfSeq(rig, J).recall, bill, 'the bill is the same one');
+      near(stepOfSeq(rig, J).p, ALPHA, 'the share is the same one');
     }
     assert.ok(liveFrames(whole).some(frame => frame.transition === 'rewind'), 'the seal replays the epoch');
     assert.deepEqual(shapeOf(live), shapeOf(cold));
     assert.deepEqual(shapeOf(queued), shapeOf(cold));
-    assert.deepEqual(readingsOf(live), readingsOf(cold));
-    assert.deepEqual(readingsOf(queued), readingsOf(cold));
-  });
-
-  test('a request that is the first main call behind its seal stands with its usage and pays net of the rebuild the seal paid, read from the lane of the replayed epoch as it was live', () => {
-    const { ask, events: opening } = sealedHead();
-    // The post: 100 uncached tokens and 1400 cached, which cost 1400 + 2·100 less the (2 − 1)·100 the seal paid.
-    const R = stepOf({ turn: 2, step: 1, calls: [readCall('r1', ask.seq)], usage: tokens(100, 5, 1400) });
-    const X = ordinary(2, 1600);
-    const sealX = pricedSeal([X.request], 1);
-    const J = ordinary(3, 1800);
-    const K = ordinary(4, 1900);
-    const whole = [...opening, ...eventsOf(R, X), ...sealX.events, ...eventsOf(J, K)];
-    const [live, cold, queued] = pathsOf(whole, opening.length + 2);
-
-    assert.ok(liveFrames(whole).some(frame => frame.transition === 'rewind'), 'the seal replays the epoch');
-    for (const rig of [live, cold, queued]) {
-      assert.equal(rig.steps().some(step => step.seq === R.request.seq), true, 'the post of the first seal stands');
-      assert.equal(rig.steps().some(step => step.seq === X.request.seq), false, 'X is listed by the second seal');
-      assert.deepEqual(stepOfSeq(rig, J).recall, { priced: 1, net: 1500 }, 'carried by the first point after the one that took it off');
-    }
-    assert.deepEqual(shapeOf(live), shapeOf(cold));
     assert.deepEqual(readingsOf(live), readingsOf(cold));
     assert.deepEqual(readingsOf(queued), readingsOf(cold));
   });
@@ -305,58 +302,10 @@ describe('a seal between the request and the next main call', () => {
   });
 });
 
-// ── The bill of a request and the point that carries it ──────────────────────
+// ── A recall request in the interval it closes ───────────────────────────────
 
-describe('the point that carries the bill', () => {
-  test('a next request with no stock leaves the bill to the next point with stock, whose interval holds it', () => {
-    const { ask, events: opening } = sealedHead();
-    const P = ordinary(1, 1200);
-    const R = rereading(2, 1500, ask);
-    const J = ordinary(3, 0);
-    const K = ordinary(4, 2000);
-    const rig = run(liveFrames([...opening, ...eventsOf(P, R, J, K)]));
-
-    assert.deepEqual(stepOfSeq(rig, J).recall, { priced: 1, net: 1500 }, 'the step of J states it');
-    const samples = rig.watcher.readRateLampFrame(0).samples;
-    assert.equal(samples.length, 5, 'one sample for each call, J included');
-    assert.equal(samples[3].deltaW, null, 'J has no stock, so it closes no interval');
-    // R → K spans 2 calls, one of them the request priced whole: one slot of rent over 500 and 1000 above the baseline, and 1500 over ρB = 2000.
-    near(samples[4].deltaW, (500 + 1000) / 4000 + 1500 / 2000);
-  });
-
-  test('a next request that reported no usage leaves the bill with the Projection, and the next step that does carries it', () => {
-    const { ask, events: opening } = sealedHead();
-    const P = ordinary(1, 1200);
-    const R = rereading(2, 1500, ask);
-    const J = stepOf({ turn: 2, step: 3, text: 'no usage' });
-    delete J.request.data.usage;
-    const K = ordinary(4, 2000);
-    const rig = run(liveFrames([...opening, ...eventsOf(P, R, J, K)]));
-
-    assert.equal(rig.steps().some(step => step.seq === J.request.seq), false);
-    assert.deepEqual(stepOfSeq(rig, K).recall, { priced: 1, net: 1500 });
-    near(rig.watcher.readRateLampFrame(0).samples.at(-1).deltaW, (500 + 1000) / 4000 + 1500 / 2000);
-  });
-
-  test('the bill that reaches the first point with stock of an epoch is read by none: the interval after it counts its slots as it would behind an ordinary request', () => {
-    // A head with no stock, so that the point J behind the request is the epoch's first with stock; the request has no stock either and a bill of 0.
-    const readThrough = (second) => {
-      const head = stepOf({ turn: 1, step: 1, admit: ['please work'], text: 'working', usage: tokens(0, 5, 0) });
-      const [ask] = head.admitted;
-      const sealed = pricedSeal([ask, head.request], 1);
-      const J = ordinary(3, 1200);
-      const K = ordinary(4, 1500);
-      return { J, rig: run(liveFrames([...head.events, ...sealed.events, ...eventsOf(second(ask), J, K)])) };
-    };
-    const priced = readThrough(ask => rereading(2, 0, ask));
-    const plain = readThrough(() => ordinary(2, 0));
-
-    assert.deepEqual(stepOfSeq(priced.rig, priced.J).recall, { priced: 1, net: 0 }, 'the step carries it');
-    assert.equal('recall' in stepOfSeq(plain.rig, plain.J), false);
-    assert.deepEqual(readingsOf(priced.rig), readingsOf(plain.rig));
-  });
-
-  test('a request with no usage is a pure recall of unknown bill: the share counts it, no bill is carried and no slot is taken off', () => {
+describe('a recall request in the interval fold', () => {
+  test('a request with no usage is a pure recall: the share counts it, and it has no step of its own', () => {
     const { ask, events: opening } = sealedHead();
     const P = ordinary(1, 1200);
     const R = rereading(2, 1500, ask);
@@ -365,27 +314,25 @@ describe('the point that carries the bill', () => {
     const rig = run(liveFrames([...opening, ...eventsOf(P, R, J)]));
 
     near(stepOfSeq(rig, J).p, ALPHA, 'R counted as pure');
-    assert.equal('recall' in stepOfSeq(rig, J), false);
     assert.equal(rig.steps().some(step => step.seq === R.request.seq), false);
   });
 
-  test('a request of no stock whose bill is known is priced: its bill is 0, and the next step that has a stock carries it with a slot taken off', () => {
+  test('a request of no stock is an ordinary slot of the interval it lies in: P → J spans 2 calls, each one slot of rent', () => {
     const { ask, events: opening } = sealedHead();
     const P = ordinary(1, 1200);
     const R = rereading(2, 0, ask);
     const J = ordinary(3, 1500);
     const rig = run(liveFrames([...opening, ...eventsOf(P, R, J)]));
 
-    assert.deepEqual(stepOfSeq(rig, J).recall, { priced: 1, net: 0 });
-    // P → J spans 2 calls, one priced and so one slot of rent: 200 and 500 above the baseline over ρB = 2000, the bill being 0.
-    near(rig.watcher.readRateLampFrame(0).samples.at(-1).deltaW, (200 + 500) / 4000);
+    // The rent above the baseline 1000 over ρB = 2000: 200 → 0.1 and 500 → 0.25 at the two ends, which average 0.175 a slot.
+    near(rig.watcher.readRateLampFrame(0).samples.at(-1).deltaW, 2 * 0.175);
   });
 });
 
 // ── An epoch that ends on a pure request ─────────────────────────────────────
 
 describe('an epoch whose last request is a pure recall', () => {
-  test('its classification and its bill are dropped with the epoch: the new epoch starts from no estimate, no step carries the bill and the Engine reads as it does behind an ordinary request', () => {
+  test('its classification is dropped with the epoch: the new epoch starts from no estimate and the Engine reads as it does behind an ordinary request', () => {
     const closing = (last) => {
       const { ask, events: opening } = sealedHead();
       const P = ordinary(1, 1200);
@@ -400,10 +347,7 @@ describe('an epoch whose last request is a pure recall', () => {
     const rig = run(liveFrames(recall.events));
     const twin = run(liveFrames(plain.events));
 
-    for (const request of [recall.A, recall.B]) {
-      assert.equal(stepOfSeq(rig, request).p, undefined, 'no estimate behind the boundary');
-      assert.equal('recall' in stepOfSeq(rig, request), false, 'no step carries the bill');
-    }
+    for (const request of [recall.A, recall.B]) assert.equal(stepOfSeq(rig, request).p, undefined, 'no estimate behind the boundary');
     assert.equal(stepOfSeq(rig, recall.A).mainCallOrdinal > 3, true, 'the count of main calls runs on');
     assert.deepEqual(readingsOf(rig), readingsOf(twin));
   });
@@ -412,27 +356,29 @@ describe('an epoch whose last request is a pure recall', () => {
 // ── The same hand calculation in the position ────────────────────────────────
 
 describe('the worked example', () => {
-  // ρ = 2, B = 1000, the stocks A, P, R, J, K of 1000, 1200, 1500, 2200 and 2000 and a bill of 1500 for R: the intervals end at R and at J, where the bill moved from the one to the other.
+  // ρ = 2, B = 1000 and the stocks A, P, R, J, K of 1000, 1200, 1500, 2200 and 2000, R a pure recall request: every interval spans one call, one ordinary slot, the one ending at J included.
   const READ = ladder();
 
-  test('the intervals ending at R and at J: the slots, the rent and the fraction of each, and every interval after them as it was', () => {
+  test('the intervals ending at R and at J: the rent and the fraction of each, a slot apiece whether the call is the request or not', () => {
     const { samples } = run(liveFrames(READ.events)).watcher.readRateLampFrame(0);
 
     assert.equal(samples.length, 5);
-    assert.deepEqual(samples.map(sample => sample.deltaW === null ? null : Math.round(sample.deltaW * 1e9) / 1e9), [null, 0.05, 0.175, 0.75, 0.55]);
-    // R's interval holds its own slot now: one slot of rent .175 and the fraction of a slot beside the growth; J's holds the bill alone.
+    assert.deepEqual(samples.map(sample => sample.deltaW === null ? null : Math.round(sample.deltaW * 1e9) / 1e9), [null, 0.05, 0.175, 0.425, 0.55]);
+    // The rent a slot pays is the mean of its two ends' rates above the baseline over ρB = 2000: 0.25 and 0.6 at R and J, whose mean is 0.425.
+    // J's interval stands at R, after growth of 200 and 300 over 2 calls: g = 250 and B = 1000, so Λ = √(2·2·1000·250) = 1000 and F = 1000 + 2·250 = 1500.
     near(samples[2].mf, 0.389826, 'the interval ending at R', 1e-6);
-    assert.equal(samples[3].mf, 1, 'the interval ending at J holds no slot but the bill');
+    near(samples[3].mf, 1000 / (1500 + 1000), 'the interval ending at J');
     near(samples[4].mf, 0.414854, 'the interval after', 1e-6);
     near(cadencedWalletInterval(samples[2].mf), 2.03485, 'the wallet\'s interval at R', 1e-5);
-    near(cadencedWalletInterval(samples[3].mf), 1.214083, 'and at J', 1e-5);
+    // The right root of 0.4·(u − 1)² / 2u = 0.1 is u = 2, where 0.4·1/4 = 0.1, and the interval is u²/2.
+    near(cadencedWalletInterval(samples[3].mf), 2, 'and at J', 1e-9);
   });
 
-  test('the accumulated rent to J is .975 where it was 1.225, the position and the penalty are as they were, and the later intervals add alike', () => {
+  test('the accumulated rent to J is the 0.05, 0.175 and 0.425 of its three intervals, the later one adds alike, and each point has the position and the penalty its growth gives', () => {
     const { samples } = run(liveFrames(READ.events)).watcher.readRateLampFrame(0);
     const through = count => samples.slice(0, count).reduce((sum, sample) => sum + (sample.deltaW ?? 0), 0);
 
-    near(through(4), 0.975);
+    near(through(4), 0.65);
     near(through(5) - through(4), 0.55);
     assert.deepEqual(samples.slice(2).map(sample => Math.round(sample.position.u * 1e6) / 1e6), [0.223607, 0.473607, 0.792645]);
     // The penalty of a position is (u − 1)² / 2u.
@@ -473,6 +419,23 @@ describe('a frame that fails and a frame prepared', () => {
     const cold = run(coldFrames(events));
     assert.deepEqual(shapeOf(rig), shapeOf(cold));
     assert.deepEqual(readingsOf(rig), readingsOf(cold));
+  });
+
+  test('onSurface is told when a frame retires the surface view and when a replace builds it again: the site, the frame\'s transition and its error at the first, nothing at a replace that finds the surface up', () => {
+    const { events } = ladder();
+    const told = [];
+    const rig = rigOf({ recall: false, onSurface: told.push.bind(told) });
+    const [replace] = coldFrames(events);
+    rig.watcher.applyHarnessFrame(replace);
+    assert.deepEqual(told, [], 'a surface that was up is not restored');
+
+    const error = new Error('surface fault');
+    const faulty = { transition: 'append', get batches() { throw error; } };
+    assert.throws(() => rig.watcher.applyHarnessFrame(faulty), /surface fault/);
+    assert.deepEqual(told, [{ state: 'down', site: 'frame', transition: 'append', error }]);
+
+    rig.watcher.applyHarnessFrame(replace);
+    assert.deepEqual(told.slice(1), [{ state: 'restored' }]);
   });
 
   test('a frame prepared leaves what the readers see as it was until its commit, and one the closing of the segment drops leaves none of it', () => {

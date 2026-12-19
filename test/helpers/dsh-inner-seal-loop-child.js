@@ -16,7 +16,7 @@ import { STATE_WORDING } from '../../lib/inner-seal/state-block.js';
 import { CARRIER_TABLE } from '../../lib/harness/dsh/carrier-table.js';
 import { CARRIER_WORDING } from '../../lib/inner-seal/carrier.js';
 import { prunedOf } from '../../lib/inner-seal/carrier-data.js';
-import { foldCarried } from '../../lib/carried-evidence.js';
+import { foldCarried, renderCarried } from '../../lib/carried-evidence.js';
 import { closeStore, openStore } from '../../lib/store.js';
 import { fingerprintOf, normalizeLine, splitLines } from '../../lib/line-align.js';
 import { rowOf } from '../../lib/working-tree-text.js';
@@ -55,8 +55,8 @@ function reply(n, options) {
 }
 
 // A summary that answers each slot with its index, its usage carrying all three of DSH's exclusive input fields.
-async function* summary(count) {
-  const text = slotNotes(count, 'summary of slot');
+const summary = count => summaryOf(slotNotes(count, 'summary of slot'));
+async function* summaryOf(text) {
   yield { type: 'block-start', index: 0, blockType: 'text' };
   yield { type: 'text-delta', index: 0, text };
   yield { type: 'block-end', index: 0, block: { type: 'text', text } };
@@ -221,6 +221,9 @@ const RETAIN_RATIO = 0.3;
 const SWITCH_RETAIN_RATIO = 0.05;
 // What the stock's framed summary may price at most.
 const STOCK_SUMMARY_ALLOWANCE = 200;
+// The characters the notes of a stock case's seal share between them: the stock entries' windows are fixed against the carrier's price, and under the merged arm the files' written lines no longer make it large enough in this fixture, so the notes do.
+const STOCK_NOTE_PADDING = 24_000;
+const paddedSummary = count => summaryOf(slotNotes(count, `summary of slot ${'z'.repeat(Math.ceil(STOCK_NOTE_PADDING / count))}`));
 const LOAD_KIND = 'session-watcher-load';
 const CHECKPOINT_KIND = 'compact-checkpoint';
 
@@ -918,12 +921,78 @@ const SCENARIOS = {
     await ctx.fiber.dispose();
   },
 
+  // The merged arm through the shipped host and the real loop, with no variable set (M8): the commit prunes by the carrier state table of the earlier seal and by the formal tier the quote read, not by a tier written after it. The first seal's window reads lines 3 and 4 of a five-line file and its summary scores the file N, so its carrier records both lines as pruned and writes none; the file is then read whole, so all five lines are candidates of the second seal and 3 and 4 are its reread lines. The user writes B on the file ahead of the quote and A once the second summary has started, and that summary scores the file A.
+  async 'loop-merged-reread'() {
+    let scores = {};
+    let session;
+    let lateTier = null;
+    // A summary that scores as `scores` says when it is called, and writes `lateTier` on the file once it has started.
+    async function* scoring(count) {
+      if (lateTier !== null) assert.equal((await call('user-overrides', { sessionId: session.id, scores: { [at('five.txt')]: lateTier } })).ok, true);
+      const text = JSON.stringify({ scores, notes: Object.fromEntries(Array.from({ length: count }, (_, index) => [String(index + 1), `summary of slot ${index + 1}`])) });
+      yield { type: 'block-start', index: 0, blockType: 'text' };
+      yield { type: 'text-delta', index: 0, text };
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } };
+      yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 9, cacheReadTokens: 900, cacheWriteTokens: 0 } };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    }
+    const rig = await mountShippedLoop({ tools: true, skills: true, persistence: true, padding: REPLY_PADDING, reply, summary: scoring });
+    const { ctx, call, adapter, harness, llm } = rig;
+    const selection = { provider: 'mock', model: 'loop-model' };
+    // Row costs 250/300/250/200/20 (a row is `n: ` and its text): the cap's fill is lines 1-2, tier B's 1-3, tier A's all five.
+    const FIVE = [250, 300, 250, 200, 20].map((cost, index) => 'abcde'[index].repeat(cost - 3));
+    const dir = join(ROOT, 'merged-reread');
+    mkdirSync(dir, { recursive: true });
+    const at = name => join(dir, name);
+    writeFileSync(at('five.txt'), textOf(FIVE));
+    const agent = await harness.create(`merged-reread-${Date.now().toString(16)}`, selection, { cwd: dir });
+    ({ session } = agent);
+    await untilLive(call, session.id);
+    assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
+
+    const plain = count => Array.from({ length: count }, (_, index) => `plain ${index + 1}`);
+    const FIRST = 'the first sealing turn';
+    const SECOND = 'the second sealing turn';
+    const script = [
+      inOneStep(['read', { file_path: at('five.txt'), offset: 3, limit: 2 }]), ...plain(SEAL_STEPS - 1), FIRST,
+      inOneStep(['read', { file_path: at('five.txt') }]), ...plain(SEAL_STEPS - 3), SECOND,
+    ];
+    const seals = [];
+    for (const text of script) {
+      if (text === FIRST) scores = { [at('five.txt')]: 'N' };
+      if (text === SECOND) {
+        scores = { [at('five.txt')]: 'A' };
+        const candidates = (await call('score-candidates', { sessionId: session.id })).value.payload.candidates;
+        assert.ok(candidates.some(({ key }) => key === at('five.txt')), 'fixture: the file is one the watcher scores');
+        const written = await call('user-overrides', { sessionId: session.id, scores: { [at('five.txt')]: 'B' } });
+        assert.equal(written.ok, true, JSON.stringify(written));
+        lateTier = 'A';
+      }
+      const at0 = session.seq;
+      const requestsAt = adapter.requests.length;
+      await turnOf(agent, llm, text);
+      if (text === FIRST || text === SECOND) seals.push(sealOf({ session, at: at0, adapter, requestsAt, selection, quiet: true }));
+    }
+    const [first, second] = seals;
+    const rowsAt = numbers => numbers.map(number => [number, FIVE[number - 1]]);
+    const entryOf = seal => seal.carrier.data.source.paths.find(each => each.path === at('five.txt'));
+
+    assert.equal(Object.hasOwn(entryOf(first), 'write'), false, 'the first carrier writes no line of the file');
+    assert.deepEqual(prunedOf(first.carrier.data), { files: [{ path: at('five.txt'), tier: 'N', lines: rowsAt([3, 4]) }], skills: [] }, 'and records lines 3 and 4 as pruned');
+    assert.deepEqual(entryOf(second).write, rowsAt([1, 2, 3]), 'the second commit shows the reread line 3 the formal tier B at the quote shows, not line 4, whatever the formal tier is by the commit');
+    assert.deepEqual(prunedOf(second.carrier.data), { files: [{ path: at('five.txt'), tier: 'B', lines: rowsAt([4, 5]) }], skills: [] });
+    assert.equal(second.attempt.data.quote.bEst, renderCarried(second.carrier.data.source).length / modelPolicyFor('loop-model').ctp.ascii, 'the quote priced the B of lines 1-3');
+    for (const { attempt } of seals) assert.equal(attempt.data.pruneRule, 'merged', 'with no variable set the seal names the merged arm');
+    assert.deepEqual(stderrLines.filter(line => line.includes('inner_')), [], 'no inner diagnostic');
+    await ctx.fiber.dispose();
+  },
+
   // The stock entries beside the seal, each firing alone in its own session, then the recount after its checkpoint.
   async 'loop-stock'() {
     const contextWindows = { 'cap-model': HUGE_WINDOW, 'switch-from': HUGE_WINDOW, 'switch-to': HUGE_WINDOW, 'over-model': HUGE_WINDOW };
     const overflowAt = new Map();
     const rig = await mountShippedLoop({
-      tools: true, commands: true, contextWindows, summary, padding: stockPadding,
+      tools: true, commands: true, contextWindows, summary: paddedSummary, padding: stockPadding,
       reply: (n, options) => (overflowAt.get(options.sessionId) === n ? { chunks: overflowChunks() } : reply(n, options)),
       // A provider usage below the surface's own price, so the meter prices the surface itself.
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },

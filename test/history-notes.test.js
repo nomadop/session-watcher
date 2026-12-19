@@ -54,7 +54,7 @@ const seed = (sessionId, events, records = [], options) => {
 
 // A log of `count` slots, each a user message and two replies (rows `1 + 3i` through `3 + 3i`), every slot's note as long as
 // `noteChars(i)` makes it. The default note is long enough that part of the log fits the budget and not all of it.
-const NOTE_CHARS = 1500;
+const NOTE_CHARS = HISTORY_TOKEN_BUDGET * 3 / 10;
 function slotsLog(tag, count, noteChars = () => NOTE_CHARS) {
   const raw = [systemMessage()];
   const records = [];

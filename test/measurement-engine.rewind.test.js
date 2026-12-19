@@ -25,7 +25,7 @@ const CLOSED = [
   { type: 'turn-boundary' },
 ];
 const SHORT = [
-  effect('skill:tdd', 400), effect('c.js', 500), residual('bash', 40), step('o1', 6_000, 3, { recall: { priced: 1, net: 7 } }),
+  effect('skill:tdd', 400), effect('c.js', 500), residual('bash', 40), step('o1', 6_000, 3),
   { type: 'turn-boundary' }, effect('c.js', 6_000), values('c.js', 800), residual('bash', 25), step('o2', 7_500, 4, { p: 0.25 }),
   step('o3', 9_000, 5),
 ];

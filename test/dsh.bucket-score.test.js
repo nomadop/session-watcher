@@ -106,7 +106,7 @@ function calibration({ answer = replyOf('null'), result = { changed: true, rejec
   };
   const llm = { stream(options) { requests.push(options); return answer(options); } };
   const kit = kitOf();
-  const sessionCall = createSessionCall({ llm, kit, monitor: createInnerMonitor({ appendPluginRecord: sessionPackage.appendPluginRecord, publish: () => {} }) });
+  const sessionCall = createSessionCall({ llm, kit, monitor: createInnerMonitor({ appendPluginRecord: sessionPackage.appendPluginRecord, publish: () => {} }), readSession: async () => ({ events: session.snapshotEvents() }) });
   const mount = () => createBucketScore({
     enabled, innerModeOn: () => false, progressOf: () => (state.live ? { watcher, epoch: state.epoch, calls: state.calls, seals: state.seals } : null), eventFacts: () => index, sessionCall, kit, publish: id => published.push(id), ...extra,
   });
@@ -1003,9 +1003,9 @@ test('an attempt that carries the step\'s messages ends as cancelled when the us
 
 // ── The handoff's pause ──────────────────────────────────────────────────────────────────────────────────────
 
-// A logged `get_turn_skeleton` call and the result that succeeded citing its seq, added to the session's index at seqs its log does not use, as the host's feed adds them; the call's seq is the pause's start.
+// A logged `get_turn_skeleton` call and the result that succeeded citing its seq, added to the session's index at seqs its log does not use, as the host's feed adds them; the call's seq is the pause's start. The step it names is no step of the surface, so the pause cuts nothing of the request here: the cases that read the request go through `appendHandoff`.
 function addSkeleton(index, { callSeq = 100, callId = 'skeleton-call' } = {}) {
-  const call = { ...toolCall({ callId, name: 'get_turn_skeleton' }), seq: callSeq };
+  const call = { ...toolCall({ callId, name: 'get_turn_skeleton', turn: 99, step: 99 }), seq: callSeq };
   const result = { ...toolResult({ callId, text: 'the turn skeleton' }), seq: callSeq + 1, sourceEventSeqs: [callSeq] };
   for (const event of [call, result]) index.set(event.seq, eventFactOf(event));
   return callSeq;
@@ -1016,6 +1016,19 @@ function addReady(index, { callSeq = 110, callId = 'prepare-call' } = {}) {
   const call = { ...toolCall({ callId, name: 'prepare_handoff' }), seq: callSeq };
   const result = { ...toolResult({ callId, text: JSON.stringify({ status: 'ready', load_token: 'amber-falcon' }) }), seq: callSeq + 1, sourceEventSeqs: [callSeq] };
   for (const event of [call, result]) index.set(event.seq, eventFactOf(event));
+}
+
+// A handoff begun in the session's log as the loop writes it: the entry or the skill load, then the reply that calls the skeleton, the call and its result answered with success, each also in the index as the host's feed adds it.
+function appendHandoff(rig, begin) {
+  const events = [];
+  if (begin === 'slash') events.push(userMessage({ text: 'skill body', kind: 'skill-invocation', name: 'sw-handoff', form: 'instructions' }));
+  const reply = assistantMessage({ text: 'fetching', toolCalls: [{ id: 'skel', name: 'get_turn_skeleton' }], turn: 2, step: 1 });
+  const call = toolCall({ callId: 'skel', name: 'get_turn_skeleton', turn: 2, step: 1 });
+  events.push(reply, call);
+  for (const event of events) rig.index.set(rig.session.append(event.type, event.data, event.surfaceOp === undefined ? undefined : { surfaceOp: event.surfaceOp }).seq, eventFactOf(event));
+  const result = toolResult({ callId: 'skel', text: 'the turn skeleton', turn: 2, step: 1 });
+  const logged = rig.session.append(result.type, result.data, { surfaceOp: result.surfaceOp, sourceEventSeqs: [rig.session.seq - 1] });
+  rig.index.set(logged.seq, eventFactOf({ ...result, seq: logged.seq, sourceEventSeqs: [logged.seq - 1] }));
 }
 
 const startsOf = rig => recordsOf(rig.session, INNER_ATTEMPT_RECORD_TYPE).map(start => start.score);
@@ -1041,6 +1054,21 @@ test('the first step admitted after a handoff\'s skeleton asks once, carrying th
   assert.equal(await firstAskedAt(rig, 3 * I, 4 * I), null, 'a ready handoff is the same pause');
   addSkeleton(rig.index, { callSeq: 120, callId: 'again' });
   assert.equal(await firstAskedAt(rig, 4 * I, 5 * I), null, 'a skeleton fetched again is the same pause');
+});
+
+test('the calibration of a pause sees the surface up to where the handoff began, the skill\'s load or the skeleton\'s own step, and no skeleton call without its result', { skip }, async () => {
+  for (const begin of ['slash', 'bare']) {
+    const rig = calibration({ answer: replyOf('null') });
+    await rig.step({ calls: 0 });
+    const work = rig.session.deriveMessages();
+    appendHandoff(rig, begin);
+    assert.ok(rig.session.deriveMessages().length > work.length);
+
+    await rig.step({ calls: I, messages: TAKEN });
+
+    assert.equal(rig.requests.length, 1, begin);
+    assert.deepEqual(rig.requests[0].messages.slice(0, -1), [...work, ...TAKEN], `${begin}: the work, the messages the step took, and nothing of the handoff`);
+  }
 });
 
 test('a pause asks once however its attempt ends: a request that fails, a reply that is invalid, one that scores nothing, and a bucket with nothing to score make none again', { skip }, async (t) => {

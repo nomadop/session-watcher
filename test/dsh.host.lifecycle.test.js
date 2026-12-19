@@ -205,17 +205,17 @@ test('a session/created publishes the new session\'s id on the events route as i
   ctx.dispose();
 });
 
-test('a session/created for a session whose table entry already exists still publishes its id: an announcement is a signal of its own, whatever the table does with it', async () => {
+test('a session/created for a session whose table entry already exists still publishes its id: an announcement is a signal of its own, beside the signals of the entry it ends and of the one it builds', async () => {
   const { routes, connection } = fakeConnection();
   const session = fakeSession({ id: 's-known' });
   const { ctx, table } = mountHost({ sessions: [session], connection, webServer });
   await settled();
-  assert.equal(table.get(session.id).state, 'live', 'the entry exists and has settled, so ensuring it again signals nothing');
+  assert.equal(table.get(session.id).state, 'live', 'the entry exists and has settled');
   const stream = await collectingStream(routes[0]);
   assert.deepEqual(await stream.drain(), [': open\n\n']);
 
   ctx.emit('session/created', session);
-  assert.deepEqual(await stream.drain(), [signalOf('s-known')]);
+  assert.deepEqual(await stream.drain(), [signalOf('s-known'), signalOf('s-known'), signalOf('s-known')], 'the old entry removed, the announcement, the rebuilt entry live');
   ctx.dispose();
 });
 

@@ -29,7 +29,7 @@ import { renderCarried } from '../lib/carried-evidence.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
 import { createNodeWorkingTree } from '../lib/working-tree.js';
-import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
+import { ATTRIBUTION_LIMITS, MERGED_FILL_CAP } from '../lib/constants.js';
 import { renderResourceList } from '../lib/resource-list.js';
 import { readTreeWindows, windowsOf } from '../lib/working-tree-text.js';
 import { fakeTokenMeter } from './helpers/dsh-fake-context.js';
@@ -201,8 +201,10 @@ function sealOver(session, { settings, ...overrides } = {}) {
     surfaceView: () => viewHolding(),
     readFile: emptyRead,
     readUnobserved: emptyRead,
-    // A selector that finds no usable line in any file, which no unscored seal asks.
+    // A selector that finds no usable line in any file: the merged arm carries a file with candidates whole.
     selectLinesFor: () => () => null,
+    // A host with no live watcher: no formal tier, so no reread line.
+    formalTiersOf: () => null,
     readState: () => ({ asOfSeq: 0, items: {} }),
     readSettings: () => ({ preset: 'E2', fallbackModel: null, ...settings }),
     // The gate asks nothing of a session with no pending reminder.
@@ -392,18 +394,20 @@ test('the next seal takes the answer the last one left: it opens the next range,
   assert.deepEqual(session.surface.nodes.slice(2), [first, carrier.seq], 'the answer and the later turn stand in the second carrier, behind the first');
 });
 
-test('a pause summarizes the whole range, the answer that ends it among its slots, and the seal range has no part in it', { skip }, async () => {
+test('a pause summarizes the range ahead of the handoff\'s start, the answer that ends it among its slots, and the seal range has no part in it', { skip }, async () => {
   const turn = turnOf({ steps: 3, open: false });
-  const first = turn.replies[0];
-  first.data.message.content.push(SKELETON_CALL);
-  const call = toolCall({ callId: SKELETON_CALL.id, name: SKELETON_CALL.name, turn: 1, step: 1 });
-  const result = { ...toolResult({ callId: SKELETON_CALL.id, text: SKELETON_RESULT, turn: 1, step: 1 }), sourceEventSeqs: [call.seq] };
-  turn.events.splice(turn.events.indexOf(first) + 1, 0, call, result);
   const answer = turn.replies.at(-1);
-  const { session, seqOf } = sessionOver([systemMessage(), ...turn.events], 'paused-answer');
+  // The user asks for the handoff after the answer: the invocation begins it, the skeleton follows in the turn it opens.
+  const asked = turnOf({ steps: 1, turn: 2, open: false });
+  const slash = slashOf();
+  const skeleton = skeletonExchangeOf({ turn: 2, step: 1 });
+  asked.events.splice(asked.events.indexOf(asked.request), 1, ...slash);
+  asked.events.splice(asked.events.indexOf(asked.replies[0]), 1, skeleton.reply, skeleton.call, skeleton.result);
+  const { session, seqOf } = sessionOver([systemMessage(), ...turn.events, ...asked.events], 'paused-answer');
   const before = session.seq;
-  const range = afterPrefix(session);
-  const { seal, reads } = countingSealOver(session);
+  const range = afterPrefix(session).slice(0, session.surface.nodes.indexOf(seqOf(slash[0])) - 2);
+  const llm = answeringSlots();
+  const { seal, reads } = countingSealOver(session, { llm });
   assert.equal(range.at(-1), seqOf(answer));
 
   await preStep(seal, session);
@@ -412,8 +416,86 @@ test('a pause summarizes the whole range, the answer that ends it among its slot
   const [attempt, record, end] = appendedSince(session, before);
   assert.deepEqual(attempt.data.range, { first: range[0], last: range.at(-1), count: range.length });
   assert.deepEqual(record.data.range, range);
-  assert.deepEqual(end.data.slots.map(slot => slot.seqs), [[seqOf(first), seqOf(result)], ...turn.replies.slice(1).map(reply => [seqOf(reply)])], 'the answer has its slot');
+  assert.deepEqual(end.data.slots.map(slot => slot.seqs), turn.replies.map(reply => [seqOf(reply)]), 'the answer has its slot, and the handoff none');
+  const sentText = llm.calls[0].messages.slice(0, -1).flatMap(message => message.content.map(block => block.text ?? '')).join('\n');
+  assert.equal(/sw-handoff|skill body|the catalog/u.test(sentText), false, 'the request carries neither the user\'s gesture nor the injected instructions');
+  assert.equal(end.data.verbatimSeqs.includes(seqOf(slash[0])), false, 'the gesture is no verbatim slot');
   assert.deepEqual(reads, []);
+});
+
+test('a pause whose handoff began at the first node of the source has nothing to summarize: no request, no record, and the step goes on', { skip }, async () => {
+  const { events } = pausedTurnOf({ steps: 1 });
+  const { session } = sessionOver([systemMessage(), ...events], 'paused-from-the-start');
+  const before = session.seq;
+  const llm = answeringSlots();
+  const { seal } = sealOver(session, { llm });
+
+  const { answer, nextCalls } = await preStep(seal, session);
+
+  assert.equal(answer, NEXT_DECISION);
+  assert.equal(nextCalls, 1);
+  assert.equal(llm.calls.length, 0);
+  assert.equal(session.seq, before, 'nothing is appended');
+});
+
+test('a pause that follows a handoff which failed and ordinary work keeps the work in its range, the failed attempt\'s own gesture and the work between standing ahead of the attempt that got the pause', { skip }, async () => {
+  const first = turnOf({ steps: 1, open: false });
+  const failedSlash = slashOf();
+  const failed = skeletonExchangeOf({ turn: 2, step: 1, id: 'skeleton-failed', failed: true });
+  const work = turnOf({ steps: 2, turn: 3, ask: 'keep working', open: false });
+  const slash = slashOf();
+  const fetched = skeletonExchangeOf({ turn: 4, step: 1, id: 'skeleton-ok' });
+  const events = [
+    systemMessage(), ...first.events,
+    turnStart({ turn: 2 }), ...failedSlash, failed.reply, failed.call, failed.result, turnEnd({ turn: 2 }),
+    ...work.events,
+    turnStart({ turn: 4 }), ...slash, fetched.reply, fetched.call, fetched.result, turnEnd({ turn: 4 }),
+  ];
+  const { session, seqOf } = sessionOver(events, 'paused-after-failure');
+  const llm = answeringSlots();
+  const { seal } = sealOver(session, { llm });
+  const before = session.seq;
+
+  await preStep(seal, session);
+
+  const [, record, end] = appendedSince(session, before);
+  assert.equal(record.data.range.at(-1) < seqOf(slash[0]), true);
+  assert.equal(record.data.range.includes(seqOf(work.request)), true, 'the user\'s request of the work between stays in the range');
+  for (const reply of work.replies) assert.equal(end.data.slots.some(slot => slot.seqs.includes(seqOf(reply))), true, 'the work between the attempts is summarized');
+  assert.equal(record.data.range.includes(seqOf(slash[0])), false, 'the attempt that got the pause is not');
+});
+
+test('a pause\'s range stops at the start of a manual handoff however it began: the user\'s invocation of the skill and the model\'s call of it, and at the entry of an auto one', { skip }, async () => {
+  const build = (begin) => {
+    const turn = turnOf({ steps: 3, open: false });
+    const handoff = [];
+    const exchange = skeletonExchangeOf({ turn: 2, step: begin === 'call' ? 2 : 1 });
+    if (begin === 'auto') handoff.push(userMessage({ text: 'handoff entry', kind: AUTO_HANDOFF_KIND }));
+    if (begin === 'slash' || begin === 'mixed') handoff.push(...slashOf({ mixed: begin === 'mixed' }));
+    let start = begin === 'mixed' ? handoff[2] : handoff[0];
+    if (begin === 'call') {
+      const load = assistantMessage({ text: 'loading', toolCalls: [{ id: 'skill-1', name: 'skill', arguments: '{"name":"sw-handoff"}' }], turn: 2, step: 1 });
+      const logged = toolCall({ callId: 'skill-1', name: 'skill', arguments: '{"name":"sw-handoff"}', turn: 2, step: 1 });
+      handoff.push(load, logged, { ...toolResult({ callId: 'skill-1', text: 'skill body', turn: 2, step: 1 }), sourceEventSeqs: [logged.seq] });
+      start = load;
+    }
+    handoff.push(exchange.reply, exchange.call, exchange.result);
+    return { turn, start, events: [turnStart({ turn: 2 }), ...handoff, turnEnd({ turn: 2 })] };
+  };
+  for (const begin of ['auto', 'slash', 'mixed', 'call']) {
+    const { turn, start, events } = build(begin);
+    const { session, seqOf } = sessionOver([systemMessage(), ...turn.events, ...events], `paused-${begin}`);
+    const llm = answeringSlots();
+    const { seal } = sealOver(session, { llm });
+    const before = session.seq;
+
+    await preStep(seal, session);
+
+    const [, record] = appendedSince(session, before);
+    // A gesture inside the user's own words is the task's: its message and the injection beside it stay, and the handoff begins at the instructions.
+    assert.deepEqual(record.data.range, afterPrefix(session).slice(0, begin === 'mixed' ? 5 : 3), `${begin}: the three replies and nothing of the handoff`);
+    assert.ok(seqOf(start) > record.data.range.at(-1));
+  }
 });
 
 test('the reminders the log has not taken are recorded at the start of the step, ahead of the gate, whether the quote asks it before its summary or the downstream listeners have let the step in', { skip }, async () => {
@@ -685,7 +767,7 @@ test('the commit takes the view again, so a frame between the quote and the comm
 });
 
 // The host's real watcher table for `id` over two reads of .js files, behind a symbol port that holds its grammars back: the table has installed the log up to the point where one frame is left to feed, `inFlight()`, which waits for the grammar and so leaves the table with no view to answer until `release()`.
-async function tableWithFrameToWait(id) {
+async function tableWithFrameToWait(id, { surfaceTrace, warmUp } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sw-seal-table-'));
   initStore(join(dir, 'store.sqlite'));
   _resetRateLampManagerForTest();
@@ -696,11 +778,16 @@ async function tableWithFrameToWait(id) {
   await prepareSymbolGrammars();
   const port = gatedPort();
   const readSession = async () => ({ session: {}, inheritedEventCount: 0, events: log.slice(0, messages[0] + 1) });
+  // `warmUp`, when given, holds the model-name resolution of the entry back until `releaseWarm()`.
+  let releaseWarm = () => {};
+  const warmed = new Promise((resolve) => { releaseWarm = resolve; });
   const table = createWatcherTable({
     readSession,
-    compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
+    ...(surfaceTrace ? { surfaceTrace } : {}),
+    ...(warmUp ? { modelNames: { warm: () => warmed, pairsOf: () => [], mapEvent: event => event } } : {}),
+    compose: ({ sessionId, cwd, cacheTtl, onSurface }) => composeWatcher({
       sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession, symbols: port, workingTree: editableTree(files).workingTree,
-      onDiagnostic: () => {},
+      onDiagnostic: () => {}, onSurface,
     }),
   });
   table.ensure({ id, header: { cwd: '/repo' } });
@@ -709,12 +796,14 @@ async function tableWithFrameToWait(id) {
   return {
     table,
     port,
+    releaseWarm: () => releaseWarm(),
     inFlight: () => table.feed(id, log[messages[1]]),
     // The table ends its entries first, so a frame the gate held back finds its entry gone when it resumes; then the gate opens, the continuations run, and the global store and the directory go.
     dispose: async () => {
       try {
         table.disposeAll();
       } finally {
+        releaseWarm();
         port.release();
         await new Promise(resolve => setImmediate(resolve));
         _resetRateLampManagerForTest();
@@ -739,7 +828,11 @@ test('over the host\'s real table, a frame waiting for a grammar leaves the seal
       const { seal } = sealOver(session, { llm, surfaceView: sessionId => table.surfaceView(sessionId) });
 
       let outcome;
-      const lines = await stderrOf(t, async () => { outcome = await preStep(seal, session); });
+      const lines = await stderrOf(t, async () => {
+        outcome = await preStep(seal, session);
+        const again = await preStep(seal, session);
+        assert.equal(again.nextCalls, 1, `${what}: the step goes on while the view stays unreadable`);
+      });
 
       assert.equal(outcome.nextCalls, 1, `${what}: the step goes on`);
       assert.equal(llm.calls.length, 0, `${what}: no summary is requested`);
@@ -749,6 +842,82 @@ test('over the host\'s real table, a frame waiting for a grammar leaves the seal
       await dispose();
     }
   }
+});
+
+const TRACE_MARKER = 'SW_SURFACE_TRACE_V1';
+const traceFieldsOf = line => JSON.parse(line.slice(line.indexOf(`${TRACE_MARKER} `) + TRACE_MARKER.length + 1));
+
+test('SW_SURFACE_TRACE_V1: a seal that reads while the entry still warms its model names is told by the lines around the unreadable one, the entry created before it and live after it; with the switch off the unreadable line stands alone', { skip }, async (t) => {
+  const id = 'table-warming';
+  const { session } = sessionOver([systemMessage(), ...turnOf({ steps: LONG_STEPS, bulk: BULK }).events], id);
+  const run = async (surfaceTrace) => {
+    let rig;
+    try {
+      let states;
+      const lines = await stderrOf(t, async () => {
+        rig = await tableWithFrameToWait(id, { surfaceTrace, warmUp: true });
+        await new Promise(resolve => setImmediate(resolve));
+        const { table } = rig;
+        assert.ok(table.eventFacts(id) !== null, 'precondition: the index is ready');
+        states = [table.get(id).state];
+        const { seal } = sealOver(session, { surfaceView: sessionId => table.surfaceView(sessionId) });
+        await preStep(seal, session);
+        rig.releaseWarm();
+        await new Promise(resolve => setImmediate(resolve));
+        states.push(table.get(id).state);
+      });
+      assert.deepEqual(states, ['bootstrapping', 'live']);
+      return lines;
+    } finally {
+      await rig?.dispose();
+    }
+  };
+  const off = await run(false);
+  assert.equal(off.length, 1, off.join('\n'));
+  assert.ok(off[0].includes('inner_surface_unavailable'));
+  const on = await run(true);
+  assert.equal(on.length, 3, on.join('\n'));
+  const [created, unavailable, live] = on;
+  assert.equal(unavailable, off[0], 'the unreadable line is the same with the switch on');
+  assert.ok(created.startsWith(`${id} [dsh-host] surface_trace: ${TRACE_MARKER} `), created);
+  assert.ok(live.startsWith(`${id} [dsh-host] surface_trace: ${TRACE_MARKER} `), live);
+  const [createdFields, liveFields] = [created, live].map(traceFieldsOf);
+  assert.deepEqual({ ...createdFields, ts: typeof createdFields.ts }, { id, event: 'entry-created', ts: 'number' });
+  assert.deepEqual(Object.keys(liveFields), ['id', 'event', 'from', 'createdAt', 'sourceReadyAt', 'ts']);
+  assert.equal(liveFields.event, 'entry-live');
+  assert.equal(liveFields.from, 'bootstrapping');
+  assert.ok(liveFields.createdAt <= liveFields.sourceReadyAt && liveFields.sourceReadyAt <= liveFields.ts, JSON.stringify(liveFields));
+  assert.equal(liveFields.createdAt, createdFields.ts);
+});
+
+test('a session\'s unreadable surface view is reported once for as long as it stays unreadable: a check that reads a view lets the next unreadable one report again, and another session\'s period is its own', { skip }, async (t) => {
+  const [a, b] = ['latch-a', 'latch-b'].map(id => sessionOver([systemMessage(), ...turnOf().events], id).session);
+  const byId = { 'latch-a': a, 'latch-b': b };
+  const views = { 'latch-a': null, 'latch-b': null };
+  const { seal } = sealOver(a, {
+    eventFacts: id => new Map(byId[id].snapshotEvents().map(event => [event.seq, eventFactOf(event)])),
+    readSession: async id => ({ events: byId[id].snapshotEvents() }),
+    surfaceView: id => views[id],
+  });
+  const reported = lines => lines.filter(line => line.includes('inner_surface_unavailable'));
+  const cancelled = () => { const controller = new AbortController(); controller.abort(new Error('cancelled')); return controller.signal; };
+
+  const owners = async body => { const lines = await stderrOf(t, body); return reported(lines).map(line => line.split(' ')[0]); };
+
+  assert.deepEqual(await owners(async () => {
+    await preStep(seal, a);
+    await preStep(seal, a);
+    await preStep(seal, b);
+    await preStep(seal, b);
+  }), ['latch-a', 'latch-b'], 'one line each for two unreadable checks in a row');
+  // A check that reads a view ends the period; the cancel ends its step before any request.
+  views['latch-a'] = viewHolding();
+  assert.deepEqual(await owners(() => failingPreStep(seal, a, { signal: cancelled() })), [], 'a readable check reports nothing');
+  views['latch-a'] = null;
+  assert.deepEqual(await owners(async () => {
+    await preStep(seal, a);
+    await preStep(seal, b);
+  }), ['latch-a'], 'a readable check between two unreadable ones gives a new line, and b\'s period went on');
 });
 
 test('over the host\'s real table, a frame that starts waiting for a grammar after the request leaves the commit no view: the attempt ends failed with no prune and no carrier', { skip }, async () => {
@@ -1562,6 +1731,7 @@ test('the attempt record is appended before the summary request is sent and show
   assert.deepEqual(attempt.data, {
     v: 1,
     quote: attempt.data.quote,
+    pruneRule: 'merged',
     range: { first: range[0], last: range.at(-1), count: range.length },
     request: {
       options: { provider: SELECTION.provider, model: SELECTION.model, reasoningEffort: SELECTION.reasoningEffort, purpose: 'inner-compaction', sessionId: session.id },
@@ -2309,6 +2479,18 @@ function pausedTurnOf(options) {
   turn.events.splice(turn.events.indexOf(last) + 1, 0, call, result);
   return { ...turn, result };
 }
+// The reply that calls the skeleton, its logged call and its result answered with success, as one step of `turn` holds them.
+function skeletonExchangeOf({ turn, step, id = SKELETON_CALL.id, failed = false }) {
+  const reply = assistantMessage({ text: 'fetching', toolCalls: [{ ...SKELETON_CALL, id }], turn, step });
+  const call = toolCall({ callId: id, name: SKELETON_CALL.name, turn, step });
+  const result = { ...toolResult({ callId: id, text: failed ? 'Error: no skeleton' : SKELETON_RESULT, isError: failed, turn, step }), sourceEventSeqs: [call.seq] };
+  return { reply, call, result };
+}
+// The messages of a user's slash invocation of the handoff skill as the host writes them: the user's own message, which is the gesture alone or, `mixed`, the gesture inside the user's words about the task, a message the harness injects beside it, and the skill's instructions after both.
+const slashOf = ({ mixed = false } = {}) => [
+  userMessage({ text: mixed ? 'keep working on the task, and /sw-handoff when done' : '/sw-handoff next: keep the tests' }), userMessage({ text: 'the catalog', kind: 'skill-catalog' }),
+  userMessage({ text: 'skill body', kind: 'skill-invocation', name: 'sw-handoff', form: 'instructions' }),
+];
 // The seal over `session` with every read a quote or a commit makes counted, so a pre-step that prices or commits nothing shows no read.
 function countingSealOver(session, overrides = {}) {
   const reads = [];
@@ -2323,13 +2505,14 @@ function countingSealOver(session, overrides = {}) {
   return { ...built, reads };
 }
 
-test('a paused range is summarized once as it stands before the step, whatever its count of steps: the attempt record, the call record and an end that is summarized with the slots, and no prune, no carrier, no quote and no read of held files, state or git', { skip }, async () => {
-  for (const steps of [1, INNER_QUOTE.minSteps + 2]) {
-    const { events, replies, result } = pausedTurnOf({ steps });
+test('a paused range is summarized once as it stands before the handoff began, whatever its count of steps: the attempt record, the call record and an end that is summarized with the slots, and no prune, no carrier, no quote and no read of held files, state or git', { skip }, async () => {
+  for (const steps of [2, INNER_QUOTE.minSteps + 2]) {
+    const { events, replies } = pausedTurnOf({ steps });
     const { session, seqOf } = sessionOver([systemMessage(), ...events], `paused-${steps}`);
     const before = session.seq;
     const nodes = [...session.surface.nodes];
-    const range = afterPrefix(session);
+    // The last reply calls the skeleton: the handoff begins with it, and it and its result are no part of the range or the request.
+    const range = afterPrefix(session).slice(0, steps - 1);
     const llm = answeringSlots();
     const { seal, reads, monitor } = countingSealOver(session, { llm });
 
@@ -2345,13 +2528,14 @@ test('a paused range is summarized once as it stands before the step, whatever i
     assert.equal('quote' in attempt.data, false, 'no quote is priced');
     assert.equal(record.data.attempt, attempt.seq, 'the call record names the attempt');
     assert.deepEqual(record.data.range, range);
-    // By hand: each slot is its reply, `reply 1.n`, the last one with its call to the skeleton, whose name and arguments the request carries too, and the call's result; every character is ASCII, priced under `ELIGIBLE_CTP`.
-    const sourceChars = (index) => `reply 1.${index + 1}`.length + (index === steps - 1 ? SKELETON_CALL.name.length + SKELETON_CALL.arguments.length + SKELETON_RESULT.length : 0);
+    // By hand: each slot is its reply, `reply 1.n`; every character is ASCII, priced under `ELIGIBLE_CTP`.
+    const sourceChars = index => `reply 1.${index + 1}`.length;
     assert.deepEqual(end.data, {
       v: 1, attempt: attempt.seq, outcome: 'summarized', reason: '',
-      slots: replies.map((reply, index) => ({ seqs: index === steps - 1 ? [seqOf(reply), seqOf(result)] : [seqOf(reply)], labels: index === steps - 1 ? [CARRIER_WORDING.labels.assistant, SKELETON_CALL.name] : [CARRIER_WORDING.labels.assistant], text: `summary ${index + 1}`, sourceTokens: sourceChars(index) * 1024 })),
+      slots: replies.slice(0, steps - 1).map((reply, index) => ({ seqs: [seqOf(reply)], labels: [CARRIER_WORDING.labels.assistant], text: `summary ${index + 1}`, sourceTokens: sourceChars(index) * 1024 })),
       verbatimSeqs: [],
     });
+    assert.equal(llm.calls[0].messages.some(message => message.content.some(block => block.type === 'tool-call')), false, 'no call of the skeleton is sent without its result');
     assert.deepEqual(session.surface.nodes, nodes, 'nothing is replaced');
     assert.deepEqual(reads, [], 'no ratio, no held file, no state and no git state is read');
   }
@@ -2539,9 +2723,11 @@ function prunerReplacement(session, original) {
     { surfaceOp: { op: 'replace', startSeq: stored.seq, endSeq: stored.seq }, sourceEventSeqs: [stored.seq] });
 }
 
-// A session whose first seal has committed over an answered turn 1 and that then logged turn 2: the user's ask and one step for each of `kinds`. A `pure` step reads an event of turn 1 back, a `mixed` one that and a `grep`, a `tool` one only a `grep`, a `reread` one the lines `PRUNED_LINES` of `a.js` and a `shell` one by a `bash` call, which only the Attribution Record of the call says where the seal is given a reader of records, an `ordinary` one nothing. `replaced(steps)` names the results the pruner has replaced by the time of the second pre-step. Answers the pre-step of the second seal over `overrides` and what it appended, with `replacements` the appended replacement of each result replaced, by the original it stands for.
-async function secondSeal(id, kinds, { replaced = () => [], ...overrides } = {}) {
-  const first = answeredTurnOf();
+// The working directory the first seal's state block shows when a case gives it `readState` and a turn that lists the tool.
+const STATE_DIRECTORY = '/repo/app';
+// A session whose first seal has committed over an answered turn 1 (`turn` the options of its `turnOf`) and that then logged turn 2: the user's ask and one step for each of `kinds`. A `pure` step reads an event of turn 1 back, a `mixed` one that and a `grep`, a `tool` one only a `grep`, a `reread` one the lines `PRUNED_LINES` of `a.js` and a `shell` one by a `bash` call, which only the Attribution Record of the call says where the seal is given a reader of records, a `state` one `working_directory` answered with `STATE_DIRECTORY` and a `stale` one with another path, an `ordinary` one nothing. `replaced(steps)` names the results the pruner has replaced by the time of the second pre-step. Answers the pre-step of the second seal over `overrides` and what it appended, with `replacements` the appended replacement of each result replaced, by the original it stands for.
+async function secondSeal(id, kinds, { replaced = () => [], turn, ...overrides } = {}) {
+  const first = answeredTurnOf(turn);
   const { session, seqOf } = sessionOver([systemMessage(), ...first.events], id);
   const { seal, services } = sealOver(session, { kit: pruningKit(), llm: answeringSlots(SUMMARY_USAGE), ...overrides });
   await preStep(seal, session);
@@ -2553,6 +2739,8 @@ async function secondSeal(id, kinds, { replaced = () => [], ...overrides } = {})
     const grep = { id: `g${step}`, name: 'grep', arguments: '{}' };
     const read = { id: `r${step}`, name: 'read', arguments: JSON.stringify({ file_path: 'a.js' }) };
     const shell = { id: `b${step}`, name: 'bash', arguments: JSON.stringify({ command: 'sed -n 2,3p /repo/a.js' }) };
+    const directory = { id: `d${step}`, name: 'working_directory', arguments: '{}' };
+    const directoryIs = text => ({ id: callId }) => toolResult({ turn: 2, step, callId, text });
     const reread = ({ id: callId }) => readResult({ callId, turn: 2, step, path: PRUNED_PATH, lines: PRUNED_LINES });
     const built = {
       ordinary: () => stepAfter(step, { text: `ordinary ${step}` }),
@@ -2561,6 +2749,8 @@ async function secondSeal(id, kinds, { replaced = () => [], ...overrides } = {})
       mixed: () => stepAfter(step, { text: `mixed ${step}`, calls: [event, grep] }),
       reread: () => stepAfter(step, { text: `reread ${step}`, calls: [read], resultOf: reread }),
       shell: () => stepAfter(step, { text: `shell ${step}`, calls: [shell] }),
+      state: () => stepAfter(step, { text: `state ${step}`, calls: [directory], resultOf: directoryIs(STATE_DIRECTORY) }),
+      stale: () => stepAfter(step, { text: `stale ${step}`, calls: [directory], resultOf: directoryIs('/repo/elsewhere') }),
     }[kind]();
     return { kind, ...built };
   });
@@ -2591,6 +2781,20 @@ test('a pure step is counted out of the quote and its content out of A: the snap
   const kept = keptOf(steps).filter(event => !omitted.includes(event));
   assert.equal(quote.lA, pricedChars({ left, ask, kept }) / ELIGIBLE_CTP.ascii, 'A holds the mixed request\'s own message, its other tool\'s result and the user\'s ask');
   assert.ok(kept.includes(mixed.request) && kept.includes(mixed.answers[1]));
+});
+
+test('S1 a step that reads the session state its block shows is counted out of the quote like any recall and its content out of A, and a step whose answer differs from the block is an ordinary step, kept', { skip }, async () => {
+  const kinds = ['ordinary', 'tool', 'ordinary', 'ordinary', 'ordinary', 'ordinary', 'state', 'stale', 'state'];
+  const { steps, ask, left, appended } = await secondSeal('state-recall', kinds, { turn: { tools: toolsFor('workingDirectory') }, readState: stateRead({ workingDirectory: STATE_DIRECTORY }) });
+
+  assert.deepEqual(appended.map(event => event.type), SEALED);
+  const { quote } = appended[0].data;
+  assert.deepEqual([quote.n, quote.pureN], [kinds.length + 1, 2]);
+  const [state1, stale, state2] = [steps[6], steps[7], steps[8]];
+  const omitted = [state1.request, ...state1.answers, state2.request, ...state2.answers];
+  const kept = keptOf(steps).filter(event => !omitted.includes(event));
+  assert.equal(quote.lA, pricedChars({ left, ask, kept }) / ELIGIBLE_CTP.ascii, 'A leaves out the recalls and holds the step whose answer differs');
+  assert.ok(kept.includes(stale.request) && kept.includes(stale.answers[0]));
 });
 
 test('the quote\'s steps gate reads the net steps: a range whose actual steps pass INNER_QUOTE.minSteps and whose net steps do not is not sealed, and the same range with steps that are no recall seals', { skip }, async () => {
@@ -2720,13 +2924,13 @@ function pruningRig({ files = { [SCORED_PATH]: textOfRows(SCORED_ROWS) }, held =
   return { session, seal, services, asked, taken, reads, before: session.seq };
 }
 
-test('a scored file writes only the candidate lines its tier selects: the source\'s write and B leave out the others, which stand with their text and the tier in the pruned record beside the source, the record rendered nowhere in the body, and the selector is the one taken for the committing session over the whole text and the candidate numbers', { skip }, async () => {
+test('a file scored S writes only the candidate lines S selects: the source\'s write and B leave out the others, which stand with their text and the tier in the pruned record beside the source, the record rendered nowhere in the body, and the commit\'s selector is the one taken for the committing session over the whole text and the candidate numbers', { skip }, async () => {
   const { session, seal, asked, taken, before } = pruningRig({ scores: { [SCORED_PATH]: 'S' } });
   await preStep(seal, session);
 
   const carrier = sealedCarrier(session, before);
-  assert.deepEqual(taken, [session.id]);
-  assert.deepEqual(asked, [{ resourceKey: SCORED_PATH, text: textOfRows(SCORED_ROWS), lines: ALL_SCORED, tier: 'S' }]);
+  assert.deepEqual(taken, [session.id, session.id], 'the quote and the commit each take the selector for the committing session');
+  assert.deepEqual(asked.at(-1), { resourceKey: SCORED_PATH, text: textOfRows(SCORED_ROWS), lines: ALL_SCORED, tier: 'S' }, 'the commit\'s selection');
   const { source } = carrier.data;
   assert.deepEqual(source.paths[0].write, rowsAt(SCORED_ROWS, [1, 3, 5]), 'only the selected candidates are written');
   assert.deepEqual(carrier.data.pruned, { files: [{ path: SCORED_PATH, tier: 'S', lines: rowsAt(SCORED_ROWS, [2, 4, 6]) }], skills: [] });
@@ -2759,8 +2963,8 @@ test('the commit reads each held file once and selects over the text of that rea
 
   assert.equal(files[SCORED_PATH], rewritten, 'fixture: the file changed once the commit had read it');
   assert.deepEqual(reads, [SCORED_PATH], 'one read of the file at the commit');
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0].text, textOfRows(SCORED_ROWS), 'the selection saw the text of the read, not the rewritten one');
+  assert.equal(asked.at(-1).tier, 'S', 'fixture: the last selection is the commit\'s');
+  assert.equal(asked.at(-1).text, textOfRows(SCORED_ROWS), 'the selection saw the text of the read, not the rewritten one');
   const carrier = sealedCarrier(session, before);
   assert.deepEqual(carrier.data.source.paths[0].write, rowsAt(SCORED_ROWS, [1, 3, 5]), 'the windows and the selection are of one text');
   assert.deepEqual(carrier.data.pruned.files[0].lines, rowsAt(SCORED_ROWS, [2, 4, 6]));
@@ -2796,27 +3000,47 @@ function readersOf(session, before, services) {
   };
 }
 
-test('a seal with no setting and one with `score` forced append what a consumer reads alike, the forced run alone naming its rule on its attempt record, and the score arm leaves in the list the file whose only line the mechanical rule would prune whole', { skip }, async () => {
-  const runs = [];
-  for (const pruneSetting of [undefined, 'score']) {
-    const { session, seal, services, before } = pruningRig({
-      files: { [SCORED_PATH]: textOfRows(SCORED_ROWS), [ZERO_PATH]: textOfRows(ZERO_ROWS) },
-      held: new Map([[SCORED_PATH, ALL_SCORED], [ZERO_PATH, [7]]]), touches: [SCORED_PATH, ZERO_PATH],
-      scores: { [SCORED_PATH]: 'S' }, pruneSetting,
-    });
-    await preStep(seal, session);
-    runs.push(readersOf(session, before, services));
+// A selector over a file's rows: at a threshold the candidates in line order while their rows fit it, the first that does not fit ending the fill, as the fill of a file with no tree does; at tier S the odd candidates, at any other tier every candidate.
+const rowFilling = ({ text, lines, tier, threshold }) => {
+  if (threshold === undefined) return tier === 'S' ? lines.filter(number => number % 2 === 1) : lines;
+  const rows = text.split('\n');
+  const kept = [];
+  let spent = 0;
+  for (const number of lines) {
+    spent += rows[number - 1].length;
+    if (spent > threshold) break;
+    kept.push(number);
   }
+  return kept;
+};
+// A file one of whose rows alone passes the cap.
+const WIDE_ROWS = ZERO_ROWS.map((row, at) => (at === 6 ? row.padEnd(MERGED_FILL_CAP + 1, '.') : row));
 
-  const [unset, forced] = runs;
-  for (const run of runs) assert.deepEqual([SCORED_PATH, ZERO_PATH].map(key => listsKey(run.tail.content[0].text, key)), [true, true], 'the isolated line\'s file stays in the list the model scores');
-  assert.deepEqual(unset.types, SEALED);
-  assert.deepEqual(unset.carrier.pruned, { files: [{ path: SCORED_PATH, tier: 'S', lines: rowsAt(SCORED_ROWS, [2, 4, 6]) }], skills: [] }, 'fixture: the score prunes something, so the two carriers are compared over a pruned record');
-  const { named: unsetRule, ...unsetReaders } = unset;
-  const { named: forcedRule, ...forcedReaders } = forced;
-  assert.deepEqual(forcedReaders, unsetReaders);
-  assert.equal(unsetRule, undefined, 'with no setting no rule is written');
-  assert.equal(forcedRule, 'score');
+test('M1 M3 M10 M11 a seal with no setting commits by the merged rule and names `merged` on its attempt: a file scored S keeps the lines S selects, a file scored A the lines the cap\'s fill keeps, an isolated short line of it among them, a file the cap prunes whole stands pruned under B and is still listed at the summary tail, and the quote asks the selector at the cap', { skip }, async () => {
+  const { session, seal, services, asked, before } = pruningRig({
+    files: { [SCORED_PATH]: textOfRows(SCORED_ROWS), [ARM_PATH]: textOfRows(ARM_ROWS), [ZERO_PATH]: textOfRows(WIDE_ROWS) },
+    held: new Map([[SCORED_PATH, ALL_SCORED], [ARM_PATH, ARM_HELD], [ZERO_PATH, [7]]]), touches: [SCORED_PATH, ARM_PATH, ZERO_PATH],
+    scores: { [SCORED_PATH]: 'S', [ARM_PATH]: 'A' }, select: rowFilling,
+  });
+  await preStep(seal, session);
+
+  const [attempt, , , carrier] = appendedSince(session, before);
+  assert.equal(attempt.data.pruneRule, 'merged');
+  const requestsOf = list => list.map(({ resourceKey, tier, threshold }) => `${resourceKey} ${tier ?? `cap ${threshold}`}`);
+  assert.deepEqual(requestsOf(asked.slice(0, 3)).sort(), [`${ARM_PATH} cap 600`, `${SCORED_PATH} cap 600`, `${ZERO_PATH} cap 600`].sort(), 'the quote asks once for each file, at the cap');
+  assert.deepEqual(requestsOf(asked.slice(3)).sort(), [`${ARM_PATH} cap 600`, `${SCORED_PATH} S`, `${ZERO_PATH} cap 600`].sort(), 'the commit asks at the score for the file scored S and at the cap for the others');
+  const writeOf = path => carrier.data.source.paths.find(entry => entry.path === path).write;
+  assert.deepEqual(writeOf(SCORED_PATH), rowsAt(SCORED_ROWS, [1, 3, 5]));
+  assert.deepEqual(writeOf(ARM_PATH), rowsAt(ARM_ROWS, ARM_HELD), 'the isolated line 9 is no orphan to the merged rule');
+  assert.equal(writeOf(ZERO_PATH), undefined);
+  assert.deepEqual(carrier.data.pruned, {
+    files: [
+      { path: SCORED_PATH, tier: 'S', lines: rowsAt(SCORED_ROWS, [2, 4, 6]) },
+      { path: ZERO_PATH, tier: 'B', lines: rowsAt(WIDE_ROWS, [7]) },
+    ],
+    skills: [],
+  });
+  assert.deepEqual([SCORED_PATH, ARM_PATH, ZERO_PATH].map(key => listsKey(tailOf(services.llm.calls[0]), key)), [true, true, true], 'the file the cap prunes whole stays in the list the model scores');
 });
 
 test('the mechanical arm commits by the rule whatever the model scored: reached under `split` from the checkpoint that opens the Epoch, a file scored A keeps the lines the selector chooses at S, the orphan is pruned beside the unselected, every pruned line stands under S, and a skill scored N is pruned as before', { skip }, async () => {
@@ -2880,11 +3104,11 @@ const pricedArm = lines => renderCarried({
 // The quote's members that do not read B.
 const ARM_QUOTE_UNPRICED = ['n', 'pureN', 'lA', 'cEst', 'cRatio', 'fee', 'kappa', 'preset'];
 
-test('the mechanical quote prices the B of the lines the rule leaves and the score arm\'s unpruned B: with the request and every other input alike, a held file\'s isolated line and the lines the selector drops at S fall out of the estimate, and a skill a later score of N would prune stays in it', { skip }, async () => {
+test('the mechanical quote prices the B of the lines the rule leaves, the merged quote that of the lines its cap\'s fill keeps, which here is every held line: with the request and every other input alike, a held file\'s isolated line and the lines the selector drops at S fall out of the mechanical estimate, and a skill a later score of N would prune stays in both', { skip }, async () => {
   const quoteOf = async (pruneSetting) => {
     const { session, seal, services, before } = pruningRig({
       files: { [ARM_PATH]: textOfRows(ARM_ROWS) }, held: new Map([[ARM_PATH, ARM_HELD]]), skills: new Map([['tdd', 'TDD body']]),
-      touches: [ARM_PATH, 'skill:tdd'], scores: { 'skill:tdd': 'N' }, pruneSetting,
+      touches: [ARM_PATH, 'skill:tdd'], scores: { 'skill:tdd': 'N' }, select: rowFilling, pruneSetting,
     });
     await preStep(seal, session);
     const [attempt, , , carrier] = appendedSince(session, before);
@@ -2895,7 +3119,7 @@ test('the mechanical quote prices the B of the lines the rule leaves and the sco
   const unset = await quoteOf(undefined);
   const mechanical = await quoteOf('mechanical');
 
-  assert.equal(unset.quote.bEst, pricedArm(ARM_HELD), 'with no setting the quote prices every held line');
+  assert.equal(unset.quote.bEst, pricedArm(ARM_HELD), 'with no setting the quote prices every held line the cap\'s fill keeps');
   assert.equal(mechanical.quote.bEst, pricedArm([1, 3, 15, 17]), 'the mechanical quote leaves out the orphan 9 and the lines the selector does not keep at S, and the skill stays');
   assert.deepEqual(mechanical.pruned.skills, [{ name: 'tdd' }], 'fixture: the seal prunes the skill the quote prices');
   for (const member of ARM_QUOTE_UNPRICED) assert.deepEqual(mechanical.quote[member], unset.quote[member], member);

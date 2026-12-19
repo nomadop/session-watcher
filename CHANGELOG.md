@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.2 (2026-12-19) — Inner Mode prunes with one merged arm, and state reads count as recall
+
+### DSH plugin
+
+- **A seal writes new lines by the formal and summary scores together** — the merged prune arm replaces the score arm and is the default. Lines `B`, `A` or without a valid score are written up to a fixed fill threshold, and a line left out earlier is written again only where both the held Resource Score and the summary call's score keep it. [What a seal does](https://nomadop.github.io/session-watcher/docs/dsh/#what-a-seal-does) describes the selection.
+- **Reading session state back counts as recall** — a read whose answer equals the current Session state block of its context epoch settles as recall, wide `git` reads included, and a system prompt section tells the model to take those values from the block while Inner Mode is on.
+- **Pure recall requests are priced as ordinary calls** — estimated growth uses the expected share of recall requests. [Recalling what a seal replaced](https://nomadop.github.io/session-watcher/docs/dsh/#recalling-what-a-seal-replaced) describes the rule.
+- **A handoff summary stops where the handoff began** — the pause summary covers the unsealed source ahead of the handoff's start, and an auxiliary call's surface ends there. A source with nothing ahead of that point is not summarized.
+- **Handoffs keep none of their own skills** — the harness's canonical skill name decides, Claude Code's namespaced names included.
+- **A revived session rebuilds its watcher entry** — a revival that drops unapplied live events says so.
+- **An unreadable surface is reported once per period** — `inner_surface_unavailable` no longer repeats within one unreadable period of a session.
+- **The restart reminder's budget counts a call once its step has ended or a later step has started** — [The restart reminder under the mode](https://nomadop.github.io/session-watcher/docs/dsh/#the-restart-reminder-under-the-mode) describes the budget.
+
 ## 0.13.1 (2026-12-18) — The host gates prepared handoffs, and calibration looks past seal rebounds
 
 ### DSH plugin and Claude Code

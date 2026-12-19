@@ -18,7 +18,7 @@ import { HISTORY_GREP_WORDS, assertHistoryGrepArgs, queryLiteralsOf } from '../.
 import { HISTORY_LOCATE_WORDS } from '../../lib/history-locate.js';
 import { HISTORY_TOPICS_WORDS, assertHistoryTopicsArgs } from '../../lib/history-topics.js';
 import { createDshTurnRecovery } from '../../lib/harness/dsh/turn-recovery.js';
-import { handoffPhaseOf } from './handoff-gate.js';
+import { handoffPhaseOf } from './handoff-phase.js';
 import { titleRenameFailed, writeDiagnostic } from './watcher-table.js';
 
 const OUTPUT = {

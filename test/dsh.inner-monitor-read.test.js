@@ -436,6 +436,39 @@ test('the result of a question a carrier names in `verbatimSeqs` is no user slot
   assert.deepEqual((await access.rows(id)).attempts.map(row => row.slotWarnings), [undefined, { [step[0].seq]: ['verbatim-recall'] }]);
 });
 
+// ── The warning on the first request after a seal that reads state ──────────────────────────────────────────
+
+// The warnings the second seal keeps of the first request after the first, which asks `calls` (`{ name, arguments }`).
+function stateWarnings(...calls) {
+  const first = eventsOfSeal(sealOf());
+  const step = dispatchedStep(calls.map((call, at) => ({ id: `state-${at}`, ...call })), { step: 2 });
+  const second = sealSteps(step);
+  return fold([...first, ...step, ...second]).attempts[1].slotWarnings?.[step[0].seq];
+}
+const shell = command => ({ name: 'bash', arguments: JSON.stringify({ command }) });
+
+test('a shell call of the wide git shape warns the first request after a seal as a state check alone and as a state check among other calls (S2)', { skip }, () => {
+  const wide = shell('cd x && git -C y log -5 --oneline');
+  assert.deepEqual(stateWarnings(wide), ['state-check']);
+  assert.deepEqual(stateWarnings(wide, { name: 'read', arguments: '{}' }), ['state-mixed']);
+});
+
+test('an explicit write shape of git config is no state warning (S2)', { skip }, () => {
+  assert.equal(stateWarnings(shell('git config set -- user.name --list')), undefined);
+});
+
+test('a native state read and write keep their warnings, a listing of descendants among the reads (S2)', { skip }, () => {
+  const tool = (name, input) => ({ name, arguments: JSON.stringify(input) });
+  assert.deepEqual(stateWarnings(tool('working_directory', {})), ['state-check']);
+  assert.deepEqual(stateWarnings(tool('list_agents', { scope: 'descendants' })), ['state-check']);
+  assert.deepEqual(stateWarnings(tool('working_directory', { cd: '/repo' })), ['state-write']);
+  assert.deepEqual(stateWarnings(tool('todo_write', { todos: [] })), ['state-write']);
+});
+
+test('the persisted projection stateVersion is bumped past the one that held the narrow git identification (S2)', { skip }, () => {
+  assert.ok(projection.stateVersion > 26);
+});
+
 // ── The main calls around a committed seal ───────────────────────────────────────────────────────────────
 
 // Attempts of every kind in one log: sealed, failed after a call, cancelled with no call, a call that names no attempt, and one still waiting for a terminal fact.

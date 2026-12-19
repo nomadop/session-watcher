@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  emptyTable, fingerprintsOf, isTable, noteCarrier, noteRead as noteReadOf, prunedCountOf, readOf as readFingerprintsOf, shareOf as shareFingerprintsOf, skillSealOf, skillStateOf,
+  emptyTable, fingerprintsOf, isTable, lineStateOf, noteCarrier, noteRead as noteReadOf, prunedCountOf, readOf as readFingerprintsOf, shareOf as shareFingerprintsOf, skillSealOf, skillStateOf,
 } from '../lib/carrier-state-table.js';
 import { fingerprintOf, normalizeLine } from '../lib/line-align.js';
 
@@ -102,6 +102,19 @@ modal('a skill takes the state of the latest carrier that named it: written carr
   assert.equal(skillStateOf(table, 'lint'), 'carried', 'written and pruned by one carrier');
   assert.equal(skillStateOf(tableOf([write, cut]), 'tidy'), 'pruned', 'written, then pruned');
   assert.equal(skillStateOf(table, 'other'), undefined, 'a name no carrier named');
+});
+
+// M7 of the merged prune arm (`docs/superpowers/plans/2026-12-19-merged-prune-arm.md`): a candidate line is a reread line where its fingerprint under the entry's path is `pruned`; this is the state source it reads.
+modal('lineStateOf answers the state of one fingerprint under one resource: pruned, carried, or none where no carrier named it there', (tableOf) => {
+  const table = tableOf([fact({ written: [file(A, 'w1')], pruned: { files: [file(A, 'p1'), file(B, 'p2')] } })]);
+  const [p1, p2, w1, never] = fingerprintsOf(['p1', 'p2', 'w1', 'never']);
+
+  assert.equal(lineStateOf(table, A, p1), 'pruned');
+  assert.equal(lineStateOf(table, A, w1), 'carried');
+  assert.equal(lineStateOf(table, A, never), undefined, 'a line no carrier named');
+  assert.equal(lineStateOf(table, A, p2), undefined, 'a line of b.js is no state of a.js');
+  assert.equal(lineStateOf(table, C, p1), undefined, 'a resource no carrier named');
+  assert.equal(lineStateOf(emptyTable(), A, p1), undefined);
 });
 
 modal('a skill and a file never share a state, and a carrier that names no resource leaves the table as it was', (tableOf, wire) => {

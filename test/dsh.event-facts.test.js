@@ -12,7 +12,7 @@ import {
 
 // The facts of an event that is none of the kinds a fact names, with `rest` set; `owner` is the event's own turn and step.
 const fact = (event, rest = {}) => ({
-  system: false, header: false, marker: null, epoch: false, step: null, owner: { turn: event.data?.turn, step: event.data?.step }, assistant: false, answer: false, skeletonCall: null, summarized: false, walletAlert: null, gateVerdict: null, autoEntry: false, prepareCall: null, ready: null, succeeded: null, pruned: null, ...rest,
+  system: false, header: false, marker: null, epoch: false, step: null, owner: { turn: event.data?.turn, step: event.data?.step }, assistant: false, answer: false, skeletonCall: null, summarized: false, walletAlert: null, gateVerdict: null, autoEntry: false, handoffLoad: false, userInput: event.type === 'user/message' && event.data?.source?.kind === 'user', handoffGesture: false, injection: event.type === 'user/message' && event.data?.source?.kind !== 'user', prepareCall: null, ready: null, succeeded: null, pruned: null, ...rest,
 });
 const factOf = (event, rest) => [eventFactOf(event), fact(event, rest)];
 
@@ -254,6 +254,39 @@ test('the auto handoff\'s entry is a fact of a user/message alone and is no mark
   assert.equal(eventFactOf({ ...reply, data: { ...reply.data, message: { ...reply.data.message, source } } }).autoEntry, false);
   assert.equal(eventFactOf({ ...result, data: { ...result.data, message: { ...result.data.message, source } } }).autoEntry, false);
   assert.equal(eventFactOf(userMessage({ text: 'hello' })).autoEntry, false);
+});
+
+test('the load of the handoff skill is a fact of the user\'s slash invocation and of the model\'s skill call, and of no other skill, tool or message', () => {
+  const slash = userMessage({ text: '<skill_content name="sw-handoff">', kind: 'skill-invocation', name: 'sw-handoff', form: 'instructions' });
+  assert.deepEqual(...factOf(slash, { handoffLoad: true }));
+  assert.equal(eventFactOf(userMessage({ text: 'x', kind: 'skill-invocation', name: 'tidy', form: 'instructions' })).handoffLoad, false, 'another skill');
+  assert.equal(eventFactOf(userMessage({ text: 'sw-handoff', name: 'sw-handoff' })).handoffLoad, false, 'a message of another source kind');
+
+  const call = assistantMessage({ toolCalls: [{ id: 'c1', name: 'skill', arguments: '{"name":"sw-handoff"}' }] });
+  assert.equal(eventFactOf(call).handoffLoad, true);
+  assert.equal(eventFactOf(assistantMessage({ toolCalls: [{ id: 'c0', name: 'read', arguments: '{}' }, { id: 'c1', name: 'skill', arguments: '{"name":"sw-handoff"}' }] })).handoffLoad, true, 'among other calls of its step');
+  assert.equal(eventFactOf(assistantMessage({ toolCalls: [{ id: 'c1', name: 'skill', arguments: '{"name":"tidy"}' }] })).handoffLoad, false, 'another skill');
+  assert.equal(eventFactOf(assistantMessage({ toolCalls: [{ id: 'c1', name: 'read', arguments: '{"name":"sw-handoff"}' }] })).handoffLoad, false, 'another tool');
+  assert.equal(eventFactOf(assistantMessage({ toolCalls: [{ id: 'c1', name: 'skill', arguments: 'not json' }] })).handoffLoad, false, 'arguments that are no JSON');
+  assert.equal(eventFactOf(toolCall({ callId: 'c1', name: 'skill', arguments: '{"name":"sw-handoff"}' })).handoffLoad, false, 'the logged call is the call of the message that holds it');
+});
+
+test('a user\'s own message that is the handoff skill\'s command and its arguments alone is its gesture, and a message the harness injected beside it is an injection, which the user\'s own and the model\'s are not', () => {
+  assert.deepEqual(...factOf(userMessage({ text: '/sw-handoff' }), { handoffGesture: true }));
+  assert.equal(eventFactOf(userMessage({ text: '  /sw-handoff next: keep the tests\n' })).handoffGesture, true, 'the command with arguments');
+  for (const text of ['before the work is done, /sw-handoff please', '/sw-handoff\nthen the rest of the task', '/sw-handoffs', 'see /sw-handoff']) assert.equal(eventFactOf(userMessage({ text })).handoffGesture, false, text);
+  assert.equal(eventFactOf(userMessage({ text: '/tidy' })).handoffGesture, false, 'another skill');
+  const attached = userMessage({ text: '/sw-handoff' });
+  for (const block of [{ type: 'image', attachment: {} }, { type: 'file', attachment: {} }]) {
+    attached.data.content.push(block);
+    assert.equal(eventFactOf(attached).handoffGesture, false, `a message that carries ${block.type} content is the task's own`);
+    attached.data.content.pop();
+  }
+  assert.equal(eventFactOf(userMessage({ text: '/sw-handoff', kind: 'agent-message' })).handoffGesture, false, 'a gesture only a user\'s own message makes');
+  assert.equal(eventFactOf(userMessage({ text: 'x', kind: 'skill-catalog' })).injection, true);
+  assert.equal(eventFactOf(userMessage({ text: 'x' })).injection, false);
+  assert.equal(eventFactOf(assistantMessage({ text: '/sw-handoff' })).handoffGesture, false);
+  assert.equal(eventFactOf(assistantMessage({ text: 'x' })).userInput, false);
 });
 
 test('the pause and the handoff\'s preparation name the tools the host registers', () => {

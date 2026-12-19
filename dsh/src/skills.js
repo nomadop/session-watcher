@@ -1,6 +1,7 @@
 // dsh/src/skills.js — the session watcher's skills, registered from the `SKILL.md` files under the directory the host is handed.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { HANDOFF_SKILL } from '../../lib/harness/dsh/event-facts.js';
 
 /**
  * The `key: value` lines of the `---` fenced block that opens `text`, each value trimmed and stripped of one pair of enclosing quotes, and the text after the block's closing fence.
@@ -28,9 +29,6 @@ export function registerSkills(ctx, { skillsDir }) {
     });
   }
 }
-
-/** The skill whose directory holds the auto handoff's instructions beside the manual skill's. */
-const HANDOFF_SKILL = 'sw-handoff';
 
 /**
  * The text of the auto handoff's entry: the body of `AUTO.md` in the manual skill's own directory under `skillsDir`, behind the absolute path of that directory, which the instructions' relative resources (`NOTES.md`, `SUMMARY.md`) resolve against. The file is read at each call, and a read that fails throws.

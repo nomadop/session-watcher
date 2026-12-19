@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimes
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { GIT_STATE_ITEM, GIT_STATUS_LINE_LIMIT, readGitState } from '../lib/inner-seal/git-state.js';
+import { GIT_STATE_ITEM, GIT_STATUS_LINE_LIMIT, gitStateValueOf, readGitState } from '../lib/inner-seal/git-state.js';
 
 let root;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'sw-git-state-')); });
@@ -176,4 +176,47 @@ test('the repository\'s own config does not get a program run by the read: a `co
   git(cwd, 'config', 'core.fsmonitor', hook);
   assert.deepEqual((await readGitState({ cwd })).split('\n')[0], '## main');
   assert.equal(existsSync(marker), false);
+});
+
+// The answer rules of the strict reading (S7): what a shell call's output stands for as the block's git value. Which commands are a read of git state is the identification of `test/inner-seal.git-state-warning.test.js`, and the recall judge alone compares the value with the block.
+const COMMAND = 'git status -sb && git log -1 --oneline';
+const complete = output => ({ output, complete: true });
+
+test('the candidate value of a complete answer is its output less one final line break, and no more (S7)', () => {
+  assert.equal(gitStateValueOf(COMMAND, complete('## main\nabc1234 subject\n')), '## main\nabc1234 subject');
+  assert.equal(gitStateValueOf(COMMAND, complete('## main\nabc1234 subject')), '## main\nabc1234 subject', 'no break to cut');
+  assert.equal(gitStateValueOf(COMMAND, complete('## main\nabc1234 subject\n\n')), '## main\nabc1234 subject\n', 'one break only, the rest is output');
+});
+
+test('an answer that is not the whole original output of a command that ran to its end has no candidate: evidence that is not complete, or an output that is no text (S7)', () => {
+  assert.equal(gitStateValueOf(COMMAND, { output: '## main\nabc1234 subject\n', complete: false }), null);
+  assert.equal(gitStateValueOf(COMMAND, { output: '## main\nabc1234 subject\n' }), null);
+  assert.equal(gitStateValueOf(COMMAND, complete(undefined)), null);
+});
+
+test('where the first segment of the command is `pwd`, the first line of the output is the line it printed and is no part of the candidate; a `pwd` line alone leaves none (S7)', () => {
+  assert.equal(gitStateValueOf(`pwd && ${COMMAND}`, complete('/ws/repo\n## main\nabc1234 subject\n')), '## main\nabc1234 subject');
+  assert.equal(gitStateValueOf(`pwd; ${COMMAND}`, complete('/ws/repo\n## main\nabc1234 subject\n')), '## main\nabc1234 subject', 'the first segment, however it is joined to the next');
+  assert.equal(gitStateValueOf(`cd repo && pwd && ${COMMAND}`, complete('/ws/repo\n## main\nabc1234 subject\n')), '/ws/repo\n## main\nabc1234 subject', 'a `pwd` that is not the first segment is cut from nothing');
+  assert.equal(gitStateValueOf(`pwd && ${COMMAND}`, complete('/ws/repo\n')), null, 'the `pwd` line and nothing else');
+});
+
+test('an output with nothing in it has no candidate (S7)', () => {
+  assert.equal(gitStateValueOf(COMMAND, complete('')), null);
+  assert.equal(gitStateValueOf(COMMAND, complete('\n')), null);
+});
+
+test('the candidate of a shell command\'s real output is the git state the read makes of the same repository, clean, changed and behind a `pwd`, and a lone status or log is a candidate that is not the block\'s value (S7)', async () => {
+  const cwd = repository();
+  const run = command => execFileSync('sh', ['-c', command], { cwd, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
+  const valueOf = command => gitStateValueOf(command, { output: run(command), complete: true });
+
+  assert.equal(valueOf('git status --short --branch && git log -1 --oneline'), await readGitState({ cwd }));
+  write(cwd, 'a.txt', 'changed\n');
+  write(cwd, 'new.txt');
+  const expected = await readGitState({ cwd });
+  assert.equal(valueOf('git status -sb && git log -1 --oneline'), expected);
+  assert.equal(valueOf('pwd && git status -sb && git log -1 --oneline'), expected);
+  assert.notEqual(valueOf('git status -sb'), expected);
+  assert.equal(valueOf('git log -1 --oneline'), headOf(cwd));
 });

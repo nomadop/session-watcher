@@ -9,7 +9,8 @@ import { createInnerMonitor } from '../dsh/src/inner-monitor.js';
 import { INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE } from '../dsh/src/inner-seal.js';
 import { createSessionCall, streamSessionCall } from '../dsh/src/session-call.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
-import { assistantMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
+import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
+import { assistantMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall, toolResult, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const SESSION_LIB = 'packages/core/session/lib/index.js';
@@ -167,14 +168,14 @@ test('a request that cannot be sent is dispatched and then rejects with the erro
 });
 
 // The host's production entry over a real monitor, its records kept in order as the log would hold them.
-function entryOver(llm) {
+function entryOver(llm, readSession) {
   const records = [];
   const published = [];
   const monitor = createInnerMonitor({
     appendPluginRecord: (session, type, data) => (records.push({ seq: records.length + 1, type, data }), records.length),
     publish: sessionId => published.push(sessionId),
   });
-  return { records, published, monitor, sessionCall: createSessionCall({ llm, kit: kitOf(), monitor }) };
+  return { records, published, monitor, sessionCall: createSessionCall({ llm, kit: kitOf(), monitor, readSession }) };
 }
 
 test('a call of any caller that settles nothing is left whole by the entry: its attempt, its call with the stream and an end that says it completed, and no entry in flight', { skip }, async () => {
@@ -209,4 +210,126 @@ test('the entry closes a call it could not finish as failed, a stream that threw
   await assert.rejects(unsent.sessionCall({ session, index, selection: SELECTION, tailText: 'x', purpose: 'a-third-caller', signal: new AbortController().signal }), /no route/);
   assert.deepEqual(unsent.records.map(({ type }) => type), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE]);
   assert.deepEqual([unsent.records[1].data.outcome, unsent.records[1].data.reason], ['failed', 'no route']);
+});
+
+// ── The surface of a call stops where a handoff begins ──────────────────────────────────────────────────────
+
+// A log of a work turn with a read answered in its first step, and then a handoff begun in the shape `begin` names and its skeleton fetched and answered with success. `auto`: the entry message; `slash`: the user's message that is the gesture alone, the harness's injection beside it and the skill's instructions after them; `mixed`: the same where the gesture stands in the user's own words about the task; `call`: the model's skill call batched with a read, both answered; `bare`: the skeleton alone. `startSeq` is the event the handoff begins with.
+function handoffLog(begin) {
+  const header = requestHeader();
+  const read = toolCall({ callId: 'read-1', name: 'read' });
+  const work = [
+    systemMessage(), turnStart(), userMessage({ text: 'first request' }), stepStart(),
+    { ...header, data: { ...header.data, header: { ...header.data.header, tools: TOOLS } } },
+    assistantMessage({ text: 'work reply', toolCalls: [{ id: 'read-1', name: 'read' }] }), read,
+    { ...toolResult({ callId: 'read-1', text: 'file text' }), sourceEventSeqs: [read.seq] }, stepEnd(),
+  ];
+  const handoff = [];
+  let step = 2;
+  let start;
+  if (begin === 'auto') handoff.push(start = userMessage({ text: 'handoff entry', kind: AUTO_HANDOFF_KIND }));
+  if (begin === 'slash' || begin === 'mixed') {
+    const said = userMessage({ text: begin === 'slash' ? '/sw-handoff next: keep the tests' : 'keep working on the task, and /sw-handoff when done' });
+    const invocation = userMessage({ text: 'skill body', kind: 'skill-invocation', name: 'sw-handoff', form: 'instructions' });
+    handoff.push(said, userMessage({ text: 'the catalog', kind: 'skill-catalog' }), invocation);
+    start = begin === 'slash' ? said : invocation;
+  }
+  if (begin === 'call') {
+    const load = assistantMessage({ text: 'loading', toolCalls: [{ id: 'skill-1', name: 'skill', arguments: '{"name":"sw-handoff"}' }, { id: 'read-2', name: 'read' }], step });
+    const loadCall = toolCall({ callId: 'skill-1', name: 'skill', arguments: '{"name":"sw-handoff"}', step });
+    const readCall = toolCall({ callId: 'read-2', name: 'read', step });
+    const loaded = { ...toolResult({ callId: 'skill-1', text: 'skill body', step }), sourceEventSeqs: [loadCall.seq] };
+    const second = { ...toolResult({ callId: 'read-2', text: 'second file', step }), sourceEventSeqs: [readCall.seq] };
+    handoff.push(stepStart({ step }), start = load, loadCall, readCall, loaded, second, stepEnd({ step }));
+    step += 1;
+  }
+  const skeleton = assistantMessage({ text: 'fetching', toolCalls: [{ id: 'skel-1', name: 'get_turn_skeleton' }], step });
+  const logged = toolCall({ callId: 'skel-1', name: 'get_turn_skeleton', step });
+  handoff.push(stepStart({ step }), skeleton, logged, { ...toolResult({ callId: 'skel-1', text: 'the skeleton', step }), sourceEventSeqs: [logged.seq] }, stepEnd({ step }));
+  const events = [...work, ...handoff];
+  const session = sessionPackage.Session.create(
+    'handoff-call', sessionLog(events), { version: 4, id: 'handoff-call', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0,
+  );
+  const all = session.snapshotEvents();
+  return { session, index: new Map(all.map(event => [event.seq, eventFactOf(event)])), events: all, startSeq: events.indexOf(start ?? skeleton) };
+}
+
+const textOf = message => message.content.map(block => block.text ?? block.name ?? '').join('|');
+// The ids of the calls in `messages` and of the results, each side alone, which the pairing is judged by.
+const idsOf = messages => ({
+  calls: messages.flatMap(message => message.content.filter(block => block.type === 'tool-call').map(block => block.id)),
+  results: messages.filter(message => message.role === 'tool').map(message => message.toolCallId),
+});
+const WORK = ['You are a coding agent.', 'first request', 'work reply|read', 'file text'];
+
+test('a call during a handoff\'s pause sees the surface only up to where the handoff began, whichever way it began, with the calls ahead of it paired with their results, and the cut it recorded is the one it sent', { skip }, async () => {
+  // A gesture that stands in the user\'s own words about the task is part of that task: the handoff begins at the instructions the host injects, and the message stays.
+  const kept = { mixed: [...WORK, 'keep working on the task, and /sw-handoff when done', 'the catalog'] };
+  for (const begin of ['auto', 'slash', 'mixed', 'call', 'bare']) {
+    const { session, index, events, startSeq } = handoffLog(begin);
+    const full = session.deriveMessages();
+    const sent = [];
+    const { records, sessionCall } = entryOver({ stream(options) { sent.push(options); return chunks(...reply('ok'), USAGE, FINISH_STOP); } });
+    const claimed = { role: 'user', content: [{ type: 'text', text: 'a message the step took' }] };
+
+    await sessionCall({ session, index, selection: SELECTION, tailText: 'Score the bucket.', purpose: PURPOSE, signal: new AbortController().signal, claimedMessages: [claimed], events });
+
+    const history = sent[0].messages.slice(0, -2);
+    assert.deepEqual(history, full.slice(0, history.length), `${begin}: a strict prefix of the whole surface`);
+    assert.deepEqual(history.map(textOf), kept[begin] ?? WORK, `${begin}: the work, its read answered, and nothing of the handoff`);
+    const { calls, results } = idsOf(history);
+    assert.deepEqual([calls, results], [['read-1'], ['read-1']], `${begin}: every call ahead of the cut has its result and every result its call`);
+    assert.deepEqual(sent[0].messages.slice(-2).map(textOf), ['a message the step took', 'Score the bucket.']);
+    assert.deepEqual(sent[0].tools, TOOLS);
+    assert.deepEqual(sent[0].toolHistory, session.toolHistory());
+    if (begin === 'call') assert.equal(full.some(message => message.role === 'tool' && message.toolCallId === 'read-2'), true, 'the batch\'s other result is on the surface the cut leaves behind');
+    // The records the monitor persisted: the request's count of messages and the log position the history ends at.
+    const [attempt, call] = records;
+    assert.equal(attempt.data.request.messages.count, history.length + 1, `${begin}: the attempt record counts what was sent`);
+    assert.equal(call.data.input.throughSeq, startSeq - 1, `${begin}: the call record ends the history before the handoff's start`);
+  }
+});
+
+test('a call over a session with no pause sends the whole surface and records the whole log as its history, and reads no event of the log', { skip }, async () => {
+  const { session, index } = loggedSession();
+  const calls = [];
+  const readSession = async () => { throw new Error('no read is wanted'); };
+  const { records, sessionCall } = entryOver({ stream(options) { calls.push(options); return chunks(...reply('ok'), USAGE, FINISH_STOP); } }, readSession);
+
+  await sessionCall({ session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal });
+
+  assert.deepEqual(calls[0].messages.slice(0, -1), session.deriveMessages());
+  assert.equal(records[1].data.input.throughSeq, session.seq - 1);
+});
+
+test('the events a cut projects from are the caller\'s own read when it gives one and a read of the session\'s log otherwise, and a read that holds no event of a surface node, or fails, is a request that is never dispatched', { skip }, async () => {
+  const { session, index, events } = handoffLog('auto');
+  const dispatched = [];
+  const llm = { stream(options) { dispatched.push(options); return chunks(...reply('ok'), USAGE, FINISH_STOP); } };
+  const call = (extra) => streamSessionCall({ llm, session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), ...extra });
+  const read = [];
+
+  await call({ readSession: async (id) => { read.push(id); return { events }; } });
+  assert.deepEqual(read, ['handoff-call'], 'the session\'s own log is read once, by its id');
+  await call({ events, readSession: async () => { throw new Error('the caller\'s read is the one'); } });
+  assert.equal(dispatched.length, 2);
+
+  await assert.rejects(call({ events: events.filter(event => event.seq !== 2) }), /holds no event 2 of its surface/u);
+  await assert.rejects(call({ readSession: async () => { throw new Error('the store is gone'); } }), /the store is gone/u);
+  await assert.rejects(call({}), /no event read was given/u);
+  assert.equal(dispatched.length, 2, 'nothing was dispatched for a request that could not be built');
+
+  const entry = (readSession, extra) => {
+    const sent = [];
+    const { records, sessionCall } = entryOver({ stream(options) { sent.push(options); return chunks(...reply('ok'), USAGE, FINISH_STOP); } }, readSession);
+    return { sent, records, run: () => sessionCall({ session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, ...extra }) };
+  };
+  for (const [label, built, rejection] of [
+    ['an event the read lacks', entry(async () => ({ events: events.filter(event => event.seq !== 2) })), /holds no event 2 of its surface/u],
+    ['a read that fails', entry(async () => { throw new Error('the store is gone'); }), /the store is gone/u],
+  ]) {
+    await assert.rejects(built.run(), rejection, label);
+    assert.equal(built.sent.length, 0, `${label}: the stream was never called`);
+    assert.deepEqual(built.records, [], `${label}: no attempt, call or end is recorded for a request that could not be built`);
+  }
 });

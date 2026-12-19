@@ -54,6 +54,12 @@ const FILES_ONLY = { paths: HELD.paths, skills: new Map() };
 const SKILLS_ONLY = { paths: new Map(), skills: HELD.skills };
 const tailOf = (held, cwd = '/repo') => planSummary([user('hi')], held, cwd).tailText;
 
+test('the summary\'s tail opens by telling the model the harness sent it and that no step above it is to go on, and does not end its format paragraph on an answer-in-text instruction (the user\'s ruling on the tail)', () => {
+  const tail = tailOf(NO_HELD);
+  assert.equal(tail.startsWith('Context checkpoint, sent by the harness and not by the user. Do not continue the work, including any step a skill or protocol above has under way, and call no tool. Write concise continuity notes'), true);
+  assert.equal(tail.includes('Answer in text, without calling a tool.'), false);
+});
+
 test('the held files are one line each as the shared list writes them, with no column, and the held skills follow as `skill:` lines: the very keys the model answers its scores under', () => {
   const held = { paths: new Map([['/repo/lib/a.js', [1]], ['/repo/b.js', [3]], ['/elsewhere/c.js', [2]]]), skills: new Map([['tdd', 'body'], ['code-review', 'body']]) };
   const { files, skills } = renderResourceList([...held.paths.keys(), 'skill:tdd', 'skill:code-review'].map(key => ({ key })), { cwd: '/repo' });

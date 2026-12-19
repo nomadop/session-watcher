@@ -306,14 +306,14 @@ test('an overlapping partial read extends the coverage without re-counting the l
 });
 
 // A skill launched in the session: its resident total is a resource of its own, at N until scored.
-function skillLaunch(name) {
+function skillLaunch(name, tag = 'xs') {
   return [
     assistantToolUse({
-      uuid: 'xs0', messageId: 'xsm0', toolUseId: 'xst0', name: 'Skill', input: { skill: name }, timestamp: ts(3),
+      uuid: `${tag}0`, messageId: `${tag}m0`, toolUseId: `${tag}t0`, name: 'Skill', input: { skill: name }, timestamp: ts(3),
       model: 'deepseek-v4-pro', usage: usage({ input: 40, output: 30, cacheRead: 64000 }),
     }),
-    toolResult({ uuid: 'xsr0', parentUuid: 'xs0', toolUseId: 'xst0', content: `Launching skill: ${name}` }),
-    skillPayloadRow({ uuid: 'xsr1', parentUuid: 'xsr0', sourceToolUseID: 'xst0', text: `Base directory for this skill: /skills/${name}\n\n# ${name}\n\n${'content '.repeat(60)}`, timestamp: ts(3) }),
+    toolResult({ uuid: `${tag}r0`, parentUuid: `${tag}0`, toolUseId: `${tag}t0`, content: `Launching skill: ${name}` }),
+    skillPayloadRow({ uuid: `${tag}r1`, parentUuid: `${tag}r0`, sourceToolUseID: `${tag}t0`, text: `Base directory for this skill: /skills/${name}\n\n# ${name}\n\n${'content '.repeat(60)}`, timestamp: ts(3) }),
   ];
 }
 
@@ -327,6 +327,28 @@ test('a skill is kept when it is scored at A and not before, and the handoff rea
     const scored = await (await prepareRoute(port, { summary: 'Skills scored' })).json();
     assert.deepEqual((await loadRoute(port, scored.load_token)).skills_to_keep, ['tdd']);
   }, { extraEntries: skillLaunch('tdd') });
+});
+
+// Claude Code names a plugin's skill by its plugin: the handoff's own skills are `session-watcher:sw-handoff` and `session-watcher:sw-load` in its log, and another plugin's skill of the same bare name is no skill of the handoff.
+test('no handoff keeps the skills of this plugin under their Claude Code names at any tier, nor counts their tokens, while a skill of another plugin of the same bare name is kept', async () => {
+  const own = ['session-watcher:sw-handoff', 'session-watcher:sw-load', 'sw-handoff'];
+  const kept = ['tdd', 'other-plugin:sw-handoff'];
+  await withServer(async (port, watcher) => {
+    watcher.applyScores(Object.fromEntries(kept.map(name => [`skill:${name}`, 'A'])));
+    const control = await (await prepareRoute(port, { summary: 'Skills the handoff may keep' })).json();
+    assert.ok(control.kept_tokens > 0);
+
+    watcher.applyScores(Object.fromEntries(own.map(name => [`skill:${name}`, 'A'])));
+    // The exclusion is the rule's alone only while each native candidate stands at A and contributes: a rejected score or a lost or renamed candidate would leave the names out for another reason.
+    const rows = new Map(watcher.getBucketData().skills.map(row => [row.name, row]));
+    for (const name of own) {
+      assert.equal(watcher.scoreCandidates().find(({ key }) => key === `skill:${name}`)?.tier, 'A', name);
+      assert.ok(rows.get(name)?.bContribution > 0, name);
+    }
+    const scored = await (await prepareRoute(port, { summary: 'Skills scored at A' })).json();
+    assert.deepEqual((await loadRoute(port, scored.load_token)).skills_to_keep.sort(), [...kept].sort());
+    assert.equal(scored.kept_tokens, control.kept_tokens);
+  }, { extraEntries: [...own, ...kept].flatMap((name, at) => skillLaunch(name, `xs${at}`)) });
 });
 
 test('POST prepare with a load_token revises from the tiers and keeps what it is not passed', async () => {

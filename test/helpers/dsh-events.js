@@ -61,12 +61,12 @@ export function turnEnd({ turn = 1, reason = { kind: 'completed' } } = {}) {
  * An appended `user/message`, whose `data` is the message itself: `{ content, source: { kind, form? }, role: 'user',
  * id }`, the content one text block when `text` is given and empty otherwise.
  */
-export function userMessage({ text, kind = 'user', form } = {}) {
+export function userMessage({ text, kind = 'user', form, name } = {}) {
   const { seq, time } = stamp();
   return {
     type: 'user/message', seq, time,
     data: {
-      content: textBlocks(text), source: { kind, ...(form === undefined ? {} : { form }) }, role: 'user',
+      content: textBlocks(text), source: { kind, ...(name === undefined ? {} : { name }), ...(form === undefined ? {} : { form }) }, role: 'user',
       id: messageId(seq),
     },
     surfaceOp: 'append',

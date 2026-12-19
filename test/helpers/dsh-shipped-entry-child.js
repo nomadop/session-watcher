@@ -661,13 +661,16 @@ const SCENARIOS = {
   // A page that read the mode unavailable and no attempts before the session's instance existed, over a table entry the persisted listing had already made and a stored log that has started no turn, is signalled by the instance's announcement: the events stream carries the id, and the mode and the idle session's recorded attempt read, with no summary request behind them.
   async 'created-recovery'() {
     const id = 's-recover';
+    // The stored log has started no turn; once the instance is held, the query reads its log as the session query service does.
+    let held;
     const rig = await mountShipped({
       withRealRegistry: true,
       provided: { fs: fakeFs(), attachments: attachmentsDouble(), tokenMeter: fakeTokenMeter() },
       listSessions: async () => [{ header: { version: 4, id, createdAt: 1, isSeeded: false, cwd: process.env.TMPDIR }, live: false, persisted: true }],
-      readSession: async () => ({ session: {}, inheritedEventCount: 0, events: [] }),
+      readSession: async sessionId => ({ session: {}, inheritedEventCount: 0, events: held?.sessions.get(sessionId)?.snapshotEvents() ?? [] }),
     });
     const { ctx, call } = rig;
+    held = ctx;
     assert.deepEqual(await call('status', { sessionId: id }), { ok: true, value: { state: 'bootstrapping' } }, 'the persisted listing makes the table entry');
     await sleep(100);
     assert.equal((await call('status', { sessionId: id })).value.state, 'live');
@@ -681,7 +684,7 @@ const SCENARIOS = {
     // As a fork's child is created, its seed the history it inherits.
     const seed = origin.snapshotEvents();
     ctx.sessions.create(id, { seed, inheritedEventCount: seed.length, meta: { cwd: process.env.TMPDIR, isSeeded: true } });
-    assert.deepEqual(await rig.quiet(), [id], 'the announcement reaches the events stream although the table holds the entry');
+    assert.deepEqual(await rig.quiet(), [id, id, id], 'the announcement reaches the events stream although the table holds the entry, beside the signals of the entry it ends and of the one it builds');
     assert.deepEqual(await call('inner-mode', { sessionId: id }), { ok: true, value: { mode: 'off', locked: false } }, 'the mode baseline recovers');
     const { value } = await call('inner-monitor', { sessionId: id });
     assert.deepEqual(value.attempts.map(row => [row.id, row.status, row.call.input]), [[startSeq, 'unknown', 'the earlier prompt']], 'the idle session\'s recorded attempt reads');

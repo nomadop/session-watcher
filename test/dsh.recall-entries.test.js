@@ -10,6 +10,7 @@ import { callUsageOf, foldInputOf, reduceDshEvent } from '../lib/harness/dsh/tra
 import { createRecallFeed } from '../lib/inner-seal/recall-feed.js';
 import { createSealChain } from '../lib/inner-seal/seal-chain.js';
 import { judgeOf } from '../lib/recall-judge.js';
+import { fingerprintsOf, lineStateOf } from '../lib/carrier-state-table.js';
 import {
   assistantMessage, continueCheckpoint, ignorableEvent, innerAttempt, innerCall, innerSealCarrier, prunedResult, readBlockRecord, readOverlapRecord, readResult, skillResult, toolCall, toolResult, userMessage,
 } from './helpers/dsh-events.js';
@@ -67,16 +68,8 @@ test('a main call translates to its request: the step it is in and each tool-cal
 
   assert.deepEqual(entry, {
     seq: request.seq,
-    request: { step: '2:3', usage: null, calls: [{ id: 'a', event: 7 }, { id: 'b', event: 8 }, { id: 'c', event: 9 }, { id: 'd' }, { id: 'e' }, { id: 'f' }, { id: 'g' }] },
+    request: { step: '2:3', calls: [{ id: 'a', event: 7 }, { id: 'b', event: 8 }, { id: 'c', event: 9 }, { id: 'd' }, { id: 'e' }, { id: 'f' }, { id: 'g' }] },
   });
-});
-
-test('a main call carries the canonical usage the reducer admitted for it, and null where it reported none or the reducer refused it', () => {
-  const usage = { inputTokens: 20, outputTokens: 5, cacheReadTokens: 600 };
-
-  assert.deepEqual(entryOf(assistantMessage({ text: 'work', usage })).request.usage, { input: 20, output: 5, cacheRead: 600, cacheWrite: 0 });
-  assert.equal(entryOf(assistantMessage({ text: 'work' })).request.usage, null, 'no usage');
-  assert.equal(entryOf(assistantMessage({ text: 'work', usage: { inputTokens: 'many', outputTokens: 5 } })).request.usage, null, 'a usage the reducer refuses');
 });
 
 test('a main call with no tool-call block is a request of no call, and any other event is its seq alone', () => {
@@ -93,10 +86,38 @@ test('a tool dispatch translates to its step and call id, and an answer to the s
   const failed = toolResult({ turn: 2, step: 3, callId: 'c', text: 'failed', isError: true, error: { name: 'Error', code: 'EXEC_FAILED' } });
 
   assert.deepEqual(entryOf(dispatch), { seq: dispatch.seq, dispatch: { step: '2:3', callId: 'a' } });
-  assert.deepEqual(entryOf(answer), { seq: answer.seq, result: { step: '2:3', callId: 'a', toolUseId: '2:3:a', ok: true } });
+  assert.deepEqual(entryOf(answer), { seq: answer.seq, result: { step: '2:3', callId: 'a', toolUseId: '2:3:a', ok: true, text: 'text' } });
   assert.deepEqual(entryOf(skipped), { seq: skipped.seq, result: { step: '2:3', callId: 'b', toolUseId: '2:3:b', skipped: true } });
   assert.deepEqual(entryOf(failed), { seq: failed.seq, result: { step: '2:3', callId: 'c', toolUseId: '2:3:c' } });
   assert.equal('skipped' in entryOf(answer).result, false);
+});
+
+test('S13 a dispatch names the state item its call stands for and whether it reads or writes it, with the reading bound to the call where it reads: the table\'s identification, a git read by its wide shape included, and no item for any other call', () => {
+  const stateOf = (name, args) => {
+    const { state } = entryOf(toolCall({ callId: 'a', name, arguments: JSON.stringify(args) })).dispatch;
+    return state === undefined ? undefined : { key: state.key, operation: state.operation, reads: typeof state.read === 'function' };
+  };
+
+  assert.deepEqual(stateOf('working_directory', {}), { key: 'workingDirectory', operation: 'read', reads: true });
+  assert.deepEqual(stateOf('working_directory', { cd: '/repo' }), { key: 'workingDirectory', operation: 'write', reads: false });
+  assert.deepEqual(stateOf('list_agents', {}), { key: 'subagents', operation: 'read', reads: true });
+  assert.deepEqual(stateOf('list_agents', { scope: 'descendants' }), { key: 'subagents', operation: 'read', reads: true }, 'the reading refuses a listing it cannot prove, the identification keeps the call');
+  assert.deepEqual(stateOf('job_list', {}), { key: 'jobs', operation: 'read', reads: true });
+  assert.deepEqual(stateOf('todo_write', { todos: [] }), { key: 'todos', operation: 'write', reads: false });
+  assert.deepEqual(stateOf('bash', { command: 'git status -sb' }), { key: 'git', operation: 'read', reads: true });
+  for (const [name, args] of [['bash', { command: 'ls' }], ['bash', { command: 'git commit -m x' }], ['read', { file_path: 'a.js' }], ['grep', {}]]) assert.equal(stateOf(name, args), undefined, name);
+});
+
+test('S13 an original answer gives its single text block as its text, and no other answer gives one: an answer the host marked an error, one of several blocks and one whose block is no text have none', () => {
+  const textOf = event => entryOf(event).result.text;
+  const failed = toolResult({ callId: 'f', text: 'failed', isError: true, error: { name: 'Error', code: 'EXEC_FAILED' } });
+  const several = toolResult({ callId: 's', text: 'one' });
+  several.data.message.content.push({ type: 'text', text: 'two' });
+  const image = toolResult({ callId: 'i', text: 'one' });
+  image.data.message.content = [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }];
+
+  assert.equal(textOf(toolResult({ callId: 'a', text: 'the answer' })), 'the answer');
+  for (const [why, event] of [['an error', failed], ['two blocks', several], ['an image block', image]]) assert.equal('text' in entryOf(event).result, false, why);
 });
 
 test('a read block record translates to its step and call id where it is an ignorable event of the shape the guard writes, and no other record does', () => {
@@ -154,8 +175,7 @@ test('the records of a seal translate to the entry fields the chain reads, the c
   const unwritten = { ...innerAttempt({ range: [work.seq] }), ignorable: undefined };
   const unreadable = { ...innerCall({ range: [work.seq], attempt: sealed.start.seq }), ignorable: undefined };
 
-  assert.deepEqual(entryOf(sealed.start), { seq: sealed.start.seq, attempt: { ratio: null } }, 'an attempt of no quote');
-  assert.deepEqual(entryOf(pricedSeal([work], 1, { cRatio: 3 }).start).attempt, { ratio: 3 }, 'the ratio its quote recorded');
+  assert.deepEqual(entryOf(sealed.start), { seq: sealed.start.seq, attempt: true }, 'an attempt record');
   assert.deepEqual(entryOf(sealed.call), { seq: sealed.call.seq, call: { attempt: sealed.start.seq } });
   assert.deepEqual(entryOf(sealed.carrier), { seq: sealed.carrier.seq, commit: { call: sealed.call.seq }, carrier: NO_CHANGE });
   assert.deepEqual(entryOf(slotless), { seq: slotless.seq }, 'a carrier with no slots commits nothing');
@@ -165,24 +185,16 @@ test('the records of a seal translate to the entry fields the chain reads, the c
   assert.equal(pushed([work, ...sealed.events]).every(({ entry }) => !('sealed' in entry)), true);
 });
 
-test('a carrier whose call record names an attempt of its own epoch is a seal, and the seal is the latest one', () => {
+test('a carrier whose call record names an attempt of its own epoch is a seal, and so is a later one', () => {
   const { head, events: first, sealed } = opening();
-  const second = pricedSeal([assistantMessage({ text: 'work', turn: 2, step: 1 })], 1, { cRatio: 5 });
+  const second = pricedSeal([assistantMessage({ text: 'work', turn: 2, step: 1 })], 1);
   const out = pushed([...first, ...second.events]);
   const at = event => out[[...first, ...second.events].indexOf(event)];
 
-  assert.deepEqual([at(sealed.start).sealed, at(sealed.start).seal], [false, null], 'the attempt record is no seal');
+  assert.equal(at(sealed.start).sealed, false, 'the attempt record is no seal');
   assert.equal(at(sealed.carrier).sealed, true);
-  assert.deepEqual(at(sealed.carrier).seal, { carrier: sealed.carrier.seq, ratio: 2 });
-  assert.deepEqual(at(second.carrier).seal, { carrier: second.carrier.seq, ratio: 5 }, 'a later seal replaces the earlier');
-  assert.equal(at(head.request).seal, null, 'a request before a seal has none');
-});
-
-test('a seal whose attempt records no quote has no ratio', () => {
-  const work = assistantMessage({ text: 'work' });
-  const sealed = sealOf([work]);
-
-  assert.deepEqual(pushed([work, ...sealed.events]).at(-1), { entry: { seq: sealed.carrier.seq, commit: { call: sealed.call.seq }, carrier: NO_CHANGE }, sealed: true, seal: { carrier: sealed.carrier.seq, ratio: null } });
+  assert.equal(at(second.carrier).sealed, true, 'a later seal');
+  assert.equal(at(head.request).sealed, false, 'a request before a seal is none');
 });
 
 test('a seal is none where its chain is not whole: an attempt that holds no message tail or no plugin wrote, a call record before its attempt, a carrier of no slots or that cites another call first', () => {
@@ -195,12 +207,12 @@ test('a seal is none where its chain is not whole: an attempt that holds no mess
   const slotless = innerSealCarrier({ sourceEventSeqs: [whole.call.seq, work.seq] });
   const citing = innerSealCarrier({ sourceEventSeqs: [work.seq, whole.call.seq], slots: [{ seqs: [work.seq], text: 'summary' }] });
 
-  assert.equal(pushed([work, ...sealOf([work], { attempt: noTail }).events]).at(-1).seal, null, 'an attempt with a tail that is no message');
-  assert.equal(pushed([work, ...sealOf([work], { attempt: unwritten }).events]).at(-1).seal, null, 'an attempt no plugin wrote');
-  assert.equal(pushed([work, orphan.call, orphan.carrier]).at(-1).seal, null, 'a call record before its attempt');
-  assert.deepEqual(pushed([work, whole.start, whole.call, slotless]).at(-1), { entry: { seq: slotless.seq }, sealed: false, seal: null }, 'a carrier with no slots');
-  assert.equal(pushed([work, whole.start, whole.call, citing]).at(-1).seal, null, 'a carrier that cites another call first');
-  assert.notEqual(pushed([work, ...whole.events]).at(-1).seal, null, 'the whole chain');
+  assert.equal(pushed([work, ...sealOf([work], { attempt: noTail }).events]).at(-1).sealed, false, 'an attempt with a tail that is no message');
+  assert.equal(pushed([work, ...sealOf([work], { attempt: unwritten }).events]).at(-1).sealed, false, 'an attempt no plugin wrote');
+  assert.equal(pushed([work, orphan.call, orphan.carrier]).at(-1).sealed, false, 'a call record before its attempt');
+  assert.deepEqual(pushed([work, whole.start, whole.call, slotless]).at(-1), { entry: { seq: slotless.seq }, sealed: false }, 'a carrier with no slots');
+  assert.equal(pushed([work, whole.start, whole.call, citing]).at(-1).sealed, false, 'a carrier that cites another call first');
+  assert.equal(pushed([work, ...whole.events]).at(-1).sealed, true, 'the whole chain');
 });
 
 test('a call record that names an attempt a second time takes the seal from the carrier that cites it alone', () => {
@@ -210,39 +222,24 @@ test('a call record that names an attempt a second time takes the seal from the 
   const first = innerSealCarrier({ sourceEventSeqs: [sealed.call.seq, work.seq], slots: [{ seqs: [work.seq], text: 'summary' }] });
   const second = innerSealCarrier({ sourceEventSeqs: [again.seq, work.seq], slots: [{ seqs: [work.seq], text: 'summary' }] });
 
-  assert.equal(pushed([work, sealed.start, sealed.call, again, first]).at(-1).seal, null);
-  assert.deepEqual(pushed([work, sealed.start, sealed.call, again, second]).at(-1).seal, { carrier: second.seq, ratio: null });
+  assert.equal(pushed([work, sealed.start, sealed.call, again, first]).at(-1).sealed, false);
+  assert.equal(pushed([work, sealed.start, sealed.call, again, second]).at(-1).sealed, true);
 });
 
-test('an epoch boundary clears the chain: the seal of the epoch before it is none, and the attempt of one epoch has no carrier in the next', () => {
+test('an epoch boundary clears the chain: the attempt of one epoch has no carrier in the next', () => {
   const work = assistantMessage({ text: 'work' });
   const sealed = sealOf([work]);
   const checkpoint = continueCheckpoint({ token: 'amber-falcon' });
   const next = assistantMessage({ text: 'next', turn: 2 });
   const after = pushed([work, ...sealed.events, checkpoint, next]);
 
-  assert.deepEqual(after.at(-2), { entry: { seq: checkpoint.seq, epochStart: true }, sealed: false, seal: null });
-  assert.equal(after.at(-1).seal, null, 'the epoch after has no seal until one commits');
+  assert.deepEqual(after.at(-2), { entry: { seq: checkpoint.seq, epochStart: true }, sealed: false });
+  assert.equal(after.at(-1).sealed, false);
 
   const split = sealOf([work]);
-  assert.equal(pushed([work, split.start, checkpoint, split.call, split.carrier]).at(-1).seal, null, 'a carrier of the epoch after its attempt');
+  assert.equal(pushed([work, split.start, checkpoint, split.call, split.carrier]).at(-1).sealed, false, 'a carrier of the epoch after its attempt');
   const fresh = sealOf([next]);
-  assert.notEqual(pushed([work, split.start, checkpoint, next, ...fresh.events]).at(-1).seal, null, 'a whole chain of the new epoch');
-});
-
-test('the seal an entry reports is the one the log showed at that event: a later seal replaces it and leaves the earlier report as it was', () => {
-  const work = assistantMessage({ text: 'work' });
-  const first = sealOf([work]);
-  const request = assistantMessage({ text: 'ask' });
-  const more = assistantMessage({ text: 'more' });
-  const second = sealOf([more]);
-
-  const out = pushed([work, ...first.events, request, more, ...second.events]);
-  const reported = out.map(({ seal }) => seal);
-
-  assert.deepEqual(reported[4], { carrier: first.carrier.seq, ratio: null }, 'the request');
-  assert.deepEqual(reported.at(-1), { carrier: second.carrier.seq, ratio: null });
-  assert.notEqual(reported[4], reported.at(-1));
+  assert.equal(pushed([work, split.start, checkpoint, next, ...fresh.events]).at(-1).sealed, true, 'a whole chain of the new epoch');
 });
 
 // ── Calls and answers ────────────────────────────────────────────────────────
@@ -272,13 +269,14 @@ test('a call of the skill tool names the skill it loads, and a call of any other
   ]);
 });
 
-test('an answer translates to the call it names, the id the observations of the call carry and ok, and to nothing of what it returned: a read, a skill load and another tool\'s answer give the same entry', () => {
+test('an answer translates to the call it names, the id the observations of the call carry, ok and its text, and to nothing else of what it returned: a read, a skill load and another tool\'s answer name no file and no window', () => {
   const calls = [readOf('r'), skillOf('s'), { id: 'w', name: 'grep', arguments: '{}' }];
   const answers = [readResult({ callId: 'r', path: '/repo/a.js', lines: LINES }), skillResult({ callId: 's' }), toolResult({ callId: 'w', text: 'plain' })];
 
   const results = pushed([assistantMessage({ toolCalls: calls }), ...answers]).slice(1).map(({ entry }) => entry.result);
 
-  assert.deepEqual(results, ['r', 's', 'w'].map(callId => ({ step: '1:1', callId, toolUseId: `1:1:${callId}`, ok: true })));
+  assert.deepEqual(results.map(({ text, ...identity }) => identity), ['r', 's', 'w'].map(callId => ({ step: '1:1', callId, toolUseId: `1:1:${callId}`, ok: true })));
+  assert.deepEqual(results.map(({ text }) => text), answers.map(answer => answer.data.message.content[0].text));
 });
 
 test('the id of an answer is the id the observation of its result carries, and the one a call of the same step in another turn has otherwise', () => {
@@ -396,6 +394,15 @@ test('a carrier translates to the lines it writes, the ones it leaves out of its
   });
 });
 
+test('S9 a carrier translates to the state block it shows as it stands, whatever its shape, and one that shows none to none: the judge reads what the block holds', () => {
+  const state = { asOfSeq: 9, items: { workingDirectory: { value: '/repo' }, jobs: { value: [], unchanged: true } } };
+  const carrierOf = changes => innerSealCarrier({ sourceEventSeqs: [0, 1], slots: [{ seqs: [0], text: 'summary' }], changes });
+
+  assert.equal(entryOf(carrierOf({ state })).carrier.state, state);
+  assert.equal(entryOf(carrierOf({ state: 'malformed' })).carrier.state, 'malformed');
+  assert.equal('state' in entryOf(carrierOf({})).carrier, false);
+});
+
 test('a carrier with no pruned record, or one whose field fails its shape, translates with two empty lists of pruned, and one with no skill of its own with no skill', () => {
   const empty = { written: [{ path: '/repo/a.js', lines: ['one'] }], skills: [], pruned: { files: [], skills: [] } };
   const badTier = { files: [{ path: '/repo/a.js', tier: 'Z', lines: [[1, 'x']] }], skills: [] };
@@ -452,13 +459,11 @@ test('the decoders the other readers share give each event the facts the adapter
     assert.deepEqual('carrier' in entry ? entry.carrier : null, carrier, `the carrier of ${event.type} ${event.seq}`);
     seen[carrier === null ? 'noCarrier' : 'carrier'] += 1;
     if (entry.request !== undefined) {
-      const { usage, ...request } = entry.request;
-      assert.deepEqual(request, requestFactOf(event, { sessionId: SESSION }), 'the request');
-      assert.deepEqual(usage, callUsageOf(event.data.usage), 'the usage');
+      assert.deepEqual(entry.request, requestFactOf(event, { sessionId: SESSION }), 'the request');
       seen.request += 1;
     }
     if (entry.result !== undefined) {
-      const { toolUseId, ok, ...call } = entry.result;
+      const { toolUseId, ok, text: _text, ...call } = entry.result;
       const identity = callIdentityOf(event.data, event.data.message.toolCallId);
       assert.deepEqual(call, { step: identity.step, callId: identity.callId }, `the call of the answer of ${call.callId}`);
       assert.equal(toolUseId, reduceDshEvent(event).observations[0].toolUseId, 'the id');
@@ -706,6 +711,16 @@ test('the quote\'s read folds the log\'s last epoch alone: the requests and resu
   assert.equal(after.omits(second.answers[0]), true);
   assert.equal(after.verdictOf(pure.request.seq), null, 'an earlier epoch\'s pure request is not folded');
   assert.equal(after.omits(pure.answers[0]), false);
+});
+
+// M7 of the merged prune arm (`docs/superpowers/plans/2026-12-19-merged-prune-arm.md`): the seam by which the table the recall judge holds reaches the seal, over real DSH events.
+test('the quote\'s read answers the open epoch\'s carrier state table: a line the carrier pruned is `pruned` in it, and past an epoch start the table names nothing', () => {
+  const { log, ordinary, events } = quoteLog();
+  const [beta] = fingerprintsOf(['beta']);
+  assert.equal(lineStateOf(quoteReadOf(events).table(), PRUNED_FILE, beta), 'pruned');
+
+  const cleared = clear('amber-falcon', { from: log.ask, to: ordinary.request });
+  assert.equal(lineStateOf(quoteReadOf([...events, ...cleared.events]).table(), PRUNED_FILE, beta), undefined, 'the table of the epoch before is gone');
 });
 
 test('the quote\'s read of a log holding no seal and no epoch start has no verdict and omits nothing', () => {

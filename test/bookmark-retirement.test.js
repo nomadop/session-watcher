@@ -73,6 +73,6 @@ test('the two still-live helpers kept their behaviour under their new owners', a
   assert.equal(stableStringify({ b: 1, a: 2 }), '{"a":2,"b":1}');
   assert.deepEqual(serializeResult('x'), { resultStr: 'x', encoding: 'text' });
   const budget = await import('../lib/turn-history-budget.js');
-  assert.equal(budget.HISTORY_TOKEN_BUDGET, 5000);
+  assert.equal(budget.HISTORY_TOKEN_BUDGET, 3000);
   assert.equal(budget.truncationMarker(842), ' [truncated; 842 chars]');
 });

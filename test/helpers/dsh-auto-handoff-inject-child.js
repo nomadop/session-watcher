@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { fileURLToPath } from 'node:url';
 import { eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
-import { handoffPhaseOf } from '../../dsh/src/handoff-gate.js';
+import { handoffPhaseOf } from '../../dsh/src/handoff-phase.js';
 import { BUCKET_SCORE_INNER_INTERVAL_CALLS } from '../../dsh/src/bucket-score.js';
 import {
   fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShippedLoop, pinCRatio, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SEAL_WAIT_TURNS, slotNotes, turnOf, untilLive,
