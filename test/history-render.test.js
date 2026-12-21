@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { HISTORY_ROW_TOKENS, NOTE_PREVIEW_TOKENS } from '../lib/constants.js';
 import { truncationMarker } from '../lib/turn-history-budget.js';
 import {
-  CUT_LINE, OTHERS_FOLDER, folderLine, isWithinRowCap, memberHeader, noHitLine, noNotesLine, noteLines, notReadLine, olderLine, outsideLine, renderHistory,
+  CUT_LINE, OTHERS_FOLDER, folderLine, isWithinRowCap, itemLines, memberHeader, noHitLine, noNotesLine, noteLines, notReadLine, olderLine, outsideLine, printItem, renderHistory,
   rowLines, topicLine, unmatchedLiteralsLine,
 } from '../lib/history-render.js';
 
@@ -118,6 +118,7 @@ test('a member header opens each member that has content, once, and two members 
   assert.deepEqual(lines(text).filter(line => /^S\d  /.test(line)), ['S1  log-a', 'S2  log-a']);
   assert.equal(text.includes('S3'), false, 'a member with nothing to show has no header');
   assert.equal(memberHeader('S6', 'file.jsonl'), 'S6  file.jsonl');
+  assert.equal(memberHeader('L2', ''), 'L2', 'a Source label of the empty string leaves the label alone');
 });
 
 test('an unavailable block names its member only, its rows carry no address and its note is kept', () => {
@@ -322,4 +323,61 @@ test('a folder line is the handle: the names from the root, each followed by a s
   assert.equal(folderLine(['战役二', OTHERS_FOLDER]), '战役二/(others)/');
   assert.equal(folderLine(['a b', 'c d']), 'a b/c d/');
   assert.equal(OTHERS_FOLDER, '(others)');
+});
+
+// ── A printed item ─────────────────────────────────────────────────────────────
+
+const overlong = () => 'x'.repeat(ASCII_CAP * 3);
+const rawItems = () => [
+  { row: user(9, `needle ${overlong()}`, { focus: { at: 0, length: 6 } }) },
+  { row: { row: 5, kind: 'C', text: overlong(), result: 6 } },
+  {
+    block: {
+      ...block(2, 8, {
+        rows: [user(7, 'later'), user(2, `${overlong()} needle`, { focus: { at: ASCII_CAP * 3 + 1, length: 6 } }), user(4, 'cut from', { cutFrom: 90 })],
+        note: `${'n'.repeat(NOTE_CAP * 2)} needle ${'m'.repeat(NOTE_CAP * 2)}`,
+        opening: { kind: 'continues', address: 'S1:1', row: 1, cue: '"ask"' },
+      }).block,
+      noteFocus: { at: NOTE_CAP * 2 + 1, length: 6 },
+    },
+  },
+];
+
+test('a printed item shows as the raw item it was printed from does, every text cut or windowed once: the printed item is the shown text and nothing is left to cut', () => {
+  const raw = rawItems();
+  const shown = renderHistory({ members: [member('S1', raw)] });
+  assert.equal(renderHistory({ members: [member('S1', raw.map(printItem))] }), shown);
+  const noteLine = lines(shown).find(line => line.startsWith('| '));
+  assert.ok(noteLine.startsWith('| …') && noteLine.endsWith('…') && noteLine.includes('needle') && noteLine.length <= NOTE_CAP + 5, 'the note is the window around its focus');
+  assert.equal(lines(shown).filter(line => line.includes('x'.repeat(ASCII_CAP + 1))).length, 0, 'no row is longer than the cap');
+  for (const item of raw.map(printItem)) {
+    assert.equal(item.printed, true);
+    const texts = item.row ? [item.row] : [...item.block.rows, { text: item.block.note }];
+    for (const entry of texts) assert.equal('focus' in entry || 'cutFrom' in entry, false);
+    assert.equal('noteFocus' in (item.block ?? {}), false);
+  }
+});
+
+test('a printed item is not cut or windowed again: a text over the row cap that a printed item holds prints as it is, whole, and a note over the preview as it is', () => {
+  const whole = overlong();
+  const wholeNote = 'n'.repeat(NOTE_CAP * 2);
+  const item = { printed: true, block: { start: 1, end: 3, unavailable: false, rows: [{ row: 2, kind: 'A', text: whole }], note: wholeNote } };
+  assert.deepEqual(itemLines('S1', item), ['S1:1-3', `S1:2 A: ${whole}`, `| ${wholeNote}`]);
+  assert.deepEqual(itemLines('S1', { printed: true, row: { row: 4, kind: 'U', text: whole } }), [`S1:4 U: ${whole}`]);
+});
+
+test('printing is done once: a printed item printed again is the same item, and a raw item\'s own rows are not reordered or changed in the caller\'s item', () => {
+  const raw = rawItems();
+  const before = JSON.stringify(raw);
+  const printed = raw.map(printItem);
+  assert.deepEqual(printed.map(printItem), printed);
+  assert.equal(JSON.stringify(raw), before);
+  assert.deepEqual(printed[2].block.rows.map(({ row }) => row), [2, 4, 7], 'the rows in the order they print');
+});
+
+test('the opening of a printed item is as it was given: with an address it prints that, with only the row number it prints that row of the member the block is listed under', () => {
+  const printed = (opening) => ({ printed: true, block: { start: 5, end: 6, unavailable: false, opening, rows: [], note: null } });
+  assert.deepEqual(itemLines('S3', printed({ kind: 'continues', address: 'S1:1', row: 1, cue: '"a"' })), ['S3:5-6', 'continues S1:1 U: "a"']);
+  assert.deepEqual(itemLines('S3', printed({ kind: 'continues', row: 1, cue: '"a"' })), ['S3:5-6', 'continues S3:1 U: "a"']);
+  assert.deepEqual(itemLines('S9', printed({ kind: 'delivered' })), ['S9:5-6', 'opens on a delivered message']);
 });

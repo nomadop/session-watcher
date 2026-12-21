@@ -35,6 +35,10 @@ test('under the inner mode the ready handoff is continued as well: the gate and 
   runShippedScenario(t, 'continue-inner', CHECKOUT, CONTINUE);
 });
 
+test('under the inner mode a model that takes a step of other work before the skeleton has the entry taken off the surface by the seal, and the handoff it then prepares is loaded and cleared at the stop point of its turn once, the work going on from the tail message', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-sealed-entry', CHECKOUT, CONTINUE);
+});
+
 test('a local subagent continues its own ready handoff the same way: the clear and the payload land in its log and its parent\'s log is as it was', SHIPPED, (t) => {
   runShippedScenario(t, 'continue-subagent', CHECKOUT, CONTINUE);
 });

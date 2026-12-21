@@ -414,14 +414,14 @@ test('deliverHandoffByToken writes the first primary binding and one load attemp
 test('deliverHandoffByToken reads the row once the transaction has begun: a revision made as `BEGIN IMMEDIATE` is about to run is the row delivered, not the one a read before it saw', async () => {
   const { openStore } = await import('../lib/store.js');
   store = openStore(join(dir, 't.sqlite'));
-  store.insertHandoff(row({ loadToken: 'begin-first', keywords: JSON.stringify([{ topic: 'old topic', literals: ['a'] }]) }));
+  store.insertHandoff(row({ loadToken: 'begin-first' }));
   const exec = store._db.exec.bind(store._db);
   let begun = 0;
   store._db.exec = (sql) => {
     if (sql === 'BEGIN IMMEDIATE') {
       begun += 1;
       // `prepare_handoff` of another session revises the undelivered handoff between the delivery's call and its transaction.
-      assert.equal(store.updateHandoff('begin-first', revision({ keywords: JSON.stringify([{ topic: 'revised topic', literals: ['a'] }]) })), true);
+      assert.equal(store.updateHandoff('begin-first', revision()), true);
     }
     return exec(sql);
   };
@@ -431,7 +431,6 @@ test('deliverHandoffByToken reads the row once the transaction has begun: a revi
   assert.equal(delivered.claimedNow, true);
   assert.equal(delivered.summary, 'a revised summary');
   assert.equal(delivered.nextTask, 'a revised next task');
-  assert.deepEqual(JSON.parse(delivered.keywords), [{ topic: 'revised topic', literals: ['a'] }]);
   assert.equal(store.getHandoffByToken('begin-first').deliveredSessionId, 'consumer');
   assert.equal(store.updateHandoff('begin-first', revision()), false, 'once delivered, the row can no more be revised');
 });
@@ -446,13 +445,13 @@ test('deliverHandoffByToken of a token no handoff holds is null, with a session 
   assert.equal(store.deliverHandoffByToken('after-miss', { sessionId: 'consumer' }).claimedNow, true, 'no transaction was left open by the miss');
 });
 
-test('the delivered package carries the next task of the handoff for the page that is built from it, beside the table, and none of it where the handoff has no task', async () => {
+test('the delivered package carries the next task of the handoff for the page that is built from it and no keywords, a value of the legacy column included, and no task where the handoff has none', async () => {
   const { createHandoffComposition } = await import('../lib/handoff.js');
   const { projectDelivered } = createHandoffComposition({ now: () => 1000, randomInt: () => 1 });
   const stored = { handoffId: 1, loadToken: 'tok', createdAt: 1, pathsToKeep: '[]', summary: 's', keywords: JSON.stringify([{ topic: 't', literals: ['l'] }]) };
 
   const withTask = projectDelivered({ ...stored, nextTask: 'the task of the handoff' });
   assert.equal(withTask.next_task, 'the task of the handoff');
-  assert.deepEqual(withTask.keywords, [{ topic: 't', literals: ['l'] }]);
+  assert.equal('keywords' in withTask, false);
   for (const nextTask of [null, undefined, '']) assert.equal('next_task' in projectDelivered({ ...stored, nextTask }), false, JSON.stringify(nextTask));
 });

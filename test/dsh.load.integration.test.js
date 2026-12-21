@@ -126,9 +126,12 @@ function writeFixture(cwd, files = FIXTURE) {
   }
 }
 
-const payloadOf = paths => ({
-  found: true, handoff_id: 1, load_token: TOKEN, summary: 'The work so far.', paths_to_keep: paths, project_dir: '/nowhere',
+const payloadOf = (paths, extra = {}) => ({
+  found: true, handoff_id: 1, load_token: TOKEN, summary: 'The work so far.', paths_to_keep: paths, project_dir: '/nowhere', ...extra,
 });
+
+// The notes a command's delivery carries, a field the model is sent, beside the keep list, which it is not.
+const NOTES = 'Topics settled in earlier sessions.';
 
 // `readFile` as the host binds it: `readObserved` over the real `fs`, the real event emitter and the host's shared Working Tree, under the matcher's size limit.
 const readFileOf = ctx => (agent, key, ranges, signal) => readObserved({
@@ -278,8 +281,8 @@ test('a fresh load and a load after the clear reach the model ahead of their fol
   const loadsIn = request => request.messages.filter(message => message.source?.kind === 'session-watcher-load');
   assert.deepEqual(loadsIn(requests[0]).map(textsOf), fresh.loaded.messages.map(textsOf));
   assert.deepEqual(loadsIn(requests[1]).map(textsOf), cleared.loaded.messages.map(textsOf));
-  assert.deepEqual(textsOf(fresh.loaded.messages[0]), [JSON.stringify(run.first)]);
-  assert.deepEqual(textsOf(cleared.loaded.messages[0]), [JSON.stringify(run.second)]);
+  assert.deepEqual(textsOf(fresh.loaded.messages[0]), [JSON.stringify({ summary: run.first.summary, load_token: run.first.load_token, handoff_id: run.first.handoff_id })]);
+  assert.deepEqual(textsOf(cleared.loaded.messages[0]), [JSON.stringify({ summary: run.second.summary, load_token: run.second.load_token, handoff_id: run.second.handoff_id })]);
   const longLines = linesRead(fresh.loaded.messages[1])[join(run.cwd, 'long.txt')];
   assert.equal(longLines[0], 50);
   assert.ok(longLines.at(-1) < 5900, 'the window was cut at the side limit');
@@ -435,7 +438,7 @@ async function runCommand(loop, makeCommand, input = {}) {
   return { result, request: adapter.requests.at(-1) };
 }
 
-// What a load over the real loop must have put before the model: the payload message with the delivery, the read message with the two kept files' reads, their blocks the rendering of the planned windows, one per file, and the follow-up right behind them.
+// What a load over the real loop must have put before the model: the payload message with the delivery's fields the model resumes from, the read message with the two kept files' reads, their blocks the rendering of the planned windows, one per file, and the follow-up right behind them.
 function assertKeptReadsReachedTheModel({ request, loop, route }) {
   const { agent, cwd } = loop;
   const at = name => join(cwd, name);
@@ -449,6 +452,8 @@ function assertKeptReadsReachedTheModel({ request, loop, route }) {
 
   assert.deepEqual([payloadMessage, message].map(each => each.source.route), [route, route]);
   assert.deepEqual(payloadMessage.source.calls.map(call => call.name), ['load_handoff']);
+  assert.deepEqual(JSON.parse(textsOf(payloadMessage)[0]), { summary: 'The work so far.', load_token: TOKEN, history_notes: NOTES, handoff_id: 1 },
+    'the request holds what the handoff resumes from and not the keep list or the other fields the host plans by');
   assert.equal(message.source.kind, LOAD_MESSAGE_KIND);
   assert.deepEqual(message.source.calls.map(call => call.name), ['read', 'read']);
   assert.deepEqual(message.source.calls.map(call => call.arguments), planned.map(args => JSON.stringify(args)));
@@ -470,7 +475,7 @@ test('/sw-load over the real loop reads the kept ranges into the load message un
   agent.model.select(ROUTE_B);
 
   const { result, request } = await runCommand(loop, readFile => createLoadCommand({
-    deliver: async () => payloadOf(KEPT), readFile, kit: kitOf(dsh), cwdOf: session => ctx.workingDirectory.get(session),
+    deliver: async () => payloadOf(KEPT, { history_notes: NOTES }), readFile, kit: kitOf(dsh), cwdOf: session => ctx.workingDirectory.get(session),
     turnBoundaryOf: session => ctx.agents.turnBoundaryOf(session),
   }), { rawInput: TOKEN });
 
@@ -518,7 +523,7 @@ test('/sw-continue over the real loop clears the session and reads the kept rang
 
   const { result, request } = await runCommand(loop, readFile => createContinueCommand({
     table, store, kit: kitOf(dsh), meter: ctx.tokenMeter, flush: session => ctx.sessions.flush(session),
-    deliver: async () => payloadOf(KEPT), readFile, cwdOf: session => ctx.workingDirectory.get(session),
+    deliver: async () => payloadOf(KEPT, { history_notes: NOTES }), readFile, cwdOf: session => ctx.workingDirectory.get(session),
   }), { commandId: COMMAND_ID, rawInput: '' });
 
   assert.equal(result.kind, 'success', result.text);

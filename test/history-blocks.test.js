@@ -148,7 +148,7 @@ test('a user record stored inside a slot is a row of that block, not an entry of
   assert.equal(blocks.length, 3);
   assert.deepEqual(blockAt(blocks, 1).rows, [{ row: 1, text: 'Plan the migration' }]);
   assert.deepEqual(blockAt(blocks, 5).rows, [{ row: 7, text: 'Inside the slot' }]);
-  assert.deepEqual(blockAt(blocks, 5).opening, { kind: 'continues', address: 'S1:1', cue: cueText('Plan the migration', SLOT_CUE_CHARS) }, 'a user row inside the block does not change how its head begins');
+  assert.deepEqual(blockAt(blocks, 5).opening, { kind: 'continues', address: 'S1:1', row: 1, cue: cueText('Plan the migration', SLOT_CUE_CHARS) }, 'a user row inside the block does not change how its head begins');
   assert.deepEqual(blockAt(blocks, 10).rows, [{ row: 10, text: 'An older kind of turn' }]);
   assert.deepEqual(gaps, []);
 });
@@ -308,7 +308,7 @@ test('the next History Turn head bounds an earlier-shape record whether it is a 
   for (const key of [1, 6]) {
     assert.equal(blockAt(blocks, key).end, await frozenEndOf({ source, projection, locator, sessionId: 'cc-sess', key }));
   }
-  assert.deepEqual(blockAt(blocks, 5).opening, { kind: 'continues', address: 'S1:1', cue: cueText('Real ask', SLOT_CUE_CHARS) });
+  assert.deepEqual(blockAt(blocks, 5).opening, { kind: 'continues', address: 'S1:1', row: 1, cue: cueText('Real ask', SLOT_CUE_CHARS) });
   assert.equal(blockAt(blocks, 1).opening, undefined);
   // The rows a Claude Code log gives are its physical lines, with the times its rows carry.
   const entities = await reader.entitiesOf(0);
@@ -466,11 +466,11 @@ const OPENING_RECORDS = [
 test('a block that opens on the model points at the nearest user head before it, shown and cut as a cue; one that opens on a delivered message says so; one that opens on a user message has none', async () => {
   const reader = dshReader([seed('openings', OPENINGS, OPENING_RECORDS)]);
   const { blocks } = await reader.blocksOf(0);
-  assert.deepEqual(blockAt(blocks, 3).opening, { kind: 'continues', address: 'S1:1', cue: cueText('[handoff loaded] tok-open', SLOT_CUE_CHARS) });
+  assert.deepEqual(blockAt(blocks, 3).opening, { kind: 'continues', address: 'S1:1', row: 1, cue: cueText('[handoff loaded] tok-open', SLOT_CUE_CHARS) });
   assert.deepEqual(blockAt(blocks, 5).opening, { kind: 'delivered' });
   assert.equal(blockAt(blocks, 7).opening, undefined);
   const q = blockAt(blocks, 9).opening;
-  assert.deepEqual(q, { kind: 'continues', address: 'S1:7', cue: cueText(LONG, SLOT_CUE_CHARS) });
+  assert.deepEqual(q, { kind: 'continues', address: 'S1:7', row: 7, cue: cueText(LONG, SLOT_CUE_CHARS) });
   assert.ok(q.cue.includes('…') && q.cue.length < LONG.length, 'the words are cut to the cue width');
 });
 
@@ -491,7 +491,7 @@ test('the nearest user head before a block may be held by another member of the 
   reads.length = 0;
   const reader = dshReader(members);
   const { blocks } = await reader.blocksOf(1);
-  assert.deepEqual(blocks[0].opening, { kind: 'continues', address: 'S1:1', cue: cueText('First ask', SLOT_CUE_CHARS) });
+  assert.deepEqual(blocks[0].opening, { kind: 'continues', address: 'S1:1', row: 1, cue: cueText('First ask', SLOT_CUE_CHARS) });
   assert.deepEqual(reads, ['shared']);
 });
 
@@ -528,7 +528,7 @@ test('a user head in a row no member holds is no head for an opening line: the n
   const reader = dshReader(members);
   const { blocks } = await reader.blocksOf(1);
   assert.deepEqual(blocks.map(({ key }) => key), [6]);
-  assert.deepEqual(blocks[0].opening, { kind: 'continues', address: 'S1:1', cue: cueText('Older ask', SLOT_CUE_CHARS) });
+  assert.deepEqual(blocks[0].opening, { kind: 'continues', address: 'S1:1', row: 1, cue: cueText('Older ask', SLOT_CUE_CHARS) });
 });
 
 // Two questions asked in one message and answered in the other order: each answer's row heads a History Turn, and the
@@ -551,7 +551,7 @@ test('History Turn heads bound and head by their row, not by the order the turns
   const { blocks } = await reader.blocksOf(0);
   assert.equal(blockAt(blocks, 1).end, 2, 'the answer at row 3 comes first by row, though its call is the second');
   assert.equal(blockAt(blocks, 1).end, await frozenEndOf({ source: rawDsh, projection: dshProjection, locator: sessionId, sessionId, key: 1 }));
-  assert.deepEqual(blockAt(blocks, 5).opening, { kind: 'continues', address: 'S1:4', cue: cueText(`${cueText('Which plan?', SLOT_CUE_CHARS)} → Ship now`, SLOT_CUE_CHARS) });
+  assert.deepEqual(blockAt(blocks, 5).opening, { kind: 'continues', address: 'S1:4', row: 4, cue: cueText(`${cueText('Which plan?', SLOT_CUE_CHARS)} → Ship now`, SLOT_CUE_CHARS) });
 });
 
 // ── A Source that cannot be read ───────────────────────────────────────────────

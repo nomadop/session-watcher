@@ -21,7 +21,6 @@ import {
 } from './helpers/transcript-fixtures.js';
 import { _seedDeliveredHandoff } from './helpers/handoff-seed.js';
 import { HISTORY_TOKEN_BUDGET } from '../lib/turn-history-budget.js';
-import { writeKeywords } from '../lib/handoff-keywords.js';
 import { ccRig } from './helpers/attribution-fixtures.js';
 
 const SESSION_ID = 'sess-A';
@@ -902,11 +901,11 @@ describe('Load page construction failure seam', () => {
     assert.ok(ctx.store._db.prepare('SELECT 1 FROM handoff_load WHERE handoff_id = ?').get(handoffId));
   });
 
-  test('a handoff that carries keywords answers no field for the table when its page cannot be built either', async () => {
+  test('a handoff whose lineage registered topics answers no field for their rows when its page cannot be built either', async () => {
     const keywordToken = 'tok-tp-fail-keywords';
     const keywordsId = _seedDeliveredHandoff(store, {
       sessionId, sourceSessionId: 'session-tf-src', loadToken: keywordToken, transcriptPath: join(dir, 'unread.jsonl'),
-      keywords: writeKeywords([{ topic: 'figures', literals: ['2.36'] }]),
+      keywords: [{ topic: 'figures', literals: ['2.36'] }],
     });
     const res = await ctx.request(`/api/handoff/load?load_token=${keywordToken}`, {});
     assert.equal(res.found, true);

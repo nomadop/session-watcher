@@ -45,7 +45,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // lib/constants.js
-var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, LOCATE_CANDIDATES, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS, C_CUE_TEXT_CHARS, SLOT_CUE_CHARS, SLOT_SEGMENTATION, SEALED_HEAD_MARK, LOADED_LEAD_MARK, U_TEXT_TOKENS, HISTORY_ROW_TOKENS, HISTORY_GREP_ROWS, HISTORY_GREP_NEIGHBOR_BLOCKS, KEYWORD_MAX_UNITS, TOPIC_CUTS, TOPIC_ROOT_TOKENS, TOPIC_PAGE_TOKENS, HISTORY_TOPICS_RESULTS, init_constants = __esm({
+var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, LOCATE_CANDIDATES, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS, C_CUE_TEXT_CHARS, SLOT_CUE_CHARS, SLOT_SEGMENTATION, SEALED_HEAD_MARK, LOADED_LEAD_MARK, U_TEXT_TOKENS, HISTORY_ROW_TOKENS, HISTORY_GREP_ROWS, HISTORY_GREP_TOKENS, HISTORY_GREP_NEIGHBOR_BLOCKS, TOPIC_REGISTER_TOKENS, TOPIC_CUTS, TOPIC_ROOT_TOKENS, TOPIC_PAGE_TOKENS, init_constants = __esm({
   "lib/constants.js"() {
     PROMPT_CACHE_IDLE_TTL_TABLE = [
       { match: /deepseek/i, ttlMs: { short: 846e5, long: 846e5 } },
@@ -146,7 +146,7 @@ var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_P
       naturalLengths: Object.freeze({ user: 6, hostStop: 12, distinct: 18, indistinct: 24 }),
       lookbackShare: 0.5,
       cueChars: SLOT_CUE_CHARS
-    }), SEALED_HEAD_MARK = "(summarized)", LOADED_LEAD_MARK = "[handoff loaded]", U_TEXT_TOKENS = 200, HISTORY_ROW_TOKENS = U_TEXT_TOKENS, HISTORY_GREP_ROWS = 30, HISTORY_GREP_NEIGHBOR_BLOCKS = 1, KEYWORD_MAX_UNITS = HISTORY_GREP_ROWS / 3, TOPIC_CUTS = 3, TOPIC_ROOT_TOKENS = 1e3, TOPIC_PAGE_TOKENS = 1e3, HISTORY_TOPICS_RESULTS = 20;
+    }), SEALED_HEAD_MARK = "(summarized)", LOADED_LEAD_MARK = "[handoff loaded]", U_TEXT_TOKENS = 200, HISTORY_ROW_TOKENS = U_TEXT_TOKENS, HISTORY_GREP_ROWS = 30, HISTORY_GREP_TOKENS = 4e3, HISTORY_GREP_NEIGHBOR_BLOCKS = 1, TOPIC_REGISTER_TOKENS = 3e3, TOPIC_CUTS = 3, TOPIC_ROOT_TOKENS = 1e3, TOPIC_PAGE_TOKENS = 1e3;
   }
 });
 
@@ -247,6 +247,22 @@ function ensureAttributionRecordShape(db) {
     PRIMARY KEY (session_id, tool_use_id)
   ) WITHOUT ROWID`);
 }
+function ensureTopicRowShape(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS topic_row (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    handoff_id    INTEGER NOT NULL,
+    project_id    TEXT,
+    topic_key     TEXT NOT NULL,
+    topic_title   TEXT NOT NULL,
+    session_id    TEXT NOT NULL,
+    source_locator TEXT,
+    unit_kind     TEXT NOT NULL,
+    unit_at       INTEGER NOT NULL,
+    content       TEXT NOT NULL,
+    literals      TEXT NOT NULL,
+    UNIQUE (handoff_id, topic_key, session_id, unit_kind, unit_at)
+  )`), db.exec("CREATE INDEX IF NOT EXISTS idx_topic_row_project_topic ON topic_row(project_id, topic_key)");
+}
 function addColumnIfMissing(db, table, name, type) {
   db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name).includes(name) || db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
 }
@@ -306,7 +322,7 @@ function migrate(db) {
         path       TEXT NOT NULL,
         tokens     REAL NOT NULL,
         PRIMARY KEY (session_id, path)
-      ) WITHOUT ROWID`), migrateProfileToSegment(db), migrateProfilePaths(db), createHandoffTable(db), db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '2') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run()), version < 3 && db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '3') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(), version < 4 && db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '4') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(), ensureV2Shape(db), ensureV3Shape(db), ensureV5Shape(db), ensureAttributionRecordShape(db), version < 5 && db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '5') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(), db.exec("COMMIT");
+      ) WITHOUT ROWID`), migrateProfileToSegment(db), migrateProfilePaths(db), createHandoffTable(db), db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '2') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run()), version < 3 && db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '3') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(), version < 4 && db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '4') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(), ensureV2Shape(db), ensureV3Shape(db), ensureV5Shape(db), ensureAttributionRecordShape(db), ensureTopicRowShape(db), version < 5 && db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '5') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(), db.exec("COMMIT");
   } catch (err) {
     throw db.exec("ROLLBACK"), err;
   }
@@ -440,7 +456,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
       ["bucket_snapshot", "TEXT"],
       ["transcript_path", "TEXT"],
       ["keywords", "TEXT"]
-      // the handoff's keyword table as JSON (`lib/handoff-keywords.js`); NULL on a row stored before it and on a table with nothing in it
+      // the keyword table of a handoff stored before the topic table; no longer written or read, the column stays (ADR 0025)
     ];
     HANDOFF_FTS_OBJECTS = [
       "handoff_fts",
@@ -470,6 +486,15 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           deleteSessionAttributions: db.prepare("DELETE FROM attribution_record WHERE session_id = ?"),
           loadAttribution: db.prepare("SELECT record FROM attribution_record WHERE session_id = ? AND tool_use_id = ?"),
           insertAttribution: db.prepare("INSERT OR IGNORE INTO attribution_record (session_id, tool_use_id, record) VALUES (?, ?, ?)"),
+          insertTopicRow: db.prepare(`INSERT OR IGNORE INTO topic_row
+        (handoff_id, project_id, topic_key, topic_title, session_id, source_locator, unit_kind, unit_at, content, literals)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+          topicRowsOfTopic: db.prepare(`SELECT seq, handoff_id, project_id, topic_key, topic_title, session_id, source_locator, unit_kind, unit_at, content, literals
+        FROM topic_row WHERE project_id = ? AND topic_key = ? ORDER BY handoff_id DESC, unit_at DESC, seq DESC`),
+          topicRowsOfHandoffs: db.prepare(`SELECT seq, handoff_id, topic_key, topic_title, literals
+        FROM topic_row WHERE handoff_id IN (SELECT value FROM json_each(?)) ORDER BY handoff_id ASC, seq ASC`),
+          topicRowsOfProject: db.prepare(`SELECT seq, handoff_id, topic_key, topic_title, literals
+        FROM topic_row WHERE project_id = ? ORDER BY handoff_id ASC, seq ASC`),
           // Config CRUD
           loadConfig: db.prepare("SELECT value FROM config WHERE key = ?"),
           saveConfig: db.prepare(`INSERT INTO config (key, value) VALUES (?, ?)
@@ -529,15 +554,15 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           // Handoff CRUD
           insertHandoff: db.prepare(`INSERT INTO handoff
         (session_id, segment, load_token, created_at, paths_to_keep, summary, next_task,
-         summary_tokens, kept_tokens, discarded_tokens, prepared_at_turn, previous_stats, prepared_stats, search_terms, project_id, bucket_snapshot, transcript_path, keywords)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+         summary_tokens, kept_tokens, discarded_tokens, prepared_at_turn, previous_stats, prepared_stats, search_terms, project_id, bucket_snapshot, transcript_path)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
           // `AND delivered_at IS NULL` makes a DELIVERED handoff's telemetry immutable. `SessionWatcher.prepareHandoff` sends a
           // token it reads as delivered to the insert path without calling this, so changes===0 means the delivery landed
           // between that read and this write, and the call becomes a new handoff (never rewrites bucket_snapshot/hp at a
           // different instant than delivery).
           updateHandoff: db.prepare(`UPDATE handoff SET paths_to_keep = ?, summary = ?, next_task = ?,
          summary_tokens = ?, kept_tokens = ?, discarded_tokens = ?, prepared_at_turn = ?,
-         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?, keywords = ?
+         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?
          WHERE load_token = ? AND delivered_at IS NULL`),
           // Stamp ONLY paths_to_keep (per-entry telemetry back-fill: hp at prepare / hl at load). Keyed by
           // handoff_id so a load-side stamp does not need the token in scope.
@@ -560,7 +585,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           // reaches its previous epoch. LIMIT 1 is replacement semantics, not a query optimization — when one
           // child session loaded several handoffs, only the newest qualifying delivery is its parent, and
           // the earlier ones' ancestor chains are NOT merged in. Same millisecond breaks by handoff_id.
-          // The row holds the columns the walk and the callers of the edge read, so an ancestor brings neither its summary nor its keyword table; a caller that needs more reads the row by `getHandoff`.
+          // The edge projects only the handoff's identity, creation time and source; callers that need the handoff row use getHandoff.
           findParentDelivery: db.prepare(`SELECT h.handoff_id, h.session_id, h.created_at, h.transcript_path FROM handoff_load AS hl
         JOIN handoff AS h ON h.handoff_id = hl.handoff_id
        WHERE hl.session_id = ? AND hl.loaded_at <= ? AND h.project_id = ?
@@ -601,8 +626,11 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           listTurnNotes: db.prepare("SELECT * FROM turn_note WHERE source_session_id = ?"),
           // Sweep (GC)
           expiredSessions: db.prepare("SELECT session_id FROM sessions WHERE updated_at < ? ORDER BY updated_at ASC"),
-          deleteOldHandoffs: db.prepare("DELETE FROM handoff WHERE created_at < ?"),
-          // The sessions the age delete is about to take handoffs from — read before it runs, because once
+          // The handoff with the greatest id is never collected: `handoff_id` is a plain rowid, so the next insert takes the greatest id plus one, and a
+          // collected greatest id would be given to a new handoff, whose topic rows would then carry the collected handoff's.
+          deleteOldHandoffs: db.prepare("DELETE FROM handoff WHERE created_at < ? AND handoff_id <> (SELECT MAX(handoff_id) FROM handoff)"),
+          // The sessions the age delete is about to take handoffs from (the one handoff it keeps may be among them, and its session then keeps its
+          // notes by the rule below) — read before it runs, because once
           // those rows are gone nothing tells a session that just lost its last handoff apart from one that
           // never had a handoff to lose.
           sessionsWithExpiringHandoffs: db.prepare("SELECT DISTINCT session_id FROM handoff WHERE created_at < ?"),
@@ -1073,8 +1101,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           deliveredSessionId: r.delivered_session_id,
           loaderVersion: r.loader_version,
           bucketSnapshot: r.bucket_snapshot,
-          transcriptPath: r.transcript_path,
-          keywords: r.keywords
+          transcriptPath: r.transcript_path
         } : null;
       }
       insertHandoff(row) {
@@ -1095,8 +1122,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           row.searchTerms ?? null,
           row.projectId ?? null,
           row.bucketSnapshot ?? null,
-          row.transcriptPath ?? null,
-          row.keywords ?? null
+          row.transcriptPath ?? null
         );
         return { handoffId: Number(res.lastInsertRowid) };
       }
@@ -1116,6 +1142,69 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           consumerSegment ?? null
         );
       }
+      // The rows of one registration, written in one transaction; a row of a key the handoff holds already is ignored, the first write staying. `rows`
+      // are `lib/topic-register.js`'s, whose `content` and `literals` are stored as JSON. A failure rolls the group back, the rollback itself best effort, and the error that failed the write is thrown.
+      insertTopicRows(handoffId, rows) {
+        this._db.exec("BEGIN IMMEDIATE");
+        try {
+          for (let row of rows)
+            this._stmts.insertTopicRow.run(
+              handoffId,
+              row.projectId ?? null,
+              row.topicKey,
+              row.topicTitle,
+              row.sessionId,
+              row.sourceLocator ?? null,
+              row.unitKind,
+              row.unitAt,
+              JSON.stringify(row.content),
+              JSON.stringify(row.literals)
+            );
+          this._db.exec("COMMIT");
+        } catch (e) {
+          try {
+            this._db.exec("ROLLBACK");
+          } catch {
+          }
+          throw e;
+        }
+      }
+      // Read rows for a project and title key in descending handoff ID, unit position and write sequence. A null project has no rows.
+      topicRowsOfTopic(projectId, topicKey) {
+        return projectId == null ? [] : this._stmts.topicRowsOfTopic.all(projectId, topicKey).map((r) => ({
+          seq: r.seq,
+          handoffId: r.handoff_id,
+          projectId: r.project_id,
+          topicKey: r.topic_key,
+          topicTitle: r.topic_title,
+          sessionId: r.session_id,
+          sourceLocator: r.source_locator,
+          unitKind: r.unit_kind,
+          unitAt: r.unit_at,
+          content: JSON.parse(r.content),
+          literals: JSON.parse(r.literals)
+        }));
+      }
+      // Project the topic rows for the supplied handoff IDs, in ascending handoff ID and write order, without reading the handoff rows.
+      topicRowsOfHandoffs(handoffIds) {
+        return handoffIds.length === 0 ? [] : this._stmts.topicRowsOfHandoffs.all(JSON.stringify(handoffIds)).map((r) => ({
+          seq: r.seq,
+          handoffId: r.handoff_id,
+          topicKey: r.topic_key,
+          topicTitle: r.topic_title,
+          literals: JSON.parse(r.literals)
+        }));
+      }
+      // The rows the query reads, those every handoff of the project registered, in the form and the order of `topicRowsOfHandoffs`. A project of none has none, whatever rows hold no project.
+      topicRowsOfProject(projectId) {
+        return projectId == null ? [] : this._stmts.topicRowsOfProject.all(projectId).map((r) => ({
+          seq: r.seq,
+          handoffId: r.handoff_id,
+          topicKey: r.topic_key,
+          topicTitle: r.topic_title,
+          literals: JSON.parse(r.literals)
+        }));
+      }
       updateHandoff(token, row) {
         return this._stmts.updateHandoff.run(
           row.pathsToKeep,
@@ -1130,7 +1219,6 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           row.searchTerms ?? null,
           row.bucketSnapshot ?? null,
           row.transcriptPath ?? null,
-          row.keywords ?? null,
           token
         ).changes > 0;
       }
@@ -1794,7 +1882,7 @@ var plugin_default, init_plugin = __esm({
     plugin_default = {
       name: "session-watcher",
       description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off by command without rewriting it.",
-      version: "0.13.2",
+      version: "0.13.3",
       author: {
         name: "nomad"
       },
@@ -22753,722 +22841,6 @@ var rowOf2, ENTITY_RANK, init_dialogue_fold = __esm({
   }
 });
 
-// lib/dialogue-tool.js
-function stableStringify(value) {
-  return value == null ? JSON.stringify(value) : Array.isArray(value) ? "[" + value.map((v) => stableStringify(v)).join(",") + "]" : typeof value == "object" ? "{" + Object.keys(value).sort().map((k) => JSON.stringify(k) + ":" + stableStringify(value[k])).join(",") + "}" : JSON.stringify(value);
-}
-function serializeResult(result) {
-  return result == null ? { resultStr: null, encoding: "text" } : typeof result == "string" ? { resultStr: result, encoding: "text" } : Array.isArray(result) ? result.every((block) => block && typeof block == "object" && block.type === "text" && typeof block.text == "string") ? { resultStr: result.map((b) => b.text).join(`
-`), encoding: "text" } : { resultStr: stableStringify(result), encoding: "json" } : { resultStr: stableStringify(result), encoding: "json" };
-}
-var init_dialogue_tool = __esm({
-  "lib/dialogue-tool.js"() {
-  }
-});
-
-// lib/turn-history-budget.js
-function safePrefix(text, limit) {
-  let end = Math.min(text.length, limit), code = text.charCodeAt(end - 1);
-  return end < text.length && code >= 55296 && code <= 56319 && end--, text.slice(0, end);
-}
-function safeSuffix(text, limit) {
-  let start = Math.max(0, text.length - limit), code = text.charCodeAt(start);
-  return start > 0 && code >= 56320 && code <= 57343 && start++, text.slice(start);
-}
-function truncationMarker(originalChars) {
-  return ` [truncated; ${originalChars} chars]`;
-}
-function estimateWireTokens(payload, ctp) {
-  return Math.round(charsToTokens(JSON.stringify(payload), ctp));
-}
-function estimateTextTokens(text, ctp) {
-  return Math.round(charsToTokens(text, ctp));
-}
-function lineWeight(line) {
-  let cjk = (line.match(CJK_RE) || []).length;
-  return line.length + (CJK_WEIGHT - 1) * cjk + 1;
-}
-function weightTokens(weight) {
-  return Math.floor(weight / DEFAULT_CTP.ascii);
-}
-function isWithinHistoryBudget(tokens) {
-  return tokens <= HISTORY_TOKEN_BUDGET;
-}
-function truncateToTokens(text, tokenLimit, ctp) {
-  let chars = 0, cjk = 0;
-  for (let i = 0; i < text.length; i++) {
-    let isCjk2 = CJK_ONE.test(text[i]);
-    if (countsToTokens({ chars: chars + 1, cjk: cjk + (isCjk2 ? 1 : 0) }, ctp) > tokenLimit)
-      return safePrefix(text, i);
-    chars += 1, isCjk2 && (cjk += 1);
-  }
-  return text;
-}
-var HISTORY_TOKEN_BUDGET, HISTORY_QUERY_LITERALS, CARRIER_TOKEN_BUDGET, CJK_WEIGHT, CJK_ONE, init_turn_history_budget = __esm({
-  "lib/turn-history-budget.js"() {
-    init_constants();
-    init_token_estimate();
-    HISTORY_TOKEN_BUDGET = 3e3, HISTORY_QUERY_LITERALS = 8, CARRIER_TOKEN_BUDGET = 2e3;
-    CJK_WEIGHT = DEFAULT_CTP.ascii / DEFAULT_CTP.cjk;
-    CJK_ONE = new RegExp(CJK_RE.source);
-  }
-});
-
-// lib/cue.js
-function cueText(text, width) {
-  let folded = text.replace(/\s+/gu, " "), half = width / 2;
-  return JSON.stringify(folded.length <= width ? folded : `${safePrefix(folded, half)}\u2026${safeSuffix(folded, half)}`);
-}
-function valuesOf(value, key, found = []) {
-  return typeof value == "string" ? found.push(value) : typeof value == "number" || typeof value == "boolean" ? found.push(key === void 0 ? String(value) : `${key} ${value}`) : Array.isArray(value) ? value.forEach((item) => valuesOf(item, key, found)) : value !== null && typeof value == "object" && Object.entries(value).forEach(([name, item]) => valuesOf(item, name, found)), found;
-}
-function writeCall(call, textOf3) {
-  let text = valuesOf(call.args).join(" ").trim();
-  return text === "" ? outcomeOf(call) : `${outcomeOf(call)}: ${textOf3(text)}`;
-}
-function callCueOf(call, width) {
-  return writeCall(call, (text) => cueText(text, width));
-}
-function headCueOf(calls, width) {
-  return calls.length === 1 ? callCueOf(calls[0], width) : cueText(calls.map((call) => writeCall(call, (text) => text)).join("; "), width);
-}
-var outcomeOf, init_cue = __esm({
-  "lib/cue.js"() {
-    init_turn_history_budget();
-    outcomeOf = ({ name, failed }) => `${name} \u2192 ${failed ? "error" : "ok"}`;
-  }
-});
-
-// lib/history-range.js
-function parseHistoryRange(text) {
-  if (typeof text != "string" || !HISTORY_RANGE_PATTERN.test(text)) return null;
-  let [head, tail] = text.split("-"), from = parseEnd(head);
-  return tail === void 0 ? { from, to: { ...from } } : { from, to: ROW_RE.test(tail) ? { label: from.label, row: Number(tail) } : parseEnd(tail) };
-}
-function formatResolvedRange({ from, to }) {
-  if (from.label === to.label && from.row === null && to.row === null) return from.label;
-  if (from.label === to.label && from.row !== null && to.row !== null)
-    return from.row === to.row ? formatAddress(from.label, from.row) : formatBlockRange(from.label, from.row, to.row);
-  let end = ({ label, row }) => row === null ? label : formatAddress(label, row);
-  return `${end(from)}-${end(to)}`;
-}
-async function resolveEnd({ label, row }, entry, sources, intervalOf) {
-  if (row === null) return { label, index: entry.index, row: null };
-  let members = sources.filter((source) => source.sourceLocator === entry.sourceLocator), intervals = await Promise.all(members.map(intervalOf)), at = intervals.findIndex((interval) => holdsRow(interval, row));
-  if (at < 0) throw addressError("row_unplaced", { label, row, covers: intervals[members.indexOf(entry)].covers });
-  return { label: members[at].label, index: members[at].index, row };
-}
-async function resolveHistoryRange({ from, to }, sources, intervalOf) {
-  let entries = [from, to].map((end) => {
-    let entry = sources.find((source) => source.label === end.label);
-    if (!entry) throw addressError("label_out_of_range", { label: end.label, count: sources.length });
-    return entry;
-  });
-  return { from: await resolveEnd(from, entries[0], sources, intervalOf), to: await resolveEnd(to, entries[1], sources, intervalOf) };
-}
-function rangeMeetsBlock({ from, to }, index, a, b) {
-  let lower = larger({ index: from.index, row: from.row ?? -1 / 0 }, { index, row: a }), upper = smaller({ index: to.index, row: to.row ?? 1 / 0 }, { index, row: b });
-  return atMost(lower, upper);
-}
-var END, HISTORY_RANGE_PATTERN, END_RE, ROW_RE, parseEnd, formatAddress, formatBlockRange, addressError, isRowRange, atMost, larger, smaller, rangeHoldsRow, init_history_range = __esm({
-  "lib/history-range.js"() {
-    init_member_rows();
-    END = String.raw`S\d+(?::\d+)?`, HISTORY_RANGE_PATTERN = new RegExp(String.raw`^(?:${END}(?:-${END})?|S\d+:\d+-\d+)$`), END_RE = /^S(\d+)(?::(\d+))?$/, ROW_RE = /^\d+$/, parseEnd = (text) => {
-      let [, label, row] = END_RE.exec(text);
-      return { label: `S${Number(label)}`, row: row === void 0 ? null : Number(row) };
-    };
-    formatAddress = (label, row) => `${label}:${row}`, formatBlockRange = (label, a, b) => `${label}:${a}-${b}`;
-    addressError = (code, facts) => Object.assign(new Error(code), { code, ...facts });
-    isRowRange = ({ from, to }) => from.row !== null && to.row !== null, atMost = (a, b) => a.index === b.index ? a.row <= b.row : a.index < b.index, larger = (a, b) => atMost(a, b) ? b : a, smaller = (a, b) => atMost(a, b) ? a : b;
-    rangeHoldsRow = (resolved, index, row) => rangeMeetsBlock(resolved, index, row, row);
-  }
-});
-
-// lib/history-blocks.js
-function coveringSweep(blocks, rows) {
-  let stack = [], next = 0;
-  return rows.map((row) => {
-    for (; next < blocks.length && blocks[next].key <= row; ) stack.push(blocks[next++]);
-    for (; stack.length > 0 && stack.at(-1).end < row; ) stack.pop();
-    return stack.at(-1) ?? null;
-  });
-}
-function userRowOf(record, row, showUser) {
-  let text = showUser(record.uText);
-  return text !== record.uText || record.uOriginalChars <= record.uText.length ? { row, text } : { row, text, cutFrom: record.uOriginalChars };
-}
-function describeSlice(read, member, dialogueProjection) {
-  if (!read.readable) return { member, readable: !1 };
-  let interval = memberRowInterval(read.observations, { createdAt: member.window.through }), rows = projectHistoryRows(dialogueProjection, read.observations.filter((observation) => holdsRow(interval, observation.sourceOrdinal))), entityAt = /* @__PURE__ */ new Map();
-  for (let entity of rows.entities) entityAt.has(entity.sourceOrdinal) || entityAt.set(entity.sourceOrdinal, entity);
-  return {
-    member,
-    readable: !0,
-    interval,
-    ...rows,
-    covers: rows.entities.length === 0 ? null : { from: rows.entities[0].sourceOrdinal, to: rows.lastRow },
-    turnOrdinals: rows.turns.map((turn) => turn.sourceOrdinal).sort(ascending),
-    heads: rows.turns.filter((turn) => turn.classification === "HEAD").map((turn) => ({ row: turn.sourceOrdinal, text: turn.cleanedU, member })).sort((a, b) => a.row - b.row),
-    entityAt
-  };
-}
-function createBlockReader({ store, lineage, dialogueSource, dialogueProjection, carrierRows = !1 }) {
-  let members = labelHistorySources(lineage), newestLocator = members.at(-1)?.sourceLocator, readPlain = createHistoryReader({ dialogueSource, dialogueProjection }), readWithRows = createHistoryReader({ dialogueSource, dialogueProjection }, { carrierRows: !0 }), unreadable2 = /* @__PURE__ */ new Set(), asked = /* @__PURE__ */ new Set();
-  async function readSource(locator) {
-    let read = await (carrierRows && locator === newestLocator ? readWithRows : readPlain)(locator);
-    return read.readable || unreadable2.add(locator), read;
-  }
-  let showUser = userDisplayOf(store, dialogueProjection), slices = /* @__PURE__ */ new Map(), sliceOf = (index) => {
-    if (!slices.has(index)) {
-      let member = members[index];
-      slices.set(index, readSource(member.sourceLocator).then((read) => describeSlice(read, member, dialogueProjection)));
-    }
-    return slices.get(index);
-  };
-  function addressed(group, stored, admitted, described) {
-    let ordinals = /* @__PURE__ */ new Map();
-    for (let slice of described) for (let [anchor, row] of slice.ordinals) ordinals.has(anchor) || ordinals.set(anchor, row);
-    let sliceHolding = (row) => described.find((slice) => holdsRow(slice.interval, row)), placed2 = stored.flatMap((record) => ordinals.has(record.anchorUuid) ? [ordinals.get(record.anchorUuid)] : []).sort(ascending), endOf = (at) => {
-      let { interval, turnOrdinals, lastRow } = sliceHolding(at);
-      return legacySlotEnd(at, placed2.filter((row) => holdsRow(interval, row)), turnOrdinals, lastRow);
-    }, heads = described.flatMap((slice) => slice.heads).sort((a, b) => a.row - b.row), openingOf = (key) => {
-      if (sliceHolding(key).entityAt.get(key)?.role === "harness") return { kind: "delivered" };
-      let head = heads.findLast(({ row }) => row < key);
-      if (head)
-        return { kind: "continues", address: formatAddress(head.member.label, head.row), cue: cueText(showUser(head.text), SLOT_CUE_CHARS) };
-    }, held = admitted.map((records) => records.filter((record) => ordinals.has(record.anchorUuid)).map((record) => ({ record, at: ordinals.get(record.anchorUuid) })).sort((a, b) => a.at - b.at)), blockMaps = group.map((entry, i) => new Map(held[i].filter(({ record }) => record.note).map(({ record, at }) => {
-      let opening = record.uText === "" ? openingOf(at) : void 0;
-      return [record, {
-        index: entry.index,
-        label: entry.label,
-        key: at,
-        end: record.slotEnd ?? endOf(at),
-        note: record.note,
-        rows: record.uText === "" ? [] : [userRowOf(record, at, showUser)],
-        records: [record],
-        ...opening ? { opening } : {},
-        unavailable: !1
-      }];
-    }))), blocks = blockMaps.flatMap((map) => [...map.values()]).sort((a, b) => a.key - b.key), users = new Map(held.flat().filter(({ record }) => !record.note && record.uText !== "").map(({ record, at }) => [record, at])), gapOf = /* @__PURE__ */ new Map();
-    for (let [record, at] of [...users].sort((a, b) => a[1] - b[1])) {
-      let row = userRowOf(record, at, showUser), block = coveringBlock(blocks, at);
-      block ? (block.rows.push(row), block.records.push(record)) : gapOf.set(record, row);
-    }
-    let views = held.map((each, i) => viewOf2(each.flatMap(({ record }) => record.note ? [{ block: blockMaps[i].get(record) }] : gapOf.has(record) ? [{ gap: gapOf.get(record) }] : []), each.filter(({ record }) => record.uText !== "").map(({ at }) => at)));
-    return { byIndex: new Map(group.map((entry, i) => [entry.index, views[i]])), blocks };
-  }
-  function unaddressed(entry, admitted) {
-    return viewOf2([...admitted].sort(byTime).flatMap((record) => record.note ? [{
-      block: {
-        index: entry.index,
-        label: entry.label,
-        key: null,
-        end: null,
-        note: record.note,
-        rows: record.uText === "" ? [] : [userRowOf(record, null, showUser)],
-        records: [record],
-        unavailable: !0
-      }
-    }] : record.uText === "" ? [] : [{ gap: userRowOf(record, null, showUser) }]));
-  }
-  async function projectGroup(group) {
-    let stored = new Map(group.map(({ sessionId }) => [sessionId, store.listTurnNotes(sessionId)])), admitted = group.map((entry) => stored.get(entry.sessionId).filter((record) => admitsTurn(entry, record.sourceTimestamp))), described = admitted.some((records) => records.length > 0) ? await Promise.all(group.map((entry) => sliceOf(entry.index))) : null;
-    return described === null ? { byIndex: new Map(group.map((entry) => [entry.index, viewOf2([])])), blocks: [] } : described[0].readable && described.some((slice) => slice.ordinals.size > 0) ? addressed(group, [...stored.values()].flat(), admitted, described) : { byIndex: new Map(group.map((entry, i) => [entry.index, unaddressed(entry, admitted[i])])), blocks: [] };
-  }
-  let groups = /* @__PURE__ */ new Map(), groupOf = (index) => {
-    asked.add(index);
-    let { sourceLocator } = members[index];
-    return groups.has(sourceLocator) || groups.set(sourceLocator, projectGroup(members.filter((member) => member.sourceLocator === sourceLocator))), groups.get(sourceLocator);
-  }, blocksOf = async (index) => (await groupOf(index)).byIndex.get(index);
-  async function readableSlice(index) {
-    asked.add(index);
-    let slice = await sliceOf(index);
-    if (!slice.readable) throw Object.assign(new Error("source_unreadable"), { code: "source_unreadable", label: members[index].label });
-    return slice;
-  }
-  return {
-    members,
-    blocksOf,
-    async adjacent(block, step) {
-      let { blocks } = await blocksOf(block.index), at = blocks.indexOf(block) + step;
-      if (at >= 0 && at < blocks.length) return blocks[at];
-      for (let index = block.index + step; index >= 0 && index < members.length; index += step) {
-        let { blocks: others } = await blocksOf(index);
-        if (others.length > 0) return step > 0 ? others[0] : others.at(-1);
-      }
-      return null;
-    },
-    async blockCovering(index, row) {
-      return coveringBlock((await groupOf(index)).blocks, row);
-    },
-    async blocksCovering(index, rows) {
-      return coveringSweep((await groupOf(index)).blocks, rows);
-    },
-    async intervalOf(index) {
-      let { interval, covers } = await readableSlice(index);
-      return { ...interval, covers };
-    },
-    async entitiesOf(index) {
-      return (await readableSlice(index)).entities;
-    },
-    unreadMembers() {
-      return [...asked].filter((index) => unreadable2.has(members[index].sourceLocator)).sort(ascending);
-    },
-    async carrierRows() {
-      return carrierRows ? (await readSource(newestLocator)).carrierRows : [];
-    }
-  };
-}
-var ascending, NUMBER, byAnchor, byTime, coveringBlock, viewOf2, init_history_blocks = __esm({
-  "lib/history-blocks.js"() {
-    init_constants();
-    init_cue();
-    init_history_range();
-    init_member_rows();
-    init_turn();
-    ascending = (a, b) => a - b, NUMBER = /^\d+$/, byAnchor = (a, b) => NUMBER.test(b.anchorUuid) - NUMBER.test(a.anchorUuid) || (NUMBER.test(a.anchorUuid) ? Number(a.anchorUuid) - Number(b.anchorUuid) : a.anchorUuid < b.anchorUuid ? -1 : a.anchorUuid > b.anchorUuid ? 1 : 0), byTime = (a, b) => a.sourceTimestamp - b.sourceTimestamp || byAnchor(a, b), coveringBlock = (blocks, row) => blocks.findLast(({ key, end }) => key <= row && row <= end) ?? null;
-    viewOf2 = (entries, userRows = []) => ({
-      blocks: entries.flatMap((entry) => entry.block ? [entry.block] : []),
-      gaps: entries.flatMap((entry) => entry.gap ? [entry.gap] : []),
-      entries,
-      userRows
-    });
-  }
-});
-
-// lib/turn-tool-recovery.js
-function withHeadlinesRecovery(result) {
-  return result?.error === "lineage_headlines_unavailable" ? { ...result, recovery: "Call lineage_headlines again; it reads the store afresh on every call." } : result;
-}
-var NO_HANDOFF_LOADED, NO_HANDOFF_MESSAGE, HISTORY_UNREADABLE_MESSAGE, labelOutOfRangeMessage, rowUnplacedMessage, INVALID_RANGE_MESSAGE, HISTORY_QUERY_MESSAGE, GREP_EXCLUSIVE_MESSAGE, topicNotFoundMessage, TOPICS_EXCLUSIVE_MESSAGE, TOPICS_QUERY_MESSAGE, folderNotFoundMessage, FOLDERS_UNLISTED_MESSAGE, UNUSABLE_POSITIONS_MESSAGE, init_turn_tool_recovery = __esm({
-  "lib/turn-tool-recovery.js"() {
-    init_history_range();
-    init_turn_history_budget();
-    NO_HANDOFF_LOADED = Object.freeze({
-      error: "no_handoff_loaded",
-      recovery: "This session has no delivered handoff, so there is no lineage to read. Call load_handoff first; the read tools resolve their lineage from that delivery."
-    }), NO_HANDOFF_MESSAGE = "No handoff is loaded in this session, so there is no history to read.", HISTORY_UNREADABLE_MESSAGE = "The history could not be read this time; each call reads the store and the logs afresh.", labelOutOfRangeMessage = ({ label, count }) => `${label} is not in this lineage; its sessions are S1 to S${count}.`, rowUnplacedMessage = ({ label, row, covers }) => `${formatAddress(label, row)} belongs to no session of this lineage${covers ? `; ${label} covers ${formatBlockRange(label, covers.from, covers.to)}` : ""}.`, INVALID_RANGE_MESSAGE = "range must be S{k}, S{k}:{n} or S{k}:{a}-{b}, as in S7:7520-7671, or two of those joined by a dash, each carrying its own S{k}, as in S2:880-S6:4063 or S2-S6. Row numbers are always written after an S{k}:, and a range that runs to the newest session ends on that session's label.", HISTORY_QUERY_MESSAGE = `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`, GREP_EXCLUSIVE_MESSAGE = "Pass either topic or q, exactly one.", topicNotFoundMessage = ({ topic }) => `${topic} is not a topic of this lineage; history_topics finds topics by query.`, TOPICS_EXCLUSIVE_MESSAGE = "Pass either folder or query, exactly one.", TOPICS_QUERY_MESSAGE = `query takes 1 to ${HISTORY_QUERY_LITERALS} words or phrases, none blank, each short enough to print whole on one row.`, folderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this load; folders are the lines ending in / that the load page and history_topics print.`, FOLDERS_UNLISTED_MESSAGE = "The folders could not be listed this time; history_topics finds topics by query.", UNUSABLE_POSITIONS_MESSAGE = "k must be positions of this lineage: numbers and closed ranges separated by commas, such as 3, 2-5 or 1,4-6, with no spaces and no S prefix, and each number must name a session that has a headline. Take them from the labels of the load reply's lineage, where S2-S5 is 2-5.";
-  }
-});
-
-// lib/history-render.js
-function rowLines({ address, kind, text, result }) {
-  let named = result === void 0 ? kind : `${kind} (result ${result})`, prefix = address === null ? `${named}: ` : `${address} ${named}: `;
-  return physicalLines(text).map((line) => prefix + line);
-}
-function windowAround(text, { at, length }, cap) {
-  let fits = (stretch) => charsToTokens(stretch, DEFAULT_CTP) <= cap, start = at, end = Math.min(text.length, at + length);
-  for (let grew = !0; grew; ) {
-    if (grew = !1, start > 0) {
-      let wider = stepBack(text, start);
-      fits(text.slice(wider, end)) && (start = wider, grew = !0);
-    }
-    if (end < text.length) {
-      let wider = stepForward(text, end);
-      fits(text.slice(start, wider)) && (end = wider, grew = !0);
-    }
-  }
-  return `${start > 0 ? "\u2026" : ""}${text.slice(start, end)}${end < text.length ? "\u2026" : ""}`;
-}
-function printedText({ text, focus, cutFrom }) {
-  return cutFrom !== void 0 ? text + truncationMarker(cutFrom) : isWithinRowCap(text) ? text : focus ? windowAround(text, focus, HISTORY_ROW_TOKENS) : truncateToTokens(text, HISTORY_ROW_TOKENS, DEFAULT_CTP) + truncationMarker(text.length);
-}
-function itemLines(label, item) {
-  if (item.row) return rowOf3(label, item.row);
-  let { block } = item;
-  return [
-    blockHeader(label, block),
-    ...block.opening ? [openingLine(block.opening)] : [],
-    ...[...block.rows].sort(byRow).flatMap((row) => rowOf3(label, row)),
-    ...block.note == null ? [] : noteLines(printedNote(block))
-  ];
-}
-function renderHistory({ members, trailer = [] }) {
-  let parts = members.filter(({ items }) => items.length > 0).flatMap(({ label, sourceLabel, items }) => [
-    memberHeader(label, sourceLabel),
-    ...items.map((item) => itemLines(label, item).join(`
-`))
-  ]);
-  return trailer.length > 0 && parts.push(trailer.join(`
-`)), parts.join(`
-
-`);
-}
-var physicalLines, memberHeader, olderLine, noNotesLine, CUT_LINE, unmatchedLiteralsLine, noHitLine, noNoteMentionsLine, noNoteInRangeLine, outsideLine, notReadLine, KEYWORDS_HEADER, KEYWORDS_UNLISTED, NO_TOPIC_LINE, MORE_TOPICS_LINE, renderKeywords, OTHERS_FOLDER, topicLine, folderLine, blockHeader, openingLine, noteLines, isWithinRowCap, stepBack, stepForward, printedNote, rowOf3, byRow, init_history_render = __esm({
-  "lib/history-render.js"() {
-    init_constants();
-    init_history_range();
-    init_token_estimate();
-    init_turn_history_budget();
-    physicalLines = (text) => String(text).replace(/\r\n?/g, `
-`).split(`
-`), memberHeader = (label, sourceLabel) => `${label}  ${sourceLabel}`, olderLine = (range) => `older: ${range}`, noNotesLine = (range) => `no notes in ${range}`, CUT_LINE = "cut: more hits not listed; narrow range to list them", unmatchedLiteralsLine = (literals) => `no hit in the rows scanned: ${literals.map((literal) => JSON.stringify(literal)).join(", ")}`, noHitLine = (range) => `no hit in ${range}`, noNoteMentionsLine = (covered) => `no stored note mentions these${covered === null ? "" : `; notes cover ${covered}`}`, noNoteInRangeLine = (range) => `no stored note in ${range} mentions these`, outsideLine = (range) => `outside ${range}:`, notReadLine = (labels) => `not read: ${labels.join(", ")}`, KEYWORDS_HEADER = "Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_grep as `topic`, or a line ending in / (a folder of more topics) to history_topics as `folder`.", KEYWORDS_UNLISTED = "Topics settled in earlier sessions could not be listed here this time. When the work needs what one settled and nothing loaded here shows it, find the topic with history_topics by `query` and pass it to history_grep as `topic`.", NO_TOPIC_LINE = "No topic holds these words.", MORE_TOPICS_LINE = "More topics match; more of the words they hold rank them.", renderKeywords = (section) => section.unlisted ? KEYWORDS_UNLISTED : [KEYWORDS_HEADER, ...section.lines].join(`
-`), OTHERS_FOLDER = "(others)", topicLine = (title) => title.trim().replace(/\s+/g, " "), folderLine = (path) => path.map((name) => `${name}/`).join(""), blockHeader = (label, { start, end, unavailable }) => unavailable ? `${label} (rows unavailable)` : formatBlockRange(label, start, end), openingLine = (opening) => opening.kind === "delivered" ? "opens on a delivered message" : `continues ${opening.address} U: ${opening.cue}`;
-    noteLines = (note) => physicalLines(note).map((line) => `| ${line}`), isWithinRowCap = (text) => charsToTokens(text, DEFAULT_CTP) <= HISTORY_ROW_TOKENS, stepBack = (text, at) => at >= 2 && /[\uDC00-\uDFFF]/.test(text[at - 1]) && /[\uD800-\uDBFF]/.test(text[at - 2]) ? at - 2 : at - 1, stepForward = (text, at) => at + 2 <= text.length && /[\uD800-\uDBFF]/.test(text[at]) && /[\uDC00-\uDFFF]/.test(text[at + 1]) ? at + 2 : at + 1;
-    printedNote = ({ note, noteFocus }) => noteFocus ? windowAround(note, noteFocus, NOTE_PREVIEW_TOKENS) : note, rowOf3 = (label, row) => rowLines({
-      address: row.row === null ? null : formatAddress(label, row.row),
-      kind: row.kind,
-      text: printedText(row),
-      ...row.result == null ? {} : { result: formatAddress(label, row.result) }
-    }), byRow = (a, b) => (a.row === null) - (b.row === null) || (a.row ?? 0) - (b.row ?? 0);
-  }
-});
-
-// lib/history-grep.js
-function foldAscii(s) {
-  let out = "";
-  for (let i = 0; i < s.length; i++) {
-    let c = s.charCodeAt(i);
-    out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i];
-  }
-  return out;
-}
-function distinctLiterals(literals) {
-  let seen = /* @__PURE__ */ new Set();
-  return literals.filter((literal) => {
-    let key = foldAscii(literal);
-    return seen.has(key) ? !1 : (seen.add(key), !0);
-  });
-}
-function textsOf(entity) {
-  if (entity.kind === "body") return [entity.message.text];
-  if (entity.kind === "call") {
-    let texts = [];
-    return typeof entity.tool.name == "string" && texts.push(entity.tool.name), entity.tool.input != null && texts.push(stableStringify(entity.tool.input)), texts;
-  }
-  let { resultStr } = serializeResult(entity.tool.result);
-  return resultStr === null ? [] : [resultStr];
-}
-function matchIn(text, needles) {
-  let folded = foldAscii(text), held = [], best = -1, bestAt = -1;
-  return needles.forEach((needle, index) => {
-    let at = folded.indexOf(needle);
-    at < 0 || (held.push(index), (best < 0 || at < bestAt) && (best = index, bestAt = at));
-  }), { held, best, at: bestAt };
-}
-function rowHitsOf(entities, literals) {
-  let wanted = distinctLiterals(literals), needles = wanted.map(foldAscii), rows = /* @__PURE__ */ new Map();
-  for (let entity of entities) {
-    let row = rows.get(entity.sourceOrdinal);
-    row === void 0 && (row = { hit: null, held: /* @__PURE__ */ new Set() }, rows.set(entity.sourceOrdinal, row));
-    for (let text of textsOf(entity)) {
-      let { held, best, at } = matchIn(text, needles);
-      for (let index of held) row.held.add(index);
-      row.hit === null && best >= 0 && (row.hit = { ordinal: entity.sourceOrdinal, kind: kindOf(entity), text, at, length: needles[best].length }, entity.kind === "call" && entity.tool.resultSourceOrdinal != null && (row.hit.result = entity.tool.resultSourceOrdinal));
-    }
-  }
-  let hits = [];
-  for (let { hit, held } of rows.values())
-    hit !== null && hits.push({ ...hit, literals: wanted.filter((_, index) => held.has(index)) });
-  return hits;
-}
-function queryLiteralsOf(q) {
-  if (typeof q == "string") return queryLiteralsOf([q]);
-  if (!Array.isArray(q) || q.length === 0 || q.some((literal) => typeof literal != "string" || literal.trim() === "" || !isWithinRowCap(literal))) return null;
-  let distinct = distinctLiterals(q);
-  return distinct.length > HISTORY_QUERY_LITERALS ? null : distinct;
-}
-function assertHistoryGrepArgs({ topic, q, range }) {
-  if (topic === void 0 == (q === void 0)) throw new Error(GREP_EXCLUSIVE_MESSAGE);
-  if (q !== void 0 && queryLiteralsOf(q) === null) throw new Error(HISTORY_QUERY_MESSAGE);
-  if (range != null && parseHistoryRange(range) === null) throw new Error(INVALID_RANGE_MESSAGE);
-}
-function notePreview(note) {
-  let cut = truncateToTokens(note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP);
-  return cut === note ? note : `${cut}${truncationMarker(note.length)}`;
-}
-function noteHitOf(note, wanted, needles) {
-  let { held, best, at } = matchIn(note, needles);
-  return best < 0 ? null : { text: note, at, length: needles[best].length, literals: held.map((index) => wanted[index]) };
-}
-function withinOf(scope, members) {
-  if (scope?.range) {
-    let { range } = scope;
-    return (hit) => {
-      if (hit.surface === "log") return rangeHoldsRow(range, hit.index, hit.ordinal);
-      let { block } = hit.unit;
-      return block.unavailable ? rangeMeetsBlock(range, hit.index, -1 / 0, 1 / 0) : rangeMeetsBlock(range, hit.index, block.key, block.end);
-    };
-  }
-  if (scope?.blocks) {
-    let chosen = new Set(scope.blocks), rows = /* @__PURE__ */ new Map();
-    for (let { index, key, end } of scope.blocks) {
-      let { sourceLocator } = members[index];
-      rows.set(sourceLocator, [...rows.get(sourceLocator) ?? [], { key, end }]);
-    }
-    return (hit) => hit.surface === "note" ? chosen.has(hit.unit.block) : rows.get(members[hit.index].sourceLocator)?.some(({ key, end }) => key <= hit.ordinal && hit.ordinal <= end) ?? !1;
-  }
-  return () => !0;
-}
-function createHistoryScan({ reader, literals }) {
-  let { members } = reader, wanted = distinctLiterals(literals), needles = wanted.map(foldAscii), blockUnits = /* @__PURE__ */ new Map(), unitOf = (block, rank) => (blockUnits.has(block) || blockUnits.set(block, { index: block.index, at: block.key ?? rank, block }), blockUnits.get(block));
-  async function scanMember(index) {
-    let entities = [];
-    try {
-      entities = await reader.entitiesOf(index);
-    } catch (error) {
-      if (error?.code !== "source_unreadable") throw error;
-    }
-    let rows = rowHitsOf(entities, wanted), covering = await reader.blocksCovering(index, rows.map(({ ordinal }) => ordinal)), logHits = rows.map((hit, i) => ({
-      ...hit,
-      surface: "log",
-      index,
-      unit: covering[i] === null ? { index, at: hit.ordinal, block: null } : unitOf(covering[i])
-    })), noteHits = (await reader.blocksOf(index)).blocks.flatMap((block, rank) => {
-      let found = noteHitOf(block.note, wanted, needles);
-      return found === null ? [] : [{ ...found, surface: "note", index, unit: unitOf(block, rank) }];
-    }), hits = [], next = 0;
-    for (let hit of noteHits) {
-      for (; next < logHits.length && logHits[next].ordinal < hit.unit.at; ) hits.push(logHits[next++]);
-      hits.push(hit);
-    }
-    for (; next < logHits.length; ) hits.push(logHits[next++]);
-    return hits;
-  }
-  let scans = /* @__PURE__ */ new Map();
-  return {
-    literals: wanted,
-    async hitsOf(index, scope = null) {
-      return scans.has(index) || scans.set(index, scanMember(index)), (await scans.get(index)).filter(withinOf(scope, members));
-    }
-  };
-}
-async function unitsByLiteral({ reader, scan }) {
-  let units = new Map(scan.literals.map((literal) => [foldAscii(literal), /* @__PURE__ */ new Set()]));
-  for (let index = 0; index < reader.members.length; index++)
-    for (let hit of await scan.hitsOf(index))
-      for (let literal of hit.literals) units.get(foldAscii(literal)).add(hit.unit);
-  return units;
-}
-async function grepHistory({
-  store,
-  lineage,
-  literals,
-  range = null,
-  dialogueSource,
-  dialogueProjection,
-  reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection })
-}) {
-  let { members } = reader, scan = createHistoryScan({ reader, literals }), wanted = scan.literals, parsed = range === null ? null : parseHistoryRange(range);
-  if (range !== null && parsed === null) throw sentinel("invalid_range");
-  let resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, (member) => reader.intervalOf(member.index)), whole = { from: { index: 0, row: null }, to: { index: members.length - 1, row: null } }, first = resolved ?? whole;
-  async function select({ indexes, scope }) {
-    if (wanted.length === 1) {
-      let found = [];
-      for (let index of [...indexes].reverse()) {
-        if (found.length > HISTORY_GREP_ROWS) break;
-        for (let hit of (await scan.hitsOf(index, scope)).reverse().slice(0, HISTORY_GREP_ROWS + 1 - found.length)) found.push(hit);
-      }
-      return { taken: found.slice(0, HISTORY_GREP_ROWS), cut: found.length > HISTORY_GREP_ROWS, missing: [] };
-    }
-    let everything = [];
-    for (let index of indexes)
-      for (let hit of await scan.hitsOf(index, scope)) everything.push(hit);
-    let holding = new Set(everything.flatMap((hit) => hit.literals)), units = [], ofUnit = /* @__PURE__ */ new Map();
-    for (let hit of everything)
-      ofUnit.has(hit.unit) || (ofUnit.set(hit.unit, { unit: hit.unit, hits: [] }), units.push(ofUnit.get(hit.unit))), ofUnit.get(hit.unit).hits.push(hit);
-    for (let each of units) each.score = new Set(each.hits.flatMap((hit) => hit.literals)).size;
-    return units.sort((a, b) => b.score - a.score || b.unit.index - a.unit.index || b.unit.at - a.unit.at), { taken: units.flatMap((each) => [...each.hits].reverse()).slice(0, HISTORY_GREP_ROWS), cut: everything.length > HISTORY_GREP_ROWS, missing: wanted.filter((literal) => !holding.has(literal)) };
-  }
-  let rowOf4 = (hit) => ({ row: hit.ordinal, kind: hit.kind, text: hit.text, focus: { at: hit.at, length: hit.length }, ...hit.result === void 0 ? {} : { result: hit.result } });
-  function itemsOf(taken) {
-    let entries = [], ofBlock = /* @__PURE__ */ new Map();
-    for (let hit of taken) {
-      let { block } = hit.unit;
-      if (block === null) {
-        entries.push({ index: hit.index, at: hit.ordinal, item: { row: rowOf4(hit) } });
-        continue;
-      }
-      ofBlock.has(block) || (ofBlock.set(block, { index: block.index, at: hit.unit.at, rows: [], note: null }), entries.push(ofBlock.get(block))), hit.surface === "note" ? ofBlock.get(block).note = hit : ofBlock.get(block).rows.push(rowOf4(hit));
-    }
-    for (let [block, entry] of ofBlock) {
-      let spoken = new Set(entry.rows.filter(({ kind }) => kind === "U").map(({ row }) => row));
-      entry.item = {
-        block: {
-          start: block.key,
-          end: block.end,
-          unavailable: block.unavailable,
-          note: entry.note === null ? notePreview(block.note) : block.note,
-          ...entry.note === null ? {} : { noteFocus: { at: entry.note.at, length: entry.note.length } },
-          rows: [...block.rows.filter(({ row }) => !spoken.has(row)).map(userRowOf2), ...entry.rows],
-          ...block.opening ? { opening: block.opening } : {}
-        }
-      };
-    }
-    entries.sort((a, b) => a.index - b.index || a.at - b.at);
-    let grouped = [];
-    for (let { index, item } of entries)
-      grouped.at(-1)?.index !== index && grouped.push({ index, label: members[index].label, sourceLabel: members[index].sourceLabel, items: [] }), grouped.at(-1).items.push(item);
-    return grouped;
-  }
-  let closing = () => {
-    let unread = reader.unreadMembers();
-    return unread.length === 0 ? [] : [notReadLine(unread.map((index) => members[index].label))];
-  }, listed = ({ cut, missing }) => [...cut ? [CUT_LINE] : [], ...missing.length > 0 ? [unmatchedLiteralsLine(missing)] : []];
-  async function widened() {
-    let lower = { index: resolved.from.index, row: resolved.from.row ?? -1 / 0 }, upper = { index: resolved.to.index, row: resolved.to.row ?? 1 / 0 };
-    if (!atMost(lower, upper)) return null;
-    let usable = async (block, step) => {
-      let each = block;
-      for (; each?.unavailable; ) each = await reader.adjacent(each, step);
-      return each;
-    }, covering = [];
-    for (let index = lower.index; index <= upper.index; index++)
-      for (let block of (await reader.blocksOf(index)).blocks)
-        !block.unavailable && rangeMeetsBlock(resolved, index, block.key, block.end) && covering.push(block);
-    let nearest = async (step) => {
-      for (let index = step < 0 ? lower.index : upper.index; index >= 0 && index < members.length; index += step) {
-        let blocks2 = (await reader.blocksOf(index)).blocks.filter((block) => !block.unavailable && (step < 0 ? atMost({ index, row: block.end }, { index: lower.index, row: lower.row - 1 }) || index < lower.index : atMost({ index: upper.index, row: upper.row + 1 }, { index, row: block.key }) || index > upper.index));
-        if (blocks2.length > 0) return step < 0 ? blocks2.at(-1) : blocks2[0];
-      }
-      return null;
-    }, run = async (start, step) => {
-      let out = [], each = await usable(start, step);
-      for (; each && (out.push(each), !(out.length >= HISTORY_GREP_NEIGHBOR_BLOCKS)); )
-        each = await usable(await reader.adjacent(each, step), step);
-      return out;
-    }, before = await run(covering.length > 0 ? await reader.adjacent(covering[0], -1) : await nearest(-1), -1), after = await run(covering.length > 0 ? await reader.adjacent(covering.at(-1), 1) : await nearest(1), 1), blocks = [...before.reverse(), ...covering, ...after];
-    if (blocks.length === 0) return null;
-    let locators = new Set(blocks.map(({ index }) => members[index].sourceLocator));
-    return { indexes: members.flatMap((member) => locators.has(member.sourceLocator) ? [member.index] : []), scope: { blocks } };
-  }
-  let main = await select({
-    indexes: members.slice(first.from.index, first.to.index + 1).map((member) => member.index),
-    scope: { range: first }
-  });
-  if (main.taken.length > 0) return renderHistory({ members: itemsOf(main.taken), trailer: [...listed(main), ...closing()] });
-  let lineageRange = formatResolvedRange({ from: { label: members[0].label, row: null }, to: { label: members.at(-1).label, row: null } }), missed = noHitLine(range ?? lineageRange), wider = resolved === null ? null : await widened(), outside = wider === null ? null : await select(wider);
-  return outside === null || outside.taken.length === 0 ? renderHistory({ members: [], trailer: [missed, ...closing()] }) : `${[missed, outsideLine(range)].join(`
-`)}
-
-${renderHistory({ members: itemsOf(outside.taken), trailer: [...listed(outside), ...closing()] })}`;
-}
-var BODY_KIND, kindOf, HISTORY_GREP_WORDS, sentinel, userRowOf2, init_history_grep = __esm({
-  "lib/history-grep.js"() {
-    init_constants();
-    init_dialogue_tool();
-    init_history_blocks();
-    init_history_range();
-    init_turn_tool_recovery();
-    init_history_render();
-    init_turn_history_budget();
-    BODY_KIND = { human: "U", harness: "H", assistant: "A" };
-    kindOf = (entity) => entity.kind === "body" ? BODY_KIND[entity.role] : entity.kind === "call" ? "C" : "R";
-    HISTORY_GREP_WORDS = Object.freeze({
-      tool: "Find rows of the log and the notes behind the loaded handoff by literal text, as grep -F -i -n would, or by a settled topic.",
-      q: "Literals to find; a row holding any of them is a hit. Give several short fragments you are sure the log holds word for word rather than one long phrase.",
-      topic: "A topic as the load page or history_topics prints it, instead of q; finds the rows where the topic was settled."
-    });
-    sentinel = (code, facts) => Object.assign(new Error(code), { code, ...facts }), userRowOf2 = ({ row, text, cutFrom }) => ({ row, kind: "U", text, ...cutFrom === void 0 ? {} : { cutFrom } });
-  }
-});
-
-// lib/handoff-keywords.js
-function literalRefusal(literal) {
-  return literal.trim() === "" ? KEYWORD_REASONS.blank : /[\r\n]/.test(literal) ? KEYWORD_REASONS.lineBreak : isWithinRowCap(literal) ? null : KEYWORD_REASONS.tooLong;
-}
-function receiveKeywords(keywords, base) {
-  if (keywords === void 0) return { items: [], pending: [] };
-  if (!Array.isArray(keywords)) return { items: [{ refusal: { reason: KEYWORD_REASONS.notArray } }], pending: [] };
-  let seen = /* @__PURE__ */ new Map();
-  for (let { topic, literals } of base) {
-    let key = keywordTopicKey(topic);
-    seen.has(key) || seen.set(key, /* @__PURE__ */ new Set());
-    for (let literal of literals) seen.get(key).add(foldAscii(literal));
-  }
-  let pending = [], asked = /* @__PURE__ */ new Set();
-  return { items: keywords.map((item) => {
-    if (!isObject4(item) || typeof item.topic != "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
-    let { topic } = item, list = typeof item.literals == "string" ? [item.literals] : item.literals;
-    if (!Array.isArray(list)) return { refusal: { topic, reason: KEYWORD_REASONS.shape } };
-    let key = keywordTopicKey(topic);
-    seen.has(key) || seen.set(key, /* @__PURE__ */ new Set());
-    let entries = [];
-    for (let literal of list) {
-      if (typeof literal != "string") {
-        entries.push({ refusal: { topic, literal, reason: KEYWORD_REASONS.shape } });
-        continue;
-      }
-      let folded = foldAscii(literal);
-      if (seen.get(key).has(folded)) continue;
-      seen.get(key).add(folded);
-      let reason = literalRefusal(literal);
-      if (reason !== null) {
-        entries.push({ refusal: { topic, literal, reason } });
-        continue;
-      }
-      entries.push({ literal }), asked.has(folded) || (asked.add(folded), pending.push(literal));
-    }
-    return { topic, key, entries };
-  }), pending };
-}
-function settleKeywords(base, { items }, reasonOf) {
-  let table = base.map(({ topic, literals }) => ({ topic, literals: [...literals] })), byKey = /* @__PURE__ */ new Map();
-  for (let entry of table) byKey.has(keywordTopicKey(entry.topic)) || byKey.set(keywordTopicKey(entry.topic), entry);
-  let outcomes = [], added = 0;
-  for (let item of items) {
-    if (item.refusal) {
-      outcomes.push({ refused: [item.refusal] });
-      continue;
-    }
-    let refused2 = [], target = byKey.get(item.key), literals = target ? target.literals : [];
-    for (let entry of item.entries) {
-      if (entry.refusal) {
-        refused2.push(entry.refusal);
-        continue;
-      }
-      let reason = reasonOf(entry.literal);
-      if (reason !== null) {
-        refused2.push({ topic: item.topic, literal: entry.literal, reason });
-        continue;
-      }
-      literals.push(entry.literal), added += 1, target === void 0 && (target = { topic: item.topic, literals }, table.push(target), byKey.set(item.key, target));
-    }
-    outcomes.push({ refused: refused2, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
-  }
-  let rejected = [], announced = /* @__PURE__ */ new Set();
-  for (let { refused: refused2, key, topic, sent } of outcomes)
-    rejected.push(...refused2), sent && !byKey.has(key) && !announced.has(key) && (announced.add(key), rejected.push({ topic, reason: KEYWORD_REASONS.topicNotStored }));
-  return { table, added, rejected };
-}
-async function proveKeywords({ reader, literals }) {
-  let places = await unitsByLiteral({ reader, scan: createHistoryScan({ reader, literals }) });
-  return (literal) => {
-    let { size } = places.get(foldAscii(literal));
-    return size === 0 ? KEYWORD_REASONS.notFound : size > KEYWORD_MAX_UNITS ? KEYWORD_REASONS.tooCommon : null;
-  };
-}
-function readKeywords(stored) {
-  if (typeof stored != "string" || stored === "") return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(stored);
-  } catch {
-    return [];
-  }
-  return Array.isArray(parsed) ? parsed.flatMap((entry) => isObject4(entry) && typeof entry.topic == "string" && Array.isArray(entry.literals) ? [{ topic: entry.topic, literals: entry.literals.filter((literal) => typeof literal == "string") }] : []) : [];
-}
-var KEYWORD_REASONS, ARRAY_WORDS, TOPIC_WORDS, LITERALS_WORDS, KEYWORDS_WORDS, keywordTopicKey, isObject4, writeKeywords, init_handoff_keywords = __esm({
-  "lib/handoff-keywords.js"() {
-    init_constants();
-    init_history_grep();
-    init_history_render();
-    KEYWORD_REASONS = Object.freeze({
-      notFound: "not found as written; copy it exactly from where it was printed",
-      tooCommon: "found in too many places; use a longer or rarer fragment",
-      lineBreak: "contains a line break; use one line of it",
-      tooLong: "longer than one row; use a shorter fragment",
-      blank: "empty",
-      shape: "not a { topic, literals } item",
-      topicNotStored: "no literal of this topic was kept, so the topic was not stored",
-      notArray: "keywords is not an array of { topic, literals } items"
-    }), ARRAY_WORDS = "Keywords mark what this segment settled that a later session may need again and no file holds: a figure found, a standard or property set, a direction rejected, a term coined, a verbal authorization. Leave out commits, files, plans and progress. Pass none when nothing qualifies. Earlier handoffs' keywords carry over on their own; pass only new topics and new literals. A rejected literal may be resubmitted with the load_token, or left out.", TOPIC_WORDS = "The matter its literals settle, named in words that read without this conversation; or a topic as the load page or history_topics prints it, to add to it.", LITERALS_WORDS = "Short strings copied exactly as the conversation printed them, distinctive enough to turn up only where it was settled: a figure, a term, the user's own phrase, the decisive fragment of an error.", KEYWORDS_WORDS = Object.freeze({
-      keywords: `${ARRAY_WORDS} Pass an array of { topic, literals } objects. topic: ${TOPIC_WORDS} literals: an array of strings. ${LITERALS_WORDS}`
-    }), keywordTopicKey = (topic) => foldAscii(topic.trim()).replace(/\s+/g, " "), isObject4 = (value) => value !== null && typeof value == "object" && !Array.isArray(value);
-    writeKeywords = (table) => table.length === 0 ? null : JSON.stringify(table);
-  }
-});
-
 // lib/handoff.js
 import { normalize, resolve as resolvePath } from "node:path";
 import { readFileSync as readFileSync3, statSync as statSync2 } from "node:fs";
@@ -23673,8 +23045,7 @@ function createHandoffComposition({
       summary: stored.summary,
       nextTask: stored.nextTask,
       summaryTokens: stored.summaryTokens,
-      searchTerms: stored.searchTerms,
-      keywords: stored.keywords
+      searchTerms: stored.searchTerms
     };
     if (summary != null || nextTask != null) {
       let effective = {
@@ -23740,9 +23111,7 @@ function createHandoffComposition({
       summary: row.summary,
       paths_to_keep: paths
     };
-    row.projectId && (out.project_dir = row.projectId), skills && (out.skills_to_keep = skills);
-    let keywords = readKeywords(row.keywords);
-    return keywords.length > 0 && (out.keywords = keywords), row.nextTask && (out.next_task = row.nextTask), out;
+    return row.projectId && (out.project_dir = row.projectId), skills && (out.skills_to_keep = skills), row.nextTask && (out.next_task = row.nextTask), out;
   }
   function stampLoadHashes(row, { projectRoot, force }) {
     let payload;
@@ -23777,7 +23146,6 @@ function createHandoffComposition({
 var STOP_WORDS, SUFFIX_WORDS, SECRET_PATTERNS, isCjk, HASH_MAX_BYTES, PREPARE_PARAMETERS, unknownPrepareReply, AGENT_ENTRY_KEYS, init_handoff = __esm({
   "lib/handoff.js"() {
     init_token_estimate();
-    init_handoff_keywords();
     init_constants();
     STOP_WORDS = /* @__PURE__ */ new Set([
       "the",
@@ -24190,6 +23558,92 @@ var STOP_WORDS, SUFFIX_WORDS, SECRET_PATTERNS, isCjk, HASH_MAX_BYTES, PREPARE_PA
   }
 });
 
+// lib/dialogue-tool.js
+function stableStringify(value) {
+  return value == null ? JSON.stringify(value) : Array.isArray(value) ? "[" + value.map((v) => stableStringify(v)).join(",") + "]" : typeof value == "object" ? "{" + Object.keys(value).sort().map((k) => JSON.stringify(k) + ":" + stableStringify(value[k])).join(",") + "}" : JSON.stringify(value);
+}
+function serializeResult(result) {
+  return result == null ? { resultStr: null, encoding: "text" } : typeof result == "string" ? { resultStr: result, encoding: "text" } : Array.isArray(result) ? result.every((block) => block && typeof block == "object" && block.type === "text" && typeof block.text == "string") ? { resultStr: result.map((b) => b.text).join(`
+`), encoding: "text" } : { resultStr: stableStringify(result), encoding: "json" } : { resultStr: stableStringify(result), encoding: "json" };
+}
+var init_dialogue_tool = __esm({
+  "lib/dialogue-tool.js"() {
+  }
+});
+
+// lib/turn-history-budget.js
+function safePrefix(text, limit) {
+  let end = Math.min(text.length, limit), code = text.charCodeAt(end - 1);
+  return end < text.length && code >= 55296 && code <= 56319 && end--, text.slice(0, end);
+}
+function safeSuffix(text, limit) {
+  let start = Math.max(0, text.length - limit), code = text.charCodeAt(start);
+  return start > 0 && code >= 56320 && code <= 57343 && start++, text.slice(start);
+}
+function truncationMarker(originalChars) {
+  return ` [truncated; ${originalChars} chars]`;
+}
+function estimateWireTokens(payload, ctp) {
+  return Math.round(charsToTokens(JSON.stringify(payload), ctp));
+}
+function estimateTextTokens(text, ctp) {
+  return Math.round(charsToTokens(text, ctp));
+}
+function lineWeight(line) {
+  let cjk = (line.match(CJK_RE) || []).length;
+  return line.length + (CJK_WEIGHT - 1) * cjk + 1;
+}
+function weightTokens(weight) {
+  return Math.floor(weight / DEFAULT_CTP.ascii);
+}
+function isWithinHistoryBudget(tokens) {
+  return tokens <= HISTORY_TOKEN_BUDGET;
+}
+function truncateToTokens(text, tokenLimit, ctp) {
+  let chars = 0, cjk = 0;
+  for (let i = 0; i < text.length; i++) {
+    let isCjk2 = CJK_ONE.test(text[i]);
+    if (countsToTokens({ chars: chars + 1, cjk: cjk + (isCjk2 ? 1 : 0) }, ctp) > tokenLimit)
+      return safePrefix(text, i);
+    chars += 1, isCjk2 && (cjk += 1);
+  }
+  return text;
+}
+var HISTORY_TOKEN_BUDGET, HISTORY_QUERY_LITERALS, CARRIER_TOKEN_BUDGET, CJK_WEIGHT, CJK_ONE, init_turn_history_budget = __esm({
+  "lib/turn-history-budget.js"() {
+    init_constants();
+    init_token_estimate();
+    HISTORY_TOKEN_BUDGET = 3e3, HISTORY_QUERY_LITERALS = 8, CARRIER_TOKEN_BUDGET = 2e3;
+    CJK_WEIGHT = DEFAULT_CTP.ascii / DEFAULT_CTP.cjk;
+    CJK_ONE = new RegExp(CJK_RE.source);
+  }
+});
+
+// lib/cue.js
+function cueText(text, width) {
+  let folded = text.replace(/\s+/gu, " "), half = width / 2;
+  return JSON.stringify(folded.length <= width ? folded : `${safePrefix(folded, half)}\u2026${safeSuffix(folded, half)}`);
+}
+function valuesOf(value, key, found = []) {
+  return typeof value == "string" ? found.push(value) : typeof value == "number" || typeof value == "boolean" ? found.push(key === void 0 ? String(value) : `${key} ${value}`) : Array.isArray(value) ? value.forEach((item) => valuesOf(item, key, found)) : value !== null && typeof value == "object" && Object.entries(value).forEach(([name, item]) => valuesOf(item, name, found)), found;
+}
+function writeCall(call, textOf3) {
+  let text = valuesOf(call.args).join(" ").trim();
+  return text === "" ? outcomeOf(call) : `${outcomeOf(call)}: ${textOf3(text)}`;
+}
+function callCueOf(call, width) {
+  return writeCall(call, (text) => cueText(text, width));
+}
+function headCueOf(calls, width) {
+  return calls.length === 1 ? callCueOf(calls[0], width) : cueText(calls.map((call) => writeCall(call, (text) => text)).join("; "), width);
+}
+var outcomeOf, init_cue = __esm({
+  "lib/cue.js"() {
+    init_turn_history_budget();
+    outcomeOf = ({ name, failed }) => `${name} \u2192 ${failed ? "error" : "ok"}`;
+  }
+});
+
 // lib/slot-partition.js
 function cutCostOf(gap, naturalLengths) {
   if (!Object.hasOwn(GAP_TIERS, gap))
@@ -24346,13 +23800,13 @@ function groupSlots(lines, rules, { entities, stored = [], sealed = [], params =
       timestamp: first?.timestamp ?? null,
       cue: own2.length === 0 || sealedRows.has(key) ? null : mainCallCue(own2[0], own2.filter((entity) => entity.kind === "call"), cueChars)
     };
-  }, slotOf = (key, end, head, tier, frozen) => ({
+  }, slotOf = (key, end, head, tier, frozen2) => ({
     key,
     end,
     entities: [],
     head,
     tier,
-    frozen,
+    frozen: frozen2,
     sealedHead: head.kind !== "user" && sealedRows.has(head.sourceOrdinal)
   }), placed2 = stored.filter((record) => record.sourceOrdinal != null).sort((a, b) => a.sourceOrdinal - b.sourceOrdinal), placedOrdinals = placed2.map((record) => record.sourceOrdinal), frozenSlots = [];
   for (let record of placed2) {
@@ -24475,13 +23929,13 @@ function parseNoteSections(text, slotKeys) {
   return { sections, issues };
 }
 function snapshotDigest({ turns, slots, entities }) {
-  let rowOf4 = (entity) => {
+  let rowOf5 = (entity) => {
     let row = { o: entity.sourceOrdinal, a: entity.sourceEntryId };
     return entity.kind === "body" ? { ...row, k: "v", r: entity.role, x: entity.message.text } : entity.kind === "call" ? { ...row, k: "t", n: entity.tool.name, p: entity.tool.resourceKeys } : { ...row, k: "r" };
   }, canonical = {
     turns: turns.map((turn) => ({ t: turn.sourceOrdinal, anchor: turn.sourceEntryId, ts: turn.timestamp, u: turn.cleanedU })),
     slots: slots.map((slot) => ({ key: slot.key, end: slot.end })),
-    rows: entities.map(rowOf4)
+    rows: entities.map(rowOf5)
   };
   return createHash2("sha256").update(stableStringify(canonical)).digest("hex");
 }
@@ -24635,6 +24089,627 @@ var slotAnchorOf, slotTimestampOf, recordsByAnchor, init_turn_note = __esm({
   }
 });
 
+// lib/history-range.js
+function parseHistoryRange(text) {
+  if (typeof text != "string" || !HISTORY_RANGE_PATTERN.test(text)) return null;
+  let [head, tail] = text.split("-"), from = parseEnd(head);
+  return tail === void 0 ? { from, to: { ...from } } : { from, to: ROW_RE.test(tail) ? { label: from.label, row: Number(tail) } : parseEnd(tail) };
+}
+function formatResolvedRange({ from, to }) {
+  if (from.label === to.label && from.row === null && to.row === null) return from.label;
+  if (from.label === to.label && from.row !== null && to.row !== null)
+    return from.row === to.row ? formatAddress(from.label, from.row) : formatBlockRange(from.label, from.row, to.row);
+  let end = ({ label, row }) => row === null ? label : formatAddress(label, row);
+  return `${end(from)}-${end(to)}`;
+}
+async function resolveEnd({ label, row }, entry, sources, intervalOf) {
+  if (row === null) return { label, index: entry.index, row: null };
+  let members = sources.filter((source) => source.sourceLocator === entry.sourceLocator), intervals = await Promise.all(members.map(intervalOf)), at = intervals.findIndex((interval) => holdsRow(interval, row));
+  if (at < 0) throw addressError("row_unplaced", { label, row, covers: intervals[members.indexOf(entry)].covers });
+  return { label: members[at].label, index: members[at].index, row };
+}
+async function resolveHistoryRange({ from, to }, sources, intervalOf) {
+  let entries = [from, to].map((end) => {
+    let entry = sources.find((source) => source.label === end.label);
+    if (!entry) throw addressError("label_out_of_range", { label: end.label, count: sources.length });
+    return entry;
+  });
+  return { from: await resolveEnd(from, entries[0], sources, intervalOf), to: await resolveEnd(to, entries[1], sources, intervalOf) };
+}
+function rangeMeetsBlock({ from, to }, index, a, b) {
+  let lower = larger({ index: from.index, row: from.row ?? -1 / 0 }, { index, row: a }), upper = smaller({ index: to.index, row: to.row ?? 1 / 0 }, { index, row: b });
+  return atMost(lower, upper);
+}
+var END, HISTORY_RANGE_PATTERN, END_RE, ROW_RE, parseEnd, formatAddress, formatBlockRange, addressError, isRowRange, atMost, larger, smaller, rangeHoldsRow, init_history_range = __esm({
+  "lib/history-range.js"() {
+    init_member_rows();
+    END = String.raw`S\d+(?::\d+)?`, HISTORY_RANGE_PATTERN = new RegExp(String.raw`^(?:${END}(?:-${END})?|S\d+:\d+-\d+)$`), END_RE = /^S(\d+)(?::(\d+))?$/, ROW_RE = /^\d+$/, parseEnd = (text) => {
+      let [, label, row] = END_RE.exec(text);
+      return { label: `S${Number(label)}`, row: row === void 0 ? null : Number(row) };
+    };
+    formatAddress = (label, row) => `${label}:${row}`, formatBlockRange = (label, a, b) => `${label}:${a}-${b}`;
+    addressError = (code, facts) => Object.assign(new Error(code), { code, ...facts });
+    isRowRange = ({ from, to }) => from.row !== null && to.row !== null, atMost = (a, b) => a.index === b.index ? a.row <= b.row : a.index < b.index, larger = (a, b) => atMost(a, b) ? b : a, smaller = (a, b) => atMost(a, b) ? a : b;
+    rangeHoldsRow = (resolved, index, row) => rangeMeetsBlock(resolved, index, row, row);
+  }
+});
+
+// lib/history-blocks.js
+function coveringSweep(blocks, rows) {
+  let stack = [], next = 0;
+  return rows.map((row) => {
+    for (; next < blocks.length && blocks[next].key <= row; ) stack.push(blocks[next++]);
+    for (; stack.length > 0 && stack.at(-1).end < row; ) stack.pop();
+    return stack.at(-1) ?? null;
+  });
+}
+function userRowOf(record, row, showUser) {
+  let text = showUser(record.uText);
+  return text !== record.uText || record.uOriginalChars <= record.uText.length ? { row, text } : { row, text, cutFrom: record.uOriginalChars };
+}
+function describeSlice(read, member, dialogueProjection) {
+  if (!read.readable) return { member, readable: !1 };
+  let interval = memberRowInterval(read.observations, { createdAt: member.window.through }), rows = projectHistoryRows(dialogueProjection, read.observations.filter((observation) => holdsRow(interval, observation.sourceOrdinal))), entityAt = /* @__PURE__ */ new Map();
+  for (let entity of rows.entities) entityAt.has(entity.sourceOrdinal) || entityAt.set(entity.sourceOrdinal, entity);
+  return {
+    member,
+    readable: !0,
+    interval,
+    ...rows,
+    covers: rows.entities.length === 0 ? null : { from: rows.entities[0].sourceOrdinal, to: rows.lastRow },
+    turnOrdinals: rows.turns.map((turn) => turn.sourceOrdinal).sort(ascending),
+    heads: rows.turns.filter((turn) => turn.classification === "HEAD").map((turn) => ({ row: turn.sourceOrdinal, text: turn.cleanedU, member })).sort((a, b) => a.row - b.row),
+    entityAt
+  };
+}
+function createBlockReader({ store, lineage, dialogueSource, dialogueProjection, carrierRows = !1 }) {
+  let members = labelHistorySources(lineage), newestLocator = members.at(-1)?.sourceLocator, readPlain = createHistoryReader({ dialogueSource, dialogueProjection }), readWithRows = createHistoryReader({ dialogueSource, dialogueProjection }, { carrierRows: !0 }), unreadable2 = /* @__PURE__ */ new Set(), asked = /* @__PURE__ */ new Set();
+  async function readSource(locator) {
+    let read = await (carrierRows && locator === newestLocator ? readWithRows : readPlain)(locator);
+    return read.readable || unreadable2.add(locator), read;
+  }
+  let showUser = userDisplayOf(store, dialogueProjection), slices = /* @__PURE__ */ new Map(), sliceOf = (index) => {
+    if (!slices.has(index)) {
+      let member = members[index];
+      slices.set(index, readSource(member.sourceLocator).then((read) => describeSlice(read, member, dialogueProjection)));
+    }
+    return slices.get(index);
+  };
+  function addressed(group, stored, admitted, described) {
+    let ordinals = /* @__PURE__ */ new Map();
+    for (let slice of described) for (let [anchor, row] of slice.ordinals) ordinals.has(anchor) || ordinals.set(anchor, row);
+    let sliceHolding = (row) => described.find((slice) => holdsRow(slice.interval, row)), placed2 = stored.flatMap((record) => ordinals.has(record.anchorUuid) ? [ordinals.get(record.anchorUuid)] : []).sort(ascending), endOf = (at) => {
+      let { interval, turnOrdinals, lastRow } = sliceHolding(at);
+      return legacySlotEnd(at, placed2.filter((row) => holdsRow(interval, row)), turnOrdinals, lastRow);
+    }, heads = described.flatMap((slice) => slice.heads).sort((a, b) => a.row - b.row), openingOf = (key) => {
+      if (sliceHolding(key).entityAt.get(key)?.role === "harness") return { kind: "delivered" };
+      let head = heads.findLast(({ row }) => row < key);
+      if (head)
+        return { kind: "continues", address: formatAddress(head.member.label, head.row), row: head.row, cue: cueText(showUser(head.text), SLOT_CUE_CHARS) };
+    }, held = admitted.map((records) => records.filter((record) => ordinals.has(record.anchorUuid)).map((record) => ({ record, at: ordinals.get(record.anchorUuid) })).sort((a, b) => a.at - b.at)), blockMaps = group.map((entry, i) => new Map(held[i].filter(({ record }) => record.note).map(({ record, at }) => {
+      let opening = record.uText === "" ? openingOf(at) : void 0;
+      return [record, {
+        index: entry.index,
+        label: entry.label,
+        key: at,
+        end: record.slotEnd ?? endOf(at),
+        note: record.note,
+        rows: record.uText === "" ? [] : [userRowOf(record, at, showUser)],
+        records: [record],
+        ...opening ? { opening } : {},
+        unavailable: !1
+      }];
+    }))), blocks = blockMaps.flatMap((map) => [...map.values()]).sort((a, b) => a.key - b.key), users = new Map(held.flat().filter(({ record }) => !record.note && record.uText !== "").map(({ record, at }) => [record, at])), gapOf = /* @__PURE__ */ new Map();
+    for (let [record, at] of [...users].sort((a, b) => a[1] - b[1])) {
+      let row = userRowOf(record, at, showUser), block = coveringBlock(blocks, at);
+      block ? (block.rows.push(row), block.records.push(record)) : gapOf.set(record, row);
+    }
+    let views = held.map((each, i) => viewOf2(each.flatMap(({ record }) => record.note ? [{ block: blockMaps[i].get(record) }] : gapOf.has(record) ? [{ gap: gapOf.get(record) }] : []), each.filter(({ record }) => record.uText !== "").map(({ at }) => at)));
+    return { byIndex: new Map(group.map((entry, i) => [entry.index, views[i]])), blocks };
+  }
+  function unaddressed2(entry, admitted) {
+    return viewOf2([...admitted].sort(byTime).flatMap((record) => record.note ? [{
+      block: {
+        index: entry.index,
+        label: entry.label,
+        key: null,
+        end: null,
+        note: record.note,
+        rows: record.uText === "" ? [] : [userRowOf(record, null, showUser)],
+        records: [record],
+        unavailable: !0
+      }
+    }] : record.uText === "" ? [] : [{ gap: userRowOf(record, null, showUser) }]));
+  }
+  async function projectGroup(group) {
+    let stored = new Map(group.map(({ sessionId }) => [sessionId, store.listTurnNotes(sessionId)])), admitted = group.map((entry) => stored.get(entry.sessionId).filter((record) => admitsTurn(entry, record.sourceTimestamp))), described = admitted.some((records) => records.length > 0) ? await Promise.all(group.map((entry) => sliceOf(entry.index))) : null;
+    return described === null ? { byIndex: new Map(group.map((entry) => [entry.index, viewOf2([])])), blocks: [] } : described[0].readable && described.some((slice) => slice.ordinals.size > 0) ? addressed(group, [...stored.values()].flat(), admitted, described) : { byIndex: new Map(group.map((entry, i) => [entry.index, unaddressed2(entry, admitted[i])])), blocks: [] };
+  }
+  let groups = /* @__PURE__ */ new Map(), groupOf = (index) => {
+    asked.add(index);
+    let { sourceLocator } = members[index];
+    return groups.has(sourceLocator) || groups.set(sourceLocator, projectGroup(members.filter((member) => member.sourceLocator === sourceLocator))), groups.get(sourceLocator);
+  }, blocksOf = async (index) => (await groupOf(index)).byIndex.get(index);
+  async function readableSlice(index) {
+    asked.add(index);
+    let slice = await sliceOf(index);
+    if (!slice.readable) throw Object.assign(new Error("source_unreadable"), { code: "source_unreadable", label: members[index].label });
+    return slice;
+  }
+  return {
+    members,
+    blocksOf,
+    async adjacent(block, step) {
+      let { blocks } = await blocksOf(block.index), at = blocks.indexOf(block) + step;
+      if (at >= 0 && at < blocks.length) return blocks[at];
+      for (let index = block.index + step; index >= 0 && index < members.length; index += step) {
+        let { blocks: others } = await blocksOf(index);
+        if (others.length > 0) return step > 0 ? others[0] : others.at(-1);
+      }
+      return null;
+    },
+    async blockCovering(index, row) {
+      return coveringBlock((await groupOf(index)).blocks, row);
+    },
+    async blocksCovering(index, rows) {
+      return coveringSweep((await groupOf(index)).blocks, rows);
+    },
+    async intervalOf(index) {
+      let { interval, covers } = await readableSlice(index);
+      return { ...interval, covers };
+    },
+    async entitiesOf(index) {
+      return (await readableSlice(index)).entities;
+    },
+    unreadMembers() {
+      return [...asked].filter((index) => unreadable2.has(members[index].sourceLocator)).sort(ascending);
+    },
+    async carrierRows() {
+      return carrierRows ? (await readSource(newestLocator)).carrierRows : [];
+    }
+  };
+}
+var ascending, NUMBER, byAnchor, byTime, coveringBlock, viewOf2, init_history_blocks = __esm({
+  "lib/history-blocks.js"() {
+    init_constants();
+    init_cue();
+    init_history_range();
+    init_member_rows();
+    init_turn();
+    ascending = (a, b) => a - b, NUMBER = /^\d+$/, byAnchor = (a, b) => NUMBER.test(b.anchorUuid) - NUMBER.test(a.anchorUuid) || (NUMBER.test(a.anchorUuid) ? Number(a.anchorUuid) - Number(b.anchorUuid) : a.anchorUuid < b.anchorUuid ? -1 : a.anchorUuid > b.anchorUuid ? 1 : 0), byTime = (a, b) => a.sourceTimestamp - b.sourceTimestamp || byAnchor(a, b), coveringBlock = (blocks, row) => blocks.findLast(({ key, end }) => key <= row && row <= end) ?? null;
+    viewOf2 = (entries, userRows = []) => ({
+      blocks: entries.flatMap((entry) => entry.block ? [entry.block] : []),
+      gaps: entries.flatMap((entry) => entry.gap ? [entry.gap] : []),
+      entries,
+      userRows
+    });
+  }
+});
+
+// lib/turn-tool-recovery.js
+function withHeadlinesRecovery(result) {
+  return result?.error === "lineage_headlines_unavailable" ? { ...result, recovery: "Call lineage_headlines again; it reads the store afresh on every call." } : result;
+}
+var NO_HANDOFF_LOADED, NO_HANDOFF_MESSAGE, HISTORY_UNREADABLE_MESSAGE, labelOutOfRangeMessage, rowUnplacedMessage, INVALID_RANGE_MESSAGE, HISTORY_QUERY_MESSAGE, topicNotFoundMessage, TOPICS_EXCLUSIVE_MESSAGE, TOPICS_QUERY_MESSAGE, folderNotFoundMessage, FOLDERS_UNLISTED_MESSAGE, queryFolderNotFoundMessage, QUERY_UNLISTED_MESSAGE, UNUSABLE_POSITIONS_MESSAGE, init_turn_tool_recovery = __esm({
+  "lib/turn-tool-recovery.js"() {
+    init_history_range();
+    init_turn_history_budget();
+    NO_HANDOFF_LOADED = Object.freeze({
+      error: "no_handoff_loaded",
+      recovery: "This session has no delivered handoff, so there is no lineage to read. Call load_handoff first; the read tools resolve their lineage from that delivery."
+    }), NO_HANDOFF_MESSAGE = "No handoff is loaded in this session, so there is no history to read.", HISTORY_UNREADABLE_MESSAGE = "The history could not be read this time; each call reads the store and the logs afresh.", labelOutOfRangeMessage = ({ label, count }) => `${label} is not in this lineage; its sessions are S1 to S${count}.`, rowUnplacedMessage = ({ label, row, covers }) => `${formatAddress(label, row)} belongs to no session of this lineage${covers ? `; ${label} covers ${formatBlockRange(label, covers.from, covers.to)}` : ""}.`, INVALID_RANGE_MESSAGE = "range must be S{k}, S{k}:{n} or S{k}:{a}-{b}, as in S7:7520-7671, or two of those joined by a dash, each carrying its own S{k}, as in S2:880-S6:4063 or S2-S6. Row numbers are always written after an S{k}:, and a range that runs to the newest session ends on that session's label.", HISTORY_QUERY_MESSAGE = `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`, topicNotFoundMessage = ({ topic }) => `${topic} is not a topic of this project; history_topics finds topics by query.`, TOPICS_EXCLUSIVE_MESSAGE = "Pass topic, query or folder; only folder and query go together.", TOPICS_QUERY_MESSAGE = `query takes 1 to ${HISTORY_QUERY_LITERALS} words or phrases, none blank, each short enough to print whole on one row.`, folderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this load; folders are the lines ending in / that the load page and history_topics print.`, FOLDERS_UNLISTED_MESSAGE = "The folders could not be listed this time; history_topics finds topics by query.", queryFolderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this query now; pass the query alone to list its folders again.`, QUERY_UNLISTED_MESSAGE = "The topics this query matches could not be listed this time; pass other words.", UNUSABLE_POSITIONS_MESSAGE = "k must be positions of this lineage: numbers and closed ranges separated by commas, such as 3, 2-5 or 1,4-6, with no spaces and no S prefix, and each number must name a session that has a headline. Take them from the labels of the load reply's lineage, where S2-S5 is 2-5.";
+  }
+});
+
+// lib/history-render.js
+function rowLines({ address, kind, text, result }) {
+  let named = result === void 0 ? kind : `${kind} (result ${result})`, prefix = address === null ? `${named}: ` : `${address} ${named}: `;
+  return physicalLines(text).map((line) => prefix + line);
+}
+function windowAround(text, { at, length }, cap) {
+  let fits = (stretch) => charsToTokens(stretch, DEFAULT_CTP) <= cap, start = at, end = Math.min(text.length, at + length);
+  for (let grew = !0; grew; ) {
+    if (grew = !1, start > 0) {
+      let wider = stepBack(text, start);
+      fits(text.slice(wider, end)) && (start = wider, grew = !0);
+    }
+    if (end < text.length) {
+      let wider = stepForward(text, end);
+      fits(text.slice(start, wider)) && (end = wider, grew = !0);
+    }
+  }
+  return `${start > 0 ? "\u2026" : ""}${text.slice(start, end)}${end < text.length ? "\u2026" : ""}`;
+}
+function printedText({ text, focus, cutFrom }) {
+  return cutFrom !== void 0 ? text + truncationMarker(cutFrom) : isWithinRowCap(text) ? text : focus ? windowAround(text, focus, HISTORY_ROW_TOKENS) : truncateToTokens(text, HISTORY_ROW_TOKENS, DEFAULT_CTP) + truncationMarker(text.length);
+}
+function printItem(item) {
+  if (item.printed) return item;
+  if (item.row) return { printed: !0, row: printedRow(item.row) };
+  let { block } = item;
+  return {
+    printed: !0,
+    block: {
+      start: block.start,
+      end: block.end,
+      unavailable: block.unavailable,
+      ...block.opening ? { opening: block.opening } : {},
+      rows: [...block.rows].sort(byRow).map(printedRow),
+      note: block.note == null ? null : printedNote(block)
+    }
+  };
+}
+function itemLines(label, item) {
+  let printed = printItem(item);
+  if (printed.row) return rowOf3(label, printed.row);
+  let { block } = printed;
+  return [
+    blockHeader(label, block),
+    ...block.opening ? [openingLine(label, block.opening)] : [],
+    ...block.rows.flatMap((row) => rowOf3(label, row)),
+    ...block.note === null ? [] : noteLines(block.note)
+  ];
+}
+function renderHistory({ members, trailer = [] }) {
+  let parts = members.filter(({ items }) => items.length > 0).flatMap(({ label, sourceLabel, items }) => [
+    memberHeader(label, sourceLabel),
+    ...items.map((item) => itemLines(label, item).join(`
+`))
+  ]);
+  return trailer.length > 0 && parts.push(trailer.join(`
+`)), parts.join(`
+
+`);
+}
+var physicalLines, memberHeader, olderLine, noNotesLine, CUT_LINE, unmatchedLiteralsLine, noHitLine, noNoteMentionsLine, noNoteInRangeLine, outsideLine, notReadLine, KEYWORDS_HEADER, KEYWORDS_UNLISTED, TOPIC_OUTSIDE_LINE, NO_TOPIC_LINE, QUERY_OPEN_LINE, renderKeywords, OTHERS_FOLDER, topicLine, folderLine, blockHeader, openingLine, noteLines, isWithinRowCap, stepBack, stepForward, printedNote, byRow, printedRow, rowOf3, init_history_render = __esm({
+  "lib/history-render.js"() {
+    init_constants();
+    init_history_range();
+    init_token_estimate();
+    init_turn_history_budget();
+    physicalLines = (text) => String(text).replace(/\r\n?/g, `
+`).split(`
+`), memberHeader = (label, sourceLabel) => sourceLabel === "" ? label : `${label}  ${sourceLabel}`, olderLine = (range) => `older: ${range}`, noNotesLine = (range) => `no notes in ${range}`, CUT_LINE = "cut: more hits not listed; narrow range to list them", unmatchedLiteralsLine = (literals) => `no hit in the rows scanned: ${literals.map((literal) => JSON.stringify(literal)).join(", ")}`, noHitLine = (range) => `no hit in ${range}`, noNoteMentionsLine = (covered) => `no stored note mentions these${covered === null ? "" : `; notes cover ${covered}`}`, noNoteInRangeLine = (range) => `no stored note in ${range} mentions these`, outsideLine = (range) => `outside ${range}:`, notReadLine = (labels) => `not read: ${labels.join(", ")}`, KEYWORDS_HEADER = "Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_topics as `topic`, or a line ending in / (a folder of more topics) as `folder`.", KEYWORDS_UNLISTED = "Topics settled in earlier sessions could not be listed here this time. When the work needs what one settled and nothing loaded here shows it, find the topic with history_topics by `query` and pass it back as `topic`.", TOPIC_OUTSIDE_LINE = "Rows addressed S{k}:{n} are of the history behind the loaded handoff; rows addressed L{k}:{n} are of other work in this project, row {n} of the log its L{k} header names.", NO_TOPIC_LINE = "No topic holds these words.", QUERY_OPEN_LINE = "Open a folder by passing it as folder with the same query.", renderKeywords = (section) => section.unlisted ? KEYWORDS_UNLISTED : [KEYWORDS_HEADER, ...section.lines].join(`
+`), OTHERS_FOLDER = "(others)", topicLine = (title) => title.trim().replace(/\s+/g, " "), folderLine = (path) => path.map((name) => `${name}/`).join(""), blockHeader = (label, { start, end, unavailable }) => unavailable ? `${label} (rows unavailable)` : formatBlockRange(label, start, end), openingLine = (label, opening) => opening.kind === "delivered" ? "opens on a delivered message" : `continues ${opening.address ?? formatAddress(label, opening.row)} U: ${opening.cue}`;
+    noteLines = (note) => physicalLines(note).map((line) => `| ${line}`), isWithinRowCap = (text) => charsToTokens(text, DEFAULT_CTP) <= HISTORY_ROW_TOKENS, stepBack = (text, at) => at >= 2 && /[\uDC00-\uDFFF]/.test(text[at - 1]) && /[\uD800-\uDBFF]/.test(text[at - 2]) ? at - 2 : at - 1, stepForward = (text, at) => at + 2 <= text.length && /[\uD800-\uDBFF]/.test(text[at]) && /[\uDC00-\uDFFF]/.test(text[at + 1]) ? at + 2 : at + 1;
+    printedNote = ({ note, noteFocus }) => noteFocus ? windowAround(note, noteFocus, NOTE_PREVIEW_TOKENS) : note, byRow = (a, b) => (a.row === null) - (b.row === null) || (a.row ?? 0) - (b.row ?? 0), printedRow = (row) => ({ row: row.row, kind: row.kind, text: printedText(row), ...row.result == null ? {} : { result: row.result } });
+    rowOf3 = (label, row) => rowLines({
+      address: row.row === null ? null : formatAddress(label, row.row),
+      kind: row.kind,
+      text: row.text,
+      ...row.result == null ? {} : { result: formatAddress(label, row.result) }
+    });
+  }
+});
+
+// lib/history-grep.js
+function foldAscii(s) {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i];
+  }
+  return out;
+}
+function distinctLiterals(literals) {
+  let seen = /* @__PURE__ */ new Set();
+  return literals.filter((literal) => {
+    let key = foldAscii(literal);
+    return seen.has(key) ? !1 : (seen.add(key), !0);
+  });
+}
+function textsOf(entity) {
+  if (entity.kind === "body") return [entity.message.text];
+  if (entity.kind === "call") {
+    let texts = [];
+    return typeof entity.tool.name == "string" && texts.push(entity.tool.name), entity.tool.input != null && texts.push(stableStringify(entity.tool.input)), texts;
+  }
+  let { resultStr } = serializeResult(entity.tool.result);
+  return resultStr === null ? [] : [resultStr];
+}
+function matchIn(text, needles) {
+  let folded = foldAscii(text), held = [], best = -1, bestAt = -1;
+  return needles.forEach((needle, index) => {
+    let at = folded.indexOf(needle);
+    at < 0 || (held.push(index), (best < 0 || at < bestAt) && (best = index, bestAt = at));
+  }), { held, best, at: bestAt };
+}
+function rowHitsOf(entities, literals) {
+  let wanted = distinctLiterals(literals), needles = wanted.map(foldAscii), rows = /* @__PURE__ */ new Map();
+  for (let entity of entities) {
+    let row = rows.get(entity.sourceOrdinal);
+    row === void 0 && (row = { hit: null, held: /* @__PURE__ */ new Set() }, rows.set(entity.sourceOrdinal, row));
+    for (let text of textsOf(entity)) {
+      let { held, best, at } = matchIn(text, needles);
+      for (let index of held) row.held.add(index);
+      row.hit === null && best >= 0 && (row.hit = { ordinal: entity.sourceOrdinal, kind: kindOf(entity), text, at, length: needles[best].length }, entity.kind === "call" && entity.tool.resultSourceOrdinal != null && (row.hit.result = entity.tool.resultSourceOrdinal));
+    }
+  }
+  let hits = [];
+  for (let { hit, held } of rows.values())
+    hit !== null && hits.push({ ...hit, literals: wanted.filter((_, index) => held.has(index)) });
+  return hits;
+}
+function queryLiteralsOf(q) {
+  if (typeof q == "string") return queryLiteralsOf([q]);
+  if (!Array.isArray(q) || q.length === 0 || q.some((literal) => typeof literal != "string" || literal.trim() === "" || !isWithinRowCap(literal))) return null;
+  let distinct = distinctLiterals(q);
+  return distinct.length > HISTORY_QUERY_LITERALS ? null : distinct;
+}
+function assertHistoryGrepArgs({ q, range }) {
+  if (queryLiteralsOf(q) === null) throw new Error(HISTORY_QUERY_MESSAGE);
+  if (range != null && parseHistoryRange(range) === null) throw new Error(INVALID_RANGE_MESSAGE);
+}
+function notePreview(note) {
+  let cut = truncateToTokens(note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP);
+  return cut === note ? note : `${cut}${truncationMarker(note.length)}`;
+}
+function noteHitOf(note, wanted, needles) {
+  let { held, best, at } = matchIn(note, needles);
+  return best < 0 ? null : { text: note, at, length: needles[best].length, literals: held.map((index) => wanted[index]) };
+}
+function withinOf(scope, members) {
+  if (scope?.range) {
+    let { range } = scope;
+    return (hit) => {
+      if (hit.surface === "log") return rangeHoldsRow(range, hit.index, hit.ordinal);
+      let { block } = hit.unit;
+      return block.unavailable ? rangeMeetsBlock(range, hit.index, -1 / 0, 1 / 0) : rangeMeetsBlock(range, hit.index, block.key, block.end);
+    };
+  }
+  if (scope?.blocks) {
+    let chosen = new Set(scope.blocks), rows = /* @__PURE__ */ new Map();
+    for (let { index, key, end } of scope.blocks) {
+      let { sourceLocator } = members[index];
+      rows.set(sourceLocator, [...rows.get(sourceLocator) ?? [], { key, end }]);
+    }
+    return (hit) => hit.surface === "note" ? chosen.has(hit.unit.block) : rows.get(members[hit.index].sourceLocator)?.some(({ key, end }) => key <= hit.ordinal && hit.ordinal <= end) ?? !1;
+  }
+  return () => !0;
+}
+function createHistoryScan({ reader, literals }) {
+  let { members } = reader, wanted = distinctLiterals(literals), needles = wanted.map(foldAscii), blockUnits = /* @__PURE__ */ new Map(), unitOf = (block, rank) => (blockUnits.has(block) || blockUnits.set(block, { index: block.index, at: block.key ?? rank, block }), blockUnits.get(block));
+  async function scanMember(index) {
+    let entities = [];
+    try {
+      entities = await reader.entitiesOf(index);
+    } catch (error) {
+      if (error?.code !== "source_unreadable") throw error;
+    }
+    let rows = rowHitsOf(entities, wanted), covering = await reader.blocksCovering(index, rows.map(({ ordinal }) => ordinal)), logHits = rows.map((hit, i) => ({
+      ...hit,
+      surface: "log",
+      index,
+      unit: covering[i] === null ? { index, at: hit.ordinal, block: null } : unitOf(covering[i])
+    })), noteHits = (await reader.blocksOf(index)).blocks.flatMap((block, rank) => {
+      let found = noteHitOf(block.note, wanted, needles);
+      return found === null ? [] : [{ ...found, surface: "note", index, unit: unitOf(block, rank) }];
+    }), hits = [], next = 0;
+    for (let hit of noteHits) {
+      for (; next < logHits.length && logHits[next].ordinal < hit.unit.at; ) hits.push(logHits[next++]);
+      hits.push(hit);
+    }
+    for (; next < logHits.length; ) hits.push(logHits[next++]);
+    return hits;
+  }
+  let scans = /* @__PURE__ */ new Map();
+  return {
+    literals: wanted,
+    async hitsOf(index, scope = null) {
+      return scans.has(index) || scans.set(index, scanMember(index)), (await scans.get(index)).filter(withinOf(scope, members));
+    }
+  };
+}
+function itemsOf(taken) {
+  let entries = [], ofBlock = /* @__PURE__ */ new Map();
+  for (let hit of taken) {
+    let { block } = hit.unit;
+    if (block === null) {
+      entries.push({ index: hit.index, at: hit.ordinal, unit: hit.unit, item: { row: rowOf4(hit) } });
+      continue;
+    }
+    ofBlock.has(block) || (ofBlock.set(block, { index: block.index, at: hit.unit.at, unit: hit.unit, rows: [], note: null }), entries.push(ofBlock.get(block))), hit.surface === "note" ? ofBlock.get(block).note = hit : ofBlock.get(block).rows.push(rowOf4(hit));
+  }
+  for (let [block, entry] of ofBlock) {
+    let spoken = new Set(entry.rows.filter(({ kind }) => kind === "U").map(({ row }) => row));
+    entry.item = {
+      block: {
+        start: block.key,
+        end: block.end,
+        unavailable: block.unavailable,
+        note: entry.note === null ? notePreview(block.note) : block.note,
+        ...entry.note === null ? {} : { noteFocus: { at: entry.note.at, length: entry.note.length } },
+        rows: [...block.rows.filter(({ row }) => !spoken.has(row)).map(userRowOf2), ...entry.rows],
+        ...block.opening ? { opening: block.opening } : {}
+      }
+    };
+  }
+  return entries.sort((a, b) => a.index - b.index || a.at - b.at), entries.map(({ index, at, unit, item }) => ({ index, at, unit, item }));
+}
+async function grepHistory({
+  store,
+  lineage,
+  literals,
+  range = null,
+  dialogueSource,
+  dialogueProjection,
+  reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection })
+}) {
+  let { members } = reader, scan = createHistoryScan({ reader, literals }), wanted = scan.literals, parsed = range === null ? null : parseHistoryRange(range);
+  if (range !== null && parsed === null) throw sentinel("invalid_range");
+  let resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, (member) => reader.intervalOf(member.index)), whole = { from: { index: 0, row: null }, to: { index: members.length - 1, row: null } }, first = resolved ?? whole;
+  async function select({ indexes, scope }) {
+    if (wanted.length === 1) {
+      let found = [];
+      for (let index of [...indexes].reverse()) {
+        if (found.length > HISTORY_GREP_ROWS) break;
+        for (let hit of (await scan.hitsOf(index, scope)).reverse().slice(0, HISTORY_GREP_ROWS + 1 - found.length)) found.push(hit);
+      }
+      return { taken: found.slice(0, HISTORY_GREP_ROWS), cut: found.length > HISTORY_GREP_ROWS, missing: [] };
+    }
+    let everything = [];
+    for (let index of indexes)
+      for (let hit of await scan.hitsOf(index, scope)) everything.push(hit);
+    let holding = new Set(everything.flatMap((hit) => hit.literals)), units = [], ofUnit = /* @__PURE__ */ new Map();
+    for (let hit of everything)
+      ofUnit.has(hit.unit) || (ofUnit.set(hit.unit, { unit: hit.unit, hits: [] }), units.push(ofUnit.get(hit.unit))), ofUnit.get(hit.unit).hits.push(hit);
+    for (let each of units) each.score = new Set(each.hits.flatMap((hit) => hit.literals)).size;
+    return units.sort((a, b) => b.score - a.score || b.unit.index - a.unit.index || b.unit.at - a.unit.at), { taken: units.flatMap((each) => [...each.hits].reverse()).slice(0, HISTORY_GREP_ROWS), cut: everything.length > HISTORY_GREP_ROWS, missing: wanted.filter((literal) => !holding.has(literal)) };
+  }
+  function membersOf(taken) {
+    let grouped = [];
+    for (let { index, item } of itemsOf(taken))
+      grouped.at(-1)?.index !== index && grouped.push({ index, label: members[index].label, sourceLabel: members[index].sourceLabel, items: [] }), grouped.at(-1).items.push(item);
+    return grouped;
+  }
+  function withinTokens(selection) {
+    let units = [...new Set(selection.taken.map((hit) => hit.unit))], takenOf = (kept2) => selection.taken.filter((hit) => kept2.has(hit.unit)), kept = /* @__PURE__ */ new Set();
+    for (let unit of units)
+      if (kept.add(unit), kept.size > 1 && estimateTextTokens(renderHistory({ members: membersOf(takenOf(kept)) }), DEFAULT_CTP) > HISTORY_GREP_TOKENS)
+        return kept.delete(unit), { ...selection, taken: takenOf(kept), cut: !0 };
+    return selection;
+  }
+  let closing = () => {
+    let unread = reader.unreadMembers();
+    return unread.length === 0 ? [] : [notReadLine(unread.map((index) => members[index].label))];
+  }, listed = ({ cut, missing }) => [...cut ? [CUT_LINE] : [], ...missing.length > 0 ? [unmatchedLiteralsLine(missing)] : []];
+  async function widened() {
+    let lower = { index: resolved.from.index, row: resolved.from.row ?? -1 / 0 }, upper = { index: resolved.to.index, row: resolved.to.row ?? 1 / 0 };
+    if (!atMost(lower, upper)) return null;
+    let usable = async (block, step) => {
+      let each = block;
+      for (; each?.unavailable; ) each = await reader.adjacent(each, step);
+      return each;
+    }, covering = [];
+    for (let index = lower.index; index <= upper.index; index++)
+      for (let block of (await reader.blocksOf(index)).blocks)
+        !block.unavailable && rangeMeetsBlock(resolved, index, block.key, block.end) && covering.push(block);
+    let nearest = async (step) => {
+      for (let index = step < 0 ? lower.index : upper.index; index >= 0 && index < members.length; index += step) {
+        let blocks2 = (await reader.blocksOf(index)).blocks.filter((block) => !block.unavailable && (step < 0 ? atMost({ index, row: block.end }, { index: lower.index, row: lower.row - 1 }) || index < lower.index : atMost({ index: upper.index, row: upper.row + 1 }, { index, row: block.key }) || index > upper.index));
+        if (blocks2.length > 0) return step < 0 ? blocks2.at(-1) : blocks2[0];
+      }
+      return null;
+    }, run = async (start, step) => {
+      let out = [], each = await usable(start, step);
+      for (; each && (out.push(each), !(out.length >= HISTORY_GREP_NEIGHBOR_BLOCKS)); )
+        each = await usable(await reader.adjacent(each, step), step);
+      return out;
+    }, before = await run(covering.length > 0 ? await reader.adjacent(covering[0], -1) : await nearest(-1), -1), after = await run(covering.length > 0 ? await reader.adjacent(covering.at(-1), 1) : await nearest(1), 1), blocks = [...before.reverse(), ...covering, ...after];
+    if (blocks.length === 0) return null;
+    let locators = new Set(blocks.map(({ index }) => members[index].sourceLocator));
+    return { indexes: members.flatMap((member) => locators.has(member.sourceLocator) ? [member.index] : []), scope: { blocks } };
+  }
+  let main = withinTokens(await select({
+    indexes: members.slice(first.from.index, first.to.index + 1).map((member) => member.index),
+    scope: { range: first }
+  }));
+  if (main.taken.length > 0) return renderHistory({ members: membersOf(main.taken), trailer: [...listed(main), ...closing()] });
+  let lineageRange = formatResolvedRange({ from: { label: members[0].label, row: null }, to: { label: members.at(-1).label, row: null } }), missed = noHitLine(range ?? lineageRange), wider = resolved === null ? null : await widened(), outside = wider === null ? null : withinTokens(await select(wider));
+  return outside === null || outside.taken.length === 0 ? renderHistory({ members: [], trailer: [missed, ...closing()] }) : `${[missed, outsideLine(range)].join(`
+`)}
+
+${renderHistory({ members: membersOf(outside.taken), trailer: [...listed(outside), ...closing()] })}`;
+}
+var BODY_KIND, kindOf, HISTORY_GREP_WORDS, sentinel, userRowOf2, rowOf4, init_history_grep = __esm({
+  "lib/history-grep.js"() {
+    init_constants();
+    init_dialogue_tool();
+    init_history_blocks();
+    init_history_range();
+    init_turn_tool_recovery();
+    init_history_render();
+    init_turn_history_budget();
+    BODY_KIND = { human: "U", harness: "H", assistant: "A" };
+    kindOf = (entity) => entity.kind === "body" ? BODY_KIND[entity.role] : entity.kind === "call" ? "C" : "R";
+    HISTORY_GREP_WORDS = Object.freeze({
+      tool: "Find rows of the log and the notes behind the loaded handoff by literal text, as grep -F -i -n would.",
+      q: "Literals to find; a row holding any of them is a hit. Give several short fragments you are sure the log holds word for word rather than one long phrase."
+    });
+    sentinel = (code, facts) => Object.assign(new Error(code), { code, ...facts }), userRowOf2 = ({ row, text, cutFrom }) => ({ row, kind: "U", text, ...cutFrom === void 0 ? {} : { cutFrom } });
+    rowOf4 = (hit) => ({ row: hit.ordinal, kind: hit.kind, text: hit.text, focus: { at: hit.at, length: hit.length }, ...hit.result === void 0 ? {} : { result: hit.result } });
+  }
+});
+
+// lib/handoff-keywords.js
+function literalRefusal(literal) {
+  return literal.trim() === "" ? KEYWORD_REASONS.blank : /[\r\n]/.test(literal) ? KEYWORD_REASONS.lineBreak : isWithinRowCap(literal) ? null : KEYWORD_REASONS.tooLong;
+}
+function receiveKeywords(keywords) {
+  if (keywords === void 0) return { items: [], topics: [] };
+  if (!Array.isArray(keywords)) return { items: [{ refusal: { reason: KEYWORD_REASONS.notArray } }], topics: [] };
+  let seen = /* @__PURE__ */ new Map(), topics = /* @__PURE__ */ new Map();
+  return { items: keywords.map((item) => {
+    if (!isObject4(item) || typeof item.topic != "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
+    let { topic } = item, list = typeof item.literals == "string" ? [item.literals] : item.literals;
+    if (!Array.isArray(list)) return { refusal: { topic, reason: KEYWORD_REASONS.shape } };
+    let key = keywordTopicKey(topic);
+    seen.has(key) || seen.set(key, /* @__PURE__ */ new Set());
+    let entries = [];
+    for (let literal of list) {
+      if (typeof literal != "string") {
+        entries.push({ refusal: { topic, literal, reason: KEYWORD_REASONS.shape } });
+        continue;
+      }
+      let folded = foldAscii(literal);
+      if (seen.get(key).has(folded)) continue;
+      seen.get(key).add(folded);
+      let reason = literalRefusal(literal);
+      if (reason !== null) {
+        entries.push({ refusal: { topic, literal, reason } });
+        continue;
+      }
+      entries.push({ literal }), topics.has(key) || topics.set(key, { key, topic, literals: [] }), topics.get(key).literals.push(literal);
+    }
+    return { topic, key, entries };
+  }), topics: [...topics.values()] };
+}
+function settleKeywords({ items }, reasonOf, failed = /* @__PURE__ */ new Set()) {
+  let kept = /* @__PURE__ */ new Set(), outcomes = [], added = 0;
+  for (let item of items) {
+    if (item.refusal) {
+      outcomes.push({ refused: [item.refusal] });
+      continue;
+    }
+    let refused2 = [];
+    for (let entry of item.entries) {
+      if (entry.refusal) {
+        refused2.push(entry.refusal);
+        continue;
+      }
+      let reason = reasonOf(item.key, entry.literal);
+      if (reason !== null) {
+        refused2.push({ topic: item.topic, literal: entry.literal, reason });
+        continue;
+      }
+      failed.has(item.key) || (kept.add(item.key), added += 1);
+    }
+    outcomes.push({ refused: refused2, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
+  }
+  let rejected = [], announced = /* @__PURE__ */ new Set();
+  for (let { refused: refused2, key, topic, sent } of outcomes)
+    rejected.push(...refused2), sent && !kept.has(key) && !announced.has(key) && (announced.add(key), rejected.push({ topic, reason: failed.has(key) ? KEYWORD_REASONS.storeFailed : KEYWORD_REASONS.topicNotStored }));
+  return { added, rejected };
+}
+var KEYWORD_REASONS, overBudgetReason, ARRAY_WORDS, TOPIC_WORDS, LITERALS_WORDS, KEYWORDS_WORDS, keywordTopicKey, isObject4, init_handoff_keywords = __esm({
+  "lib/handoff-keywords.js"() {
+    init_history_grep();
+    init_history_render();
+    KEYWORD_REASONS = Object.freeze({
+      notFound: "not found as written; copy it exactly from where it was printed",
+      lineBreak: "contains a line break; use one line of it",
+      tooLong: "longer than one row; use a shorter fragment",
+      blank: "empty",
+      shape: "not a { topic, literals } item",
+      topicNotStored: "no literal of this topic was kept, so the topic was not stored",
+      storeFailed: "the topic could not be stored this time",
+      notArray: "keywords is not an array of { topic, literals } items"
+    }), overBudgetReason = (entries) => `found in ${entries} rows, more than this topic keeps; use a longer or rarer fragment`, ARRAY_WORDS = "Keywords mark what this segment settled that a later session may need again and no file holds: a figure found, a standard or property set, a direction rejected, a term coined, a verbal authorization. Leave out commits, files, plans and progress. Pass none when nothing qualifies. Earlier handoffs' keywords carry over on their own; pass only new topics and new literals. A rejected literal may be resubmitted with the load_token, or left out.", TOPIC_WORDS = "The matter its literals settle, named in words that read without this conversation; or a topic as the load page or history_topics prints it, to add to it.", LITERALS_WORDS = "Short strings copied exactly as the conversation printed them, distinctive enough to turn up only where it was settled: a figure, a term, the user's own phrase, the decisive fragment of an error.", KEYWORDS_WORDS = Object.freeze({
+      keywords: `${ARRAY_WORDS} Pass an array of { topic, literals } objects. topic: ${TOPIC_WORDS} literals: an array of strings. ${LITERALS_WORDS}`
+    }), keywordTopicKey = (topic) => foldAscii(topic.trim()).replace(/\s+/g, " "), isObject4 = (value) => value !== null && typeof value == "object" && !Array.isArray(value);
+  }
+});
+
 // lib/lineage.js
 function chainFrom(store, projectId, headHandoff) {
   let seen = /* @__PURE__ */ new Set(), chain = [], node = headHandoff;
@@ -24670,6 +24745,72 @@ function forNewHandoff({ store, projectId, sessionId, sourceLocator, createdAt }
 }
 var init_lineage = __esm({
   "lib/lineage.js"() {
+  }
+});
+
+// lib/topic-register.js
+function frozen(item) {
+  if (!item.block?.opening?.address) return item;
+  let { address, ...opening } = item.block.opening;
+  return { ...item, block: { ...item.block, opening } };
+}
+async function registerTopics({ handoff, reader, member, received }) {
+  let hitsOf = async (literals) => createHistoryScan({ reader, literals }).hitsOf(member), found = /* @__PURE__ */ new Map(), entriesOf2 = async (literal) => {
+    let key = foldAscii(literal);
+    return found.has(key) || found.set(key, (await hitsOf([literal])).length), found.get(key);
+  }, refusals = /* @__PURE__ */ new Map(), rows = [];
+  for (let topic of received.topics) {
+    let counted = [];
+    for (let literal of topic.literals) {
+      let entries = await entriesOf2(literal);
+      entries === 0 ? refusals.set(`${topic.key}
+${foldAscii(literal)}`, KEYWORD_REASONS.notFound) : counted.push({ literal, entries });
+    }
+    counted.sort((a, b) => a.entries - b.entries);
+    let kept = [], units = null;
+    for (let { literal, entries } of counted) {
+      let trial = [...kept, literal], hits = await hitsOf(trial), items = itemsOf(hits).map((entry) => ({ ...entry, item: frozen(printItem(entry.item)) }));
+      if (volumeOf(items.map(({ item }) => item)) > TOPIC_REGISTER_TOKENS) {
+        refusals.set(`${topic.key}
+${foldAscii(literal)}`, overBudgetReason(entries));
+        continue;
+      }
+      kept = trial, units = { hits, items };
+    }
+    if (units === null) continue;
+    let chosenBy = /* @__PURE__ */ new Map();
+    for (let hit of units.hits) {
+      chosenBy.has(hit.unit) || chosenBy.set(hit.unit, /* @__PURE__ */ new Set());
+      for (let literal of hit.literals) chosenBy.get(hit.unit).add(literal);
+    }
+    for (let { unit, item } of units.items)
+      rows.push({
+        projectId: handoff.projectId ?? null,
+        topicKey: topic.key,
+        topicTitle: topic.topic,
+        sessionId: handoff.sessionId,
+        sourceLocator: handoff.transcriptPath ?? null,
+        unitKind: item.row ? "row" : "block",
+        unitAt: unit.at,
+        content: item,
+        literals: kept.filter((literal) => chosenBy.get(unit).has(literal))
+      });
+  }
+  return { rows, reasonOf: (key, literal) => refusals.get(`${key}
+${foldAscii(literal)}`) ?? null };
+}
+var MEASURE_LABEL, volumeOf, init_topic_register = __esm({
+  "lib/topic-register.js"() {
+    init_constants();
+    init_handoff_keywords();
+    init_history_grep();
+    init_history_render();
+    init_turn_history_budget();
+    MEASURE_LABEL = "S1";
+    volumeOf = (items) => estimateTextTokens(items.map((item) => itemLines(MEASURE_LABEL, item).join(`
+`)).join(`
+
+`), DEFAULT_CTP);
   }
 });
 
@@ -24722,6 +24863,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
     init_history_blocks();
     init_handoff_keywords();
     init_lineage();
+    init_topic_register();
     init_wallet_cadence();
     DIAGNOSTIC_SCOPE = "session-watcher", RESOURCE_SCORES_KEY = "resource-scores", WALLET_CADENCE_KEY = "wallet-cadence";
     BUDGET_FIELDS = ["seq", "reliable", "unavailableReason", "deltaW", "mf"], sameBudgetSample = (a, b) => BUDGET_FIELDS.every((field) => a[field] === b[field]), RESIDUAL_FAMILIES = /* @__PURE__ */ new Set(["bash", "mcp", "agent", "tool"]);
@@ -25352,17 +25494,50 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         let keptTokens = this._engine.getBucketData().paths.reduce((sum, row) => row.tier === "N" || !inView(row.path) ? sum : sum + (row.bContribution ?? 0), 0);
         return { files, skills, keptTokens };
       }
-      // What a call's `keywords` do to `base`, the table the handoff starts from, proved in `lineage`: the table, and the answer's `keywords` entry (none where the call carried none). A literal that needs no
-      // verdict reads neither a log nor a note; a read that fails rejects.
-      async _settleKeywords({ keywords, base, lineage }) {
-        let received = receiveKeywords(keywords, base), reasonOf = received.pending.length === 0 ? () => null : await proveKeywords({
-          reader: createBlockReader({ store: this._store, lineage: lineage(), dialogueSource: this._dialogueSource, dialogueProjection: this._dialogueProjection }),
-          literals: received.pending
-        }), { table, added, rejected } = settleKeywords(base, received, reasonOf);
-        return { table, report: keywords === void 0 ? null : { added, ...rejected.length > 0 ? { rejected } : {} } };
+      // What a call's `keywords` make of the handoff that is being made: the rows to freeze into the topic table (`registerTopics`, over the last member of the lineage `lineageOf` gives, the segment the handoff closes) and,
+      // from the verdicts, the answer's `report` (none where the call carried none). A call with no topic to judge reads no log, no note and no lineage: `lineageOf` is asked only where a topic has a literal to scan, inside the
+      // boundary of the registration. A registration that throws (an unreadable lineage included) leaves no row, and every topic that had a literal to judge is reported as not stored. `reportStored()` is the answer when
+      // the rows could not be written: the topics that had them are reported as not stored.
+      async _registerKeywords({ keywords, handoff, lineageOf }) {
+        let received = receiveKeywords(keywords), registered = { rows: [], reasonOf: () => null }, failed = /* @__PURE__ */ new Set();
+        if (received.topics.length > 0)
+          try {
+            let reader = createBlockReader({ store: this._store, lineage: lineageOf(), dialogueSource: this._dialogueSource, dialogueProjection: this._dialogueProjection });
+            registered = await registerTopics({ handoff, reader, member: reader.members.length - 1, received });
+          } catch (error) {
+            process.env.SW_DEBUG && console.error("[topic-register]", error?.message || error), failed = new Set(received.topics.map(({ key }) => key));
+          }
+        let reportOf = (failedKeys) => {
+          let { added, rejected } = settleKeywords(received, registered.reasonOf, failedKeys);
+          return keywords === void 0 ? null : { added, ...rejected.length > 0 ? { rejected } : {} };
+        };
+        return {
+          rows: registered.rows,
+          report: reportOf(failed),
+          reportStored: () => reportOf(new Set(registered.rows.map((row) => row.topicKey)))
+        };
       }
-      // A call with `keywords` proves them in the lineage of the handoff it makes: a new one in the lineage of its parent edge (the table it starts from is that edge's) with this segment as the last
-      // member, read once with the moment the row is stored at; a revision in the lineage of the row it revises, which has the segment, and from the table that row holds.
+      // Writes the rows of a registration under the handoff `handoffId` that is stored by now and answers its report; a write that fails leaves none of the rows and answers as `reportStored` of the registration.
+      _writeTopicRows(handoffId, registration) {
+        if (registration.rows.length === 0) return registration.report;
+        try {
+          return this._store.insertTopicRows(handoffId, registration.rows), registration.report;
+        } catch (error) {
+          return process.env.SW_DEBUG && console.error("[topic-rows-write]", error?.message || error), registration.reportStored();
+        }
+      }
+      // The lineage `forNewHandoff` gives the calling session at `createdAt`, whose last member is the segment that session has made so far: what a call's `keywords` are judged over, a revision's as a new
+      // handoff's, whichever session made the handoff the call revises.
+      _lineageOfCall(createdAt) {
+        return forNewHandoff({
+          store: this._store,
+          projectId: this._projectId || null,
+          sessionId: this._sessionId,
+          sourceLocator: this._sourceLocator ?? null,
+          createdAt
+        }).lineage;
+      }
+      // A registration scans the calling session's segment at the cutoff of that attempt. It resolves lineage only where a topic has a literal to scan. Topic rows are written after the handoff row, under its id and project; the legacy keywords column is not assigned.
       async prepareHandoff({ summary, nextTask, loadToken, keywords, held = null } = {}) {
         let engineMeasurement = this._engine.getHandoffMeasurement(), measurement = {
           ...engineMeasurement,
@@ -25389,39 +25564,36 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         if (stored && stored.deliveredAt == null) {
           let invalid2 = this._handoff.checkInput(request.input, { creating: !1 });
           if (invalid2) return invalid2;
-          let settled2 = await this._settleKeywords({
+          let registration2 = await this._registerKeywords({
             keywords,
-            base: readKeywords(stored.keywords),
-            lineage: () => fromHandoff({ store: this._store, handoffId: stored.handoffId })
-          }), carried = settled2.report !== null, patch = this._handoff.composePatched({
+            handoff: { sessionId: this._sessionId, projectId: stored.projectId ?? null, transcriptPath: this._sourceLocator ?? null },
+            lineageOf: () => this._lineageOfCall(this._handoff.createdAt())
+          }), patch = this._handoff.composePatched({
             ...request,
             stored,
             transcriptPath: this._sourceLocator ?? null,
-            keywordsPatched: carried
+            keywordsPatched: registration2.report !== null
           });
           if (patch.status === "error") return patch;
-          if (carried && (patch.row.keywords = writeKeywords(settled2.table)), this._store.updateHandoff(loadToken, patch.row)) return this._readyReply(loadToken, patch, settled2.report);
+          if (this._store.updateHandoff(loadToken, patch.row)) return this._readyReply(loadToken, patch, this._writeTopicRows(stored.handoffId, registration2));
         }
         let invalid = this._handoff.checkInput(request.input, { creating: !0 });
         if (invalid) return invalid;
-        let projectId = this._projectId || null, createdAt = this._handoff.createdAt(), { parent, lineage } = forNewHandoff({
-          store: this._store,
-          projectId,
-          sessionId: this._sessionId,
-          sourceLocator: this._sourceLocator ?? null,
-          createdAt
-        }), settled = await this._settleKeywords({ keywords, base: parent ? readKeywords(this._store.getHandoff(parent.handoffId)?.keywords) : [], lineage: () => lineage }), composed = this._handoff.composePrepared(request);
+        let projectId = this._projectId || null, createdAt = this._handoff.createdAt(), composed = this._handoff.composePrepared(request);
         if (composed.status === "error") return composed;
-        let row = {
+        let registration = await this._registerKeywords({
+          keywords,
+          handoff: { sessionId: this._sessionId, projectId, transcriptPath: this._sourceLocator ?? null },
+          lineageOf: () => this._lineageOfCall(createdAt)
+        }), row = {
           ...composed.row,
           sessionId: this._sessionId,
           segment: measurement.segment,
           projectId,
           transcriptPath: this._sourceLocator ?? null,
-          createdAt,
-          keywords: writeKeywords(settled.table)
+          createdAt
         }, written = this._writeHandoffRow(row, composed);
-        return written.status === "error" ? written : this._readyReply(written.loadToken, composed, settled.report);
+        return written.status === "error" ? written : this._readyReply(written.loadToken, composed, this._writeTopicRows(written.handoffId, registration));
       }
       _readyReply(loadToken, composed, keywordsReport = null) {
         let out = { status: "ready", load_token: loadToken, ...composed.response };
@@ -25432,7 +25604,8 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       _writeHandoffRow(row, composed) {
         for (let candidate of this._handoff.candidateTokens(composed.tokenSeed))
           try {
-            return this._store.insertHandoff({ ...row, loadToken: candidate }), { loadToken: candidate };
+            let { handoffId } = this._store.insertHandoff({ ...row, loadToken: candidate });
+            return { loadToken: candidate, handoffId };
           } catch (error) {
             if (error.errcode !== 2067) throw error;
           }
@@ -27374,6 +27547,60 @@ var ROOT_HEADLINE_JOIN, init_turn_browse = __esm({
   }
 });
 
+// lib/topic-rows.js
+function unaddressed(item) {
+  let bare = ({ result, ...row }) => ({ ...row, row: null });
+  if (item.row) return { ...item, row: bare(item.row) };
+  let { opening, ...block } = item.block;
+  return {
+    ...item,
+    block: { ...block, unavailable: !0, rows: block.rows.map(bare), ...opening?.kind === "delivered" ? { opening } : {} }
+  };
+}
+function renderTopicRows({ rows, lineage }) {
+  let position = new Map(lineage.map((entry, index) => [entry.handoffId, index])), numbers = /* @__PURE__ */ new Map(), members = [], outside = !1;
+  for (let row of rows) {
+    let index = position.get(row.handoffId), locator = row.sourceLocator || null, of;
+    if (index === void 0) {
+      outside = !0;
+      let source = locator ?? row.sessionId, first = !numbers.has(source);
+      first && numbers.set(source, numbers.size + 1), of = { key: `${row.handoffId}
+${source}`, label: `L${numbers.get(source)}`, sourceLabel: first ? source : "" };
+    } else of = { key: String(row.handoffId), label: `S${index + 1}`, sourceLabel: lineage[index].sourceLabel };
+    let item = index === void 0 && locator === null ? unaddressed(row.content) : row.content, last = members.at(-1);
+    last?.key === of.key ? last.items.push(item) : members.push({ ...of, items: [item] });
+  }
+  let text = renderHistory({ members });
+  return outside ? `${TOPIC_OUTSIDE_LINE}
+
+${text}` : text;
+}
+function directoryTopicsOf(rows) {
+  let first = /* @__PURE__ */ new Map();
+  for (let { topicKey, topicTitle } of rows) first.has(topicKey) || first.set(topicKey, { position: first.size, title: topicTitle });
+  return [...first.values()];
+}
+function queryDocumentsOf(rows) {
+  let documents = /* @__PURE__ */ new Map();
+  for (let { topicKey, topicTitle, literals } of rows)
+    documents.has(topicKey) || documents.set(topicKey, { title: topicTitle, literals: [] }), documents.get(topicKey).literals.push(...literals);
+  return [...documents.values()].map(({ title, literals }) => ({ title, literals: distinctLiterals(literals) }));
+}
+function directoryInputOf({ store, lineage }) {
+  try {
+    return directoryTopicsOf(topicRowsOfLineage(store, lineage));
+  } catch (err) {
+    return process.env.SW_DEBUG && console.error("[topic_directory_input]", err), null;
+  }
+}
+var topicRowsOfLineage, init_topic_rows = __esm({
+  "lib/topic-rows.js"() {
+    init_history_grep();
+    init_history_render();
+    topicRowsOfLineage = (store, lineage) => store.topicRowsOfHandoffs(lineage.flatMap(({ handoffId }) => handoffId == null ? [] : [handoffId]));
+  }
+});
+
 // lib/lineage-headlines.js
 function collapseRuns(entries) {
   let runs = [], from = null, to = null;
@@ -27476,13 +27703,13 @@ function heldFilePayload(path, lineNumbers, workingTree, { fileBytes }, select =
   return { path, total: totalLines, runs: windows, ...selectedLines === null ? {} : { selectedLines } };
 }
 async function loadedHandoffPayload(core, { store, historyNotesBuilder, dialogueSource, dialogueProjection, notice }) {
-  let { keywords = [], next_task: nextTask = null, ...delivered } = core;
+  let { next_task: nextTask = null, ...delivered } = core;
   try {
     let sessions = fromHandoff({ store, handoffId: core.handoff_id });
     return {
       ...delivered,
       lineage: boundLineageHeadlines(lineageHeadlines({ store, lineage: sessions, dialogueProjection })),
-      history_notes: await historyNotesBuilder({ store, lineage: sessions, dialogueSource, dialogueProjection, notice, keywords, nextTask })
+      history_notes: await historyNotesBuilder({ store, lineage: sessions, dialogueSource, dialogueProjection, notice, topics: directoryInputOf({ store, lineage: sessions }), nextTask })
     };
   } catch (err) {
     return process.env.SW_DEBUG && console.error("[history_notes_load]", err), { ...delivered, history_notes_error: "history_notes_unavailable" };
@@ -27495,6 +27722,7 @@ var quotedTiers, INVALID_SCORES_MESSAGE, APPLY_SCORES_WORDS, INVALID_BUCKET_FILE
     init_rate_lamp_store();
     init_lineage();
     init_turn_browse();
+    init_topic_rows();
     init_lineage_headlines();
     init_carried_evidence();
     init_working_tree_text();
@@ -27811,7 +28039,7 @@ var package_default, init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.13.2",
+      version: "0.13.3",
       description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
       type: "module",
       license: "MIT",
@@ -45182,14 +45410,19 @@ ${candidate.signature}`).digest("hex")]));
 });
 
 // lib/history-topics.js
-function assertHistoryTopicsArgs({ folder, query } = {}) {
-  if (folder === void 0 == (query === void 0)) throw new Error(TOPICS_EXCLUSIVE_MESSAGE);
+function assertHistoryTopicsArgs({ topic, folder, query } = {}) {
+  if (!(topic !== void 0 ? folder === void 0 && query === void 0 : folder !== void 0 || query !== void 0)) throw new Error(TOPICS_EXCLUSIVE_MESSAGE);
   if (query !== void 0 && queryLiteralsOf(query) === null) throw new Error(TOPICS_QUERY_MESSAGE);
 }
-function openFolder({ table, nextTask, group, folder }) {
+function readTopic({ store, projectId, lineage, topic }) {
+  let rows = store.topicRowsOfTopic(projectId, keywordTopicKey(topic));
+  if (rows.length === 0) throw Object.assign(new Error("topic_not_found"), { code: "topic_not_found", topic });
+  return renderTopicRows({ rows, lineage });
+}
+function openFolder({ topics, nextTask, group, folder }) {
   let rows;
   try {
-    rows = folderPage(directoryOf2(table, nextTask, group), folder);
+    rows = folderPage(directoryOf2(topics, nextTask, group), folder);
   } catch (err) {
     throw process.env.SW_DEBUG && console.error("[history_topics_folder]", err), Object.assign(new Error("folders_unlisted"), { code: "folders_unlisted" });
   }
@@ -45211,48 +45444,78 @@ function termsOf(text) {
   }
   return terms;
 }
-function queryTopics({ table, query }) {
-  let wanted = new Set(queryLiteralsOf(query).flatMap(termsOf)), documents = table.map(({ topic, literals }) => {
+function rankedBy(documents, query) {
+  let wanted = new Set(queryLiteralsOf(query).flatMap(termsOf)), counted = documents.map(({ title, literals }) => {
     let counts = /* @__PURE__ */ new Map(), length = 0;
-    for (let field of [topic, ...literals])
+    for (let field of [title, ...literals])
       for (let term of termsOf(field))
         counts.set(term, (counts.get(term) ?? 0) + 1), length += 1;
     return { counts, length };
-  }), average = documents.reduce((sum, { length }) => sum + length, 0) / documents.length, weights = new Map([...wanted].map((term) => {
-    let holding = documents.filter(({ counts }) => counts.has(term)).length;
-    return [term, Math.log(1 + (documents.length - holding + 0.5) / (holding + 0.5))];
-  })), ranked = documents.map(({ counts, length }, position) => {
+  }), average = counted.reduce((sum, { length }) => sum + length, 0) / counted.length, weights = new Map([...wanted].map((term) => {
+    let holding = counted.filter(({ counts }) => counts.has(term)).length;
+    return [term, Math.log(1 + (counted.length - holding + 0.5) / (holding + 0.5))];
+  }));
+  return counted.map(({ counts, length }, index) => {
     let contributions = [];
     for (let term of wanted) {
       let count = counts.get(term);
       count && contributions.push(weights.get(term) * count * (K1 + 1) / (count + K1 * (1 - B + B * length / average)));
     }
     let score = contributions.sort((a, b) => a - b).reduce((sum, each) => sum + each, 0);
-    return { position, score };
-  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.position - a.position);
-  if (ranked.length === 0) return NO_TOPIC_LINE;
-  let lines = ranked.slice(0, HISTORY_TOPICS_RESULTS).map(({ position }) => topicLine(table[position].topic));
-  return (ranked.length > HISTORY_TOPICS_RESULTS ? [...lines, MORE_TOPICS_LINE] : lines).join(`
+    return { index, score };
+  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.index - a.index);
+}
+function queryDirectory({ documents, query, group }) {
+  let ranked = rankedBy(documents, query);
+  if (ranked.length === 0) return null;
+  let topics = ranked.reverse().map(({ index }, position) => ({ position, title: documents[index].title }));
+  return directoryOf2(topics, Array.isArray(query) ? query.join(" ") : query, group);
+}
+function pageLines(rows) {
+  let best = (row) => row.kind === "topic" ? row.position : Math.max(...row.members), byBest = (a, b) => best(b) - best(a), lines = [
+    ...rows.filter((row) => row.kind === "topic").sort(byBest),
+    ...rows.filter((row) => row.kind === "folder" && row.name !== OTHERS_FOLDER).sort(byBest),
+    ...rows.filter((row) => row.kind === "folder" && row.name === OTHERS_FOLDER)
+  ].map(({ line }) => line);
+  return (rows.some((row) => row.kind === "folder") ? [...lines, QUERY_OPEN_LINE] : lines).join(`
 `);
+}
+function queryTopics({ documents, query, group }) {
+  let directory = queryDirectory({ documents, query, group });
+  if (directory === null) return NO_TOPIC_LINE;
+  try {
+    return pageLines(rootPage(directory));
+  } catch (err) {
+    throw process.env.SW_DEBUG && console.error("[history_topics_query]", err), Object.assign(new Error("query_unlisted"), { code: "query_unlisted" });
+  }
+}
+function openQueryFolder({ documents, query, group, folder }) {
+  let directory = queryDirectory({ documents, query, group }), rows = null;
+  if (directory !== null)
+    try {
+      rows = folderPage(directory, folder);
+    } catch (err) {
+      throw process.env.SW_DEBUG && console.error("[history_topics_query_folder]", err), Object.assign(new Error("query_unlisted"), { code: "query_unlisted" });
+    }
+  if (rows === null) throw Object.assign(new Error("query_folder_not_found"), { code: "query_folder_not_found", folder });
+  return pageLines(rows);
 }
 var HISTORY_TOPICS_WORDS, directoryOf2, HAN_RUN2, K1, B, init_history_topics = __esm({
   "lib/history-topics.js"() {
-    init_constants();
     init_history_grep();
+    init_handoff_keywords();
     init_history_render();
     init_topic_directory();
     init_topic_grouping();
+    init_topic_rows();
     init_turn_tool_recovery();
     HISTORY_TOPICS_WORDS = Object.freeze({
-      tool: "List the titles of the topics settled in earlier sessions: those in a folder of the load page, or those a query matches among all of them.",
+      tool: "Find what earlier sessions of this project settled, by topic: list the titles a query matches or a folder holds, or read the rows a topic was settled in.",
       folder: "A line ending in / as the load page or history_topics prints it.",
-      query: "Words of the matter you look for, instead of folder; topics whose title or literals hold them come first."
+      query: "Words of the matter you look for; topics whose title or literals hold them come back, best match first.",
+      topic: "A title as the load page or history_topics prints it; returns the rows it was settled in, newest first."
     });
-    directoryOf2 = (table, nextTask, group = groupTopics) => ({
-      topics: table.map(({ topic }, position) => ({ position, title: topic })),
-      nextTask,
-      group
-    });
+    directoryOf2 = (topics, nextTask, group = groupTopics) => ({ topics, nextTask, group });
     HAN_RUN2 = new RegExp("\\p{Script=Han}+", "gu"), K1 = 1.2, B = 0.75;
   }
 });
@@ -45312,10 +45575,11 @@ async function readHistoryNotes({
 }) {
   return renderHistory(await selectHistoryNotes({ reader, range, exclude }));
 }
-function keywordSectionOf({ table, nextTask, group }) {
-  if (table.length === 0) return null;
+function keywordSectionOf({ topics, nextTask, group }) {
+  if (topics === null) return { unlisted: !0 };
+  if (topics.length === 0) return null;
   try {
-    return { lines: rootPage(directoryOf2(table, nextTask, group)).map(({ line }) => line) };
+    return { lines: rootPage(directoryOf2(topics, nextTask, group)).map(({ line }) => line) };
   } catch (err) {
     return process.env.SW_DEBUG && console.error("[keywords_section]", err), { unlisted: !0 };
   }
@@ -45337,9 +45601,9 @@ async function carrierRegionOf(reader) {
   })), ...taken.map((row) => ({ row: row.seq, lines: linesOf2(row) }))].sort((a, b) => a.row - b.row).flatMap(({ lines: each }) => each);
   return { exclude, label: member.label, sourceLabel: member.sourceLabel, lines };
 }
-async function selectLoadPage({ store, lineage, dialogueSource, dialogueProjection, keywords = [], nextTask = null, group }) {
+async function selectLoadPage({ store, lineage, dialogueSource, dialogueProjection, topics = [], nextTask = null, group }) {
   let reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection, carrierRows: !0 }), region = await carrierRegionOf(reader);
-  return { notes: await selectHistoryNotes({ reader, exclude: region?.exclude }), region, newest: reader.members.at(-1).label, keywords: keywordSectionOf({ table: keywords, nextTask, group }) };
+  return { notes: await selectHistoryNotes({ reader, exclude: region?.exclude }), region, newest: reader.members.at(-1).label, keywords: keywordSectionOf({ topics, nextTask, group }) };
 }
 async function buildLoadPage({ notice, ...args }) {
   let { notes, region, keywords } = await selectLoadPage(args), parts = [`${LOAD_PAGE_NOTICE} ${notice}`, ...keywords === null ? [] : [renderKeywords(keywords)], renderHistory(notes)];
@@ -45434,31 +45698,32 @@ var HISTORY_LOCATE_WORDS, facesOf, init_history_locate = __esm({
 function createTurnReadService({
   store,
   sessionId,
+  projectId,
   dialogueSource,
   dialogueProjection,
   group
 }) {
   let history = { dialogueSource, dialogueProjection };
-  async function answer(tool, read) {
-    let lineage;
+  function lineageOf(tool) {
     try {
-      lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
+      return forLoadedHandoff({ store: store(), sessionId: sessionId() });
     } catch (err) {
       throw process.env.SW_DEBUG && console.error(`[${tool}_tool]`, err), new Error(HISTORY_UNREADABLE_MESSAGE);
     }
-    if (lineage.length === 0) throw new Error(NO_HANDOFF_MESSAGE);
+  }
+  async function guarded(tool, read) {
     try {
-      return await read(lineage);
+      return await read();
     } catch (err) {
       throw EXPECTED_FAILURES.has(err?.code) ? new Error(EXPECTED_FAILURES.get(err.code)(err)) : (process.env.SW_DEBUG && console.error(`[${tool}_tool]`, err), new Error(HISTORY_UNREADABLE_MESSAGE));
     }
   }
-  let headRowOf2 = (lineage) => store().getHandoff(lineage.at(-1).handoffId);
-  function literalsOfTopic(lineage, topic) {
-    let key = keywordTopicKey(topic), entry = readKeywords(headRowOf2(lineage)?.keywords).find((each) => keywordTopicKey(each.topic) === key);
-    if (entry === void 0) throw Object.assign(new Error("topic_not_found"), { code: "topic_not_found", topic });
-    return entry.literals;
+  async function answer(tool, read) {
+    let lineage = lineageOf(tool);
+    if (lineage.length === 0) throw new Error(NO_HANDOFF_MESSAGE);
+    return guarded(tool, () => read(lineage));
   }
+  let headRowOf2 = (lineage) => store().getHandoff(lineage.at(-1).handoffId);
   return {
     /**
      * The notes of the loaded handoff's lineage as text, `range` a History Range or none for the whole lineage.
@@ -45471,19 +45736,14 @@ function createTurnReadService({
       return answer("history_notes", (lineage) => readHistoryNotes({ store: store(), lineage, range, ...history }));
     },
     /**
-     * The hits of the literals `q`, or of every literal of the topic `topic` of the loaded handoff's keyword table (the head's, found by
-     * `keywordTopicKey`), in the loaded handoff's lineage as text, `range` a History Range or none for the whole lineage. A topic's literals
-     * are not held to the count a `q` is.
+     * The hits of the literals `q` in the loaded handoff's lineage as text, `range` a History Range or none for the whole lineage.
      *
-     * @param {{ topic?: string, q?: string|string[], range?: string|null }} [args] - exactly one of `topic` and `q`
+     * @param {{ q: string|string[], range?: string|null }} [args]
      * @returns {Promise<string>}
-     * @throws {Error} a sentence of facts: `GREP_EXCLUSIVE_MESSAGE`, `HISTORY_QUERY_MESSAGE`, `INVALID_RANGE_MESSAGE`, `NO_HANDOFF_MESSAGE`, `topicNotFoundMessage`'s, the range's two address errors, or `HISTORY_UNREADABLE_MESSAGE`
+     * @throws {Error} a sentence of facts: `HISTORY_QUERY_MESSAGE`, `INVALID_RANGE_MESSAGE`, `NO_HANDOFF_MESSAGE`, the range's two address errors, or `HISTORY_UNREADABLE_MESSAGE`
      */
-    async historyGrep({ topic, q, range = null } = {}) {
-      return assertHistoryGrepArgs({ topic, q, range }), answer("history_grep", (lineage) => {
-        let literals = topic === void 0 ? queryLiteralsOf(q) : literalsOfTopic(lineage, topic);
-        return grepHistory({ store: store(), lineage, literals, range, ...history });
-      });
+    async historyGrep({ q, range = null } = {}) {
+      return assertHistoryGrepArgs({ q, range }), answer("history_grep", (lineage) => grepHistory({ store: store(), lineage, literals: queryLiteralsOf(q), range, ...history }));
     },
     /**
      * The blocks of the loaded handoff's lineage that the remembered words `q` reach, as text, `range` a History Range or none
@@ -45499,17 +45759,26 @@ function createTurnReadService({
       return answer("history_locate", (lineage) => locateHistory({ store: store(), lineage, literals, range, ...history }));
     },
     /**
-     * The topics of the loaded handoff's keyword table as lines of text: the page of the folder `folder` names (a handle of the load page, its trailing `/` optional), laid out as the load page laid out its root page, or the titles the words
-     * `query` reach among all the topics. A query asks no grouping.
+     * The topics of `history_topics` as text. Of the caller's project, which need no handoff loaded: the rows the topic `topic` was settled in (`readTopic`; the loaded lineage determines how the rows are labelled and addressed), or the tree of the
+     * topics the words `query` reach, its root page, or with `folder` the page that handle opens in that tree (`queryTopics`, `openQueryFolder`). Of the lineage of the loaded handoff alone: the page of the folder `folder` names, given without a query, a handle
+     * of the load page (its trailing `/` optional) laid out as the load page laid out its root page.
      *
-     * @param {{ folder?: string, query?: string|string[] }} [args] - exactly one
+     * @param {{ topic?: string, folder?: string, query?: string|string[] }} [args] - a topic alone, a folder alone, a query alone, or a folder with a query
      * @returns {Promise<string>}
-     * @throws {Error} a sentence of facts: `TOPICS_EXCLUSIVE_MESSAGE`, `TOPICS_QUERY_MESSAGE`, `NO_HANDOFF_MESSAGE`, `folderNotFoundMessage`'s, `FOLDERS_UNLISTED_MESSAGE`, or `HISTORY_UNREADABLE_MESSAGE`
+     * @throws {Error} a sentence of facts: `TOPICS_EXCLUSIVE_MESSAGE`, `TOPICS_QUERY_MESSAGE`, `NO_HANDOFF_MESSAGE` (of `folder` alone), `topicNotFoundMessage`'s, `folderNotFoundMessage`'s, `FOLDERS_UNLISTED_MESSAGE`, `queryFolderNotFoundMessage`'s,
+     *   `QUERY_UNLISTED_MESSAGE`, or `HISTORY_UNREADABLE_MESSAGE`
      */
-    async historyTopics({ folder, query } = {}) {
-      return assertHistoryTopicsArgs({ folder, query }), answer("history_topics", (lineage) => {
-        let row = headRowOf2(lineage), table = readKeywords(row?.keywords);
-        return folder === void 0 ? queryTopics({ table, query }) : openFolder({ table, nextTask: row?.nextTask, group, folder });
+    async historyTopics({ topic, folder, query } = {}) {
+      if (assertHistoryTopicsArgs({ topic, folder, query }), topic !== void 0) {
+        let lineage = lineageOf("history_topics");
+        return guarded("history_topics", () => readTopic({ store: store(), projectId: projectId(), lineage, topic }));
+      }
+      return query !== void 0 ? guarded("history_topics", () => {
+        let documents = queryDocumentsOf(store().topicRowsOfProject(projectId()));
+        return folder === void 0 ? queryTopics({ documents, query, group }) : openQueryFolder({ documents, query, group, folder });
+      }) : answer("history_topics", (lineage) => {
+        let rows = topicRowsOfLineage(store(), lineage);
+        return openFolder({ topics: directoryTopicsOf(rows), nextTask: headRowOf2(lineage)?.nextTask, group, folder });
       });
     },
     // The lineage resolves first, then `k`, then the headline reads: a caller that loaded nothing meets
@@ -45536,10 +45805,10 @@ var EXPECTED_FAILURES, init_turn_read_service = __esm({
     init_lineage();
     init_lineage_headlines();
     init_history_grep();
-    init_handoff_keywords();
     init_history_locate();
     init_history_notes();
     init_history_topics();
+    init_topic_rows();
     init_turn_tool_recovery();
     init_turn_browse();
     EXPECTED_FAILURES = /* @__PURE__ */ new Map([
@@ -45547,7 +45816,9 @@ var EXPECTED_FAILURES, init_turn_read_service = __esm({
       ["row_unplaced", rowUnplacedMessage],
       ["topic_not_found", topicNotFoundMessage],
       ["folder_not_found", folderNotFoundMessage],
-      ["folders_unlisted", () => FOLDERS_UNLISTED_MESSAGE]
+      ["folders_unlisted", () => FOLDERS_UNLISTED_MESSAGE],
+      ["query_folder_not_found", queryFolderNotFoundMessage],
+      ["query_unlisted", () => QUERY_UNLISTED_MESSAGE]
     ]);
   }
 });
@@ -45761,7 +46032,7 @@ function judgeOf({ sealed, tools, calls }) {
   return states.includes("other") || states.length === 0 ? "other" : states.includes("unknown") ? "unknown" : "pure";
 }
 function createRecallJudge({ same } = {}) {
-  let seen = /* @__PURE__ */ new Set(), table = emptyTable(), skills = /* @__PURE__ */ new Map(), stateBlock = /* @__PURE__ */ new Map(), shown = /* @__PURE__ */ new Set(), frozen = stateBlock, named = /* @__PURE__ */ new Map(), first, latest, sealed = !1, targetOf = (event, requestSeq) => event !== void 0 && event >= first && event < requestSeq && seen.has(event) ? event : void 0;
+  let seen = /* @__PURE__ */ new Set(), table = emptyTable(), skills = /* @__PURE__ */ new Map(), stateBlock = /* @__PURE__ */ new Map(), shown = /* @__PURE__ */ new Set(), frozen2 = stateBlock, named = /* @__PURE__ */ new Map(), first, latest, sealed = !1, targetOf = (event, requestSeq) => event !== void 0 && event >= first && event < requestSeq && seen.has(event) ? event : void 0;
   function noteState(state) {
     let items = state?.items !== null && typeof state?.items == "object" && !Array.isArray(state.items) ? Object.entries(state.items) : [], next = /* @__PURE__ */ new Map(), full = [];
     for (let [key, item] of items)
@@ -45771,7 +46042,7 @@ function createRecallJudge({ same } = {}) {
   }
   function open({ seq, request }) {
     let tools = request.calls.map(({ id }) => ({ id }));
-    skills = /* @__PURE__ */ new Map(), frozen = stateBlock, named = /* @__PURE__ */ new Map();
+    skills = /* @__PURE__ */ new Map(), frozen2 = stateBlock, named = /* @__PURE__ */ new Map();
     let calls = new Map(request.calls.map(({ id, event, skill }) => {
       let kind = event !== void 0 ? "event" : skill !== void 0 ? "skill" : "other", call = { kind, target: targetOf(event, seq), dispatched: !1, skipped: !1, resulted: !1, blocked: !1 };
       return kind === "skill" && skills.set(id, skill), (!sealed || kind === "skill" && skillStateOf(table, skill) !== "pruned") && (call.settled = "other"), [id, call];
@@ -45789,9 +46060,9 @@ function createRecallJudge({ same } = {}) {
   }
   function settleState(call, naming, { skipped, ok, state }) {
     let key = naming?.key;
-    if (call.settled = "other", !(naming?.operation !== "read" || skipped === !0 || ok !== !0) && !(state === null || typeof state != "object" || state.key !== key || state.value === void 0 || !frozen.has(key)))
+    if (call.settled = "other", !(naming?.operation !== "read" || skipped === !0 || ok !== !0) && !(state === null || typeof state != "object" || state.key !== key || state.value === void 0 || !frozen2.has(key)))
       try {
-        same(key, frozen.get(key), state.value) === !0 && (call.settled = "recall");
+        same(key, frozen2.get(key), state.value) === !0 && (call.settled = "recall");
       } catch {
       }
   }
@@ -45806,7 +46077,7 @@ function createRecallJudge({ same } = {}) {
     }
   }
   function reset() {
-    seen.clear(), table = emptyTable(), skills = /* @__PURE__ */ new Map(), stateBlock = /* @__PURE__ */ new Map(), shown = /* @__PURE__ */ new Set(), frozen = stateBlock, named = /* @__PURE__ */ new Map(), first = void 0, latest = void 0, sealed = !1;
+    seen.clear(), table = emptyTable(), skills = /* @__PURE__ */ new Map(), stateBlock = /* @__PURE__ */ new Map(), shown = /* @__PURE__ */ new Set(), frozen2 = stateBlock, named = /* @__PURE__ */ new Map(), first = void 0, latest = void 0, sealed = !1;
   }
   function push(entry) {
     let { seq, request, dispatch, block, result } = entry;
@@ -47652,6 +47923,7 @@ data: ${JSON.stringify({ type: "scan" })}
   }, turnReadService = createTurnReadService({
     store: resolveStore,
     sessionId: () => currentSessionId,
+    projectId: () => projectId,
     dialogueSource,
     dialogueProjection
   }), bootstrap = runPollTick(), started = Promise.resolve();
@@ -47984,7 +48256,7 @@ function parseCliArgs(argv) {
 }
 
 // bin/session-watcher.js
-var VERSION2 = "0.13.2", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
+var VERSION2 = "0.13.3", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
 if (isMain) {
   let args = parseCliArgs(process.argv.slice(2));
   args.command === "help" && (console.log(`Usage: session-watcher <command> [options]

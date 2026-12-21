@@ -13,10 +13,10 @@ import { grepHistory, notePreview } from '../lib/history-grep.js';
 import { readHistoryNotes } from '../lib/history-notes.js';
 import { isWithinRowCap } from '../lib/history-render.js';
 import {
-  DEFAULT_CTP, HISTORY_GREP_NEIGHBOR_BLOCKS, HISTORY_GREP_ROWS, NOTE_PREVIEW_TOKENS, SLOT_CUE_CHARS,
+  DEFAULT_CTP, HISTORY_GREP_NEIGHBOR_BLOCKS, HISTORY_GREP_ROWS, HISTORY_GREP_TOKENS, HISTORY_ROW_TOKENS, NOTE_PREVIEW_TOKENS, SLOT_CUE_CHARS,
 } from '../lib/constants.js';
 import { cueText } from '../lib/cue.js';
-import { HISTORY_TOKEN_BUDGET, estimateTextTokens, truncateToTokens, truncationMarker } from '../lib/turn-history-budget.js';
+import { estimateTextTokens, truncateToTokens, truncationMarker } from '../lib/turn-history-budget.js';
 import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
 import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialogue-source.js';
@@ -357,8 +357,8 @@ test('exactly HISTORY_GREP_ROWS hits are listed with no closing line; one more w
   assert.equal(lines(over).at(-1), 'cut: more hits not listed; narrow range to list them');
 });
 
-test('block headers, user rows and notes are not counted, and a page over the token budget is not cut for it', async () => {
-  const pad = 'p'.repeat(500);
+test('Only hits count toward HISTORY_GREP_ROWS: a full set of hits still lists the block\'s context', async () => {
+  const pad = 'p'.repeat(120);
   const events = sessionLog([
     systemMessage(), userMessage({ text: 'ask many' }),
     ...Array.from({ length: HISTORY_GREP_ROWS }, (_, i) => assistantMessage({ text: `hit many ${i} ${pad}` })),
@@ -371,7 +371,179 @@ test('block headers, user rows and notes are not counted, and a page over the to
   assert.equal(rowLinesOf(out).filter(line => / A: /.test(line)).length, HISTORY_GREP_ROWS);
   assert.equal(rowLinesOf(out).filter(line => / U: /.test(line)).length, 41);
   assert.equal(out.includes('cut:'), false);
-  assert.ok(estimateTextTokens(out, DEFAULT_CTP) > HISTORY_TOKEN_BUDGET);
+  assert.ok(estimateTextTokens(out, DEFAULT_CTP) <= HISTORY_GREP_TOKENS, 'precondition: the answer is within the token bound, so nothing but the row count could cut it');
+});
+
+// ── The answer is bounded by tokens ────────────────────────────────────────────
+
+const tokensOf = text => estimateTextTokens(text, DEFAULT_CTP);
+const ROW_CHARS = HISTORY_ROW_TOKENS * DEFAULT_CTP.ascii;
+const printed = text => (text.length > ROW_CHARS ? `${text.slice(0, ROW_CHARS)}…` : text);
+
+// `count` blocks, each a head (a user row, or for the blocks of `delivered` a message a subagent delivered), `quiet` rows that hit nothing, `perBlock` rows that hold `fat` and then `width` characters, and a note; after the
+// last block, with `solo`, one row that holds `fat` and then `solo` characters and lies in no block. `more` gives the characters the first hit row of a block gets over `width`, `long` those its last gets (a row that is
+// longer than a row prints is printed windowed, as `printed` gives it), `rare` the blocks whose first hit row also says `rare`. `item(i)` is the lines the block `i` prints as under `label`, `answer` the answer of the items
+// `indexes` (oldest first, as printed), the row of no block after them with `lone`, and then the lines `trailer`.
+function fatBlocks(tag, count, { perBlock = 1, quiet = 0, width = 1, more = {}, long = {}, rare = [], delivered = [], solo = null } = {}) {
+  const start = i => 1 + (1 + quiet + perBlock) * i;
+  const hitText = (i, j) => `fat ${tag} ${i} ${j}${j === 0 && rare.includes(i) ? ' rare' : ''} ${'x'.repeat(width + (j === 0 ? more[i] ?? 0 : 0) + (j === perBlock - 1 ? long[i] ?? 0 : 0))}`;
+  const soloText = `fat ${tag} solo ${'x'.repeat(solo ?? 0)}`;
+  const raw = [systemMessage()];
+  const records = [];
+  for (let i = 0; i < count; i++) {
+    const delivers = delivered.includes(i);
+    raw.push(userMessage(delivers ? { text: `report ${tag} ${i}`, kind: 'subagent-report' } : { text: `ask ${tag} ${i}` }));
+    for (let q = 0; q < quiet; q++) raw.push(assistantMessage({ text: `quiet ${tag} ${i} ${q}` }));
+    for (let j = 0; j < perBlock; j++) raw.push(assistantMessage({ text: hitText(i, j) }));
+    records.push([start(i), { ...(delivers ? {} : { u: `ask ${tag} ${i}` }), note: `n ${tag} ${i}`, end: start(i) + quiet + perBlock }]);
+  }
+  if (solo !== null) raw.push(assistantMessage({ text: soloText }));
+  const item = (i, label = 'S1') => [
+    `${label}:${start(i)}-${start(i) + quiet + perBlock}`, delivered.includes(i) ? 'opens on a delivered message' : `${label}:${start(i)} U: ask ${tag} ${i}`,
+    ...Array.from({ length: perBlock }, (_, j) => `${label}:${start(i) + 1 + quiet + j} A: ${printed(hitText(i, j))}`), `| n ${tag} ${i}`,
+  ].join('\n');
+  const answer = (indexes, { label = 'S1', lone = false, trailer = [] } = {}) => [
+    `${label}  ${tag}`, ...indexes.map(i => item(i, label)), ...(lone ? [`${label}:${start(count)} A: ${printed(soloText)}`] : []), ...(trailer.length > 0 ? [trailer.join('\n')] : []),
+  ].join('\n\n');
+  return { member: seed(tag, sessionLog(raw), records), item, answer, start };
+}
+const upTo = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const CUT = 'cut: more hits not listed; narrow range to list them';
+
+test('an answer keeps the newer items of the hits that HISTORY_GREP_TOKENS tokens print and lists them in the order of the log: the item that would take it past them is not listed at all, the cut line says hits were left, and the row cap was not reached', async () => {
+  const fat = fatBlocks('bud', 9, { perBlock: 3, width: 455 });
+  const kept = 8;
+  const keeps = count => fat.answer(upTo(9 - count, 8));
+  assert.ok(9 * 3 < HISTORY_GREP_ROWS, 'precondition: fewer hits than the row cap holds');
+  assert.ok(tokensOf(keeps(kept)) <= HISTORY_GREP_TOKENS && tokensOf(keeps(kept + 1)) > HISTORY_GREP_TOKENS, `precondition: ${tokensOf(keeps(kept))} and ${tokensOf(keeps(kept + 1))} tokens`);
+  assert.equal(await grep([fat.member], ['fat']), `${keeps(kept)}\n\n${CUT}`);
+});
+
+test('an item is listed whole or not at all: the block that would be listed up to a row of it is left out with every row, its header and its note', async () => {
+  const fresh = fatBlocks('whole-new', 1, { perBlock: 15, width: 500 });
+  const old = fatBlocks('whole-old', 1, { perBlock: 15, width: 500 });
+  const room = HISTORY_GREP_TOKENS - tokensOf(fresh.answer([0], { label: 'S2' }));
+  assert.ok(room > 1000 && tokensOf(old.item(0, 'S1')) > room, `precondition: the older block of ${tokensOf(old.item(0, 'S1'))} tokens would be listed up to some of its rows in the ${room} that are left`);
+  assert.equal(await grep([old.member, fresh.member], ['fat']), `${fresh.answer([0], { label: 'S2' })}\n\n${CUT}`);
+});
+
+test('the answer stops at the item that does not fit and takes no item after it: an older block small enough for the room that is left is not listed either', async () => {
+  const old = fatBlocks('stop-old', 1, { perBlock: 3, width: 20 });
+  const big = fatBlocks('stop-big', 1, { perBlock: 22, width: 560 });
+  const fresh = fatBlocks('stop-new', 1, { perBlock: 3, width: 20 });
+  const room = HISTORY_GREP_TOKENS - tokensOf(fresh.answer([0], { label: 'S3' }));
+  assert.ok(tokensOf(big.item(0, 'S2')) > room && tokensOf(old.item(0, 'S1')) < room, 'precondition: the middle block does not fit and the oldest would');
+  assert.equal(await grep([old.member, big.member, fresh.member], ['fat']), `${fresh.answer([0], { label: 'S3' })}\n\n${CUT}`);
+});
+
+test('the first item is listed whole whatever it prints, and the cut line is there only where hits were left out: the one block that is over the budget alone has no cut line, one with an older block beside it has', async () => {
+  const lone = fatBlocks('first-lone', 1, { perBlock: 22, width: 560 });
+  assert.ok(tokensOf(lone.answer([0])) > HISTORY_GREP_TOKENS, `precondition: ${tokensOf(lone.answer([0]))} tokens`);
+  assert.equal(await grep([lone.member], ['fat']), lone.answer([0]));
+
+  const old = fatBlocks('first-old', 1, { perBlock: 3, width: 20 });
+  const fresh = fatBlocks('first-new', 1, { perBlock: 22, width: 560 });
+  assert.equal(await grep([old.member, fresh.member], ['fat']), `${fresh.answer([0], { label: 'S2' })}\n\n${CUT}`);
+});
+
+test('the row cap comes before the token bound, for one literal and for several: of more hits than it holds the oldest is left out first, and the hit it left out is no weight on the bound, so the older block keeps its newer hit where its two hits would take it past the bound', async () => {
+  for (const [suffix, literals, rare] of [['', ['fat'], []], ['2', ['fat', 'rare'], [0]]]) {
+    const fresh = fatBlocks(`rowcap-new${suffix}`, 1, { perBlock: HISTORY_GREP_ROWS - 1, width: 360, rare });
+    const old = fatBlocks(`rowcap-old${suffix}`, 1, { perBlock: 2, width: 360, rare });
+    const cutHit = lineOf => !lineOf.includes(`fat rowcap-old${suffix} 0 0 `);
+    const kept = `${old.answer([0], { label: 'S1' }).split('\n').filter(cutHit).join('\n')}\n\n${fresh.answer([0], { label: 'S2' })}`;
+    const whole = `${old.answer([0], { label: 'S1' })}\n\n${fresh.answer([0], { label: 'S2' })}`;
+    assert.ok(2 + HISTORY_GREP_ROWS - 1 > HISTORY_GREP_ROWS, 'precondition: more hits than the row cap holds');
+    assert.ok(tokensOf(kept) <= HISTORY_GREP_TOKENS && tokensOf(whole) > HISTORY_GREP_TOKENS, `precondition: the hits the row cap leaves print ${tokensOf(kept)} tokens and the older hit again ${tokensOf(whole)}`);
+    const out = await grep([old.member, fresh.member], literals);
+    assert.equal(out, `${kept}\n\n${CUT}`, literals.join());
+    assert.equal(rowLinesOf(out).filter(line => / A: /.test(line)).length, HISTORY_GREP_ROWS, literals.join());
+  }
+});
+
+test('both bounds cut the same answer: of more hits than the row cap holds, the newest ones are left and the tokens cut those again, item by item, and no hit the row cap left out takes the place of an item the tokens left out', async () => {
+  const fat = fatBlocks('both', 8, { perBlock: 4, width: 500 });
+  const kept = upTo(3, 7);
+  assert.ok(8 * 4 > HISTORY_GREP_ROWS, 'precondition: more hits than the row cap holds');
+  assert.ok(tokensOf(fat.answer(upTo(1, 7))) > HISTORY_GREP_TOKENS, `precondition: the blocks the row cap leaves whole print ${tokensOf(fat.answer(upTo(1, 7)))} tokens`);
+  assert.ok(tokensOf(fat.answer(kept)) <= HISTORY_GREP_TOKENS && tokensOf(fat.answer([2, ...kept])) > HISTORY_GREP_TOKENS, `precondition: ${tokensOf(fat.answer(kept))} and ${tokensOf(fat.answer([2, ...kept]))} tokens`);
+  const out = await grep([fat.member], ['fat']);
+  assert.equal(out, `${fat.answer(kept)}\n\n${CUT}`);
+  assert.equal(rowLinesOf(out).filter(line => / A: /.test(line)).length, kept.length * 4);
+});
+
+test('exactly HISTORY_GREP_TOKENS tokens are listed with no cut line, the lines of the literals no hit holds and of what was not read after the items not counted, and a row that prints windowed counts as the window; one token more takes the oldest item out and writes the cut line', async () => {
+  const width = 350;
+  const long = { 5: 400 };
+  const base = fatBlocks('exact-0', 10, { perBlock: 3, width, long });
+  const every = upTo(0, 9);
+  const slack = HISTORY_GREP_TOKENS * DEFAULT_CTP.ascii - base.answer(every).length;
+  assert.ok(slack >= 0 && slack < 100, `precondition: ${slack} characters to the budget`);
+  const fits = fatBlocks('exact-1', 10, { perBlock: 3, width, long, more: { 0: slack } });
+  assert.equal(tokensOf(fits.answer(every)), HISTORY_GREP_TOKENS);
+  assert.ok(width + 400 > ROW_CHARS, 'precondition: a row of the answer is longer than a row prints');
+  const trailer = ['no hit in the rows scanned: "absent"', 'not read: S1'];
+  const gone = member('exact-gone', { locator: 'no-such-log' });
+  assert.equal(await grep([fits.member], ['fat']), fits.answer(every), 'exactly the budget: nothing is left out');
+  assert.equal(await grep([gone, fits.member], ['fat', 'absent']), fits.answer(every, { label: 'S2', trailer }), 'the lines after the items are of no cost');
+
+  const over = fatBlocks('exact-2', 10, { perBlock: 3, width, long, more: { 0: slack + 2 } });
+  assert.equal(tokensOf(over.answer(every)), HISTORY_GREP_TOKENS + 1);
+  assert.equal(await grep([over.member], ['fat']), `${over.answer(upTo(1, 9))}\n\n${CUT}`);
+});
+
+test('the cut line costs nothing: items that print exactly HISTORY_GREP_TOKENS tokens are listed with an older item left out, and the cut line and the lines after it follow them', async () => {
+  const width = 459;
+  const base = fatBlocks('edge-0', 9, { perBlock: 3, width });
+  const kept = upTo(1, 8);
+  const slack = HISTORY_GREP_TOKENS * DEFAULT_CTP.ascii - base.answer(kept, { label: 'S2' }).length;
+  assert.ok(slack >= 0 && slack < 100, `precondition: ${slack} characters to the budget`);
+  const fat = fatBlocks('edge-1', 9, { perBlock: 3, width, more: { 8: slack } });
+  assert.equal(tokensOf(fat.answer(kept, { label: 'S2' })), HISTORY_GREP_TOKENS);
+  assert.ok(tokensOf(fat.answer(upTo(0, 8), { label: 'S2' })) > HISTORY_GREP_TOKENS, 'precondition: the oldest item does not fit');
+  const gone = member('edge-gone', { locator: 'no-such-log' });
+  assert.equal(await grep([gone, fat.member], ['fat', 'absent']), fat.answer(kept, { label: 'S2', trailer: [CUT, 'no hit in the rows scanned: "absent"', 'not read: S1'] }));
+});
+
+test('the answer is counted as the one text it prints, whatever it is made of: one token over HISTORY_GREP_TOKENS the oldest item is left out, though without the opening line of a block, without the row of no block, without the blank line between two members or with each member estimated alone it would fit', async () => {
+  const width = 440;
+  const all = upTo(0, 2);
+  const probeA = fatBlocks('tip-a0', 3, { perBlock: 4, width, delivered: [1] });
+  const probeB = fatBlocks('tip-b0', 3, { perBlock: 4, width, solo: width });
+  const shiftA = (1 - probeA.answer(all).length % 3 + 3) % 3;
+  const shiftB = HISTORY_GREP_TOKENS * DEFAULT_CTP.ascii - probeA.answer(all).length - shiftA - probeB.answer(all, { label: 'S2', lone: true }).length;
+  assert.ok(shiftB >= 0 && shiftB < 100, `precondition: ${shiftB} characters to the budget`);
+  const a = fatBlocks('tip-a1', 3, { perBlock: 4, width, delivered: [1], more: { 2: shiftA } });
+  const b = fatBlocks('tip-b1', 3, { perBlock: 4, width, solo: width, more: { 2: shiftB } });
+  const whole = `${a.answer(all)}\n\n${b.answer(all, { label: 'S2', lone: true })}`;
+  assert.equal(whole.length, HISTORY_GREP_TOKENS * DEFAULT_CTP.ascii + 2, 'precondition: the one text is two characters over the budget, the blank line between the members');
+  assert.equal(tokensOf(whole), HISTORY_GREP_TOKENS + 1);
+  assert.equal(a.answer(all).length % 3, 1, 'precondition: the first member alone rounds down, the second up, so that the two estimated apart come to the budget');
+  assert.equal(tokensOf(a.answer(all)) + tokensOf(b.answer(all, { label: 'S2', lone: true })), HISTORY_GREP_TOKENS);
+  const kept = `${a.answer([1, 2])}\n\n${b.answer(all, { label: 'S2', lone: true })}`;
+  assert.equal(await grep([a.member, b.member], ['fat']), `${kept}\n\n${CUT}`);
+});
+
+test('several literals take the units best first, as they are selected and not as they are printed: the older block that holds both is listed, the newest of the others are, and the oldest of the others is the one left out', async () => {
+  const fat = fatBlocks('rank', 9, { perBlock: 3, width: 455, rare: [0] });
+  const kept = [0, ...upTo(2, 8)];
+  assert.ok(9 * 3 < HISTORY_GREP_ROWS, 'precondition: fewer hits than the row cap holds');
+  assert.ok(tokensOf(fat.answer(kept)) <= HISTORY_GREP_TOKENS && tokensOf(fat.answer(upTo(0, 8))) > HISTORY_GREP_TOKENS, `precondition: ${tokensOf(fat.answer(kept))} and ${tokensOf(fat.answer(upTo(0, 8)))} tokens`);
+  assert.equal(await grep([fat.member], ['fat', 'rare']), `${fat.answer(kept)}\n\n${CUT}`);
+});
+
+test('the search of the blocks around a range that holds no hit is bounded the same: the lines that say so are not counted, so the blocks that print exactly HISTORY_GREP_TOKENS tokens are listed, the neighbour block that would take it over is left out whole, and the cut line follows', async () => {
+  const width = 567;
+  const base = fatBlocks('around-0', 5, { perBlock: 10, quiet: 1, width });
+  const kept = [2, 3];
+  const slack = HISTORY_GREP_TOKENS * DEFAULT_CTP.ascii - base.answer(kept).length;
+  assert.ok(slack >= 0 && slack < 30, `precondition: ${slack} characters to the budget`);
+  const fat = fatBlocks('around-1', 5, { perBlock: 10, quiet: 1, width, more: { 3: slack } });
+  const quiet = fat.start(2) + 1;
+  const lead = [`no hit in S1:${quiet}`, `outside S1:${quiet}:`, ''].join('\n');
+  assert.equal(tokensOf(fat.answer(kept)), HISTORY_GREP_TOKENS);
+  assert.ok(tokensOf(`${lead}\n${fat.answer(kept)}`) > HISTORY_GREP_TOKENS && tokensOf(fat.answer([1, ...kept])) > HISTORY_GREP_TOKENS, 'precondition: the lines that say so would take the blocks over the budget');
+  assert.equal(await grep([fat.member], ['fat'], `S1:${quiet}`), [`no hit in S1:${quiet}`, `outside S1:${quiet}:`, '', `${fat.answer(kept)}\n\n${CUT}`].join('\n'));
 });
 
 // ── A single literal reads newest to oldest and stops ──────────────────────────

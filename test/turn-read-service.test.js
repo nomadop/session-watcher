@@ -5,7 +5,7 @@ import { createTurnReadService } from '../lib/turn-read-service.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
 import {
   NO_HANDOFF_LOADED, NO_HANDOFF_MESSAGE, HISTORY_QUERY_MESSAGE, HISTORY_UNREADABLE_MESSAGE, UNUSABLE_POSITIONS_MESSAGE,
-  GREP_EXCLUSIVE_MESSAGE, labelOutOfRangeMessage, rowUnplacedMessage, withHeadlinesRecovery,
+  labelOutOfRangeMessage, rowUnplacedMessage, withHeadlinesRecovery,
 } from '../lib/turn-tool-recovery.js';
 import { HISTORY_QUERY_LITERALS, estimateWireTokens } from '../lib/turn-history-budget.js';
 import { DEFAULT_CTP, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET } from '../lib/constants.js';
@@ -58,6 +58,7 @@ function service(over = {}) {
   return createTurnReadService({
     store: () => deliveredStore(),
     sessionId: () => 'sid',
+    projectId: () => 'proj-read',
     dialogueSource: NO_SOURCE,
     dialogueProjection: createClaudeCodeDialogueProjection(),
     ...over,
@@ -164,8 +165,8 @@ test('historyGrep refuses a q that is not 1 to HISTORY_QUERY_LITERALS non-blank 
   for (const q of [null, '  ', [], [''], ['  '], ['a', '\n'], tooMany, ['x'.repeat(5000)], [1]]) {
     await assert.rejects(() => reads.historyGrep({ q }), { message: HISTORY_QUERY_MESSAGE }, JSON.stringify(q)?.slice(0, 40));
   }
-  await assert.rejects(() => reads.historyGrep({ q: undefined }), { message: GREP_EXCLUSIVE_MESSAGE });
-  await assert.rejects(() => reads.historyGrep(), { message: GREP_EXCLUSIVE_MESSAGE });
+  await assert.rejects(() => reads.historyGrep({ q: undefined }), { message: HISTORY_QUERY_MESSAGE });
+  await assert.rejects(() => reads.historyGrep(), { message: HISTORY_QUERY_MESSAGE });
 });
 
 test('historyGrep throws the sentence of a range that names no session, and of a row no session holds', async () => {

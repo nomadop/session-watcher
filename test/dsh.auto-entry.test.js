@@ -66,15 +66,13 @@ test('the ready handoff is the one a call of prepare_handoff behind the owned en
   assert.deepEqual(ready(facts, nodes), { seq: 4, token: 'amber-falcon' });
 });
 
-test('a session whose epoch owns no entry has no ready handoff: a manual preparation, a preparation before the entry, an entry a payload followed and an entry the surface lost', () => {
+test('a session whose epoch owns no entry has no ready handoff: a manual preparation, a preparation before the entry, an entry a payload followed and an entry a new epoch left behind', () => {
   const [manual, manualNodes] = logOf([userMessage({ text: 'ask' }), ...prepared()]);
   assert.equal(ready(manual, manualNodes), null, 'a preparation with no entry');
   const [before, beforeNodes] = logOf([userMessage({ text: 'ask' }), ...prepared(), entryMessage()]);
   assert.equal(ready(before, beforeNodes), null, 'a preparation the entry did not precede');
   const [paid, paidNodes] = logOf([entryMessage(), ...prepared(), loadMessage({ calls: [{ id: 'sw-load-0', name: 'load_handoff', arguments: '{}', text: '{}' }] })]);
   assert.equal(ready(paid, paidNodes), null, 'the payload ended the entry\'s ownership');
-  const [lost, lostNodes] = logOf([entryMessage(), ...prepared()]);
-  assert.equal(ready(lost, lostNodes.filter(seq => seq !== 0)), null, 'an entry a replacement took off the surface');
   const [epoch, epochNodes] = logOf([entryMessage(), ...prepared(), compactCheckpoint({ startSeq: 0, endSeq: 3 })]);
   assert.equal(ready(epoch, epochNodes), null, 'a new Context Epoch opened behind the entry');
 });
@@ -121,4 +119,42 @@ test('a call or a result of the prefix a fork inherited is its parent\'s: only a
   assert.deepEqual(ready(parents, parentNodes, ownFrom(0)), { seq: 4, token: 'amber-falcon' });
   assert.equal(ready(parents, parentNodes, ownFrom(5)), null, 'the parent\'s pair, all of it in the prefix');
   assert.equal(ready(parents, parentNodes, ownFrom(4)), null, 'a call in the prefix whose result is the session\'s own');
+});
+
+// --- An entry a seal took off the surface ---
+// 0 ask, 1 entry, 2-4 a preparation; the surface of the cases below holds none of the entry.
+const sealedOf = (events, entrySeq = 1) => {
+  const [facts, nodes] = logOf(events);
+  return [facts, nodes.filter(seq => seq !== entrySeq)];
+};
+
+test('the entry the log holds in the current epoch owns the ready handoff although a seal took its node off the surface, and the ready handoff is the same as with the node on it', () => {
+  const events = [userMessage({ text: 'ask' }), entryMessage(), ...prepared()];
+  const [facts, nodes] = logOf(events);
+  const [, sealed] = sealedOf(events);
+  assert.deepEqual(ready(facts, sealed), { seq: 4, token: 'amber-falcon' });
+  assert.deepEqual(ready(facts, sealed), ready(facts, nodes));
+});
+
+test('an entry the surface lost owns no ready handoff once an epoch opened behind it, once a payload followed it on the surface, or where the ready result came before it', () => {
+  const [epoch, epochNodes] = sealedOf([userMessage({ text: 'ask' }), entryMessage(), ...prepared(), compactCheckpoint({ startSeq: 0, endSeq: 4 })]);
+  assert.equal(ready(epoch, epochNodes), null, 'a new Context Epoch opened behind the entry');
+  const [paid, paidNodes] = sealedOf([userMessage({ text: 'ask' }), entryMessage(), ...prepared(), loadMessage({ calls: [{ id: 'sw-load-0', name: 'load_handoff', arguments: '{}', text: '{}' }] })]);
+  assert.equal(ready(paid, paidNodes), null, 'the payload on the surface ended the entry\'s ownership');
+  const [before, beforeNodes] = sealedOf([userMessage({ text: 'ask' }), ...prepared(), entryMessage()], 5);
+  assert.equal(ready(before, beforeNodes), null, 'a preparation the entry did not precede');
+  const [newest, newestNodes] = sealedOf([userMessage({ text: 'ask' }), entryMessage(), ...prepared(), entryMessage()], 5);
+  assert.equal(ready(newest, newestNodes), null, 'the newest entry of the log is the one although the surface keeps an older one, and the preparation preceded it');
+});
+
+test('with an entry the surface lost, a fork\'s ready handoff is its own preparation behind the entry it inherited: the inherited pair is its parent\'s', () => {
+  const second = JSON.stringify({ status: 'ready', load_token: 'quiet-heron' });
+  const ownFrom = from => seq => seq >= from;
+  // 0 ask, 1 the inherited entry, 2-4 the parent's preparation, 5-7 the session's own.
+  const [facts, nodes] = sealedOf([userMessage({ text: 'ask' }), entryMessage(), ...prepared(), ...prepared({ callId: 'prepare-2', text: second, turn: 2, step: 1 })]);
+  assert.deepEqual(ready(facts, nodes, ownFrom(5)), { seq: 7, token: 'quiet-heron' }, 'the own preparation behind the inherited entry');
+  const [parents, parentNodes] = sealedOf([userMessage({ text: 'ask' }), entryMessage(), ...prepared()]);
+  assert.equal(ready(parents, parentNodes, ownFrom(5)), null, 'only the parent\'s pair, all of it in the prefix');
+  assert.equal(ready(parents, parentNodes, ownFrom(4)), null, 'a call in the prefix whose result is the session\'s own');
+  assert.deepEqual(ready(parents, parentNodes, ownFrom(0)), { seq: 4, token: 'amber-falcon' });
 });

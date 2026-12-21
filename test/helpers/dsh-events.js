@@ -271,7 +271,7 @@ export function loadMessage({
 }
 
 /**
- * The payload message of a `/sw-load` or the load a `/sw-continue` makes: a load message holding the one `load_handoff` call, whose text is the delivery's JSON
+ * The payload message of a log written when a load still sent the model the whole delivery, which the Monitor still reads: a load message holding the one `load_handoff` call, whose text is the delivery's JSON
  * `{ found, handoff_id, load_token, created_at, summary, paths_to_keep, skills_to_keep?, lineage?, history_notes? }`. A `null` `handoffId` and an `undefined` `skills`, `lineage` or `historyNotes` leave their field out; `text` replaces the whole JSON.
  */
 export function loadPayload({

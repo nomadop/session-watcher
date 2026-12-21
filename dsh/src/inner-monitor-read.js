@@ -51,7 +51,7 @@ const isCarrier = event => eventFactOf(event).marker === 'carrier';
 // The text of the first text block of a message's content, undefined where it has none.
 const firstTextOf = message => (Array.isArray(message?.content) ? message.content.find(block => block?.type === 'text')?.text : undefined);
 
-// The messages of a handoff load: the payload holds the delivery as a `load_handoff` call, the optional read message holds the kept text, and the follow-up opens by naming the loaded token.
+// The messages of a handoff load: the payload is a `load_handoff` call whose text is the JSON of the fields the model resumes from, the optional read message holds the kept text, and the follow-up opens by naming the loaded token.
 const isHandoffPayload = event => isUserMessage(event) && isLoadPayload(event.data?.source);
 const isHandoffReads = event => isUserMessage(event) && event.data?.source?.kind === LOAD_MESSAGE_KIND && !isLoadPayload(event.data.source) && loadCallsOf(event.data) !== null;
 const isHandoffFollowUp = event => isUserMessage(event) && loadedTokenOf(firstTextOf(event.data)) !== null;

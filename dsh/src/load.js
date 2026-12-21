@@ -63,12 +63,16 @@ function refusalOf(payload, token) {
 
 const failed = reason => ({ failed: { reason } });
 
+// What the model resumes from, and the handoff id the Monitor reads the row's handoff by; the rest of the delivery is the host's, which plans the reads and the skills by it. `recovery` is present only where the notes or the lineage came short.
+const MODEL_FIELDS = ['summary', 'load_token', 'lineage', 'history_notes', 'recovery', 'handoff_id'];
+const modelPayloadOf = payload => Object.fromEntries(MODEL_FIELDS.filter(field => field in payload).map(field => [field, payload[field]]));
+
 /**
  * Load the handoff `token` names, or the one pending for the project without one, into `session`, the session of `agent`, as the body of a maintenance task.
  * The route is the provider and model of `agent.model.current()`, the selection the next request starts from; with none nothing is delivered. `deliver({ agent, signal, args })` is `createHandoffDelivery`'s, `args` being `{ load_token }` or `{}`.
  * The planned windows are grouped by file, files in the order they first appear, and each file is read once, all its ranges together, by `readFile(agent, key, ranges, signal)`, which answers `{ read, displayPath }` as `readObserved` does over the shared Working Tree, recording the agent's observation of a readable read only when the backend maps the path and states its version; `key` is the Working Tree key and `displayPath` the path the block shows. A file the read finds unreadable is skipped with its reason, once however many ranges it was kept over, and a window wholly past the end of the file with the reason `past-end`. A file's windows are rendered as one block under `ATTRIBUTION_LIMITS.sideChars` less the newline that ends it: the windows take that room in order, one that does not fit is cut at its last whole line that does, the rest of it, short of the file's end, is unread, and a window of which no line fits is unread whole and has no row. An empty file read from its first line is rendered.
  * `cwdOf(session)` is the session's working directory.
- * The messages are `kit.createUserMessage` over `loadMessageInput`, both under the route: the payload message holds the delivery as the `load_handoff` call with its payload's JSON, and the read message, built only when a read was rendered, holds one call per rendered file, each call's `arguments` the JSON of its logical argument object `{ file_path, ranges: [{ offset, limit }] }` over the windows it shows and its text the rendering, ended by a newline so that blocks a route joins with nothing between them stay apart. The read message's source also holds `paths`, the evidence of the lines the blocks show: for each rendered file, under its key and the displayed path, the lines the rendering's `shown` counts name, never a requested or unread line, stated as `carryChanges` states them against nothing carried.
+ * The messages are `kit.createUserMessage` over `loadMessageInput`, both under the route: the payload message holds the `load_handoff` call whose text is the JSON of the delivery's `MODEL_FIELDS` alone (the fields the host plans the reads and the skills by stay out), and the read message, built only when a read was rendered, holds one call per rendered file, each call's `arguments` the JSON of its logical argument object `{ file_path, ranges: [{ offset, limit }] }` over the windows it shows and its text the rendering, ended by a newline so that blocks a route joins with nothing between them stay apart. The read message's source also holds `paths`, the evidence of the lines the blocks show: for each rendered file, under its key and the displayed path, the lines the rendering's `shown` counts name, never a requested or unread line, stated as `carryChanges` states them against nothing carried.
  * Nothing is handed to the agent and no session event is appended here.
  *
  * @returns {Promise<{ loaded: { token: string, reads: number, files: number, skipped: { path: string, reason: string }[],
@@ -90,7 +94,7 @@ export async function loadHandoffInto({ agent, session, deliver, kit, signal, to
 
   const plan = planReads(payload, { cwd: cwdOf(session) });
   const idPrefix = `sw-load-${randomUUID().slice(0, 8)}`;
-  const calls = [{ id: `${idPrefix}-0`, name: LOAD_PAYLOAD_CALL, arguments: JSON.stringify(args), text: JSON.stringify(payload) }];
+  const calls = [{ id: `${idPrefix}-0`, name: LOAD_PAYLOAD_CALL, arguments: JSON.stringify(args), text: JSON.stringify(modelPayloadOf(payload)) }];
   const skipped = [...plan.skipped];
   const unread = [];
   let reads = 0;

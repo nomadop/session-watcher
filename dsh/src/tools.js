@@ -7,6 +7,7 @@ import { SCORE_TIERS } from '../../lib/resource-key.js';
 import { unknownPrepareParameters, unknownPrepareReply } from '../../lib/handoff.js';
 import { KEYWORDS_WORDS } from '../../lib/handoff-keywords.js';
 import { realPathOf } from '../../lib/real-path.js';
+import { resolveProjectKey } from '../../lib/project-key.js';
 import { getLiveLedger } from '../../lib/rate-lamp-manager.js';
 import { reuseTable } from '../../lib/reuse-table.js';
 import { createTurnReadService } from '../../lib/turn-read-service.js';
@@ -143,8 +144,8 @@ export function createTools({
     return { target, watcher, cwd };
   };
 
-  const turnReads = ({ sessionId, dialogueSource, dialogueProjection }) => createTurnReadService({
-    store: () => store, sessionId: () => sessionId, dialogueSource, dialogueProjection,
+  const turnReads = ({ sessionId, cwd, dialogueSource, dialogueProjection }) => createTurnReadService({
+    store: () => store, sessionId: () => sessionId, projectId: () => resolveProjectKey({ cwd }), dialogueSource, dialogueProjection,
   });
 
   return [
@@ -250,8 +251,7 @@ export function createTools({
       name: 'history_grep',
       description: HISTORY_GREP_WORDS.tool,
       parameters: {
-        q: { oneOf: QUERY_SHAPES, description: HISTORY_GREP_WORDS.q },
-        topic: { type: 'string', description: HISTORY_GREP_WORDS.topic },
+        q: { oneOf: QUERY_SHAPES, required: true, description: HISTORY_GREP_WORDS.q },
         range: { type: 'string', description: HISTORY_RANGE_WORDS },
       },
       output: TEXT_OUTPUT,
@@ -278,6 +278,7 @@ export function createTools({
       parameters: {
         query: { oneOf: QUERY_SHAPES, description: HISTORY_TOPICS_WORDS.query },
         folder: { type: 'string', description: HISTORY_TOPICS_WORDS.folder },
+        topic: { type: 'string', description: HISTORY_TOPICS_WORDS.topic },
       },
       output: TEXT_OUTPUT,
       check: assertHistoryTopicsArgs,

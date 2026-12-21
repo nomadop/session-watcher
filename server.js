@@ -1220,6 +1220,7 @@ export function createServer({ watcher, pollIntervalMs = 1000, sessionId, hookSe
   const turnReadService = createTurnReadService({
     store: resolveStore,
     sessionId: () => currentSessionId,
+    projectId: () => projectId,
     dialogueSource,
     dialogueProjection,
   });

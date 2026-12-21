@@ -3,6 +3,7 @@
 // A scenario that fails an assertion exits non-zero with it on stderr.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -10,6 +11,7 @@ import { GRAMMAR_GROUPS } from '../../dsh/src/grammar-groups.js';
 import { DEFAULT_CACHE_TTL, FILE_FILL_THRESHOLDS } from '../../lib/constants.js';
 import { createFileValuation } from '../../lib/file-valuation.js';
 import { modelPolicyFor } from '../../lib/model-policy.js';
+import { defaultDbPath } from '../../lib/store.js';
 import { extractStructure, loadGrammarBytes, prepareSymbolGrammars, symbolPort } from '../../lib/symbol-outline.js';
 import { charsToTokens } from '../../lib/token-estimate.js';
 import { dshCallLog, readResultText } from './attribution-fixtures.js';
@@ -117,6 +119,17 @@ function sessionOver(ctx, id, files) {
     appended = Math.max(appended, until);
   };
   return { id, cwd, path: name => join(cwd, name), lines: name => files[name], read: name => appendUntil(cuts[names.indexOf(name)]), end: () => appendUntil(events.length) };
+}
+
+// The kept entries of the handoff `token` as the store holds them, which the load plans its reads from; the model's payload message does not carry them.
+function storedEntriesOf(token) {
+  const db = new DatabaseSync(defaultDbPath());
+  try {
+    const parsed = JSON.parse(db.prepare('SELECT paths_to_keep FROM handoff WHERE load_token = ?').get(token).paths_to_keep);
+    return Array.isArray(parsed) ? parsed : parsed.paths;
+  } finally {
+    db.close();
+  }
 }
 
 /** The reply of `endpoint` for the session once its entry has left `bootstrapping` and `settle` holds of it. */
@@ -416,7 +429,7 @@ const SCENARIOS = {
     const keyOf = name => candidates.find(candidate => candidate.key.endsWith(name)).key;
     assert.equal((await call('user-overrides', { sessionId, scores: { [keyOf('src/a.js')]: 'R', [keyOf('src/b.js')]: 'R' } })).ok, true);
 
-    // What `prepare_handoff` keeps, as the real tool runtime answers it, and what `/sw-load` hands a fresh session of it: the payload's entries and the ranges of the reads that follow it.
+    // What `prepare_handoff` keeps, as the real tool runtime answers it, and what `/sw-load` hands a fresh session of it: the stored entries' lines and the lines the read results show, each file's, as ascending line numbers.
     let loads = 0;
     const handoffNow = async () => {
       const before = author.session.seq;
@@ -430,19 +443,21 @@ const SCENARIOS = {
       assert.equal(loaded.result.kind, 'success', JSON.stringify(loaded));
       await fresh.whenIdle();
       const messages = fresh.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source?.kind === 'session-watcher-load');
-      const payload = JSON.parse(textsIn(messages.find(event => event.data.source.calls[0].name === 'load_handoff').data));
-      const reads = messages.flatMap(event => event.data.source.calls).filter(each => each.name === 'read').map(each => JSON.parse(each.arguments));
-      const entry = name => payload.paths_to_keep.find(each => each.path.endsWith(name));
-      const rangesOf = name => reads.filter(each => each.file_path.endsWith(name)).flatMap(each => each.ranges.map(({ offset, limit }) => [offset, offset + limit - 1]));
+      const stored = storedEntriesOf(prepared.load_token);
+      // A read call is paired with its result by position, and the lines the result shows are its numbered rows, not the ranges the call asked for.
+      const reads = messages.flatMap(event => event.data.source.calls.map((each, index) => ({ call: each, text: event.data.content[index].text }))).filter(({ call }) => call.name === 'read');
+      const entry = name => stored.find(each => each.path.endsWith(name));
+      const storedLines = name => [...new Set(entry(name).lines.flatMap(([first, last]) => Array.from({ length: last - first + 1 }, (_, index) => first + index)))].sort((a, b) => a - b);
+      const shownLines = name => [...new Set(reads.filter(({ call }) => JSON.parse(call.arguments).file_path.endsWith(name)).flatMap(({ text }) => [...text.matchAll(/^(\d+): /gm)].map(([, number]) => Number(number))))].sort((a, b) => a - b);
       return {
         kept: prepared.kept_paths, token: prepared.load_token,
-        js: ['src/a.js', 'src/b.js'].map(name => [entry(name)?.lines, rangesOf(name)]),
-        notes: [entry('notes.md')?.lines, rangesOf('notes.md')],
+        js: ['src/a.js', 'src/b.js'].map(name => [storedLines(name), shownLines(name)]),
+        notes: [storedLines('notes.md'), shownLines('notes.md')],
       };
     };
-    const rangesOfLines = numbers => numbers.map(number => [number, number]);
-    const TRUNCATED = rangesOfLines(rLinesOf('src/a.js', FILES['src/a.js'], false));
-    const DECLARATIONS = rangesOfLines(rLinesOf('src/a.js', FILES['src/a.js'], true));
+    const ascending = numbers => [...numbers].sort((a, b) => a - b);
+    const TRUNCATED = ascending(rLinesOf('src/a.js', FILES['src/a.js'], false));
+    const DECLARATIONS = ascending(rLinesOf('src/a.js', FILES['src/a.js'], true));
     assert.notDeepEqual(TRUNCATED, DECLARATIONS, 'precondition: R tells the tree apart on these files');
 
     // No grammar: R keeps the head of the lines of the JavaScript files.

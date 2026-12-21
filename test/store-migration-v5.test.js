@@ -255,7 +255,7 @@ test('partial v4 to v5: Turn Note is created and the partial bookmark shape is l
   closeStore(store);
 });
 
-test('a handoff table stored before its keywords column gains the column on open, every row kept as it was and reading no keywords', async () => {
+test('a handoff table stored before its keywords column gains the column on open, every row kept as it was: the column is no part of the row the store reads', async () => {
   seedV3(dbPath);
   const raw = new DatabaseSync(dbPath);
   raw.exec('ALTER TABLE handoff DROP COLUMN keywords');
@@ -268,7 +268,7 @@ test('a handoff table stored before its keywords column gains the column on open
   assert.equal(columns.at(-1), 'keywords', 'the column is appended after the columns it found');
   const rowsAfter = store._db.prepare('SELECT * FROM handoff ORDER BY handoff_id').all().map(({ keywords, ...rest }) => rest);
   assert.deepEqual(rowsAfter, rowsBefore);
-  assert.equal(store.getHandoffByToken('tok-v3-alpha').keywords, null);
+  assert.equal('keywords' in store.getHandoffByToken('tok-v3-alpha'), false);
   closeStore(store);
 });
 

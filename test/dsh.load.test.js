@@ -10,6 +10,7 @@ import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { LOAD_MESSAGE_KIND, isLoadPayload } from '../lib/harness/dsh/load-message.js';
 import { reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
+import { withLoadRecovery } from '../lib/turn-tool-recovery.js';
 import { createNodeWorkingTree } from '../lib/working-tree.js';
 import { readTreeWindows } from '../lib/working-tree-text.js';
 import { recordingSession } from './helpers/dsh-fake-context.js';
@@ -281,12 +282,12 @@ test('the rows of a file\'s call and its unread ranges together cover each reque
 
 // --- The message ---
 
-test('the payload message holds the delivery alone and the read message each surviving read, as calls with their results, both under the session\'s route', async (t) => {
+test('the payload message holds what the handoff resumes from, with the recovery hint and without the error marker where the notes could not be read, and the read message each surviving read, as calls with their results, both under the session\'s route', async (t) => {
   const cwd = directoryWith(t, { 'a.js': 10, 'b.js': 10 });
   const at = name => join(cwd, name);
-  const payload = delivered([{ path: 'a.js', lines: [[2, 3]] }, { path: 'b.js', lines: [[1, 40]] }], {
-    history_notes_error: 'history_notes_unavailable', recovery: 'Call history_notes to obtain the notes.',
-  });
+  const payload = withLoadRecovery(delivered([{ path: 'a.js', lines: [[2, 3]] }, { path: 'b.js', lines: [[1, 40]] }], {
+    history_notes_error: 'history_notes_unavailable',
+  }));
   const { outcome, delivery, reads, agent, signal } = await load({
     cwd, payload, selection: ROUTE, reading: { displayPaths: { [at('b.js')]: '/execution/b.js' } },
   });
@@ -315,13 +316,30 @@ test('the payload message holds the delivery alone and the read message each sur
   ], 'one read per file, for the agent and under the signal');
 
   const numbered = (name, from, to) => Array.from({ length: to - from + 1 }, (_, index) => `${from + index}: ${cwd}:${name} line ${from + index}`).join('\n');
-  assert.deepEqual(payloadMessage.content, [{ type: 'text', text: JSON.stringify(payload) }]);
+  assert.deepEqual(payloadMessage.content, [{ type: 'text', text: JSON.stringify({ summary: payload.summary, load_token: TOKEN, recovery: payload.recovery, handoff_id: 7 }) }]);
   assert.deepEqual(readMessage.content, [
     { type: 'text', text: `${at('a.js')} (total lines: 10)\n${numbered('a.js', 2, 3)}\n` },
     { type: 'text', text: `/execution/b.js (total lines: 10)\n${numbered('b.js', 1, 10)}\n` },
   ], 'the key names the read, the displayed path heads its block, and each block ends its last row so that blocks joined with nothing between them stay apart');
   assert.equal(outcome.loaded.token, TOKEN);
   assert.deepEqual(agent.handed, [], 'nothing is handed over inside the load');
+});
+
+test('the payload message holds the summary, the token, the lineage, the history notes, the recovery hint and the handoff id of the delivery and no field the host plans by, while the plan, the skills and the empty mark are those of the whole delivery', async (t) => {
+  const cwd = directoryWith(t, { 'a.js': 5 });
+  const lineage = [{ label: 'S1-S2', omitted: true }, { label: 'S3', headline: 'The third.' }];
+  const history_notes = 'Topics settled in earlier sessions.\n\nS3\n1. user: Write the file.\n   note: Wrote it.';
+  const payload = withLoadRecovery(delivered([{ path: 'a.js', lines: [[1, 2]] }], {
+    created_at: 1_700_000_000_000, project_dir: cwd, skills_to_keep: ['tdd'], lineage, history_notes,
+  }));
+  assert.equal(typeof payload.recovery, 'string', 'the omitted run has the delivery carry its recovery hint');
+  const { outcome } = await load({ cwd, payload });
+  const { loaded } = outcome;
+  const sent = JSON.parse(loaded.messages[0].content[0].text);
+  assert.deepEqual(sent, { summary: payload.summary, load_token: TOKEN, lineage, history_notes, recovery: payload.recovery, handoff_id: 7 });
+  assert.deepEqual(loaded.skills, ['tdd']);
+  assert.equal(loaded.empty, false);
+  assert.equal(loaded.files, 1, 'the kept file is read by the delivery the model is not shown');
 });
 
 // The rows `N: text` a block shows, as `[number, text]`.

@@ -1,6 +1,6 @@
 // The topic directory through the hosts as built: the Claude Code plugin's `dist/` copied outside the repository and started cold as an MCP stdio server, and the DSH host's package copied the same way
 // and mounted over the checkout `SW_DSH_CHECKOUT` names (`test/helpers/dsh-handoff-bound-child.js`, scenario `keywords-directory`). A handoff whose table holds more titles than the root page does is prepared and
-// loaded through the tools of the build, the load page's root page shows a folder the compiled Lingo named, `history_topics` opens it to a title and `history_grep` takes the title as a topic and finds the literal it holds.
+// loaded through the tools of the build, the load page's root page shows a folder the compiled Lingo named, `history_topics` opens it to a title and takes the title as a topic and reads the row that holds its literal.
 // Without the checkout the DSH case skips.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const TITLES = Array.from({ length: 90 }, (_, i) => `${THEMES[i % 5]} ${FACETS[(
 const literalOf = i => `lit-${String(i).padStart(3, '0')}`;
 const SECTION = 'Topics settled in earlier sessions. ';
 
-test('the Claude Code plugin as built, started cold outside the repository: a handoff whose table is more than the root page holds loads with a folder named by the compiled Lingo, history_topics opens it to a title, and history_grep takes the title as a topic and finds its literal', async (t) => {
+test('the Claude Code plugin as built, started cold outside the repository: a handoff whose table is more than the root page holds loads with a folder named by the compiled Lingo, history_topics opens it to a title, and takes the title as a topic and reads the row that holds its literal; a query of the project, before any load, prints a folder of its own that the same query opens to a title', async (t) => {
   const copy = copyColdPackage(t, [{ from: 'dist', to: 'dist' }]);
   assert.ok(existsSync(join(copy, 'dist', 'NOTICE')), 'the copy of the build carries the licenses of the compiled Lingo beside its bundle');
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sw-cold-topics-')));
@@ -66,6 +66,16 @@ test('the Claude Code plugin as built, started cold outside the repository: a ha
   assert.equal(prepared.status, 'ready', JSON.stringify(prepared));
   assert.equal(prepared.keywords.added, TITLES.length, JSON.stringify(prepared.keywords));
 
+  // The query is the project's, so it needs no handoff loaded: every title holds the word `lit` of its literal, more topics than the root page holds, so the reply is a page with a folder and the line that opens it, and the folder with the same query opens to a title the topic read takes.
+  const asked = (await text('history_topics', { query: ['lit'] })).split('\n');
+  const queryFolder = asked.find(line => line.endsWith('/') && line !== '(others)/');
+  assert.ok(queryFolder, `the tree of the query has a folder the grouping named:\n${asked.join('\n')}`);
+  assert.equal(asked.at(-1), 'Open a folder by passing it as folder with the same query.');
+  const queryPage = (await text('history_topics', { folder: queryFolder, query: ['lit'] })).split('\n');
+  const queryTitle = queryPage.find(line => TITLES.includes(line));
+  assert.ok(queryTitle, `the folder of the query opens to a title:\n${queryPage.join('\n')}`);
+  assert.ok((await text('history_topics', { topic: queryTitle })).includes(literalOf(TITLES.indexOf(queryTitle))), 'the title the folder of a query opens to is a topic the project holds rows of');
+
   const loaded = JSON.parse(await text('load_handoff', { load_token: prepared.load_token }));
   assert.equal(loaded.found, true);
   assert.equal('keywords' in loaded, false);
@@ -80,7 +90,7 @@ test('the Claude Code plugin as built, started cold outside the repository: a ha
   const page = (await text('history_topics', { folder })).split('\n');
   const title = page.find(line => TITLES.includes(line));
   assert.ok(title, `the folder opens to a title:\n${page.join('\n')}`);
-  const hits = await text('history_grep', { topic: title });
+  const hits = await text('history_topics', { topic: title });
   assert.ok(hits.includes(literalOf(TITLES.indexOf(title))), hits);
   assert.ok((await text('history_topics', { query: [literalOf(TITLES.indexOf(title))] })).split('\n').includes(title), 'a query finds the title by the literal');
 });
@@ -89,7 +99,7 @@ const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const SHIPPED = { skip: shippedEntrySkip(CHECKOUT), timeout: 240_000 };
 const PACKAGE = ['package.json', ...hostPackage.files].map(entry => ({ from: join('dsh', entry), to: entry.replace(/\/$/, '') }));
 
-test('the DSH host as built, its package copied outside the repository: a handoff whose table is more than the root page holds loads with a folder the compiled Lingo named, history_topics opens it to a title, and history_grep takes the title as a topic and finds its literal', SHIPPED, (t) => {
+test('the DSH host as built, its package copied outside the repository: a handoff whose table is more than the root page holds loads with a folder the compiled Lingo named, history_topics opens it to a title, and takes the title as a topic and reads the row that holds its literal; a session that loaded nothing queries the project for a folder and opens it with the same query', SHIPPED, (t) => {
   const packageDir = copyColdPackage(t, PACKAGE, { installed: Object.keys(hostPackage.dependencies) });
   assert.ok(existsSync(join(packageDir, 'dist', 'NOTICE')), 'the copy of the build carries the licenses of the compiled Lingo beside its bundle');
   assert.deepEqual(readdirSync(join(packageDir, 'dist')).filter(file => file.endsWith('.wasm')), [], 'the copy carries no grammar file of its own');

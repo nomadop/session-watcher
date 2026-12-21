@@ -14,14 +14,12 @@ import { initStore, getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
 import { bucketSummaryPayload, bucketSummaryText, loadedHandoffPayload, scoreRejection, statusDigest, statusWireWithLedger } from '../lib/wire.js';
 import { PROMPT_CACHE_IDLE_TTL_TABLE, SHORT_CACHE_TTL } from '../lib/constants.js';
-import { HISTORY_NOTES_WORDS, buildLoadPage } from '../lib/history-notes.js';
-import { HISTORY_GREP_WORDS } from '../lib/history-grep.js';
-import { HISTORY_LOCATE_WORDS } from '../lib/history-locate.js';
-import { HISTORY_RANGE_WORDS } from '../lib/history-range.js';
+import { buildLoadPage } from '../lib/history-notes.js';
+import { TOPIC_OUTSIDE_LINE } from '../lib/history-render.js';
 import { createTurnReadService } from '../lib/turn-read-service.js';
 import {
-  GREP_EXCLUSIVE_MESSAGE, HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, NO_HANDOFF_MESSAGE, TOPICS_EXCLUSIVE_MESSAGE, TOPICS_QUERY_MESSAGE,
-  UNUSABLE_POSITIONS_MESSAGE, folderNotFoundMessage, topicNotFoundMessage, withLoadRecovery,
+  HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, NO_HANDOFF_MESSAGE, TOPICS_EXCLUSIVE_MESSAGE, TOPICS_QUERY_MESSAGE,
+  UNUSABLE_POSITIONS_MESSAGE, folderNotFoundMessage, queryFolderNotFoundMessage, topicNotFoundMessage, withLoadRecovery,
 } from '../lib/turn-tool-recovery.js';
 import { createDshTurnRecovery } from '../lib/harness/dsh/turn-recovery.js';
 import { initParser, loadGrammar } from '../lib/symbol-outline.js';
@@ -138,8 +136,8 @@ function notedLog() {
   }).flat()]);
 }
 
-// The source session commits a long note for every turn through the turn-note tools and prepares a handoff; the token it answers.
-async function prepareNotedHandoff(tool, sessionId, keywords) {
+// The source session commits a long note for every turn through the turn-note tools and prepares a handoff; the reply it answers.
+async function prepareNoted(tool, sessionId, keywords) {
   const skeleton = await run(tool('get_turn_skeleton'), {}, sessionId);
   const notes = readFileSync(skeleton.notes_path, 'utf8')
     .replace(/^(## NOTE\[(\d+)\])$/gm, (_line, heading, slot) => `${heading}\nnote${slot} ${'n'.repeat(2000)}`);
@@ -147,8 +145,11 @@ async function prepareNotedHandoff(tool, sessionId, keywords) {
   assert.deepEqual(await run(tool('submit_turn_notes'), { snapshot_id: skeleton.snapshot_id }, sessionId), { committed: true });
   const prepared = await run(tool('prepare_handoff'), { summary: 'summary', next_task: 'next', ...(keywords === undefined ? {} : { keywords }) }, sessionId);
   assert.equal(prepared.status, 'ready');
-  return prepared.load_token;
+  return prepared;
 }
+
+// The token of that reply.
+const prepareNotedHandoff = async (tool, sessionId, keywords) => (await prepareNoted(tool, sessionId, keywords)).load_token;
 
 test('the registered names are the Claude Code set minus rotate_session and load_handoff, and the event read', async () => {
   const { ctx, registered } = mountHost();
@@ -455,42 +456,15 @@ test('the turn reads carry the DSH recovery sentences', async () => {
   ctx.dispose();
 });
 
-// What each history read declares to the model: its parameters as the plan words them, and a text output, so what `execute` answers reaches the model as that text and not as JSON around it.
-const HISTORY_TEXT_TOOLS = [
-  { name: 'history_notes', description: HISTORY_NOTES_WORDS.tool, args: {}, parameters: { range: { type: 'string', description: HISTORY_RANGE_WORDS } } },
-  {
-    name: 'history_grep',
-    description: HISTORY_GREP_WORDS.tool,
-    args: { q: ['answer3'] },
-    parameters: {
-      q: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: HISTORY_GREP_WORDS.q },
-      topic: { type: 'string', description: HISTORY_GREP_WORDS.topic },
-      range: { type: 'string', description: HISTORY_RANGE_WORDS },
-    },
-  },
-  {
-    name: 'history_locate',
-    description: HISTORY_LOCATE_WORDS.tool,
-    args: { q: ['turn3data'] },
-    parameters: {
-      q: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], required: true, description: HISTORY_LOCATE_WORDS.q },
-      range: { type: 'string', description: HISTORY_RANGE_WORDS },
-    },
-  },
-  {
-    name: 'history_topics',
-    description: 'List the titles of the topics settled in earlier sessions: those in a folder of the load page, or those a query matches among all of them.',
-    keywords: [{ topic: 'first turn', literals: ['turn0data'] }, { topic: 'second turn', literals: ['turn1data'] }],
-    args: { query: ['turn'] },
-    parameters: {
-      query: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: 'Words of the matter you look for, instead of folder; topics whose title or literals hold them come first.' },
-      folder: { type: 'string', description: 'A line ending in / as the load page or history_topics prints it.' },
-    },
-  },
-];
-
-for (const { name, description, args, parameters, keywords } of HISTORY_TEXT_TOOLS) {
-}
+// The registration seam of the two read tools this host changed: `history_grep` takes a required `q` and no `topic`, `history_topics` an optional string `topic`.
+test('history_grep requires q and has no topic, and history_topics has an optional string topic', () => {
+  const { ctx, tool } = mountHost();
+  assert.equal(tool('history_grep').parameters.q.required, true);
+  assert.equal('topic' in tool('history_grep').parameters, false);
+  assert.equal(tool('history_topics').parameters.topic.type, 'string');
+  assert.notEqual(tool('history_topics').parameters.topic.required, true);
+  ctx.dispose();
+});
 
 test('the load of a handoff that carries keywords prints the directory of its topics before the notes, each title whole and no literal, and the payload has no field for the table or the next task', async () => {
   const { ctx, tool, load } = mountHost({
@@ -503,31 +477,63 @@ test('the load of a handoff that carries keywords prints the directory of its to
   const [, section] = loaded.history_notes.split('\n\n');
 
   assert.equal(section, [
-    'Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_grep as `topic`, '
-      + 'or a line ending in / (a folder of more topics) to history_topics as `folder`.',
+    'Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_topics as `topic`, '
+      + 'or a line ending in / (a folder of more topics) as `folder`.',
     'first turn',
   ].join('\n'));
-  assert.ok((await run(tool('history_grep'), { topic: 'first turn' }, 's-dst')).includes('turn0data'), 'the title the page prints is a topic history_grep takes');
+  assert.ok((await run(tool('history_topics'), { topic: 'first turn' }, 's-dst')).includes('turn0data'), 'the title the page prints is a topic history_topics takes');
   assert.equal(await run(tool('history_topics'), { query: 'turn0data' }, 's-dst'), 'first turn');
   assert.equal('keywords' in loaded, false);
   assert.equal('next_task' in loaded, false);
   ctx.dispose();
 });
 
-test('history_topics takes a folder or a query and checks them before it waits for a watcher: exactly one, the sentence for each miss; it finds a topic of the loaded table by words and answers a handle that is no folder as its sentence', async () => {
+test('the keywords of prepare_handoff are registered through the tool: the reply counts the literals kept and names each refusal, and the rows of the topic table are the kept ones, under the handoff row of the token it answers', async () => {
+  const { ctx, tool } = mountHost({
+    sessions: [fakeSession({ id: 's-src' })],
+    snapshots: { 's-src': notedLog() },
+  });
+  await settled();
+  const reply = await prepareNoted(tool, 's-src', [
+    { topic: 'first  turn', literals: ['turn0data', 'printed nowhere at all'] },
+    'an item of no shape',
+    { topic: 'lost', literals: ['also printed nowhere'] },
+  ]);
+  assert.equal(reply.keywords.added, 1);
+  assert.deepEqual(reply.keywords.rejected.map(({ topic, literal }) => [topic, literal]), [
+    ['first  turn', 'printed nowhere at all'], [undefined, undefined], ['lost', 'also printed nowhere'], ['lost', undefined],
+  ]);
+
+  const db = getStore()._db;
+  const handoff = db.prepare('SELECT handoff_id, project_id FROM handoff WHERE load_token = ?').get(reply.load_token);
+  const rows = db.prepare('SELECT handoff_id, project_id, topic_key, session_id FROM topic_row ORDER BY seq').all();
+  assert.ok(rows.length > 0, 'the kept literal froze a row');
+  assert.deepEqual(rows.map(row => [row.handoff_id, row.project_id, row.topic_key, row.session_id]), rows.map(() => [handoff.handoff_id, handoff.project_id, 'first turn', 's-src']), 'every row is of the one topic that kept a literal, under the handoff of the reply');
+  assert.equal(handoffRows(), 1);
+  ctx.dispose();
+});
+
+test('history_topics takes a topic, a folder or a query and checks them before it waits for a watcher: one of the three, a folder with a query the only pair, the sentence for each miss; it finds a topic of the project by words with no handoff loaded, rejects a handle that is not a folder of its query, reads the rows of a topic and answers a handle that is no folder as its sentence', async () => {
   const { ctx, tool, load } = mountHost({
     sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' }), fakeSession({ id: 's-live' })],
     snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
   });
   await settled();
   // No watcher is mounted for `s-unmounted`, so only a check that runs first can answer it.
-  for (const args of [{}, { folder: 'x/', query: ['first'] }, { folder: 'x/', query: null }]) {
+  for (const args of [{}, { topic: 'first turn', query: ['first'] }, { topic: 'first turn', folder: 'x/' }, { topic: 'first turn', folder: 'x/', query: ['first'] }]) {
     await assert.rejects(run(tool('history_topics'), args, 's-unmounted'), { message: TOPICS_EXCLUSIVE_MESSAGE }, JSON.stringify(args));
   }
-  for (const query of INVALID_QUERIES) await assert.rejects(run(tool('history_topics'), { query }, 's-unmounted'), { message: TOPICS_QUERY_MESSAGE }, JSON.stringify(query));
+  for (const query of [...INVALID_QUERIES, null]) {
+    await assert.rejects(run(tool('history_topics'), { query }, 's-unmounted'), { message: TOPICS_QUERY_MESSAGE }, JSON.stringify(query));
+    await assert.rejects(run(tool('history_topics'), { folder: 'x/', query }, 's-unmounted'), { message: TOPICS_QUERY_MESSAGE }, JSON.stringify(query));
+  }
+  await assert.rejects(run(tool('history_topics'), { folder: 'x/', query: ['first'] }, 's-unmounted'), error => error.message !== TOPICS_QUERY_MESSAGE && error.message !== TOPICS_EXCLUSIVE_MESSAGE);
   await assert.rejects(run(tool('history_topics'), { query: ['first'] }, 's-unmounted'), error => error.message !== TOPICS_QUERY_MESSAGE && error.message !== TOPICS_EXCLUSIVE_MESSAGE);
-  await assert.rejects(run(tool('history_topics'), { query: 'first' }, 's-live'), { message: NO_HANDOFF_MESSAGE });
+  await assert.rejects(run(tool('history_topics'), { topic: 'first turn' }, 's-unmounted'), error => error.message !== TOPICS_EXCLUSIVE_MESSAGE);
+  assert.equal(await run(tool('history_topics'), { query: 'first' }, 's-live'), 'No topic holds these words.', 'a query is the project\'s: no handoff is needed to ask it, and the project has no topic yet');
+  await assert.rejects(run(tool('history_topics'), { folder: 'first/', query: 'first' }, 's-live'), { message: queryFolderNotFoundMessage({ folder: 'first/' }) });
   await assert.rejects(run(tool('history_topics'), { folder: 'first/' }, 's-live'), { message: NO_HANDOFF_MESSAGE });
+  await assert.rejects(run(tool('history_topics'), { topic: 'first turn' }, 's-live'), { message: topicNotFoundMessage({ topic: 'first turn' }) }, 'no handoff is loaded and none is the one thing missing: the project has no such topic yet');
 
   const token = await prepareNotedHandoff(tool, 's-src', [{ topic: 'first  turn', literals: ['turn0data', 'answer0'] }]);
   assert.equal((await load({ load_token: token }, 's-dst')).found, true);
@@ -535,6 +541,21 @@ test('history_topics takes a folder or a query and checks them before it waits f
   assert.equal(await run(tool('history_topics'), { query: ['answer0'] }, 's-dst'), 'first turn');
   assert.equal(await run(tool('history_topics'), { query: 'nothing of the kind' }, 's-dst'), 'No topic holds these words.');
   await assert.rejects(run(tool('history_topics'), { folder: 'first turn/' }, 's-dst'), { message: folderNotFoundMessage({ folder: 'first turn/' }) });
+  await assert.rejects(run(tool('history_topics'), { folder: 'first turn/', query: 'First' }, 's-dst'), { message: queryFolderNotFoundMessage({ folder: 'first turn/' }) }, 'a title is no folder of the tree of the query');
+  assert.equal(await run(tool('history_topics'), { query: 'First' }, 's-live'), 'first turn', 'the session that loaded nothing finds the topic the project registered');
+
+  // The rows of the topic are the project's: the session that loaded the handoff reads them under the member that holds them, the one that loaded nothing under the numbered source they were read from, which is the session id here, with the line that says so first.
+  const loaded = await run(tool('history_topics'), { topic: 'FIRST   turn' }, 's-dst');
+  assert.ok(loaded.includes('turn0data'), loaded);
+  assert.match(loaded, /^S1  s-src$/m);
+  assert.match(loaded, /^S1:\d+ /m);
+  assert.equal(loaded.includes(TOPIC_OUTSIDE_LINE), false);
+  const unloaded = await run(tool('history_topics'), { topic: 'FIRST   turn' }, 's-live');
+  assert.ok(unloaded.startsWith(`${TOPIC_OUTSIDE_LINE}\n\n`), unloaded);
+  assert.match(unloaded, /^L1  s-src$/m);
+  assert.match(unloaded, /^L1:\d+ /m);
+  assert.ok(unloaded.includes('turn0data'), unloaded);
+  await assert.rejects(run(tool('history_topics'), { topic: 'no such topic' }, 's-live'), { message: topicNotFoundMessage({ topic: 'no such topic' }) });
   ctx.dispose();
 });
 
@@ -595,7 +616,7 @@ test('the handoff delivery, get_bucket_summary and the turn reads answer the val
   })));
   unreadable.mock.restore();
 
-  const service = createTurnReadService({ store: () => store, sessionId: () => 's-dst', ...history, recovery });
+  const service = createTurnReadService({ store: () => store, sessionId: () => 's-dst', projectId: () => '/repo', ...history, recovery });
   const firstRead = await run(tool('history_notes'), {}, 's-dst');
   assert.equal(firstRead, await service.historyNotes({}));
   const older = /^older: (.+)$/m.exec(firstRead)?.[1];
@@ -1100,30 +1121,23 @@ const INVALID_QUERIES = [
   [], ['   '], ['a', ''], [1], '   ', Array.from({ length: HISTORY_QUERY_LITERALS + 1 }, (_, i) => `lit${i}`), ['x'.repeat(50000)],
 ];
 
-for (const name of ['history_grep', 'history_locate']) {
-}
-
-test('history_grep takes a topic of the loaded table and checks topic and q before it waits for a watcher: exactly one, the sentence for each miss', async () => {
+test('history_grep checks a q it is given and the range before it waits for a watcher: the sentence for each miss; a call without q is the host\'s own input check\'s, which execute does not run', async () => {
   const { ctx, tool, load } = mountHost({
     sessions: [fakeSession({ id: 's-src' }), fakeSession({ id: 's-dst' }), fakeSession({ id: 's-live' })],
     snapshots: { 's-src': notedLog(), 's-dst': reusedCallIdAcrossSteps() },
   });
   await settled();
   // No watcher is mounted for `s-unmounted`, so only a check that runs first can answer it.
-  for (const args of [{}, { topic: 'first turn', q: ['turn0data'] }, { topic: 'first turn', q: null }]) {
-    await assert.rejects(run(tool('history_grep'), args, 's-unmounted'), { message: GREP_EXCLUSIVE_MESSAGE }, JSON.stringify(args));
+  for (const args of [{ q: [] }, { q: null }, { q: ['turn0data', ' '] }]) {
+    await assert.rejects(run(tool('history_grep'), args, 's-unmounted'), { message: HISTORY_QUERY_MESSAGE }, JSON.stringify(args));
   }
-  await assert.rejects(run(tool('history_grep'), { q: [] }, 's-unmounted'), { message: HISTORY_QUERY_MESSAGE });
-  await assert.rejects(run(tool('history_grep'), { topic: 'first turn', range: 'S1:x' }, 's-unmounted'), { message: INVALID_RANGE_MESSAGE });
-  await assert.rejects(run(tool('history_grep'), { topic: 'first turn' }, 's-unmounted'), error => error.message !== GREP_EXCLUSIVE_MESSAGE);
-  await assert.rejects(run(tool('history_grep'), { topic: 'first turn' }, 's-live'), { message: NO_HANDOFF_MESSAGE });
+  await assert.rejects(run(tool('history_grep'), { q: ['turn0data'], range: 'S1:x' }, 's-unmounted'), { message: INVALID_RANGE_MESSAGE });
+  await assert.rejects(run(tool('history_grep'), { q: ['turn0data'] }, 's-unmounted'), error => error.message !== HISTORY_QUERY_MESSAGE);
+  await assert.rejects(run(tool('history_grep'), { q: ['turn0data'] }, 's-live'), { message: NO_HANDOFF_MESSAGE });
 
   const token = await prepareNotedHandoff(tool, 's-src', [{ topic: 'first  turn', literals: ['turn0data', 'answer0'] }]);
   assert.equal((await load({ load_token: token }, 's-dst')).found, true);
-  const byTopic = await run(tool('history_grep'), { topic: 'First TURN' }, 's-dst');
-  assert.ok(byTopic.includes('turn0data'), byTopic);
-  assert.equal(byTopic, await run(tool('history_grep'), { q: ['turn0data', 'answer0'] }, 's-dst'));
-  await assert.rejects(run(tool('history_grep'), { topic: 'no such topic' }, 's-dst'), { message: topicNotFoundMessage({ topic: 'no such topic' }) });
+  assert.ok((await run(tool('history_grep'), { q: ['turn0data', 'answer0'] }, 's-dst')).includes('turn0data'));
   ctx.dispose();
 });
 

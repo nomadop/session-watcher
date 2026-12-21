@@ -38,7 +38,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { userMessage, assistantObservation, usage, ts } from './helpers/transcript-fixtures.js';
 import { ccCallLog, ccReadResultText } from './helpers/attribution-fixtures.js';
 import { scoreCandidatesText, statusDigest } from '../lib/wire.js';
-import { GREP_EXCLUSIVE_MESSAGE, NO_HANDOFF_MESSAGE, TOPICS_EXCLUSIVE_MESSAGE, folderNotFoundMessage, topicNotFoundMessage } from '../lib/turn-tool-recovery.js';
+import { HISTORY_QUERY_MESSAGE, NO_HANDOFF_MESSAGE, TOPICS_EXCLUSIVE_MESSAGE, folderNotFoundMessage, queryFolderNotFoundMessage, topicNotFoundMessage } from '../lib/turn-tool-recovery.js';
+import { NO_TOPIC_LINE } from '../lib/history-render.js';
 import { KEYWORD_REASONS, KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
 import { partsOfLine, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
 
@@ -214,11 +215,18 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     const locateRefused = await callTool('history_locate', { q: ['nothing-in-this-fixture'] });
     assert.equal(locateRefused.isError, true);
     assert.equal(locateRefused.content[0].text, NO_HANDOFF_MESSAGE);
-    for (const args of [{ query: ['nothing-in-this-fixture'] }, { folder: 'nothing/' }]) {
-      const topicsRefused = await callTool('history_topics', args);
-      assert.equal(topicsRefused.isError, true, JSON.stringify(args));
-      assert.equal(topicsRefused.content[0].text, NO_HANDOFF_MESSAGE, JSON.stringify(args));
-    }
+    const topicsRefused = await callTool('history_topics', { folder: 'nothing/' });
+    assert.equal(topicsRefused.isError, true);
+    assert.equal(topicsRefused.content[0].text, NO_HANDOFF_MESSAGE, 'a folder alone is of the loaded handoff\'s lineage');
+    const queried = await callTool('history_topics', { query: ['nothing-in-this-fixture'] });
+    assert.equal(queried.isError, undefined, 'a query is the project\'s: no handoff is needed to ask it');
+    assert.equal(queried.content[0].text, NO_TOPIC_LINE);
+    const queryFolder = await callTool('history_topics', { folder: 'nothing/', query: ['nothing-in-this-fixture'] });
+    assert.equal(queryFolder.isError, true);
+    assert.equal(queryFolder.content[0].text, queryFolderNotFoundMessage({ folder: 'nothing/' }), 'a folder with a query is a handle of the tree of the query, which a handoff does not give');
+    const topicRead = await callTool('history_topics', { topic: 'nothing-in-this-fixture' });
+    assert.equal(topicRead.isError, true);
+    assert.equal(topicRead.content[0].text, topicNotFoundMessage({ topic: 'nothing-in-this-fixture' }), 'a topic is the project\'s: no handoff is needed to read it, and the sentence is that of a topic the project lacks');
     const payload = await call('lineage_headlines', { k: '1' }, 'lineage_headlines');
     assert.equal(payload.error, 'no_handoff_loaded');
     assert.equal(typeof payload.recovery, 'string');
@@ -254,7 +262,7 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     assert.equal(created.error, 'summary_required');
   });
 
-  test('prepare_handoff takes keywords through the zod layer, whatever their shape: a literal with a source is stored and what has no shape is refused alone, in a handoff that is ready', async () => {
+  test('prepare_handoff takes keywords through the zod layer, whatever their shape: a literal with a source is frozen into a row and what has no shape is refused alone, in a handoff that is ready', async () => {
     const { tools } = await client.listTools(undefined, { timeout: REQUEST_TIMEOUT_MS });
     const registered = tools.find(({ name }) => name === 'prepare_handoff').inputSchema.properties.keywords;
     assert.equal(registered.description, KEYWORDS_WORDS.keywords, 'the one text both hosts register');
@@ -272,8 +280,10 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     ]);
     const db = new DatabaseSync(dbPath);
     try {
-      assert.deepEqual(JSON.parse(db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(mixed.load_token).keywords),
-        [{ topic: 'the first ask', literals: ['first instruction'] }]);
+      assert.equal(db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(mixed.load_token).keywords, null, 'the column of the handoff row is no longer written');
+      const rows = db.prepare('SELECT topic_key, handoff_id FROM topic_row').all();
+      assert.deepEqual(rows.map(({ topic_key }) => topic_key), ['the first ask'], 'the literal that was kept is a row of the topic table, the one refused none');
+      assert.equal(rows[0].handoff_id, db.prepare('SELECT handoff_id FROM handoff WHERE load_token = ?').get(mixed.load_token).handoff_id);
     } finally {
       db.close();
     }
@@ -330,7 +340,7 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     assert.equal('next_task' in loaded, false);
   });
 
-  test('history_topics takes a query or a folder of the loaded handoff through the real server: a title is found by the words of its literal, a handle that is no folder and a call of both or neither are the sentences for them', async () => {
+  test('history_topics takes a query, a folder, or a folder with a query through the real server: a title is found by the words of its literal, a handle that is no folder of the load or of the query and a call of none of the three are the sentences for them', async () => {
     const prepared = await call('prepare_handoff', { summary: 'wiring topics summary', keywords: [{ topic: 'the first ask', literals: ['first instruction'] }] });
     assert.equal((await call('load_handoff', { load_token: prepared.load_token })).found, true);
 
@@ -340,30 +350,48 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
     const missing = await callTool('history_topics', { folder: 'nowhere/' });
     assert.equal(missing.isError, true);
     assert.equal(missing.content[0].text, folderNotFoundMessage({ folder: 'nowhere/' }));
-    for (const args of [{}, { folder: 'a/', query: ['x'] }]) {
+    const notOfQuery = await callTool('history_topics', { folder: 'nowhere/', query: ['instruction'] });
+    assert.equal(notOfQuery.isError, true);
+    assert.equal(notOfQuery.content[0].text, queryFolderNotFoundMessage({ folder: 'nowhere/' }));
+    const refused = await callTool('history_topics', {});
+    assert.equal(refused.isError, true);
+    assert.equal(refused.content[0].text, TOPICS_EXCLUSIVE_MESSAGE);
+  });
+
+  test('history_topics takes a topic through the real server: the rows its literal was frozen in are read whatever way the title is written, a title the project lacks and a topic with a query or a folder are the sentences for them', async () => {
+    const prepared = await call('prepare_handoff', { summary: 'wiring grep topic summary', keywords: [{ topic: 'the first ask', literals: ['first instruction'] }] });
+    assert.equal((await call('load_handoff', { load_token: prepared.load_token })).found, true);
+
+    const found = await callTool('history_topics', { topic: 'The  First ask' });
+    assert.equal(found.isError, undefined);
+    assert.match(found.content[0].text, /^S\d+  /m, 'the rows of a handoff of the lineage are under a member header');
+    assert.match(found.content[0].text, /\nS\d+:\d+ U: first instruction\n/);
+
+    const missing = await callTool('history_topics', { topic: 'no such topic' });
+    assert.equal(missing.isError, true);
+    assert.equal(missing.content[0].text, topicNotFoundMessage({ topic: 'no such topic' }));
+    for (const args of [{ topic: 'the first ask', query: ['first instruction'] }, { topic: 'the first ask', folder: 'a/' }]) {
       const refused = await callTool('history_topics', args);
       assert.equal(refused.isError, true, JSON.stringify(args));
       assert.equal(refused.content[0].text, TOPICS_EXCLUSIVE_MESSAGE, JSON.stringify(args));
     }
   });
 
-  test('history_grep takes only a topic of the loaded handoff through the real server: its literals are found, a topic the table lacks and a call of both or neither are the sentences for them', async () => {
-    const prepared = await call('prepare_handoff', { summary: 'wiring grep topic summary', keywords: [{ topic: 'the first ask', literals: ['first instruction'] }] });
-    assert.equal((await call('load_handoff', { load_token: prepared.load_token })).found, true);
+  test('history_grep takes no topic: a call with a topic and no q is refused by the host\'s argument check as a missing q, not with the sentence of a q that is no query, which an empty q is', async () => {
+    const noQuery = await callTool('history_grep', { topic: 'the first ask' });
+    assert.equal(noQuery.isError, true);
+    const prefix = 'MCP error -32602: Input validation error: Invalid arguments for tool history_grep: ';
+    const [text] = noQuery.content.map(({ text: each }) => each);
+    assert.ok(text.startsWith(prefix), text);
+    const [issue, ...more] = JSON.parse(text.slice(prefix.length));
+    assert.equal(more.length, 0);
+    assert.deepEqual(issue.path, ['q']);
+    assert.ok(issue.unionErrors.every(({ issues }) => issues.every(({ received, message }) => received === 'undefined' && message === 'Required')), text);
+    assert.ok(!text.includes(HISTORY_QUERY_MESSAGE), text);
 
-    const found = await callTool('history_grep', { topic: 'The  First ask' });
-    assert.equal(found.isError, undefined);
-    assert.match(found.content[0].text, /\nS1:\d+ U: first instruction\n/);
-    assert.equal(found.content[0].text, (await callTool('history_grep', { q: ['first instruction'] })).content[0].text);
-
-    const missing = await callTool('history_grep', { topic: 'no such topic' });
-    assert.equal(missing.isError, true);
-    assert.equal(missing.content[0].text, topicNotFoundMessage({ topic: 'no such topic' }));
-    for (const args of [{}, { topic: 'the first ask', q: ['first instruction'] }]) {
-      const refused = await callTool('history_grep', args);
-      assert.equal(refused.isError, true, JSON.stringify(args));
-      assert.equal(refused.content[0].text, GREP_EXCLUSIVE_MESSAGE, JSON.stringify(args));
-    }
+    const empty = await callTool('history_grep', { q: [] });
+    assert.equal(empty.isError, true);
+    assert.ok(empty.content[0].text.includes(HISTORY_QUERY_MESSAGE), empty.content[0].text);
   });
 
   test('withLoadRecovery adds the delivery-failure sentence at the tool boundary, not in the route', async (t) => {

@@ -572,7 +572,7 @@ test('the explicit history_notes over the same lineage has no carrier region and
   assert.deepEqual(Object.keys(loaded).filter(key => key.includes('before')), []);
 
   asked.length = 0;
-  const reads = createTurnReadService({ store: () => delivered, sessionId: () => 'dst', dialogueSource, dialogueProjection });
+  const reads = createTurnReadService({ store: () => delivered, sessionId: () => 'dst', projectId: () => 'p', dialogueSource, dialogueProjection });
   const text = await reads.historyNotes();
   assert.equal(text, await notesOf(events, 'sess-faces'));
   assert.equal(text.includes('note C') && !text.includes('seq 8'), true);
@@ -595,7 +595,7 @@ test('a carrier the rows cannot be made of fails the load\'s notes alone: the pa
   const loaded = await loadedHandoffPayload({ found: true, handoff_id: 1 }, { store: delivered, historyNotesBuilder: buildLoadPage, ...history });
 
   assert.deepEqual(loaded, { found: true, handoff_id: 1, history_notes_error: 'history_notes_unavailable' });
-  const reads = createTurnReadService({ store: () => delivered, sessionId: () => 'dst', ...history });
+  const reads = createTurnReadService({ store: () => delivered, sessionId: () => 'dst', projectId: () => 'p', ...history });
   assert.equal(await reads.historyNotes(), ['S1  sess-bad', ['S1:1-2', 'S1:1 U: Add retries to the client', '| note A'].join('\n')].join('\n\n'));
 });
 
@@ -646,18 +646,18 @@ test('a carrier row a record stored before slots covers is taken: the block\'s i
   ]);
 });
 
-test('a topic whose literals lie only in a block the carrier region holds, or the notes show, is listed all the same, before the notes: the rest of the page is the page without keywords', async () => {
+test('the section lists the supplied topics before the notes and leaves the rest of the page, the carrier region included, unchanged', async () => {
   const events = mainLog();
   seedMain('sess-region-kw', events);
-  const keywords = [{ topic: 'region', literals: ['all pass'] }, { topic: 'notes', literals: ['client.js'] }];
+  const topics = [{ position: 0, title: 'region' }, { position: 1, title: 'notes' }];
   const page = await buildLoadPage({
-    store, lineage: [member('sess-region-kw')], dialogueSource: sourceOf({ 'sess-region-kw': events }).dialogueSource, dialogueProjection, notice, keywords,
+    store, lineage: [member('sess-region-kw')], dialogueSource: sourceOf({ 'sess-region-kw': events }).dialogueSource, dialogueProjection, notice, topics,
   });
   const [head, ...rest] = groupsOf(await pageOf(events, 'sess-region-kw'));
 
   assert.deepEqual(groupsOf(page), [head, [
-    'Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_grep as `topic`, '
-      + 'or a line ending in / (a folder of more topics) to history_topics as `folder`.',
+    'Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_topics as `topic`, '
+      + 'or a line ending in / (a folder of more topics) as `folder`.',
     'region', 'notes',
   ].join('\n'), ...rest]);
 });

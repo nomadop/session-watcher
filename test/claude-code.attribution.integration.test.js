@@ -646,6 +646,7 @@ describe('search', () => {
     const reads = createTurnReadService({
       store: () => store,
       sessionId: () => 's-dst',
+      projectId: () => 'p',
       dialogueSource: createClaudeCodeDialogueSource(),
       dialogueProjection: createClaudeCodeDialogueProjection(),
     });

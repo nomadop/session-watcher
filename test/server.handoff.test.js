@@ -167,7 +167,7 @@ test('POST prepare refuses a name it no longer takes with one reply, and writes 
   });
 });
 
-test('POST prepare takes keywords of any shape and answers a refusal beside a ready handoff, which stores the table it kept', async () => {
+test('POST prepare takes keywords of any shape and answers a refusal beside a ready handoff, which writes no row of the topic table and leaves its keywords column empty', async () => {
   await withServer(async (port, watcher, store) => {
     const route = await (await prepareRoute(port, { summary: 'with keywords', keywords: 'not an array' })).json();
     assert.equal(route.status, 'ready');
@@ -177,13 +177,15 @@ test('POST prepare takes keywords of any shape and answers a refusal beside a re
     const bare = await (await prepareRoute(port, { summary: 'with no keywords' })).json();
     assert.equal(bare.keywords, undefined);
     assert.equal(store._db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(route.load_token).keywords, null);
+    assert.equal(store._db.prepare('SELECT COUNT(*) AS c FROM topic_row').get().c, 0);
   });
 });
 
-test('a Claude Code load prints the topics the handoff kept as the section of its page, each title and no literal, and no field of the payload carries the table or the task', async () => {
-  await withServer(async (port) => {
+test('a Claude Code load prints the topics the handoff kept as the section of its page, each title and no literal, and no field of the payload carries the rows or the task', async () => {
+  await withServer(async (port, watcher, store) => {
     const prep = await (await prepareRoute(port, { summary: 'kept words', next_task: 'the task of the handoff', keywords: [{ topic: 'the lines read', literals: ['const v10 = 10;', 'never-said'] }] })).json();
     assert.deepEqual(prep.keywords.added, 1);
+    assert.equal(store._db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(prep.load_token).keywords, null, 'the column is no longer written');
     const loaded = await loadRoute(port, prep.load_token);
     const [, section] = loaded.history_notes.split('\n\n');
 

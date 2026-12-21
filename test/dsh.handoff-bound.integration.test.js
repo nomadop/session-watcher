@@ -27,6 +27,6 @@ test('prepare_handoff through the registration the host ships takes a batch of a
   runShippedScenario(t, 'keywords-mixed', CHECKOUT, BOUND);
 });
 
-test('history_grep through the registration the host ships takes a topic of the loaded handoff alone and answers the sentence of a topic the table lacks and of a call that gives both topic and q or neither', SHIPPED, (t) => {
+test('history_topics through the registration the host ships takes a topic alone, in a session that loaded the handoff and in one that loaded none, and answers the sentence of a topic the project lacks and of a call that gives topic with query or none of the three', SHIPPED, (t) => {
   runShippedScenario(t, 'keywords-topic', CHECKOUT, BOUND);
 });

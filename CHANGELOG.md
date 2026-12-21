@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.3 (2026-12-21) — Topics settle into one table for the project
+
+### DSH plugin and Claude Code
+
+- **A handoff's topics are frozen when it is prepared** — `prepare_handoff` scans the segment it closes and stores the units its literals choose, as `history_grep` prints them, in a topic table of the project. Rows belong to the handoff that registered them and later handoffs no longer copy them; a topic that cannot be stored is reported and the handoff is still ready. The keywords stored on a handoff by earlier versions are no longer read, so their topics do not appear in the directory. [MCP tools](https://nomadop.github.io/session-watcher/docs/guarantees/#mcp-tools) describe the registration.
+- **`history_topics` reads the whole project** — `topic` returns a topic's rows across the project, with or without a loaded handoff, and `query` ranks the project's topics as a directory whose folders open with the same query. The load page lists the topics the lineage's handoffs registered.
+- **`history_grep` is bounded by size as well as by hit count** — its answer is cut, whole items at a time, before it passes a token bound, and it no longer takes `topic`.
+- **Sources outside the lineage are numbered once per answer** — a topic read prints each source locator once on the header where it first appears, and its rows carry `L1`, `L2`, … instead of the full locator.
+
+### DSH plugin
+
+- **`/sw-load` hands the model less** — the loaded message carries the summary, load token, handoff id, lineage and history notes; the kept paths are read by the host, which names any it skipped or could not reach in the follow-up.
+- **An automatic handoff takes its entry from the log** — the host continues the ready handoff the session's own `prepare_handoff` returned behind the newest entry of the context epoch, even where a seal has taken that entry out of the active context.
+
 ## 0.13.2 (2026-12-19) — Inner Mode prunes with one merged arm, and state reads count as recall
 
 ### DSH plugin

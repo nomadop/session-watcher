@@ -1,6 +1,6 @@
 // test/helpers/dsh-handoff-bound-child.js — what a handoff prepared inside a Handoff Pause keeps, over the real DSH loop of the shipped host entry (`dsh-shipped-loop.js`): the files the model reads after the skeleton call, the shared format documents the entry names among them, are no part of the handoff, in a manual and an automatic one, a new one and a revised one, with and without a seal behind the session, run in a fresh Node process by `test/dsh.handoff-bound.integration.test.js`.
-// The keywords of a handoff go through the same registration, a batch of a literal with a source and an item of no shape (`keywords-mixed`), and a topic of them is handed whole to `history_grep` in the session that loads the handoff (`keywords-topic`).
-// A table of more titles than the root page holds is loaded into a session, whose load message shows a folder of the compiled Lingo's, which `history_topics` opens to a title that `history_grep` takes as a topic (`keywords-directory`).
+// The keywords of a handoff go through the same registration, a batch of a literal with a source and an item of no shape (`keywords-mixed`), and a topic of them is handed whole to `history_topics` in the session that loads the handoff and in one that loaded none (`keywords-topic`).
+// A table of more titles than the root page holds is loaded into a session, whose load message shows a folder of the compiled Lingo's, which `history_topics` opens to a title that it takes as a topic (`keywords-directory`).
 // The process starts with `HOME`, `DSH_HOME` and `TMPDIR` inside the fixture the parent made, and the session works in that temp directory. A scenario that fails an assertion exits non-zero with it on stderr; what it writes to stdout is the evidence the case reports.
 // The model is a script over the real tool runtime: it calls the real tools and the host reads their results from the log.
 import assert from 'node:assert/strict';
@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 import { defaultDbPath } from '../../lib/store.js';
 import { KEYWORD_REASONS } from '../../lib/handoff-keywords.js';
-import { GREP_EXCLUSIVE_MESSAGE, topicNotFoundMessage } from '../../lib/turn-tool-recovery.js';
+import { TOPIC_OUTSIDE_LINE } from '../../lib/history-render.js';
+import { TOPICS_EXCLUSIVE_MESSAGE, topicNotFoundMessage } from '../../lib/turn-tool-recovery.js';
 import {
   CARRIER_KIND, fromCheckout, mountShippedLoop, REPLY_PADDING, SEAL_WAIT_TURNS, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
@@ -198,11 +199,24 @@ async function autoHandoff({ rig, agent, steps, context, trigger }) {
   console.log(JSON.stringify({ stored: storedOf(reply.load_token), kept_tokens: reply.kept_tokens, all: taken.all }));
 }
 
-// The table of keywords the row of `token` stores, as the host's store holds it.
-function keywordsOf(token) {
+// The `keywords` column of the row of `token`, which no registration writes now: its value as the host's store holds it.
+function keywordsColumnOf(token) {
   const db = new DatabaseSync(defaultDbPath());
   try {
-    return JSON.parse(db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(token).keywords);
+    return db.prepare('SELECT keywords FROM handoff WHERE load_token = ?').get(token).keywords;
+  } finally {
+    db.close();
+  }
+}
+
+// The id of the handoff row of `token` and the rows of the topic table the host's store holds, each as its handoff and its topic.
+function topicRowsOf(token) {
+  const db = new DatabaseSync(defaultDbPath());
+  try {
+    return {
+      handoffId: db.prepare('SELECT handoff_id FROM handoff WHERE load_token = ?').get(token).handoff_id,
+      rows: db.prepare('SELECT handoff_id, topic_key FROM topic_row ORDER BY seq').all().map(row => [row.handoff_id, row.topic_key]),
+    };
   } finally {
     db.close();
   }
@@ -293,7 +307,10 @@ const SCENARIOS = {
     assert.equal(mixed.status, 'ready', JSON.stringify(mixed));
     assert.equal(mixed.keywords.added, 1);
     assert.deepEqual(mixed.keywords.rejected.map(({ topic, literal }) => [topic, literal]), [[undefined, undefined], ['lost', 'printed nowhere at all'], ['lost', undefined]]);
-    assert.deepEqual(keywordsOf(mixed.load_token), [{ topic: 'the figure', literals: [FIGURE] }]);
+    assert.equal(keywordsColumnOf(mixed.load_token), null, 'the column of the handoff row is not written');
+    const frozen = topicRowsOf(mixed.load_token);
+    assert.ok(frozen.rows.length > 0, 'the kept literal froze a row');
+    assert.deepEqual(frozen.rows, frozen.rows.map(() => [frozen.handoffId, 'the figure']), 'the rows are of the topic that kept the literal and of the handoff of the reply, none of the topic that kept nothing');
     const notAnArray = await prepare('not-array', { ...PREPARE, keywords: 'a string where the array goes' });
     assert.equal(notAnArray.status, 'ready', JSON.stringify(notAnArray));
     assert.equal(notAnArray.keywords.rejected.length, 1);
@@ -303,11 +320,11 @@ const SCENARIOS = {
     for (const message of typed(agent.session, 'user/message').map(event => textsIn(event.data))) {
       assert.equal(message.includes(FIGURE), false, 'no user row echoes the literal, so only the printed result can prove it');
     }
-    console.log(JSON.stringify({ mixed: mixed.keywords, stored: keywordsOf(mixed.load_token) }));
+    console.log(JSON.stringify({ mixed: mixed.keywords, rows: topicRowsOf(mixed.load_token).rows.length }));
     await rig.ctx.fiber.dispose();
   },
 
-  // `history_grep` through the registration the host ships: a call that gives only `topic` passes the loop's schema check, finds the literal the topic holds where the first session printed it, and the two expected refusals, a topic the table lacks and a call of both or neither of `topic` and `q`, are answered as their own sentences.
+  // `history_topics` through the registration the host ships: a call that gives only `topic` passes the loop's schema check and reads the row the registration froze for the literal, in the session that loaded the handoff and in one that loaded nothing, which prints the row as work outside the lineage; `history_grep` given a topic and no q is refused by the loop's own check as a missing q, and the two expected refusals, a topic the project lacks and a call of `topic` with `query` or of none of the three, are answered as their own sentences.
   async 'keywords-topic'() {
     const rig = await rigOf({ commands: true });
     const agent = await rig.create('topic-source');
@@ -326,29 +343,39 @@ const SCENARIOS = {
     const loaded = await rig.ctx.commands.execute(fresh, `/sw-load ${prepared.load_token}`, [], new AbortController().signal);
     assert.equal(loaded.result.kind, 'success', JSON.stringify(loaded));
     await fresh.whenIdle();
-    const grep = async (args) => {
-      await turnOf(fresh, rig.llm, `tool:history_grep ${JSON.stringify(args)}`);
-      const message = typed(fresh.session, 'tool/result').at(-1).data.message;
+    const call = async (session, name, args) => {
+      await turnOf(session, rig.llm, `tool:${name} ${JSON.stringify(args)}`);
+      const message = typed(session.session, 'tool/result').at(-1).data.message;
       return { isError: message.isError === true, text: textsIn(message) };
     };
-    const found = await grep({ topic: 'The  FIGURE' });
+    const topics = (args, session = fresh) => call(session, 'history_topics', args);
+    const found = await topics({ topic: 'The  FIGURE' });
     assert.equal(found.isError, false, found.text);
     assert.ok(found.text.includes(FIGURE), found.text);
-    assert.equal(found.text, (await grep({ q: [FIGURE] })).text, 'the topic is searched as its literals are');
-    const missing = await grep({ topic: 'no such topic' });
+    assert.equal(found.text.includes(TOPIC_OUTSIDE_LINE), false, 'the row is of the handoff the session loaded');
+    assert.ok(found.text.startsWith('S1  '), found.text);
+    const grepped = await call(fresh, 'history_grep', { q: [FIGURE] });
+    assert.equal(grepped.isError, false, grepped.text);
+    assert.ok(grepped.text.includes(FIGURE), 'history_grep still searches the log behind the handoff');
+    assert.deepEqual(await call(fresh, 'history_grep', { topic: 'the figure' }), { isError: true, text: 'Error: invalid arguments: missing required property "q"' }, 'history_grep takes no topic, and the loop\'s own check refuses a call without q');
+    const unloaded = await topics({ topic: 'the figure' }, await rig.create('topic-unloaded'));
+    assert.equal(unloaded.isError, false, unloaded.text);
+    assert.ok(unloaded.text.startsWith(TOPIC_OUTSIDE_LINE), unloaded.text);
+    assert.ok(unloaded.text.includes(FIGURE), unloaded.text);
+    const missing = await topics({ topic: 'no such topic' });
     assert.equal(missing.isError, true);
     assert.ok(missing.text.includes(topicNotFoundMessage({ topic: 'no such topic' })), missing.text);
-    for (const args of [{}, { topic: 'the figure', q: [FIGURE] }]) {
-      const refused = await grep(args);
+    for (const args of [{}, { topic: 'the figure', query: [FIGURE] }]) {
+      const refused = await topics(args);
       assert.equal(refused.isError, true, JSON.stringify(args));
-      assert.ok(refused.text.includes(GREP_EXCLUSIVE_MESSAGE), refused.text);
+      assert.ok(refused.text.includes(TOPICS_EXCLUSIVE_MESSAGE), refused.text);
     }
-    console.log(JSON.stringify({ found: found.text, missing: missing.text }));
+    console.log(JSON.stringify({ found: found.text, unloaded: unloaded.text, missing: missing.text }));
     await rig.ctx.fiber.dispose();
   },
 
   // The directory through the registration and the build the host ships: the titles of `SW_TOPIC_TITLES`, each with a literal the first session printed, are the table of a handoff, which the load message of a fresh session
-  // shows as its root page; a folder the real grouping made opens by its handle to a page that holds a title, which `history_grep` takes as a topic and finds its literal by, and `history_topics` finds again by that literal.
+  // shows as its root page; a folder the real grouping made opens by its handle to a page that holds a title, which `history_topics` takes as a topic and finds its literal by, and finds again by that literal as a query.
   async 'keywords-directory'() {
     const titles = JSON.parse(process.env.SW_TOPIC_TITLES);
     const literalOf = i => `lit-${String(i).padStart(3, '0')}`;
@@ -369,7 +396,7 @@ const SCENARIOS = {
     const loaded = await rig.ctx.commands.execute(fresh, `/sw-load ${prepared.load_token}`, [], new AbortController().signal);
     assert.equal(loaded.result.kind, 'success', JSON.stringify(loaded));
     await fresh.whenIdle();
-    // The payload message holds the delivery's JSON, whose `history_notes` is the page.
+    // The payload message's JSON holds `history_notes`, the page.
     const page = typed(fresh.session, 'user/message').flatMap((event) => {
       try { return [JSON.parse(textsIn(event.data)).history_notes]; } catch { return []; }
     }).find(text => typeof text === 'string' && text.includes('Topics settled in earlier sessions.'));
@@ -380,22 +407,37 @@ const SCENARIOS = {
     assert.notEqual(folder, undefined, `the root page has a folder the grouping named:\n${root.join('\n')}`);
     assert.ok(root.every(line => line.endsWith('/') || titles.includes(line)), root.join('\n'));
 
-    const tool = async (name, args) => {
-      await turnOf(fresh, rig.llm, `tool:${name} ${JSON.stringify(args)}`);
-      const result = typed(fresh.session, 'tool/result').at(-1).data.message;
+    const toolOf = session => async (name, args) => {
+      await turnOf(session, rig.llm, `tool:${name} ${JSON.stringify(args)}`);
+      const result = typed(session.session, 'tool/result').at(-1).data.message;
       return { isError: result.isError === true, text: textsIn(result) };
     };
+    const tool = toolOf(fresh);
+    // The query is the project's: a session that loaded nothing asks it, every title holding the word `lit` of its literal, so the reply is a page with a folder and the line that opens it, and the folder with the same query opens to a title the topic read takes.
+    const asker = toolOf(await rig.create('directory-asker'));
+    const asked = await asker('history_topics', { query: ['lit'] });
+    assert.equal(asked.isError, false, asked.text);
+    const queryFolder = asked.text.split('\n').find(line => line.endsWith('/') && line !== '(others)/');
+    assert.notEqual(queryFolder, undefined, `the tree of the query has a folder the grouping named:\n${asked.text}`);
+    assert.equal(asked.text.split('\n').at(-1), 'Open a folder by passing it as folder with the same query.');
+    const queryPage = await asker('history_topics', { folder: queryFolder, query: ['lit'] });
+    assert.equal(queryPage.isError, false, queryPage.text);
+    const queryTitle = queryPage.text.split('\n').find(line => titles.includes(line));
+    assert.notEqual(queryTitle, undefined, `the folder of the query opens to a title:\n${queryPage.text}`);
+    const queryRead = await asker('history_topics', { topic: queryTitle });
+    assert.equal(queryRead.isError, false, queryRead.text);
+    assert.ok(queryRead.text.includes(literalOf(titles.indexOf(queryTitle))), queryRead.text);
     const opened = await tool('history_topics', { folder });
     assert.equal(opened.isError, false, opened.text);
     const title = opened.text.split('\n').find(line => titles.includes(line));
     assert.notEqual(title, undefined, `the folder opens to a title:\n${opened.text}`);
     const literal = literalOf(titles.indexOf(title));
-    const grep = await tool('history_grep', { topic: title });
-    assert.equal(grep.isError, false, grep.text);
-    assert.ok(grep.text.includes(literal), grep.text);
+    const read = await tool('history_topics', { topic: title });
+    assert.equal(read.isError, false, read.text);
+    assert.ok(read.text.includes(literal), read.text);
     const found = await tool('history_topics', { query: [literal] });
     assert.ok(found.text.split('\n').includes(title), found.text);
-    console.log(JSON.stringify({ folder, title, rootLines: root.length }));
+    console.log(JSON.stringify({ folder, title, rootLines: root.length, queryFolder, queryTitle }));
     await rig.ctx.fiber.dispose();
   },
 

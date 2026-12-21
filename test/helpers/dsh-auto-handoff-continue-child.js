@@ -17,6 +17,7 @@ const ROUTE = { provider: 'mock', model: 'continue-model' };
 const ENTRY_KIND = 'session-watcher-auto-handoff';
 const LOAD_KIND = 'session-watcher-load';
 const CHECKPOINT_KIND = 'compact-checkpoint';
+const CARRIER_KIND = 'session-watcher-inner-seal';
 const WALLET_RECORD = 'plugin:session-watcher/wallet-alert';
 const PREPARE_CALL = 'prepare-call';
 
@@ -81,6 +82,24 @@ function deliveredTokens() {
   const db = new DatabaseSync(defaultDbPath());
   try {
     return db.prepare('SELECT load_token FROM handoff WHERE delivered_at IS NOT NULL ORDER BY handoff_id').all().map(row => row.load_token);
+  } finally {
+    db.close();
+  }
+}
+// The id the store gave the handoff of `token`, read from the host's own store file by a second connection.
+function handoffIdOf(token) {
+  const db = new DatabaseSync(defaultDbPath());
+  try {
+    return db.prepare('SELECT handoff_id FROM handoff WHERE load_token = ?').get(token).handoff_id;
+  } finally {
+    db.close();
+  }
+}
+// The load rows the store holds, `{ token, sessionId, claim }` by the handoff's token and the loading session, in the order of their `loaded_at`, read from the host's own store file by a second connection: the persisted record of a load, whatever the handoff's delivered stamp says.
+function loadAttempts() {
+  const db = new DatabaseSync(defaultDbPath());
+  try {
+    return db.prepare('SELECT h.load_token AS token, l.session_id AS sessionId, l.claim_result AS claim FROM handoff_load AS l JOIN handoff AS h ON h.handoff_id = l.handoff_id ORDER BY l.loaded_at').all().map(row => ({ ...row }));
   } finally {
     db.close();
   }
@@ -289,10 +308,22 @@ const SCENARIOS = {
     const [, checkpoint, payload] = continued.messages;
     const tail = askedOf(continued);
     assert.ok(textsIn(checkpoint).includes(token), 'the checkpoint carries the token');
-    assert.equal(JSON.parse(textsIn(payload)).load_token, token, 'the payload is the delivery of that token');
+    const delivered = JSON.parse(textsIn(payload));
+    assert.equal(delivered.load_token, token, 'the payload is the delivery of that token');
+    assert.deepEqual(Object.keys(delivered).sort(), ['handoff_id', 'history_notes', 'lineage', 'load_token', 'summary'], 'the payload holds what the handoff resumes from and its id, not what the host plans the reads by');
+    assert.equal(delivered.handoff_id, handoffIdOf(token), 'the id of the stored handoff');
+    assert.equal(delivered.summary, 'The summary of the work so far.');
+    assert.deepEqual(delivered.lineage, [], 'the lineage of a handoff prepared in its first session');
+    assert.match(delivered.history_notes, /^Past work, oldest to newest\..*\n\nno notes in S1$/s, 'the notes page as the delivery builds it, text whole');
+    assert.match(textsIn(continued.messages[3]), /kept line 1\b/, 'the read message holds the lines the host read');
     const monitor = await rig.call('inner-monitor', { sessionId: agent.session.id });
     assert.equal(monitor.ok, true);
     assert.deepEqual(monitor.value.handoffs.map(({ type, token }) => ({ type, token })), [{ type: 'continue', token }], 'the automatic checkpoint identifies the load as a continuation');
+    assert.deepEqual(monitor.value.handoffs.map(({ createdAt, kept, skills, nextTask }) => ({ createdAt, kept, skills, nextTask })), [{ createdAt: null, kept: null, skills: 0, nextTask: 'Write the continued file.' }], 'the id the payload carries finds the handoff\'s next task; what it no longer carries reads as the monitor\'s defaults');
+    const [row] = monitor.value.handoffs;
+    const detail = await rig.call('inner-monitor/handoff', { sessionId: agent.session.id, handoff: row.id });
+    assert.equal(detail.ok, true, JSON.stringify(detail));
+    assert.deepEqual([detail.value.summary, detail.value.historyNotes, detail.value.turns], ['The summary of the work so far.', delivered.history_notes, []], 'the detail keeps the notes text; the handoff of the first session has no notes blocks to look up by its id');
     assert.match(textsIn(tail), /continue the task directly from its next step/);
     assert.doesNotMatch(textsIn(tail), /wait for the user to confirm/);
     assert.deepEqual(seen, [kindsOfRequest(continued)]);
@@ -632,6 +663,56 @@ const SCENARIOS = {
     assert.equal(resultOf(agent.session, 'write-call').isError, false);
     assert.equal(agent.session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1).data.reason.kind, 'completed');
     console.log(JSON.stringify({ kinds: kindsFrom(adapter, agent.session, from), continued: kindsOfRequest(continued) }));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // A model that takes one step of other work before it pulls the skeleton leaves the entry to the seal of the step behind it: the seal replaces the range holding the entry with its carrier, and the handoff the model then prepares is continued at the stop point of its turn all the same, once.
+  async 'continue-sealed-entry'() {
+    const rig = await rigOf({ padding: REPLY_PADDING });
+    const { adapter, state, llm } = rig;
+    state.behave = () => 'DO HANDOFF';
+    const { agent } = await rig.session('sealed-entry', { inner: true });
+    const { session } = agent;
+    const seen = { entryOnSurface: [] };
+    state.script = (n, options) => {
+      const last = options.messages.at(-1);
+      if (isEntry(last)) return { toolCalls: [{ id: 'other-call', name: 'read', arguments: JSON.stringify({ file_path: join(ROOT, 'kept.txt') }) }] };
+      const tool = lastTool(options);
+      // The seal's carrier ends the request: it replaced the range holding the entry and the step of other work.
+      if (last?.source?.kind === CARRIER_KIND) return { toolCalls: [{ id: 'skeleton-call', name: 'get_turn_skeleton', arguments: '{}' }] };
+      if (tool?.toolCallId === 'skeleton-call') {
+        seen.entryOnSurface.push(session.surface.nodes.includes(entriesOf(session)[0].seq));
+        return { toolCalls: [{ id: PREPARE_CALL, name: 'prepare_handoff', arguments: JSON.stringify({ summary: 'The summary of the work so far.', next_task: 'Write the continued file.' }) }] };
+      }
+      if (tool?.toolCallId === 'write-call') return 'the work is carried on';
+      if (tool === undefined && /established current state of the task/.test(textsIn(askedOf(options) ?? {}))) {
+        return { toolCalls: [{ id: 'write-call', name: 'write', arguments: JSON.stringify({ file_path: join(ROOT, 'continued.txt'), content: 'the work is carried on\n' }) }] };
+      }
+      return undefined;
+    };
+    const from = adapter.requests.length;
+    await turnOf(agent, llm, 'the step whose quote hands off');
+    assert.equal(entriesOf(session).length, 1, 'one entry');
+    assert.equal(resultOf(session, 'other-call').isError, false, 'the step of other work ran');
+    assert.deepEqual(seen.entryOnSurface, [false], 'a seal took the entry off the surface before the skeleton was pulled');
+    assert.equal(typed(session, 'user/message').filter(event => event.data.source?.kind === CARRIER_KIND).length, 1, 'the carrier of the one seal');
+    assert.equal(resultOf(session, 'skeleton-call').isError, false, 'the skeleton call succeeded');
+    assert.equal(JSON.parse(textsIn(resultOf(session, PREPARE_CALL))).status, 'ready');
+    assert.equal(typed(session, 'compaction/start').length, 1, 'one clear');
+    // The step of other work read a file, so the load is the handoff's payload and the file's.
+    assert.equal(typed(session, 'user/message').filter(event => event.data.source?.kind === LOAD_KIND).length, 2, 'one load, its payload and the file read');
+    assert.equal(deliveredTokens().length, 1, 'one delivery');
+    const [token] = deliveredTokens();
+    assert.deepEqual(loadAttempts(), [{ token, sessionId: session.id, claim: 'primary' }], 'one load of the handoff, by the session');
+    const [continued] = requestsOf(adapter, 'main').slice(-2);
+    assert.deepEqual(kindsOfRequest(continued), ['system', CHECKPOINT_KIND, LOAD_KIND, LOAD_KIND, 'user'], 'the head, the checkpoint, the payload, the file read and the tail');
+    assert.equal(resultOf(session, 'write-call').isError, false);
+    assert.equal(session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1).data.reason.kind, 'completed');
+    await turnOf(agent, llm, 'one more message');
+    assert.equal(typed(session, 'compaction/start').length, 1, 'the next stop point clears nothing again');
+    assert.equal(deliveredTokens().length, 1, 'and delivers nothing again');
+    assert.equal(loadAttempts().length, 1, 'and loads nothing again');
+    console.log(JSON.stringify({ kinds: kindsFrom(adapter, session, from), continued: kindsOfRequest(continued) }));
     await rig.ctx.fiber.dispose();
   },
 

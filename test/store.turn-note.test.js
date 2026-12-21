@@ -99,6 +99,8 @@ test('GC：同事务先删过期 handoff，再删无存活来源 handoff 的 tur
   store.insertHandoff(handoff({ sessionId: 'sess-A', segment: 1, loadToken: 'tok-a-alive', createdAt: survivingAt }));
   // sess-B: only an expired handoff ⇒ its turn_note must go, FTS included.
   store.insertHandoff(handoff({ sessionId: 'sess-B', loadToken: 'tok-b-expired', createdAt: expiredAt }));
+  // The sweep never takes the handoff with the greatest id (`store.topic-row.test.js`), so the expired one of sess-B is not it.
+  store.insertHandoff(handoff({ sessionId: 'sess-C', loadToken: 'tok-c-alive', createdAt: survivingAt }));
   store.upsertTurnNotes([
     row({ sourceSessionId: 'sess-A', anchorUuid: 'a1', note: 'kept 词' }),
     row({ sourceSessionId: 'sess-B', anchorUuid: 'b1', note: 'gone 词' }),
@@ -117,6 +119,7 @@ test('GC：同事务先删过期 handoff，再删无存活来源 handoff 的 tur
 test('GC 同事务：turn_note 清理失败时，过期 handoff 的删除随之回滚', () => {
   const expiredAt = now - (GC_HANDOFF_MAX_AGE_DAYS + 1) * DAY_MS;
   store.insertHandoff(handoff({ sessionId: 'sess-B', loadToken: 'tok-b-expired', createdAt: expiredAt }));
+  store.insertHandoff(handoff({ sessionId: 'sess-C', loadToken: 'tok-c-alive', createdAt: now }));   // the greatest id, which the sweep keeps
   store.upsertTurnNotes([row({ sourceSessionId: 'sess-B', anchorUuid: 'b1', note: 'gone 词' })]);
   const orig = store._stmts.deleteTurnNotesIfNoHandoff;
   // The failure lands after the real delete has removed the note, so the note's survival below can

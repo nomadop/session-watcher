@@ -5,7 +5,7 @@ import { clearSurface } from './continue.js';
 import { followupMessageOf, loadHandoffInto } from './load.js';
 
 /**
- * The ready handoff `session` owns, `{ seq, token }`, or null: `autoReadyOf` over the session's event facts, its surface as it stands now and its own boundary, so a preparation a fork inherited is not its. The continuation and the guard of a prepared handoff (`dsh/src/prepared-handoff-guard.js`) both ask it, so what is ready is decided here alone.
+ * The ready handoff `session` owns, `{ seq, token }`, or null: `autoReadyOf` over the session's event facts, its surface as it stands now and its own boundary, so a preparation a fork inherited is not its; the entry it stands behind is the log's, and a seal that took the entry off the surface leaves the handoff ready. The continuation and the guard of a prepared handoff (`dsh/src/prepared-handoff-guard.js`) both ask it, so what is ready is decided here alone.
  * @param {{ eventFacts: (sessionId: string) => (Map<number, object>|null), session: object }} source `eventFacts` answers null where the table holds no facts of the session
  * @returns {{ seq: number, token: string }|null}
  */

@@ -37,8 +37,7 @@ export function registerTurnReadTools({ mcpServer, z, turnReadService, reply, re
   mcpServer.registerTool('history_grep', {
     description: HISTORY_GREP_WORDS.tool,
     inputSchema: {
-      q: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).optional().describe(HISTORY_GREP_WORDS.q),
-      topic: z.string().optional().describe(HISTORY_GREP_WORDS.topic),
+      q: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_GREP_WORDS.q),
       range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
     },
     annotations: { readOnlyHint: true },
@@ -58,6 +57,7 @@ export function registerTurnReadTools({ mcpServer, z, turnReadService, reply, re
     inputSchema: {
       query: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: TOPICS_QUERY_MESSAGE }).optional().describe(HISTORY_TOPICS_WORDS.query),
       folder: z.string().optional().describe(HISTORY_TOPICS_WORDS.folder),
+      topic: z.string().optional().describe(HISTORY_TOPICS_WORDS.topic),
     },
     annotations: { readOnlyHint: true },
   }, async (input) => replyText(await turnReadService.historyTopics(input || {})));

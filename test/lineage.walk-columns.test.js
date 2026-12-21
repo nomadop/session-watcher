@@ -1,5 +1,5 @@
 // test/lineage.walk-columns.test.js — the parent edge a lineage walk steps along answers the columns the walk and its callers read, and no other.
-// Every ancestor of a long lineage is one such row, so the columns the walk never reads (the summary, the kept paths, the keyword table) are not fetched with it.
+// Every ancestor of a long lineage is one such row, so the columns the walk never reads (the summary, the kept paths) are not fetched with it.
 // Real Store in a temp dir; the rows are observed through a mock of the public method, which sees what it returns.
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore, closeStore } from '../lib/store.js';
 import { forLoadedHandoff, forNewHandoff, fromHandoff } from '../lib/lineage.js';
-import { writeKeywords } from '../lib/handoff-keywords.js';
+import { _seedTopicRows } from './helpers/handoff-seed.js';
 
 const PROJECT = 'project-1';
 let dir;
@@ -23,13 +23,14 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-// Handoffs of sess-A, sess-B and sess-C, each loaded into the session that made the next; sess-D has loaded the last. Every row holds the columns a walk has no use for.
+// Handoffs of sess-A, sess-B and sess-C, each loaded into the session that made the next; sess-D has loaded the last. Every handoff holds the columns and the topic rows a walk has no use for.
 function seedChain() {
   const ids = ['sess-A', 'sess-B', 'sess-C'].map((sessionId, i) => {
     const { handoffId } = store.insertHandoff({
       sessionId, segment: 0, loadToken: `token-${sessionId}`, createdAt: 1000 * (i + 1), pathsToKeep: '[{"path":"a.js"}]', summary: `summary of ${sessionId}`, summaryTokens: 3,
-      projectId: PROJECT, transcriptPath: `/log/${sessionId}`, nextTask: `task after ${sessionId}`, keywords: writeKeywords([{ topic: `topic ${i}`, literals: [`literal ${i}`] }]),
+      projectId: PROJECT, transcriptPath: `/log/${sessionId}`, nextTask: `task after ${sessionId}`,
     });
+    _seedTopicRows(store, handoffId, [{ topic: `topic ${i}`, literals: [`literal ${i}`] }], { projectId: PROJECT });
     return handoffId;
   });
   ids.forEach((handoffId, i) => store.insertHandoffLoad({ handoffId, sessionId: ['sess-B', 'sess-C', 'sess-D'][i], loadedAt: 1000 * (i + 1) + 500, claimResult: 'primary' }));
@@ -40,7 +41,7 @@ function seedChain() {
 const fieldsOf = row => Object.keys(row).filter(field => row[field] !== undefined).sort();
 
 describe('the parent edge', () => {
-  test('answers the identity, the time and the log of the handoff it names, and the summary, the kept paths and the keyword table are no part of it', () => {
+  test('answers the identity, the time and the log of the handoff it names, and the summary, the kept paths and the rows of its topics are no part of it', () => {
     const [, bId] = seedChain();
 
     const parent = store.findParentDelivery(PROJECT, 'sess-C', 3000);

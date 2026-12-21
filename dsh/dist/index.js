@@ -37718,12 +37718,12 @@ var LOADED_LEAD_MARK = "[handoff loaded]";
 var U_TEXT_TOKENS = 200;
 var HISTORY_ROW_TOKENS = U_TEXT_TOKENS;
 var HISTORY_GREP_ROWS = 30;
+var HISTORY_GREP_TOKENS = 4e3;
 var HISTORY_GREP_NEIGHBOR_BLOCKS = 1;
-var KEYWORD_MAX_UNITS = HISTORY_GREP_ROWS / 3;
+var TOPIC_REGISTER_TOKENS = 3e3;
 var TOPIC_CUTS = 3;
 var TOPIC_ROOT_TOKENS = 1e3;
 var TOPIC_PAGE_TOKENS = 1e3;
-var HISTORY_TOPICS_RESULTS = 20;
 
 // lib/store.js
 var yieldTick = () => new Promise((r) => setImmediate(r));
@@ -37916,13 +37916,30 @@ function ensureAttributionRecordShape(db) {
     PRIMARY KEY (session_id, tool_use_id)
   ) WITHOUT ROWID`);
 }
+function ensureTopicRowShape(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS topic_row (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    handoff_id    INTEGER NOT NULL,
+    project_id    TEXT,
+    topic_key     TEXT NOT NULL,
+    topic_title   TEXT NOT NULL,
+    session_id    TEXT NOT NULL,
+    source_locator TEXT,
+    unit_kind     TEXT NOT NULL,
+    unit_at       INTEGER NOT NULL,
+    content       TEXT NOT NULL,
+    literals      TEXT NOT NULL,
+    UNIQUE (handoff_id, topic_key, session_id, unit_kind, unit_at)
+  )`);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_topic_row_project_topic ON topic_row(project_id, topic_key)");
+}
 var V3_HANDOFF_COLUMNS = [
   ["delivered_session_id", "TEXT"],
   ["loader_version", "TEXT"],
   ["bucket_snapshot", "TEXT"],
   ["transcript_path", "TEXT"],
   ["keywords", "TEXT"]
-  // the handoff's keyword table as JSON (`lib/handoff-keywords.js`); NULL on a row stored before it and on a table with nothing in it
+  // the keyword table of a handoff stored before the topic table; no longer written or read, the column stays (ADR 0025)
 ];
 function addColumnIfMissing(db, table, name2, type) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -38043,6 +38060,7 @@ function migrate(db) {
     ensureV3Shape(db);
     ensureV5Shape(db);
     ensureAttributionRecordShape(db);
+    ensureTopicRowShape(db);
     if (version < 5) {
       db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', '5') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
     }
@@ -38086,6 +38104,15 @@ var Store = class _Store {
       deleteSessionAttributions: db.prepare("DELETE FROM attribution_record WHERE session_id = ?"),
       loadAttribution: db.prepare("SELECT record FROM attribution_record WHERE session_id = ? AND tool_use_id = ?"),
       insertAttribution: db.prepare("INSERT OR IGNORE INTO attribution_record (session_id, tool_use_id, record) VALUES (?, ?, ?)"),
+      insertTopicRow: db.prepare(`INSERT OR IGNORE INTO topic_row
+        (handoff_id, project_id, topic_key, topic_title, session_id, source_locator, unit_kind, unit_at, content, literals)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+      topicRowsOfTopic: db.prepare(`SELECT seq, handoff_id, project_id, topic_key, topic_title, session_id, source_locator, unit_kind, unit_at, content, literals
+        FROM topic_row WHERE project_id = ? AND topic_key = ? ORDER BY handoff_id DESC, unit_at DESC, seq DESC`),
+      topicRowsOfHandoffs: db.prepare(`SELECT seq, handoff_id, topic_key, topic_title, literals
+        FROM topic_row WHERE handoff_id IN (SELECT value FROM json_each(?)) ORDER BY handoff_id ASC, seq ASC`),
+      topicRowsOfProject: db.prepare(`SELECT seq, handoff_id, topic_key, topic_title, literals
+        FROM topic_row WHERE project_id = ? ORDER BY handoff_id ASC, seq ASC`),
       // Config CRUD
       loadConfig: db.prepare("SELECT value FROM config WHERE key = ?"),
       saveConfig: db.prepare(`INSERT INTO config (key, value) VALUES (?, ?)
@@ -38145,15 +38172,15 @@ var Store = class _Store {
       // Handoff CRUD
       insertHandoff: db.prepare(`INSERT INTO handoff
         (session_id, segment, load_token, created_at, paths_to_keep, summary, next_task,
-         summary_tokens, kept_tokens, discarded_tokens, prepared_at_turn, previous_stats, prepared_stats, search_terms, project_id, bucket_snapshot, transcript_path, keywords)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+         summary_tokens, kept_tokens, discarded_tokens, prepared_at_turn, previous_stats, prepared_stats, search_terms, project_id, bucket_snapshot, transcript_path)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
       // `AND delivered_at IS NULL` makes a DELIVERED handoff's telemetry immutable. `SessionWatcher.prepareHandoff` sends a
       // token it reads as delivered to the insert path without calling this, so changes===0 means the delivery landed
       // between that read and this write, and the call becomes a new handoff (never rewrites bucket_snapshot/hp at a
       // different instant than delivery).
       updateHandoff: db.prepare(`UPDATE handoff SET paths_to_keep = ?, summary = ?, next_task = ?,
          summary_tokens = ?, kept_tokens = ?, discarded_tokens = ?, prepared_at_turn = ?,
-         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?, keywords = ?
+         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?
          WHERE load_token = ? AND delivered_at IS NULL`),
       // Stamp ONLY paths_to_keep (per-entry telemetry back-fill: hp at prepare / hl at load). Keyed by
       // handoff_id so a load-side stamp does not need the token in scope.
@@ -38176,7 +38203,7 @@ var Store = class _Store {
       // reaches its previous epoch. LIMIT 1 is replacement semantics, not a query optimization — when one
       // child session loaded several handoffs, only the newest qualifying delivery is its parent, and
       // the earlier ones' ancestor chains are NOT merged in. Same millisecond breaks by handoff_id.
-      // The row holds the columns the walk and the callers of the edge read, so an ancestor brings neither its summary nor its keyword table; a caller that needs more reads the row by `getHandoff`.
+      // The edge projects only the handoff's identity, creation time and source; callers that need the handoff row use getHandoff.
       findParentDelivery: db.prepare(`SELECT h.handoff_id, h.session_id, h.created_at, h.transcript_path FROM handoff_load AS hl
         JOIN handoff AS h ON h.handoff_id = hl.handoff_id
        WHERE hl.session_id = ? AND hl.loaded_at <= ? AND h.project_id = ?
@@ -38217,8 +38244,11 @@ var Store = class _Store {
       listTurnNotes: db.prepare("SELECT * FROM turn_note WHERE source_session_id = ?"),
       // Sweep (GC)
       expiredSessions: db.prepare("SELECT session_id FROM sessions WHERE updated_at < ? ORDER BY updated_at ASC"),
-      deleteOldHandoffs: db.prepare("DELETE FROM handoff WHERE created_at < ?"),
-      // The sessions the age delete is about to take handoffs from — read before it runs, because once
+      // The handoff with the greatest id is never collected: `handoff_id` is a plain rowid, so the next insert takes the greatest id plus one, and a
+      // collected greatest id would be given to a new handoff, whose topic rows would then carry the collected handoff's.
+      deleteOldHandoffs: db.prepare("DELETE FROM handoff WHERE created_at < ? AND handoff_id <> (SELECT MAX(handoff_id) FROM handoff)"),
+      // The sessions the age delete is about to take handoffs from (the one handoff it keeps may be among them, and its session then keeps its
+      // notes by the rule below) — read before it runs, because once
       // those rows are gone nothing tells a session that just lost its last handoff apart from one that
       // never had a handoff to lose.
       sessionsWithExpiringHandoffs: db.prepare("SELECT DISTINCT session_id FROM handoff WHERE created_at < ?"),
@@ -38765,8 +38795,7 @@ var Store = class _Store {
       deliveredSessionId: r.delivered_session_id,
       loaderVersion: r.loader_version,
       bucketSnapshot: r.bucket_snapshot,
-      transcriptPath: r.transcript_path,
-      keywords: r.keywords
+      transcriptPath: r.transcript_path
     };
   }
   insertHandoff(row) {
@@ -38787,8 +38816,7 @@ var Store = class _Store {
       row.searchTerms ?? null,
       row.projectId ?? null,
       row.bucketSnapshot ?? null,
-      row.transcriptPath ?? null,
-      row.keywords ?? null
+      row.transcriptPath ?? null
     );
     return { handoffId: Number(res.lastInsertRowid) };
   }
@@ -38808,6 +38836,73 @@ var Store = class _Store {
       consumerSegment ?? null
     );
   }
+  // The rows of one registration, written in one transaction; a row of a key the handoff holds already is ignored, the first write staying. `rows`
+  // are `lib/topic-register.js`'s, whose `content` and `literals` are stored as JSON. A failure rolls the group back, the rollback itself best effort, and the error that failed the write is thrown.
+  insertTopicRows(handoffId, rows) {
+    this._db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of rows) {
+        this._stmts.insertTopicRow.run(
+          handoffId,
+          row.projectId ?? null,
+          row.topicKey,
+          row.topicTitle,
+          row.sessionId,
+          row.sourceLocator ?? null,
+          row.unitKind,
+          row.unitAt,
+          JSON.stringify(row.content),
+          JSON.stringify(row.literals)
+        );
+      }
+      this._db.exec("COMMIT");
+    } catch (e) {
+      try {
+        this._db.exec("ROLLBACK");
+      } catch {
+      }
+      throw e;
+    }
+  }
+  // Read rows for a project and title key in descending handoff ID, unit position and write sequence. A null project has no rows.
+  topicRowsOfTopic(projectId, topicKey) {
+    if (projectId == null) return [];
+    return this._stmts.topicRowsOfTopic.all(projectId, topicKey).map((r) => ({
+      seq: r.seq,
+      handoffId: r.handoff_id,
+      projectId: r.project_id,
+      topicKey: r.topic_key,
+      topicTitle: r.topic_title,
+      sessionId: r.session_id,
+      sourceLocator: r.source_locator,
+      unitKind: r.unit_kind,
+      unitAt: r.unit_at,
+      content: JSON.parse(r.content),
+      literals: JSON.parse(r.literals)
+    }));
+  }
+  // Project the topic rows for the supplied handoff IDs, in ascending handoff ID and write order, without reading the handoff rows.
+  topicRowsOfHandoffs(handoffIds) {
+    if (handoffIds.length === 0) return [];
+    return this._stmts.topicRowsOfHandoffs.all(JSON.stringify(handoffIds)).map((r) => ({
+      seq: r.seq,
+      handoffId: r.handoff_id,
+      topicKey: r.topic_key,
+      topicTitle: r.topic_title,
+      literals: JSON.parse(r.literals)
+    }));
+  }
+  // The rows the query reads, those every handoff of the project registered, in the form and the order of `topicRowsOfHandoffs`. A project of none has none, whatever rows hold no project.
+  topicRowsOfProject(projectId) {
+    if (projectId == null) return [];
+    return this._stmts.topicRowsOfProject.all(projectId).map((r) => ({
+      seq: r.seq,
+      handoffId: r.handoff_id,
+      topicKey: r.topic_key,
+      topicTitle: r.topic_title,
+      literals: JSON.parse(r.literals)
+    }));
+  }
   updateHandoff(token, row) {
     const res = this._stmts.updateHandoff.run(
       row.pathsToKeep,
@@ -38822,7 +38917,6 @@ var Store = class _Store {
       row.searchTerms ?? null,
       row.bucketSnapshot ?? null,
       row.transcriptPath ?? null,
-      row.keywords ?? null,
       token
     );
     return res.changes > 0;
@@ -39129,8 +39223,18 @@ function autoEntryOf(facts, nodes) {
   if (at < 0) return null;
   return { seq: nodes[at], owned: !nodes.slice(at + 1).some((seq) => facts.get(seq).marker === "payload") };
 }
+function loggedEntryOf(facts, nodes) {
+  let openedAt = -1;
+  let entryAt = -1;
+  for (const [seq, fact] of facts) {
+    if (fact.epoch && seq > openedAt) openedAt = seq;
+    if (fact.autoEntry && seq > entryAt) entryAt = seq;
+  }
+  if (entryAt < 0 || entryAt < openedAt) return null;
+  return { seq: entryAt, owned: !nodes.some((seq) => seq > entryAt && facts.get(seq).marker === "payload") };
+}
 function autoReadyOf(facts, nodes, isOwn) {
-  const entry = autoEntryOf(facts, nodes);
+  const entry = loggedEntryOf(facts, nodes);
   if (entry === null || !entry.owned) return null;
   const calls = /* @__PURE__ */ new Set();
   let ready = null;
@@ -40462,922 +40566,6 @@ function countsToTokens({ chars, cjk }, ctp) {
   return (chars - cjk) / ctp.ascii + cjk / ctp.cjk;
 }
 
-// lib/dialogue-tool.js
-function stableStringify(value) {
-  if (value === null || value === void 0) return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map((v) => stableStringify(v)).join(",") + "]";
-  if (typeof value === "object") {
-    const pairs = Object.keys(value).sort().map((k) => JSON.stringify(k) + ":" + stableStringify(value[k]));
-    return "{" + pairs.join(",") + "}";
-  }
-  return JSON.stringify(value);
-}
-function serializeResult(result) {
-  if (result == null) return { resultStr: null, encoding: "text" };
-  if (typeof result === "string") return { resultStr: result, encoding: "text" };
-  if (Array.isArray(result)) {
-    const allText = result.every((block) => block && typeof block === "object" && block.type === "text" && typeof block.text === "string");
-    if (allText) return { resultStr: result.map((b) => b.text).join("\n"), encoding: "text" };
-    return { resultStr: stableStringify(result), encoding: "json" };
-  }
-  return { resultStr: stableStringify(result), encoding: "json" };
-}
-
-// lib/turn-history-budget.js
-var HISTORY_TOKEN_BUDGET = 3e3;
-var HISTORY_QUERY_LITERALS = 8;
-var CARRIER_TOKEN_BUDGET = 2e3;
-function safePrefix(text, limit) {
-  let end = Math.min(text.length, limit);
-  const code = text.charCodeAt(end - 1);
-  if (end < text.length && code >= 55296 && code <= 56319) end--;
-  return text.slice(0, end);
-}
-function safeSuffix(text, limit) {
-  let start = Math.max(0, text.length - limit);
-  const code = text.charCodeAt(start);
-  if (start > 0 && code >= 56320 && code <= 57343) start++;
-  return text.slice(start);
-}
-function truncationMarker(originalChars) {
-  return ` [truncated; ${originalChars} chars]`;
-}
-function estimateWireTokens(payload, ctp) {
-  return Math.round(charsToTokens(JSON.stringify(payload), ctp));
-}
-function estimateTextTokens(text, ctp) {
-  return Math.round(charsToTokens(text, ctp));
-}
-var CJK_WEIGHT = DEFAULT_CTP.ascii / DEFAULT_CTP.cjk;
-function lineWeight(line) {
-  const cjk = (line.match(CJK_RE) || []).length;
-  return line.length + (CJK_WEIGHT - 1) * cjk + 1;
-}
-function weightTokens(weight) {
-  return Math.floor(weight / DEFAULT_CTP.ascii);
-}
-function isWithinHistoryBudget(tokens) {
-  return tokens <= HISTORY_TOKEN_BUDGET;
-}
-var CJK_ONE = new RegExp(CJK_RE.source);
-function truncateToTokens(text, tokenLimit, ctp) {
-  let chars = 0, cjk = 0;
-  for (let i = 0; i < text.length; i++) {
-    const isCjk2 = CJK_ONE.test(text[i]);
-    if (countsToTokens({ chars: chars + 1, cjk: cjk + (isCjk2 ? 1 : 0) }, ctp) > tokenLimit) {
-      return safePrefix(text, i);
-    }
-    chars += 1;
-    if (isCjk2) cjk += 1;
-  }
-  return text;
-}
-
-// lib/cue.js
-function cueText(text, width) {
-  const folded = text.replace(/\s+/gu, " ");
-  const half = width / 2;
-  return JSON.stringify(folded.length <= width ? folded : `${safePrefix(folded, half)}\u2026${safeSuffix(folded, half)}`);
-}
-function valuesOf(value, key, found = []) {
-  if (typeof value === "string") found.push(value);
-  else if (typeof value === "number" || typeof value === "boolean") found.push(key === void 0 ? String(value) : `${key} ${value}`);
-  else if (Array.isArray(value)) value.forEach((item) => valuesOf(item, key, found));
-  else if (value !== null && typeof value === "object") Object.entries(value).forEach(([name2, item]) => valuesOf(item, name2, found));
-  return found;
-}
-var outcomeOf = ({ name: name2, failed: failed2 }) => `${name2} \u2192 ${failed2 ? "error" : "ok"}`;
-function writeCall(call, textOf6) {
-  const text = valuesOf(call.args).join(" ").trim();
-  return text === "" ? outcomeOf(call) : `${outcomeOf(call)}: ${textOf6(text)}`;
-}
-function callCueOf(call, width) {
-  return writeCall(call, (text) => cueText(text, width));
-}
-function headCueOf(calls, width) {
-  if (calls.length === 1) return callCueOf(calls[0], width);
-  return cueText(calls.map((call) => writeCall(call, (text) => text)).join("; "), width);
-}
-
-// lib/history-range.js
-var END = String.raw`S\d+(?::\d+)?`;
-var HISTORY_RANGE_PATTERN = new RegExp(String.raw`^(?:${END}(?:-${END})?|S\d+:\d+-\d+)$`);
-var HISTORY_RANGE_WORDS = "`S{k}` a whole session of the lineage, `S{k}:{n}` one log row, `S{k}:{a}-{b}` rows a through b; the two ends may sit in different sessions, as in `S2:880-S6:4063` or `S2-S6`. Every address a history tool prints can be passed here as it is. Omit it to cover the whole lineage.";
-var END_RE = /^S(\d+)(?::(\d+))?$/;
-var ROW_RE = /^\d+$/;
-var parseEnd = (text) => {
-  const [, label, row] = END_RE.exec(text);
-  return { label: `S${Number(label)}`, row: row === void 0 ? null : Number(row) };
-};
-function parseHistoryRange(text) {
-  if (typeof text !== "string" || !HISTORY_RANGE_PATTERN.test(text)) return null;
-  const [head, tail] = text.split("-");
-  const from = parseEnd(head);
-  if (tail === void 0) return { from, to: { ...from } };
-  return { from, to: ROW_RE.test(tail) ? { label: from.label, row: Number(tail) } : parseEnd(tail) };
-}
-var formatAddress = (label, row) => `${label}:${row}`;
-var formatBlockRange = (label, a, b) => `${label}:${a}-${b}`;
-function formatResolvedRange({ from, to }) {
-  if (from.label === to.label && from.row === null && to.row === null) return from.label;
-  if (from.label === to.label && from.row !== null && to.row !== null) {
-    return from.row === to.row ? formatAddress(from.label, from.row) : formatBlockRange(from.label, from.row, to.row);
-  }
-  const end = ({ label, row }) => row === null ? label : formatAddress(label, row);
-  return `${end(from)}-${end(to)}`;
-}
-var addressError = (code, facts) => Object.assign(new Error(code), { code, ...facts });
-async function resolveEnd({ label, row }, entry, sources, intervalOf) {
-  if (row === null) return { label, index: entry.index, row: null };
-  const members = sources.filter((source) => source.sourceLocator === entry.sourceLocator);
-  const intervals = await Promise.all(members.map(intervalOf));
-  const at = intervals.findIndex((interval) => holdsRow(interval, row));
-  if (at < 0) throw addressError("row_unplaced", { label, row, covers: intervals[members.indexOf(entry)].covers });
-  return { label: members[at].label, index: members[at].index, row };
-}
-async function resolveHistoryRange({ from, to }, sources, intervalOf) {
-  const entries = [from, to].map((end) => {
-    const entry = sources.find((source) => source.label === end.label);
-    if (!entry) throw addressError("label_out_of_range", { label: end.label, count: sources.length });
-    return entry;
-  });
-  const resolvedFrom = await resolveEnd(from, entries[0], sources, intervalOf);
-  return { from: resolvedFrom, to: await resolveEnd(to, entries[1], sources, intervalOf) };
-}
-var isRowRange = ({ from, to }) => from.row !== null && to.row !== null;
-var atMost = (a, b) => a.index === b.index ? a.row <= b.row : a.index < b.index;
-var larger = (a, b) => atMost(a, b) ? b : a;
-var smaller = (a, b) => atMost(a, b) ? a : b;
-function rangeMeetsBlock({ from, to }, index, a, b) {
-  const lower = larger({ index: from.index, row: from.row ?? -Infinity }, { index, row: a });
-  const upper = smaller({ index: to.index, row: to.row ?? Infinity }, { index, row: b });
-  return atMost(lower, upper);
-}
-var rangeHoldsRow = (resolved, index, row) => rangeMeetsBlock(resolved, index, row, row);
-
-// lib/history-blocks.js
-var ascending = (a, b) => a - b;
-var NUMBER = /^\d+$/;
-var byAnchor = (a, b) => NUMBER.test(b.anchorUuid) - NUMBER.test(a.anchorUuid) || (NUMBER.test(a.anchorUuid) ? Number(a.anchorUuid) - Number(b.anchorUuid) : a.anchorUuid < b.anchorUuid ? -1 : a.anchorUuid > b.anchorUuid ? 1 : 0);
-var byTime = (a, b) => a.sourceTimestamp - b.sourceTimestamp || byAnchor(a, b);
-var coveringBlock = (blocks, row) => blocks.findLast(({ key, end }) => key <= row && row <= end) ?? null;
-function coveringSweep(blocks, rows) {
-  const stack = [];
-  let next = 0;
-  return rows.map((row) => {
-    while (next < blocks.length && blocks[next].key <= row) stack.push(blocks[next++]);
-    while (stack.length > 0 && stack.at(-1).end < row) stack.pop();
-    return stack.at(-1) ?? null;
-  });
-}
-var viewOf = (entries, userRows = []) => ({
-  blocks: entries.flatMap((entry) => entry.block ? [entry.block] : []),
-  gaps: entries.flatMap((entry) => entry.gap ? [entry.gap] : []),
-  entries,
-  userRows
-});
-function userRowOf(record, row, showUser) {
-  const text = showUser(record.uText);
-  if (text !== record.uText || record.uOriginalChars <= record.uText.length) return { row, text };
-  return { row, text, cutFrom: record.uOriginalChars };
-}
-function describeSlice(read, member, dialogueProjection) {
-  if (!read.readable) return { member, readable: false };
-  const interval = memberRowInterval(read.observations, { createdAt: member.window.through });
-  const rows = projectHistoryRows(dialogueProjection, read.observations.filter((observation) => holdsRow(interval, observation.sourceOrdinal)));
-  const entityAt = /* @__PURE__ */ new Map();
-  for (const entity of rows.entities) if (!entityAt.has(entity.sourceOrdinal)) entityAt.set(entity.sourceOrdinal, entity);
-  return {
-    member,
-    readable: true,
-    interval,
-    ...rows,
-    covers: rows.entities.length === 0 ? null : { from: rows.entities[0].sourceOrdinal, to: rows.lastRow },
-    turnOrdinals: rows.turns.map((turn) => turn.sourceOrdinal).sort(ascending),
-    heads: rows.turns.filter((turn) => turn.classification === "HEAD").map((turn) => ({ row: turn.sourceOrdinal, text: turn.cleanedU, member })).sort((a, b) => a.row - b.row),
-    entityAt
-  };
-}
-function createBlockReader({ store, lineage, dialogueSource, dialogueProjection, carrierRows = false }) {
-  const members = labelHistorySources(lineage);
-  const newestLocator = members.at(-1)?.sourceLocator;
-  const readPlain = createHistoryReader({ dialogueSource, dialogueProjection });
-  const readWithRows = createHistoryReader({ dialogueSource, dialogueProjection }, { carrierRows: true });
-  const unreadable2 = /* @__PURE__ */ new Set();
-  const asked = /* @__PURE__ */ new Set();
-  async function readSource(locator) {
-    const read = await (carrierRows && locator === newestLocator ? readWithRows : readPlain)(locator);
-    if (!read.readable) unreadable2.add(locator);
-    return read;
-  }
-  const showUser = userDisplayOf(store, dialogueProjection);
-  const slices = /* @__PURE__ */ new Map();
-  const sliceOf = (index) => {
-    if (!slices.has(index)) {
-      const member = members[index];
-      slices.set(index, readSource(member.sourceLocator).then((read) => describeSlice(read, member, dialogueProjection)));
-    }
-    return slices.get(index);
-  };
-  function addressed(group, stored, admitted, described) {
-    const ordinals = /* @__PURE__ */ new Map();
-    for (const slice of described) for (const [anchor, row] of slice.ordinals) if (!ordinals.has(anchor)) ordinals.set(anchor, row);
-    const sliceHolding = (row) => described.find((slice) => holdsRow(slice.interval, row));
-    const placed2 = stored.flatMap((record) => ordinals.has(record.anchorUuid) ? [ordinals.get(record.anchorUuid)] : []).sort(ascending);
-    const endOf = (at) => {
-      const { interval, turnOrdinals, lastRow } = sliceHolding(at);
-      return legacySlotEnd(at, placed2.filter((row) => holdsRow(interval, row)), turnOrdinals, lastRow);
-    };
-    const heads = described.flatMap((slice) => slice.heads).sort((a, b) => a.row - b.row);
-    const openingOf = (key) => {
-      if (sliceHolding(key).entityAt.get(key)?.role === "harness") return { kind: "delivered" };
-      const head = heads.findLast(({ row }) => row < key);
-      if (!head) return void 0;
-      return { kind: "continues", address: formatAddress(head.member.label, head.row), cue: cueText(showUser(head.text), SLOT_CUE_CHARS) };
-    };
-    const held = admitted.map((records) => records.filter((record) => ordinals.has(record.anchorUuid)).map((record) => ({ record, at: ordinals.get(record.anchorUuid) })).sort((a, b) => a.at - b.at));
-    const blockMaps = group.map((entry, i) => new Map(held[i].filter(({ record }) => record.note).map(({ record, at }) => {
-      const opening = record.uText === "" ? openingOf(at) : void 0;
-      return [record, {
-        index: entry.index,
-        label: entry.label,
-        key: at,
-        end: record.slotEnd ?? endOf(at),
-        note: record.note,
-        rows: record.uText === "" ? [] : [userRowOf(record, at, showUser)],
-        records: [record],
-        ...opening ? { opening } : {},
-        unavailable: false
-      }];
-    })));
-    const blocks = blockMaps.flatMap((map) => [...map.values()]).sort((a, b) => a.key - b.key);
-    const users = new Map(held.flat().filter(({ record }) => !record.note && record.uText !== "").map(({ record, at }) => [record, at]));
-    const gapOf2 = /* @__PURE__ */ new Map();
-    for (const [record, at] of [...users].sort((a, b) => a[1] - b[1])) {
-      const row = userRowOf(record, at, showUser);
-      const block = coveringBlock(blocks, at);
-      if (block) {
-        block.rows.push(row);
-        block.records.push(record);
-      } else {
-        gapOf2.set(record, row);
-      }
-    }
-    const views = held.map((each, i) => viewOf(each.flatMap(({ record }) => {
-      if (record.note) return [{ block: blockMaps[i].get(record) }];
-      return gapOf2.has(record) ? [{ gap: gapOf2.get(record) }] : [];
-    }), each.filter(({ record }) => record.uText !== "").map(({ at }) => at)));
-    return { byIndex: new Map(group.map((entry, i) => [entry.index, views[i]])), blocks };
-  }
-  function unaddressed(entry, admitted) {
-    return viewOf([...admitted].sort(byTime).flatMap((record) => {
-      if (record.note) {
-        return [{
-          block: {
-            index: entry.index,
-            label: entry.label,
-            key: null,
-            end: null,
-            note: record.note,
-            rows: record.uText === "" ? [] : [userRowOf(record, null, showUser)],
-            records: [record],
-            unavailable: true
-          }
-        }];
-      }
-      return record.uText === "" ? [] : [{ gap: userRowOf(record, null, showUser) }];
-    }));
-  }
-  async function projectGroup(group) {
-    const stored = new Map(group.map(({ sessionId }) => [sessionId, store.listTurnNotes(sessionId)]));
-    const admitted = group.map((entry) => stored.get(entry.sessionId).filter((record) => admitsTurn(entry, record.sourceTimestamp)));
-    const described = admitted.some((records) => records.length > 0) ? await Promise.all(group.map((entry) => sliceOf(entry.index))) : null;
-    if (described === null) return { byIndex: new Map(group.map((entry) => [entry.index, viewOf([])])), blocks: [] };
-    if (described[0].readable && described.some((slice) => slice.ordinals.size > 0)) return addressed(group, [...stored.values()].flat(), admitted, described);
-    return { byIndex: new Map(group.map((entry, i) => [entry.index, unaddressed(entry, admitted[i])])), blocks: [] };
-  }
-  const groups = /* @__PURE__ */ new Map();
-  const groupOf = (index) => {
-    asked.add(index);
-    const { sourceLocator } = members[index];
-    if (!groups.has(sourceLocator)) groups.set(sourceLocator, projectGroup(members.filter((member) => member.sourceLocator === sourceLocator)));
-    return groups.get(sourceLocator);
-  };
-  const blocksOf3 = async (index) => (await groupOf(index)).byIndex.get(index);
-  async function readableSlice(index) {
-    asked.add(index);
-    const slice = await sliceOf(index);
-    if (!slice.readable) throw Object.assign(new Error("source_unreadable"), { code: "source_unreadable", label: members[index].label });
-    return slice;
-  }
-  return {
-    members,
-    blocksOf: blocksOf3,
-    async adjacent(block, step) {
-      const { blocks } = await blocksOf3(block.index);
-      const at = blocks.indexOf(block) + step;
-      if (at >= 0 && at < blocks.length) return blocks[at];
-      for (let index = block.index + step; index >= 0 && index < members.length; index += step) {
-        const { blocks: others } = await blocksOf3(index);
-        if (others.length > 0) return step > 0 ? others[0] : others.at(-1);
-      }
-      return null;
-    },
-    async blockCovering(index, row) {
-      return coveringBlock((await groupOf(index)).blocks, row);
-    },
-    async blocksCovering(index, rows) {
-      return coveringSweep((await groupOf(index)).blocks, rows);
-    },
-    async intervalOf(index) {
-      const { interval, covers } = await readableSlice(index);
-      return { ...interval, covers };
-    },
-    async entitiesOf(index) {
-      return (await readableSlice(index)).entities;
-    },
-    unreadMembers() {
-      return [...asked].filter((index) => unreadable2.has(members[index].sourceLocator)).sort(ascending);
-    },
-    async carrierRows() {
-      return carrierRows ? (await readSource(newestLocator)).carrierRows : [];
-    }
-  };
-}
-
-// lib/turn-tool-recovery.js
-var NO_HANDOFF_LOADED = Object.freeze({
-  error: "no_handoff_loaded",
-  recovery: "This session has no delivered handoff, so there is no lineage to read. Call load_handoff first; the read tools resolve their lineage from that delivery."
-});
-var NO_HANDOFF_MESSAGE = "No handoff is loaded in this session, so there is no history to read.";
-var HISTORY_UNREADABLE_MESSAGE = "The history could not be read this time; each call reads the store and the logs afresh.";
-var labelOutOfRangeMessage = ({ label, count }) => `${label} is not in this lineage; its sessions are S1 to S${count}.`;
-var rowUnplacedMessage = ({ label, row, covers }) => `${formatAddress(label, row)} belongs to no session of this lineage${covers ? `; ${label} covers ${formatBlockRange(label, covers.from, covers.to)}` : ""}.`;
-var INVALID_RANGE_MESSAGE = "range must be S{k}, S{k}:{n} or S{k}:{a}-{b}, as in S7:7520-7671, or two of those joined by a dash, each carrying its own S{k}, as in S2:880-S6:4063 or S2-S6. Row numbers are always written after an S{k}:, and a range that runs to the newest session ends on that session's label.";
-var HISTORY_QUERY_MESSAGE = `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`;
-var GREP_EXCLUSIVE_MESSAGE = "Pass either topic or q, exactly one.";
-var topicNotFoundMessage = ({ topic }) => `${topic} is not a topic of this lineage; history_topics finds topics by query.`;
-var TOPICS_EXCLUSIVE_MESSAGE = "Pass either folder or query, exactly one.";
-var TOPICS_QUERY_MESSAGE = `query takes 1 to ${HISTORY_QUERY_LITERALS} words or phrases, none blank, each short enough to print whole on one row.`;
-var folderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this load; folders are the lines ending in / that the load page and history_topics print.`;
-var FOLDERS_UNLISTED_MESSAGE = "The folders could not be listed this time; history_topics finds topics by query.";
-var UNUSABLE_POSITIONS_MESSAGE = "k must be positions of this lineage: numbers and closed ranges separated by commas, such as 3, 2-5 or 1,4-6, with no spaces and no S prefix, and each number must name a session that has a headline. Take them from the labels of the load reply's lineage, where S2-S5 is 2-5.";
-function withHeadlinesRecovery(result) {
-  if (result?.error === "lineage_headlines_unavailable") {
-    return { ...result, recovery: "Call lineage_headlines again; it reads the store afresh on every call." };
-  }
-  return result;
-}
-function withLoadRecovery(result) {
-  if (result?.error === "handoff_delivery_unavailable") {
-    return { ...result, recovery: "The delivery record could not be written, so this response carries no content. Call load_handoff again with the same token once the store is writable." };
-  }
-  if (result?.history_notes_error) {
-    return { ...result, recovery: "The handoff loaded without its notes and its lineage headlines; the rest of this response is complete. Call history_notes to read the notes." };
-  }
-  if (result?.lineage?.some((entry) => entry.omitted)) {
-    return { ...result, recovery: "The older sessions of the lineage are collapsed into runs marked omitted, each run labelled by its first and last session. lineage_headlines reads the headlines of a run when the next task or what is already in context needs them: pass the run's numbers as k, where S2-S5 is 2-5." };
-  }
-  return result;
-}
-
-// lib/history-render.js
-var physicalLines = (text) => String(text).replace(/\r\n?/g, "\n").split("\n");
-var memberHeader = (label, sourceLabel) => `${label}  ${sourceLabel}`;
-var olderLine = (range) => `older: ${range}`;
-var noNotesLine = (range) => `no notes in ${range}`;
-var CUT_LINE = "cut: more hits not listed; narrow range to list them";
-var unmatchedLiteralsLine = (literals) => `no hit in the rows scanned: ${literals.map((literal) => JSON.stringify(literal)).join(", ")}`;
-var noHitLine = (range) => `no hit in ${range}`;
-var noNoteMentionsLine = (covered) => `no stored note mentions these${covered === null ? "" : `; notes cover ${covered}`}`;
-var noNoteInRangeLine = (range) => `no stored note in ${range} mentions these`;
-var outsideLine = (range) => `outside ${range}:`;
-var notReadLine = (labels2) => `not read: ${labels2.join(", ")}`;
-var KEYWORDS_HEADER = "Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_grep as `topic`, or a line ending in / (a folder of more topics) to history_topics as `folder`.";
-var KEYWORDS_UNLISTED = "Topics settled in earlier sessions could not be listed here this time. When the work needs what one settled and nothing loaded here shows it, find the topic with history_topics by `query` and pass it to history_grep as `topic`.";
-var NO_TOPIC_LINE = "No topic holds these words.";
-var MORE_TOPICS_LINE = "More topics match; more of the words they hold rank them.";
-var renderKeywords = (section) => section.unlisted ? KEYWORDS_UNLISTED : [KEYWORDS_HEADER, ...section.lines].join("\n");
-var OTHERS_FOLDER = "(others)";
-var topicLine = (title) => title.trim().replace(/\s+/g, " ");
-var folderLine = (path) => path.map((name2) => `${name2}/`).join("");
-var blockHeader = (label, { start, end, unavailable }) => unavailable ? `${label} (rows unavailable)` : formatBlockRange(label, start, end);
-var openingLine = (opening) => opening.kind === "delivered" ? "opens on a delivered message" : `continues ${opening.address} U: ${opening.cue}`;
-function rowLines({ address, kind, text, result }) {
-  const named = result === void 0 ? kind : `${kind} (result ${result})`;
-  const prefix = address === null ? `${named}: ` : `${address} ${named}: `;
-  return physicalLines(text).map((line) => prefix + line);
-}
-var noteLines = (note) => physicalLines(note).map((line) => `| ${line}`);
-var isWithinRowCap = (text) => charsToTokens(text, DEFAULT_CTP) <= HISTORY_ROW_TOKENS;
-var stepBack = (text, at) => at >= 2 && /[\uDC00-\uDFFF]/.test(text[at - 1]) && /[\uD800-\uDBFF]/.test(text[at - 2]) ? at - 2 : at - 1;
-var stepForward = (text, at) => at + 2 <= text.length && /[\uD800-\uDBFF]/.test(text[at]) && /[\uDC00-\uDFFF]/.test(text[at + 1]) ? at + 2 : at + 1;
-function windowAround(text, { at, length }, cap) {
-  const fits = (stretch) => charsToTokens(stretch, DEFAULT_CTP) <= cap;
-  let start = at;
-  let end = Math.min(text.length, at + length);
-  for (let grew = true; grew; ) {
-    grew = false;
-    if (start > 0) {
-      const wider = stepBack(text, start);
-      if (fits(text.slice(wider, end))) {
-        start = wider;
-        grew = true;
-      }
-    }
-    if (end < text.length) {
-      const wider = stepForward(text, end);
-      if (fits(text.slice(start, wider))) {
-        end = wider;
-        grew = true;
-      }
-    }
-  }
-  return `${start > 0 ? "\u2026" : ""}${text.slice(start, end)}${end < text.length ? "\u2026" : ""}`;
-}
-function printedText({ text, focus, cutFrom }) {
-  if (cutFrom !== void 0) return text + truncationMarker(cutFrom);
-  if (isWithinRowCap(text)) return text;
-  if (focus) return windowAround(text, focus, HISTORY_ROW_TOKENS);
-  return truncateToTokens(text, HISTORY_ROW_TOKENS, DEFAULT_CTP) + truncationMarker(text.length);
-}
-var printedNote = ({ note, noteFocus }) => noteFocus ? windowAround(note, noteFocus, NOTE_PREVIEW_TOKENS) : note;
-var rowOf3 = (label, row) => rowLines({
-  address: row.row === null ? null : formatAddress(label, row.row),
-  kind: row.kind,
-  text: printedText(row),
-  ...row.result == null ? {} : { result: formatAddress(label, row.result) }
-});
-var byRow = (a, b) => (a.row === null) - (b.row === null) || (a.row ?? 0) - (b.row ?? 0);
-function itemLines(label, item) {
-  if (item.row) return rowOf3(label, item.row);
-  const { block } = item;
-  return [
-    blockHeader(label, block),
-    ...block.opening ? [openingLine(block.opening)] : [],
-    ...[...block.rows].sort(byRow).flatMap((row) => rowOf3(label, row)),
-    ...block.note == null ? [] : noteLines(printedNote(block))
-  ];
-}
-function renderHistory({ members, trailer = [] }) {
-  const parts = members.filter(({ items }) => items.length > 0).flatMap(({ label, sourceLabel, items }) => [
-    memberHeader(label, sourceLabel),
-    ...items.map((item) => itemLines(label, item).join("\n"))
-  ]);
-  if (trailer.length > 0) parts.push(trailer.join("\n"));
-  return parts.join("\n\n");
-}
-
-// lib/history-grep.js
-function foldAscii(s) {
-  let out = "";
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i];
-  }
-  return out;
-}
-function distinctLiterals(literals) {
-  const seen = /* @__PURE__ */ new Set();
-  return literals.filter((literal) => {
-    const key = foldAscii(literal);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-var BODY_KIND = { human: "U", harness: "H", assistant: "A" };
-function textsOf(entity) {
-  if (entity.kind === "body") return [entity.message.text];
-  if (entity.kind === "call") {
-    const texts = [];
-    if (typeof entity.tool.name === "string") texts.push(entity.tool.name);
-    if (entity.tool.input != null) texts.push(stableStringify(entity.tool.input));
-    return texts;
-  }
-  const { resultStr } = serializeResult(entity.tool.result);
-  return resultStr === null ? [] : [resultStr];
-}
-var kindOf = (entity) => entity.kind === "body" ? BODY_KIND[entity.role] : entity.kind === "call" ? "C" : "R";
-function matchIn(text, needles) {
-  const folded = foldAscii(text);
-  const held = [];
-  let best = -1;
-  let bestAt = -1;
-  needles.forEach((needle, index) => {
-    const at = folded.indexOf(needle);
-    if (at < 0) return;
-    held.push(index);
-    if (best < 0 || at < bestAt) {
-      best = index;
-      bestAt = at;
-    }
-  });
-  return { held, best, at: bestAt };
-}
-function rowHitsOf(entities, literals) {
-  const wanted = distinctLiterals(literals);
-  const needles = wanted.map(foldAscii);
-  const rows = /* @__PURE__ */ new Map();
-  for (const entity of entities) {
-    let row = rows.get(entity.sourceOrdinal);
-    if (row === void 0) {
-      row = { hit: null, held: /* @__PURE__ */ new Set() };
-      rows.set(entity.sourceOrdinal, row);
-    }
-    for (const text of textsOf(entity)) {
-      const { held, best, at } = matchIn(text, needles);
-      for (const index of held) row.held.add(index);
-      if (row.hit === null && best >= 0) {
-        row.hit = { ordinal: entity.sourceOrdinal, kind: kindOf(entity), text, at, length: needles[best].length };
-        if (entity.kind === "call" && entity.tool.resultSourceOrdinal != null) row.hit.result = entity.tool.resultSourceOrdinal;
-      }
-    }
-  }
-  const hits = [];
-  for (const { hit, held } of rows.values()) {
-    if (hit !== null) hits.push({ ...hit, literals: wanted.filter((_, index) => held.has(index)) });
-  }
-  return hits;
-}
-var HISTORY_GREP_WORDS = Object.freeze({
-  tool: "Find rows of the log and the notes behind the loaded handoff by literal text, as grep -F -i -n would, or by a settled topic.",
-  q: "Literals to find; a row holding any of them is a hit. Give several short fragments you are sure the log holds word for word rather than one long phrase.",
-  topic: "A topic as the load page or history_topics prints it, instead of q; finds the rows where the topic was settled."
-});
-function queryLiteralsOf(q) {
-  if (typeof q === "string") return queryLiteralsOf([q]);
-  if (!Array.isArray(q) || q.length === 0) return null;
-  if (q.some((literal) => typeof literal !== "string" || literal.trim() === "" || !isWithinRowCap(literal))) return null;
-  const distinct = distinctLiterals(q);
-  return distinct.length > HISTORY_QUERY_LITERALS ? null : distinct;
-}
-function assertHistoryGrepArgs({ topic, q, range }) {
-  if (topic === void 0 === (q === void 0)) throw new Error(GREP_EXCLUSIVE_MESSAGE);
-  if (q !== void 0 && queryLiteralsOf(q) === null) throw new Error(HISTORY_QUERY_MESSAGE);
-  if (range !== void 0 && range !== null && parseHistoryRange(range) === null) throw new Error(INVALID_RANGE_MESSAGE);
-}
-function notePreview(note) {
-  const cut = truncateToTokens(note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP);
-  return cut === note ? note : `${cut}${truncationMarker(note.length)}`;
-}
-var sentinel = (code, facts) => Object.assign(new Error(code), { code, ...facts });
-var userRowOf2 = ({ row, text, cutFrom }) => ({ row, kind: "U", text, ...cutFrom === void 0 ? {} : { cutFrom } });
-function noteHitOf(note, wanted, needles) {
-  const { held, best, at } = matchIn(note, needles);
-  return best < 0 ? null : { text: note, at, length: needles[best].length, literals: held.map((index) => wanted[index]) };
-}
-function withinOf(scope, members) {
-  if (scope?.range) {
-    const { range } = scope;
-    return (hit) => {
-      if (hit.surface === "log") return rangeHoldsRow(range, hit.index, hit.ordinal);
-      const { block } = hit.unit;
-      return block.unavailable ? rangeMeetsBlock(range, hit.index, -Infinity, Infinity) : rangeMeetsBlock(range, hit.index, block.key, block.end);
-    };
-  }
-  if (scope?.blocks) {
-    const chosen = new Set(scope.blocks);
-    const rows = /* @__PURE__ */ new Map();
-    for (const { index, key, end } of scope.blocks) {
-      const { sourceLocator } = members[index];
-      rows.set(sourceLocator, [...rows.get(sourceLocator) ?? [], { key, end }]);
-    }
-    return (hit) => hit.surface === "note" ? chosen.has(hit.unit.block) : rows.get(members[hit.index].sourceLocator)?.some(({ key, end }) => key <= hit.ordinal && hit.ordinal <= end) ?? false;
-  }
-  return () => true;
-}
-function createHistoryScan({ reader, literals }) {
-  const { members } = reader;
-  const wanted = distinctLiterals(literals);
-  const needles = wanted.map(foldAscii);
-  const blockUnits = /* @__PURE__ */ new Map();
-  const unitOf = (block, rank) => {
-    if (!blockUnits.has(block)) blockUnits.set(block, { index: block.index, at: block.key ?? rank, block });
-    return blockUnits.get(block);
-  };
-  async function scanMember(index) {
-    let entities = [];
-    try {
-      entities = await reader.entitiesOf(index);
-    } catch (error) {
-      if (error?.code !== "source_unreadable") throw error;
-    }
-    const rows = rowHitsOf(entities, wanted);
-    const covering = await reader.blocksCovering(index, rows.map(({ ordinal }) => ordinal));
-    const logHits = rows.map((hit, i) => ({
-      ...hit,
-      surface: "log",
-      index,
-      unit: covering[i] === null ? { index, at: hit.ordinal, block: null } : unitOf(covering[i])
-    }));
-    const noteHits = (await reader.blocksOf(index)).blocks.flatMap((block, rank) => {
-      const found = noteHitOf(block.note, wanted, needles);
-      return found === null ? [] : [{ ...found, surface: "note", index, unit: unitOf(block, rank) }];
-    });
-    const hits = [];
-    let next = 0;
-    for (const hit of noteHits) {
-      while (next < logHits.length && logHits[next].ordinal < hit.unit.at) hits.push(logHits[next++]);
-      hits.push(hit);
-    }
-    while (next < logHits.length) hits.push(logHits[next++]);
-    return hits;
-  }
-  const scans = /* @__PURE__ */ new Map();
-  return {
-    literals: wanted,
-    async hitsOf(index, scope = null) {
-      if (!scans.has(index)) scans.set(index, scanMember(index));
-      return (await scans.get(index)).filter(withinOf(scope, members));
-    }
-  };
-}
-async function unitsByLiteral({ reader, scan }) {
-  const units = new Map(scan.literals.map((literal) => [foldAscii(literal), /* @__PURE__ */ new Set()]));
-  for (let index = 0; index < reader.members.length; index++) {
-    for (const hit of await scan.hitsOf(index)) {
-      for (const literal of hit.literals) units.get(foldAscii(literal)).add(hit.unit);
-    }
-  }
-  return units;
-}
-async function grepHistory({
-  store,
-  lineage,
-  literals,
-  range = null,
-  dialogueSource,
-  dialogueProjection,
-  reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection })
-}) {
-  const { members } = reader;
-  const scan = createHistoryScan({ reader, literals });
-  const wanted = scan.literals;
-  const parsed = range === null ? null : parseHistoryRange(range);
-  if (range !== null && parsed === null) throw sentinel("invalid_range");
-  const resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, (member) => reader.intervalOf(member.index));
-  const whole = { from: { index: 0, row: null }, to: { index: members.length - 1, row: null } };
-  const first = resolved ?? whole;
-  async function select({ indexes, scope }) {
-    if (wanted.length === 1) {
-      const found = [];
-      for (const index of [...indexes].reverse()) {
-        if (found.length > HISTORY_GREP_ROWS) break;
-        for (const hit of (await scan.hitsOf(index, scope)).reverse().slice(0, HISTORY_GREP_ROWS + 1 - found.length)) found.push(hit);
-      }
-      return { taken: found.slice(0, HISTORY_GREP_ROWS), cut: found.length > HISTORY_GREP_ROWS, missing: [] };
-    }
-    const everything = [];
-    for (const index of indexes) {
-      for (const hit of await scan.hitsOf(index, scope)) everything.push(hit);
-    }
-    const holding = new Set(everything.flatMap((hit) => hit.literals));
-    const units = [];
-    const ofUnit = /* @__PURE__ */ new Map();
-    for (const hit of everything) {
-      if (!ofUnit.has(hit.unit)) {
-        ofUnit.set(hit.unit, { unit: hit.unit, hits: [] });
-        units.push(ofUnit.get(hit.unit));
-      }
-      ofUnit.get(hit.unit).hits.push(hit);
-    }
-    for (const each of units) each.score = new Set(each.hits.flatMap((hit) => hit.literals)).size;
-    units.sort((a, b) => b.score - a.score || b.unit.index - a.unit.index || b.unit.at - a.unit.at);
-    const taken = units.flatMap((each) => [...each.hits].reverse()).slice(0, HISTORY_GREP_ROWS);
-    return { taken, cut: everything.length > HISTORY_GREP_ROWS, missing: wanted.filter((literal) => !holding.has(literal)) };
-  }
-  const rowOf6 = (hit) => ({ row: hit.ordinal, kind: hit.kind, text: hit.text, focus: { at: hit.at, length: hit.length }, ...hit.result === void 0 ? {} : { result: hit.result } });
-  function itemsOf(taken) {
-    const entries = [];
-    const ofBlock = /* @__PURE__ */ new Map();
-    for (const hit of taken) {
-      const { block } = hit.unit;
-      if (block === null) {
-        entries.push({ index: hit.index, at: hit.ordinal, item: { row: rowOf6(hit) } });
-        continue;
-      }
-      if (!ofBlock.has(block)) {
-        ofBlock.set(block, { index: block.index, at: hit.unit.at, rows: [], note: null });
-        entries.push(ofBlock.get(block));
-      }
-      if (hit.surface === "note") ofBlock.get(block).note = hit;
-      else ofBlock.get(block).rows.push(rowOf6(hit));
-    }
-    for (const [block, entry] of ofBlock) {
-      const spoken = new Set(entry.rows.filter(({ kind }) => kind === "U").map(({ row }) => row));
-      entry.item = {
-        block: {
-          start: block.key,
-          end: block.end,
-          unavailable: block.unavailable,
-          note: entry.note === null ? notePreview(block.note) : block.note,
-          ...entry.note === null ? {} : { noteFocus: { at: entry.note.at, length: entry.note.length } },
-          rows: [...block.rows.filter(({ row }) => !spoken.has(row)).map(userRowOf2), ...entry.rows],
-          ...block.opening ? { opening: block.opening } : {}
-        }
-      };
-    }
-    entries.sort((a, b) => a.index - b.index || a.at - b.at);
-    const grouped = [];
-    for (const { index, item } of entries) {
-      if (grouped.at(-1)?.index !== index) grouped.push({ index, label: members[index].label, sourceLabel: members[index].sourceLabel, items: [] });
-      grouped.at(-1).items.push(item);
-    }
-    return grouped;
-  }
-  const closing = () => {
-    const unread = reader.unreadMembers();
-    return unread.length === 0 ? [] : [notReadLine(unread.map((index) => members[index].label))];
-  };
-  const listed = ({ cut, missing }) => [...cut ? [CUT_LINE] : [], ...missing.length > 0 ? [unmatchedLiteralsLine(missing)] : []];
-  async function widened() {
-    const lower = { index: resolved.from.index, row: resolved.from.row ?? -Infinity };
-    const upper = { index: resolved.to.index, row: resolved.to.row ?? Infinity };
-    if (!atMost(lower, upper)) return null;
-    const usable = async (block, step) => {
-      let each = block;
-      while (each?.unavailable) each = await reader.adjacent(each, step);
-      return each;
-    };
-    const covering = [];
-    for (let index = lower.index; index <= upper.index; index++) {
-      for (const block of (await reader.blocksOf(index)).blocks) {
-        if (!block.unavailable && rangeMeetsBlock(resolved, index, block.key, block.end)) covering.push(block);
-      }
-    }
-    const nearest = async (step) => {
-      for (let index = step < 0 ? lower.index : upper.index; index >= 0 && index < members.length; index += step) {
-        const blocks2 = (await reader.blocksOf(index)).blocks.filter((block) => !block.unavailable && (step < 0 ? atMost({ index, row: block.end }, { index: lower.index, row: lower.row - 1 }) || index < lower.index : atMost({ index: upper.index, row: upper.row + 1 }, { index, row: block.key }) || index > upper.index));
-        if (blocks2.length > 0) return step < 0 ? blocks2.at(-1) : blocks2[0];
-      }
-      return null;
-    };
-    const run = async (start, step) => {
-      const out = [];
-      let each = await usable(start, step);
-      while (each) {
-        out.push(each);
-        if (out.length >= HISTORY_GREP_NEIGHBOR_BLOCKS) break;
-        each = await usable(await reader.adjacent(each, step), step);
-      }
-      return out;
-    };
-    const before = await run(covering.length > 0 ? await reader.adjacent(covering[0], -1) : await nearest(-1), -1);
-    const after = await run(covering.length > 0 ? await reader.adjacent(covering.at(-1), 1) : await nearest(1), 1);
-    const blocks = [...before.reverse(), ...covering, ...after];
-    if (blocks.length === 0) return null;
-    const locators = new Set(blocks.map(({ index }) => members[index].sourceLocator));
-    return { indexes: members.flatMap((member) => locators.has(member.sourceLocator) ? [member.index] : []), scope: { blocks } };
-  }
-  const main = await select({
-    indexes: members.slice(first.from.index, first.to.index + 1).map((member) => member.index),
-    scope: { range: first }
-  });
-  if (main.taken.length > 0) return renderHistory({ members: itemsOf(main.taken), trailer: [...listed(main), ...closing()] });
-  const lineageRange = formatResolvedRange({ from: { label: members[0].label, row: null }, to: { label: members.at(-1).label, row: null } });
-  const missed = noHitLine(range ?? lineageRange);
-  const wider = resolved === null ? null : await widened();
-  const outside = wider === null ? null : await select(wider);
-  if (outside === null || outside.taken.length === 0) return renderHistory({ members: [], trailer: [missed, ...closing()] });
-  return `${[missed, outsideLine(range)].join("\n")}
-
-${renderHistory({ members: itemsOf(outside.taken), trailer: [...listed(outside), ...closing()] })}`;
-}
-
-// lib/handoff-keywords.js
-var KEYWORD_REASONS = Object.freeze({
-  notFound: "not found as written; copy it exactly from where it was printed",
-  tooCommon: "found in too many places; use a longer or rarer fragment",
-  lineBreak: "contains a line break; use one line of it",
-  tooLong: "longer than one row; use a shorter fragment",
-  blank: "empty",
-  shape: "not a { topic, literals } item",
-  topicNotStored: "no literal of this topic was kept, so the topic was not stored",
-  notArray: "keywords is not an array of { topic, literals } items"
-});
-var ARRAY_WORDS = "Keywords mark what this segment settled that a later session may need again and no file holds: a figure found, a standard or property set, a direction rejected, a term coined, a verbal authorization. Leave out commits, files, plans and progress. Pass none when nothing qualifies. Earlier handoffs' keywords carry over on their own; pass only new topics and new literals. A rejected literal may be resubmitted with the load_token, or left out.";
-var TOPIC_WORDS = "The matter its literals settle, named in words that read without this conversation; or a topic as the load page or history_topics prints it, to add to it.";
-var LITERALS_WORDS = "Short strings copied exactly as the conversation printed them, distinctive enough to turn up only where it was settled: a figure, a term, the user's own phrase, the decisive fragment of an error.";
-var KEYWORDS_WORDS = Object.freeze({
-  keywords: `${ARRAY_WORDS} Pass an array of { topic, literals } objects. topic: ${TOPIC_WORDS} literals: an array of strings. ${LITERALS_WORDS}`
-});
-var keywordTopicKey = (topic) => foldAscii(topic.trim()).replace(/\s+/g, " ");
-var isObject6 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-function literalRefusal(literal) {
-  if (literal.trim() === "") return KEYWORD_REASONS.blank;
-  if (/[\r\n]/.test(literal)) return KEYWORD_REASONS.lineBreak;
-  return isWithinRowCap(literal) ? null : KEYWORD_REASONS.tooLong;
-}
-function receiveKeywords(keywords, base) {
-  if (keywords === void 0) return { items: [], pending: [] };
-  if (!Array.isArray(keywords)) return { items: [{ refusal: { reason: KEYWORD_REASONS.notArray } }], pending: [] };
-  const seen = /* @__PURE__ */ new Map();
-  for (const { topic, literals } of base) {
-    const key = keywordTopicKey(topic);
-    if (!seen.has(key)) seen.set(key, /* @__PURE__ */ new Set());
-    for (const literal of literals) seen.get(key).add(foldAscii(literal));
-  }
-  const pending = [];
-  const asked = /* @__PURE__ */ new Set();
-  const items = keywords.map((item) => {
-    if (!isObject6(item) || typeof item.topic !== "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
-    const { topic } = item;
-    const list = typeof item.literals === "string" ? [item.literals] : item.literals;
-    if (!Array.isArray(list)) return { refusal: { topic, reason: KEYWORD_REASONS.shape } };
-    const key = keywordTopicKey(topic);
-    if (!seen.has(key)) seen.set(key, /* @__PURE__ */ new Set());
-    const entries = [];
-    for (const literal of list) {
-      if (typeof literal !== "string") {
-        entries.push({ refusal: { topic, literal, reason: KEYWORD_REASONS.shape } });
-        continue;
-      }
-      const folded = foldAscii(literal);
-      if (seen.get(key).has(folded)) continue;
-      seen.get(key).add(folded);
-      const reason = literalRefusal(literal);
-      if (reason !== null) {
-        entries.push({ refusal: { topic, literal, reason } });
-        continue;
-      }
-      entries.push({ literal });
-      if (!asked.has(folded)) {
-        asked.add(folded);
-        pending.push(literal);
-      }
-    }
-    return { topic, key, entries };
-  });
-  return { items, pending };
-}
-function settleKeywords(base, { items }, reasonOf2) {
-  const table = base.map(({ topic, literals }) => ({ topic, literals: [...literals] }));
-  const byKey = /* @__PURE__ */ new Map();
-  for (const entry of table) if (!byKey.has(keywordTopicKey(entry.topic))) byKey.set(keywordTopicKey(entry.topic), entry);
-  const outcomes = [];
-  let added = 0;
-  for (const item of items) {
-    if (item.refusal) {
-      outcomes.push({ refused: [item.refusal] });
-      continue;
-    }
-    const refused2 = [];
-    let target = byKey.get(item.key);
-    const literals = target ? target.literals : [];
-    for (const entry of item.entries) {
-      if (entry.refusal) {
-        refused2.push(entry.refusal);
-        continue;
-      }
-      const reason = reasonOf2(entry.literal);
-      if (reason !== null) {
-        refused2.push({ topic: item.topic, literal: entry.literal, reason });
-        continue;
-      }
-      literals.push(entry.literal);
-      added += 1;
-      if (target === void 0) {
-        target = { topic: item.topic, literals };
-        table.push(target);
-        byKey.set(item.key, target);
-      }
-    }
-    outcomes.push({ refused: refused2, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
-  }
-  const rejected = [];
-  const announced = /* @__PURE__ */ new Set();
-  for (const { refused: refused2, key, topic, sent } of outcomes) {
-    rejected.push(...refused2);
-    if (sent && !byKey.has(key) && !announced.has(key)) {
-      announced.add(key);
-      rejected.push({ topic, reason: KEYWORD_REASONS.topicNotStored });
-    }
-  }
-  return { table, added, rejected };
-}
-async function proveKeywords({ reader, literals }) {
-  const places = await unitsByLiteral({ reader, scan: createHistoryScan({ reader, literals }) });
-  return (literal) => {
-    const { size } = places.get(foldAscii(literal));
-    if (size === 0) return KEYWORD_REASONS.notFound;
-    return size > KEYWORD_MAX_UNITS ? KEYWORD_REASONS.tooCommon : null;
-  };
-}
-function readKeywords(stored) {
-  if (typeof stored !== "string" || stored === "") return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(stored);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  return parsed.flatMap((entry) => isObject6(entry) && typeof entry.topic === "string" && Array.isArray(entry.literals) ? [{ topic: entry.topic, literals: entry.literals.filter((literal) => typeof literal === "string") }] : []);
-}
-var writeKeywords = (table) => table.length === 0 ? null : JSON.stringify(table);
-
 // lib/handoff.js
 var STOP_WORDS = /* @__PURE__ */ new Set([
   "the",
@@ -42038,8 +41226,7 @@ function createHandoffComposition({
       summary: stored.summary,
       nextTask: stored.nextTask,
       summaryTokens: stored.summaryTokens,
-      searchTerms: stored.searchTerms,
-      keywords: stored.keywords
+      searchTerms: stored.searchTerms
     };
     if (summary != null || nextTask != null) {
       const effective = {
@@ -42114,8 +41301,6 @@ function createHandoffComposition({
     };
     if (row.projectId) out.project_dir = row.projectId;
     if (skills) out.skills_to_keep = skills;
-    const keywords = readKeywords(row.keywords);
-    if (keywords.length > 0) out.keywords = keywords;
     if (row.nextTask) out.next_task = row.nextTask;
     return out;
   }
@@ -42150,6 +41335,103 @@ function createHandoffComposition({
     stampLoadHashes,
     countFileLinesBounded
   };
+}
+
+// lib/dialogue-tool.js
+function stableStringify(value) {
+  if (value === null || value === void 0) return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map((v) => stableStringify(v)).join(",") + "]";
+  if (typeof value === "object") {
+    const pairs = Object.keys(value).sort().map((k) => JSON.stringify(k) + ":" + stableStringify(value[k]));
+    return "{" + pairs.join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+function serializeResult(result) {
+  if (result == null) return { resultStr: null, encoding: "text" };
+  if (typeof result === "string") return { resultStr: result, encoding: "text" };
+  if (Array.isArray(result)) {
+    const allText = result.every((block) => block && typeof block === "object" && block.type === "text" && typeof block.text === "string");
+    if (allText) return { resultStr: result.map((b) => b.text).join("\n"), encoding: "text" };
+    return { resultStr: stableStringify(result), encoding: "json" };
+  }
+  return { resultStr: stableStringify(result), encoding: "json" };
+}
+
+// lib/turn-history-budget.js
+var HISTORY_TOKEN_BUDGET = 3e3;
+var HISTORY_QUERY_LITERALS = 8;
+var CARRIER_TOKEN_BUDGET = 2e3;
+function safePrefix(text, limit) {
+  let end = Math.min(text.length, limit);
+  const code = text.charCodeAt(end - 1);
+  if (end < text.length && code >= 55296 && code <= 56319) end--;
+  return text.slice(0, end);
+}
+function safeSuffix(text, limit) {
+  let start = Math.max(0, text.length - limit);
+  const code = text.charCodeAt(start);
+  if (start > 0 && code >= 56320 && code <= 57343) start++;
+  return text.slice(start);
+}
+function truncationMarker(originalChars) {
+  return ` [truncated; ${originalChars} chars]`;
+}
+function estimateWireTokens(payload, ctp) {
+  return Math.round(charsToTokens(JSON.stringify(payload), ctp));
+}
+function estimateTextTokens(text, ctp) {
+  return Math.round(charsToTokens(text, ctp));
+}
+var CJK_WEIGHT = DEFAULT_CTP.ascii / DEFAULT_CTP.cjk;
+function lineWeight(line) {
+  const cjk = (line.match(CJK_RE) || []).length;
+  return line.length + (CJK_WEIGHT - 1) * cjk + 1;
+}
+function weightTokens(weight) {
+  return Math.floor(weight / DEFAULT_CTP.ascii);
+}
+function isWithinHistoryBudget(tokens) {
+  return tokens <= HISTORY_TOKEN_BUDGET;
+}
+var CJK_ONE = new RegExp(CJK_RE.source);
+function truncateToTokens(text, tokenLimit, ctp) {
+  let chars = 0, cjk = 0;
+  for (let i = 0; i < text.length; i++) {
+    const isCjk2 = CJK_ONE.test(text[i]);
+    if (countsToTokens({ chars: chars + 1, cjk: cjk + (isCjk2 ? 1 : 0) }, ctp) > tokenLimit) {
+      return safePrefix(text, i);
+    }
+    chars += 1;
+    if (isCjk2) cjk += 1;
+  }
+  return text;
+}
+
+// lib/cue.js
+function cueText(text, width) {
+  const folded = text.replace(/\s+/gu, " ");
+  const half = width / 2;
+  return JSON.stringify(folded.length <= width ? folded : `${safePrefix(folded, half)}\u2026${safeSuffix(folded, half)}`);
+}
+function valuesOf(value, key, found = []) {
+  if (typeof value === "string") found.push(value);
+  else if (typeof value === "number" || typeof value === "boolean") found.push(key === void 0 ? String(value) : `${key} ${value}`);
+  else if (Array.isArray(value)) value.forEach((item) => valuesOf(item, key, found));
+  else if (value !== null && typeof value === "object") Object.entries(value).forEach(([name2, item]) => valuesOf(item, name2, found));
+  return found;
+}
+var outcomeOf = ({ name: name2, failed: failed2 }) => `${name2} \u2192 ${failed2 ? "error" : "ok"}`;
+function writeCall(call, textOf6) {
+  const text = valuesOf(call.args).join(" ").trim();
+  return text === "" ? outcomeOf(call) : `${outcomeOf(call)}: ${textOf6(text)}`;
+}
+function callCueOf(call, width) {
+  return writeCall(call, (text) => cueText(text, width));
+}
+function headCueOf(calls, width) {
+  if (calls.length === 1) return callCueOf(calls[0], width);
+  return cueText(calls.map((call) => writeCall(call, (text) => text)).join("; "), width);
 }
 
 // lib/slot-partition.js
@@ -42359,13 +41641,13 @@ function groupSlots(lines, rules, { entities, stored = [], sealed = [], params =
       cue: own2.length === 0 || sealedRows.has(key) ? null : mainCallCue(own2[0], own2.filter((entity) => entity.kind === "call"), cueChars)
     };
   };
-  const slotOf = (key, end, head, tier, frozen) => ({
+  const slotOf = (key, end, head, tier, frozen2) => ({
     key,
     end,
     entities: [],
     head,
     tier,
-    frozen,
+    frozen: frozen2,
     sealedHead: head.kind !== "user" && sealedRows.has(head.sourceOrdinal)
   });
   const placed2 = stored.filter((record) => record.sourceOrdinal != null).sort((a, b) => a.sourceOrdinal - b.sourceOrdinal);
@@ -42536,7 +41818,7 @@ function parseNoteSections(text, slotKeys) {
   return { sections, issues };
 }
 function snapshotDigest({ turns, slots, entities }) {
-  const rowOf6 = (entity) => {
+  const rowOf7 = (entity) => {
     const row = { o: entity.sourceOrdinal, a: entity.sourceEntryId };
     if (entity.kind === "body") return { ...row, k: "v", r: entity.role, x: entity.message.text };
     if (entity.kind === "call") return { ...row, k: "t", n: entity.tool.name, p: entity.tool.resourceKeys };
@@ -42545,7 +41827,7 @@ function snapshotDigest({ turns, slots, entities }) {
   const canonical = {
     turns: turns.map((turn) => ({ t: turn.sourceOrdinal, anchor: turn.sourceEntryId, ts: turn.timestamp, u: turn.cleanedU })),
     slots: slots.map((slot) => ({ key: slot.key, end: slot.end })),
-    rows: entities.map(rowOf6)
+    rows: entities.map(rowOf7)
   };
   return createHash2("sha256").update(stableStringify(canonical)).digest("hex");
 }
@@ -42691,6 +41973,815 @@ function forNewHandoff({ store, projectId, sessionId, sourceLocator, createdAt }
   const ancestors = parent ? chainFrom(store, projectId, parent).reverse() : [];
   const segment = { handoffId: null, sessionId, transcriptPath: sourceLocator, createdAt };
   return { parent, lineage: entriesOf([...ancestors, segment]) };
+}
+
+// lib/history-range.js
+var END = String.raw`S\d+(?::\d+)?`;
+var HISTORY_RANGE_PATTERN = new RegExp(String.raw`^(?:${END}(?:-${END})?|S\d+:\d+-\d+)$`);
+var HISTORY_RANGE_WORDS = "`S{k}` a whole session of the lineage, `S{k}:{n}` one log row, `S{k}:{a}-{b}` rows a through b; the two ends may sit in different sessions, as in `S2:880-S6:4063` or `S2-S6`. Every address a history tool prints can be passed here as it is. Omit it to cover the whole lineage.";
+var END_RE = /^S(\d+)(?::(\d+))?$/;
+var ROW_RE = /^\d+$/;
+var parseEnd = (text) => {
+  const [, label, row] = END_RE.exec(text);
+  return { label: `S${Number(label)}`, row: row === void 0 ? null : Number(row) };
+};
+function parseHistoryRange(text) {
+  if (typeof text !== "string" || !HISTORY_RANGE_PATTERN.test(text)) return null;
+  const [head, tail] = text.split("-");
+  const from = parseEnd(head);
+  if (tail === void 0) return { from, to: { ...from } };
+  return { from, to: ROW_RE.test(tail) ? { label: from.label, row: Number(tail) } : parseEnd(tail) };
+}
+var formatAddress = (label, row) => `${label}:${row}`;
+var formatBlockRange = (label, a, b) => `${label}:${a}-${b}`;
+function formatResolvedRange({ from, to }) {
+  if (from.label === to.label && from.row === null && to.row === null) return from.label;
+  if (from.label === to.label && from.row !== null && to.row !== null) {
+    return from.row === to.row ? formatAddress(from.label, from.row) : formatBlockRange(from.label, from.row, to.row);
+  }
+  const end = ({ label, row }) => row === null ? label : formatAddress(label, row);
+  return `${end(from)}-${end(to)}`;
+}
+var addressError = (code, facts) => Object.assign(new Error(code), { code, ...facts });
+async function resolveEnd({ label, row }, entry, sources, intervalOf) {
+  if (row === null) return { label, index: entry.index, row: null };
+  const members = sources.filter((source) => source.sourceLocator === entry.sourceLocator);
+  const intervals = await Promise.all(members.map(intervalOf));
+  const at = intervals.findIndex((interval) => holdsRow(interval, row));
+  if (at < 0) throw addressError("row_unplaced", { label, row, covers: intervals[members.indexOf(entry)].covers });
+  return { label: members[at].label, index: members[at].index, row };
+}
+async function resolveHistoryRange({ from, to }, sources, intervalOf) {
+  const entries = [from, to].map((end) => {
+    const entry = sources.find((source) => source.label === end.label);
+    if (!entry) throw addressError("label_out_of_range", { label: end.label, count: sources.length });
+    return entry;
+  });
+  const resolvedFrom = await resolveEnd(from, entries[0], sources, intervalOf);
+  return { from: resolvedFrom, to: await resolveEnd(to, entries[1], sources, intervalOf) };
+}
+var isRowRange = ({ from, to }) => from.row !== null && to.row !== null;
+var atMost = (a, b) => a.index === b.index ? a.row <= b.row : a.index < b.index;
+var larger = (a, b) => atMost(a, b) ? b : a;
+var smaller = (a, b) => atMost(a, b) ? a : b;
+function rangeMeetsBlock({ from, to }, index, a, b) {
+  const lower = larger({ index: from.index, row: from.row ?? -Infinity }, { index, row: a });
+  const upper = smaller({ index: to.index, row: to.row ?? Infinity }, { index, row: b });
+  return atMost(lower, upper);
+}
+var rangeHoldsRow = (resolved, index, row) => rangeMeetsBlock(resolved, index, row, row);
+
+// lib/history-blocks.js
+var ascending = (a, b) => a - b;
+var NUMBER = /^\d+$/;
+var byAnchor = (a, b) => NUMBER.test(b.anchorUuid) - NUMBER.test(a.anchorUuid) || (NUMBER.test(a.anchorUuid) ? Number(a.anchorUuid) - Number(b.anchorUuid) : a.anchorUuid < b.anchorUuid ? -1 : a.anchorUuid > b.anchorUuid ? 1 : 0);
+var byTime = (a, b) => a.sourceTimestamp - b.sourceTimestamp || byAnchor(a, b);
+var coveringBlock = (blocks, row) => blocks.findLast(({ key, end }) => key <= row && row <= end) ?? null;
+function coveringSweep(blocks, rows) {
+  const stack = [];
+  let next = 0;
+  return rows.map((row) => {
+    while (next < blocks.length && blocks[next].key <= row) stack.push(blocks[next++]);
+    while (stack.length > 0 && stack.at(-1).end < row) stack.pop();
+    return stack.at(-1) ?? null;
+  });
+}
+var viewOf = (entries, userRows = []) => ({
+  blocks: entries.flatMap((entry) => entry.block ? [entry.block] : []),
+  gaps: entries.flatMap((entry) => entry.gap ? [entry.gap] : []),
+  entries,
+  userRows
+});
+function userRowOf(record, row, showUser) {
+  const text = showUser(record.uText);
+  if (text !== record.uText || record.uOriginalChars <= record.uText.length) return { row, text };
+  return { row, text, cutFrom: record.uOriginalChars };
+}
+function describeSlice(read, member, dialogueProjection) {
+  if (!read.readable) return { member, readable: false };
+  const interval = memberRowInterval(read.observations, { createdAt: member.window.through });
+  const rows = projectHistoryRows(dialogueProjection, read.observations.filter((observation) => holdsRow(interval, observation.sourceOrdinal)));
+  const entityAt = /* @__PURE__ */ new Map();
+  for (const entity of rows.entities) if (!entityAt.has(entity.sourceOrdinal)) entityAt.set(entity.sourceOrdinal, entity);
+  return {
+    member,
+    readable: true,
+    interval,
+    ...rows,
+    covers: rows.entities.length === 0 ? null : { from: rows.entities[0].sourceOrdinal, to: rows.lastRow },
+    turnOrdinals: rows.turns.map((turn) => turn.sourceOrdinal).sort(ascending),
+    heads: rows.turns.filter((turn) => turn.classification === "HEAD").map((turn) => ({ row: turn.sourceOrdinal, text: turn.cleanedU, member })).sort((a, b) => a.row - b.row),
+    entityAt
+  };
+}
+function createBlockReader({ store, lineage, dialogueSource, dialogueProjection, carrierRows = false }) {
+  const members = labelHistorySources(lineage);
+  const newestLocator = members.at(-1)?.sourceLocator;
+  const readPlain = createHistoryReader({ dialogueSource, dialogueProjection });
+  const readWithRows = createHistoryReader({ dialogueSource, dialogueProjection }, { carrierRows: true });
+  const unreadable2 = /* @__PURE__ */ new Set();
+  const asked = /* @__PURE__ */ new Set();
+  async function readSource(locator) {
+    const read = await (carrierRows && locator === newestLocator ? readWithRows : readPlain)(locator);
+    if (!read.readable) unreadable2.add(locator);
+    return read;
+  }
+  const showUser = userDisplayOf(store, dialogueProjection);
+  const slices = /* @__PURE__ */ new Map();
+  const sliceOf = (index) => {
+    if (!slices.has(index)) {
+      const member = members[index];
+      slices.set(index, readSource(member.sourceLocator).then((read) => describeSlice(read, member, dialogueProjection)));
+    }
+    return slices.get(index);
+  };
+  function addressed(group, stored, admitted, described) {
+    const ordinals = /* @__PURE__ */ new Map();
+    for (const slice of described) for (const [anchor, row] of slice.ordinals) if (!ordinals.has(anchor)) ordinals.set(anchor, row);
+    const sliceHolding = (row) => described.find((slice) => holdsRow(slice.interval, row));
+    const placed2 = stored.flatMap((record) => ordinals.has(record.anchorUuid) ? [ordinals.get(record.anchorUuid)] : []).sort(ascending);
+    const endOf = (at) => {
+      const { interval, turnOrdinals, lastRow } = sliceHolding(at);
+      return legacySlotEnd(at, placed2.filter((row) => holdsRow(interval, row)), turnOrdinals, lastRow);
+    };
+    const heads = described.flatMap((slice) => slice.heads).sort((a, b) => a.row - b.row);
+    const openingOf = (key) => {
+      if (sliceHolding(key).entityAt.get(key)?.role === "harness") return { kind: "delivered" };
+      const head = heads.findLast(({ row }) => row < key);
+      if (!head) return void 0;
+      return { kind: "continues", address: formatAddress(head.member.label, head.row), row: head.row, cue: cueText(showUser(head.text), SLOT_CUE_CHARS) };
+    };
+    const held = admitted.map((records) => records.filter((record) => ordinals.has(record.anchorUuid)).map((record) => ({ record, at: ordinals.get(record.anchorUuid) })).sort((a, b) => a.at - b.at));
+    const blockMaps = group.map((entry, i) => new Map(held[i].filter(({ record }) => record.note).map(({ record, at }) => {
+      const opening = record.uText === "" ? openingOf(at) : void 0;
+      return [record, {
+        index: entry.index,
+        label: entry.label,
+        key: at,
+        end: record.slotEnd ?? endOf(at),
+        note: record.note,
+        rows: record.uText === "" ? [] : [userRowOf(record, at, showUser)],
+        records: [record],
+        ...opening ? { opening } : {},
+        unavailable: false
+      }];
+    })));
+    const blocks = blockMaps.flatMap((map) => [...map.values()]).sort((a, b) => a.key - b.key);
+    const users = new Map(held.flat().filter(({ record }) => !record.note && record.uText !== "").map(({ record, at }) => [record, at]));
+    const gapOf2 = /* @__PURE__ */ new Map();
+    for (const [record, at] of [...users].sort((a, b) => a[1] - b[1])) {
+      const row = userRowOf(record, at, showUser);
+      const block = coveringBlock(blocks, at);
+      if (block) {
+        block.rows.push(row);
+        block.records.push(record);
+      } else {
+        gapOf2.set(record, row);
+      }
+    }
+    const views = held.map((each, i) => viewOf(each.flatMap(({ record }) => {
+      if (record.note) return [{ block: blockMaps[i].get(record) }];
+      return gapOf2.has(record) ? [{ gap: gapOf2.get(record) }] : [];
+    }), each.filter(({ record }) => record.uText !== "").map(({ at }) => at)));
+    return { byIndex: new Map(group.map((entry, i) => [entry.index, views[i]])), blocks };
+  }
+  function unaddressed2(entry, admitted) {
+    return viewOf([...admitted].sort(byTime).flatMap((record) => {
+      if (record.note) {
+        return [{
+          block: {
+            index: entry.index,
+            label: entry.label,
+            key: null,
+            end: null,
+            note: record.note,
+            rows: record.uText === "" ? [] : [userRowOf(record, null, showUser)],
+            records: [record],
+            unavailable: true
+          }
+        }];
+      }
+      return record.uText === "" ? [] : [{ gap: userRowOf(record, null, showUser) }];
+    }));
+  }
+  async function projectGroup(group) {
+    const stored = new Map(group.map(({ sessionId }) => [sessionId, store.listTurnNotes(sessionId)]));
+    const admitted = group.map((entry) => stored.get(entry.sessionId).filter((record) => admitsTurn(entry, record.sourceTimestamp)));
+    const described = admitted.some((records) => records.length > 0) ? await Promise.all(group.map((entry) => sliceOf(entry.index))) : null;
+    if (described === null) return { byIndex: new Map(group.map((entry) => [entry.index, viewOf([])])), blocks: [] };
+    if (described[0].readable && described.some((slice) => slice.ordinals.size > 0)) return addressed(group, [...stored.values()].flat(), admitted, described);
+    return { byIndex: new Map(group.map((entry, i) => [entry.index, unaddressed2(entry, admitted[i])])), blocks: [] };
+  }
+  const groups = /* @__PURE__ */ new Map();
+  const groupOf = (index) => {
+    asked.add(index);
+    const { sourceLocator } = members[index];
+    if (!groups.has(sourceLocator)) groups.set(sourceLocator, projectGroup(members.filter((member) => member.sourceLocator === sourceLocator)));
+    return groups.get(sourceLocator);
+  };
+  const blocksOf3 = async (index) => (await groupOf(index)).byIndex.get(index);
+  async function readableSlice(index) {
+    asked.add(index);
+    const slice = await sliceOf(index);
+    if (!slice.readable) throw Object.assign(new Error("source_unreadable"), { code: "source_unreadable", label: members[index].label });
+    return slice;
+  }
+  return {
+    members,
+    blocksOf: blocksOf3,
+    async adjacent(block, step) {
+      const { blocks } = await blocksOf3(block.index);
+      const at = blocks.indexOf(block) + step;
+      if (at >= 0 && at < blocks.length) return blocks[at];
+      for (let index = block.index + step; index >= 0 && index < members.length; index += step) {
+        const { blocks: others } = await blocksOf3(index);
+        if (others.length > 0) return step > 0 ? others[0] : others.at(-1);
+      }
+      return null;
+    },
+    async blockCovering(index, row) {
+      return coveringBlock((await groupOf(index)).blocks, row);
+    },
+    async blocksCovering(index, rows) {
+      return coveringSweep((await groupOf(index)).blocks, rows);
+    },
+    async intervalOf(index) {
+      const { interval, covers } = await readableSlice(index);
+      return { ...interval, covers };
+    },
+    async entitiesOf(index) {
+      return (await readableSlice(index)).entities;
+    },
+    unreadMembers() {
+      return [...asked].filter((index) => unreadable2.has(members[index].sourceLocator)).sort(ascending);
+    },
+    async carrierRows() {
+      return carrierRows ? (await readSource(newestLocator)).carrierRows : [];
+    }
+  };
+}
+
+// lib/history-render.js
+var physicalLines = (text) => String(text).replace(/\r\n?/g, "\n").split("\n");
+var memberHeader = (label, sourceLabel) => sourceLabel === "" ? label : `${label}  ${sourceLabel}`;
+var olderLine = (range) => `older: ${range}`;
+var noNotesLine = (range) => `no notes in ${range}`;
+var CUT_LINE = "cut: more hits not listed; narrow range to list them";
+var unmatchedLiteralsLine = (literals) => `no hit in the rows scanned: ${literals.map((literal) => JSON.stringify(literal)).join(", ")}`;
+var noHitLine = (range) => `no hit in ${range}`;
+var noNoteMentionsLine = (covered) => `no stored note mentions these${covered === null ? "" : `; notes cover ${covered}`}`;
+var noNoteInRangeLine = (range) => `no stored note in ${range} mentions these`;
+var outsideLine = (range) => `outside ${range}:`;
+var notReadLine = (labels2) => `not read: ${labels2.join(", ")}`;
+var KEYWORDS_HEADER = "Topics settled in earlier sessions. When the work needs what one settled and nothing loaded here shows it, pass the topic to history_topics as `topic`, or a line ending in / (a folder of more topics) as `folder`.";
+var KEYWORDS_UNLISTED = "Topics settled in earlier sessions could not be listed here this time. When the work needs what one settled and nothing loaded here shows it, find the topic with history_topics by `query` and pass it back as `topic`.";
+var TOPIC_OUTSIDE_LINE = "Rows addressed S{k}:{n} are of the history behind the loaded handoff; rows addressed L{k}:{n} are of other work in this project, row {n} of the log its L{k} header names.";
+var NO_TOPIC_LINE = "No topic holds these words.";
+var QUERY_OPEN_LINE = "Open a folder by passing it as folder with the same query.";
+var renderKeywords = (section) => section.unlisted ? KEYWORDS_UNLISTED : [KEYWORDS_HEADER, ...section.lines].join("\n");
+var OTHERS_FOLDER = "(others)";
+var topicLine = (title) => title.trim().replace(/\s+/g, " ");
+var folderLine = (path) => path.map((name2) => `${name2}/`).join("");
+var blockHeader = (label, { start, end, unavailable }) => unavailable ? `${label} (rows unavailable)` : formatBlockRange(label, start, end);
+var openingLine = (label, opening) => opening.kind === "delivered" ? "opens on a delivered message" : `continues ${opening.address ?? formatAddress(label, opening.row)} U: ${opening.cue}`;
+function rowLines({ address, kind, text, result }) {
+  const named = result === void 0 ? kind : `${kind} (result ${result})`;
+  const prefix = address === null ? `${named}: ` : `${address} ${named}: `;
+  return physicalLines(text).map((line) => prefix + line);
+}
+var noteLines = (note) => physicalLines(note).map((line) => `| ${line}`);
+var isWithinRowCap = (text) => charsToTokens(text, DEFAULT_CTP) <= HISTORY_ROW_TOKENS;
+var stepBack = (text, at) => at >= 2 && /[\uDC00-\uDFFF]/.test(text[at - 1]) && /[\uD800-\uDBFF]/.test(text[at - 2]) ? at - 2 : at - 1;
+var stepForward = (text, at) => at + 2 <= text.length && /[\uD800-\uDBFF]/.test(text[at]) && /[\uDC00-\uDFFF]/.test(text[at + 1]) ? at + 2 : at + 1;
+function windowAround(text, { at, length }, cap) {
+  const fits = (stretch) => charsToTokens(stretch, DEFAULT_CTP) <= cap;
+  let start = at;
+  let end = Math.min(text.length, at + length);
+  for (let grew = true; grew; ) {
+    grew = false;
+    if (start > 0) {
+      const wider = stepBack(text, start);
+      if (fits(text.slice(wider, end))) {
+        start = wider;
+        grew = true;
+      }
+    }
+    if (end < text.length) {
+      const wider = stepForward(text, end);
+      if (fits(text.slice(start, wider))) {
+        end = wider;
+        grew = true;
+      }
+    }
+  }
+  return `${start > 0 ? "\u2026" : ""}${text.slice(start, end)}${end < text.length ? "\u2026" : ""}`;
+}
+function printedText({ text, focus, cutFrom }) {
+  if (cutFrom !== void 0) return text + truncationMarker(cutFrom);
+  if (isWithinRowCap(text)) return text;
+  if (focus) return windowAround(text, focus, HISTORY_ROW_TOKENS);
+  return truncateToTokens(text, HISTORY_ROW_TOKENS, DEFAULT_CTP) + truncationMarker(text.length);
+}
+var printedNote = ({ note, noteFocus }) => noteFocus ? windowAround(note, noteFocus, NOTE_PREVIEW_TOKENS) : note;
+var byRow = (a, b) => (a.row === null) - (b.row === null) || (a.row ?? 0) - (b.row ?? 0);
+var printedRow = (row) => ({ row: row.row, kind: row.kind, text: printedText(row), ...row.result == null ? {} : { result: row.result } });
+function printItem(item) {
+  if (item.printed) return item;
+  if (item.row) return { printed: true, row: printedRow(item.row) };
+  const { block } = item;
+  return {
+    printed: true,
+    block: {
+      start: block.start,
+      end: block.end,
+      unavailable: block.unavailable,
+      ...block.opening ? { opening: block.opening } : {},
+      rows: [...block.rows].sort(byRow).map(printedRow),
+      note: block.note == null ? null : printedNote(block)
+    }
+  };
+}
+var rowOf3 = (label, row) => rowLines({
+  address: row.row === null ? null : formatAddress(label, row.row),
+  kind: row.kind,
+  text: row.text,
+  ...row.result == null ? {} : { result: formatAddress(label, row.result) }
+});
+function itemLines(label, item) {
+  const printed = printItem(item);
+  if (printed.row) return rowOf3(label, printed.row);
+  const { block } = printed;
+  return [
+    blockHeader(label, block),
+    ...block.opening ? [openingLine(label, block.opening)] : [],
+    ...block.rows.flatMap((row) => rowOf3(label, row)),
+    ...block.note === null ? [] : noteLines(block.note)
+  ];
+}
+function renderHistory({ members, trailer = [] }) {
+  const parts = members.filter(({ items }) => items.length > 0).flatMap(({ label, sourceLabel, items }) => [
+    memberHeader(label, sourceLabel),
+    ...items.map((item) => itemLines(label, item).join("\n"))
+  ]);
+  if (trailer.length > 0) parts.push(trailer.join("\n"));
+  return parts.join("\n\n");
+}
+
+// lib/turn-tool-recovery.js
+var NO_HANDOFF_LOADED = Object.freeze({
+  error: "no_handoff_loaded",
+  recovery: "This session has no delivered handoff, so there is no lineage to read. Call load_handoff first; the read tools resolve their lineage from that delivery."
+});
+var NO_HANDOFF_MESSAGE = "No handoff is loaded in this session, so there is no history to read.";
+var HISTORY_UNREADABLE_MESSAGE = "The history could not be read this time; each call reads the store and the logs afresh.";
+var labelOutOfRangeMessage = ({ label, count }) => `${label} is not in this lineage; its sessions are S1 to S${count}.`;
+var rowUnplacedMessage = ({ label, row, covers }) => `${formatAddress(label, row)} belongs to no session of this lineage${covers ? `; ${label} covers ${formatBlockRange(label, covers.from, covers.to)}` : ""}.`;
+var INVALID_RANGE_MESSAGE = "range must be S{k}, S{k}:{n} or S{k}:{a}-{b}, as in S7:7520-7671, or two of those joined by a dash, each carrying its own S{k}, as in S2:880-S6:4063 or S2-S6. Row numbers are always written after an S{k}:, and a range that runs to the newest session ends on that session's label.";
+var HISTORY_QUERY_MESSAGE = `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`;
+var topicNotFoundMessage = ({ topic }) => `${topic} is not a topic of this project; history_topics finds topics by query.`;
+var TOPICS_EXCLUSIVE_MESSAGE = "Pass topic, query or folder; only folder and query go together.";
+var TOPICS_QUERY_MESSAGE = `query takes 1 to ${HISTORY_QUERY_LITERALS} words or phrases, none blank, each short enough to print whole on one row.`;
+var folderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this load; folders are the lines ending in / that the load page and history_topics print.`;
+var FOLDERS_UNLISTED_MESSAGE = "The folders could not be listed this time; history_topics finds topics by query.";
+var queryFolderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this query now; pass the query alone to list its folders again.`;
+var QUERY_UNLISTED_MESSAGE = "The topics this query matches could not be listed this time; pass other words.";
+var UNUSABLE_POSITIONS_MESSAGE = "k must be positions of this lineage: numbers and closed ranges separated by commas, such as 3, 2-5 or 1,4-6, with no spaces and no S prefix, and each number must name a session that has a headline. Take them from the labels of the load reply's lineage, where S2-S5 is 2-5.";
+function withHeadlinesRecovery(result) {
+  if (result?.error === "lineage_headlines_unavailable") {
+    return { ...result, recovery: "Call lineage_headlines again; it reads the store afresh on every call." };
+  }
+  return result;
+}
+function withLoadRecovery(result) {
+  if (result?.error === "handoff_delivery_unavailable") {
+    return { ...result, recovery: "The delivery record could not be written, so this response carries no content. Call load_handoff again with the same token once the store is writable." };
+  }
+  if (result?.history_notes_error) {
+    return { ...result, recovery: "The handoff loaded without its notes and its lineage headlines; the rest of this response is complete. Call history_notes to read the notes." };
+  }
+  if (result?.lineage?.some((entry) => entry.omitted)) {
+    return { ...result, recovery: "The older sessions of the lineage are collapsed into runs marked omitted, each run labelled by its first and last session. lineage_headlines reads the headlines of a run when the next task or what is already in context needs them: pass the run's numbers as k, where S2-S5 is 2-5." };
+  }
+  return result;
+}
+
+// lib/history-grep.js
+function foldAscii(s) {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i];
+  }
+  return out;
+}
+function distinctLiterals(literals) {
+  const seen = /* @__PURE__ */ new Set();
+  return literals.filter((literal) => {
+    const key = foldAscii(literal);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+var BODY_KIND = { human: "U", harness: "H", assistant: "A" };
+function textsOf(entity) {
+  if (entity.kind === "body") return [entity.message.text];
+  if (entity.kind === "call") {
+    const texts = [];
+    if (typeof entity.tool.name === "string") texts.push(entity.tool.name);
+    if (entity.tool.input != null) texts.push(stableStringify(entity.tool.input));
+    return texts;
+  }
+  const { resultStr } = serializeResult(entity.tool.result);
+  return resultStr === null ? [] : [resultStr];
+}
+var kindOf = (entity) => entity.kind === "body" ? BODY_KIND[entity.role] : entity.kind === "call" ? "C" : "R";
+function matchIn(text, needles) {
+  const folded = foldAscii(text);
+  const held = [];
+  let best = -1;
+  let bestAt = -1;
+  needles.forEach((needle, index) => {
+    const at = folded.indexOf(needle);
+    if (at < 0) return;
+    held.push(index);
+    if (best < 0 || at < bestAt) {
+      best = index;
+      bestAt = at;
+    }
+  });
+  return { held, best, at: bestAt };
+}
+function rowHitsOf(entities, literals) {
+  const wanted = distinctLiterals(literals);
+  const needles = wanted.map(foldAscii);
+  const rows = /* @__PURE__ */ new Map();
+  for (const entity of entities) {
+    let row = rows.get(entity.sourceOrdinal);
+    if (row === void 0) {
+      row = { hit: null, held: /* @__PURE__ */ new Set() };
+      rows.set(entity.sourceOrdinal, row);
+    }
+    for (const text of textsOf(entity)) {
+      const { held, best, at } = matchIn(text, needles);
+      for (const index of held) row.held.add(index);
+      if (row.hit === null && best >= 0) {
+        row.hit = { ordinal: entity.sourceOrdinal, kind: kindOf(entity), text, at, length: needles[best].length };
+        if (entity.kind === "call" && entity.tool.resultSourceOrdinal != null) row.hit.result = entity.tool.resultSourceOrdinal;
+      }
+    }
+  }
+  const hits = [];
+  for (const { hit, held } of rows.values()) {
+    if (hit !== null) hits.push({ ...hit, literals: wanted.filter((_, index) => held.has(index)) });
+  }
+  return hits;
+}
+var HISTORY_GREP_WORDS = Object.freeze({
+  tool: "Find rows of the log and the notes behind the loaded handoff by literal text, as grep -F -i -n would.",
+  q: "Literals to find; a row holding any of them is a hit. Give several short fragments you are sure the log holds word for word rather than one long phrase."
+});
+function queryLiteralsOf(q) {
+  if (typeof q === "string") return queryLiteralsOf([q]);
+  if (!Array.isArray(q) || q.length === 0) return null;
+  if (q.some((literal) => typeof literal !== "string" || literal.trim() === "" || !isWithinRowCap(literal))) return null;
+  const distinct = distinctLiterals(q);
+  return distinct.length > HISTORY_QUERY_LITERALS ? null : distinct;
+}
+function assertHistoryGrepArgs({ q, range }) {
+  if (queryLiteralsOf(q) === null) throw new Error(HISTORY_QUERY_MESSAGE);
+  if (range !== void 0 && range !== null && parseHistoryRange(range) === null) throw new Error(INVALID_RANGE_MESSAGE);
+}
+function notePreview(note) {
+  const cut = truncateToTokens(note, NOTE_PREVIEW_TOKENS, DEFAULT_CTP);
+  return cut === note ? note : `${cut}${truncationMarker(note.length)}`;
+}
+var sentinel = (code, facts) => Object.assign(new Error(code), { code, ...facts });
+var userRowOf2 = ({ row, text, cutFrom }) => ({ row, kind: "U", text, ...cutFrom === void 0 ? {} : { cutFrom } });
+function noteHitOf(note, wanted, needles) {
+  const { held, best, at } = matchIn(note, needles);
+  return best < 0 ? null : { text: note, at, length: needles[best].length, literals: held.map((index) => wanted[index]) };
+}
+function withinOf(scope, members) {
+  if (scope?.range) {
+    const { range } = scope;
+    return (hit) => {
+      if (hit.surface === "log") return rangeHoldsRow(range, hit.index, hit.ordinal);
+      const { block } = hit.unit;
+      return block.unavailable ? rangeMeetsBlock(range, hit.index, -Infinity, Infinity) : rangeMeetsBlock(range, hit.index, block.key, block.end);
+    };
+  }
+  if (scope?.blocks) {
+    const chosen = new Set(scope.blocks);
+    const rows = /* @__PURE__ */ new Map();
+    for (const { index, key, end } of scope.blocks) {
+      const { sourceLocator } = members[index];
+      rows.set(sourceLocator, [...rows.get(sourceLocator) ?? [], { key, end }]);
+    }
+    return (hit) => hit.surface === "note" ? chosen.has(hit.unit.block) : rows.get(members[hit.index].sourceLocator)?.some(({ key, end }) => key <= hit.ordinal && hit.ordinal <= end) ?? false;
+  }
+  return () => true;
+}
+function createHistoryScan({ reader, literals }) {
+  const { members } = reader;
+  const wanted = distinctLiterals(literals);
+  const needles = wanted.map(foldAscii);
+  const blockUnits = /* @__PURE__ */ new Map();
+  const unitOf = (block, rank) => {
+    if (!blockUnits.has(block)) blockUnits.set(block, { index: block.index, at: block.key ?? rank, block });
+    return blockUnits.get(block);
+  };
+  async function scanMember(index) {
+    let entities = [];
+    try {
+      entities = await reader.entitiesOf(index);
+    } catch (error) {
+      if (error?.code !== "source_unreadable") throw error;
+    }
+    const rows = rowHitsOf(entities, wanted);
+    const covering = await reader.blocksCovering(index, rows.map(({ ordinal }) => ordinal));
+    const logHits = rows.map((hit, i) => ({
+      ...hit,
+      surface: "log",
+      index,
+      unit: covering[i] === null ? { index, at: hit.ordinal, block: null } : unitOf(covering[i])
+    }));
+    const noteHits = (await reader.blocksOf(index)).blocks.flatMap((block, rank) => {
+      const found = noteHitOf(block.note, wanted, needles);
+      return found === null ? [] : [{ ...found, surface: "note", index, unit: unitOf(block, rank) }];
+    });
+    const hits = [];
+    let next = 0;
+    for (const hit of noteHits) {
+      while (next < logHits.length && logHits[next].ordinal < hit.unit.at) hits.push(logHits[next++]);
+      hits.push(hit);
+    }
+    while (next < logHits.length) hits.push(logHits[next++]);
+    return hits;
+  }
+  const scans = /* @__PURE__ */ new Map();
+  return {
+    literals: wanted,
+    async hitsOf(index, scope = null) {
+      if (!scans.has(index)) scans.set(index, scanMember(index));
+      return (await scans.get(index)).filter(withinOf(scope, members));
+    }
+  };
+}
+var rowOf4 = (hit) => ({ row: hit.ordinal, kind: hit.kind, text: hit.text, focus: { at: hit.at, length: hit.length }, ...hit.result === void 0 ? {} : { result: hit.result } });
+function itemsOf(taken) {
+  const entries = [];
+  const ofBlock = /* @__PURE__ */ new Map();
+  for (const hit of taken) {
+    const { block } = hit.unit;
+    if (block === null) {
+      entries.push({ index: hit.index, at: hit.ordinal, unit: hit.unit, item: { row: rowOf4(hit) } });
+      continue;
+    }
+    if (!ofBlock.has(block)) {
+      ofBlock.set(block, { index: block.index, at: hit.unit.at, unit: hit.unit, rows: [], note: null });
+      entries.push(ofBlock.get(block));
+    }
+    if (hit.surface === "note") ofBlock.get(block).note = hit;
+    else ofBlock.get(block).rows.push(rowOf4(hit));
+  }
+  for (const [block, entry] of ofBlock) {
+    const spoken = new Set(entry.rows.filter(({ kind }) => kind === "U").map(({ row }) => row));
+    entry.item = {
+      block: {
+        start: block.key,
+        end: block.end,
+        unavailable: block.unavailable,
+        note: entry.note === null ? notePreview(block.note) : block.note,
+        ...entry.note === null ? {} : { noteFocus: { at: entry.note.at, length: entry.note.length } },
+        rows: [...block.rows.filter(({ row }) => !spoken.has(row)).map(userRowOf2), ...entry.rows],
+        ...block.opening ? { opening: block.opening } : {}
+      }
+    };
+  }
+  entries.sort((a, b) => a.index - b.index || a.at - b.at);
+  return entries.map(({ index, at, unit, item }) => ({ index, at, unit, item }));
+}
+async function grepHistory({
+  store,
+  lineage,
+  literals,
+  range = null,
+  dialogueSource,
+  dialogueProjection,
+  reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection })
+}) {
+  const { members } = reader;
+  const scan = createHistoryScan({ reader, literals });
+  const wanted = scan.literals;
+  const parsed = range === null ? null : parseHistoryRange(range);
+  if (range !== null && parsed === null) throw sentinel("invalid_range");
+  const resolved = parsed === null ? null : await resolveHistoryRange(parsed, members, (member) => reader.intervalOf(member.index));
+  const whole = { from: { index: 0, row: null }, to: { index: members.length - 1, row: null } };
+  const first = resolved ?? whole;
+  async function select({ indexes, scope }) {
+    if (wanted.length === 1) {
+      const found = [];
+      for (const index of [...indexes].reverse()) {
+        if (found.length > HISTORY_GREP_ROWS) break;
+        for (const hit of (await scan.hitsOf(index, scope)).reverse().slice(0, HISTORY_GREP_ROWS + 1 - found.length)) found.push(hit);
+      }
+      return { taken: found.slice(0, HISTORY_GREP_ROWS), cut: found.length > HISTORY_GREP_ROWS, missing: [] };
+    }
+    const everything = [];
+    for (const index of indexes) {
+      for (const hit of await scan.hitsOf(index, scope)) everything.push(hit);
+    }
+    const holding = new Set(everything.flatMap((hit) => hit.literals));
+    const units = [];
+    const ofUnit = /* @__PURE__ */ new Map();
+    for (const hit of everything) {
+      if (!ofUnit.has(hit.unit)) {
+        ofUnit.set(hit.unit, { unit: hit.unit, hits: [] });
+        units.push(ofUnit.get(hit.unit));
+      }
+      ofUnit.get(hit.unit).hits.push(hit);
+    }
+    for (const each of units) each.score = new Set(each.hits.flatMap((hit) => hit.literals)).size;
+    units.sort((a, b) => b.score - a.score || b.unit.index - a.unit.index || b.unit.at - a.unit.at);
+    const taken = units.flatMap((each) => [...each.hits].reverse()).slice(0, HISTORY_GREP_ROWS);
+    return { taken, cut: everything.length > HISTORY_GREP_ROWS, missing: wanted.filter((literal) => !holding.has(literal)) };
+  }
+  function membersOf(taken) {
+    const grouped = [];
+    for (const { index, item } of itemsOf(taken)) {
+      if (grouped.at(-1)?.index !== index) grouped.push({ index, label: members[index].label, sourceLabel: members[index].sourceLabel, items: [] });
+      grouped.at(-1).items.push(item);
+    }
+    return grouped;
+  }
+  function withinTokens(selection) {
+    const units = [...new Set(selection.taken.map((hit) => hit.unit))];
+    const takenOf = (kept2) => selection.taken.filter((hit) => kept2.has(hit.unit));
+    const kept = /* @__PURE__ */ new Set();
+    for (const unit of units) {
+      kept.add(unit);
+      if (kept.size > 1 && estimateTextTokens(renderHistory({ members: membersOf(takenOf(kept)) }), DEFAULT_CTP) > HISTORY_GREP_TOKENS) {
+        kept.delete(unit);
+        return { ...selection, taken: takenOf(kept), cut: true };
+      }
+    }
+    return selection;
+  }
+  const closing = () => {
+    const unread = reader.unreadMembers();
+    return unread.length === 0 ? [] : [notReadLine(unread.map((index) => members[index].label))];
+  };
+  const listed = ({ cut, missing }) => [...cut ? [CUT_LINE] : [], ...missing.length > 0 ? [unmatchedLiteralsLine(missing)] : []];
+  async function widened() {
+    const lower = { index: resolved.from.index, row: resolved.from.row ?? -Infinity };
+    const upper = { index: resolved.to.index, row: resolved.to.row ?? Infinity };
+    if (!atMost(lower, upper)) return null;
+    const usable = async (block, step) => {
+      let each = block;
+      while (each?.unavailable) each = await reader.adjacent(each, step);
+      return each;
+    };
+    const covering = [];
+    for (let index = lower.index; index <= upper.index; index++) {
+      for (const block of (await reader.blocksOf(index)).blocks) {
+        if (!block.unavailable && rangeMeetsBlock(resolved, index, block.key, block.end)) covering.push(block);
+      }
+    }
+    const nearest = async (step) => {
+      for (let index = step < 0 ? lower.index : upper.index; index >= 0 && index < members.length; index += step) {
+        const blocks2 = (await reader.blocksOf(index)).blocks.filter((block) => !block.unavailable && (step < 0 ? atMost({ index, row: block.end }, { index: lower.index, row: lower.row - 1 }) || index < lower.index : atMost({ index: upper.index, row: upper.row + 1 }, { index, row: block.key }) || index > upper.index));
+        if (blocks2.length > 0) return step < 0 ? blocks2.at(-1) : blocks2[0];
+      }
+      return null;
+    };
+    const run = async (start, step) => {
+      const out = [];
+      let each = await usable(start, step);
+      while (each) {
+        out.push(each);
+        if (out.length >= HISTORY_GREP_NEIGHBOR_BLOCKS) break;
+        each = await usable(await reader.adjacent(each, step), step);
+      }
+      return out;
+    };
+    const before = await run(covering.length > 0 ? await reader.adjacent(covering[0], -1) : await nearest(-1), -1);
+    const after = await run(covering.length > 0 ? await reader.adjacent(covering.at(-1), 1) : await nearest(1), 1);
+    const blocks = [...before.reverse(), ...covering, ...after];
+    if (blocks.length === 0) return null;
+    const locators = new Set(blocks.map(({ index }) => members[index].sourceLocator));
+    return { indexes: members.flatMap((member) => locators.has(member.sourceLocator) ? [member.index] : []), scope: { blocks } };
+  }
+  const main = withinTokens(await select({
+    indexes: members.slice(first.from.index, first.to.index + 1).map((member) => member.index),
+    scope: { range: first }
+  }));
+  if (main.taken.length > 0) return renderHistory({ members: membersOf(main.taken), trailer: [...listed(main), ...closing()] });
+  const lineageRange = formatResolvedRange({ from: { label: members[0].label, row: null }, to: { label: members.at(-1).label, row: null } });
+  const missed = noHitLine(range ?? lineageRange);
+  const wider = resolved === null ? null : await widened();
+  const outside = wider === null ? null : withinTokens(await select(wider));
+  if (outside === null || outside.taken.length === 0) return renderHistory({ members: [], trailer: [missed, ...closing()] });
+  return `${[missed, outsideLine(range)].join("\n")}
+
+${renderHistory({ members: membersOf(outside.taken), trailer: [...listed(outside), ...closing()] })}`;
+}
+
+// lib/handoff-keywords.js
+var KEYWORD_REASONS = Object.freeze({
+  notFound: "not found as written; copy it exactly from where it was printed",
+  lineBreak: "contains a line break; use one line of it",
+  tooLong: "longer than one row; use a shorter fragment",
+  blank: "empty",
+  shape: "not a { topic, literals } item",
+  topicNotStored: "no literal of this topic was kept, so the topic was not stored",
+  storeFailed: "the topic could not be stored this time",
+  notArray: "keywords is not an array of { topic, literals } items"
+});
+var overBudgetReason = (entries) => `found in ${entries} rows, more than this topic keeps; use a longer or rarer fragment`;
+var ARRAY_WORDS = "Keywords mark what this segment settled that a later session may need again and no file holds: a figure found, a standard or property set, a direction rejected, a term coined, a verbal authorization. Leave out commits, files, plans and progress. Pass none when nothing qualifies. Earlier handoffs' keywords carry over on their own; pass only new topics and new literals. A rejected literal may be resubmitted with the load_token, or left out.";
+var TOPIC_WORDS = "The matter its literals settle, named in words that read without this conversation; or a topic as the load page or history_topics prints it, to add to it.";
+var LITERALS_WORDS = "Short strings copied exactly as the conversation printed them, distinctive enough to turn up only where it was settled: a figure, a term, the user's own phrase, the decisive fragment of an error.";
+var KEYWORDS_WORDS = Object.freeze({
+  keywords: `${ARRAY_WORDS} Pass an array of { topic, literals } objects. topic: ${TOPIC_WORDS} literals: an array of strings. ${LITERALS_WORDS}`
+});
+var keywordTopicKey = (topic) => foldAscii(topic.trim()).replace(/\s+/g, " ");
+var isObject6 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+function literalRefusal(literal) {
+  if (literal.trim() === "") return KEYWORD_REASONS.blank;
+  if (/[\r\n]/.test(literal)) return KEYWORD_REASONS.lineBreak;
+  return isWithinRowCap(literal) ? null : KEYWORD_REASONS.tooLong;
+}
+function receiveKeywords(keywords) {
+  if (keywords === void 0) return { items: [], topics: [] };
+  if (!Array.isArray(keywords)) return { items: [{ refusal: { reason: KEYWORD_REASONS.notArray } }], topics: [] };
+  const seen = /* @__PURE__ */ new Map();
+  const topics = /* @__PURE__ */ new Map();
+  const items = keywords.map((item) => {
+    if (!isObject6(item) || typeof item.topic !== "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
+    const { topic } = item;
+    const list = typeof item.literals === "string" ? [item.literals] : item.literals;
+    if (!Array.isArray(list)) return { refusal: { topic, reason: KEYWORD_REASONS.shape } };
+    const key = keywordTopicKey(topic);
+    if (!seen.has(key)) seen.set(key, /* @__PURE__ */ new Set());
+    const entries = [];
+    for (const literal of list) {
+      if (typeof literal !== "string") {
+        entries.push({ refusal: { topic, literal, reason: KEYWORD_REASONS.shape } });
+        continue;
+      }
+      const folded = foldAscii(literal);
+      if (seen.get(key).has(folded)) continue;
+      seen.get(key).add(folded);
+      const reason = literalRefusal(literal);
+      if (reason !== null) {
+        entries.push({ refusal: { topic, literal, reason } });
+        continue;
+      }
+      entries.push({ literal });
+      if (!topics.has(key)) topics.set(key, { key, topic, literals: [] });
+      topics.get(key).literals.push(literal);
+    }
+    return { topic, key, entries };
+  });
+  return { items, topics: [...topics.values()] };
+}
+function settleKeywords({ items }, reasonOf2, failed2 = /* @__PURE__ */ new Set()) {
+  const kept = /* @__PURE__ */ new Set();
+  const outcomes = [];
+  let added = 0;
+  for (const item of items) {
+    if (item.refusal) {
+      outcomes.push({ refused: [item.refusal] });
+      continue;
+    }
+    const refused2 = [];
+    for (const entry of item.entries) {
+      if (entry.refusal) {
+        refused2.push(entry.refusal);
+        continue;
+      }
+      const reason = reasonOf2(item.key, entry.literal);
+      if (reason !== null) {
+        refused2.push({ topic: item.topic, literal: entry.literal, reason });
+        continue;
+      }
+      if (failed2.has(item.key)) continue;
+      kept.add(item.key);
+      added += 1;
+    }
+    outcomes.push({ refused: refused2, key: item.key, topic: item.topic, sent: item.entries.length > 0 });
+  }
+  const rejected = [];
+  const announced = /* @__PURE__ */ new Set();
+  for (const { refused: refused2, key, topic, sent } of outcomes) {
+    rejected.push(...refused2);
+    if (sent && !kept.has(key) && !announced.has(key)) {
+      announced.add(key);
+      rejected.push({ topic, reason: failed2.has(key) ? KEYWORD_REASONS.storeFailed : KEYWORD_REASONS.topicNotStored });
+    }
+  }
+  return { added, rejected };
 }
 
 // lib/topic-directory.js
@@ -43035,25 +43126,88 @@ function groupTopics(topics) {
   return cutsOf(candidatesFrom(analysed, lingoClusters(analysed.map(({ cut }) => documentOf(cut)))), analysed.length);
 }
 
+// lib/topic-rows.js
+function unaddressed(item) {
+  const bare = ({ result, ...row }) => ({ ...row, row: null });
+  if (item.row) return { ...item, row: bare(item.row) };
+  const { opening, ...block } = item.block;
+  return {
+    ...item,
+    block: { ...block, unavailable: true, rows: block.rows.map(bare), ...opening?.kind === "delivered" ? { opening } : {} }
+  };
+}
+function renderTopicRows({ rows, lineage }) {
+  const position = new Map(lineage.map((entry, index) => [entry.handoffId, index]));
+  const numbers = /* @__PURE__ */ new Map();
+  const members = [];
+  let outside = false;
+  for (const row of rows) {
+    const index = position.get(row.handoffId);
+    const locator = row.sourceLocator || null;
+    let of;
+    if (index === void 0) {
+      outside = true;
+      const source = locator ?? row.sessionId;
+      const first = !numbers.has(source);
+      if (first) numbers.set(source, numbers.size + 1);
+      of = { key: `${row.handoffId}
+${source}`, label: `L${numbers.get(source)}`, sourceLabel: first ? source : "" };
+    } else of = { key: String(row.handoffId), label: `S${index + 1}`, sourceLabel: lineage[index].sourceLabel };
+    const item = index === void 0 && locator === null ? unaddressed(row.content) : row.content;
+    const last = members.at(-1);
+    if (last?.key === of.key) last.items.push(item);
+    else members.push({ ...of, items: [item] });
+  }
+  const text = renderHistory({ members });
+  return outside ? `${TOPIC_OUTSIDE_LINE}
+
+${text}` : text;
+}
+var topicRowsOfLineage = (store, lineage) => store.topicRowsOfHandoffs(lineage.flatMap(({ handoffId }) => handoffId == null ? [] : [handoffId]));
+function directoryTopicsOf(rows) {
+  const first = /* @__PURE__ */ new Map();
+  for (const { topicKey, topicTitle } of rows) if (!first.has(topicKey)) first.set(topicKey, { position: first.size, title: topicTitle });
+  return [...first.values()];
+}
+function queryDocumentsOf(rows) {
+  const documents = /* @__PURE__ */ new Map();
+  for (const { topicKey, topicTitle, literals } of rows) {
+    if (!documents.has(topicKey)) documents.set(topicKey, { title: topicTitle, literals: [] });
+    documents.get(topicKey).literals.push(...literals);
+  }
+  return [...documents.values()].map(({ title, literals }) => ({ title, literals: distinctLiterals(literals) }));
+}
+function directoryInputOf({ store, lineage }) {
+  try {
+    return directoryTopicsOf(topicRowsOfLineage(store, lineage));
+  } catch (err) {
+    if (process.env.SW_DEBUG) console.error("[topic_directory_input]", err);
+    return null;
+  }
+}
+
 // lib/history-topics.js
 var HISTORY_TOPICS_WORDS = Object.freeze({
-  tool: "List the titles of the topics settled in earlier sessions: those in a folder of the load page, or those a query matches among all of them.",
+  tool: "Find what earlier sessions of this project settled, by topic: list the titles a query matches or a folder holds, or read the rows a topic was settled in.",
   folder: "A line ending in / as the load page or history_topics prints it.",
-  query: "Words of the matter you look for, instead of folder; topics whose title or literals hold them come first."
+  query: "Words of the matter you look for; topics whose title or literals hold them come back, best match first.",
+  topic: "A title as the load page or history_topics prints it; returns the rows it was settled in, newest first."
 });
-function assertHistoryTopicsArgs({ folder, query } = {}) {
-  if (folder === void 0 === (query === void 0)) throw new Error(TOPICS_EXCLUSIVE_MESSAGE);
+function assertHistoryTopicsArgs({ topic, folder, query } = {}) {
+  const fits = topic !== void 0 ? folder === void 0 && query === void 0 : folder !== void 0 || query !== void 0;
+  if (!fits) throw new Error(TOPICS_EXCLUSIVE_MESSAGE);
   if (query !== void 0 && queryLiteralsOf(query) === null) throw new Error(TOPICS_QUERY_MESSAGE);
 }
-var directoryOf = (table, nextTask, group = groupTopics) => ({
-  topics: table.map(({ topic }, position) => ({ position, title: topic })),
-  nextTask,
-  group
-});
-function openFolder({ table, nextTask, group, folder }) {
+function readTopic({ store, projectId, lineage, topic }) {
+  const rows = store.topicRowsOfTopic(projectId, keywordTopicKey(topic));
+  if (rows.length === 0) throw Object.assign(new Error("topic_not_found"), { code: "topic_not_found", topic });
+  return renderTopicRows({ rows, lineage });
+}
+var directoryOf = (topics, nextTask, group = groupTopics) => ({ topics, nextTask, group });
+function openFolder({ topics, nextTask, group, folder }) {
   let rows;
   try {
-    rows = folderPage(directoryOf(table, nextTask, group), folder);
+    rows = folderPage(directoryOf(topics, nextTask, group), folder);
   } catch (err) {
     if (process.env.SW_DEBUG) console.error("[history_topics_folder]", err);
     throw Object.assign(new Error("folders_unlisted"), { code: "folders_unlisted" });
@@ -43087,12 +43241,12 @@ function termsOf(text) {
   }
   return terms;
 }
-function queryTopics({ table, query }) {
+function rankedBy(documents, query) {
   const wanted = new Set(queryLiteralsOf(query).flatMap(termsOf));
-  const documents = table.map(({ topic, literals }) => {
+  const counted = documents.map(({ title, literals }) => {
     const counts = /* @__PURE__ */ new Map();
     let length = 0;
-    for (const field of [topic, ...literals]) {
+    for (const field of [title, ...literals]) {
       for (const term of termsOf(field)) {
         counts.set(term, (counts.get(term) ?? 0) + 1);
         length += 1;
@@ -43100,23 +43254,60 @@ function queryTopics({ table, query }) {
     }
     return { counts, length };
   });
-  const average = documents.reduce((sum, { length }) => sum + length, 0) / documents.length;
+  const average = counted.reduce((sum, { length }) => sum + length, 0) / counted.length;
   const weights = new Map([...wanted].map((term) => {
-    const holding = documents.filter(({ counts }) => counts.has(term)).length;
-    return [term, Math.log(1 + (documents.length - holding + 0.5) / (holding + 0.5))];
+    const holding = counted.filter(({ counts }) => counts.has(term)).length;
+    return [term, Math.log(1 + (counted.length - holding + 0.5) / (holding + 0.5))];
   }));
-  const ranked = documents.map(({ counts, length }, position) => {
+  return counted.map(({ counts, length }, index) => {
     const contributions = [];
     for (const term of wanted) {
       const count = counts.get(term);
       if (count) contributions.push(weights.get(term) * count * (K1 + 1) / (count + K1 * (1 - B + B * length / average)));
     }
     const score = contributions.sort((a, b) => a - b).reduce((sum, each) => sum + each, 0);
-    return { position, score };
-  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.position - a.position);
-  if (ranked.length === 0) return NO_TOPIC_LINE;
-  const lines = ranked.slice(0, HISTORY_TOPICS_RESULTS).map(({ position }) => topicLine(table[position].topic));
-  return (ranked.length > HISTORY_TOPICS_RESULTS ? [...lines, MORE_TOPICS_LINE] : lines).join("\n");
+    return { index, score };
+  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.index - a.index);
+}
+function queryDirectory({ documents, query, group }) {
+  const ranked = rankedBy(documents, query);
+  if (ranked.length === 0) return null;
+  const topics = ranked.reverse().map(({ index }, position) => ({ position, title: documents[index].title }));
+  return directoryOf(topics, Array.isArray(query) ? query.join(" ") : query, group);
+}
+function pageLines(rows) {
+  const best = (row) => row.kind === "topic" ? row.position : Math.max(...row.members);
+  const byBest = (a, b) => best(b) - best(a);
+  const lines = [
+    ...rows.filter((row) => row.kind === "topic").sort(byBest),
+    ...rows.filter((row) => row.kind === "folder" && row.name !== OTHERS_FOLDER).sort(byBest),
+    ...rows.filter((row) => row.kind === "folder" && row.name === OTHERS_FOLDER)
+  ].map(({ line }) => line);
+  return (rows.some((row) => row.kind === "folder") ? [...lines, QUERY_OPEN_LINE] : lines).join("\n");
+}
+function queryTopics({ documents, query, group }) {
+  const directory = queryDirectory({ documents, query, group });
+  if (directory === null) return NO_TOPIC_LINE;
+  try {
+    return pageLines(rootPage(directory));
+  } catch (err) {
+    if (process.env.SW_DEBUG) console.error("[history_topics_query]", err);
+    throw Object.assign(new Error("query_unlisted"), { code: "query_unlisted" });
+  }
+}
+function openQueryFolder({ documents, query, group, folder }) {
+  const directory = queryDirectory({ documents, query, group });
+  let rows = null;
+  if (directory !== null) {
+    try {
+      rows = folderPage(directory, folder);
+    } catch (err) {
+      if (process.env.SW_DEBUG) console.error("[history_topics_query_folder]", err);
+      throw Object.assign(new Error("query_unlisted"), { code: "query_unlisted" });
+    }
+  }
+  if (rows === null) throw Object.assign(new Error("query_folder_not_found"), { code: "query_folder_not_found", folder });
+  return pageLines(rows);
 }
 
 // lib/history-notes.js
@@ -43209,10 +43400,11 @@ async function readHistoryNotes({
 }) {
   return renderHistory(await selectHistoryNotes({ reader, range, exclude }));
 }
-function keywordSectionOf({ table, nextTask, group }) {
-  if (table.length === 0) return null;
+function keywordSectionOf({ topics, nextTask, group }) {
+  if (topics === null) return { unlisted: true };
+  if (topics.length === 0) return null;
   try {
-    return { lines: rootPage(directoryOf(table, nextTask, group)).map(({ line }) => line) };
+    return { lines: rootPage(directoryOf(topics, nextTask, group)).map(({ line }) => line) };
   } catch (err) {
     if (process.env.SW_DEBUG) console.error("[keywords_section]", err);
     return { unlisted: true };
@@ -43247,11 +43439,11 @@ async function carrierRegionOf(reader) {
   const lines = [...regionUsers, ...taken.map((row) => ({ row: row.seq, lines: linesOf4(row) }))].sort((a, b) => a.row - b.row).flatMap(({ lines: each }) => each);
   return { exclude, label: member.label, sourceLabel: member.sourceLabel, lines };
 }
-async function selectLoadPage({ store, lineage, dialogueSource, dialogueProjection, keywords = [], nextTask = null, group }) {
+async function selectLoadPage({ store, lineage, dialogueSource, dialogueProjection, topics = [], nextTask = null, group }) {
   const reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection, carrierRows: true });
   const region = await carrierRegionOf(reader);
   const notes = await selectHistoryNotes({ reader, exclude: region?.exclude });
-  return { notes, region, newest: reader.members.at(-1).label, keywords: keywordSectionOf({ table: keywords, nextTask, group }) };
+  return { notes, region, newest: reader.members.at(-1).label, keywords: keywordSectionOf({ topics, nextTask, group }) };
 }
 async function buildLoadPage({ notice, ...args }) {
   const { notes, region, keywords } = await selectLoadPage(args);
@@ -45137,6 +45329,71 @@ function buildTurnNoteRows({ turns, slots, sections, records, sessionId }) {
   return rows.sort((a, b) => a.at - b.at).map(({ row }) => row);
 }
 
+// lib/topic-register.js
+var MEASURE_LABEL = "S1";
+function frozen(item) {
+  if (!item.block?.opening?.address) return item;
+  const { address, ...opening } = item.block.opening;
+  return { ...item, block: { ...item.block, opening } };
+}
+var volumeOf = (items) => estimateTextTokens(items.map((item) => itemLines(MEASURE_LABEL, item).join("\n")).join("\n\n"), DEFAULT_CTP);
+async function registerTopics({ handoff, reader, member, received }) {
+  const hitsOf = async (literals) => createHistoryScan({ reader, literals }).hitsOf(member);
+  const found = /* @__PURE__ */ new Map();
+  const entriesOf2 = async (literal) => {
+    const key = foldAscii(literal);
+    if (!found.has(key)) found.set(key, (await hitsOf([literal])).length);
+    return found.get(key);
+  };
+  const refusals = /* @__PURE__ */ new Map();
+  const rows = [];
+  for (const topic of received.topics) {
+    const counted = [];
+    for (const literal of topic.literals) {
+      const entries = await entriesOf2(literal);
+      if (entries === 0) refusals.set(`${topic.key}
+${foldAscii(literal)}`, KEYWORD_REASONS.notFound);
+      else counted.push({ literal, entries });
+    }
+    counted.sort((a, b) => a.entries - b.entries);
+    let kept = [];
+    let units = null;
+    for (const { literal, entries } of counted) {
+      const trial = [...kept, literal];
+      const hits = await hitsOf(trial);
+      const items = itemsOf(hits).map((entry) => ({ ...entry, item: frozen(printItem(entry.item)) }));
+      if (volumeOf(items.map(({ item }) => item)) > TOPIC_REGISTER_TOKENS) {
+        refusals.set(`${topic.key}
+${foldAscii(literal)}`, overBudgetReason(entries));
+        continue;
+      }
+      kept = trial;
+      units = { hits, items };
+    }
+    if (units === null) continue;
+    const chosenBy = /* @__PURE__ */ new Map();
+    for (const hit of units.hits) {
+      if (!chosenBy.has(hit.unit)) chosenBy.set(hit.unit, /* @__PURE__ */ new Set());
+      for (const literal of hit.literals) chosenBy.get(hit.unit).add(literal);
+    }
+    for (const { unit, item } of units.items) {
+      rows.push({
+        projectId: handoff.projectId ?? null,
+        topicKey: topic.key,
+        topicTitle: topic.topic,
+        sessionId: handoff.sessionId,
+        sourceLocator: handoff.transcriptPath ?? null,
+        unitKind: item.row ? "row" : "block",
+        unitAt: unit.at,
+        content: item,
+        literals: kept.filter((literal) => chosenBy.get(unit).has(literal))
+      });
+    }
+  }
+  return { rows, reasonOf: (key, literal) => refusals.get(`${key}
+${foldAscii(literal)}`) ?? null };
+}
+
 // lib/session-watcher.js
 var DIAGNOSTIC_SCOPE = "session-watcher";
 var RESOURCE_SCORES_KEY = "resource-scores";
@@ -46002,19 +46259,56 @@ var SessionWatcher = class {
     const keptTokens = this._engine.getBucketData().paths.reduce((sum, row) => row.tier === "N" || !inView(row.path) ? sum : sum + (row.bContribution ?? 0), 0);
     return { files, skills, keptTokens };
   }
-  // What a call's `keywords` do to `base`, the table the handoff starts from, proved in `lineage`: the table, and the answer's `keywords` entry (none where the call carried none). A literal that needs no
-  // verdict reads neither a log nor a note; a read that fails rejects.
-  async _settleKeywords({ keywords, base, lineage }) {
-    const received = receiveKeywords(keywords, base);
-    const reasonOf2 = received.pending.length === 0 ? () => null : await proveKeywords({
-      reader: createBlockReader({ store: this._store, lineage: lineage(), dialogueSource: this._dialogueSource, dialogueProjection: this._dialogueProjection }),
-      literals: received.pending
-    });
-    const { table, added, rejected } = settleKeywords(base, received, reasonOf2);
-    return { table, report: keywords === void 0 ? null : { added, ...rejected.length > 0 ? { rejected } : {} } };
+  // What a call's `keywords` make of the handoff that is being made: the rows to freeze into the topic table (`registerTopics`, over the last member of the lineage `lineageOf` gives, the segment the handoff closes) and,
+  // from the verdicts, the answer's `report` (none where the call carried none). A call with no topic to judge reads no log, no note and no lineage: `lineageOf` is asked only where a topic has a literal to scan, inside the
+  // boundary of the registration. A registration that throws (an unreadable lineage included) leaves no row, and every topic that had a literal to judge is reported as not stored. `reportStored()` is the answer when
+  // the rows could not be written: the topics that had them are reported as not stored.
+  async _registerKeywords({ keywords, handoff, lineageOf }) {
+    const received = receiveKeywords(keywords);
+    let registered = { rows: [], reasonOf: () => null };
+    let failed2 = /* @__PURE__ */ new Set();
+    if (received.topics.length > 0) {
+      try {
+        const reader = createBlockReader({ store: this._store, lineage: lineageOf(), dialogueSource: this._dialogueSource, dialogueProjection: this._dialogueProjection });
+        registered = await registerTopics({ handoff, reader, member: reader.members.length - 1, received });
+      } catch (error) {
+        if (process.env.SW_DEBUG) console.error("[topic-register]", error?.message || error);
+        failed2 = new Set(received.topics.map(({ key }) => key));
+      }
+    }
+    const reportOf = (failedKeys) => {
+      const { added, rejected } = settleKeywords(received, registered.reasonOf, failedKeys);
+      return keywords === void 0 ? null : { added, ...rejected.length > 0 ? { rejected } : {} };
+    };
+    return {
+      rows: registered.rows,
+      report: reportOf(failed2),
+      reportStored: () => reportOf(new Set(registered.rows.map((row) => row.topicKey)))
+    };
   }
-  // A call with `keywords` proves them in the lineage of the handoff it makes: a new one in the lineage of its parent edge (the table it starts from is that edge's) with this segment as the last
-  // member, read once with the moment the row is stored at; a revision in the lineage of the row it revises, which has the segment, and from the table that row holds.
+  // Writes the rows of a registration under the handoff `handoffId` that is stored by now and answers its report; a write that fails leaves none of the rows and answers as `reportStored` of the registration.
+  _writeTopicRows(handoffId, registration) {
+    if (registration.rows.length === 0) return registration.report;
+    try {
+      this._store.insertTopicRows(handoffId, registration.rows);
+      return registration.report;
+    } catch (error) {
+      if (process.env.SW_DEBUG) console.error("[topic-rows-write]", error?.message || error);
+      return registration.reportStored();
+    }
+  }
+  // The lineage `forNewHandoff` gives the calling session at `createdAt`, whose last member is the segment that session has made so far: what a call's `keywords` are judged over, a revision's as a new
+  // handoff's, whichever session made the handoff the call revises.
+  _lineageOfCall(createdAt) {
+    return forNewHandoff({
+      store: this._store,
+      projectId: this._projectId || null,
+      sessionId: this._sessionId,
+      sourceLocator: this._sourceLocator ?? null,
+      createdAt
+    }).lineage;
+  }
+  // A registration scans the calling session's segment at the cutoff of that attempt. It resolves lineage only where a topic has a literal to scan. Topic rows are written after the handoff row, under its id and project; the legacy keywords column is not assigned.
   async prepareHandoff({ summary, nextTask, loadToken, keywords, held = null } = {}) {
     const engineMeasurement = this._engine.getHandoffMeasurement();
     const measurement = {
@@ -46045,48 +46339,42 @@ var SessionWatcher = class {
     if (stored && stored.deliveredAt == null) {
       const invalid2 = this._handoff.checkInput(request.input, { creating: false });
       if (invalid2) return invalid2;
-      const settled2 = await this._settleKeywords({
+      const registration2 = await this._registerKeywords({
         keywords,
-        base: readKeywords(stored.keywords),
-        lineage: () => fromHandoff({ store: this._store, handoffId: stored.handoffId })
+        handoff: { sessionId: this._sessionId, projectId: stored.projectId ?? null, transcriptPath: this._sourceLocator ?? null },
+        lineageOf: () => this._lineageOfCall(this._handoff.createdAt())
       });
-      const carried = settled2.report !== null;
       const patch = this._handoff.composePatched({
         ...request,
         stored,
         transcriptPath: this._sourceLocator ?? null,
-        keywordsPatched: carried
+        keywordsPatched: registration2.report !== null
       });
       if (patch.status === "error") return patch;
-      if (carried) patch.row.keywords = writeKeywords(settled2.table);
-      if (this._store.updateHandoff(loadToken, patch.row)) return this._readyReply(loadToken, patch, settled2.report);
+      if (this._store.updateHandoff(loadToken, patch.row)) return this._readyReply(loadToken, patch, this._writeTopicRows(stored.handoffId, registration2));
     }
     const invalid = this._handoff.checkInput(request.input, { creating: true });
     if (invalid) return invalid;
     const projectId = this._projectId || null;
     const createdAt = this._handoff.createdAt();
-    const { parent, lineage } = forNewHandoff({
-      store: this._store,
-      projectId,
-      sessionId: this._sessionId,
-      sourceLocator: this._sourceLocator ?? null,
-      createdAt
-    });
-    const settled = await this._settleKeywords({ keywords, base: parent ? readKeywords(this._store.getHandoff(parent.handoffId)?.keywords) : [], lineage: () => lineage });
     const composed = this._handoff.composePrepared(request);
     if (composed.status === "error") return composed;
+    const registration = await this._registerKeywords({
+      keywords,
+      handoff: { sessionId: this._sessionId, projectId, transcriptPath: this._sourceLocator ?? null },
+      lineageOf: () => this._lineageOfCall(createdAt)
+    });
     const row = {
       ...composed.row,
       sessionId: this._sessionId,
       segment: measurement.segment,
       projectId,
       transcriptPath: this._sourceLocator ?? null,
-      createdAt,
-      keywords: writeKeywords(settled.table)
+      createdAt
     };
     const written = this._writeHandoffRow(row, composed);
     if (written.status === "error") return written;
-    return this._readyReply(written.loadToken, composed, settled.report);
+    return this._readyReply(written.loadToken, composed, this._writeTopicRows(written.handoffId, registration));
   }
   _readyReply(loadToken, composed, keywordsReport = null) {
     const out = { status: "ready", load_token: loadToken, ...composed.response };
@@ -46100,8 +46388,8 @@ var SessionWatcher = class {
   _writeHandoffRow(row, composed) {
     for (const candidate of this._handoff.candidateTokens(composed.tokenSeed)) {
       try {
-        this._store.insertHandoff({ ...row, loadToken: candidate });
-        return { loadToken: candidate };
+        const { handoffId } = this._store.insertHandoff({ ...row, loadToken: candidate });
+        return { loadToken: candidate, handoffId };
       } catch (error) {
         if (error.errcode !== 2067) throw error;
       }
@@ -47683,7 +47971,7 @@ function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
 // package.json
 var package_default2 = {
   name: "@nomadop/session-watcher",
-  version: "0.13.2",
+  version: "0.13.3",
   description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
   type: "module",
   license: "MIT",
@@ -47945,7 +48233,7 @@ function createRecallJudge({ same } = {}) {
   let skills = /* @__PURE__ */ new Map();
   let stateBlock = /* @__PURE__ */ new Map();
   let shown = /* @__PURE__ */ new Set();
-  let frozen = stateBlock;
+  let frozen2 = stateBlock;
   let named = /* @__PURE__ */ new Map();
   let first;
   let latest;
@@ -47970,7 +48258,7 @@ function createRecallJudge({ same } = {}) {
   function open({ seq, request }) {
     const tools = request.calls.map(({ id }) => ({ id }));
     skills = /* @__PURE__ */ new Map();
-    frozen = stateBlock;
+    frozen2 = stateBlock;
     named = /* @__PURE__ */ new Map();
     const calls = new Map(request.calls.map(({ id, event, skill }) => {
       const kind = event !== void 0 ? "event" : skill !== void 0 ? "skill" : "other";
@@ -48003,9 +48291,9 @@ function createRecallJudge({ same } = {}) {
     const key = naming?.key;
     call.settled = "other";
     if (naming?.operation !== "read" || skipped === true || ok !== true) return;
-    if (state === null || typeof state !== "object" || state.key !== key || state.value === void 0 || !frozen.has(key)) return;
+    if (state === null || typeof state !== "object" || state.key !== key || state.value === void 0 || !frozen2.has(key)) return;
     try {
-      if (same(key, frozen.get(key), state.value) === true) call.settled = "recall";
+      if (same(key, frozen2.get(key), state.value) === true) call.settled = "recall";
     } catch {
     }
   }
@@ -48027,7 +48315,7 @@ function createRecallJudge({ same } = {}) {
     skills = /* @__PURE__ */ new Map();
     stateBlock = /* @__PURE__ */ new Map();
     shown = /* @__PURE__ */ new Set();
-    frozen = stateBlock;
+    frozen2 = stateBlock;
     named = /* @__PURE__ */ new Map();
     first = void 0;
     latest = void 0;
@@ -51110,13 +51398,13 @@ function heldFilePayload(path, lineNumbers, workingTree, { fileBytes }, select =
   return { path, total: totalLines, runs: windows, ...selectedLines === null ? {} : { selectedLines } };
 }
 async function loadedHandoffPayload(core, { store, historyNotesBuilder, dialogueSource, dialogueProjection, notice }) {
-  const { keywords = [], next_task: nextTask = null, ...delivered } = core;
+  const { next_task: nextTask = null, ...delivered } = core;
   try {
     const sessions = fromHandoff({ store, handoffId: core.handoff_id });
     return {
       ...delivered,
       lineage: boundLineageHeadlines(lineageHeadlines({ store, lineage: sessions, dialogueProjection })),
-      history_notes: await historyNotesBuilder({ store, lineage: sessions, dialogueSource, dialogueProjection, notice, keywords, nextTask })
+      history_notes: await historyNotesBuilder({ store, lineage: sessions, dialogueSource, dialogueProjection, notice, topics: directoryInputOf({ store, lineage: sessions }), nextTask })
     };
   } catch (err) {
     if (process.env.SW_DEBUG) console.error("[history_notes_load]", err);
@@ -52309,40 +52597,42 @@ var EXPECTED_FAILURES = /* @__PURE__ */ new Map([
   ["row_unplaced", rowUnplacedMessage],
   ["topic_not_found", topicNotFoundMessage],
   ["folder_not_found", folderNotFoundMessage],
-  ["folders_unlisted", () => FOLDERS_UNLISTED_MESSAGE]
+  ["folders_unlisted", () => FOLDERS_UNLISTED_MESSAGE],
+  ["query_folder_not_found", queryFolderNotFoundMessage],
+  ["query_unlisted", () => QUERY_UNLISTED_MESSAGE]
 ]);
 function createTurnReadService({
   store,
   sessionId,
+  projectId,
   dialogueSource,
   dialogueProjection,
   group
 }) {
   const history = { dialogueSource, dialogueProjection };
-  async function answer(tool, read) {
-    let lineage;
+  function lineageOf(tool) {
     try {
-      lineage = forLoadedHandoff({ store: store(), sessionId: sessionId() });
+      return forLoadedHandoff({ store: store(), sessionId: sessionId() });
     } catch (err) {
       if (process.env.SW_DEBUG) console.error(`[${tool}_tool]`, err);
       throw new Error(HISTORY_UNREADABLE_MESSAGE);
     }
-    if (lineage.length === 0) throw new Error(NO_HANDOFF_MESSAGE);
+  }
+  async function guarded(tool, read) {
     try {
-      return await read(lineage);
+      return await read();
     } catch (err) {
       if (EXPECTED_FAILURES.has(err?.code)) throw new Error(EXPECTED_FAILURES.get(err.code)(err));
       if (process.env.SW_DEBUG) console.error(`[${tool}_tool]`, err);
       throw new Error(HISTORY_UNREADABLE_MESSAGE);
     }
   }
-  const headRowOf2 = (lineage) => store().getHandoff(lineage.at(-1).handoffId);
-  function literalsOfTopic(lineage, topic) {
-    const key = keywordTopicKey(topic);
-    const entry = readKeywords(headRowOf2(lineage)?.keywords).find((each) => keywordTopicKey(each.topic) === key);
-    if (entry === void 0) throw Object.assign(new Error("topic_not_found"), { code: "topic_not_found", topic });
-    return entry.literals;
+  async function answer(tool, read) {
+    const lineage = lineageOf(tool);
+    if (lineage.length === 0) throw new Error(NO_HANDOFF_MESSAGE);
+    return guarded(tool, () => read(lineage));
   }
+  const headRowOf2 = (lineage) => store().getHandoff(lineage.at(-1).handoffId);
   return {
     /**
      * The notes of the loaded handoff's lineage as text, `range` a History Range or none for the whole lineage.
@@ -52355,20 +52645,15 @@ function createTurnReadService({
       return answer("history_notes", (lineage) => readHistoryNotes({ store: store(), lineage, range, ...history }));
     },
     /**
-     * The hits of the literals `q`, or of every literal of the topic `topic` of the loaded handoff's keyword table (the head's, found by
-     * `keywordTopicKey`), in the loaded handoff's lineage as text, `range` a History Range or none for the whole lineage. A topic's literals
-     * are not held to the count a `q` is.
+     * The hits of the literals `q` in the loaded handoff's lineage as text, `range` a History Range or none for the whole lineage.
      *
-     * @param {{ topic?: string, q?: string|string[], range?: string|null }} [args] - exactly one of `topic` and `q`
+     * @param {{ q: string|string[], range?: string|null }} [args]
      * @returns {Promise<string>}
-     * @throws {Error} a sentence of facts: `GREP_EXCLUSIVE_MESSAGE`, `HISTORY_QUERY_MESSAGE`, `INVALID_RANGE_MESSAGE`, `NO_HANDOFF_MESSAGE`, `topicNotFoundMessage`'s, the range's two address errors, or `HISTORY_UNREADABLE_MESSAGE`
+     * @throws {Error} a sentence of facts: `HISTORY_QUERY_MESSAGE`, `INVALID_RANGE_MESSAGE`, `NO_HANDOFF_MESSAGE`, the range's two address errors, or `HISTORY_UNREADABLE_MESSAGE`
      */
-    async historyGrep({ topic, q, range = null } = {}) {
-      assertHistoryGrepArgs({ topic, q, range });
-      return answer("history_grep", (lineage) => {
-        const literals = topic === void 0 ? queryLiteralsOf(q) : literalsOfTopic(lineage, topic);
-        return grepHistory({ store: store(), lineage, literals, range, ...history });
-      });
+    async historyGrep({ q, range = null } = {}) {
+      assertHistoryGrepArgs({ q, range });
+      return answer("history_grep", (lineage) => grepHistory({ store: store(), lineage, literals: queryLiteralsOf(q), range, ...history }));
     },
     /**
      * The blocks of the loaded handoff's lineage that the remembered words `q` reach, as text, `range` a History Range or none
@@ -52384,19 +52669,30 @@ function createTurnReadService({
       return answer("history_locate", (lineage) => locateHistory({ store: store(), lineage, literals, range, ...history }));
     },
     /**
-     * The topics of the loaded handoff's keyword table as lines of text: the page of the folder `folder` names (a handle of the load page, its trailing `/` optional), laid out as the load page laid out its root page, or the titles the words
-     * `query` reach among all the topics. A query asks no grouping.
+     * The topics of `history_topics` as text. Of the caller's project, which need no handoff loaded: the rows the topic `topic` was settled in (`readTopic`; the loaded lineage determines how the rows are labelled and addressed), or the tree of the
+     * topics the words `query` reach, its root page, or with `folder` the page that handle opens in that tree (`queryTopics`, `openQueryFolder`). Of the lineage of the loaded handoff alone: the page of the folder `folder` names, given without a query, a handle
+     * of the load page (its trailing `/` optional) laid out as the load page laid out its root page.
      *
-     * @param {{ folder?: string, query?: string|string[] }} [args] - exactly one
+     * @param {{ topic?: string, folder?: string, query?: string|string[] }} [args] - a topic alone, a folder alone, a query alone, or a folder with a query
      * @returns {Promise<string>}
-     * @throws {Error} a sentence of facts: `TOPICS_EXCLUSIVE_MESSAGE`, `TOPICS_QUERY_MESSAGE`, `NO_HANDOFF_MESSAGE`, `folderNotFoundMessage`'s, `FOLDERS_UNLISTED_MESSAGE`, or `HISTORY_UNREADABLE_MESSAGE`
+     * @throws {Error} a sentence of facts: `TOPICS_EXCLUSIVE_MESSAGE`, `TOPICS_QUERY_MESSAGE`, `NO_HANDOFF_MESSAGE` (of `folder` alone), `topicNotFoundMessage`'s, `folderNotFoundMessage`'s, `FOLDERS_UNLISTED_MESSAGE`, `queryFolderNotFoundMessage`'s,
+     *   `QUERY_UNLISTED_MESSAGE`, or `HISTORY_UNREADABLE_MESSAGE`
      */
-    async historyTopics({ folder, query } = {}) {
-      assertHistoryTopicsArgs({ folder, query });
+    async historyTopics({ topic, folder, query } = {}) {
+      assertHistoryTopicsArgs({ topic, folder, query });
+      if (topic !== void 0) {
+        const lineage = lineageOf("history_topics");
+        return guarded("history_topics", () => readTopic({ store: store(), projectId: projectId(), lineage, topic }));
+      }
+      if (query !== void 0) {
+        return guarded("history_topics", () => {
+          const documents = queryDocumentsOf(store().topicRowsOfProject(projectId()));
+          return folder === void 0 ? queryTopics({ documents, query, group }) : openQueryFolder({ documents, query, group, folder });
+        });
+      }
       return answer("history_topics", (lineage) => {
-        const row = headRowOf2(lineage);
-        const table = readKeywords(row?.keywords);
-        return folder === void 0 ? queryTopics({ table, query }) : openFolder({ table, nextTask: row?.nextTask, group, folder });
+        const rows = topicRowsOfLineage(store(), lineage);
+        return openFolder({ topics: directoryTopicsOf(rows), nextTask: headRowOf2(lineage)?.nextTask, group, folder });
       });
     },
     // The lineage resolves first, then `k`, then the headline reads: a caller that loaded nothing meets
@@ -52519,9 +52815,10 @@ function createTools({
     const { watcher, cwd } = await table.waitLive(target, exec.signal);
     return { target, watcher, cwd };
   };
-  const turnReads = ({ sessionId, dialogueSource, dialogueProjection }) => createTurnReadService({
+  const turnReads = ({ sessionId, cwd, dialogueSource, dialogueProjection }) => createTurnReadService({
     store: () => store,
     sessionId: () => sessionId,
+    projectId: () => resolveProjectKey({ cwd }),
     dialogueSource,
     dialogueProjection
   });
@@ -52632,8 +52929,7 @@ function createTools({
       name: "history_grep",
       description: HISTORY_GREP_WORDS.tool,
       parameters: {
-        q: { oneOf: QUERY_SHAPES, description: HISTORY_GREP_WORDS.q },
-        topic: { type: "string", description: HISTORY_GREP_WORDS.topic },
+        q: { oneOf: QUERY_SHAPES, required: true, description: HISTORY_GREP_WORDS.q },
         range: { type: "string", description: HISTORY_RANGE_WORDS }
       },
       output: TEXT_OUTPUT,
@@ -52659,7 +52955,8 @@ function createTools({
       description: HISTORY_TOPICS_WORDS.tool,
       parameters: {
         query: { oneOf: QUERY_SHAPES, description: HISTORY_TOPICS_WORDS.query },
-        folder: { type: "string", description: HISTORY_TOPICS_WORDS.folder }
+        folder: { type: "string", description: HISTORY_TOPICS_WORDS.folder },
+        topic: { type: "string", description: HISTORY_TOPICS_WORDS.topic }
       },
       output: TEXT_OUTPUT,
       check: assertHistoryTopicsArgs,
@@ -52722,6 +53019,8 @@ function refusalOf(payload, token) {
   return null;
 }
 var failed = (reason) => ({ failed: { reason } });
+var MODEL_FIELDS = ["summary", "load_token", "lineage", "history_notes", "recovery", "handoff_id"];
+var modelPayloadOf = (payload) => Object.fromEntries(MODEL_FIELDS.filter((field) => field in payload).map((field) => [field, payload[field]]));
 async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cwdOf, readFile }) {
   const route = routeOf(agent);
   if (route === null) return failed(NO_ROUTE);
@@ -52736,7 +53035,7 @@ async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cw
   if (refusal !== null) return failed(refusal);
   const plan = planReads(payload, { cwd: cwdOf(session) });
   const idPrefix = `sw-load-${randomUUID().slice(0, 8)}`;
-  const calls = [{ id: `${idPrefix}-0`, name: LOAD_PAYLOAD_CALL, arguments: JSON.stringify(args), text: JSON.stringify(payload) }];
+  const calls = [{ id: `${idPrefix}-0`, name: LOAD_PAYLOAD_CALL, arguments: JSON.stringify(args), text: JSON.stringify(modelPayloadOf(payload)) }];
   const skipped = [...plan.skipped];
   const unread = [];
   let reads = 0;
@@ -55339,7 +55638,7 @@ function contextChangeOf({ before, after }) {
   return { before, after: stock, delta: before === null || stock === null ? null : stock - before, miss: after?.miss ?? null };
 }
 var triggerOf = (quote) => quote === null ? null : { q: quote.q, kappa: quote.kappa };
-function rowOf4(attempt, entry, kit) {
+function rowOf5(attempt, entry, kit) {
   return {
     id: attempt.id,
     revision: Math.max(attempt.id, attempt.call?.seq ?? 0, attempt.end?.seq ?? 0, attempt.carrier?.seq ?? 0, attempt.after?.seq ?? 0),
@@ -55359,7 +55658,7 @@ function rowOf4(attempt, entry, kit) {
 }
 function rowsOf4(state, live2, kit) {
   return state.attempts.map((attempt) => {
-    const row = rowOf4(withAfter(state, attempt), live2.find((entry) => entry.attempt === attempt.id), kit);
+    const row = rowOf5(withAfter(state, attempt), live2.find((entry) => entry.attempt === attempt.id), kit);
     row.pruned = attempt.carrier?.pruned === void 0 ? null : { ...attempt.carrier.pruned };
     if (row.status === "committed" && attempt.estimatedBefore !== void 0) row.estimatedBefore = attempt.estimatedBefore;
     if (attempt.slotWarnings !== void 0) row.slotWarnings = Object.fromEntries(Object.entries(attempt.slotWarnings).map(([key, warnings]) => [key, [...warnings]]));
@@ -55502,14 +55801,14 @@ function recordedReadout({ row, ids, start, call, log, kit }) {
   };
 }
 var liveCall = (attempt, entry, kit) => ({
-  ...liveReadout(entry, (held) => rowOf4(attempt, held, kit), idsOf(attempt), kit),
+  ...liveReadout(entry, (held) => rowOf5(attempt, held, kit), idsOf(attempt), kit),
   scores: null,
   carried: null,
   carriedLines: null,
   quote: quoteOf2(attempt)
 });
 function recordedCall(attempt, log, kit) {
-  const row = rowOf4(attempt, void 0, kit);
+  const row = rowOf5(attempt, void 0, kit);
   const start = recordOf(log, attempt.id, INNER_ATTEMPT_RECORD_TYPE, kit);
   const call = attempt.call === null ? null : recordOf(log, attempt.call.seq, INNER_CALL_RECORD_TYPE, kit);
   const end = row.reason === null ? null : recordOf(log, attempt.end.seq, INNER_END_RECORD_TYPE, kit);
@@ -55596,16 +55895,16 @@ function nextCallOf(later, log, summary, kit) {
   }
   return { kind: "summary", seq: summary.seq, usage: usageOfStream(summary.stream, kit).folded };
 }
-async function auxiliaryDetail(facts, attempt, rowOf6, kit) {
+async function auxiliaryDetail(facts, attempt, rowOf7, kit) {
   const { start, call, end } = idsOf(attempt);
   const ids = { start, call, end };
   const entry = facts.entries.find((each) => each.attempt === start);
-  if (entry !== void 0) return liveReadout(entry, (held) => rowOf6(attempt, held, kit), ids, kit);
+  if (entry !== void 0) return liveReadout(entry, (held) => rowOf7(attempt, held, kit), ids, kit);
   const log = await facts.log();
   const startRecord = recordOf(log, start, INNER_ATTEMPT_RECORD_TYPE, kit);
   const callRecord = call === null ? null : recordOf(log, call, INNER_CALL_RECORD_TYPE, kit);
   const endRecord = end === null ? null : recordOf(log, end, INNER_END_RECORD_TYPE, kit);
-  const row = wholeRow(rowOf6(attempt, void 0, kit), endRecord?.reason === "" ? null : endRecord, callRecord);
+  const row = wholeRow(rowOf7(attempt, void 0, kit), endRecord?.reason === "" ? null : endRecord, callRecord);
   return recordedReadout({ row, ids, start: startRecord, call: callRecord, log, kit });
 }
 var NOT_COMMITTED = Object.freeze({ kind: "not_committed" });
@@ -55737,12 +56036,12 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
     const log = logOf(stored);
     return { state: stored.state, entries: [], log: async () => log };
   }
-  async function auxiliary(sessionId, id, list, label, rowOf6) {
+  async function auxiliary(sessionId, id, list, label, rowOf7) {
     const facts = await factsOf2(sessionId);
     if (facts === void 0) return void 0;
     const attempt = facts.state[list].find((each) => each.id === id);
     if (attempt === void 0) throw new Error(`the inner monitor holds no ${label} ${id}`);
-    return auxiliaryDetail(facts, attempt, rowOf6, kit);
+    return auxiliaryDetail(facts, attempt, rowOf7, kit);
   }
   return {
     async rows(sessionId) {
@@ -56515,11 +56814,11 @@ var DECLARATIONS = { javascript: JAVASCRIPT, typescript: TYPESCRIPT, python: PYT
 var OPENERS = /* @__PURE__ */ new Set(["{", "[", "("]);
 var CLOSERS = /* @__PURE__ */ new Set(["}", "]", ")"]);
 var matches = (entries, node, parent) => entries.some(({ type, parents, fields }) => node.type === type && (!parents || parent !== null && parents.includes(parent.type)) && (!fields || Object.entries(fields).every(([name2, types]) => types.includes(node.childForFieldName(name2)?.type))));
-var rowOf5 = (position) => position.row + 1;
-var startRow = (node) => rowOf5(node.startPosition);
+var rowOf6 = (position) => position.row + 1;
+var startRow = (node) => rowOf6(node.startPosition);
 var endRow = (node) => {
   const end = node.endPosition;
-  return rowOf5(end) - (end.column === 0 && end.row > node.startPosition.row ? 1 : 0);
+  return rowOf6(end) - (end.column === 0 && end.row > node.startPosition.row ? 1 : 0);
 };
 function namedChildren(node) {
   const children = [];
