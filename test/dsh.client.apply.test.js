@@ -146,9 +146,8 @@ test('the registered dock is built from the hooks applyClient was handed', (t) =
   const store = { result: { kind: 'live', snapshot: { status, history: [], capabilities: {}, bucketData: {} } }, subscribe: () => () => {} };
   const html = renderToString(React.createElement(Dock, { store, call: options.inject('s1').call, t: key => key }));
   assert.ok(html.includes('data-zone="green"'), html);
-  assert.equal(calls.anchored.length, 1, 'the handed useAnchoredPosition runs');
   assert.equal(calls.dismiss.length, 1, 'the handed useDismissOnOutsidePointer runs');
-  assert.equal(calls.anchored[0].open, false, 'the dock renders closed');
+  assert.equal(calls.dismiss[0][1], false, 'the dock renders closed');
 });
 
 test('disposing the effects removes the style tag and the locale registration', (t) => {

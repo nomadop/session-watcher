@@ -174,9 +174,9 @@ test('findPendingHandoffsByProject: different project not returned', async () =>
 
 test('deliverHandoffByToken: a session-less load is a pure read and stamps NOTHING', async () => {
   // Task 3 changed the session-less contract: a load with no sessionId must NOT stamp the binding.
-  // A NULL-consumer stamp would burn delivered_at and permanently block any later real consumer from
-  // binding, AND mislabel every later session as 'primary'. So a session-less load returns content
-  // with deliveredAt == null and writes no handoff_load row.
+  // A NULL-consumer stamp would burn delivered_at into a delivery with no consumer, which the first real
+  // session binds only as 'legacy_unattributed' instead of a fresh primary. So a session-less load returns
+  // content with deliveredAt == null and writes no handoff_load row.
   const { openStore, closeStore } = await import('../lib/store.js');
   const s = openStore(':memory:');
   s.insertHandoff({ sessionId: 's1', segment: 0, loadToken: 'stamp-test',

@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { applyHost } from '../dsh/src/host.js';
 import { createEventReadTool } from '../dsh/src/event-read.js';
 import { closeStoreGlobal } from '../lib/store.js';
-import { EVENT_READ_GUIDANCE } from '../lib/harness/dsh/event-read.js';
 import { _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import {
   assistantMessage, attempt, compactCheckpoint, innerSealCarrier, loadPayload, loadReads, requestHeader, sessionLog, stepStart, toolCall, toolResult, turnEnd, turnStart, userMessage,
@@ -51,8 +50,8 @@ const snapshotsOf = logs => async (sessionId) => {
 };
 
 // The host over a fake context whose session query serves `logs`; `caller` lives in `/repo`. The tool the context registered is answered by name.
-function mountHost({ logs, titles, rejectTitle, sessionReads, systemPrompt, readSession = snapshotsOf(logs) } = {}) {
-  const ctx = createFakeContext({ sessions: [], systemPrompt, readSession, sessionReads: sessionReads ?? fakeSessionLogs(logs, { titles, rejectTitle }) });
+function mountHost({ logs, titles, rejectTitle, sessionReads, readSession = snapshotsOf(logs) } = {}) {
+  const ctx = createFakeContext({ sessions: [], readSession, sessionReads: sessionReads ?? fakeSessionLogs(logs, { titles, rejectTitle }) });
   const registered = [];
   ctx.tools.register = (definition) => { registered.push(definition); };
   applyHost(ctx, {
@@ -102,22 +101,6 @@ test('sw_event_read is registered parallel-safe, with a required integer seq and
   const kinds = Object.fromEntries(Object.entries(tool.parameters).map(([name, { type, required }]) => [name, [type, required === true]]));
   assert.deepEqual(kinds, { session_id: ['string', false], seq: ['integer', true], before: ['integer', false], after: ['integer', false] });
   assert.equal(tool.isConcurrencySafe({ seq: 0 }), true);
-  ctx.dispose();
-});
-
-test('the guidance section sits at the session query order and shows only to a step whose tool set holds sw_event_read', async () => {
-  const sections = [];
-  const systemPrompt = { section: (section) => { sections.push(section); return () => {}; }, getSectionOrder: name => ({ TOOL_SESSION_QUERY: 2300 })[name] };
-  const { ctx } = mountHost({ logs: LOGS, systemPrompt });
-  await Promise.resolve();
-  assert.equal(sections.length, 1);
-  const [{ name, order, text }] = sections;
-  assert.deepEqual([name, order], [`tool:${TOOL}`, 2300]);
-  const seen = [];
-  ctx.tools.get = (tool, scope, toolSet) => { seen.push([tool, scope, toolSet]); return toolSet.has(tool) ? {} : undefined; };
-  assert.equal(text({ scope: 'agent-a', toolSet: new Set([TOOL]) }), EVENT_READ_GUIDANCE);
-  assert.equal(text({ scope: 'agent-b', toolSet: new Set() }), '');
-  assert.deepEqual(seen.map(([tool, scope]) => [tool, scope]), [[TOOL, 'agent-a'], [TOOL, 'agent-b']]);
   ctx.dispose();
 });
 

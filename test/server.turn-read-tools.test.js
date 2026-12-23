@@ -130,7 +130,8 @@ describe('turn read tools', () => {
       await assert.rejects(() => fresh.turnReadService.historyLocate({ q: ['anything'] }), { message: NO_HANDOFF_MESSAGE });
       const out = await fresh.turnReadService.lineageHeadlines({ k: '1' });
       assert.equal(out.error, 'no_handoff_loaded');
-      assert.match(out.recovery, /load_handoff/);
+      assert.match(out.recovery, /history_topics/);
+      assert.doesNotMatch(out.recovery, /load_handoff/);
     } finally {
       await fresh.teardown();
     }

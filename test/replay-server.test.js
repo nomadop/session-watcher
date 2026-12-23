@@ -62,7 +62,7 @@ function playbackFixture(rows, tail) {
     sessionId: 'playback', sourceLocator: path, projectId: null, projectRoot: dir,
     stateDir: dir, store,
   });
-  const driver = createClaudeCodeSourceDriver({ sourceLocator: path, firstReadableTransition: 'replace' });
+  const driver = createClaudeCodeSourceDriver({ sourceLocator: path });
   const index = indexTranscript(path);
   const controller = new ReplayController(watcher, index, { speed: 100, driver });
   return { path, watcher, controller, index, store, dir };

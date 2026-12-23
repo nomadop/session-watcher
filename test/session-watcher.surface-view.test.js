@@ -1,5 +1,5 @@
 // The Surface Projection a `SessionWatcher` holds beside its Measurement Projection (`surfaceView` of `lib/session-watcher.js`): the view is published when a frame's
-// application ends, a frame that fails in any way retires it and refuses the increments after it, and a `replace` or a `rotate` builds it again. The real watcher, Engine,
+// application ends, a frame that fails in any way retires it and refuses the increments after it, and a `replace` builds it again. The real watcher, Engine,
 // Measurement Projection and Surface Projection run over the interpreter of a rig, the frames made of a Claude Code log and of a DSH log; the faults are injected at the
 // seams the watcher crosses: the interpreter of the surface, the Engine's `ingest`, and the `lazyValues.prepare` a Measurement Projection values the files of a prepared frame through.
 import test, { describe } from 'node:test';
@@ -195,12 +195,9 @@ function readyToFail(kit, options) {
   return { ...built, failing: built.frames[at], later: built.frames.slice(at + 1) };
 }
 
-// The frame that rebuilds a source over `batches`: a replace, as a Source that was rebuilt makes it; a rotate is the same over another session.
+// The frame that rebuilds a source over `batches`: a replace, as a Source that was rebuilt makes it.
 const replaceOf = (batches, over = {}) => ({
   transition: 'replace', sourceLocator: 'sid-view', batches, sourceObserved: true, captureMode: 'replay', ...over,
-});
-const rotateOf = (batches, over = {}) => ({
-  transition: 'rotate', sessionId: 'sid-next', sourceLocator: 'sid-next', batches, sourceObserved: true, captureMode: 'live', ...over,
 });
 
 for (const kit of KITS) {
@@ -272,45 +269,42 @@ for (const kit of KITS) {
 
   describe(`${kit.name}: a rebuild publishes the view with its frame and no sooner`, () => {
     // A reader in the Engine's `ingest` is a reader inside the application of the frame: it sees the view as the last frame applied left it.
-    const REBUILDS = [['replace', replaceOf], ['rotate', rotateOf]];
-    for (const [name, rebuildOf] of REBUILDS) {
-      for (const path of ['applied at once', 'prepared and committed']) {
-        test(`a ${name} over batches, ${path}, leaves the old view to a reader while its batches reach the Engine`, () => {
-          const { watcher, faults, frames } = build(kit);
-          for (const frame of frames) watcher.applyHarnessFrame(frame);
-          const before = watcher.surfaceView();
-          assert.deepEqual(heldPathsOf(before), [A, B]);
-          const frame = rebuildOf(frames.flatMap(({ batches }) => batches));
-          const seen = [];
-          faults.onIngest = () => seen.push(watcher.surfaceView());
-
-          if (path === 'applied at once') watcher.applyHarnessFrame(frame);
-          else watcher.prepareHarnessFrame(frame).commit();
-
-          assert.ok(seen.length > 0, 'the batches reached the Engine');
-          assert.ok(seen.every(view => view === before), 'every reader inside the application saw the view before the frame');
-          assert.notEqual(watcher.surfaceView(), before, 'the application published its own');
-          assert.deepEqual(heldPathsOf(watcher.surfaceView()), [A, B]);
-        });
-      }
-
-      test(`a ${name} that restores a failed source leaves the view unknown to a reader until its own is published`, () => {
-        const built = readyToFail(kit);
-        const { watcher, faults, frames } = built;
-        faults.interpretCall = true;
-        assert.throws(() => watcher.applyHarnessFrame(built.failing), /interpreter fault/);
-        faults.interpretCall = false;
-        assert.equal(watcher.surfaceView(), UNKNOWN_VIEW);
+    for (const path of ['applied at once', 'prepared and committed']) {
+      test(`a replace over batches, ${path}, leaves the old view to a reader while its batches reach the Engine`, () => {
+        const { watcher, faults, frames } = build(kit);
+        for (const frame of frames) watcher.applyHarnessFrame(frame);
+        const before = watcher.surfaceView();
+        assert.deepEqual(heldPathsOf(before), [A, B]);
+        const frame = replaceOf(frames.flatMap(({ batches }) => batches));
         const seen = [];
         faults.onIngest = () => seen.push(watcher.surfaceView());
 
-        watcher.applyHarnessFrame(rebuildOf(frames.flatMap(({ batches }) => batches)));
+        if (path === 'applied at once') watcher.applyHarnessFrame(frame);
+        else watcher.prepareHarnessFrame(frame).commit();
 
         assert.ok(seen.length > 0, 'the batches reached the Engine');
-        assert.ok(seen.every(view => view === UNKNOWN_VIEW), 'the source was unknown to every reader inside the application');
-        assert.equal(watcher.surfaceView().known, true);
+        assert.ok(seen.every(view => view === before), 'every reader inside the application saw the view before the frame');
+        assert.notEqual(watcher.surfaceView(), before, 'the application published its own');
+        assert.deepEqual(heldPathsOf(watcher.surfaceView()), [A, B]);
       });
     }
+
+    test('a replace that restores a failed source leaves the view unknown to a reader until its own is published', () => {
+      const built = readyToFail(kit);
+      const { watcher, faults, frames } = built;
+      faults.interpretCall = true;
+      assert.throws(() => watcher.applyHarnessFrame(built.failing), /interpreter fault/);
+      faults.interpretCall = false;
+      assert.equal(watcher.surfaceView(), UNKNOWN_VIEW);
+      const seen = [];
+      faults.onIngest = () => seen.push(watcher.surfaceView());
+
+      watcher.applyHarnessFrame(replaceOf(frames.flatMap(({ batches }) => batches)));
+
+      assert.ok(seen.length > 0, 'the batches reached the Engine');
+      assert.ok(seen.every(view => view === UNKNOWN_VIEW), 'the source was unknown to every reader inside the application');
+      assert.equal(watcher.surfaceView().known, true);
+    });
   });
 
   describe(`${kit.name}: a frame that fails`, () => {
@@ -402,19 +396,6 @@ for (const kit of KITS) {
       });
     }
 
-    test('a rotate restores the surface on a new session', () => {
-      const built = readyToFail(kit);
-      built.faults.interpretCall = true;
-      assert.throws(() => built.watcher.applyHarnessFrame(built.failing), /interpreter fault/);
-      built.faults.interpretCall = false;
-
-      built.watcher.applyHarnessFrame(rotateOf([], { captureMode: 'live' }));
-      assert.equal(built.watcher.surfaceView().known, true);
-      assert.deepEqual(heldPathsOf(built.watcher.surfaceView()), [], 'what the old source held is not carried over');
-      built.watcher.applyHarnessFrame({ ...built.failing, batches: [] });
-      assert.equal(built.watcher.surfaceView().known, true);
-    });
-
     test('a replace that fails leaves the watcher refusing increments until another rebuild', () => {
       const built = readyToFail(kit);
       const everything = built.frames.flatMap(frame => frame.batches);
@@ -499,7 +480,7 @@ for (const kit of KITS) {
   });
 
   describe(`${kit.name}: the surface of a rebuilt source`, () => {
-    test('a replace and a rotate build the surface again with the locator and the recall of the session they name, and what the old source held is not carried over', () => {
+    test('a replace builds the surface again with its locator and the session\'s recall, and what the old source held is not carried over', () => {
       const built = build(kit);
       for (const frame of built.frames) built.watcher.applyHarnessFrame(frame);
       assert.deepEqual(heldPathsOf(built.watcher.surfaceView()), [A, B]);
@@ -510,13 +491,9 @@ for (const kit of KITS) {
       assert.deepEqual(heldPathsOf(built.watcher.surfaceView()), []);
       assert.equal(built.asked.surfaces.length, base + 1);
 
-      built.watcher.applyHarnessFrame(replaceOf(built.frames.flatMap(frame => frame.batches)));
-      built.watcher.applyHarnessFrame(rotateOf([]));
-      assert.deepEqual(heldPathsOf(built.watcher.surfaceView()), []);
-      assert.equal(built.asked.surfaces.length, base + 3);
-      assert.equal(built.asked.surfaces.at(-1).locator, 'sid-next');
+      assert.equal(built.asked.surfaces.at(-1).locator, 'sid-view');
       built.asked.surfaces.at(-1).recall('toolu_probe');
-      assert.deepEqual(built.store.recalls.at(-1), { sessionId: 'sid-next', toolUseId: 'toolu_probe' }, 'a rotate binds the recall to the session it names');
+      assert.deepEqual(built.store.recalls.at(-1), { sessionId: 'sid-view', toolUseId: 'toolu_probe' });
     });
 
     test('a watcher with no session builds a surface that recalls nothing', () => {

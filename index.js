@@ -1,21 +1,17 @@
 #!/usr/bin/env node
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { realpathSync, readFileSync, unlinkSync, mkdirSync } from 'node:fs';
+import { realpathSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { probeMcp } from './lib/probe.js';
 import { PLUGIN_VERSION } from './lib/version.js';
-import { HISTORY_GREP_WORDS, queryLiteralsOf } from './lib/history-grep.js';
-import { KEYWORDS_WORDS } from './lib/handoff-keywords.js';
-import { HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS } from './lib/history-range.js';
-import { HISTORY_LOCATE_WORDS } from './lib/history-locate.js';
-import { HISTORY_TOPICS_WORDS } from './lib/history-topics.js';
-import { HISTORY_NOTES_WORDS } from './lib/history-notes.js';
-import { parseLineagePositions } from './lib/lineage-headlines.js';
-import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, TOPICS_QUERY_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from './lib/turn-tool-recovery.js';
-import { APPLY_SCORES_WORDS, bucketSummaryText, scoreBatchOf, scoreCandidatesText, statusDigest } from './lib/wire.js';
+import {
+  APPLY_SCORES_WORDS, BUCKET_SUMMARY_WORDS, HISTORY_GREP_WORDS, HISTORY_LOCATE_WORDS, HISTORY_NOTES_WORDS, HISTORY_TOPICS_WORDS,
+  LINEAGE_HEADLINES_WORDS, PREPARE_HANDOFF_WORDS, SCORE_CANDIDATES_WORDS, SUBMIT_TURN_NOTES_WORDS, TURN_SKELETON_WORDS, WATCHER_STATUS_WORDS,
+} from './lib/model-tool-words.js';
+import { modelToolInputs } from './lib/model-tool-inputs.js';
+import { bucketSummaryText, scoreBatchOf, scoreCandidatesText, statusDigest } from './lib/wire.js';
 import { realPathOf } from './lib/real-path.js';
-import { SCORE_TIERS } from './lib/resource-key.js';
 // Re-export launcher functions for backward compatibility (tests, manual usage)
 export { stateFileFor, sessionIdOf, probeHealth, readState, watcherStatus, getBucketSummary, prepareHandoff, loadHandoff, rotateSession } from './lib/launcher.js';
 
@@ -25,52 +21,35 @@ export { stateFileFor, sessionIdOf, probeHealth, readState, watcherStatus, getBu
 // project's single-file MCP-host rule; exporting the bounded helper lets tests use the real SDK without
 // spawning stdio or starting the dashboard.
 export function registerTurnReadTools({ mcpServer, z, turnReadService, reply, replyText }) {
+  const inputs = modelToolInputs(z);
   // The notes answer as the text a model reads; a failure is a thrown sentence, which the SDK carries as the tool's error.
   mcpServer.registerTool('history_notes', {
     description: HISTORY_NOTES_WORDS.tool,
-    inputSchema: {
-      range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
-    },
+    inputSchema: inputs.history_notes,
     annotations: { readOnlyHint: true },
   }, async (input) => replyText(await turnReadService.historyNotes(input || {})));
 
   mcpServer.registerTool('history_grep', {
     description: HISTORY_GREP_WORDS.tool,
-    inputSchema: {
-      q: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_GREP_WORDS.q),
-      range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
-    },
+    inputSchema: inputs.history_grep,
     annotations: { readOnlyHint: true },
   }, async (input) => replyText(await turnReadService.historyGrep(input || {})));
 
   mcpServer.registerTool('history_locate', {
     description: HISTORY_LOCATE_WORDS.tool,
-    inputSchema: {
-      q: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: HISTORY_QUERY_MESSAGE }).describe(HISTORY_LOCATE_WORDS.q),
-      range: z.string().regex(HISTORY_RANGE_PATTERN, INVALID_RANGE_MESSAGE).optional().describe(HISTORY_RANGE_WORDS),
-    },
+    inputSchema: inputs.history_locate,
     annotations: { readOnlyHint: true },
   }, async (input) => replyText(await turnReadService.historyLocate(input || {})));
 
   mcpServer.registerTool('history_topics', {
     description: HISTORY_TOPICS_WORDS.tool,
-    inputSchema: {
-      query: z.union([z.string(), z.array(z.string())]).refine(v => queryLiteralsOf(v) !== null, { message: TOPICS_QUERY_MESSAGE }).optional().describe(HISTORY_TOPICS_WORDS.query),
-      folder: z.string().optional().describe(HISTORY_TOPICS_WORDS.folder),
-      topic: z.string().optional().describe(HISTORY_TOPICS_WORDS.topic),
-    },
+    inputSchema: inputs.history_topics,
     annotations: { readOnlyHint: true },
   }, async (input) => replyText(await turnReadService.historyTopics(input || {})));
 
   mcpServer.registerTool('lineage_headlines', {
-    description: 'Read the headlines of chosen sessions of the lineage behind the handoff loaded into this session, '
-      + 'such as an omitted run of the load reply\'s lineage. Returns one entry per chosen lineage member, oldest '
-      + 'to newest.',
-    inputSchema: {
-      k: z.string().refine((v) => parseLineagePositions(v) !== null, { message: UNUSABLE_POSITIONS_MESSAGE }).describe(
-        'Positions in the lineage, as numbers and closed ranges separated by commas, such as "3", "2-5" or '
-        + '"1,4-6". Each number is the k of an S{k} label and must name a session that has a headline.'),
-    },
+    description: LINEAGE_HEADLINES_WORDS.tool,
+    inputSchema: inputs.lineage_headlines,
     annotations: { readOnlyHint: true },
   }, async (input) => reply(await turnReadService.lineageHeadlines(input || {})));
 }
@@ -83,25 +62,20 @@ if (__selfReal === __argvReal) {
   const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
   const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
   const { z } = await import('zod');
+  const inputs = modelToolInputs(z);
   const { withLoadRecovery } = await import('./lib/turn-tool-recovery.js');
 
   // ── In-process watcher + Express server ──────────────────────────────────
   // MCP tools delegate to the in-process server via loopback fetch.
   {
-    const { createServer, createWatcherComposition, createDiagnosticsOutlet, resolveBySessionId, PORT_DIR } = await import('./server.js');
+    const { createServer, createOwnerBinding, createDiagnosticsOutlet, PORT_DIR } = await import('./server.js');
     const { initStore, closeStoreGlobal, getStore } = await import('./lib/store.js');
     const { flushAll } = await import('./lib/rate-lamp-manager.js');
 
-    const { resolveProjectKey } = await import('./lib/project-key.js');
     const { resolveClaudeCodeCacheTtl } = await import('./lib/harness/claude-code/cache-ttl.js');
 
     const sessionId = process.env.CLAUDE_CODE_SESSION_ID || 'default';
-    const projectsRoot = join(homedir(), '.claude', 'projects');
-    // NO /dev/null fallback: an unresolved locator is null, and the host's own acquisition retries it on
-    // every poll tick until Claude Code has written the file.
-    const transcriptPath = resolveBySessionId(projectsRoot, sessionId);
     const cwd = process.cwd();
-    const projectId = resolveProjectKey({ claudeProjectDir: process.env.CLAUDE_PROJECT_DIR, cwd });
     // effectiveStateDir mirrors createServer's own resolution (stateDir || PORT_DIR)
     const effectiveStateDir = process.env.SW_STATE_DIR || PORT_DIR;
 
@@ -118,14 +92,12 @@ if (__selfReal === __argvReal) {
     const cacheTtl = resolveClaudeCodeCacheTtl();
     // The owner's one outlet, so what the file valuation reports reaches the stderr lines the owner's frames write, under the same first-of-a-code rule.
     const recordDiagnostics = createDiagnosticsOutlet();
-    const watcher = createWatcherComposition({
-      sessionId, sourceLocator: transcriptPath, projectId, projectRoot: cwd,
-      stateDir: effectiveStateDir, store: getStore(),
-      cacheTtl, symbols: symbolPort, onDiagnostic: diagnostic => recordDiagnostics([diagnostic]), persistResourceScores: true,
+    const { binding, projectId } = createOwnerBinding({
+      cwd, stateDir: effectiveStateDir, store: getStore(), cacheTtl, symbols: symbolPort, recordDiagnostics,
     });
 
     let cleanup;   // forward-declared: the owner-fatal sink and the signal handlers all call it
-    // One owner-fatal sink shared by post-bootstrap polling and rotation: report, run non-finalizing
+    // One owner-fatal sink shared by post-bootstrap polling and the switch of session: report, run non-finalizing
     // cleanup, exit nonzero. The current segment is deliberately NOT finalized — the failure means the
     // application refused a transition, so a fresh owner rebuilds it from the Source instead.
     const failOwner = (error) => {
@@ -139,13 +111,14 @@ if (__selfReal === __argvReal) {
     let handle;
     try {
       handle = createServer({
-        watcher,
+        binding,
         pollIntervalMs: 1000,
         sessionId,
-        projectsRoot,
+        // NO /dev/null fallback: an unlocated transcript is null, and the driver locates it again on every
+        // read until Claude Code has written the file.
+        sourceLocator: binding.locate(sessionId),
         projectRoot: cwd,
         projectId,
-        sourceLocator: transcriptPath,
         stateDir: process.env.SW_STATE_DIR || null,
         cacheTtl,
         onOwnerFatal: failOwner,
@@ -158,8 +131,8 @@ if (__selfReal === __argvReal) {
       process.exit(1);
     }
     const {
-      server, startPolling, sseClients, stopTimers, doRotation, currentSessionId,
-      turnService, turnReadService, publishDiscovery, publishedDiscoveryPaths, closeCurrentSegment,
+      server, startPolling, sseClients, stopTimers, rebind, currentSessionId,
+      turnService, turnReadService, publishDiscovery, removeDiscovery,
     } = handle;
 
     // ONE idempotent cleanup. Its ORDER is fixed; its trigger selects only whether the current segment is
@@ -175,7 +148,7 @@ if (__selfReal === __argvReal) {
       sseClients.clear();
       // 2. Terminal application finalization, when this trigger asks for it.
       if (finalizeCurrentSegment) {
-        try { closeCurrentSegment(); }
+        try { binding.disposeAll(); }
         catch (e) { if (process.env.SW_DEBUG) console.error('[cleanup finalize]', e?.message || e); }
       }
       // 3. Rate Lamp checkpoint, while the Store is still open: the coalesced write-behind may hold progress
@@ -183,14 +156,7 @@ if (__selfReal === __argvReal) {
       try { flushAll(); } catch (e) { if (process.env.SW_DEBUG) console.error('[cleanup flush]', e?.message || e); }
       // 4. Close Store, SSE and discovery.
       try { closeStoreGlobal(); } catch (e) { if (process.env.SW_DEBUG) console.error('[cleanup store]', e?.message || e); }
-      // Only the paths this owner actually published, and only after the pid check: a path derived from the
-      // current session id could name a record a live sibling owns after a failed rotation publication.
-      for (const stateFile of publishedDiscoveryPaths()) {
-        try {
-          const st = JSON.parse(readFileSync(stateFile, 'utf8'));
-          if (st.pid === process.pid) unlinkSync(stateFile);
-        } catch { /* already gone, or another owner's */ }
-      }
+      removeDiscovery();
     };
 
     // SIGTERM and SIGINT bypass the grace period, run the same cleanup once, and exit normally.
@@ -201,7 +167,7 @@ if (__selfReal === __argvReal) {
     process.on('exit', () => cleanup({ finalizeCurrentSegment: false }));
 
     // stdin EOF grace period: keep the owner alive after CC disconnects stdio, so /resume within that window
-    // still finds the discovery record and a working port. HTTP, discovery, polling and rotation all stay
+    // still finds the discovery record and a working port. HTTP, discovery, polling and switching all stay
     // ACTIVE until the timer expires. The first EOF starts it; later EOFs do nothing.
     const STDIN_GRACE_MS = Number(process.env.SW_GRACE_MS) || 2 * 60 * 60 * 1000; // default 2 hours
     let stdinEnded = false;
@@ -252,23 +218,25 @@ if (__selfReal === __argvReal) {
       return res.json();
     };
 
+    // A tool that takes no input is registered with the shape of its declaration: the SDK lists an empty shape as it lists no parameter, and an
+    // empty object schema as one that takes no other.
     mcpServer.registerTool('watcher_status', {
-      description: "Report whether the Session Watcher is running, the dashboard URL where the host serves one, and one session's current reading: lamp, phase (the wallet clock's), br, u, gEma (smoothed context growth, tokens per call), L, B, model and alert.",
-      inputSchema: {},
+      description: WATCHER_STATUS_WORDS.tool,
+      inputSchema: inputs.watcher_status.shape,
       annotations: { readOnlyHint: true },
     }, async () => {
       probeCall('watcher_status');
       const port = server.address()?.port;
       if (!port) return reply({ running: false });
       // A failed status read is not caught: the SDK turns the throw into an `isError` result, and a body that is no status payload makes `statusDigest` throw rather than pass for a measuring reading.
-      // The session id is read after the status, which carries none, so a rotation between the two can pair a reading with the other id.
+      // The session id is read after the status, which carries none, so a switch between the two can pair a reading with the other id.
       const status = await inprocFetch('/api/status');
       const reading = statusDigest(status);
       return reply({ running: true, url: `http://127.0.0.1:${port}`, sessionId: currentSessionId(), reading, cacheTtl: status.cacheTtl });
     });
     mcpServer.registerTool('get_bucket_summary', {
-      description: "List what the session's current context holds: each file and skill with its token size, beside the session id and the segment.",
-      inputSchema: {},
+      description: BUCKET_SUMMARY_WORDS.tool,
+      inputSchema: inputs.get_bucket_summary.shape,
       annotations: { readOnlyHint: true },
     }, async () => {
       probeCall('get_bucket_summary');
@@ -276,8 +244,8 @@ if (__selfReal === __argvReal) {
       return body.error ? reply(body) : textReply(bucketSummaryText(body, body.session_id, places));
     });
     mcpServer.registerTool('get_score_candidates', {
-      description: 'List the resources the session holds and the tier each counts at.',
-      inputSchema: {},
+      description: SCORE_CANDIDATES_WORDS.tool,
+      inputSchema: inputs.get_score_candidates.shape,
       annotations: { readOnlyHint: true },
     }, async () => {
       probeCall('get_score_candidates');
@@ -286,11 +254,7 @@ if (__selfReal === __argvReal) {
     });
     mcpServer.registerTool('apply_scores', {
       description: APPLY_SCORES_WORDS.tool,
-      // `z.any()` keeps the dynamic keys, an own `__proto__` among them, for the route's own check.
-      inputSchema: {
-        scores: z.any().describe(APPLY_SCORES_WORDS.scores),
-        others: z.enum(SCORE_TIERS).optional().describe(APPLY_SCORES_WORDS.others),
-      },
+      inputSchema: inputs.apply_scores,
       annotations: { readOnlyHint: false },
     }, async ({ scores, others }) => {
       probeCall('apply_scores');
@@ -306,15 +270,8 @@ if (__selfReal === __argvReal) {
       return reply(body.error ? body : { changed: body.changed });
     });
     mcpServer.registerTool('prepare_handoff', {
-      description: 'Store a handoff of the current work before the context reset the host offers. It keeps the files and skills the tiers set by apply_scores give, and returns the load token the next segment restores it by.',
-      // Passthrough, so a name `prepare_handoff` no longer takes reaches the route that refuses it.
-      inputSchema: z.object({
-        load_token: z.string().optional().describe('Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one.'),
-        summary: z.string().optional().describe('Structured summary of the current work state'),
-        next_task: z.string().optional().describe('The task the handoff carries on, in one line, such as the user\'s request under way; handoffs are listed and found by it. On a revision "" clears it'),
-        // Any value: what has no shape is refused item by item in the answer, never by this schema.
-        keywords: z.any().optional().describe(KEYWORDS_WORDS.keywords),
-      }).passthrough(),
+      description: PREPARE_HANDOFF_WORDS.tool,
+      inputSchema: inputs.prepare_handoff,
       annotations: { readOnlyHint: false },
     }, async (input) => {
       probeCall('prepare_handoff');
@@ -345,31 +302,29 @@ if (__selfReal === __argvReal) {
     // them) and omit probeCall. submit_turn_notes returns its four expected failures as data; anything
     // else propagates as a standard MCP error rather than a fifth response shape.
     mcpServer.registerTool('get_turn_skeleton', {
-      description: 'Write the current context epoch to a skeleton file and a notes file with one `## NOTE[T]` heading per block to fill, and return both paths, the snapshot id to submit against, and the protocol for filling them.',
-      inputSchema: {},
+      description: TURN_SKELETON_WORDS.tool,
+      inputSchema: inputs.get_turn_skeleton.shape,
       // Not read-only: it creates a directory under the state dir and writes both files.
       annotations: { readOnlyHint: false },
     }, async () => reply(await turnService.getTurnSkeleton()));
 
     mcpServer.registerTool('submit_turn_notes', {
-      description: 'Commit the notes file the latest get_turn_skeleton wrote. Session Watcher locates that file itself, so no note text crosses the wire. All-or-nothing: every NOTE section must hold a note — in the notes file or stored by an earlier submission — and the snapshot must still be current.',
-      inputSchema: {
-        snapshot_id: z.string().describe('snapshot_id from get_turn_skeleton'),
-      },
+      description: SUBMIT_TURN_NOTES_WORDS.tool,
+      inputSchema: inputs.submit_turn_notes,
       annotations: { readOnlyHint: false },
     }, async (input) => reply(await turnService.submitTurnNotes(input)));
 
     registerTurnReadTools({ mcpServer, z, turnReadService, reply, replyText: textReply });
 
     mcpServer.registerTool('rotate_session', {
-      description: 'Rotate the watcher to a new session (fallback for hook HTTP failure).',
+      description: 'Rotate the watcher to a new session.',
       inputSchema: {
         session_id: z.string().describe('The NEW session ID'),
         transcript_path: z.string().optional().describe('Explicit transcript path'),
       },
       annotations: { readOnlyHint: false },
     }, async ({ session_id, transcript_path }) => {
-      return reply(await doRotation(session_id, transcript_path));
+      return reply(await rebind(session_id, transcript_path));
     });
 
     await mcpServer.connect(new StdioServerTransport());

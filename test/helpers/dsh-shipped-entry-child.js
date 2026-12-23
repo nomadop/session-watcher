@@ -7,9 +7,9 @@ import { join } from 'node:path';
 
 import { fakeFs, fakeTokenMeter, stockLayout } from './dsh-fake-context.js';
 import {
-  DSH_HOME, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShipped, mountShippedLoop, pinCRatio, readHeld, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf, untilLive,
+  DSH_HOME, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, liveSession, mountShipped, mountShippedLoop, pinCRatio, readHeld, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
-import { turnBoundaryOf } from './dsh-mode-kit.js';
+import { modeKit, newSession, turnBoundaryOf } from './dsh-mode-kit.js';
 import { systemMessage, systemReplacement } from './dsh-events.js';
 import { modelPolicyFor } from '../../lib/model-policy.js';
 import { DEFAULT_CACHE_TTL } from '../../lib/constants.js';
@@ -57,7 +57,8 @@ const agentsDouble = () => ({ turnBoundaryOf: session => turnBoundaryOf(session)
 const callRecords = session => session.snapshotEvents().filter(event => event.type === INNER_CALL_RECORD_TYPE);
 
 // The session the real store lists, created blank in the fixture's directory.
-const blankSession = (ctx, meta = {}) => ctx.sessions.create(undefined, { meta: { cwd: process.env.TMPDIR, ...meta } });
+let blankCount = 0;
+const blankSession = (ctx, meta = {}) => liveSession(ctx, `blank-${++blankCount}`, meta);
 
 const modeRecords = session => session.snapshotEvents().filter(event => event.type === MODE_RECORD_TYPE).map(event => event.data);
 const unavailable = { ok: false, error: { code: 'inner_mode_unavailable', message: 'The inner compaction mode is not available in this host.', details: {} } };
@@ -68,8 +69,7 @@ const monitorUnavailable = { ok: false, error: { code: 'inner_monitor_unavailabl
 
 // Appends a plugin record to `session` as the log keeps it, through the shipped entry's own kit function; answers the record's seq.
 async function appendRecord(session, type, data) {
-  const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
-  return appendPluginRecord(session, type, data);
+  return modeKit.appendPluginRecord(session, type, data);
 }
 
 // Appends the mode record to `session`.
@@ -122,7 +122,7 @@ const invalidLines = session => stderrLines.filter(line => line.startsWith(`${se
 
 // A blank session whose mode record does not read as a mode.
 async function invalidSession(ctx) {
-  const session = blankSession(ctx);
+  const session = await blankSession(ctx);
   await appendModeRecord(session, { v: 2 });
   return session;
 }
@@ -264,6 +264,9 @@ const SCENARIOS = {
     const failedEnd = failedEvents.findLast(event => event.type === 'turn/end');
     assert.equal(failedEnd?.data.reason.kind, 'error', `the turn ends with the error: ${JSON.stringify(failedEnd?.data)}`);
     assert.equal(failedEvents.filter(event => event.type === 'assistant/message').length, 0, 'the step is not entered');
+    const returned = failedEvents.find(event => event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0);
+    assert.deepEqual(returned?.data.inserted.map(message => message.content[0].text), ['the failing turn'], 'the message the turn claimed for its unopened step is returned to the queue');
+    assert.ok(returned.seq < failedEnd.seq, 'before the turn ends');
     const mainBefore = adapter.requests.filter(request => !request.summary).length;
 
     const sealedAt = session.seq;
@@ -286,8 +289,9 @@ const SCENARIOS = {
     assert.ok(typeof carrier.data.id === 'string' && Object.isFrozen(carrier.data), 'the carrier message is the factory\'s');
     assert.ok(session.surface.nodes.includes(carrier.seq));
     const mainAfter = adapter.requests.filter(request => !request.summary);
-    assert.equal(mainAfter.length, mainBefore + 1, 'the step is entered after the seal');
-    assert.ok(mainAfter.at(-1).messages.some(message => message.source?.kind === 'session-watcher-inner-seal'), 'the main request carries the carrier');
+    // The failed turn ended before its step opened, so the loop returned its claimed message to the head of the next-turn queue: the next message runs two turns, the returned one first, whose pre-step seals, and then its own.
+    assert.equal(mainAfter.length, mainBefore + 2, 'the step is entered after the seal, for the returned message and for the next one');
+    for (const request of mainAfter.slice(mainBefore)) assert.ok(request.messages.some(message => message.source?.kind === 'session-watcher-inner-seal'), 'each main request carries the carrier');
     assert.equal(callRecords(session).length, 2);
     await ctx.fiber.dispose();
   },
@@ -323,9 +327,9 @@ const SCENARIOS = {
       settings: {},
     });
     const { ctx } = rig;
-    const parent = blankSession(ctx);
+    const parent = await blankSession(ctx);
     await appendModeRecord(parent, { v: 1, enabled: true });
-    const child = blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
+    const child = await blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
     await ctx.serial('agent/created', { agent: { id: child.id, session: child }, source: 'startup' });
     assert.deepEqual(modeRecords(child), [], 'the default is no inheritance');
     await rig.finish();
@@ -335,9 +339,9 @@ const SCENARIOS = {
       provided: { sessionProjections: projectionsDouble(), agents: agentsDouble(), fs: fakeFs(), attachments: attachmentsDouble(), tokenMeter: fakeTokenMeter() },
       settings: { subagentsInheritCompaction: true },
     });
-    const owner = blankSession(configured.ctx);
+    const owner = await blankSession(configured.ctx);
     await appendModeRecord(owner, { v: 1, enabled: true });
-    const inherits = blankSession(configured.ctx, { origin: 'subagent', parentSession: owner.id });
+    const inherits = await blankSession(configured.ctx, { origin: 'subagent', parentSession: owner.id });
     await configured.ctx.serial('agent/created', { agent: { id: inherits.id, session: inherits }, source: 'startup' });
     assert.deepEqual(modeRecords(inherits), [{ v: 1, enabled: true }], 'the saved value is read');
     await configured.finish();
@@ -366,12 +370,12 @@ const SCENARIOS = {
       provided: { sessionProjections: projections, agents: agentsDouble(), fs: fakeFs(), attachments: attachmentsDouble(), tokenMeter: fakeTokenMeter() },
     });
     const { ctx, call } = rig;
-    const parent = blankSession(ctx);
+    const parent = await blankSession(ctx);
     await appendModeRecord(parent, { v: 1, enabled: true });
     assert.equal(projections.registered.length, 1, 'the child requested the registration');
     assert.deepEqual(await call('inner-mode', { sessionId: parent.id }), unavailable, 'no reader while the registration is pending');
     assert.deepEqual(await call('inner-mode/select', { sessionId: parent.id, enabled: false }), unavailable);
-    const early = blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
+    const early = await blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
     await ctx.serial('agent/created', { agent: { id: early.id, session: early }, source: 'startup' });
     assert.deepEqual(modeRecords(early), [], 'no inheritance listener while the registration is pending');
     assert.deepEqual(stderrLines, [], 'and no listener ran and failed on the missing registration');
@@ -391,14 +395,14 @@ const SCENARIOS = {
     assert.equal(invalidLines(invalid).length, 1, 'the seal listener once resolved');
     assert.deepEqual(seenBySibling, [1], 'the seal listener runs before a pre-step listener registered ahead of it');
     assert.deepEqual(await call('inner-mode', { sessionId: parent.id }), { ok: true, value: { mode: 'on', locked: false } }, 'the reader once resolved');
-    const late = blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
+    const late = await blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
     await ctx.serial('agent/created', { agent: { id: late.id, session: late }, source: 'startup' });
     assert.deepEqual(modeRecords(late), [{ v: 1, enabled: true }], 'the inheritance listener once resolved');
-    const off = blankSession(ctx);
+    const off = await blankSession(ctx);
     await appendModeRecord(off, { v: 1, enabled: false });
-    const blank = blankSession(ctx);
+    const blank = await blankSession(ctx);
     for (const [parentOf, why] of [[off, 'an off parent'], [blank, 'a blank parent']]) {
-      const child = blankSession(ctx, { origin: 'subagent', parentSession: parentOf.id });
+      const child = await blankSession(ctx, { origin: 'subagent', parentSession: parentOf.id });
       await ctx.serial('agent/created', { agent: { id: child.id, session: child }, source: 'startup' });
       assert.deepEqual(modeRecords(child), [{ v: 1, enabled: false }], `the child of ${why} records the parent's mode`);
       assert.deepEqual(await call('inner-mode', { sessionId: child.id }), { ok: true, value: { mode: 'off', locked: false } });
@@ -416,11 +420,11 @@ const SCENARIOS = {
     await sleep(50);
     assert.equal(projections.registered.length, 1);
     assert.ok(rig.errors().some(message => message.args.some(arg => String(arg?.message ?? arg).includes('registration refused'))), 'Cordis logged the rejection');
-    const parent = blankSession(ctx);
+    const parent = await blankSession(ctx);
     await appendModeRecord(parent, { v: 1, enabled: true });
     assert.deepEqual(await call('inner-mode', { sessionId: parent.id }), unavailable, 'no reader after the rejection');
     assert.deepEqual(await call('inner-mode/select', { sessionId: parent.id, enabled: false }), unavailable);
-    const child = blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
+    const child = await blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
     await ctx.serial('agent/created', { agent: { id: child.id, session: child }, source: 'startup' });
     assert.deepEqual(modeRecords(child), [], 'no inheritance listener after the rejection');
     assert.deepEqual(stderrLines, [], 'and no listener ran and failed on the missing registration');
@@ -440,11 +444,11 @@ const SCENARIOS = {
       provided: { sessionProjections: projections, agents: agentsDouble(), fs: fakeFs(), attachments: attachmentsDouble(), tokenMeter: fakeTokenMeter() },
     });
     const { ctx, call } = rig;
-    const parent = blankSession(ctx);
+    const parent = await blankSession(ctx);
     await appendModeRecord(parent, { v: 1, enabled: true });
     await sleep(50);
     assert.deepEqual(await call('inner-mode', { sessionId: parent.id }), { ok: true, value: { mode: 'on', locked: false } });
-    const first = blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
+    const first = await blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
     await ctx.serial('agent/created', { agent: { id: first.id, session: first }, source: 'startup' });
     assert.deepEqual(modeRecords(first), [{ v: 1, enabled: true }]);
     const invalid = await invalidSession(ctx);
@@ -455,11 +459,11 @@ const SCENARIOS = {
     await sleep(50);
     assert.deepEqual(await call('inner-mode', { sessionId: parent.id }), unavailable, 'the reader is cleared with the child');
     assert.deepEqual(await call('inner-mode/select', { sessionId: parent.id, enabled: false }), unavailable);
-    const second = blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
+    const second = await blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
     await ctx.serial('agent/created', { agent: { id: second.id, session: second }, source: 'startup' });
     assert.deepEqual(modeRecords(second), [], 'the inheritance listener left with the child');
-    const blank = blankSession(ctx);
-    const third = blankSession(ctx, { origin: 'subagent', parentSession: blank.id });
+    const blank = await blankSession(ctx);
+    const third = await blankSession(ctx, { origin: 'subagent', parentSession: blank.id });
     await ctx.serial('agent/created', { agent: { id: third.id, session: third }, source: 'startup' });
     assert.deepEqual(modeRecords(third), [], 'and records no off mode of a blank parent either');
     await rig.quiet();
@@ -484,8 +488,8 @@ const SCENARIOS = {
       },
     });
     const { ctx, call } = rig;
-    const healthy = ctx.sessions.create('s-measure-healthy', { meta: { cwd: process.env.TMPDIR } });
-    const failed = ctx.sessions.create('s-measure-failed', { meta: { cwd: process.env.TMPDIR } });
+    const healthy = await liveSession(ctx, 's-measure-healthy');
+    const failed = await liveSession(ctx, 's-measure-failed');
     await sleep(100);
     assert.equal((await call('status', { sessionId: failed.id })).value.state, 'failed');
     assert.equal((await call('status', { sessionId: healthy.id })).value.state, 'live');
@@ -508,7 +512,7 @@ const SCENARIOS = {
   async 'surface-kit'() {
     const rig = await mountShipped({ provided: {} });
     const { ctx, call } = rig;
-    const session = ctx.sessions.create('s-surface-kit', { meta: { cwd: process.env.TMPDIR } });
+    const session = await liveSession(ctx, 's-surface-kit');
     await untilLive(call, session.id);
     const head = systemMessage();
     const { seq } = session.append('system/message', head.data, { surfaceOp: head.surfaceOp });
@@ -529,7 +533,7 @@ const SCENARIOS = {
     });
     const { ctx, call } = rig;
     // Its measurement fails, so a frame for it can only be the mode's.
-    const session = ctx.sessions.create('s-real-projection', { meta: { cwd: process.env.TMPDIR } });
+    const session = await liveSession(ctx, 's-real-projection');
     await sleep(100);
     assert.equal((await call('status', { sessionId: session.id })).value.state, 'failed');
     const read = async () => (await call('inner-mode', { sessionId: session.id })).value;
@@ -579,8 +583,8 @@ const SCENARIOS = {
       },
     });
     const { ctx, call } = rig;
-    const healthy = ctx.sessions.create('s-monitor-healthy', { meta: { cwd: process.env.TMPDIR } });
-    const failed = ctx.sessions.create('s-measure-failed', { meta: { cwd: process.env.TMPDIR } });
+    const healthy = await liveSession(ctx, 's-monitor-healthy');
+    const failed = await liveSession(ctx, 's-measure-failed');
     await sleep(100);
     assert.equal((await call('status', { sessionId: failed.id })).value.state, 'failed');
     assert.equal((await call('status', { sessionId: healthy.id })).value.state, 'live');
@@ -620,7 +624,7 @@ const SCENARIOS = {
       provided: { sessionProjections: projections, agents: agentsDouble(), fs: fakeFs(), attachments: attachmentsDouble(), tokenMeter: fakeTokenMeter() },
     });
     const { ctx, call } = rig;
-    const parent = blankSession(ctx);
+    const parent = await blankSession(ctx);
     await appendModeRecord(parent, { v: 1, enabled: true });
     const invalid = await invalidSession(ctx);
     // Registered before the seal listener, which is prepended ahead of it once the mode registration resolves.
@@ -635,7 +639,7 @@ const SCENARIOS = {
     assert.deepEqual(projections.registered.map(definition => definition.key), [MODE_KEY, MONITOR_KEY], 'the monitor was asked for once, after the mode');
 
     // What the mode wired stands: the inheritance listener, the seal listener ahead of one registered before it, the reader and the selection.
-    const child = blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
+    const child = await blankSession(ctx, { origin: 'subagent', parentSession: parent.id });
     await ctx.serial('agent/created', { agent: { id: child.id, session: child }, source: 'startup' });
     assert.deepEqual(modeRecords(child), [{ v: 1, enabled: true }], 'the inheritance listener stands');
     await preStep(ctx, invalid);
@@ -678,12 +682,11 @@ const SCENARIOS = {
     assert.deepEqual(await call('inner-monitor', { sessionId: id }), { ok: true, value: { attempts: [], handoffs: [], scores: [], gates: [], walletAlerts: [], payback: {}, settlements: {} } }, 'the stored log has no attempt');
     await rig.quiet();
 
-    const { Session, appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
-    const origin = Session.create('s-recover-origin', undefined, { version: 4, id: 's-recover-origin', createdAt: 1, isSeeded: false, cwd: process.env.TMPDIR }, 0);
-    const startSeq = appendPluginRecord(origin, INNER_ATTEMPT_RECORD_TYPE, attemptData(0, 1, 'the earlier prompt'));
+    const origin = newSession('s-recover-origin', { header: { cwd: process.env.TMPDIR } });
+    const startSeq = modeKit.appendPluginRecord(origin, INNER_ATTEMPT_RECORD_TYPE, attemptData(0, 1, 'the earlier prompt'));
     // As a fork's child is created, its seed the history it inherits.
     const seed = origin.snapshotEvents();
-    ctx.sessions.create(id, { seed, inheritedEventCount: seed.length, meta: { cwd: process.env.TMPDIR, isSeeded: true } });
+    await liveSession(ctx, id, { isSeeded: true }, { seed, inheritedEventCount: seed.length });
     assert.deepEqual(await rig.quiet(), [id, id, id], 'the announcement reaches the events stream although the table holds the entry, beside the signals of the entry it ends and of the one it builds');
     assert.deepEqual(await call('inner-mode', { sessionId: id }), { ok: true, value: { mode: 'off', locked: false } }, 'the mode baseline recovers');
     const { value } = await call('inner-monitor', { sessionId: id });
@@ -703,7 +706,8 @@ const SCENARIOS = {
       },
     });
     const { ctx, call } = rig;
-    const session = ctx.sessions.prepare('s-stored', { meta: { cwd: process.env.TMPDIR } });
+    const { buildSessionHeader } = await fromCheckout('packages/core/session/lib/index.js');
+    const session = ctx.sessions.prepare(await ctx.sessionData.create(buildSessionHeader('s-stored', { cwd: process.env.TMPDIR })), { mode: 'create' });
     const detach = ctx.sessions.enter(session);
     ctx.sessions.announce(session);
     await appendModeRecord(session, { v: 1, enabled: true });

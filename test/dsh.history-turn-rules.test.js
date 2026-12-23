@@ -13,12 +13,11 @@ import { reduceDshSnapshot } from '../lib/harness/dsh/transcript-observation.js'
 import {
   askAborted, askEmptyAnswer, assistantMessage, reusedCallIdAcrossSteps, sessionLog, toolResult, userMessage,
 } from './helpers/dsh-events.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 import { SLOT_CUE_CHARS } from '../lib/constants.js';
 import { cueText } from '../lib/cue.js';
 import { storedUText } from '../lib/turn.js';
 
-const projection = createDshDialogueProjection({ loadedTokenOf });
+const projection = createDshDialogueProjection();
 const linesOf = (events) =>
   enumerateDialogueLines(projection.project(reduceDshSnapshot(events).observations).folds);
 const turnsOf = (events) => projection.groupTurns(linesOf(events));

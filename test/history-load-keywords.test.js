@@ -21,7 +21,6 @@ import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/h
 import { TURN_NOTICE } from '../lib/harness/claude-code/turn-recovery.js';
 import { assistantMessage, sessionLog, systemMessage, userMessage } from './helpers/dsh-events.js';
 import { assistantObservation, ts, userMessage as claudeUser, writeTranscript } from './helpers/transcript-fixtures.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'sw-history-load-keywords-'));
 const store = openStore(join(dir, 't.sqlite'));
@@ -34,7 +33,7 @@ const HEADER = 'Topics settled in earlier sessions. When the work needs what one
   + 'or a line ending in / (a folder of more topics) as `folder`.';
 const UNLISTED = 'Topics settled in earlier sessions could not be listed here this time. When the work needs what one settled and nothing loaded here shows it, '
   + 'find the topic with history_topics by `query` and pass it back as `topic`.';
-const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+const dialogueProjection = createDshDialogueProjection();
 const OPEN_WINDOW = { after: null, through: Number.MAX_SAFE_INTEGER };
 const member = (sessionId, handoffId = 1) => ({ sessionId, sourceLocator: sessionId, sourceLabel: sessionId, handoffId, window: OPEN_WINDOW });
 

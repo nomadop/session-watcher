@@ -134,3 +134,19 @@ test('the Adapter reads the locator it is given', async () => {
   await source.read('/transcripts/session.jsonl');
   assert.deepEqual(seen, ['/transcripts/session.jsonl']);
 });
+
+test('a Source whose path no longer opens is read from where the session\'s transcript now is, and is unavailable where there is none', async () => {
+  const dir = tmpDir();
+  const moved = join(dir, 'session-1.jsonl');
+  writeFileSync(moved, `${JSON.stringify(userMessage({ uuid: 'u1', text: 'hi', timestamp: ts(1) }))}\n`);
+  const asked = [];
+  const source = createClaudeCodeDialogueSource({ locate: (id) => { asked.push(id); return id === 'session-1' ? moved : null; } });
+
+  const read = await source.read(join(dir, 'worktree', 'session-1.jsonl'));
+  assert.equal(read.status, 'ok');
+  assert.equal(read.observations.some(observation => observation.text === 'hi'), true);
+  assert.deepEqual(await source.read(join(dir, 'worktree', 'session-2.jsonl')), { status: 'unavailable', observations: [] });
+  assert.deepEqual(await source.read(null), { status: 'unavailable', observations: [] });
+  assert.equal((await source.read(moved)).status, 'ok');
+  assert.deepEqual(asked, ['session-1', 'session-2'], 'a path that opens is not located');
+});

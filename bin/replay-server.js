@@ -11,7 +11,8 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openReplaySource } from '../replay-assembly.js';
-import { createServer, createWatcherComposition } from '../server.js';
+import { createDiagnosticsOutlet, createServer, createWatcherComposition } from '../server.js';
+import { createSessionBinding } from '../lib/harness/claude-code/session-binding.js';
 import { resolveClaudeCodeCacheTtl } from '../lib/harness/claude-code/cache-ttl.js';
 import { initStore, closeStoreGlobal, getStore } from '../lib/store.js';
 
@@ -41,10 +42,14 @@ export async function startReplayServer({ transcriptPath, speed = 20, port = 0 }
 
   // The shared application, through the host's own composition root. The live driver is irrelevant here —
   // Transcript Playback installs its OWN application and driver pair inside the replay route — but the owner
-  // still needs one, and this is the same factory every other host path uses.
-  const watcher = createWatcherComposition({
-    sessionId: 'replay', sourceLocator: ownerLocator, projectId: null, projectRoot: process.cwd(),
-    stateDir: null, store: getStore(), cacheTtl,
+  // still needs one, and this is the same factory every other host path uses. The binding locates no other
+  // transcript: the file named is the only one read.
+  const recordDiagnostics = createDiagnosticsOutlet();
+  const binding = createSessionBinding({
+    writeDiagnostics: recordDiagnostics,
+    compose: ({ id, sourceLocator }) => createWatcherComposition({
+      sessionId: id, sourceLocator, projectId: null, projectRoot: process.cwd(), stateDir: null, store: getStore(), cacheTtl,
+    }),
   });
 
   // D3 fix: resolve publicDir relative to THIS file's location.
@@ -56,12 +61,11 @@ export async function startReplayServer({ transcriptPath, speed = 20, port = 0 }
   // DO NOT call startPolling() — pollIntervalMs=0 disables it
   // DO NOT write state files (port-discovery happens in server.js's CLI entry, not createServer)
   const { server, stopTimers, sseClients } = createServer({
-    watcher,
+    binding,
+    recordDiagnostics,
     pollIntervalMs: 0,
     sessionId: 'replay',
-    hookSessionId: null,
     onIdleShutdown: null,
-    projectsRoot: null,
     projectRoot: process.cwd(),
     sourceLocator: ownerLocator,
     stateDir: null,

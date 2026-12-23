@@ -4,6 +4,10 @@
 // from zero. A seq-valued argument names the referenced event's own `seq`, which `sessionLog` carries along with it.
 
 import { carryChanges, foldCarried } from '../../lib/carried-evidence.js';
+import { CALL_RECORD_NAME, GATE_PURPOSE, callRecordOf } from '../../lib/inner-seal/call-record.js';
+import { pluginRecordType } from '../../lib/harness/dsh/plugin-record.js';
+import { walletAlertRecordOf } from '../../lib/auto-handoff/record.js';
+import { WALLET_ALERT_RECORD_TYPE, walletAlertPayloadOf } from '../../lib/harness/dsh/wallet-alert-record.js';
 
 const T0 = Date.UTC(2026, 8, 27);
 const TICK_MS = 1000;
@@ -411,6 +415,28 @@ export function innerEnd({ attempt: began, outcome = 'failed', reason = 'the sum
   return ignorableEvent({
     type: 'plugin:session-watcher/inner-end',
     data: { v: 1, attempt: began, outcome, reason, ...(slots === undefined ? {} : { slots }), ...(verbatimSeqs === undefined ? {} : { verbatimSeqs }) },
+  });
+}
+
+/** A wallet reminder's record as its writer builds the data: epoch `segment`, the `lap` it fired at, lamp red. */
+export function walletAlertRecord({ segment = 2, lap = 3 } = {}) {
+  return ignorableEvent({
+    type: WALLET_ALERT_RECORD_TYPE,
+    data: walletAlertPayloadOf(walletAlertRecordOf({
+      event: { billCount: lap }, segment,
+      sample: { L_read: 300_000, position: { u: 1.2, br: 0.4, mf: 0.3, bDefault: 250_000 } },
+    })),
+  });
+}
+
+/** A gate call's record as its writer builds the data: the `decision` that answers the reminder at `alertSeq`, of `purpose`. */
+export function gateCallRecord({ alertSeq, decision, purpose = GATE_PURPOSE }) {
+  return ignorableEvent({
+    type: pluginRecordType(CALL_RECORD_NAME),
+    data: callRecordOf({
+      purpose, selection: { provider: PROVIDER, model: MODEL }, input: { tail: { role: 'user', content: [] } },
+      stream: [], endedAt: 1, gateVerdict: { alertSeq, decision },
+    }),
   });
 }
 

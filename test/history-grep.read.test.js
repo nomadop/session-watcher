@@ -25,7 +25,6 @@ import { assistantMessage, compactCheckpoint, sessionLog, systemMessage, toolRes
 import {
   assistantObservation, assistantToolUse, chain, toolResult as claudeToolResult, ts, userMessage as claudeUser, writeTranscript,
 } from './helpers/transcript-fixtures.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'sw-history-grep-'));
 const store = openStore(join(dir, 't.sqlite'));
@@ -35,7 +34,7 @@ const OPEN_WINDOW = { after: null, through: Number.MAX_SAFE_INTEGER };
 const member = (sessionId, { window = OPEN_WINDOW, locator = sessionId } = {}) =>
   ({ sessionId, sourceLocator: locator, sourceLabel: locator, handoffId: 1, window });
 
-const dshProjection = createDshDialogueProjection({ loadedTokenOf });
+const dshProjection = createDshDialogueProjection();
 const dshLogs = new Map();
 const dshSource = createDshDialogueSource({
   readSession: async (id) => {

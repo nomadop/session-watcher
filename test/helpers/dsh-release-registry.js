@@ -1,4 +1,4 @@
-// test/helpers/dsh-release-registry.js — what the release-path scenarios (`dsh-release-child.js`) publish and install through: a loopback npm registry that carries packed tarballs and nothing else, the packages it is given (the released predecessors of this repository's two packages, repacked from git, and the packages this working tree packs), and the pnpm invocation of the plugin manager that points at it.
+// test/helpers/dsh-release-registry.js — a loopback npm registry for the release-path scenarios, and the pnpm invocation that points the plugin manager at it.
 // The registry is transport only: each packument is built from the manifest inside the tarball it was handed, with that tarball's integrity, so pnpm and the plugin manager read real packed manifests and verify real integrity. Nothing is signed, rewritten or fetched from a public registry, and no tarball is kept in the repository.
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -10,10 +10,6 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
-
-/** The commit that released Session Watcher `@nomadop/session-watcher-dsh@0.11.1`, and the one that released the companion `@nomadop/session-watcher-dsh-carrier-cache@0.1.0`: the predecessors a migration starts from. */
-export const RELEASED_SW = '8bf3aba3';
-export const RELEASED_COMPANION = '2fa1f995';
 
 /** Publication times are fixed and old, so that pnpm's minimum release age has no say in what a test installs. */
 const PUBLISHED_AT = '2026-01-01T00:00:00.000Z';
@@ -147,24 +143,8 @@ async function pack(directory, destination) {
   return stdout.split('\n').map(line => line.trim()).filter(line => line.endsWith('.tgz')).at(-1);
 }
 
-/**
- * The tarball of a package as a release carried it: the manifest and the files committed at `revision` under `directory`, repacked without a build.
- * The commits are the released ones on the release branch; a checkout that lacks them cannot take part in release-path acceptance, which is a failure of the run, not a skip.
- */
-export async function releasedTarball(revision, directory, destination) {
-  const present = spawnSync('git', ['-C', REPO, 'cat-file', '-e', `${revision}^{commit}`]);
-  assert.equal(present.status, 0, `the released commit ${revision} is not in this clone; fetch the release branch`);
-  const source = mkdtempSync(join(destination, 'released-'));
-  const archive = spawnSync('git', ['-C', REPO, 'archive', revision, directory], { maxBuffer: 256 * 1024 * 1024 });
-  assert.equal(archive.status, 0, `git archive ${revision} ${directory} failed`);
-  run('tar', ['-x', '-C', source], { input: archive.stdout, encoding: null });
-  return pack(join(source, directory), join(destination, `tarball-${basename(source)}`));
-}
-
-/**
- * The tarball of this working tree's package at `directory`, packed as it is, or with `version` in the manifest of a staged copy of the files the package ships: a candidate whose version is a test's own, the workspace manifest untouched.
- */
-export async function workingTreeTarball(directory, destination, { version } = {}) {
+/** Packs the workspace package, or stages another version and optionally its test bundle patch without editing the workspace. */
+export async function workingTreeTarball(directory, destination, { version, patch } = {}) {
   const source = join(REPO, directory);
   if (version === undefined) return pack(source, join(destination, `tarball-${basename(directory)}`));
   const staged = mkdtempSync(join(destination, 'staged-'));
@@ -173,6 +153,7 @@ export async function workingTreeTarball(directory, destination, { version } = {
     if (existsSync(join(source, entry))) cpSync(join(source, entry), join(staged, entry), { recursive: true });
   }
   writeFileSync(join(staged, 'package.json'), `${JSON.stringify({ ...manifest, version }, undefined, 2)}\n`);
+  if (patch !== undefined) writeFileSync(join(staged, manifest.dsh.bundle.patch), patch);
   return pack(staged, join(destination, `tarball-${basename(staged)}`));
 }
 

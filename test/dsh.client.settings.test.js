@@ -48,8 +48,8 @@ function mounted(t, { forms = fakeConfigForms(), catalog = async () => ({ ok: tr
     rpcCall,
     services: {
       configForms: () => forms.service,
-      remote: () => ({ $on: (event, listener) => { remoteEvents.push({ event, listener }); return () => {}; }, session: { modelCatalog: catalog } }),
-      'remote.session': () => true,
+      remote: () => ({ $on: (event, listener) => { remoteEvents.push({ event, listener }); return () => {}; }, models: { catalog } }),
+      'remote.models': () => true,
     },
   });
   applyClient(fake.ctx, OPTIONS);
@@ -75,7 +75,7 @@ test('the category is registered under settings.section once its services stand:
 
   // Without the configuration mirror the category does not appear, and the rest of the plugin is registered all the same.
   stubDocument(t);
-  const bare = fakeCtx({ services: { remote: () => ({ $on: () => () => {}, session: {} }), 'remote.session': () => true } });
+  const bare = fakeCtx({ services: { remote: () => ({ $on: () => () => {}, models: {} }), 'remote.models': () => true } });
   applyClient(bare.ctx, OPTIONS);
   bare.declare();
   assert.equal(bare.registrations.some(r => r.options.name === 'settings.section'), false);

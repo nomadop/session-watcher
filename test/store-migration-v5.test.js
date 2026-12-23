@@ -2,8 +2,9 @@
 //
 // Version 5 names the required current structure and does not require Bookmark: a fresh store omits it,
 // and a database that already has one keeps it untouched. Every case below snapshots the whole database
-// before migration and compares it afterwards, so a migration that silently rewrote a pre-existing object
-// or row fails here whatever it added. `meta.schema_version` is the one value allowed to change.
+// before migration and compares it afterwards, so a migration that silently rewrote a pre-existing object,
+// column or row fails here whatever it added. What it adds is new objects and the columns APPENDED_COLUMNS names,
+// each reading its initial value in every row; `meta.schema_version` is the one value allowed to change.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -41,12 +42,29 @@ function snapshotDatabase(db) {
   return { schema, shadows, rows };
 }
 
-// The comparison: every pre-existing object keeps its definition, every pre-existing table keeps its rows,
-// and only `meta.schema_version` moves. New objects and new tables are what a migration is for.
+// A column a migration appends to a pre-existing table: how the table's definition then ends, and the value
+// every row stored before it reads. The table is otherwise kept as it was.
+const APPENDED_COLUMNS = {
+  handoff: [{ name: 'revision', definition: 'revision INTEGER NOT NULL DEFAULT 0', initial: 0 }],
+};
+
+// The appended columns the snapshot's table does not hold yet.
+const lackedBy = (before, table) => {
+  const sql = before.schema.find(o => o[1] === table)?.[3] ?? '';
+  return (APPENDED_COLUMNS[table] ?? []).filter(column => !sql.includes(column.name));
+};
+
+// The comparison: every pre-existing object and column keeps its definition and values, an appended column
+// reads its initial value in every row, and only `meta.schema_version` moves. New objects and new tables are
+// what a migration is for.
 function assertPreserved(before, after) {
   const afterByName = new Map(after.schema.map(o => [o[1], o]));
   for (const object of before.schema) {
-    assert.deepEqual(afterByName.get(object[1]), object,
+    const lacked = object[0] === 'table' ? lackedBy(before, object[1]) : [];
+    const expected = lacked.length === 0
+      ? object
+      : [...object.slice(0, 3), object[3].replace(/\)$/, `, ${lacked.map(column => column.definition).join(', ')})`)];
+    assert.deepEqual(afterByName.get(object[1]), expected,
       `pre-existing ${object[0]} ${object[1]} changed`);
   }
   for (const shadow of before.shadows) {
@@ -59,7 +77,15 @@ function assertPreserved(before, after) {
       assert.deepEqual(strip(rowsAfter), strip(rowsBefore), 'meta rows other than schema_version changed');
       continue;
     }
-    assert.deepEqual(rowsAfter, rowsBefore, `rows of ${table} changed`);
+    const kept = rowsAfter.map(row => {
+      const rest = Object.assign(Object.create(null), row);
+      for (const { name, initial } of lackedBy(before, table)) {
+        assert.equal(rest[name], initial, `a row of ${table} reads the initial ${name}`);
+        delete rest[name];
+      }
+      return rest;
+    });
+    assert.deepEqual(kept, rowsBefore, `rows of ${table} changed`);
   }
 }
 
@@ -265,8 +291,8 @@ test('a handoff table stored before its keywords column gains the column on open
   const { openStore, closeStore } = await import('../lib/store.js');
   const store = openStore(dbPath);
   const columns = store._db.prepare('PRAGMA table_info(handoff)').all().map(c => c.name);
-  assert.equal(columns.at(-1), 'keywords', 'the column is appended after the columns it found');
-  const rowsAfter = store._db.prepare('SELECT * FROM handoff ORDER BY handoff_id').all().map(({ keywords, ...rest }) => rest);
+  assert.equal(columns.at(-2), 'keywords', 'the column is appended after the columns it found');
+  const rowsAfter = store._db.prepare('SELECT * FROM handoff ORDER BY handoff_id').all().map(({ keywords, revision, ...rest }) => rest);
   assert.deepEqual(rowsAfter, rowsBefore);
   assert.equal('keywords' in store.getHandoffByToken('tok-v3-alpha'), false);
   closeStore(store);

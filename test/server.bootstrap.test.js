@@ -164,7 +164,7 @@ describe("cutover: the host acquires its Source and serves every wire off the sh
     assert.ok(after.apiCalls > callsBefore, "the appended step was measured");
   });
 
-  test("rotation closes the old segment, moves discovery, and consumes the new Source", async (t) => {
+  test("a switch archives the old segment, moves discovery, and reads the new Source", async (t) => {
     const ctx = await bootTestServer({ sessionId: "sid-cut-rot-a" });
     t.after(() => ctx.teardown());
     ctx.touchBucketPaths(["lib/gamma.js"]);
@@ -174,7 +174,7 @@ describe("cutover: the host acquires its Source and serves every wire off the sh
     assert.equal(before.sessionId, "sid-cut-rot-a");
     assert.equal(before.transcriptPath, ctx.transcriptPath);
 
-    // The new Source exists before the notification, which is the immediately-readable rotation path.
+    // The new Source exists before the notification, which is the immediately-readable path.
     const nextPath = join(ctx.projectsRoot, "sid-cut-rot-b.jsonl");
     writeFileSync(nextPath, chain([
       userMessage({ uuid: "u-b", parentUuid: null, text: "second session", timestamp: ts(20) }),
@@ -186,31 +186,62 @@ describe("cutover: the host acquires its Source and serves every wire off the sh
       toolResult({ uuid: "r-b", toolUseId: "tu-b", content: "1\texport const g = 1;" }),
     ]).map(row => JSON.stringify(row) + "\n").join(""));
 
-    const revisionBefore = revisionOf(ctx);
-    const result = ctx.doRotation("sid-cut-rot-b", nextPath);
+    const result = await ctx.rebind("sid-cut-rot-b", nextPath);
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.old_session_id, "sid-cut-rot-a");
     assert.equal(result.new_session_id, "sid-cut-rot-b");
-    assert.equal(revisionOf(ctx), revisionBefore + 1, "a rotate restarts the sample stream exactly once");
+    assert.equal(revisionOf(ctx), 1, "the new session is read with one replace");
 
     // Discovery follows the new identity: the new record exists with the new locator, the old path is gone.
     const after = JSON.parse(readFileSync(join(ctx.stateDir, "sid-cut-rot-b.json"), "utf8"));
     assert.equal(after.sessionId, "sid-cut-rot-b");
     assert.equal(after.transcriptPath, nextPath);
-    assert.equal(after.port, before.port, "the port and owner metadata stay fixed across a rotation");
+    assert.equal(after.port, before.port, "the port and owner metadata stay fixed across a switch");
     assert.equal(after.pid, before.pid);
     assert.equal(after.startedAt, before.startedAt);
 
     // The old segment archived under the OLD session, which is the identity that produced it.
-    const archived = ctx.store.listSegmentProfiles
-      ? ctx.store.listSegmentProfiles("sid-cut-rot-a")
-      : null;
-    if (archived) assert.ok(archived.length >= 1, "the dying segment persisted a profile row");
+    assert.ok(ctx.store.getProfileSegments("sid-cut-rot-a").length >= 1, "the dying segment persisted a profile row");
 
-    // The rotated-in driver is live: a further append is measured under the new identity.
+    // The new session is the one served.
     const buckets = await ctx.get("/api/buckets");
     assert.equal(buckets.session_id, "sid-cut-rot-b");
   });
+});
+
+test("a CLI owner that switched sessions removes the record it serves under when it stops", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "sw-cliswitch-home-"));
+  const projectDir = mkdtempSync(join(tmpdir(), "sw-cliswitch-proj-"));
+  t.after(() => {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(projectDir, { recursive: true, force: true });
+  });
+  const transcript = join(projectDir, "cli-a.jsonl");
+  writeFileSync(transcript, "");
+
+  const serverPath = join(dirname(fileURLToPath(import.meta.url)), "..", "server.js");
+  const child = spawn(process.execPath,
+    [serverPath, "--port", "0", "--transcript", transcript, "--session", "cli-a", "--project", projectDir],
+    { stdio: ["ignore", "pipe", "pipe"], env: ownerEnv(home) });
+  t.after(() => { child.kill("SIGKILL"); });
+  let stdout = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk; });
+  const exited = new Promise(resolve => child.once("exit", code => resolve(code)));
+  const deadline = Date.now() + 10000;
+  while (!/PORT=\d+/.test(stdout) && Date.now() < deadline) await new Promise(r => setTimeout(r, 50));
+  const [, port] = stdout.match(/PORT=(\d+)/);
+  const recordOf = sessionId => join(home, ".session-watcher", `${sessionId}.json`);
+
+  const res = await fetch(`http://127.0.0.1:${port}/api/rotate`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ session_id: "cli-b", transcript_path: join(projectDir, "cli-b.jsonl") }),
+  });
+  assert.equal((await res.json()).ok, true);
+  assert.deepEqual(["cli-a", "cli-b"].map(id => existsSync(recordOf(id))), [false, true]);
+
+  child.kill("SIGTERM");
+  await exited;
+  assert.equal(existsSync(recordOf("cli-b")), false);
 });
 
 // ── The CLI owner's owner-fatal sink ─────────────────────────────────────────

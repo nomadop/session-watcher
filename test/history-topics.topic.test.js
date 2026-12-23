@@ -18,7 +18,6 @@ import { estimateTextTokens } from '../lib/turn-history-budget.js';
 import { HISTORY_QUERY_MESSAGE, HISTORY_UNREADABLE_MESSAGE, NO_HANDOFF_MESSAGE } from '../lib/turn-tool-recovery.js';
 import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 import { assistantMessage, compactCheckpoint, sessionLog, systemMessage, userMessage } from './helpers/dsh-events.js';
 import { ccRig } from './helpers/attribution-fixtures.js';
 
@@ -43,7 +42,7 @@ let store;
 const logs = new Map();
 let reads;
 
-const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+const dialogueProjection = createDshDialogueProjection();
 const shapeSource = createDshDialogueSource({
   readSession: async (id) => {
     if (!logs.has(id)) throw new Error(`no log for ${id}`);

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 
 import { eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
 import { defaultDbPath } from '../../lib/store.js';
+import { BUCKET_SCORE_INTERVAL_CALLS } from '../../lib/auto-handoff/calibration.js';
 import { fromCheckout, mountShippedLoop, REPLY_PADDING, SEAL_TURNS, slotNotes, turnOf, untilLive } from './dsh-shipped-loop.js';
 
 const [scenario] = process.argv.slice(2);
@@ -67,15 +68,33 @@ const isPrepareResult = event => event.type === 'tool/result' && event.data.mess
 const tokenOf = event => JSON.parse(textsIn(event.data.message)).load_token;
 // The turn that began at the log's seq `at` ended as its `turn/end` reason's kind.
 const endedAs = (agent, at) => agent.session.snapshotEvents().slice(at).findLast(event => event.type === 'turn/end').data.reason;
-// The handoff row of `token` taken from the store the host reads, and put back: the delivery then finds no handoff for it, as it does for one that expired. The store is the host's own file under the fixture's home, opened by a second connection.
-function hideHandoff(token) {
+// The keep list of the handoff of `token` made one that cannot be parsed, in the store the host reads, and put back: the load then finds the handoff and answers `corrupt_handoff`, as it does for a row a writer left broken. The store is the host's own file under the fixture's home, opened by a second connection.
+function corruptKeep(token) {
   const db = new DatabaseSync(defaultDbPath());
-  const hidden = `${token}-hidden`;
-  assert.equal(db.prepare('UPDATE handoff SET load_token = ? WHERE load_token = ?').run(hidden, token).changes, 1);
+  const { paths_to_keep: kept } = db.prepare('SELECT paths_to_keep FROM handoff WHERE load_token = ?').get(token);
+  assert.equal(db.prepare('UPDATE handoff SET paths_to_keep = ? WHERE load_token = ?').run('{', token).changes, 1);
   return () => {
-    assert.equal(db.prepare('UPDATE handoff SET load_token = ? WHERE load_token = ?').run(token, hidden).changes, 1);
+    assert.equal(db.prepare('UPDATE handoff SET paths_to_keep = ? WHERE load_token = ?').run(kept, token).changes, 1);
     db.close();
   };
+}
+// Writing a load row of the store refused, as a store that cannot be written does: the delivery is then unavailable and records nothing. The trigger is dropped by the call this answers.
+function refuseLoadRows() {
+  const db = new DatabaseSync(defaultDbPath());
+  db.exec("CREATE TRIGGER sw_refuse_load BEFORE INSERT ON handoff_load BEGIN SELECT RAISE(ABORT, 'the store refused the load row'); END");
+  return () => {
+    db.exec('DROP TRIGGER sw_refuse_load');
+    db.close();
+  };
+}
+// Whether the kept paths of the handoff of `token` carry the hashes a delivery stamps, read from the host's own store file by a second connection.
+function loadHashed(token) {
+  const db = new DatabaseSync(defaultDbPath());
+  try {
+    return db.prepare('SELECT paths_to_keep FROM handoff WHERE load_token = ?').get(token).paths_to_keep.includes('"hl"');
+  } finally {
+    db.close();
+  }
 }
 // The tokens of the handoffs the store holds as delivered, in the order they were prepared: what a load that reached the delivery leaves, read from the host's own store file by a second connection.
 function deliveredTokens() {
@@ -155,7 +174,10 @@ async function rigOf({ settings = { autoHandoff: true }, ...options } = {}) {
     summary,
     ...options,
   });
-  const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+  // The title service of a deployment that mounts one: each rename is recorded, so a load that names the session after its handoff's next task shows.
+  const titled = [];
+  rig.ctx.provide('sessionTitle', { rename(session, title) { titled.push({ id: session.id, title }); return { title, messageSeqs: [], source: { kind: 'user' }, eventSeq: titled.length, updatedAt: titled.length }; } });
+  const { appendPluginRecord } = await fromCheckout('packages/core/session-store/lib/index.js');
   const plant = (session, epoch = 0) => appendPluginRecord(session, WALLET_RECORD, { v: 1, epoch, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
   // A session that has read `kept.txt` in its first turn and taken `turns - 1` plain turns after it, with a reminder pending since its second turn; one under the inner mode (`inner`) takes `turns` plain turns and reads nothing, and so does one of a composition with no native file tools (`reads: false`).
   const session = async (label, { inner = false, reads = !inner, turns = inner ? SEAL_TURNS : 2 } = {}) => {
@@ -171,7 +193,7 @@ async function rigOf({ settings = { autoHandoff: true }, ...options } = {}) {
     return { agent, alertSeq };
   };
   writeFileSync(join(ROOT, 'kept.txt'), Array.from({ length: 12 }, (_, index) => `kept line ${index + 1}`).join('\n') + '\n');
-  return { ...rig, state, session, plant };
+  return { ...rig, state, session, plant, titled };
 }
 
 // The model script of a handoff run: the entry has it prepare the handoff for real, the request that carries the loaded handoff has it write a file with the real tool and then answer, and any other request is left to the plain reply. `seen` collects what the script saw of the requests it answered.
@@ -363,9 +385,16 @@ const SCENARIOS = {
       await turnOf(agent, llm, 'the step the gate hands off');
       return { agent, at, from, loadReads, restore: () => restores.forEach(restore => restore()) };
     };
-    // Nothing of the continuation stands on the surface of a session whose load did not come to its end.
-    const untouched = (agent, loadReads) => {
+    // Nothing of the continuation stands on the surface of a session whose load did not come to its end, and nothing of the delivery in the store: no delivery, no load row, no hashes, no title.
+    const undelivered = (token) => {
+      assert.equal(deliveredTokens().includes(token), false, 'no delivery');
+      assert.deepEqual(loadAttempts().filter(attempt => attempt.token === token), [], 'no load row');
+      assert.equal(loadHashed(token), false, 'no load hashes');
+      assert.deepEqual(rig.titled, [], 'no title');
+    };
+    const untouched = (agent, loadReads, token) => {
       assert.ok(loadReads.reads.length > 0, 'the load reached the observed read of the kept file');
+      undelivered(token);
       assert.equal(typed(agent.session, 'compaction/start').length, 0, 'no clear is written');
       assert.equal(agent.session.snapshotEvents().filter(event => event.type === 'user/message' && [LOAD_KIND, CHECKPOINT_KIND].includes(event.data.source?.kind)).length, 0, 'no payload and no checkpoint');
       assert.equal(entriesOf(agent.session).length, 1, 'the entry stands');
@@ -386,25 +415,33 @@ const SCENARIOS = {
       assert.ok(own.messages.some(message => message.source?.kind === 'user' && textsIn(message) === label), 'the message was in the request of its own step');
       assert.equal(typed(agent.session, 'tool/result').filter(event => event.data.message.toolCallId === PREPARE_CALL).length, 1);
       assert.ok(textsIn(continued.messages.find(message => message.source?.kind === CHECKPOINT_KIND)).includes(token));
+      // The retry is the delivery: recorded once, by the session, with the hashes, and the session named after the handoff's next task once.
+      assert.equal(deliveredTokens().filter(delivered => delivered === token).length, 1, 'the one delivery');
+      assert.deepEqual(loadAttempts().filter(attempt => attempt.token === token), [{ token, sessionId: agent.session.id, claim: 'primary' }], 'the one load row');
+      assert.equal(loadHashed(token), true, 'with its hashes');
+      assert.deepEqual(rig.titled, [{ id: agent.session.id, title: 'Write the continued file.' }], 'and the one title');
+      rig.titled.length = 0;
     };
 
-    // The load fails: the handoff is gone from the store when the delivery looks for it.
+    // The load fails: the keep list of the handoff cannot be parsed when the delivery reads it.
     {
       let restoreRow;
       let token;
       const run = await faulty('fail', (prepared) => {
         token = prepared;
-        restoreRow = hideHandoff(prepared);
+        restoreRow = corruptKeep(prepared);
         return { hook: {}, restore: () => {} };
       });
       const { agent } = run;
       const ended = endedAs(agent, run.at);
       assert.equal(ended.kind, 'error');
-      assert.match(ended.error.message, new RegExp(`No handoff found for ${token}`), 'the delivery\'s own failure ends the turn');
+      assert.match(ended.error.message, new RegExp(`the auto handoff ${token} could not be loaded: Loading failed: corrupt_handoff`), 'the delivery\'s own failure ends the turn, with the token');
+      undelivered(token);
       assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result, the load at the stop point behind it ending the turn');
       assert.equal(typed(agent.session, 'compaction/start').length, 0);
       assert.equal(agent.session.snapshotEvents().filter(event => event.type === 'user/message' && [LOAD_KIND, CHECKPOINT_KIND].includes(event.data.source?.kind)).length, 0);
       assert.equal(entriesOf(agent.session).length, 1);
+      assert.equal(JSON.parse(textsIn(resultOf(agent.session, PREPARE_CALL))).status, 'ready', 'the ready handoff stands');
       restoreRow();
       run.restore();
       await resumed(agent, token, 'go on after the failed load');
@@ -421,7 +458,7 @@ const SCENARIOS = {
       });
       const { agent } = run;
       assert.equal(endedAs(agent, run.at).kind, 'aborted');
-      untouched(agent, run.loadReads);
+      untouched(agent, run.loadReads, token);
       assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
       run.restore();
       await resumed(agent, token, 'go on after the cancelled load');
@@ -439,11 +476,93 @@ const SCENARIOS = {
       const { agent } = run;
       assert.equal(endedAs(agent, run.at).kind, 'completed', 'the turn closes as it would');
       assert.deepEqual(kindsFrom(adapter, agent.session, run.from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
-      untouched(agent, run.loadReads);
+      untouched(agent, run.loadReads, token);
       run.restore();
       await rig.save({ autoHandoff: true });
       await resumed(agent, token, 'go on with the switch on again');
       evidence.off = run.loadReads.reads.length;
+    }
+    console.log(JSON.stringify(evidence));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // The delivery is recorded once the files are read and ahead of the clear, and what it leaves is the store's: a delivery the store cannot record ends the stop point with its reason and the token and leaves the surface and the store as they were, and the next message continues the handoff; a clear refused before its checkpoint leaves the delivery recorded and the surface as it was, and the delivery has closed the readiness, so nothing loads or clears again and no tool is refused.
+  async 'continue-commit-faults'() {
+    const rig = await rigOf();
+    const { adapter, state, llm } = rig;
+    state.behave = () => 'DO HANDOFF';
+    const deliveriesOf = token => ({
+      delivered: deliveredTokens().filter(delivered => delivered === token),
+      rows: loadAttempts().filter(attempt => attempt.token === token),
+    });
+    const loadedKinds = session => session.snapshotEvents().filter(event => event.type === 'user/message' && [LOAD_KIND, CHECKPOINT_KIND].includes(event.data.source?.kind)).length;
+    const evidence = {};
+
+    // The store refuses the load row: nothing is recorded, hashed or titled.
+    {
+      const { agent } = await rig.session('unrecorded');
+      handoffScript(state);
+      let restoreStore;
+      let token;
+      const restoreHook = onCommit(agent, isPrepareResult, (event) => {
+        token = tokenOf(event);
+        restoreStore = refuseLoadRows();
+      });
+      const at = agent.session.seq;
+      const from = adapter.requests.length;
+      await turnOf(agent, llm, 'the step the gate hands off');
+      restoreHook();
+      const ended = endedAs(agent, at);
+      assert.equal(ended.kind, 'error');
+      assert.match(ended.error.message, new RegExp(`the auto handoff ${token} could not be loaded: Loading failed: handoff_delivery_unavailable`), 'the delivery\'s own failure ends the turn, with the token');
+      assert.deepEqual(deliveriesOf(token), { delivered: [], rows: [] });
+      assert.equal(loadHashed(token), false, 'no load hashes');
+      assert.deepEqual(rig.titled, [], 'no title');
+      assert.equal(typed(agent.session, 'compaction/start').length, 0, 'no clear');
+      assert.equal(loadedKinds(agent.session), 0, 'no payload and no checkpoint');
+      assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'main', 'main'], 'the entry\'s step and the reply to the preparation\'s result');
+      restoreStore();
+
+      const next = adapter.requests.length;
+      await turnOf(agent, llm, 'go on once the store takes writes');
+      assert.deepEqual(kindsFrom(adapter, agent.session, next), ['main', 'main', 'main'], 'the message\'s own step, the continued step and the work after it');
+      assert.equal(typed(agent.session, 'compaction/start').length, 1);
+      assert.deepEqual(deliveriesOf(token), { delivered: [token], rows: [{ token, sessionId: agent.session.id, claim: 'primary' }] });
+      assert.deepEqual(rig.titled, [{ id: agent.session.id, title: 'Write the continued file.' }]);
+      rig.titled.length = 0;
+      evidence.unrecorded = ended.error.message;
+    }
+
+    // The log refuses the checkpoint of the clear: the delivery stands, the surface is as it was and the ready handoff is closed.
+    {
+      const { agent } = await rig.session('declined');
+      handoffScript(state);
+      const restore = refuseOn(agent, event => event.type === 'user/message' && event.data.source?.kind === CHECKPOINT_KIND);
+      const at = agent.session.seq;
+      await turnOf(agent, llm, 'the step the gate hands off');
+      restore();
+      const token = tokenOf({ data: { message: resultOf(agent.session, PREPARE_CALL) } });
+      const ended = endedAs(agent, at);
+      assert.equal(ended.kind, 'error');
+      assert.match(ended.error.message, /clearing did not finish: the log refused user\/message/, 'the clear\'s own error ends the turn');
+      assert.deepEqual(deliveriesOf(token), { delivered: [token], rows: [{ token, sessionId: agent.session.id, claim: 'primary' }] }, 'the delivery stands');
+      assert.deepEqual(rig.titled, [{ id: agent.session.id, title: 'Write the continued file.' }], 'and the session is named after the handoff');
+      rig.titled.length = 0;
+      const [end] = typed(agent.session, 'compaction/end');
+      assert.equal(typed(agent.session, 'compaction/start').length, 1, 'the one attempt');
+      assert.equal(typeof end.data.error, 'string', 'closed as failed');
+      assert.equal(loadedKinds(agent.session), 0, 'no checkpoint and no payload');
+      assert.equal(agent.session.surface.nodes.includes(entriesOf(agent.session)[0].seq), true, 'the surface is as it was, the entry on it');
+
+      const next = adapter.requests.length;
+      await turnOf(agent, llm, 'go on');
+      await turnOf(agent, llm, 'tool:watcher_status {}');
+      assert.equal(kindsFrom(adapter, agent.session, next).includes('gate'), false);
+      assert.equal(typed(agent.session, 'compaction/start').length, 1, 'no second clear');
+      assert.deepEqual(deliveriesOf(token).delivered, [token], 'and no second delivery');
+      assert.equal(typed(agent.session, 'tool/result').at(-1).data.message.isError, false, 'a tool call runs: the delivery lifted the refusal');
+      assert.deepEqual(rig.titled, []);
+      evidence.declined = ended.error.message;
     }
     console.log(JSON.stringify(evidence));
     await rig.ctx.fiber.dispose();
@@ -726,7 +845,7 @@ const SCENARIOS = {
     ctx.on('agent/created', ({ agent }) => { created.set(agent.id, agent); });
     const activation = await ctx.subagents.startActivation({
       provider: 'spawn', label: 'worker', delivery: 'caller', signal: new AbortController().signal,
-      request: { parent, prompt: [{ type: 'text', text: 'ask the worker 1' }], signal: new AbortController().signal },
+      parent, prompt: [{ type: 'text', text: 'ask the worker 1' }],
     });
     await activation.result;
     const child = created.get(activation.childId);
@@ -777,7 +896,7 @@ const SCENARIOS = {
     await rig.ctx.fiber.dispose();
   },
 
-  // A host whose composition mounts no working directory service continues nothing, and the turn goes on as it would: the real tool prepares the handoff behind the entry, the model answers the preparation on the surface it has, nothing is delivered, loaded or cleared, and no later message fails or begins a load either, while the gate, the entry and the tools stand as they do with the service.
+  // A host whose composition mounts no working directory service cannot continue a handoff, so the automatic handoff is off for it whatever the switch says: the gate asks nothing, no entry is added, the model prepares nothing and no later message fails or begins a load, the turns going on as they would with the switch off.
   async 'continue-no-directory'() {
     const rig = await rigOf({ workingDirectory: false });
     const { adapter, state, llm } = rig;
@@ -787,32 +906,79 @@ const SCENARIOS = {
     handoffScript(state);
     const at = agent.session.seq;
     const from = adapter.requests.length;
-    await turnOf(agent, llm, 'the step the gate hands off');
+    await turnOf(agent, llm, 'the step the gate would hand off');
 
-    const prepared = JSON.parse(textsIn(resultOf(agent.session, PREPARE_CALL)));
-    assert.equal(prepared.status, 'ready', 'the real tool prepared the handoff, which the log answers as a ready one');
-    assert.deepEqual(deliveredTokens(), [], 'the load did not begin: nothing was delivered');
+    assert.deepEqual(kindsFrom(adapter, agent.session, from), ['main'], 'no gate is asked and no step follows the entry');
+    assert.equal(entriesOf(agent.session).length, 0, 'no entry');
+    assert.equal(typed(agent.session, 'tool/call').filter(event => event.data.name === 'prepare_handoff').length, 0, 'the model prepared nothing');
     const ended = endedAs(agent, at);
     assert.equal(ended.kind, 'completed', JSON.stringify(ended));
-    assert.deepEqual(kindsFrom(adapter, agent.session, from), ['gate', 'main', 'main'], 'the gate, the entry\'s step and the step that answers the preparation');
-    assert.equal(entriesOf(agent.session).length, 1, 'the entry stands');
-    assert.equal(typed(agent.session, 'compaction/start').length, 0, 'nothing was cleared');
-    assert.equal(agent.session.snapshotEvents().filter(event => event.type === 'user/message' && [LOAD_KIND, CHECKPOINT_KIND].includes(event.data.source?.kind)).length, 0, 'and no payload or checkpoint queued');
 
-    // The next messages go the same way: no failed step, no delivery, no second entry.
+    // The next messages go the same way, and no tool is refused on the handoff's account.
     const next = adapter.requests.length;
-    const atNext = agent.session.seq;
     await turnOf(agent, llm, 'go on');
     await turnOf(agent, llm, 'and on');
-    assert.equal(endedAs(agent, atNext).kind, 'completed');
     assert.deepEqual(kindsFrom(adapter, agent.session, next), ['main', 'main'], 'one request for each message and no gate');
-    // Nothing would load the handoff, so no tool is refused on its account.
     await turnOf(agent, llm, 'tool:watcher_status {}');
     assert.equal(typed(agent.session, 'tool/result').at(-1).data.message.isError, false, 'a tool call runs');
     assert.deepEqual(deliveredTokens(), []);
     assert.equal(typed(agent.session, 'compaction/start').length, 0);
-    assert.equal(entriesOf(agent.session).length, 1);
+    assert.equal(entriesOf(agent.session).length, 0);
     console.log(JSON.stringify({ ended: ended.kind, kinds: kindsFrom(adapter, agent.session, from), next: kindsFrom(adapter, agent.session, next) }));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // A session whose log holds a ready handoff nothing has delivered, read by a host with no working directory service, stays as it is: the stop point delivers and clears nothing and no tool is refused for the handoff, and a session with no handoff under way, owed a reminder, is asked for no gate while the calibration, which follows the settings alone, asks at its interval.
+  async 'continue-no-directory-ready'() {
+    const callsIn = agent => typed(agent.session, 'assistant/message').length;
+    // The host that can continue prepares the handoff and leaves it ready, and owes a second session a reminder it has not asked about.
+    let rig = await rigOf();
+    rig.state.behave = () => 'DO HANDOFF';
+    const { agent: ready } = await rig.session('no-directory-ready');
+    handoffScript(rig.state);
+    const stopOff = offAtStop(rig, ready);
+    stopOff.arm();
+    await turnOf(ready, rig.llm, 'the step the gate hands off');
+    stopOff.stop();
+    assert.equal(stopOff.fired(), true, 'the switch went off at the stop point, which leaves the handoff ready');
+    assert.equal(JSON.parse(textsIn(resultOf(ready.session, PREPARE_CALL))).status, 'ready');
+    rig.state.behave = () => 'DO NOT HANDOFF';
+    rig.state.script = null;
+    const { agent: owed } = await rig.session('no-directory-owed');
+    for (const agent of [ready, owed]) await rig.ctx.sessions.flush(agent.session);
+    const ids = { ready: ready.session.id, owed: owed.session.id, owedCalls: callsIn(owed) };
+    await rig.ctx.fiber.dispose();
+
+    rig = await rigOf({ workingDirectory: false });
+    const { adapter, llm } = rig;
+    assert.equal(rig.ctx.get('workingDirectory'), undefined, 'the composition mounts no working directory service');
+    rig.state.behave = () => 'DO HANDOFF';
+    const scoresOf = id => requestsOf(adapter, 'score').filter(request => request.sessionId === id);
+    const resumedReady = (await rig.ctx.agents.resume({ resumeSessionId: ids.ready, agentOptions: ROUTE })).agent;
+    await untilLive(rig.call, ids.ready);
+    const from = adapter.requests.length;
+    const at = resumedReady.session.snapshotEvents().length;
+    await turnOf(resumedReady, llm, 'the first message after the restart');
+    assert.equal(endedAs(resumedReady, at).kind, 'completed', 'the stop point begins no continuation, which with no directory would fail the turn');
+    await turnOf(resumedReady, llm, 'tool:watcher_status {}');
+    assert.equal(typed(resumedReady.session, 'tool/result').at(-1).data.message.isError, false, 'a tool call runs: nothing refuses it for a handoff nothing would load');
+    assert.deepEqual(kindsFrom(adapter, resumedReady.session, from), ['main', 'main', 'main'], 'no gate, one request for the first message and two for the tool call');
+    assert.deepEqual(deliveredTokens(), [], 'no stop point delivered the handoff');
+    assert.equal(typed(resumedReady.session, 'compaction/start').length, 0, 'and none cleared');
+
+    // A session with no handoff under way is owed a reminder the gate would answer with HANDOFF, and is calibrated at the interval of its calls.
+    const resumedOwed = (await rig.ctx.agents.resume({ resumeSessionId: ids.owed, agentOptions: ROUTE })).agent;
+    await untilLive(rig.call, ids.owed);
+    const owedFrom = adapter.requests.length;
+    while (callsIn(resumedOwed) < ids.owedCalls + BUCKET_SCORE_INTERVAL_CALLS) {
+      await turnOf(resumedOwed, llm, 'a plain turn');
+      assert.deepEqual(scoresOf(ids.owed), [], `no request before the interval has passed (${callsIn(resumedOwed) - ids.owedCalls} calls since the read)`);
+    }
+    await turnOf(resumedOwed, llm, 'the turn the checkpoint falls in');
+    assert.equal(scoresOf(ids.owed).length, 1, 'one calibration request at the interval, over the same entry as with the service');
+    assert.equal(kindsFrom(adapter, resumedOwed.session, owedFrom).includes('gate'), false, 'the gate asked nothing');
+    assert.equal(entriesOf(resumedOwed.session).length, 0, 'and no entry was added');
+    console.log(JSON.stringify({ ready: kindsFrom(adapter, resumedReady.session, from), owed: kindsFrom(adapter, resumedOwed.session, owedFrom) }));
     await rig.ctx.fiber.dispose();
   },
 

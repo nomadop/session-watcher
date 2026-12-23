@@ -1509,7 +1509,8 @@ var response = (ok, status, body2) => ({ ok, status, json: async () => body2 });
 function createRequest(call) {
   return async function request(path, init = {}) {
     const method = init.method ?? "GET";
-    const envelope = await call(ENDPOINTS[`${method} ${path}`], init.body === void 0 ? {} : JSON.parse(init.body));
+    const [route] = path.split("?");
+    const envelope = await call(ENDPOINTS[`${method} ${route}`], init.body === void 0 ? {} : JSON.parse(init.body));
     if (envelope.ok !== true) {
       const { code, message } = envelope.error;
       return response(false, FAILURE_STATUS[code], { error: code, message });
@@ -1541,6 +1542,7 @@ function pricingSourceLabel(source, modelName) {
 }
 
 // public/elements/pricingChip.js
+var RESET_FAILED_MESSAGE = "Reset failed. Please try again.";
 var STATE = {
   PRISTINE: "pristine",
   DIRTY: "dirty",
@@ -1624,6 +1626,10 @@ function mount(root, ctx) {
   let effectiveRatio = null;
   let presets = [];
   let activePresetId = null;
+  let priceSession = null;
+  let pageSession = null;
+  let formSession = null;
+  let readingFor;
   function updateChipLabel() {
     if (effectiveRatio == null) {
       chipLabel.innerHTML = "\u2026";
@@ -1640,7 +1646,7 @@ function mount(root, ctx) {
     return w / r;
   }
   function updateRatioDisplay() {
-    const ratio = computeInputRatio() ?? effectiveRatio;
+    const ratio = computeInputRatio() ?? (formSession === null ? null : effectiveRatio);
     if (ratio == null || ratio === 0) {
       ratioDisplay.textContent = "\u2014";
     } else {
@@ -1657,7 +1663,8 @@ function mount(root, ctx) {
     if (!Number.isFinite(r) || !Number.isFinite(w)) return false;
     return Math.abs(r - effectiveReadPrice) < 1e-9 && Math.abs(w - effectiveWritePrice) < 1e-9;
   }
-  function applyFormState(state) {
+  function applyFormState(requested) {
+    const state = formSession === null ? STATE.PRISTINE : requested;
     formState = state;
     noticeEl.style.display = "none";
     errorEl.style.display = "none";
@@ -1712,30 +1719,26 @@ function mount(root, ctx) {
     applyFormState(inputsMatchEffective() ? STATE.PRISTINE : STATE.DIRTY);
   }
   function populateInputsFromEffective() {
-    if (effectiveReadPrice != null) {
-      readInput.value = effectiveReadPrice.toFixed(4);
-    } else {
-      readInput.value = "";
-    }
-    if (effectiveWritePrice != null) {
-      writeInput.value = effectiveWritePrice.toFixed(4);
-    } else {
-      writeInput.value = "";
-    }
-    sourceDisplay.textContent = sourceLabel();
+    const held = priceSession !== null && (pageSession === null || priceSession === pageSession);
+    formSession = held ? priceSession : null;
+    readInput.value = held && effectiveReadPrice != null ? effectiveReadPrice.toFixed(4) : "";
+    writeInput.value = held && effectiveWritePrice != null ? effectiveWritePrice.toFixed(4) : "";
+    sourceDisplay.textContent = held ? sourceLabel() : "\u2014";
+    resetBtn.disabled = !held;
     updateRatioDisplay();
   }
   function openPopover() {
     if (popoverOpen) return;
     popoverOpen = true;
-    populateInputsFromEffective();
-    applyFormState(STATE.PRISTINE);
+    showHeldPrices();
+    if (formSession === null) readPrices();
     popover.style.display = "block";
     chip.setAttribute("aria-expanded", "true");
   }
   function closePopover() {
     if (!popoverOpen) return;
     popoverOpen = false;
+    formSession = null;
     popover.style.display = "none";
     chip.setAttribute("aria-expanded", "false");
     errorEl.style.display = "none";
@@ -1762,20 +1765,23 @@ function mount(root, ctx) {
       const res = await ctx.request("/api/pricing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ readPrice, writePrice, presetId: activePresetId })
+        body: JSON.stringify({ readPrice, writePrice, presetId: activePresetId, session_id: formSession })
       });
       if (res.ok) {
         const data = await res.json();
-        applyPricingData(data);
-        updateChipLabel();
-        applyFormState(STATE.SAVED);
+        if (applyPricingData(data)) {
+          updateChipLabel();
+          applyFormState(STATE.SAVED);
+          setTimeout(() => {
+            if (formState === STATE.SAVED) {
+              populateInputsFromEffective();
+              applyFormState(STATE.PRISTINE);
+            }
+          }, 1200);
+        } else {
+          showHeldPrices();
+        }
         transport.refresh();
-        setTimeout(() => {
-          if (formState === STATE.SAVED) {
-            populateInputsFromEffective();
-            applyFormState(STATE.PRISTINE);
-          }
-        }, 1200);
       } else {
         const data = await res.json().catch(() => ({}));
         applyFormState(STATE.ERROR);
@@ -1790,20 +1796,28 @@ function mount(root, ctx) {
     resetBtn.disabled = true;
     resetBtn.textContent = "Resetting\u2026";
     try {
-      const res = await ctx.request("/api/pricing", { method: "DELETE" });
+      const res = await ctx.request(`/api/pricing?session_id=${encodeURIComponent(formSession)}`, { method: "DELETE" });
       if (res.ok) {
         const data = await res.json();
-        applyPricingData(data);
-        updateChipLabel();
-        populateInputsFromEffective();
-        applyFormState(STATE.PRISTINE);
+        if (applyPricingData(data)) updateChipLabel();
+        showHeldPrices();
         transport.refresh();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        applyFormState(STATE.ERROR);
+        errorEl.textContent = data.message || RESET_FAILED_MESSAGE;
       }
     } catch (err) {
+      applyFormState(STATE.ERROR);
+      errorEl.textContent = RESET_FAILED_MESSAGE;
     } finally {
-      resetBtn.disabled = false;
+      resetBtn.disabled = formSession === null;
       resetBtn.textContent = "Reset";
     }
+  }
+  function showHeldPrices() {
+    populateInputsFromEffective();
+    applyFormState(STATE.PRISTINE);
   }
   let modelName = null;
   function populatePresetOptions() {
@@ -1817,7 +1831,8 @@ function mount(root, ctx) {
   }
   function applyPricingData(data) {
     const eff = data?.effective;
-    if (!eff) return;
+    if (!eff || data.modelDefault?.model === "" || pageSession !== null && data.session_id !== pageSession) return false;
+    priceSession = data.session_id ?? null;
     effectiveReadPrice = eff.readPrice ?? null;
     effectiveWritePrice = eff.writePrice ?? null;
     effectiveSource = eff.source ?? null;
@@ -1830,22 +1845,31 @@ function mount(root, ctx) {
     activePresetId = resolveActivePresetId(effectiveSource, data.saved?.presetId);
     presetSelect.value = activePresetId || "";
     resetBtn.style.display = effectiveSource === "saved" || effectiveSource === "preset" ? "" : "none";
+    return true;
   }
   function sourceLabel() {
     return pricingSourceLabel(effectiveSource, modelName);
   }
-  async function loadInitialPricing() {
+  async function loadPricing() {
     try {
       const res = await ctx.request("/api/pricing");
       if (res.ok) {
         const data = await res.json();
-        applyPricingData(data);
+        if (!applyPricingData(data)) return;
         updateChipLabel();
-        if (popoverOpen) populateInputsFromEffective();
+        if (popoverOpen && formSession === null) showHeldPrices();
       }
     } catch {
       chipLabel.textContent = "pricing unavailable";
     }
+  }
+  function readPrices() {
+    const session = pageSession;
+    if (session === readingFor) return;
+    readingFor = session;
+    loadPricing().finally(() => {
+      if (readingFor === session) readingFor = void 0;
+    });
   }
   chip.addEventListener("click", () => {
     if (popoverOpen) closePopover();
@@ -1869,8 +1893,12 @@ function mount(root, ctx) {
   });
   saveBtn.addEventListener("click", doSave);
   resetBtn.addEventListener("click", doReset);
-  loadInitialPricing();
-  function update(_snapshot) {
+  readPrices();
+  function update(snapshot) {
+    const session = snapshot?.bucketData?.session_id ?? null;
+    if (session === null) return;
+    pageSession = session;
+    if (session !== priceSession) readPrices();
   }
   function destroy() {
     document.removeEventListener("click", onDocumentClick, true);
@@ -18762,6 +18790,7 @@ function mount7(root, ctx) {
     sectionCollapsed: { system: false, paths: false, output: true },
     // section-level fold
     prevSegment: null,
+    prevSession: null,
     bDefault: 0,
     // the formal baseline of the data the tree was built from
     lastGoodBucketData: null,
@@ -19292,10 +19321,12 @@ function mount7(root, ctx) {
       state.lastGoodBucketData = bd;
     }
     const currentSegment = snapshot?.status?.segment ?? bd.segment ?? null;
-    if (currentSegment !== state.prevSegment) {
+    const currentSession = bd.session_id ?? null;
+    if (currentSegment !== state.prevSegment || currentSession !== state.prevSession) {
       state.draft.clear();
       state.collapsedOverrides.clear();
       state.prevSegment = currentSegment;
+      state.prevSession = currentSession;
       dispatchPreview(true);
     }
     state.tree = buildTree(bd);
@@ -19385,6 +19416,7 @@ function mount7(root, ctx) {
   applyBtn.addEventListener("click", async () => {
     if (applyBtn.disabled) return;
     const scores = scoresOf(state.tree, state.draft);
+    const session = state.prevSession;
     applyBtn.disabled = true;
     applyBtn.textContent = "Applying\u2026";
     let applied = false;
@@ -19392,17 +19424,17 @@ function mount7(root, ctx) {
       const res = await ctx.request("/api/user-overrides", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scores })
+        body: JSON.stringify({ scores, ...session !== null && { session_id: session } })
       });
       applied = res.ok;
     } catch (e) {
       console.error("[score apply]", e);
     }
-    if (applied) {
+    if (!applied) {
+      showApplyNotice("Scores were not applied");
+    } else if (session === state.prevSession) {
       state.draft.clear();
       dispatchPreview(true);
-    } else {
-      showApplyNotice("Scores were not applied");
     }
     applyBtn.textContent = "Apply";
     render();
@@ -20522,9 +20554,6 @@ function PricingBlock({ pricing, source, waiting = false, t }) {
 
 // dsh/src/client/dock.js
 var h5 = import_react4.default.createElement;
-var PANEL_MARGIN = 12;
-var PANEL_GAP = 8;
-var MEASURE_STYLE = { visibility: "hidden", left: 0, top: 0 };
 var PILL_BR_CAP = 0.99;
 var BADGE_CAP = 99;
 var TRACK_SPAN = 1.25;
@@ -20589,13 +20618,33 @@ function latestAlert(previous, result) {
   const event = result?.kind === "live" ? result.snapshot.status.rateLamp?.lastStopEvent : null;
   return event?.message ? event : previous;
 }
-function createDock({ useAnchoredPosition: useAnchoredPosition2, useDismissOnOutsidePointer: useDismissOnOutsidePointer2, createPortal: createPortal2 }) {
+function createDock({ useDismissOnOutsidePointer: useDismissOnOutsidePointer2, createPortal: createPortal2 }) {
   function DockView({ result, alert, pricing, t, open, onOpenChange }) {
     const rootRef = import_react4.default.useRef(null);
     const panelRef = import_react4.default.useRef(null);
     const escaped = import_react4.default.useRef(false);
-    const position = useAnchoredPosition2({ open, anchorRef: rootRef, panelRef, side: "top", gap: PANEL_GAP, margin: PANEL_MARGIN });
+    const id = import_react4.default.useId();
+    const anchorStyle = { "--sw-dock-anchor": `--sw-dock-${id.replace(/[^\w-]/g, "")}` };
     useDismissOnOutsidePointer2(rootRef, open, onOpenChange, panelRef);
+    import_react4.default.useLayoutEffect(() => {
+      if (!open) return void 0;
+      const pill2 = rootRef.current;
+      const panel2 = panelRef.current;
+      const win = pill2?.ownerDocument.defaultView;
+      if (!panel2 || !win) return void 0;
+      let lastTop;
+      let frame;
+      function size() {
+        const { top } = pill2.getBoundingClientRect();
+        if (top !== lastTop) {
+          lastTop = top;
+          panel2.style.setProperty("--sw-dock-anchor-top", `${top}px`);
+        }
+        frame = win.requestAnimationFrame(size);
+      }
+      size();
+      return () => win.cancelAnimationFrame(frame);
+    }, [open]);
     import_react4.default.useEffect(() => {
       if (!open) return void 0;
       const onKeyDown = (event) => {
@@ -20611,10 +20660,9 @@ function createDock({ useAnchoredPosition: useAnchoredPosition2, useDismissOnOut
     const status = result?.kind === "live" ? result.snapshot.status : null;
     const live = status !== null;
     const hasModel = live && Boolean(status.model);
-    const placed = position !== null;
     import_react4.default.useEffect(() => {
-      if (open && placed) panelRef.current?.focus();
-    }, [open, placed]);
+      if (open) panelRef.current?.focus();
+    }, [open]);
     import_react4.default.useEffect(() => {
       if (open || !escaped.current) return;
       escaped.current = false;
@@ -20651,6 +20699,7 @@ function createDock({ useAnchoredPosition: useAnchoredPosition2, useDismissOnOut
       {
         type: "button",
         ref: rootRef,
+        style: anchorStyle,
         "data-sw-dock": "",
         "aria-haspopup": "dialog",
         "aria-expanded": open,
@@ -20701,7 +20750,7 @@ function createDock({ useAnchoredPosition: useAnchoredPosition2, useDismissOnOut
       role: "dialog",
       "aria-label": t("dock.label"),
       tabIndex: -1,
-      style: position ?? MEASURE_STYLE
+      style: anchorStyle
     }, header, body2, block);
     return h5(import_react4.default.Fragment, null, pill, createPortal2(panel, document.body));
   }
@@ -24180,7 +24229,7 @@ function bindSettingsForm(child) {
   };
   const models = {
     async list() {
-      const reply = await child.remote.session.modelCatalog();
+      const reply = await child.remote.models.catalog();
       if (!reply.ok) throw new Error("the model catalog could not be read");
       return { groups: reply.value.groups, failures: reply.value.failures };
     }
@@ -24814,7 +24863,7 @@ function registerSettingsSection(child, { t, call }) {
 var PLUGIN_ID = "@nomadop/session-watcher-dsh";
 var CHANNEL = "/session-watcher";
 var EVENTS_URL = "api/session-watcher.events";
-function applyClient(ctx, { tabCss, useAnchoredPosition: useAnchoredPosition2, useDismissOnOutsidePointer: useDismissOnOutsidePointer2, createPortal: createPortal2 }) {
+function applyClient(ctx, { tabCss, useDismissOnOutsidePointer: useDismissOnOutsidePointer2, createPortal: createPortal2 }) {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), "session-watcher: dictionaries");
   ctx.effect(() => {
     const tag = document.createElement("style");
@@ -24913,7 +24962,7 @@ function applyClient(ctx, { tabCss, useAnchoredPosition: useAnchoredPosition2, u
       hooks: { theme }
     })
   }, SessionWatcherTab));
-  const { Dock } = createDock({ useAnchoredPosition: useAnchoredPosition2, useDismissOnOutsidePointer: useDismissOnOutsidePointer2, createPortal: createPortal2 });
+  const { Dock } = createDock({ useDismissOnOutsidePointer: useDismissOnOutsidePointer2, createPortal: createPortal2 });
   ctx.slots.inject("conversation.composer.dock", () => ctx.slots.register({
     name: "conversation.composer.dock",
     id: "session-watcher",
@@ -24940,7 +24989,7 @@ function applyClient(ctx, { tabCss, useAnchoredPosition: useAnchoredPosition2, u
   ctx.inject(["commandUi", "sessions", "conversation"], (child) => registerHandoffPicker(child, { call, t }));
   ctx.inject(["slots"], (child) => registerMonitorView(child, { monitors, sessions, t }));
   ctx.inject(["configForms"], (child) => optionVisibility.bind(child));
-  ctx.inject(["slots", "configForms", "remote", "remote.session"], (child) => registerSettingsSection(child, { t, call }));
+  ctx.inject(["slots", "configForms", "remote", "remote.models"], (child) => registerSettingsSection(child, { t, call }));
 }
 
 // public/themes/base.css
@@ -26736,6 +26785,7 @@ var WARN_TEXT = "color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, var
 var BUSINESS_TEXT = "color-mix(in srgb, var(--dsw-alias-state-business-primary) 75%, var(--dsw-alias-label-primary))";
 var DOCK_CSS = `button[data-sw-dock] {
   position: relative;
+  anchor-name: var(--sw-dock-anchor);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -26815,11 +26865,16 @@ button[data-sw-dock] .sw-count[data-hot] {
 }
 div[data-sw-dock] {
   position: fixed;
+  position-anchor: var(--sw-dock-anchor);
+  --sw-dock-width: min(300px, calc(100% - 24px));
+  --sw-dock-top: max(12px, var(--dsh-frame-overlay-top, 12px));
+  --sw-dock-gap: 8px;
+  bottom: calc(anchor(top) + var(--sw-dock-gap));
+  left: clamp(12px, anchor(left), calc(100% - 12px - var(--sw-dock-width)));
   z-index: 1100;
   box-sizing: border-box;
-  width: 300px;
-  max-width: var(--dsh-anchored-max-width, none);
-  max-height: var(--dsh-anchored-max-height, none);
+  width: var(--sw-dock-width);
+  max-height: max(0px, calc(var(--sw-dock-anchor-top, 100dvh) - var(--sw-dock-top) - var(--sw-dock-gap)));
   padding: 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -29751,7 +29806,7 @@ function apply(ctx) {
     name: "settings.section.icon",
     id: SETTINGS_ENTRY
   }, import_dsh_client_ui_primitives.IconGaugeOutlineMedium));
-  applyClient(ctx, { tabCss: TAB_CSS, useAnchoredPosition: import_dsh_client_ui_primitives.useAnchoredPosition, useDismissOnOutsidePointer: import_dsh_client_ui_primitives.useDismissOnOutsidePointer, createPortal: import_react_dom.createPortal });
+  applyClient(ctx, { tabCss: TAB_CSS, useDismissOnOutsidePointer: import_dsh_client_ui_primitives.useDismissOnOutsidePointer, createPortal: import_react_dom.createPortal });
 }
 /*! Bundled license information:
 

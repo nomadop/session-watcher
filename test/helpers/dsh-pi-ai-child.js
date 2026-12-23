@@ -22,7 +22,7 @@ import { reusedCallIdAcrossSteps } from './dsh-events.js';
 
 import { channelOn, CHECKOUT, DSH_HOME, fromCheckout, INNER_CALL_RECORD_TYPE, loaderOf, loaderWith, mountShippedLoop, NATIVE_PACKAGE, ORIGINAL_ROW, REPLY_PADDING, SEAL_STEPS, SLOT_COUNT, slotNotes, turnOf } from './dsh-shipped-loop.js';
 import {
-  activation, BUNDLE_PACKAGE, CARRIER_TABLE, carriedNote, carrierOf, carrierPrefixOf, COMPANION_SPECIFIER, conversationOf, endpoints, joinedText, KEY_REF, mountComposition, mountPiAi, OAUTH_REF, offlinePnpm, packBundleFixture, packOffline, REPLACEMENT_ID, REPLACEMENT_SPECIFIER, send, STATE_WORDING, SW_PACKAGE, waitFor,
+  activation, BLANK_REF, BUNDLE_PACKAGE, CARRIER_TABLE, carriedNote, carrierOf, carrierPrefixOf, COMPANION_SPECIFIER, conversationOf, endpoints, ILLEGAL_KEY, ILLEGAL_REF, joinedText, KEY_REF, mountComposition, mountPiAi, OAUTH_REF, offlinePnpm, packBundleFixture, packOffline, REPLACEMENT_ID, REPLACEMENT_SPECIFIER, send, STATE_WORDING, SW_PACKAGE, waitFor,
 } from './dsh-pi-ai-fixture.js';
 
 const [scenario] = process.argv.slice(2);
@@ -148,7 +148,7 @@ async function managedRig({ providers, hmr = true, wrap = manager => manager, ma
   const handler = createRpcHandler({ table: { get: () => ({ state: 'unobserved' }), live: () => [] }, store: {}, carrierCache: () => carrier });
   ctx.inject(['connection', 'webServer'], (child) => { child.extend({ webServer: child.webServer }).connection.rpc.handle('/session-watcher', handler); });
   await new Promise(resolve => setImmediate(resolve));
-  const channel = channelOn(ctx);
+  const channel = await channelOn(ctx);
   const manifest = () => JSON.parse(readFileSync(join(mounted.profileDir, 'package.json'), 'utf8'));
   const resave = () => {
     const saved = manifest();
@@ -210,10 +210,11 @@ const SCENARIOS = {
     assert.equal(carriers.length, 3, 'the request holds three carriers');
     assert.deepEqual(carrierAt(replacement.messages, textOf), carriers);
     const last = carriers.at(-1);
-    const text = original.messages[last].content;
-    assert.equal(typeof text, 'string', 'the native serializer writes a carrier as one string');
+    const blocks = original.messages[last].content;
+    assert.ok(Array.isArray(blocks) && blocks.length > 0 && blocks.every(block => block.type === 'text' && Object.keys(block).join() === 'type,text'), 'the native serializer writes a carrier as its own text blocks, none marked');
+    const text = textOf(original.messages[last]);
     assert.ok(text.includes(carriedNote()) && text.includes('C3 line two') && text.includes(STATE_WORDING.heading(9)) && text.includes('C3 item'), 'the carrier is whole: its summary, its evidence and its state');
-    assert.deepEqual(replacement.messages[last], { role: 'user', content: [{ type: 'text', text, cache_control: { type: 'ephemeral' } }] });
+    assert.deepEqual(replacement.messages[last], { role: 'user', content: [...blocks.slice(0, -1), { ...blocks.at(-1), cache_control: { type: 'ephemeral' } }] });
     assert.deepEqual(withoutMessage(replacement, last), withoutMessage(original, last));
     assert.deepEqual(replacement.messages.at(-1).content.at(-1).cache_control, { type: 'ephemeral' }, 'the native tail point stays');
   },
@@ -468,8 +469,8 @@ const SCENARIOS = {
     const carriers = carrierAt(original.messages, textOf);
     assert.equal(carriers.length, 3, 'the request holds three carriers');
     const last = carriers.at(-1);
-    assert.deepEqual(original.messages[last].content.map(block => Object.keys(block)), [['text']], 'the native serializer writes the carrier as one text block');
-    assert.ok(original.messages[last].content[0].text.includes(STATE_WORDING.heading(9)), 'the carrier is whole');
+    assert.ok(original.messages[last].content.length > 0 && original.messages[last].content.every(block => Object.keys(block).join() === 'text'), 'the native serializer writes the carrier as its own text blocks, no cache point among them');
+    assert.ok(textOf(original.messages[last]).includes(STATE_WORDING.heading(9)), 'the carrier is whole');
     assert.deepEqual(replacement.messages[last].content, [...original.messages[last].content, { cachePoint: { type: 'default' } }]);
     assert.deepEqual(withoutMessage(replacement, last), withoutMessage(original, last));
     assert.equal(replacement.messages.at(-1).content.at(-1).cachePoint?.type, 'default', 'the native tail point stays');
@@ -524,9 +525,10 @@ const SCENARIOS = {
     const carriers = carrierAt(original.input, textOf);
     assert.equal(carriers.length, 3, 'the request holds three carriers');
     const last = carriers.at(-1);
-    assert.deepEqual(original.input[last].content.map(part => Object.keys(part)), [['type', 'text']], 'the native serializer writes the carrier as one input_text block');
-    assert.ok(original.input[last].content[0].text.includes(STATE_WORDING.heading(9)), 'the carrier is whole');
-    assert.deepEqual(replacement.input[last].content, [{ ...original.input[last].content[0], prompt_cache_breakpoint: { mode: 'explicit' } }]);
+    const parts = original.input[last].content;
+    assert.ok(parts.length > 0 && parts.every(part => part.type === 'input_text' && Object.keys(part).join() === 'type,text'), 'the native serializer writes the carrier as its own input_text blocks, no breakpoint among them');
+    assert.ok(textOf(original.input[last]).includes(STATE_WORDING.heading(9)), 'the carrier is whole');
+    assert.deepEqual(replacement.input[last].content, [...parts.slice(0, -1), { ...parts.at(-1), prompt_cache_breakpoint: { mode: 'explicit' } }]);
     assert.deepEqual(withoutMessage(replacement, last, 'input'), withoutMessage(original, last, 'input'));
     assert.equal(original.prompt_cache_options, undefined, 'the serializer leaves the default implicit mode');
   },
@@ -602,7 +604,8 @@ const SCENARIOS = {
       for (const [declaration, compat] of Object.entries({ 'no capability declared': undefined, 'the capability declared false': { supportsExplicitPromptCacheMode: false } })) {
         const on = await sent('replacement', { ...profile, ...(compat === undefined ? {} : { compat }) }, hostWith(true));
         assert.deepEqual(breakpoints(on), [last], `${label}, ${declaration}: one breakpoint, ending the last carrier`);
-        assert.deepEqual(on.input[last].content, [{ ...native.input[last].content[0], prompt_cache_breakpoint: { mode: 'explicit' } }], `${label}, ${declaration}`);
+        const parts = native.input[last].content;
+        assert.deepEqual(on.input[last].content, [...parts.slice(0, -1), { ...parts.at(-1), prompt_cache_breakpoint: { mode: 'explicit' } }], `${label}, ${declaration}`);
         assert.deepEqual(withoutMessage(on, last, 'input'), withoutMessage(declared, last, 'input'), `${label}, ${declaration}: every other member is the serializer's for the declared route`);
         assert.equal(on.prompt_cache_retention, serialized.prompt_cache_retention, `${label}, ${declaration}`);
         assert.deepEqual(on.prompt_cache_options, serialized.prompt_cache_options, `${label}, ${declaration}`);
@@ -788,10 +791,10 @@ const SCENARIOS = {
     const carriers = carrierAt(original.messages, textOf);
     assert.equal(carriers.length, 3, 'the request holds three carriers');
     const last = carriers.at(-1);
-    const text = original.messages[last].content;
-    assert.equal(typeof text, 'string', 'the native serializer writes a carrier as one string');
-    assert.ok(text.includes(STATE_WORDING.heading(9)), 'the carrier is whole');
-    assert.deepEqual(replacement.messages[last], { role: 'user', content: [{ type: 'text', text, cache_control: { type: 'ephemeral' } }] });
+    const parts = original.messages[last].content;
+    assert.ok(Array.isArray(parts) && parts.length > 0 && parts.every(part => part.type === 'text' && Object.keys(part).join() === 'type,text'), 'the native serializer writes the carrier as its own text parts, no marker among them');
+    assert.ok(textOf(original.messages[last]).includes(STATE_WORDING.heading(9)), 'the carrier is whole');
+    assert.deepEqual(replacement.messages[last], { role: 'user', content: [...parts.slice(0, -1), { ...parts.at(-1), cache_control: { type: 'ephemeral' } }] });
     assert.deepEqual(withoutMessage(replacement, last), withoutMessage(original, last));
     assert.equal(replacement.messages.at(-1).content.at(-1).cache_control?.type, 'ephemeral', 'the native tail marker stays');
   },
@@ -954,12 +957,18 @@ const SCENARIOS = {
     await served.close();
   },
 
-  // What the original adapter owes the request besides its body, through both entries: the header contributors of `llm-pi-ai/request-headers` see the request's purpose and session, and a route naming a credential that is not stored fails the call before any request leaves, with the same failure.
+  // What the original adapter owes the request besides its body, through both entries: the header contributors of `llm-pi-ai/request-headers` see the request's purpose and session, and a route naming a credential that is not stored, one stored blank and one stored with a character no header carries each fail the call before any request leaves, with the same failure and with a key the environment holds under pi-ai's own name left unused.
   async 'headers-and-credentials'() {
     const seen = {};
+    process.env.ANTHROPIC_API_KEY = 'sw-fixture-ambient-key';
     for (const entry of ['original', 'replacement']) {
       const served = await endpoints();
-      const providers = { 'sw-anthropic': anthropicRoute(served.origin), 'sw-missing': { ...anthropicRoute(served.origin), apiKeyEnv: 'SW_FIXTURE_NOT_STORED' } };
+      const providers = {
+        'sw-anthropic': anthropicRoute(served.origin),
+        'sw-missing': { ...anthropicRoute(served.origin), apiKeyEnv: 'SW_FIXTURE_NOT_STORED' },
+        'sw-blank': { ...anthropicRoute(served.origin), apiKeyEnv: BLANK_REF },
+        'sw-illegal': { ...anthropicRoute(served.origin), apiKeyEnv: ILLEGAL_REF },
+      };
       const { ctx, llm } = await mountPiAi({ entry, config: { providers } });
       ctx.on('llm-pi-ai/request-headers', (request, headers, next) => {
         headers.set('x-fixture-request', `${request.provider}/${request.purpose}/${request.sessionId}`);
@@ -968,13 +977,20 @@ const SCENARIOS = {
       const messages = conversationOf(llm, ANTHROPIC, { carriers: 1, tail: 1 });
       const ok = await send(ctx, { ...ANTHROPIC, messages, purpose: 'inner-compaction', sessionId: 'fixture-session' });
       const failed = await send(ctx, { provider: 'sw-missing', model: 'fixture-claude', messages });
-      seen[entry] = { ok: ok?.kind, header: served.requests[0].headers['x-fixture-request'], key: served.requests[0].headers['x-api-key'], failed, requests: served.requests.length };
+      const blank = await send(ctx, { provider: 'sw-blank', model: 'fixture-claude', messages });
+      const illegal = await send(ctx, { provider: 'sw-illegal', model: 'fixture-claude', messages });
+      seen[entry] = { ok: ok?.kind, header: served.requests[0].headers['x-fixture-request'], key: served.requests[0].headers['x-api-key'], failed, blank, illegal, requests: served.requests.length };
       await ctx.fiber.dispose();
       await served.close();
     }
+    delete process.env.ANTHROPIC_API_KEY;
     assert.deepEqual(seen.replacement, seen.original);
     assert.deepEqual([seen.replacement.ok, seen.replacement.header, seen.replacement.key, seen.replacement.requests], ['stop', 'sw-anthropic/inner-compaction/fixture-session', 'sw-fixture-placeholder-key', 1]);
     assert.equal(seen.replacement.failed.failure.code, 'MISSING_CREDENTIAL');
+    for (const rejected of [seen.replacement.blank, seen.replacement.illegal]) {
+      assert.equal(rejected.failure.code, 'INVALID_CREDENTIAL');
+      assert.ok(!JSON.stringify(rejected).includes(ILLEGAL_KEY), 'the stored key is not in the failure');
+    }
   },
 
   // Native replay: an assistant turn the adapter produced is sent back as the same request through both entries, its provider state replayed as the original adapter replays it.
@@ -1244,8 +1260,10 @@ const SCENARIOS = {
       const rig = await managedRig({ providers: { 'sw-anthropic': { ...route, headers: { Authorization: `Bearer ${secret}` }, streamIdleTimeoutMs: secret } } });
       assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'withdrawn', reason: 'not-confirmed', cause: 'source-invalid' } });
       await still(rig, false);
-      // The Loader's own diagnostic of the original adapter's refused configuration quotes the value, which is the Harness's and not the switch's or the entry's.
-      assert.deepEqual([...new Set(rig.ctx.logger.buffer.filter(entry => JSON.stringify(entry).includes(secret)).map(entry => entry.name))], ['hmr'], 'only the Loader\'s own line quotes the configuration');
+      // A native-adapter diagnostic and the Loader's reload diagnostic can quote the refused value; the replacement and the switch must not.
+      const quoted = rig.ctx.logger.buffer.filter(entry => JSON.stringify(entry).includes(secret) || entry.args.some(arg => String(arg).includes(secret)));
+      const unexpected = quoted.filter(entry => entry.name !== 'hmr' && entry.fiber?.deref()?.entry?.options?.name !== NATIVE_PACKAGE);
+      assert.deepEqual(unexpected.map(entry => entry.name), [], 'no Session Watcher diagnostic quotes the configuration');
       await rig.ctx.fiber.dispose();
     }
 
@@ -2301,10 +2319,12 @@ const SCENARIOS = {
       providers: { 'sw-anthropic': anthropicRoute(served.origin) }, installed: false, target: { spec: official.spec, version: official.version },
       wrap: spied(calls, { installBundle: async (spec, options) => { other = await rig.ctx.get('pluginManager').installBundle(spec, { enabled: false }); return rig.ctx.get('pluginManager').installBundle(spec, options); } }),
     });
+    const before = rig.manifest().dependencies;
+    assert.equal(Object.hasOwn(before, OFFICIAL_CARRIER_BUNDLE), false);
     assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'install-failed' } });
     assert.equal(other.application, 'applied');
     assert.deepEqual(calls.map(call => call[0]), ['install'], 'the switch did not select what it did not install');
-    assert.deepEqual(Object.keys(rig.manifest().dependencies), [OFFICIAL_CARRIER_BUNDLE], 'one package');
+    assert.deepEqual(Object.keys(rig.manifest().dependencies).sort(), [...Object.keys(before), OFFICIAL_CARRIER_BUNDLE].sort(), 'only the official bundle was added');
     assert.equal(rig.selected(OFFICIAL_CARRIER_BUNDLE), false);
     assert.deepEqual(await rig.call('carrier-cache/status', {}), { ok: true, value: { state: 'off' } });
     assert.deepEqual(await rig.call('carrier-cache/set', { enabled: true }), { ok: true, value: { outcome: 'enabled' } });

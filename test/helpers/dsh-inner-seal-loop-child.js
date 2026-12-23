@@ -21,7 +21,7 @@ import { closeStore, openStore } from '../../lib/store.js';
 import { fingerprintOf, normalizeLine, splitLines } from '../../lib/line-align.js';
 import { rowOf } from '../../lib/working-tree-text.js';
 import { assertEstimateReads, watchedTree } from './attribution-fixtures.js';
-import { SURFACE_KIT } from './dsh-mode-kit.js';
+import { modeKit, newSession, SURFACE_KIT } from './dsh-mode-kit.js';
 import { unframed } from './reminder-frame.js';
 import {
   CARRIER_KIND, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, mountShippedLoop, pinCRatio, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SEAL_WAIT_TURNS, SLOT_COUNT, sleep, slotNotes, turnOf, untilLive,
@@ -169,17 +169,12 @@ const recordsOf = (store, sessionId) => store._db
   .prepare('SELECT tool_use_id, record FROM attribution_record WHERE session_id = ? ORDER BY tool_use_id').all(sessionId)
   .map(row => ({ ...row }));
 
-// The session's persisted log, read back through the JSONL persistence after a flush: its events, and the session the native restore rebuilds from them and the stored header.
+// The session's persisted log, read back through the session data service after a flush: its events, and the session a restore rebuilds from them and the stored header.
 async function durableLog(ctx, session) {
-  const { Session } = await fromCheckout('packages/core/session/lib/index.js');
   await ctx.sessions.flush(session);
-  const reader = await ctx.sessionPersistence.open(session.id, 'read');
-  try {
-    const { events, eventState } = await reader.read();
-    return { events, restored: Session.fromRestore(session.id, events, reader.header, reader.inheritedEventCount, eventState) };
-  } finally {
-    await reader.close();
-  }
+  const stored = await ctx.sessionData.open(session.id, { mode: 'read' });
+  const events = await stored.readEvents();
+  return { events, restored: newSession(session.id, { header: stored.header, seed: events, inheritedEventCount: stored.inheritedEventCount, mode: 'restore' }) };
 }
 
 // One call through the real tool runtime, outside the loop, as `agent`: that call's result.
@@ -341,6 +336,8 @@ async function lampCase({ growth, counters = false }) {
   const empty = () => ({ chunks: [{ type: 'usage', usage: { ...usage } }, { type: 'finish', reason: { kind: 'stop' } }] });
   const rig = await mountShippedLoop({
     tools: true, commands: true, summary, usage, padding: REPLY_PADDING,
+    // The calibration off: its call appends the same call record the turns below read a seal off.
+    settings: { bucketScoreCalibration: false },
     reply: (n, options) => {
       mains += 1;
       const asked = options.messages.findLast(message => message.source?.kind === 'user');
@@ -520,7 +517,7 @@ const SCENARIOS = {
     const SEALING_TURNS = ['the first sealing turn', 'the second sealing turn'].map(text => turns(file => file).indexOf(text) + 1);
     // The second seal is not quiet: one plugin record is appended right after its slice is taken, another while its auxiliary stream is consumed.
     const PROBE = 'plugin:sw-test/probe';
-    const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+    const { appendPluginRecord } = modeKit;
     let consuming = null;
     ctx.on('llm/stream', (options, next) => {
       const stream = next();
@@ -1138,7 +1135,7 @@ const SCENARIOS = {
   async 'loop-records-and-pruner'() {
     const rig = await mountShippedLoop({ tools: true, padding: REPLY_PADDING, reply, summary });
     const { ctx, call, adapter, harness, llm } = rig;
-    const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+    const { appendPluginRecord } = modeKit;
     const selection = { provider: 'mock', model: 'loop-model' };
     const evidence = {};
     for (const name of ['no-record', 'late-record']) {
@@ -1294,9 +1291,12 @@ const SCENARIOS = {
     assert.deepEqual(toolCalled.data.range, filtered.data.range, 'the target range is the same');
     assert.ok(toolCalled.data.input.throughSeq > filteredRecords.at(-1).data.input.throughSeq, 'each call is cut at its own preparation');
 
+    // A turn that ends before its first step hands its message back to the inbox (`ReactLoopInbox.returnClaims`), and each later turn claims the head: the two failed attempts hold their messages, so the third send runs three turns, the held messages' two and its own.
+    assert.deepEqual(agent.inbox.nextTurn.map(message => textsIn(message)), ['the user-triggered attempt 1', 'the user-triggered attempt 2'], 'the failed turns\' messages are held');
     const sealedAt = session.seq;
     const mainsBefore = mainsOf();
     await turnOf(agent, llm, 'the third user-triggered attempt');
+    assert.deepEqual(agent.inbox.nextTurn, [], 'the held messages are consumed');
     const sealedEvents = session.snapshotEvents().slice(sealedAt);
     const types = sealedEvents.map(event => event.type);
     const recordAt = types.indexOf(INNER_CALL_RECORD_TYPE);
@@ -1305,7 +1305,7 @@ const SCENARIOS = {
     assert.deepEqual(record.data.range, filtered.data.range, 'the sealed range is the one every failure targeted');
     assert.equal(dispatches.length, requested + 1);
     assert.equal(carrier.data.source.slots.length, record.data.range.length);
-    assert.equal(mainsOf(), mainsBefore + 1, 'the step is entered after the seal');
+    assert.equal(mainsOf(), mainsBefore + 3, 'the step is entered after the seal, once for each of the three messages');
     assert.equal(callRecordsOf(session).length, requested + 1, 'one record per consumed call');
     assert.equal(session.snapshotEvents().filter(isCarrierEvent).length, 1);
     console.log(JSON.stringify({ requests: dispatches.length, records: callRecordsOf(session).map(each => finishOf(each)?.reason.kind), range: [record.data.range[0], record.data.range.at(-1), record.data.range.length] }));
@@ -1489,6 +1489,59 @@ const SCENARIOS = {
     console.log(JSON.stringify({ requests: dispatches.length, statuses: value.attempts.map(row => row.status), range: [record.data.range[0], record.data.range.at(-1), record.data.range.length] }));
     await ctx.fiber.dispose();
   },
+  async 'loop-state-subagent-name'() {
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const prompt = 'Hold this child turn until the parent seals.';
+    const label = 'Review the fixture';
+    const { ctx, call, harness, llm } = await mountShippedLoop({
+      subagents: true, persistence: 'sqlite', padding: REPLY_PADDING, summary,
+      reply(n, options) {
+        if (!options.messages.some(message => message.content?.some(block => block.type === 'text' && block.text === prompt))) return `reply ${n}`;
+        return { chunks: (async function* () {
+          entered.resolve();
+          await release.promise;
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        })() };
+      },
+    });
+    let child;
+    try {
+      await ctx.plugin(await fromCheckout('packages/subagent/tool-subagent-control/lib/index.js'));
+      const parent = await harness.create('seal-named-child', { provider: 'mock', model: 'loop-model' }, { cwd: ROOT });
+      const { session } = parent;
+      assert.deepEqual(await call('inner-mode/select', { sessionId: session.id, enabled: true }), { ok: true, value: {} });
+      await untilLive(call, session.id);
+      await turnOf(parent, llm, 'Start the parent session.');
+      child = await ctx.subagents.startActivation({
+        provider: 'spawn', parent, name: 'reviewer', label, prompt: [{ type: 'text', text: prompt }],
+        delivery: 'caller', signal: new AbortController().signal,
+      });
+      await Promise.race([entered.promise, child.result.then(() => assert.fail('the child settled without entering the held turn'))]);
+
+      const listing = await runTool(ctx, parent, 'list_agents', {});
+      assert.equal(listing.isError, false, textsIn(listing));
+      const suffix = ` [running] — ${label}`;
+      const row = textsIn(listing).split('\n').find(line => line.endsWith(suffix));
+      assert.equal(row, `reviewer${suffix}`);
+      const address = row.slice(0, -suffix.length);
+
+      let carrier;
+      for (let turn = 1; turn <= SEAL_WAIT_TURNS && carrier === undefined; turn += 1) {
+        await turnOf(parent, llm, `Parent turn ${turn}`);
+        carrier = session.snapshotEvents().findLast(isCarrierEvent);
+      }
+      assert.ok(carrier, 'the parent sealed while the child was running');
+      const stateLine = textsIn(carrier.data).split('\n').find(line => line.startsWith('Running subagents,'));
+      assert.equal(stateLine, `Running subagents, as list_agents would show: ${address} — ${label}`);
+      assert.equal(carrier.data.source.state.items.subagents.value[0].id, child.childId);
+    } finally {
+      release.resolve();
+      await child?.result.catch(() => {});
+      await ctx.fiber.dispose();
+    }
+  },
+
   // Children made by the real subagent runtime: a plain subagent of each mode takes its parent's mode as its own record before its first turn; a fork of a mode-on parent whose completed-turn prefix holds a checkpoint and a load inherits the mode with the prefix and counts the prefix's unsealed steps.
   async 'loop-creation'() {
     const rig = await mountShippedLoop({ tools: true, commands: true, subagents: true, persistence: true, settings: { subagentsInheritCompaction: true }, padding: REPLY_PADDING, reply, summary });
@@ -1511,7 +1564,7 @@ const SCENARIOS = {
     const childOf = async (parent, provider, label) => {
       const activation = await ctx.subagents.startActivation({
         provider, label, delivery: 'caller', signal: new AbortController().signal,
-        request: { parent, prompt: [{ type: 'text', text: `the ${label} task` }], signal: new AbortController().signal },
+        parent, prompt: [{ type: 'text', text: `the ${label} task` }],
       });
       watched.add(activation.childId);
       const result = await activation.result;
@@ -1681,9 +1734,9 @@ const SCENARIOS = {
     await rig.ctx.fiber.dispose();
   },
 
-  // The state block through the shipped host, the real `todos` unit and the real working directory service: of the tools the items stand for only `todo_write` and `working_directory` are mounted, so those two items are the ones the carrier shows. The directory is the service's own, shown whole by the first seal and as unchanged by the later ones. A list written in the turn the seal falls in is read from the host's projection registry and shown in full, the next seal, at a later turn's start, reads the reset the official fold makes there and shows the empty list, and the seal after it shows the directory as unchanged and the list as empty again.
+  // The state block through the shipped host, the real `todos` unit and the real working directory service: of the tools the items stand for only `todo_write` is mounted, so the todo item is the one the carrier shows, and the host reads no directory item, the real working directory service showing the directory in the runtime context instead. A list written in the turn the seal falls in is read from the host's projection registry and shown in full, the next seal, at a later turn's start, reads the reset the official fold makes there and shows the empty list, and the seal after it shows the list as empty again.
   async 'loop-state'() {
-    const rig = await mountShippedLoop({ todo: true, directoryTool: true, padding: REPLY_PADDING, reply, summary });
+    const rig = await mountShippedLoop({ todo: true, padding: REPLY_PADDING, reply, summary });
     const { ctx, call, adapter, harness, llm } = rig;
     const selection = { provider: 'mock', model: 'loop-model' };
     const agent = await harness.create(`state-${Date.now().toString(16)}`, selection, { cwd: process.env.TMPDIR });
@@ -1705,9 +1758,8 @@ const SCENARIOS = {
     const sealedIn = done => done.appended.some(event => event.type === INNER_CALL_RECORD_TYPE);
     const W = STATE_WORDING;
     const labelOf = key => CARRIER_TABLE.stateItems.find(item => item.key === key).label;
-    const directoryLine = tail => `${labelOf('workingDirectory')} ${tail}`;
     const todoLine = tail => `${labelOf('todos')} ${tail}`;
-    const blockOf = (asOfSeq, directoryTail, todoTail) => `${W.heading(asOfSeq)}\n${directoryLine(directoryTail)}\n${todoLine(todoTail)}`;
+    const blockOf = (asOfSeq, todoTail) => `${W.heading(asOfSeq)}\n${todoLine(todoTail)}`;
     const DIRECTORY = ctx.workingDirectory.get(session);
     const carriersText = request => requestCarriers(request).map(textsIn).join('\n');
     const evidence = {};
@@ -1719,11 +1771,13 @@ const SCENARIOS = {
     const record = writing.appended.find(event => event.type === INNER_CALL_RECORD_TYPE);
     const carrier = writing.appended.find(isCarrierEvent);
     const { state } = carrier.data.source;
-    assert.deepEqual(state, { asOfSeq: record.seq - 1, items: { workingDirectory: { value: DIRECTORY }, todos: { value: LIST } } }, 'the directory the service holds and the list the official unit held at the commit, cut at the event before the call record, and no item of a tool that is not listed');
+    assert.deepEqual(state, { asOfSeq: record.seq - 1, items: { todos: { value: LIST } } }, 'the list the official unit held at the commit, cut at the event before the call record, and no item of a tool that is not listed, the directory\'s included');
     assert.deepEqual(ctx.sessionProjections.snapshot(session, ['todos']).values, { todos: LIST }, 'the registry\'s own snapshot holds that list');
-    const shown = blockOf(state.asOfSeq, DIRECTORY, JSON.stringify(LIST));
+    const shown = blockOf(state.asOfSeq, JSON.stringify(LIST));
     assert.equal(behindStateOf(carrier, shown).text, `\n\n${CARRIER_WORDING.closing}`, 'the closing sentence follows the block');
     assert.ok(carriersText(writing.requests.at(-1)).includes(shown), 'the next main request carries it');
+    assert.equal(carriersText(writing.requests.at(-1)).includes(labelOf('workingDirectory')), false, 'and no line of the working directory');
+    assert.ok(writing.requests.at(-1).messages.some(message => textsIn(message).includes(`Current working directory: ${JSON.stringify(DIRECTORY)}.`)), 'the directory is the runtime context\'s line instead');
     const attempt = session.snapshotEvents()[record.data.attempt];
     assert.equal(Object.hasOwn(attempt.data.quote, 'todoEst'), false, 'the quote prices no state block');
     evidence.first = { asOfSeq: state.asOfSeq };
@@ -1738,13 +1792,13 @@ const SCENARIOS = {
     const secondCarrier = second.appended.find(isCarrierEvent);
     const secondRecord = second.appended.find(event => event.type === INNER_CALL_RECORD_TYPE);
     assert.ok(second.appended.findIndex(event => event.type === 'turn/start') < second.appended.indexOf(secondRecord), 'the turn started before the seal read the state');
-    assert.deepEqual(secondCarrier.data.source.state, { asOfSeq: secondRecord.seq - 1, items: { workingDirectory: { value: DIRECTORY, unchanged: true }, todos: { value: [] } } }, 'the reset is a state of its own: the empty list, beside the directory as unchanged');
-    const secondBlock = blockOf(secondCarrier.data.source.state.asOfSeq, W.unchanged, W.empty);
+    assert.deepEqual(secondCarrier.data.source.state, { asOfSeq: secondRecord.seq - 1, items: { todos: { value: [] } } }, 'the reset is a state of its own: the empty list');
+    const secondBlock = blockOf(secondCarrier.data.source.state.asOfSeq, W.empty);
     assert.equal(behindStateOf(secondCarrier, secondBlock).text, `\n\n${CARRIER_WORDING.closing}`);
     assert.ok(carriersText(second.requests.at(-1)).includes(secondBlock));
     assert.ok(carriersText(second.requests.at(-1)).includes(shown), 'the first carrier still stands on the request');
 
-    // The third seal: the unit is still empty and the nearest carrier that showed it shows it empty, so the block says it is empty, not unchanged, beside the directory as unchanged.
+    // The third seal: the unit is still empty and the nearest carrier that showed it shows it empty, so the block says it is empty, not unchanged.
     let third;
     for (let turns = 1; third === undefined && turns <= SEAL_WAIT_TURNS; turns += 1) {
       const done = await turn(`later ${turns}`);
@@ -1753,8 +1807,8 @@ const SCENARIOS = {
     assert.ok(third !== undefined, 'a third seal');
     const thirdCarrier = third.appended.find(isCarrierEvent);
     const thirdRecord = third.appended.find(event => event.type === INNER_CALL_RECORD_TYPE);
-    assert.deepEqual(thirdCarrier.data.source.state, { asOfSeq: thirdRecord.seq - 1, items: { workingDirectory: { value: DIRECTORY, unchanged: true }, todos: { value: [] } } }, 'the directory is shown as unchanged, the empty list as empty');
-    assert.equal(behindStateOf(thirdCarrier, blockOf(thirdCarrier.data.source.state.asOfSeq, W.unchanged, W.empty)).text, `\n\n${CARRIER_WORDING.closing}`);
+    assert.deepEqual(thirdCarrier.data.source.state, { asOfSeq: thirdRecord.seq - 1, items: { todos: { value: [] } } }, 'the empty list is shown as empty');
+    assert.equal(behindStateOf(thirdCarrier, blockOf(thirdCarrier.data.source.state.asOfSeq, W.empty)).text, `\n\n${CARRIER_WORDING.closing}`);
     assert.deepEqual(stderrLines.filter(line => line.includes('inner_')), [], 'no inner diagnostic');
     console.log(JSON.stringify(evidence));
     await ctx.fiber.dispose();

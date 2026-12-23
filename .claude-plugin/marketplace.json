@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "session-watcher",
-      "description": "Stands watch over a long-running Claude Code session and hands it off by command, without rewriting the context",
+      "description": "Stands watch over a long-running Claude Code session and hands it off, by command or automatically, without rewriting the context",
       "source": "./"
     }
   ]

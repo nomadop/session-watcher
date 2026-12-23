@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, isAbsolute } from 'node:path';
 import { openStore, closeStore } from '../../lib/store.js';
 import { createDiagnosticsOutlet, createServer, createWatcherComposition, _setServerTestClock } from '../../server.js';
+import { createSessionBinding } from '../../lib/harness/claude-code/session-binding.js';
 import { IDLE_HEARTBEAT_MS, DEFAULT_CACHE_TTL } from '../../lib/constants.js';
 import { SNAPSHOT_THROTTLE_MS } from '../../server.js';
 import {
@@ -84,6 +85,25 @@ export function strictWatcherFacade(watcher) {
 }
 
 let seq = 0;
+
+/**
+ * The binding a test host switches sessions through, over the watchers `compose(session)` answers. The host is handed each behind the
+ * strict facade unless `guard` is false; `watcherOf(sessionId)` answers the watcher itself.
+ */
+export function harnessBinding({ compose, projectsRoot = null, guard = true, createSourceDriver, writeDiagnostics }) {
+  const watchers = new Map();
+  const binding = createSessionBinding({
+    projectsRoot,
+    createSourceDriver,
+    writeDiagnostics,
+    compose: (session) => {
+      const watcher = compose(session);
+      watchers.set(session.id, watcher);
+      return guard ? strictWatcherFacade(watcher) : watcher;
+    },
+  });
+  return { binding, watcherOf: sessionId => watchers.get(sessionId) };
+}
 
 // The MCP tool name the load-token telemetry keys on: the rule is a `load_handoff` SUFFIX, so the plugin
 // prefix is carried verbatim rather than re-derived here.
@@ -182,12 +202,12 @@ export function writeMeasuredTranscript(spec = {}) {
  * The store is REQUIRED now — the shared application takes it as a construction dependency — so a temp
  * database is opened per call rather than left to the global singleton.
  *
- * @returns {{ handle, watcher, store, dir, teardown }}
+ * @returns {{ handle, binding, watcher, store, dir, teardown }} `watcher` is the bound session's
  */
 export function composeForTranscript({
   transcriptPath, sessionId = 'test-session', projectId = null, projectRoot = null,
   pollIntervalMs = 0, projectsRoot = null, disableTelemetrySweep = true,
-  guard = true, cacheTtl = HARNESS_CACHE_TTL, workingTree, persistResourceScores, symbols, onDiagnostic, ...rest
+  guard = true, cacheTtl = HARNESS_CACHE_TTL, workingTree, persistResourceScores, symbols, onDiagnostic, createSourceDriver, ...rest
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sw-compose-'));
   const stateDir = join(dir, 'state');
@@ -198,18 +218,20 @@ export function composeForTranscript({
   // argument: left out, the tree is the process's Node tree.
   // One outlet for the composition and the host, as the MCP owner wires them; a case that hears the valuation itself passes `onDiagnostic`.
   const recordDiagnostics = createDiagnosticsOutlet();
-  const watcher = createWatcherComposition({
-    sessionId, sourceLocator: transcriptPath, projectId, projectRoot, stateDir, store,
-    cacheTtl, workingTree, persistResourceScores, symbols, onDiagnostic: onDiagnostic ?? (diagnostic => recordDiagnostics([diagnostic])),
+  const { binding, watcherOf } = harnessBinding({
+    projectsRoot: projectsRoot ?? dirname(transcriptPath), guard, createSourceDriver, writeDiagnostics: recordDiagnostics,
+    compose: ({ id, sourceLocator }) => createWatcherComposition({
+      sessionId: id, sourceLocator, projectId, projectRoot, stateDir, store,
+      cacheTtl, workingTree, persistResourceScores, symbols, onDiagnostic: onDiagnostic ?? (diagnostic => recordDiagnostics([diagnostic])),
+    }),
   });
   const handle = createServer({
-    watcher: guard ? strictWatcherFacade(watcher) : watcher,
-    pollIntervalMs, sessionId, sourceLocator: transcriptPath,
-    projectsRoot: projectsRoot ?? dirname(transcriptPath),
+    binding, pollIntervalMs, sessionId, sourceLocator: transcriptPath,
     projectRoot, projectId, stateDir, store, cacheTtl, disableTelemetrySweep, recordDiagnostics, ...rest,
   });
   return {
-    handle, watcher, store, dir, stateDir, transcriptPath,
+    handle, binding, store, dir, stateDir, transcriptPath,
+    get watcher() { return watcherOf(binding.current().sessionId); },
     // Append more rows to the Source and let the host's own tick acquire them. The rows are chained onto the
     // previous leaf, because a null-parent row would be a topology root and therefore a compact epoch.
     appendRows: (rows, { parentUuid = null } = {}) => {
@@ -294,31 +316,33 @@ export async function bootTestServer(opts = {}) {
   writeFileSync(transcriptPath, openingEntries.map(row => JSON.stringify(row) + '\n').join(''));
   leafUuid = openingEntries[openingEntries.length - 1]?.uuid ?? null;
 
-  const watcher = createWatcherComposition({
-    sessionId,
-    sourceLocator: transcriptPath,
-    projectId,
-    projectRoot: cwd,
-    stateDir,
-    store,
-    cacheTtl: HARNESS_CACHE_TTL,
-    workingTree,
-    symbols,
-    onDiagnostic: onDiagnostic ?? (diagnostic => recordDiagnostics([diagnostic])),
-    ...(dialogueSource ? { dialogueSource } : {}),
+  // The host is handed the GUARDED facade, not the watcher: if any wire reached for a state field or wrote
+  // one, every test that boots through here would redden on that read.
+  const { binding, watcherOf } = harnessBinding({
+    projectsRoot, writeDiagnostics: recordDiagnostics,
+    compose: ({ id, sourceLocator }) => createWatcherComposition({
+      sessionId: id,
+      sourceLocator,
+      projectId,
+      projectRoot: cwd,
+      stateDir,
+      store,
+      cacheTtl: HARNESS_CACHE_TTL,
+      workingTree,
+      symbols,
+      onDiagnostic: onDiagnostic ?? (diagnostic => recordDiagnostics([diagnostic])),
+      ...(dialogueSource ? { dialogueSource } : {}),
+    }),
   });
 
   const resolvedHistoryNotesBuilder = throwingHistoryNotes
     ? async () => { throw new Error('history notes unavailable'); }
     : undefined;
-  // The host is handed the GUARDED facade, not the watcher: if any wire reached for a state field or wrote
-  // one, every test that boots through here would redden on that read.
   const handle = createServer({
-    watcher: strictWatcherFacade(watcher),
+    binding,
     recordDiagnostics,
     pollIntervalMs: 0,
     sessionId,
-    projectsRoot,
     sourceLocator: transcriptPath,
     store,
     stateDir,
@@ -327,7 +351,7 @@ export async function bootTestServer(opts = {}) {
     ...(dialogueSource ? { dialogueSource } : {}),
     ...(resolvedHistoryNotesBuilder ? { historyNotesBuilder: resolvedHistoryNotesBuilder } : {}),
   });
-  const { server, stopTimers, turnService, turnReadService, runPollTick, doRotation } = handle;
+  const { server, stopTimers, turnService, turnReadService, rebind } = handle;
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   // Listen-time discovery creation, exactly where the real owners do it: the record needs the assigned port.
@@ -337,8 +361,14 @@ export async function bootTestServer(opts = {}) {
   const consumerCache = new Map();
 
   // Handed out GUARDED: a test that reaches for a state field or stamps one reddens on that read, the same
-  // way host wiring does. `switchSource` below is how a test repoints the Source instead.
-  const guardedWatcher = strictWatcherFacade(watcher);
+  // way host wiring does. `switchSource` below is how a test repoints the Source instead. It is the watcher of
+  // the session bound at the time of the read.
+  const guarded = new WeakMap();
+  const guardedWatcher = () => {
+    const watcher = watcherOf(binding.current().sessionId);
+    if (!guarded.has(watcher)) guarded.set(watcher, strictWatcherFacade(watcher));
+    return guarded.get(watcher);
+  };
 
   const ctx = {
     store,
@@ -349,15 +379,15 @@ export async function bootTestServer(opts = {}) {
     port,
     projectsRoot,
     transcriptPath,
-    watcher: guardedWatcher,
+    get watcher() { return guardedWatcher(); },
     turnService,
     turnReadService,
-    doRotation,
+    rebind,
 
     // Repoint the application at a DIFFERENT Source. A `replace` carrying no batches swaps the locator and
     // installs fresh measurement state, which is exactly what an inode replacement does — and it is the only
     // way to move the Source, since `applyHarnessFrame` is the sole source-state mutation Interface.
-    switchSource: (path) => guardedWatcher.applyHarnessFrame({
+    switchSource: (path) => guardedWatcher().applyHarnessFrame({
       transition: 'replace', sourceLocator: path, batches: [], sourceObserved: true, captureMode: 'replay',
     }),
 
@@ -440,20 +470,25 @@ export async function bootTestServer(opts = {}) {
       const secondTranscript = join(projectsRoot, `${secondSid}.jsonl`);
       writeFileSync(secondTranscript, openingEntries.map(row => JSON.stringify(row) + '\n').join(''));
       const secondLeafUuid = openingEntries[openingEntries.length - 1]?.uuid ?? null;
-      const secondWatcher = createWatcherComposition({
-        sessionId: secondSid,
-        sourceLocator: secondTranscript,
-        projectId: secondPid,
-        projectRoot: cwd,
-        stateDir,
-        store: secondStore,
-        cacheTtl: HARNESS_CACHE_TTL,
-        workingTree,
+      const secondDiagnostics = createDiagnosticsOutlet();
+      const secondHarness = harnessBinding({
+        projectsRoot, guard: false, writeDiagnostics: secondDiagnostics,
+        compose: ({ id, sourceLocator }) => createWatcherComposition({
+          sessionId: id,
+          sourceLocator,
+          projectId: secondPid,
+          projectRoot: cwd,
+          stateDir,
+          store: secondStore,
+          cacheTtl: HARNESS_CACHE_TTL,
+          workingTree,
+        }),
       });
       const second = createServer({
-        watcher: secondWatcher, pollIntervalMs: 0, sessionId: secondSid, projectsRoot,
+        binding: secondHarness.binding, pollIntervalMs: 0, sessionId: secondSid, sourceLocator: secondTranscript, recordDiagnostics: secondDiagnostics,
         store: secondStore, stateDir, cacheTtl: HARNESS_CACHE_TTL, disableTelemetrySweep,
       });
+      const secondWatcher = secondHarness.watcherOf(secondSid);
       await new Promise(r => second.server.listen(0, '127.0.0.1', r));
       const p2 = second.server.address().port;
       second.publishDiscovery();

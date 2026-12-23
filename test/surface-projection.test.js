@@ -340,10 +340,9 @@ describe('which completions are offered to the store', () => {
     assert.deepEqual(offered(feed(projection, [[cat.use, cat.result]])), [cat.use.toolUseId]);
   });
 
-  test('a replace, a rotate, a replay append and an append that names no capture mode offer nothing', () => {
+  test('a replace, a replay append and an append that names no capture mode offer nothing', () => {
     for (const frame of [
       { transition: 'replace', captureMode: 'live' },
-      { transition: 'rotate', captureMode: 'live' },
       { transition: 'append', captureMode: 'replay' },
       { transition: 'append' },
     ]) {

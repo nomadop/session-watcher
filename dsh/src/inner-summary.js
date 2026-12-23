@@ -1,5 +1,6 @@
 // dsh/src/inner-summary.js — the DSH adapter of the inner seal's auxiliary call: it reads each slot's derived messages into slot facts, sends them with the tail `lib/inner-seal/summary.js` writes through the session call (`session-call.js`), and tells a content filter's stop apart.
 // It knows no Cordis and imports no DSH package: the call entry and the JSON recovery reach it by parameter.
+import { compose } from '../../lib/auto-handoff/compose.js';
 import { requestTextOf, slotFactsOf } from '../../lib/harness/dsh/message-blocks.js';
 import { FILTER_FAILURE, FORMAT_FAILURE } from '../../lib/inner-seal/ladder.js';
 import { heldKeysOf, mergeNotes, parseReply, planSummary } from '../../lib/inner-seal/summary.js';
@@ -49,7 +50,7 @@ function slotMessagesOf({ slots, session, events, range }) {
 
 /**
  * Streams one summary call over `session`'s active history and the tail message naming the slots that are not a user's own message; a user's slot is answered with its verbatim note, the model's notes filling the others in order, an empty note taking its slot's action cue.
- * The call's input is what `session` holds when the function is called, `index` included: the live `seq → eventFactOf` Map of its events, whose latest header (`headerSeqIn`) is the request header the call sends.
+ * The call's input is what `session` holds when the function is called, `handoff` and `index` included: the live handoff view whose start (`compose`) cuts the history, and the live `seq → eventFactOf` Map of its events, whose latest header (`headerSeqIn`) is the request header the call sends.
  * `held` is the files and skills the tail names as carried beside the notes: those the session's surface view holds that the events `range` selects touched (`touchedOf`), as the caller has filtered them.
  * The tail's rows are cued from `events`, the frozen raw slice `slots` and `range` were taken over, as `session` projects each event of a slot that `range` selects.
  * The text of a stream that stopped with no tool call is read for the reply by `parseReply` with `kit.loads` as its recovery: its notes decide the outcome, its scores, each key lengthened against the held keys the tail lists by the working directory it was written by (`resolveScoreKeys`) and no other way changed, are kept in the call record of a success, where the seal's commit reads them to prune.
@@ -57,17 +58,19 @@ function slotMessagesOf({ slots, session, events, range }) {
  * `ctp` is the calibrated pair the seal priced the range under, the one its quote read, or the one the host reads for a pause's summary, which has no quote; given, a success also answers `sourceTokens`, one estimate for each slot of the tokens of the messages of that very call's `perSlot`, each priced as the quote prices a message (`requestTextOf`, `charsToTokens`), the sum unrounded and a slot with no message zero; without it the success has none. It is the monitor's, decides nothing of the seal and is read by nothing here.
  * The call goes through `createSessionCall` with purpose `SUMMARY_PURPOSE` and attempt metadata `{ range, quote, pruneRule }`, `pruneRule` the name of the rule the seal prunes by where one applies, which the attempt record keeps. The seal settles the parsed outcome using the attempt's `recording` and the shared settlement signal before the call returns.
  *
- * @param {{ session: object, index: Map<number, { header: boolean }>, events: { seq: number }[],
+ * @param {{ session: object, handoff: object, index: Map<number, { header: boolean }>, events: { seq: number }[],
  *   selection: { provider: string, model: string, reasoningEffort?: string },
  *   slots: { seqs: number[], step?: { turn: number, step: number } }[], range: number[],
  *   held: { paths: Map<string, number[]>, skills: Map<string, string> }, signal: AbortSignal, ctp?: ({ ascii: number, cjk: number }|null), quote?: object, pruneRule?: string,
  *   sessionCall: Function,
  *   kit: { loads: (text: string) => unknown } }} options
  */
-export async function summarizeSlots({ sessionCall, session, index, events, selection, slots, range, held, signal, kit, ctp = null, quote, pruneRule }, settle = summary => summary) {
+export async function summarizeSlots({ sessionCall, session, handoff, index, events, selection, slots, range, held, signal, kit, ctp = null, quote, pruneRule }, settle = summary => summary) {
   const perSlot = slotMessagesOf({ slots, session, events, range });
   const { tailText, verbatim, askedCues, userSlots, askedCount } = planSummary(slots.map((slot, at) => slotFactsOf(slot, perSlot[at])), held, session.header.cwd);
-  return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, events, start: { range, quote, pruneRule } }, (answer, callSignal) => {
+  // The history stops where a handoff in its pause began, read from the live view as the call is made.
+  const { cut, purpose } = compose(handoff, { purpose: SUMMARY_PURPOSE, tail: tailText, selection });
+  return sessionCall({ session, index, selection, cut, tailText, purpose, signal, events, start: { range, quote, pruneRule } }, (answer, callSignal) => {
     const { blocks, text, thrown, finish } = answer;
     const callOf = scores => callRecordOfAnswer(SUMMARY_PURPOSE, answer, { range, scores });
     const call = callOf();

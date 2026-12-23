@@ -25,7 +25,7 @@
 
 模型的下一步取决于它眼前有什么：所处的状态，和手里的证据。所以不论从长会话里拿走什么，会话都应该落在一个它本来就能到达的状态上，就像只是少读了一些。
 
-Session Watcher 按这条规则让长程编码 agent 会话一直跑下去。压缩器在原地改写上下文，Session Watcher 则让会话重启：当继续携带上下文比重建它更贵时，会话自己交接，清空上下文，在同一个会话里接着做同一个任务，只带上下一步要用的文件。清空不会从会话日志里删掉任何东西，agent 可以沿交接链翻页、搜索、读回更早的轮次。
+Session Watcher 按这条规则让长程编码 agent 会话一直跑下去。压缩器在原地改写上下文，Session Watcher 则让会话重启：当继续携带上下文比重建它更贵时，会话自己交接，在新的上下文里接着做同一个任务，只带上下一步要用的文件。交接不会从会话日志里删掉任何东西，agent 可以沿交接链翻页、搜索、读回更早的轮次。
 
 <img src="dsh/assets/monitor-handoff.webp" alt="DSH 会话的 SW事件标签页：左侧是提醒、交接判定和交接，右侧是当前分段持有的文件" width="820">
 
@@ -46,10 +46,10 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 | 宿主 | 观测 | 按命令交接 | 自动交接 | 会话内压缩 |
 |------|------|-----------|---------|-----------|
 | [DeepSeek Harness](dsh/README.md) | ✅ | ✅ | ✅ | 实验功能 |
-| [Claude Code](claude-code/README.md) | ✅ | ✅ | 计划中 | — |
+| [Claude Code](claude-code/README.md) | ✅ | ✅ | ✅ | — |
 | pi | 下一个 | | | |
 
-在 Claude Code 上，它现在可以观测并按命令交接（[安装](claude-code/README.md#install)）；自动交接在计划中。
+在 Claude Code 上，它可以观测并按命令交接；在终端里通过 `/config` 打开 **Automatic handoff** 之后，它也会自己交接（[安装](claude-code/README.md#install)）。
 
 ## 为什么不报节省倍数
 
@@ -118,7 +118,6 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 ## 接下来
 
-- Claude Code 上的自动交接。
 - pi 作为下一个宿主。
 - 摘要只是流水账，交接单只是索引。
 - 每一层都能单独使用，会话内压缩脱离实验开关之后也一样。
@@ -126,9 +125,8 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 ## 隐私
 
 - 没有远程遥测。
-- agent 发给模型 provider 的内容是宿主的常规流量；在 DSH 上，这包括交接文本，以及你打开的功能所发出的摘要和评分请求。
-- 会话记录只在本地读取，从不上传。
-- 会话记录提到的文件在本地读取，用来把工具输出归因到行；内容只留在内存里，从不上传。
+- 测量在本地读取会话记录和其中提到的文件，用来把工具输出归因到行。
+- 交接内容和保留的文件文本随宿主平常的模型请求发送。你打开的功能可能发出额外的模型请求。
 - 本地的聚合用量和交接记录存放在 `~/.session-watcher` 下。
 - 遥测里不存任何会话正文或文件内容。
 - 每次工具调用的文件归因随会话保存，内容是路径、行号、字符数和每行的哈希，以及发起调用的工具或命令的名称（shell 命令还包括其主要参数），不含文件内容。

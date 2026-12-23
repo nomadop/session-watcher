@@ -34,10 +34,10 @@ is retired; `.serena/memories/domain_model.md` keeps it as history and marks it 
 
 - **Never hardcode environment values.** The context floor, the growth rate and the warm-up length are
   computed live; empirical anchors belong to test fixtures only.
-- **Zero context pollution**: ambient injection (hook stdout) carries no metric numbers;
+- **Zero context pollution**: ambient injection (what enters a context with no tool call and no command) carries no metric numbers;
   an explicit tool call may carry a reading.
-- **Sidecar pattern** (the name `.serena/memories/core.md` uses for it): measurement state lives in the process
-  that owns the transcript, and the MCP face, the dashboard and the statusline are stateless readers of it.
+- **Sidecar pattern** (the name `.serena/memories/core.md` uses for it): measurement state lives in the watcher process
+  that reads the transcript, and the model's tools, the dashboard and the statusline are stateless readers of it.
 - **The harness is the only layer that knows the agent.** Native rows, content blocks, byte cursors and branch topology stop inside that agent's directory under `lib/harness/`; everything below consumes normalized observations and names no transcript format.
 - **A native usage field is read in exactly one place per harness** — its observation reducer, module-private (`normalizeClaudeCodeUsage` for Claude Code). No other layer reaches a raw usage field.
 - **The dedup key is the message id, not the row uuid**, and an accepted revision folds into the step it

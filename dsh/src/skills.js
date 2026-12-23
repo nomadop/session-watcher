@@ -1,7 +1,8 @@
 // dsh/src/skills.js — the session watcher's skills, registered from the `SKILL.md` files under the directory the host is handed.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HANDOFF_SKILL } from '../../lib/harness/dsh/event-facts.js';
+import { entryTextOf } from '../../lib/auto-handoff/entry-text.js';
+import { HANDOFF_SKILL } from '../../lib/resource-key.js';
 
 /**
  * The `key: value` lines of the `---` fenced block that opens `text`, each value trimmed and stripped of one pair of enclosing quotes, and the text after the block's closing fence.
@@ -31,11 +32,10 @@ export function registerSkills(ctx, { skillsDir }) {
 }
 
 /**
- * The text of the auto handoff's entry: the body of `AUTO.md` in the manual skill's own directory under `skillsDir`, behind the absolute path of that directory, which the instructions' relative resources (`NOTES.md`, `SUMMARY.md`) resolve against. The file is read at each call, and a read that fails throws.
+ * The text of the auto handoff's entry (`entryTextOf`), made of the `AUTO.md` in the manual skill's own directory under `skillsDir`. The file is read at each call, and a read that fails throws.
  * It is no skill: `registerSkills` registers a directory's `SKILL.md` alone, so the file adds no skill and no command.
  */
 export function autoEntryText({ skillsDir }) {
   const directory = join(skillsDir, HANDOFF_SKILL);
-  const body = readFileSync(join(directory, 'AUTO.md'), 'utf8').trim();
-  return [`Base directory for this handoff: ${directory}`, 'Resolve the relative paths below against the base directory before using them.', '', body].join('\n');
+  return entryTextOf({ directory, body: readFileSync(join(directory, 'AUTO.md'), 'utf8') });
 }

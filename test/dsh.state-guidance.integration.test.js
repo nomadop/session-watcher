@@ -4,6 +4,6 @@ import { runShippedScenario, shippedEntrySkip } from './helpers/dsh-shipped-entr
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 
-test('the main request of a session with the inner mode on carries the state guidance in its system prompt, and that of a session with it off carries none', { skip: shippedEntrySkip(CHECKOUT) }, (t) => {
+test('a native main request shows state guidance only with inner mode on, and event-read guidance once only when the tool is offered', { skip: shippedEntrySkip(CHECKOUT) }, (t) => {
   runShippedScenario(t, 'state-guidance', CHECKOUT, { child: 'dsh-state-guidance-child.js' });
 });

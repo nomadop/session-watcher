@@ -104,7 +104,7 @@ test('an unavailable Source returns null', () => {
 test('a readable Source holding only an incomplete row reconstructs completely and returns true', () => {
   withStore((store) => {
     // Nonzero size, but the single row has no terminating newline, so nothing commits. The driver's first
-    // readable advance still reports its configured transition, so reconstruction COMPLETED — it just had
+    // readable advance still makes a frame, so reconstruction COMPLETED — it just had
     // nothing to archive. Calling that unavailable would leave the session pending for a sweep that could
     // never fix it.
     const dirPath = mkdtempSync(join(tmpdir(), 'sw-sweep-partial-'));

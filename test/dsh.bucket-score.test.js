@@ -1,34 +1,32 @@
 // The bucket score calibration (`dsh/src/bucket-score.js`) as a listener of `agent/pre-step`, against the real DSH packages of the checkout `SW_DSH_CHECKOUT` names, imported from it by file path: the real detached `Session` the request is read from and the real stream kit. The watcher is the one capability handed in: it holds the candidates the tail lists and records the batch the listener hands the formal score, whose own validation is the Engine's (`test/measurement-engine.scores.test.js`) and, over the real loop, `test/dsh.bucket-score.integration.test.js`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { BUCKET_SCORE_INNER_INTERVAL_CALLS, BUCKET_SCORE_INTERVAL_CALLS, clockReadingOf, createBucketScore, scoreTailOf } from '../dsh/src/bucket-score.js';
+import { BUCKET_SCORE_INNER_INTERVAL_CALLS, BUCKET_SCORE_INTERVAL_CALLS, clockReadingOf, scoreTailOf } from '../lib/auto-handoff/calibration.js';
+import { createBucketScore } from '../dsh/src/bucket-score.js';
 import { createInnerMonitor } from '../dsh/src/inner-monitor.js';
 import { INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE } from '../dsh/src/inner-seal.js';
-import { createSessionCall } from '../dsh/src/session-call.js';
+import { createAuxCall, createSessionCall } from '../dsh/src/session-call.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
+import { createHandoffLog, handoffViewOf } from '../lib/harness/dsh/handoff-view.js';
 import { BUCKET_SCORE_PURPOSE } from '../lib/inner-seal/call-record.js';
 import { scoreCandidatesText } from '../lib/wire.js';
 import { assistantMessage, continueCheckpoint, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall, toolResult, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
+import { loadSessionFixture, sessionFixtureSkip } from './helpers/dsh-session-fixture.js';
 import { symlinkedDirectory } from './helpers/symlink-alias.js';
 import { build, usage } from './helpers/restatement-rig.js';
 import { closeStore } from '../lib/store.js';
 import { A, B, LINES_A, LINES_B, READ_B, callOf, item, prunedAway, source, wrote } from './helpers/surface-frames.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
-const SESSION_LIB = 'packages/core/session/lib/index.js';
 const LLM_LIB = 'packages/llm/llm/lib/index.js';
 
-const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
-  : !existsSync(join(CHECKOUT, SESSION_LIB)) ? `SW_DSH_CHECKOUT names no ${SESSION_LIB}`
-  : !existsSync(join(CHECKOUT, LLM_LIB)) ? `SW_DSH_CHECKOUT names no ${LLM_LIB}`
-  : false;
+const skip = sessionFixtureSkip(CHECKOUT, LLM_LIB);
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
-const [sessionPackage, llmPackage] = skip ? [null, null] : await Promise.all([SESSION_LIB, LLM_LIB].map(fromCheckout));
+const [fixture, llmPackage] = skip ? [null, null] : await Promise.all([loadSessionFixture(), fromCheckout(LLM_LIB)]);
 
 const kitOf = () => ({
   AssistantStreamAccumulator: llmPackage.AssistantStreamAccumulator,
@@ -38,6 +36,8 @@ const kitOf = () => ({
 });
 
 const TOOLS = [{ name: 'read', description: 'Read a file.', parameters: { type: 'object', properties: {} } }];
+// What a watcher gives as the anchor of its open Context Epoch (`epochAnchor`); one epoch's calibrations all carry it.
+const ANCHOR = 'session\u0000';
 const SELECTION = { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' };
 const CANDIDATES = [
   { key: '/repo/a.js', kind: 'file', tier: 'A' },
@@ -46,7 +46,7 @@ const CANDIDATES = [
 ];
 const ENTER = { kind: 'enter', messages: [] };
 
-// A log of one finished turn whose request header holds tools, held as a detached `Session`; `index` is the `seq → eventFactOf` Map the host's feed keeps for it.
+// A log of one finished turn whose request header holds tools, held as a detached `Session`; `index` is the `seq → eventFactOf` Map the host's feed keeps for it and `log` the handoff log it feeds, which `handoffView` reads beside the session's surface.
 function loggedSession(id = 'calibrated') {
   const header = requestHeader();
   const events = [
@@ -54,10 +54,10 @@ function loggedSession(id = 'calibrated') {
     { ...header, data: { ...header.data, header: { ...header.data.header, tools: TOOLS } } },
     assistantMessage({ text: 'first reply' }), stepEnd(), turnEnd(),
   ];
-  const session = sessionPackage.Session.create(
-    id, sessionLog(events), { version: 4, id, createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0,
-  );
-  return { session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])) };
+  const session = fixture.detachedSession({ version: 4, id, createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, { seed: sessionLog(events) });
+  const log = createHandoffLog(session.snapshotEvents());
+  const handoffView = () => handoffViewOf({ log, nodes: session.surface.nodes, isOwnSeq: seq => session.isOwnSeq(seq), sessionId: session.id });
+  return { session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), log, handoffView };
 }
 
 async function* chunks(...list) {
@@ -86,10 +86,10 @@ const NO_STAMP = { L: 0, bDefault: 0, dead: 400, cRatio: 2 };
  * One calibration over a fake watcher whose candidates are `CANDIDATES` (or the `watcher` given),: the listener, its requests, the batches the watcher was handed and the sessions published. `answer(options)` is the stream a request gets.
  * The watcher answers the reads the policy takes and no other, `getStatus` and `getBucketData`, in the shape the Engine gives them: with `reading`, an object the case moves between steps, they state its `L`, `bDefault`, `dead`, `cRatio` and `mfLocal` as a measured step does, and without it the step of a baseline with no stamp yet (`NO_STAMP`), which gives no reading to pace the clock by.
  * `seal({ before, after })` records a seal at the calls the epoch stands at, as the watcher table does: the readings the clock takes (`clockReadingOf`) of a watcher that states `before` and of one that states `after`, each a reading as the fixture's own, `NO_STAMP` for none; `state.seals` is what `progressOf` answers, which a case empties as the table does at a new epoch.
- * `checkpoint()` runs the listener twice, once at the epoch's start, where the counting begins, and once as many calls on as the interval asks. `index` is the `seq → eventFactOf` Map the host's feed keeps for the session, which a case adds the facts of a handoff's events to (`addSkeleton`, `addReady`); `restart()` mounts the listener again, as a host process that starts over the same session does.
+ * `checkpoint()` runs the listener twice, once at the epoch's start, where the counting begins, and once as many calls on as the interval asks. `log` is the handoff log the host's feed keeps for the session, which a case adds a handoff's events to (`addSkeleton`, `addReady`); `restart()` mounts the listener again, as a host process that starts over the same session does.
  */
-function calibration({ answer = replyOf('null'), result = { changed: true, rejected: [] }, candidates = CANDIDATES, enabled = () => true, watcher: given, reading, ...extra } = {}) {
-  const { session, index } = loggedSession();
+function calibration({ answer = replyOf('null'), result = { changed: true, rejected: [] }, candidates = CANDIDATES, enabled = () => true, watcher: given, reading, appendRecord = fixture.store.appendPluginRecord, ...extra } = {}) {
+  const { session, index, log, handoffView } = loggedSession();
   const state = { epoch: 0, calls: 0, live: true, seals: [] };
   const requests = [];
   const applied = [];
@@ -102,13 +102,14 @@ function calibration({ answer = replyOf('null'), result = { changed: true, rejec
       const { bDefault, dead } = reading ?? NO_STAMP;
       return { bDefault, dead };
     },
-    applyScores(batch) { applied.push(batch); return typeof result === 'function' ? result(batch) : result; },
+    epochAnchor: () => ANCHOR,
+    applyCalibration(batch) { applied.push(batch); return typeof result === 'function' ? result(batch) : result; },
   };
   const llm = { stream(options) { requests.push(options); return answer(options); } };
   const kit = kitOf();
-  const sessionCall = createSessionCall({ llm, kit, monitor: createInnerMonitor({ appendPluginRecord: sessionPackage.appendPluginRecord, publish: () => {} }), readSession: async () => ({ events: session.snapshotEvents() }) });
+  const sessionCall = createSessionCall({ llm, kit, monitor: createInnerMonitor({ appendPluginRecord: appendRecord, publish: () => {} }), readSession: async () => ({ events: session.snapshotEvents() }) });
   const mount = () => createBucketScore({
-    enabled, innerModeOn: () => false, progressOf: () => (state.live ? { watcher, epoch: state.epoch, calls: state.calls, seals: state.seals } : null), eventFacts: () => index, sessionCall, kit, publish: id => published.push(id), ...extra,
+    enabled, innerModeOn: () => false, progressOf: () => (state.live ? { watcher, epoch: state.epoch, calls: state.calls, seals: state.seals } : null), handoffView, auxCall: createAuxCall({ sessionCall, eventFacts: () => index, kit }), kit, publish: id => published.push(id), ...extra,
   });
   let listener = mount();
   const step = ({ calls = state.calls, signal = new AbortController().signal, next = async () => ENTER, messages = [] } = {}) => {
@@ -122,7 +123,7 @@ function calibration({ answer = replyOf('null'), result = { changed: true, rejec
     return step({ ...options, calls: BUCKET_SCORE_INTERVAL_CALLS });
   };
   const seal = ({ before, after }) => state.seals.push({ calls: state.calls, before: readingAt(before), after: readingAt(after) });
-  return { session, index, state, requests, applied, published, step, seal, checkpoint, restart };
+  return { session, log, handoffView, state, requests, applied, published, step, seal, checkpoint, restart };
 }
 
 // The clock's reading of a watcher that states `reading` as the fixture's does.
@@ -213,7 +214,8 @@ test('a calibration records the tiers, resource tokens and position around its o
     scoreChoices() { const all = this.scoreCandidates(); return { held: all, listed: all }; },
     getStatus: () => ({ u: held.u }),
     getBucketData: () => ({ bDefault: held.bDefault, dead: held.dead }),
-    applyScores(batch) {
+    epochAnchor: () => ANCHOR,
+    applyCalibration(batch) {
       Object.assign(held.tiers, batch);
       held.bDefault = 600;
       held.u = 0.25;
@@ -248,6 +250,21 @@ test('a calibration records the tiers, resource tokens and position around its o
   });
 });
 
+test('a call record the log refuses costs one line: the tiers stand as applied and are signalled, the attempt ends as applied and the step goes on', { skip }, async (t) => {
+  const lines = captureStderr(t);
+  const appendRecord = (session, type, data) => {
+    if (type === INNER_CALL_RECORD_TYPE) throw new Error('the log refused the record');
+    return fixture.store.appendPluginRecord(session, type, data);
+  };
+  const rig = calibration({ answer: replyOf('{"scores":{},"others":"N"}'), appendRecord });
+  assert.deepEqual(await rig.checkpoint(), ENTER);
+  assert.equal(rig.applied.length, 1);
+  assert.deepEqual(rig.published, ['calibrated']);
+  assert.deepEqual(recordsOf(rig.session, INNER_END_RECORD_TYPE).map(end => end.outcome), ['applied']);
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.match(lines[0], /^calibrated \[dsh-host\] session_call_record_failed: .*the log refused the record/);
+});
+
 test('a reading around the apply that cannot be taken costs the record\'s change alone: the formal apply goes on and is signalled, the attempt ends as the apply came to and the reading is one line of its own', { skip }, async (t) => {
   const lines = captureStderr(t);
   for (const [label, failAt] of [['before the apply', 1], ['after the apply', 2]]) {
@@ -264,7 +281,8 @@ test('a reading around the apply that cannot be taken costs the record\'s change
         if (reads === failAt) throw new Error('bucket data unavailable');
         return { bDefault: 1000, dead: 400 };
       },
-      applyScores: (batch) => { handed.push(batch); return { changed: true, rejected: [] }; },
+      epochAnchor: () => ANCHOR,
+      applyCalibration: (batch) => { handed.push(batch); return { changed: true, rejected: [] }; },
     };
     const reply = replyOf('{"scores":{},"others":"N"}');
     const rig = calibration({ watcher, answer: () => { reads = 0; return reply(); } });
@@ -460,14 +478,14 @@ test('a bucket with no candidate makes no request and the attempt is spent, and 
 
   const sessions = { 'main-agent': loggedSession('main-agent'), subagent: loggedSession('subagent') };
   const calls = { 'main-agent': 0, subagent: 0 };
-  const watcher = { scoreCandidates: () => CANDIDATES, scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }), getStatus: () => ({ u: 0 }), getBucketData: () => ({ bDefault: 0, dead: 0 }) };
+  const watcher = { scoreCandidates: () => CANDIDATES, scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }), getStatus: () => ({ u: 0 }), getBucketData: () => ({ bDefault: 0, dead: 0 }), epochAnchor: () => ANCHOR };
   const watchers = { 'main-agent': { ...watcher }, subagent: { ...watcher } };
   const asked = [];
   const llm = { stream: (options) => { asked.push(options.sessionId); return replyOf('null')(); } };
   const kit = kitOf();
   const listener = createBucketScore({
-    enabled: () => true, innerModeOn: () => false, progressOf: id => ({ watcher: watchers[id], epoch: 0, calls: calls[id], seals: [] }), eventFacts: id => sessions[id].index,
-    sessionCall: createSessionCall({ llm, kit, monitor: createInnerMonitor({ appendPluginRecord: sessionPackage.appendPluginRecord, publish: () => {} }) }), kit, publish: () => {},
+    enabled: () => true, innerModeOn: () => false, progressOf: id => ({ watcher: watchers[id], epoch: 0, calls: calls[id], seals: [] }), handoffView: ({ id }) => sessions[id].handoffView(),
+    auxCall: createAuxCall({ sessionCall: createSessionCall({ llm, kit, monitor: createInnerMonitor({ appendPluginRecord: fixture.store.appendPluginRecord, publish: () => {} }) }), eventFacts: id => sessions[id].index, kit }), kit, publish: () => {},
   });
   const step = id => listener({ agent: { session: sessions[id].session }, signal: new AbortController().signal, modelSelection: SELECTION }, async () => ENTER);
   await step('main-agent');
@@ -597,7 +615,8 @@ test('the error the clock adds is measured in laps of the wallet\'s own clock at
     scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }),
     getStatus: () => ({ u: 0.5, ...statusOf(reading) }),
     getBucketData: () => ({ bDefault: reading.bDefault, dead: reading.dead }),
-    applyScores: () => ({ changed: true, rejected: [] }),
+    epochAnchor: () => ANCHOR,
+    applyCalibration: () => ({ changed: true, rejected: [] }),
     walletIntervalScale: () => scale,
     lockWalletCadence: () => ({ scale, diagnostics: [] }),
   });
@@ -623,7 +642,7 @@ test('a contribution that grows and then shrinks leaves the unscored growth as i
 });
 
 // ── The fall of an inner seal ────────────────────────────────────────────────────────────────────────────────
-// A seal the watcher table recorded lowers the baseline the watcher reads, and the file the model reads again afterwards raises it back: the rise is no growth the calibration has not judged. The ruling is the clock paragraph of `createBucketScore` (`dsh/src/bucket-score.js`) and `CONTEXT.md` Resource Calibration; the cases give the clock the seals as the table answers them, `test/dsh.bucket-score.seal-rebound.test.js` runs the whole chain from a log.
+// A seal the watcher table recorded lowers the baseline the watcher reads, and the file the model reads again afterwards raises it back: the rise is no growth the calibration has not judged. The ruling is the clock paragraph of `calibrationDue` (`lib/auto-handoff/calibration.js`) and `CONTEXT.md` Resource Calibration; the cases give the clock the seals as the table answers them, `test/dsh.bucket-score.seal-rebound.test.js` runs the whole chain from a log.
 
 // The held reading all of them start from: 2600 of resources over a baseline of 3000, the stock at it. A seal leaves `FALLEN`, the dead alone.
 const HELD = { ...READ, bDefault: 3000, L: 3000 };
@@ -958,6 +977,7 @@ test('the policy takes its readings of the watcher\'s `getStatus` and `getBucket
     scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }),
     getStatus: () => { throw new Error('status unavailable'); },
     getBucketData: () => ({ bDefault: 1000, dead: 400 }),
+    epochAnchor: () => ANCHOR,
   };
   const rig = calibration({ watcher });
   assert.deepEqual(await rig.step({ calls: 0 }), ENTER);
@@ -1003,32 +1023,32 @@ test('an attempt that carries the step\'s messages ends as cancelled when the us
 
 // ── The handoff's pause ──────────────────────────────────────────────────────────────────────────────────────
 
-// A logged `get_turn_skeleton` call and the result that succeeded citing its seq, added to the session's index at seqs its log does not use, as the host's feed adds them; the call's seq is the pause's start. The step it names is no step of the surface, so the pause cuts nothing of the request here: the cases that read the request go through `appendHandoff`.
-function addSkeleton(index, { callSeq = 100, callId = 'skeleton-call' } = {}) {
+// A logged `get_turn_skeleton` call and the result that succeeded citing its seq, added to the handoff log at seqs the session's log does not use, as the host's feed adds them; the call's seq is the pause's start. The step it names is no step of the surface, so the pause cuts nothing of the request here: the cases that read the request go through `appendHandoff`.
+function addSkeleton(log, { callSeq = 100, callId = 'skeleton-call' } = {}) {
   const call = { ...toolCall({ callId, name: 'get_turn_skeleton', turn: 99, step: 99 }), seq: callSeq };
-  const result = { ...toolResult({ callId, text: 'the turn skeleton' }), seq: callSeq + 1, sourceEventSeqs: [callSeq] };
-  for (const event of [call, result]) index.set(event.seq, eventFactOf(event));
+  const result = { ...toolResult({ callId, text: 'the turn skeleton', turn: 99, step: 99 }), seq: callSeq + 1, sourceEventSeqs: [callSeq] };
+  for (const event of [call, result]) log.push(event);
   return callSeq;
 }
 
 // The ready `prepare_handoff` pair after it.
-function addReady(index, { callSeq = 110, callId = 'prepare-call' } = {}) {
+function addReady(log, { callSeq = 110, callId = 'prepare-call' } = {}) {
   const call = { ...toolCall({ callId, name: 'prepare_handoff' }), seq: callSeq };
   const result = { ...toolResult({ callId, text: JSON.stringify({ status: 'ready', load_token: 'amber-falcon' }) }), seq: callSeq + 1, sourceEventSeqs: [callSeq] };
-  for (const event of [call, result]) index.set(event.seq, eventFactOf(event));
+  for (const event of [call, result]) log.push(event);
 }
 
-// A handoff begun in the session's log as the loop writes it: the entry or the skill load, then the reply that calls the skeleton, the call and its result answered with success, each also in the index as the host's feed adds it.
+// A handoff begun in the session's log as the loop writes it: the entry or the skill load, then the reply that calls the skeleton, the call and its result answered with success, each also in the handoff log as the host's feed adds it.
 function appendHandoff(rig, begin) {
   const events = [];
   if (begin === 'slash') events.push(userMessage({ text: 'skill body', kind: 'skill-invocation', name: 'sw-handoff', form: 'instructions' }));
   const reply = assistantMessage({ text: 'fetching', toolCalls: [{ id: 'skel', name: 'get_turn_skeleton' }], turn: 2, step: 1 });
   const call = toolCall({ callId: 'skel', name: 'get_turn_skeleton', turn: 2, step: 1 });
   events.push(reply, call);
-  for (const event of events) rig.index.set(rig.session.append(event.type, event.data, event.surfaceOp === undefined ? undefined : { surfaceOp: event.surfaceOp }).seq, eventFactOf(event));
+  for (const event of events) rig.log.push({ ...event, seq: rig.session.append(event.type, event.data, event.surfaceOp === undefined ? undefined : { surfaceOp: event.surfaceOp }).seq });
   const result = toolResult({ callId: 'skel', text: 'the turn skeleton', turn: 2, step: 1 });
   const logged = rig.session.append(result.type, result.data, { surfaceOp: result.surfaceOp, sourceEventSeqs: [rig.session.seq - 1] });
-  rig.index.set(logged.seq, eventFactOf({ ...result, seq: logged.seq, sourceEventSeqs: [logged.seq - 1] }));
+  rig.log.push({ ...result, seq: logged.seq, sourceEventSeqs: [logged.seq - 1] });
 }
 
 const startsOf = rig => recordsOf(rig.session, INNER_ATTEMPT_RECORD_TYPE).map(start => start.score);
@@ -1039,7 +1059,7 @@ test('the first step admitted after a handoff\'s skeleton asks once, carrying th
   await rig.step({ calls: 0 });
   await rig.step({ calls: 3 });
   assert.equal(rig.requests.length, 0, 'no pause yet, no request');
-  addSkeleton(rig.index);
+  addSkeleton(rig.log);
   const history = rig.session.deriveMessages();
   // The pause step is also the step the interval ends at: one request, the pause rule's.
   await rig.step({ calls: I, messages: TAKEN });
@@ -1050,9 +1070,9 @@ test('the first step admitted after a handoff\'s skeleton asks once, carrying th
   // Content read in the pause and an interval that passes in it are the clock's, which is not judged there.
   Object.assign(reading, { bDefault: 3000, L: 3000 });
   assert.equal(await firstAskedAt(rig, I, 3 * I), null);
-  addReady(rig.index);
+  addReady(rig.log);
   assert.equal(await firstAskedAt(rig, 3 * I, 4 * I), null, 'a ready handoff is the same pause');
-  addSkeleton(rig.index, { callSeq: 120, callId: 'again' });
+  addSkeleton(rig.log, { callSeq: 120, callId: 'again' });
   assert.equal(await firstAskedAt(rig, 4 * I, 5 * I), null, 'a skeleton fetched again is the same pause');
 });
 
@@ -1082,7 +1102,7 @@ test('a pause asks once however its attempt ends: a request that fails, a reply 
   for (const [label, options] of Object.entries(cases)) {
     const rig = calibration({ ...options, reading: { ...READ } });
     await rig.step({ calls: 0 });
-    addSkeleton(rig.index);
+    addSkeleton(rig.log);
     await rig.step({ calls: 1 });
     assert.equal(rig.requests.length, 1, `${label}: asked`);
     assert.equal(await firstAskedAt(rig, 1, 3 * I), null, `${label}: not asked again`);
@@ -1090,17 +1110,30 @@ test('a pause asks once however its attempt ends: a request that fails, a reply 
   const held = [];
   const none = calibration({ candidates: held, reading: { ...READ } });
   await none.step({ calls: 0 });
-  addSkeleton(none.index);
+  addSkeleton(none.log);
   await none.step({ calls: 1 });
   held.push(...CANDIDATES);
   assert.equal(await firstAskedAt(none, 1, 3 * I), null, 'a pause whose bucket held nothing at its step is spent');
   assert.deepEqual(none.session.snapshotEvents().filter(event => event.type.startsWith('plugin:')), [], 'and left no record');
 });
 
+test('a session whose handoff view cannot be read is not judged: no request, no record, no line on stderr, the step goes on, and the calls it let pass are not counted once the view reads', { skip }, async (t) => {
+  const lines = captureStderr(t);
+  let readable = false;
+  const rig = calibration({ reading: { ...READ }, handoffView: () => (readable ? rig.handoffView() : null) });
+  assert.deepEqual(await rig.checkpoint(), ENTER);
+  assert.equal(rig.requests.length, 0);
+  assert.deepEqual(rig.session.snapshotEvents().filter(event => event.type.startsWith('plugin:')), []);
+  assert.deepEqual(lines, []);
+  readable = true;
+  assert.equal(await firstAskedAt(rig, I, 2 * I), null, 'the first judgement seeds the clock where the watcher stands');
+  assert.equal(await firstAskedAt(rig, 2 * I, 3 * I + 1), 2 * I + 1);
+});
+
 test('a pause is asked by this process once: a process that starts over asks again, the log\'s own records read as no memory of it, and a pause that follows a new epoch is another', { skip }, async () => {
   const rig = calibration({ reading: { ...READ } });
   await rig.step({ calls: 0 });
-  addSkeleton(rig.index);
+  addSkeleton(rig.log);
   await rig.step({ calls: 1 });
   assert.equal(startsOf(rig).length, 1);
   rig.restart();
@@ -1111,10 +1144,10 @@ test('a pause is asked by this process once: a process that starts over asks aga
   assert.equal(rig.requests.length, 2);
 
   // A new epoch opens at a checkpoint replacement; its own pause is a pause of its own.
-  rig.index.set(150, eventFactOf({ ...continueCheckpoint(), seq: 150 }));
+  rig.log.push({ ...continueCheckpoint(), seq: 150 });
   rig.state.epoch = 1;
   assert.equal(await firstAskedAt(rig, 0, 3), null, 'no pause in the new epoch yet');
-  addSkeleton(rig.index, { callSeq: 160, callId: 'second' });
+  addSkeleton(rig.log, { callSeq: 160, callId: 'second' });
   await rig.step({ calls: 4 });
   assert.equal(rig.requests.length, 3);
 });
@@ -1123,7 +1156,7 @@ test('a pause begun while the switch is off is asked at the first admitted step 
   let on = false;
   const rig = calibration({ reading: { ...READ }, enabled: () => on });
   await rig.step({ calls: 0 });
-  addSkeleton(rig.index);
+  addSkeleton(rig.log);
   await rig.step({ calls: 1 });
   assert.equal(rig.requests.length, 0, 'the switch is off');
   on = true;
@@ -1146,8 +1179,61 @@ test('a pause attempt that carries the messages its step took ends as cancelled 
     yield FINISH_STOP;
   })() });
   await rig.step({ calls: 0 });
-  addSkeleton(rig.index);
+  addSkeleton(rig.log);
   assert.deepEqual(await rig.step({ calls: 1, signal: host.signal, messages: TAKEN }), ENTER);
   assert.deepEqual(rig.applied, []);
   assert.deepEqual(recordsOf(rig.session, INNER_END_RECORD_TYPE).map(end => end.outcome), ['cancelled']);
+});
+
+// ── What a failure of the attempt leaves ─────────────────────────────────────────────────────────────────────
+
+test('a valid reply whose held resources cannot be read ends the attempt as failed with the call ended and its usage reported, and the reading after it is still the clock\'s new base', { skip }, async (t) => {
+  const lines = captureStderr(t);
+  const reading = { ...READ };
+  // The read the record takes before the apply is the first once the request is out; the read the batch is laid over is the second, and it fails.
+  let reads = null;
+  const watcher = {
+    scoreCandidates: () => {
+      if (reads !== null) reads += 1;
+      if (reads === 2) throw new Error('held resources unavailable');
+      return CANDIDATES;
+    },
+    scoreChoices: () => ({ held: CANDIDATES, listed: CANDIDATES }),
+    getStatus: () => ({ u: 0.5, ...statusOf(reading) }),
+    getBucketData: () => ({ bDefault: reading.bDefault, dead: reading.dead }),
+    epochAnchor: () => ANCHOR,
+    applyCalibration: () => ({ changed: true, rejected: [] }),
+  };
+  const reply = replyOf('{"scores":{},"others":"N"}');
+  const rig = calibration({ watcher, answer: () => { reads = 0; Object.assign(reading, { bDefault: 3000, L: 3000 }); return reply(); } });
+  await rig.step({ calls: 0 });
+  assert.deepEqual(await rig.step({ calls: I }), ENTER);
+  assert.deepEqual(recordsOf(rig.session, INNER_END_RECORD_TYPE).map(end => end.outcome), ['failed'], 'the call is ended');
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.match(lines[0], /^calibrated \[dsh-host\] bucket_score: failed: .*held resources unavailable; usage \{"input":900/);
+  // As after any attempt that returned: the rise across it is no growth, and the content the next step reads in is.
+  Object.assign(reading, { bDefault: 7000, L: 7000 });
+  assert.equal(await firstAskedAt(rig, I, 2 * I - 1), I + 2);
+});
+
+test('a candidate read that throws at a pause spends that pause and is one failed line: the next step asks nothing', { skip }, async (t) => {
+  const lines = captureStderr(t);
+  let broken = false;
+  const watcher = {
+    scoreCandidates: () => CANDIDATES,
+    scoreChoices: () => { if (broken) { broken = false; throw new Error('choices unavailable'); } return { held: CANDIDATES, listed: CANDIDATES }; },
+    getStatus: () => ({ u: 0.5, ...statusOf(READ) }),
+    getBucketData: () => ({ bDefault: READ.bDefault, dead: READ.dead }),
+    epochAnchor: () => ANCHOR,
+    applyCalibration: () => ({ changed: true, rejected: [] }),
+  };
+  const rig = calibration({ watcher });
+  await rig.step({ calls: 0 });
+  addSkeleton(rig.log);
+  broken = true;
+  assert.deepEqual(await rig.step({ calls: 1 }), ENTER);
+  assert.equal(rig.requests.length, 0);
+  assert.equal(await firstAskedAt(rig, 1, 3 * I), null, 'the pause is spent');
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.match(lines[0], /^calibrated \[dsh-host\] bucket_score: failed: .*choices unavailable$/);
 });

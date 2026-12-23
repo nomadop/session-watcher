@@ -157,7 +157,7 @@ test('a parent row previews its call\'s response only while it is folded, the ca
 
 // The detail fixtures are what `createMonitorAccess` answers over logs built with the events helper, read with the checkout's own record and stream readers, so they have the shapes the host sends; without the checkout the cases that need them skip.
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
-const LIBS = { session: 'packages/core/session/lib/index.js', llm: 'packages/llm/llm/lib/index.js' };
+const LIBS = { session: 'packages/core/session-store/lib/index.js', llm: 'packages/llm/llm/lib/index.js' };
 const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
   : Object.values(LIBS).find(path => !existsSync(join(CHECKOUT, path)))?.replace(/^/, 'SW_DSH_CHECKOUT names no ') ?? false;
 const [sessionPackage, llmPackage] = skip ? [] : await Promise.all(Object.values(LIBS).map(path => import(pathToFileURL(join(CHECKOUT, path)).href)));

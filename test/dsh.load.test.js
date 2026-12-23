@@ -9,7 +9,7 @@ import { followupMessageOf, handOver, loadHandoffInto, loadedText } from '../dsh
 import { ATTRIBUTION_LIMITS } from '../lib/constants.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { LOAD_MESSAGE_KIND, isLoadPayload } from '../lib/harness/dsh/load-message.js';
-import { reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
+import { foldInputOf, reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
 import { withLoadRecovery } from '../lib/turn-tool-recovery.js';
 import { createNodeWorkingTree } from '../lib/working-tree.js';
 import { readTreeWindows } from '../lib/working-tree-text.js';
@@ -402,7 +402,7 @@ test('the evidence in the read message\'s source changes what the Source reads o
   const eventOf = data => ({ type: 'user/message', seq: 4, time: 1_000, data, surfaceOp: 'append' });
 
   assert.deepEqual(reduceDshEvent(eventOf(message)), reduceDshEvent(eventOf({ ...message, source })));
-  assert.equal(reduceDshEvent(eventOf(message)).observations.length, 4, 'one use and one result for each of the two calls');
+  assert.equal(foldInputOf(eventOf(message)).observations.length, 4, 'one use and one result for each of the two calls');
   assert.deepEqual(eventFactOf(eventOf(message)), eventFactOf(eventOf({ ...message, source })));
 });
 

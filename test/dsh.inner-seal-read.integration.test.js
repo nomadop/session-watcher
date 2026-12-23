@@ -15,10 +15,11 @@ import { fileRead, stepOf, tokens } from './helpers/dsh-settlement.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const CORDIS = 'vendor/cordis/lib/index.js';
+const SESSION_LIB = 'packages/core/session/lib/index.js';
+const STORE_LIB = 'packages/core/session-store/lib/index.js';
 
 const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
-  : !existsSync(join(CHECKOUT, CORDIS)) ? `SW_DSH_CHECKOUT names no ${CORDIS}`
-  : false;
+  : [CORDIS, SESSION_LIB, STORE_LIB].find(path => !existsSync(join(CHECKOUT, path)))?.replace(/^/, 'SW_DSH_CHECKOUT names no ') ?? false;
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
 
@@ -38,10 +39,11 @@ function writtenText(root) {
 
 // A context over the JSONL persistence at `root`, the session-query engine and the agent loop's test dependencies; a second one over the same root reads what the first wrote, holding no instance of its sessions.
 async function mount(root) {
-  const [{ Context }, testkit, session, jsonl, { SessionQueryEngine }] = await Promise.all([
+  const [{ Context }, testkit, session, store, jsonl, { SessionQueryEngine }] = await Promise.all([
     CORDIS,
     'packages/test-support/agent-loop-testkit/lib/index.js',
-    'packages/core/session/lib/index.js',
+    SESSION_LIB,
+    STORE_LIB,
     'packages/session/session-persistence-jsonl/lib/index.js',
     'packages/session-query/session-query/lib/index.js',
   ].map(fromCheckout));
@@ -53,7 +55,7 @@ async function mount(root) {
   await ctx.plugin(jsonl, { root, compression: 'none' });
   await testkit.mountAgentLoopTestDependencies(ctx);
   await ctx.plugin(EmptySearchEngine);
-  return { ctx, session, testkit };
+  return { ctx, session, store, testkit };
 }
 
 test('readSession on a live session answers the log as it stood at the call, events not yet written to persistence included, and leaves no session registered', { skip }, async (t) => {
@@ -61,7 +63,7 @@ test('readSession on a live session answers the log as it stood at the call, eve
   const root = join(directory, 'sessions');
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   // The persistence is uncompressed, so the scan below reads the written lines as text.
-  const { ctx, session, testkit } = await mount(root);
+  const { ctx, session, store, testkit } = await mount(root);
   t.after(() => ctx.fiber.dispose());
   const harness = await testkit.mountAgentLoopTestHarness(ctx);
   const agent = await harness.create(session.SessionId('seal-read'), { provider: 'mock', model: 'opt-model' }, { cwd: directory });
@@ -73,10 +75,10 @@ test('readSession on a live session answers the log as it stood at the call, eve
   const idsBefore = ctx.sessions.list().map(each => each.id);
 
   // One synchronous stretch: an event appended, the call, and an event appended after the call.
-  const before = session.appendPluginRecord(live, 'plugin:session-watcher/g1-probe', { marker: 'g1-before-call' });
+  const before = store.appendPluginRecord(live, 'plugin:session-watcher/g1-probe', { marker: 'g1-before-call' });
   const writtenAtCall = writtenText(root);
   const reading = ctx.sessionQuery.readSession(live.id);
-  const after = session.appendPluginRecord(live, 'plugin:session-watcher/g1-probe', { marker: 'g1-after-call' });
+  const after = store.appendPluginRecord(live, 'plugin:session-watcher/g1-probe', { marker: 'g1-after-call' });
   const seqAfterAppends = live.seq;
 
   assert.ok(!writtenAtCall.includes('g1-before-call'), 'the event before the call was not yet written when the call was made');
@@ -124,15 +126,15 @@ test('readSession answers the directory a session was created in in its header, 
 const PRUNED_FILE_NAME = 'a.js';
 
 // Appends an event or plugin record the helpers build to `session` as the session service takes it: the service validates it and answers the seq it gives it, which the later records name.
-function put(sessionPackage, session, built) {
-  if (built.type.startsWith('plugin:')) return sessionPackage.appendPluginRecord(session, built.type, built.data);
+function put(storePackage, session, built) {
+  if (built.type.startsWith('plugin:')) return storePackage.appendPluginRecord(session, built.type, built.data);
   const surface = built.surfaceOp === undefined ? [] : [{ surfaceOp: built.surfaceOp, ...(built.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: built.sourceEventSeqs }) }];
   return session.append(built.type, built.data, ...surface).seq;
 }
 
 // The first turn of a session whose one step reads `a.js` and whose seal sums that step up, pruning the lines 2 and 3 of the file at `key` after writing its first: the events through the carrier, in the order the seal writes them.
-function sealed(sessionPackage, session, key) {
-  const append = built => put(sessionPackage, session, built);
+function sealed(storePackage, session, key) {
+  const append = built => put(storePackage, session, built);
   append(turnStart({ turn: 1 }));
   const head = stepOf({
     turn: 1, step: 1, admit: ['please work'], calls: [fileRead('file', PRUNED_FILE_NAME)], text: 'working', usage: tokens(100, 30, 900), answer: 'file text',
@@ -183,9 +185,11 @@ function shellRead({ turn, key, lines }) {
 const prunedRows = async (access, sessionId) => (await access.rows(sessionId)).attempts.map(row => row.pruned);
 
 test('the registry folds the read-back of a live session one event behind the answer: a list read between the answer and the next event does not hold it, the next event counts it by the record the store then holds, and a record the store gets only after that event is never counted', { skip }, async (t) => {
-  const [{ Context }, session, llm, { default: SessionProjectionRegistry }] = await Promise.all([
+  const [{ Context }, session, store, testkit, llm, { default: SessionProjectionRegistry }] = await Promise.all([
     CORDIS,
-    'packages/core/session/lib/index.js',
+    SESSION_LIB,
+    STORE_LIB,
+    'packages/test-support/agent-loop-testkit/lib/index.js',
     'packages/llm/llm/lib/index.js',
     'packages/session/session-projection/lib/index.js',
   ].map(fromCheckout));
@@ -195,11 +199,12 @@ test('the registry folds the read-back of a live session one event behind the an
     await ctx.fiber.dispose();
     rmSync(created, { recursive: true, force: true });
   });
-  await ctx.plugin(session.SessionStore);
+  await ctx.plugin(testkit.MemorySessionDataService);
+  await ctx.plugin(store.SessionStore);
   await ctx.plugin(SessionProjectionRegistry);
-  const kit = { pluginRecordOf: session.pluginRecordOf, assembleAssistantStream: llm.assembleAssistantStream, lastAssistantStreamChunk: llm.lastAssistantStreamChunk };
-  const store = storeOf();
-  const handle = await ctx.sessionProjections.register(innerMonitorProjection(kit, { attributionOf: store.attributionOf }));
+  const kit = { pluginRecordOf: store.pluginRecordOf, assembleAssistantStream: llm.assembleAssistantStream, lastAssistantStreamChunk: llm.lastAssistantStreamChunk };
+  const attribution = storeOf();
+  const handle = await ctx.sessionProjections.register(innerMonitorProjection(kit, { attributionOf: attribution.attributionOf }));
   const key = join(created, PRUNED_FILE_NAME);
   const access = createMonitorAccess({
     sessionOf: id => ctx.sessions.get(id),
@@ -211,49 +216,49 @@ test('the registry folds the read-back of a live session one event behind the an
     nextTaskOf: () => null,
   });
 
-  const timely = ctx.sessions.create(undefined, { meta: { cwd: created } });
-  const missed = ctx.sessions.create(undefined, { meta: { cwd: created } });
-  for (const each of [timely, missed]) sealed(session, each, key);
+  const timely = await testkit.createLiveSession(ctx, { id: session.SessionId('seal-timely'), meta: { cwd: created } });
+  const missed = await testkit.createLiveSession(ctx, { id: session.SessionId('seal-missed'), meta: { cwd: created } });
+  for (const each of [timely, missed]) sealed(store, each, key);
   assert.deepEqual(await prunedRows(access, timely.id), [{ rows: 2, read: 0 }], 'the seal pruned two lines and nothing was read');
 
   const reads = { [timely.id]: shellRead({ turn: 2, key, lines: [[2, 'beta']] }), [missed.id]: shellRead({ turn: 2, key, lines: [[2, 'beta']] }) };
-  for (const each of [timely, missed]) reads[each.id].head.forEach(event => put(session, each, event));
+  for (const each of [timely, missed]) reads[each.id].head.forEach(event => put(store, each, event));
   assert.equal(handle.stateOf(timely).awaiting, reads[timely.id].toolUseId, 'the answer is published and waits');
   assert.deepEqual(await prunedRows(access, timely.id), [{ rows: 2, read: 0 }], 'a list read before the next event does not hold it');
-  assert.deepEqual(store.asked.filter(([id]) => id === timely.id), [], 'the store was not asked for it');
+  assert.deepEqual(attribution.asked.filter(([id]) => id === timely.id), [], 'the store was not asked for it');
 
   // The watcher\'s commit of the answer\'s frame lands for the first session before its next event, and for the second after it.
-  store.keep(timely.id, reads[timely.id].toolUseId, reads[timely.id].record);
-  put(session, timely, reads[timely.id].rest[0]);
-  assert.deepEqual(store.asked.filter(([id]) => id === timely.id), [[timely.id, reads[timely.id].toolUseId]], 'the event that follows the answer asks the store, and nothing has read the state since');
+  attribution.keep(timely.id, reads[timely.id].toolUseId, reads[timely.id].record);
+  put(store, timely, reads[timely.id].rest[0]);
+  assert.deepEqual(attribution.asked.filter(([id]) => id === timely.id), [[timely.id, reads[timely.id].toolUseId]], 'the event that follows the answer asks the store, and nothing has read the state since');
   assert.deepEqual(handle.stateOf(timely).attempts.map(attempt => attempt.carrier.pruned), [{ rows: 2, read: 1 }], 'that event counts it');
   assert.equal(handle.stateOf(timely).awaiting, null);
-  reads[timely.id].rest.slice(1).forEach(event => put(session, timely, event));
-  reads[missed.id].rest.forEach(event => put(session, missed, event));
-  store.keep(missed.id, reads[missed.id].toolUseId, reads[missed.id].record);
+  reads[timely.id].rest.slice(1).forEach(event => put(store, timely, event));
+  reads[missed.id].rest.forEach(event => put(store, missed, event));
+  attribution.keep(missed.id, reads[missed.id].toolUseId, reads[missed.id].record);
   assert.deepEqual(await prunedRows(access, timely.id), [{ rows: 2, read: 1 }], 'the events after it change nothing');
   assert.deepEqual(await prunedRows(access, missed.id), [{ rows: 2, read: 0 }], 'a record the store gets after the next event counts nothing');
 
   const more = shellRead({ turn: 3, key, lines: [[3, 'gamma']] });
-  store.keep(timely.id, more.toolUseId, more.record);
-  more.head.forEach(event => put(session, timely, event));
-  for (const event of [...more.head, ...more.rest]) put(session, missed, event);
+  attribution.keep(timely.id, more.toolUseId, more.record);
+  more.head.forEach(event => put(store, timely, event));
+  for (const event of [...more.head, ...more.rest]) put(store, missed, event);
   assert.deepEqual(await prunedRows(access, missed.id), [{ rows: 2, read: 0 }], 'and more events do not bring it in');
-  assert.deepEqual(store.asked.filter(([id, toolUseId]) => id === missed.id && toolUseId === reads[missed.id].toolUseId), [[missed.id, reads[missed.id].toolUseId]], 'it was asked for once');
+  assert.deepEqual(attribution.asked.filter(([id, toolUseId]) => id === missed.id && toolUseId === reads[missed.id].toolUseId), [[missed.id, reads[missed.id].toolUseId]], 'it was asked for once');
   assert.deepEqual(await prunedRows(access, timely.id), [{ rows: 2, read: 1 }], 'the answer that ends the log is not counted');
-  more.rest.forEach(event => put(session, timely, event));
+  more.rest.forEach(event => put(store, timely, event));
   assert.deepEqual(await prunedRows(access, timely.id), [{ rows: 2, read: 2 }], 'until an event follows it');
   assert.deepEqual(handle.stateOf(timely).attempts.map(attempt => attempt.carrier.pruned), [{ rows: 2, read: 2 }], 'the state the registry folded, no stored read');
 });
 
 test('a stored session read by a context that never held it folds the same read-back as the live one over the same store', { skip }, async (t) => {
-  const [session, llm] = await Promise.all(['packages/core/session/lib/index.js', 'packages/llm/llm/lib/index.js'].map(fromCheckout));
+  const [session, store, llm] = await Promise.all([SESSION_LIB, STORE_LIB, 'packages/llm/llm/lib/index.js'].map(fromCheckout));
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'sw-dsh-pruned-stored-')));
   const root = join(directory, 'sessions');
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const kit = { pluginRecordOf: session.pluginRecordOf, assembleAssistantStream: llm.assembleAssistantStream, lastAssistantStreamChunk: llm.lastAssistantStreamChunk };
-  const store = storeOf();
-  const projection = innerMonitorProjection(kit, { attributionOf: store.attributionOf });
+  const kit = { pluginRecordOf: store.pluginRecordOf, assembleAssistantStream: llm.assembleAssistantStream, lastAssistantStreamChunk: llm.lastAssistantStreamChunk };
+  const attribution = storeOf();
+  const projection = innerMonitorProjection(kit, { attributionOf: attribution.attributionOf });
   const key = join(directory, PRUNED_FILE_NAME);
 
   const first = await mount(root);
@@ -261,10 +266,10 @@ test('a stored session read by a context that never held it folds the same read-
   const handle = await first.ctx.sessionProjections.register(projection);
   const harness = await first.testkit.mountAgentLoopTestHarness(first.ctx);
   const live = (await harness.create(session.SessionId('seal-pruned'), { provider: 'mock', model: 'opt-model' }, { cwd: directory })).session;
-  sealed(session, live, key);
+  sealed(store, live, key);
   const read = shellRead({ turn: 2, key, lines: [[2, 'beta']] });
-  store.keep(live.id, read.toolUseId, read.record);
-  [...read.head, ...read.rest].forEach(event => put(session, live, event));
+  attribution.keep(live.id, read.toolUseId, read.record);
+  [...read.head, ...read.rest].forEach(event => put(store, live, event));
   assert.equal(await first.ctx.sessions.flush(live), true, 'the persistence takes part in the flush');
 
   const second = await mount(root);

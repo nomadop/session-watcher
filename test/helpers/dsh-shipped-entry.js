@@ -36,26 +36,30 @@ function shippedFixture(t, packageDir) {
   return { root, profile };
 }
 
-// The scenario of a child script, `dsh-shipped-entry-child.js` unless `child` names another under this directory, in a fresh Node process whose `HOME`, `DSH_HOME` and `TMPDIR` are inside the fixture before anything is imported, beside the fixture-only variables `env` adds; a scenario that fails an assertion fails the case with the child's stderr, and what the child writes to stdout is the case's diagnostic.
-export function runShippedScenario(t, scenario, checkout, { child = 'dsh-shipped-entry-child.js', timeout = 60_000, env = {}, packageDir = join(REPO, 'dsh') } = {}) {
+// The scenarios of a child script, `dsh-shipped-entry-child.js` unless `child` names another under this directory, each in a fresh Node process, one after the other over one fixture, so that a later process starts on what an earlier one left under `DSH_HOME`: its `HOME`, `DSH_HOME` and `TMPDIR` are inside the fixture before anything is imported, beside the fixture-only variables `env` adds; a scenario that fails an assertion fails the case with the child's stderr, and what a child writes to stdout is the case's diagnostic.
+export function runShippedScenarios(t, scenarios, checkout, { child = 'dsh-shipped-entry-child.js', timeout = 60_000, env = {}, packageDir = join(REPO, 'dsh') } = {}) {
   assert.ok(existsSync(join(packageDir, 'dist', 'index.js')), `${join(packageDir, 'dist', 'index.js')} is not built; run node scripts/build.js`);
   const { root, profile } = shippedFixture(t, packageDir);
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${child}`, import.meta.url)), scenario], {
-    encoding: 'utf8',
-    timeout,
-    env: {
-      PATH: process.env.PATH,
-      HOME: join(root, 'home'),
-      DSH_HOME: join(root, 'dsh-home'),
-      TMPDIR: join(root, 'tmp'),
-      SW_DSH_CHECKOUT: checkout,
-      SW_FIXTURE_PROFILE: profile,
-      SW_FIXTURE_IMPORTER: join(profile, 'load.js'),
-      ...env,
-    },
+  return scenarios.map((scenario) => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL(`./${child}`, import.meta.url)), scenario], {
+      encoding: 'utf8',
+      timeout,
+      env: {
+        PATH: process.env.PATH,
+        HOME: join(root, 'home'),
+        DSH_HOME: join(root, 'dsh-home'),
+        TMPDIR: join(root, 'tmp'),
+        SW_DSH_CHECKOUT: checkout,
+        SW_FIXTURE_PROFILE: profile,
+        SW_FIXTURE_IMPORTER: join(profile, 'load.js'),
+        ...env,
+      },
+    });
+    assert.equal(result.status, 0, `scenario ${scenario} exited ${result.status} (${result.signal})\n${result.stderr}`);
+    if (result.stdout.length > 0) t.diagnostic(result.stdout.trimEnd());
+    return result;
   });
-  assert.equal(result.status, 0, `scenario ${scenario} exited ${result.status} (${result.signal})\n${result.stderr}`);
-  if (result.stdout.length > 0) t.diagnostic(result.stdout.trimEnd());
-  return result;
 }
 
+// One scenario of a child script in a fresh process over a fixture of its own (`runShippedScenarios`).
+export const runShippedScenario = (t, scenario, checkout, options) => runShippedScenarios(t, [scenario], checkout, options)[0];

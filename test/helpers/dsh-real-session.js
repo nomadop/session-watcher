@@ -48,16 +48,19 @@ function appendLog(session, events) {
  * An id the logs do not name is a session the service neither holds nor lists, which it rejects as it does.
  */
 export async function realReadSession(logs) {
-  const [{ Context }, { SessionStore }, { SessionQueryEngine }] = await Promise.all([
-    'vendor/cordis/lib/index.js', 'packages/core/session/lib/index.js', 'packages/session-query/session-query/lib/index.js',
+  const [{ Context }, { SessionStore }, testkit, { SessionProjectionRegistry }, { SessionQueryEngine }] = await Promise.all([
+    'vendor/cordis/lib/index.js', 'packages/core/session-store/lib/index.js', 'packages/test-support/agent-loop-testkit/lib/index.js',
+    'packages/session/session-projection/lib/index.js', 'packages/session-query/session-query/lib/index.js',
   ].map(fromCheckout));
   class EmptySearchEngine extends SessionQueryEngine {
     searchSessions() { return Promise.resolve({ items: [] }); }
     async searchEvents(request) { return { session: (await this.readSurface(request.sessionId)).session, items: [] }; }
   }
   const ctx = new Context();
+  await ctx.plugin(testkit.MemorySessionDataService);
   await ctx.plugin(SessionStore);
+  await ctx.plugin(SessionProjectionRegistry);
   await ctx.plugin(EmptySearchEngine);
-  for (const [id, { events, cwd }] of Object.entries(logs)) appendLog(ctx.sessions.create(id, cwd === undefined ? undefined : { meta: { cwd } }), events);
+  for (const [id, { events, cwd }] of Object.entries(logs)) appendLog(await testkit.createLiveSession(ctx, { id, ...cwd === undefined ? {} : { meta: { cwd } } }), events);
   return { readSession: sessionId => ctx.sessionQuery.readSession(sessionId), dispose: () => ctx.fiber.dispose() };
 }

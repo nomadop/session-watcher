@@ -118,6 +118,24 @@ test('ensureV3Shape self-heals a single missing handoff column (per-column PRAGM
   closeStore(store);
 });
 
+test('a handoff stored before the revision column opens at the revision a new one starts at, and a reopen keeps the revision a row has stepped to', async () => {
+  seedV2(dbPath);
+  const { openStore, closeStore } = await import('../lib/store.js');
+  let store = openStore(dbPath);
+  store.insertHandoff({ sessionId: 's1', segment: 0, loadToken: 'tok-new-beta', createdAt: 200, pathsToKeep: '[]', summary: 'sum', summaryTokens: 3 });
+  assert.equal(store.getHandoffByToken('tok-old-alpha').revision, 0, 'the stored row has its initial revision');
+  assert.equal(store.getHandoffByToken('tok-new-beta').revision, 0, 'a row inserted after starts at the same one');
+  const revise = (token, summary) => assert.equal(store.updateHandoff(token, { ...store.getHandoffByToken(token), summary }), true);
+  revise('tok-old-alpha', 'revised once');
+  revise('tok-new-beta', 'revised once');
+  revise('tok-new-beta', 'revised twice');
+  closeStore(store);
+  store = openStore(dbPath);
+  assert.equal(store.getHandoffByToken('tok-old-alpha').revision, 1, 'a reopen does not initialise it again');
+  assert.equal(store.getHandoffByToken('tok-new-beta').revision, 2);
+  closeStore(store);
+});
+
 test('fresh DB ends at v5 with all telemetry shape present and no bookmark table', async () => {
   const { openStore, closeStore } = await import('../lib/store.js');
   const store = openStore(dbPath);

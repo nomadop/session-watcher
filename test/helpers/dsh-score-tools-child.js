@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { scoringToolRefusal } from '../../lib/auto-handoff/calibration.js';
 import { mountShippedLoop, turnOf, untilLive } from './dsh-shipped-loop.js';
 
 const [scenario] = process.argv.slice(2);
@@ -33,8 +34,23 @@ async function runTool(ctx, agent, name, args) {
 }
 
 const SCENARIOS = {
+  // The entry's own Config with nothing saved: the periodic calibration is on, so both scoring tools refuse.
+  async 'nothing-saved'() {
+    const { ctx, call, harness } = await mountShippedLoop({ tools: true, skills: true, reply });
+    const agent = await harness.create(`scores-default-${Date.now().toString(16)}`, { provider: 'mock', model: 'score-model' }, { cwd: ROOT });
+    await untilLive(call, agent.session.id);
+    for (const [name, args] of [['get_score_candidates', {}], ['apply_scores', { scores: {} }]]) {
+      const id = `probe-${name}`;
+      const batch = await ctx.tools.execute({ calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }], signal: new AbortController().signal, agent });
+      const { result } = batch.results[0];
+      assert.equal(result.isError, true, `${name}: ${JSON.stringify(result.content)}`);
+      assert.ok(textsIn(result).includes(scoringToolRefusal(true)), textsIn(result));
+    }
+    await ctx.fiber.dispose();
+  },
   async 'tools-in-loop-and-outside'() {
-    const { ctx, call, harness, llm, events } = await mountShippedLoop({ tools: true, skills: true, events: true, reply });
+    // A saved `false` stays off, so the model's own scoring tools are free.
+    const { ctx, call, harness, llm, events } = await mountShippedLoop({ tools: true, skills: true, events: true, settings: { bucketScoreCalibration: false }, reply });
     const dir = join(ROOT, 'scores');
     mkdirSync(dir, { recursive: true });
     const [a, b] = ['a.txt', 'b.txt'].map(file => join(dir, file));

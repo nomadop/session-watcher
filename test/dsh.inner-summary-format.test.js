@@ -1,7 +1,6 @@
 // The notes and the failure category of one summary reply (`summarizeSlots` in `dsh/src/inner-summary.js`), over the real detached `Session`, stream kit and a recording `llm.stream` of the DSH checkout `SW_DSH_CHECKOUT` names, imported from it by file path, and the real `loads` of `ai-json-repair` the plugin face injects as `kit.loads`: which replies the local recovery reads as the notes, and which are a format failure, a category the seal asks again, and which are not. Without the checkout every case skips.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loads } from 'ai-json-repair';
@@ -9,19 +8,17 @@ import { loads } from 'ai-json-repair';
 import { summarizeSlots } from '../dsh/src/inner-summary.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { assistantMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
+import { handoffViewOfSession } from './helpers/dsh-handoff-view.js';
+import { loadSessionFixture, sessionFixtureSkip } from './helpers/dsh-session-fixture.js';
 import { sessionCallOver } from './helpers/dsh-summary-call.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
-const SESSION_LIB = 'packages/core/session/lib/index.js';
 const LLM_LIB = 'packages/llm/llm/lib/index.js';
 
-const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
-  : !existsSync(join(CHECKOUT, SESSION_LIB)) ? `SW_DSH_CHECKOUT names no ${SESSION_LIB}`
-  : !existsSync(join(CHECKOUT, LLM_LIB)) ? `SW_DSH_CHECKOUT names no ${LLM_LIB}`
-  : false;
+const skip = sessionFixtureSkip(CHECKOUT, LLM_LIB);
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
-const [sessionPackage, llmPackage] = skip ? [null, null] : await Promise.all([SESSION_LIB, LLM_LIB].map(fromCheckout));
+const [fixture, llmPackage] = skip ? [null, null] : await Promise.all([loadSessionFixture(), fromCheckout(LLM_LIB)]);
 
 // `recoveries` keeps the text of each call the kit's `loads` receives.
 const kitOf = (recoveries = []) => ({
@@ -49,7 +46,7 @@ function twoSlots() {
     systemMessage(), turnStart(), userMessage({ text: 'please work' }), stepStart({ step: 1 }), requestHeader(), first, stepEnd({ step: 1 }),
     stepStart({ step: 2 }), second, stepEnd({ step: 2 }), turnEnd(),
   ];
-  const session = sessionPackage.Session.create('format', sessionLog(events), { version: 4, id: 'format', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0);
+  const session = fixture.detachedSession({ version: 4, id: 'format', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, { seed: sessionLog(events) });
   const slots = [{ seqs: [events.indexOf(first)], step: { turn: 1, step: 1 } }, { seqs: [events.indexOf(second)], step: { turn: 1, step: 2 } }];
   return { session, slots };
 }
@@ -70,7 +67,7 @@ async function outcomeOf(list, recoveries = []) {
   const { session, slots } = twoSlots();
   const llm = { stream: () => chunks(...list) };
   return summarizeSlots({
-    sessionCall: callOver(llm), session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
+    sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
     slots, range: slots.flatMap(slot => slot.seqs), held: { paths: new Map(), skills: new Map() }, signal: new AbortController().signal, kit: kitOf(recoveries),
   });
 }
@@ -159,7 +156,7 @@ test('every other way a summary call fails is no format failure: a stream that t
   const { session, slots } = twoSlots();
   const thrown = await summarizeSlots({
     sessionCall: callOver({ stream: () => ({ [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error('the connection reset')) }) }) }),
-    session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
+    session, handoff: handoffViewOfSession(session), index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
     slots, range: slots.flatMap(slot => slot.seqs), held: { paths: new Map(), skills: new Map() }, signal: new AbortController().signal, kit: kitOf(),
   });
   assert.equal(thrown.ok, false);

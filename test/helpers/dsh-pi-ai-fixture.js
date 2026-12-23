@@ -11,7 +11,7 @@ import { CARRIER_PREFIX_SERVICE } from '../../dsh/src/pi-ai-integration.js';
 import { STATE_WORDING } from '../../lib/inner-seal/state-block.js';
 import { carriedNote } from '../../lib/carried-evidence.js';
 import { CARRIER_TABLE } from '../../lib/harness/dsh/carrier-table.js';
-import { CHECKOUT, DSH_HOME, fromCheckout, IMPORTER, loaderWith, PROFILE_DIR, RecordCredentials } from './dsh-shipped-loop.js';
+import { CHECKOUT, DSH_HOME, fromCheckout, IMPORTER, loaderWith, mountTokenLogin, PROFILE_DIR, RecordCredentials } from './dsh-shipped-loop.js';
 
 export { CARRIER_TABLE, STATE_WORDING, carriedNote, carrierPrefixOf };
 
@@ -19,7 +19,11 @@ export { CARRIER_TABLE, STATE_WORDING, carriedNote, carrierPrefixOf };
 export const KEY_REF = 'SW_FIXTURE_PI_AI_KEY';
 /** A reference whose placeholder has the shape pi-ai takes for an Anthropic OAuth bearer token. */
 export const OAUTH_REF = 'SW_FIXTURE_PI_AI_OAUTH';
-const PLACEHOLDERS = { [KEY_REF]: 'sw-fixture-placeholder-key', [OAUTH_REF]: 'sk-ant-oat-fixture-placeholder' };
+/** References whose stored value is no usable key: blank, and one with a character no HTTP header carries. */
+export const BLANK_REF = 'SW_FIXTURE_PI_AI_BLANK';
+export const ILLEGAL_REF = 'SW_FIXTURE_PI_AI_ILLEGAL';
+export const ILLEGAL_KEY = 'sw-fixture-illegal key\u00e9';
+const PLACEHOLDERS = { [KEY_REF]: 'sw-fixture-placeholder-key', [OAUTH_REF]: 'sk-ant-oat-fixture-placeholder', [BLANK_REF]: '  ', [ILLEGAL_REF]: ILLEGAL_KEY };
 
 // ── The loopback endpoints ──────────────────────────────────────────────────
 const anthropicFrame = data => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -280,20 +284,11 @@ export async function mountComposition({ bundleLayer = '[]\n', layer, installed 
 
   const home = await fsPromises.mkdtemp(join(osModule.tmpdir(), 'sw-pi-ai-composition-'));
   const dir = join(home, 'profile');
-  initProfile(dir, ['sw-fixture-base-bundle', 'sw-fixture-activation-bundle', ...selected]);
-  const bundle = join(dir, 'node_modules', 'sw-fixture-base-bundle');
-  await fsPromises.mkdir(bundle, { recursive: true });
+  const baseBundle = 'sw-fixture-base-bundle';
+  const activationBundle = 'sw-fixture-activation-bundle';
+  const startedBundles = [baseBundle, activationBundle, ...selected];
+  initProfile(dir, startedBundles);
   await fsPromises.writeFile(join(home, 'package.json'), '{"name":"sw-fixture-installation"}\n');
-  await fsPromises.writeFile(join(bundle, 'package.json'), JSON.stringify({ name: 'sw-fixture-base-bundle', version: '1.0.0', dsh: { bundle: { patch: 'cordis.patch.yml' } } }));
-  // The base layer, as the shipped base bundle holds them: the llm service and the original adapter's dormant row.
-  await fsPromises.writeFile(join(bundle, 'cordis.patch.yml'), [
-    '- insert:', ...services === undefined ? ['    - id: llm', "      name: '@deepseek-ai/dsh-llm'"] : [], ...nativeId === null ? [] : [`    - id: ${nativeId}`, "      name: '@deepseek-ai/dsh-llm-pi-ai'"], '',
-  ].join('\n'));
-  const activationBundle = join(dir, 'node_modules', 'sw-fixture-activation-bundle');
-  await fsPromises.mkdir(activationBundle, { recursive: true });
-  await fsPromises.writeFile(join(activationBundle, 'package.json'), JSON.stringify({ name: 'sw-fixture-activation-bundle', version: '1.0.0', dsh: { bundle: { patch: 'cordis.patch.yml' } } }));
-  await fsPromises.writeFile(join(activationBundle, 'cordis.patch.yml'), bundleLayer);
-  // A package linked into the profile as a `link:` dependency of its manifest; what a bundle installed with `installed` is, and what the Session Watcher package is for a local bundle.
   const dependencies = {};
   const linkInto = async (name, source) => {
     const installedDir = join(dir, 'node_modules', ...name.split('/'));
@@ -301,8 +296,12 @@ export async function mountComposition({ bundleLayer = '[]\n', layer, installed 
     await fsPromises.symlink(source, installedDir, 'dir');
     dependencies[name] = `link:${source}`;
   };
-  // The bundles `installed` are profile dependencies whose files are on disk and which no `dsh.profile.bundles` entry selects: what a preinstalled bundle is until the manager selects it.
-  for (const { name, patch } of installed) {
+  // Pnpm reconciles node_modules on installation; the synthetic layers must be dependencies too.
+  const baseLayer = [
+    '- insert:', ...services === undefined ? ['    - id: llm', "      name: '@deepseek-ai/dsh-llm'"] : [], ...nativeId === null ? [] : [`    - id: ${nativeId}`, "      name: '@deepseek-ai/dsh-llm-pi-ai'"], '',
+  ].join('\n');
+  const bundles = [{ name: baseBundle, patch: baseLayer }, { name: activationBundle, patch: bundleLayer }, ...installed];
+  for (const { name, patch } of bundles) {
     const source = join(home, 'packages', ...name.split('/'));
     await fsPromises.mkdir(source, { recursive: true });
     await fsPromises.writeFile(join(source, 'package.json'), JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: 'cordis.patch.yml' } } }));
@@ -310,10 +309,8 @@ export async function mountComposition({ bundleLayer = '[]\n', layer, installed 
     await linkInto(name, source);
   }
   if (linkSoftware) await linkInto('@nomadop/session-watcher-dsh', SW_PACKAGE);
-  if (Object.keys(dependencies).length > 0) {
-    const manifest = JSON.parse(await fsPromises.readFile(join(dir, 'package.json'), 'utf8'));
-    await fsPromises.writeFile(join(dir, 'package.json'), `${JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, ...dependencies } }, undefined, 2)}\n`);
-  }
+  const manifest = JSON.parse(await fsPromises.readFile(join(dir, 'package.json'), 'utf8'));
+  await fsPromises.writeFile(join(dir, 'package.json'), `${JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, ...dependencies } }, undefined, 2)}\n`);
   await fsPromises.writeFile(join(dir, 'cordis.yml'), '[]\n');
   const patchPath = join(dir, 'cordis.patch.yml');
   await fsPromises.writeFile(patchPath, layer);
@@ -332,8 +329,8 @@ export async function mountComposition({ bundleLayer = '[]\n', layer, installed 
   await ctx.plugin(loaderModule.default);
 
   const profile = {
-    name: 'test', startedBundles: ['sw-fixture-base-bundle', 'sw-fixture-activation-bundle', ...selected], dir, patchPath, installAnchor: join(home, 'package.json'),
-    cwd: home, home, overlays: [], telemetryDisabledEnv: undefined,
+    name: 'test', startedBundles, dir, patchPath, installAnchor: join(home, 'package.json'),
+    cwd: home, home, overlayPaths: [], telemetryDisabledEnv: undefined,
     ...packageManager === undefined ? {} : { packageManager: packageManager(home) },
   };
   ctx.provide('profileContext', profile);
@@ -355,6 +352,7 @@ export async function mountComposition({ bundleLayer = '[]\n', layer, installed 
     const [{ WebServer }, connectionPlugin] = await Promise.all(['packages/host/webserver/lib/index.js', 'packages/client/connection/lib/index.js'].map(fromCheckout));
     await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
     await ctx.plugin(connectionPlugin);
+    await mountTokenLogin(ctx);
   }
   return {
     ctx, llm, patchPath, profileDir: dir, home,

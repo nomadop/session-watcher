@@ -176,7 +176,7 @@ const HOSTS = {
       watcher, tree,
       rebuild(segments) {
         writeFileSync(file, transcriptBytes(ccEntries(segments)));
-        driver = createClaudeCodeSourceDriver({ sourceLocator: file, firstReadableTransition: 'replace' });
+        driver = createClaudeCodeSourceDriver({ sourceLocator: file });
         return watcher.applyHarnessFrame(driver.advance({ captureMode: 'live' }));
       },
       grow(segments) {

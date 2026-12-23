@@ -33,7 +33,6 @@ import {
 import {
   assistantMessage, sessionLog, stepStart, turnStart, userMessage as dshUserMessage,
 } from './helpers/dsh-events.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
 // The same synthetic composition shape a real one has: a visible-line rule, then a tool rule that heads a question
 // whose answer the pair holds.
@@ -375,6 +374,25 @@ describe('buildSkeleton', () => {
       ], 'the first row left is cut at its head and the last at its tail, as if the head row were not there');
     });
 
+    test('a delegated task opens the first note slot as an arrival, not a History Turn', () => {
+      const log = sessionLog([
+        turnStart(), stepStart(),
+        dshUserMessage({ text: 'Agent lead sent a message: Check the parser.', kind: 'agent-message', form: 'relay' }),
+        dshUserMessage({ text: 'Workspace context.', kind: 'runtime-context' }),
+        assistantMessage({ text: 'I found the failing case.' }),
+      ]);
+      const grouped = captureCurrentEpochTurns({
+        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection(),
+      });
+      assert.deepEqual(linesOf(buildSkeleton(grouped, 'sess-D')).slice(2), [
+        'T    2 | H   : "Agent lead sent a message: Check the parser."',
+        'T    4 | A   : I found the failing case.',
+        '      | A×1',
+        '      | NOTE[2]: ____',
+      ]);
+      assert.deepEqual(grouped.turns, []);
+    });
+
     test('a message the host delivered heads a slot as an H row with its cue, and the others it delivered are not listed', () => {
       const log = sessionLog([
         turnStart({ turn: 0 }), dshUserMessage({ text: 'Run the checks.' }), stepStart({ turn: 0 }),
@@ -383,7 +401,7 @@ describe('buildSkeleton', () => {
         assistantMessage({ text: 'Fixing them.', turn: 1, step: 2 }),
       ]);
       const grouped = captureCurrentEpochTurns({
-        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }), params: EVERY_GAP,
+        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection(), params: EVERY_GAP,
       });
       assert.deepEqual(linesOf(buildSkeleton(grouped, 'sess-D')), [
         'CONTEXT EPOCH  session sess-D   notes 2',
@@ -407,7 +425,7 @@ describe('buildSkeleton', () => {
         assistantMessage({ text: 'Two.', turn: 1, step: 2 }),
       ]);
       const grouped = captureCurrentEpochTurns({
-        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
+        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection(),
       });
       const skeleton = buildSkeleton(grouped, 'sess-D');
       assert.ok(!skeleton.includes('MID-REPORT'));
@@ -433,7 +451,7 @@ describe('buildSkeleton', () => {
         assistantMessage({ text: 'Fixing them.', turn: 1, step: 2 }),
       ]);
       const rows = linesOf(buildSkeleton(captureCurrentEpochTurns({
-        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
+        observations: reduceDshSnapshot(log).observations, dialogueProjection: createDshDialogueProjection(),
         params: EVERY_GAP, sealedSeqs: [1, 4],
       }), 'sess-D'));
       assert.ok(rows.includes(`T    4 | H   : ${SEALED_HEAD_MARK}`));
@@ -823,7 +841,7 @@ describe('snapshotDigest', () => {
       ? { ...event, data: { ...dshUserMessage({ text, kind: 'subagent-report' }).data, id: event.data.id } }
       : event));
     const dshDigest = text => snapshotDigest(captureCurrentEpochTurns({
-      observations: reduceDshSnapshot(arrival(text)).observations, dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
+      observations: reduceDshSnapshot(arrival(text)).observations, dialogueProjection: createDshDialogueProjection(),
     }));
     assert.equal(dshDigest('first report'), dshDigest('first report'));
     assert.notEqual(dshDigest('first report'), dshDigest('second report'));

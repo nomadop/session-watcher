@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { openStore, closeStore } from '../lib/store.js';
 import { createServer, createWatcherComposition } from '../server.js';
-import { strictWatcherFacade } from './helpers/server-boot.js';
+import { harnessBinding } from './helpers/server-boot.js';
 import { assistantToolUse, compactSummary, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
 
 const jsonl = (rows) => rows.map(r => JSON.stringify(r)).join('\n') + '\n';
@@ -55,15 +55,18 @@ function bootOverTranscript(rows) {
   writeFileSync(transcript, jsonl(rows));
   const store = openStore(join(dir, 'store.sqlite'));
   const sessionId = `sf-${randomUUID()}`;
-  const watcher = createWatcherComposition({
-    sessionId, sourceLocator: transcript, projectId: null, projectRoot: dir, stateDir: dir, store,
+  const { binding } = harnessBinding({
+    writeDiagnostics: () => {},
+    compose: ({ id, sourceLocator }) => createWatcherComposition({
+      sessionId: id, sourceLocator, projectId: null, projectRoot: dir, stateDir: dir, store,
+    }),
   });
   const srv = createServer({
-    watcher: strictWatcherFacade(watcher), pollIntervalMs: 0, sessionId, sourceLocator: transcript,
-    projectsRoot: dir, projectRoot: dir, store, disableTelemetrySweep: true,
+    binding, pollIntervalMs: 0, sessionId, sourceLocator: transcript,
+    projectRoot: dir, store, disableTelemetrySweep: true,
   });
   return {
-    store, transcript, sessionId, srv,
+    store, transcript, sessionId, srv, binding,
     // The profile row plus its telemetry provenance for one segment. `capture_source` has no camelized
     // reader, so it comes off the row directly.
     provenanceOf: (segment) => {
@@ -105,7 +108,7 @@ test('an epoch crossed by a later poll tick on the same owner archives as live',
 test('the owner\'s terminal close archives the bootstrap segment as a replay when no live frame applied since the bootstrap', () => {
   const ctx = bootOverTranscript(EPOCH_AT_STARTUP);
   try {
-    ctx.srv.closeCurrentSegment();
+    ctx.binding.disposeAll();
     assert.deepEqual(ctx.provenanceOf(1), { archiveSource: 'replay', captureSource: 'cc-replay' },
       'a segment only the bootstrap reconstructed is not a live capture');
     const { archived_at: archivedAt } = ctx.store._db
@@ -119,7 +122,7 @@ test('the owner\'s terminal close archives as live after a poll tick applied a l
   try {
     ctx.append(step({ id: 'm5', uuid: 'u5', parent: 'r-m4', cacheRead: 5000 }));
     ctx.srv.runPollTick();
-    ctx.srv.closeCurrentSegment();
+    ctx.binding.disposeAll();
     assert.deepEqual(ctx.provenanceOf(1), { archiveSource: 'live', captureSource: 'cc-live' });
   } finally { ctx.teardown(); }
 });

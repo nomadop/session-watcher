@@ -11,8 +11,12 @@ test('the handoff the model prepared behind the entry is loaded at the stop poin
   runShippedScenario(t, 'continue-main', CHECKOUT, CONTINUE);
 });
 
-test('a load that began and did not come to its end, by a failure, a cancel or the switch turned off while it reads, writes no clear and queues no payload, the ready handoff stands on the old surface and the next message, admitted there once as the host admits any, has its stop point continue it', SHIPPED, (t) => {
+test('a load that began and did not come to its end, by a failure, a cancel or the switch turned off while it reads, writes no clear, queues no payload and records no delivery, the ready handoff stands on the old surface and the next message, admitted there once as the host admits any, has its stop point continue it', SHIPPED, (t) => {
   runShippedScenario(t, 'continue-load-faults', CHECKOUT, CONTINUE);
+});
+
+test('the delivery is recorded ahead of the clear, once the files are read: one the store cannot record ends the stop point with the token and its reason and leaves the surface and the store as they were, and the next message continues the handoff; a clear refused before its checkpoint leaves the delivery recorded and the surface as it was, with the readiness closed so that nothing loads or clears again and no tool is refused', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-commit-faults', CHECKOUT, CONTINUE);
 });
 
 test('only an owned entry\'s ready handoff is continued: a preparation with no entry, one that failed and a switch that is off at the stop point continue nothing, the user\'s request to continue has the model prepare again and that ready handoff continues, and an input the host took while the preparation\'s step ran is admitted once on the old surface with the continuation waiting for that step\'s stop point and no gate asked', SHIPPED, (t) => {
@@ -43,8 +47,12 @@ test('a local subagent continues its own ready handoff the same way: the clear a
   runShippedScenario(t, 'continue-subagent', CHECKOUT, CONTINUE);
 });
 
-test('a host with no working directory service continues nothing and fails nothing: the ready handoff stays on the surface, the model answers the preparation and no message delivers, loads or clears', SHIPPED, (t) => {
+test('a host with no working directory service cannot continue a handoff, so the automatic handoff is off for it whatever the switch says: no gate is asked, no entry is added and nothing is prepared, delivered, loaded or cleared', SHIPPED, (t) => {
   runShippedScenario(t, 'continue-no-directory', CHECKOUT, CONTINUE);
+});
+
+test('a session whose log holds a ready handoff nothing has delivered stays as it is under a host with no working directory service, no tool refused and no stop point delivering or clearing, while a session owed a reminder is asked for no gate and the calibration still asks at its interval', SHIPPED, (t) => {
+  runShippedScenario(t, 'continue-no-directory-ready', CHECKOUT, CONTINUE);
 });
 
 test('from the ready result to its load every tool but prepare_handoff is refused with the settled reason in the call\'s error result, prepare_handoff with the token goes through and the handoff stays ready, the tools of the work after the load run, and with the switch off at the stop point the ready handoff stays and refuses nothing', SHIPPED, (t) => {

@@ -1,26 +1,23 @@
 // The rows the inner seal's auxiliary call (`dsh/src/inner-summary.js`) puts in its C tail for an assistant step's tool calls, against the real DSH packages of the checkout `SW_DSH_CHECKOUT` names: the real detached `Session` over a recording `llm.stream`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { summarizeSlots } from '../dsh/src/inner-summary.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { assistantMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolResult, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
+import { handoffViewOfSession } from './helpers/dsh-handoff-view.js';
+import { loadSessionFixture, sessionFixtureSkip } from './helpers/dsh-session-fixture.js';
 import { sessionCallOver } from './helpers/dsh-summary-call.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
-const SESSION_LIB = 'packages/core/session/lib/index.js';
 const LLM_LIB = 'packages/llm/llm/lib/index.js';
 
-const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
-  : !existsSync(join(CHECKOUT, SESSION_LIB)) ? `SW_DSH_CHECKOUT names no ${SESSION_LIB}`
-  : !existsSync(join(CHECKOUT, LLM_LIB)) ? `SW_DSH_CHECKOUT names no ${LLM_LIB}`
-  : false;
+const skip = sessionFixtureSkip(CHECKOUT, LLM_LIB);
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
-const [sessionPackage, llmPackage] = skip ? [null, null] : await Promise.all([SESSION_LIB, LLM_LIB].map(fromCheckout));
+const [fixture, llmPackage] = skip ? [null, null] : await Promise.all([loadSessionFixture(), fromCheckout(LLM_LIB)]);
 
 const kitOf = () => ({
   AssistantStreamAccumulator: llmPackage.AssistantStreamAccumulator,
@@ -47,7 +44,7 @@ async function rowsOf(calls, failing = []) {
   const results = calls.map(call => toolResult({ callId: call.id, text: 'done', isError: failing.includes(call.id) }));
   const orphan = toolResult({ callId: 'call-outside', text: 'late', step: 2 });
   const events = [systemMessage(), turnStart(), userMessage({ text: 'work' }), stepStart({ step: 1 }), requestHeader(), reply, ...results, stepEnd({ step: 1 }), orphan, turnEnd()];
-  const session = sessionPackage.Session.create('rows', sessionLog(events), { version: 4, id: 'rows', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0);
+  const session = fixture.detachedSession({ version: 4, id: 'rows', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, { seed: sessionLog(events) });
   const slots = [{ seqs: [events.indexOf(reply), ...results.map(result => events.indexOf(result))], step: { turn: 1, step: 1 } }, { seqs: [events.indexOf(orphan)] }];
   const sent = [];
   const llm = {
@@ -57,7 +54,7 @@ async function rowsOf(calls, failing = []) {
     },
   };
   await summarizeSlots({
-    sessionCall: callOver(llm), session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
+    sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
     slots, range: slots.flatMap(slot => slot.seqs), held: { paths: new Map(), skills: new Map() }, signal: new AbortController().signal, kit: kitOf(),
   });
   return rowLinesOf(sent[0].messages.at(-1));

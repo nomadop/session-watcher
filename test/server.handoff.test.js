@@ -484,7 +484,7 @@ test('GET /api/handoff/load (no params): expired handoff (beyond TTL) → found:
       sessionId: 'other-session-expired',
       segment: 0,
       loadToken: 'exp-aaa-zzz',
-      createdAt: Date.now() - (8 * 24 * 3600 * 1000),   // older than HANDOFF_HOOK_TTL_DAYS
+      createdAt: Date.now() - (8 * 24 * 3600 * 1000),   // older than HANDOFF_TTL_DAYS
       pathsToKeep: JSON.stringify([{ path: 'src/old.js' }]),
       summary: 'Expired handoff',
       nextTask: 'stale task',

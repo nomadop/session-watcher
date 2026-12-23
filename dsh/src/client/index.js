@@ -1,5 +1,5 @@
-// dsh/src/client/index.js — the Cordis client plugin face: the one module that imports the bundler-only `styles.js`, the host's placement hooks and `createPortal`, binding them into `applyClient`.
-import { IconGaugeOutlineMedium, useAnchoredPosition, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives';
+// dsh/src/client/index.js — the Cordis client plugin face: binds its stylesheet, the host's dismissal hook and `createPortal` into `applyClient`.
+import { IconGaugeOutlineMedium, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives';
 import { createPortal } from 'react-dom';
 import { applyClient } from './plugin.js';
 import { TAB_CSS } from './styles.js';
@@ -12,5 +12,5 @@ export function apply(ctx) {
     name: 'settings.section.icon',
     id: SETTINGS_ENTRY,
   }, IconGaugeOutlineMedium));
-  applyClient(ctx, { tabCss: TAB_CSS, useAnchoredPosition, useDismissOnOutsidePointer, createPortal });
+  applyClient(ctx, { tabCss: TAB_CSS, useDismissOnOutsidePointer, createPortal });
 }

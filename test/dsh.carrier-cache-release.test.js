@@ -1,4 +1,4 @@
-// The release path of the carrier cache bundle, over the checkout `SW_DSH_CHECKOUT` names: the packages this working tree packs and the releases it follows, served by a loopback registry that is transport only (`test/helpers/dsh-release-registry.js`), installed and updated by the real pnpm through the plugin manager of a profile booted as the Harness boots one, the host's own RPC and the Loader's own import (`test/helpers/dsh-release-child.js`). No release tarball is kept in the repository and nothing is fetched from a public registry. The cases skip only without the checkout; with it, a missing prerequisite (the release commits, the built host, pnpm) fails the case.
+// The carrier cache bundle's release path over `SW_DSH_CHECKOUT`: working-tree bundles and staged versions go through a loopback registry, pnpm, and the Harness's plugin manager and Loader (`test/helpers/dsh-release-child.js`). The cases skip only without the checkout; a configured checkout must have the built host and pnpm available.
 import test from 'node:test';
 
 import { releaseSkip, runReleaseScenario } from './helpers/dsh-release-registry.js';
@@ -14,6 +14,6 @@ test('a profile that holds the companion and no Session Watcher package resolves
   runReleaseScenario(t, 'cold-start', CHECKOUT);
 });
 
-test('a profile started from the previous Session Watcher and companion releases updates the companion and then Session Watcher through the plugin manager\'s own update methods: the old host keeps its route after the first, the companion serves it alone while the new Session Watcher tarball is held back, and both updates apply with no restore, the selection and provider configuration kept', RELEASE, (t) => {
+test('a profile updates RC-compatible staged packages through the plugin manager, companion first: the route stays served even while Session Watcher is absent, and both updates apply without losing the selection or provider configuration', RELEASE, (t) => {
   runReleaseScenario(t, 'migration', CHECKOUT);
 });

@@ -1,7 +1,6 @@
 // The inner seal's auxiliary call (`dsh/src/inner-summary.js`) against the real DSH packages of the checkout `SW_DSH_CHECKOUT` names, imported from it by file path: the real detached `Session` the call reads its history from, the real stream kit and the real `appendPluginRecord`, over a recording `llm.stream`. Without the checkout every case skips but the display of a request, which reads no DSH package.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -11,26 +10,24 @@ import {
   assistantMessage, innerSealCarrier, loadMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolRegistryMessage, toolResult, turnEnd, turnStart,
   userMessage,
 } from './helpers/dsh-events.js';
+import { handoffViewOfSession } from './helpers/dsh-handoff-view.js';
+import { loadSessionFixture, sessionFixtureSkip } from './helpers/dsh-session-fixture.js';
 import { sessionCallOver } from './helpers/dsh-summary-call.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
-const SESSION_LIB = 'packages/core/session/lib/index.js';
 const LLM_LIB = 'packages/llm/llm/lib/index.js';
 
-const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
-  : !existsSync(join(CHECKOUT, SESSION_LIB)) ? `SW_DSH_CHECKOUT names no ${SESSION_LIB}`
-  : !existsSync(join(CHECKOUT, LLM_LIB)) ? `SW_DSH_CHECKOUT names no ${LLM_LIB}`
-  : false;
+const skip = sessionFixtureSkip(CHECKOUT, LLM_LIB);
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
-const [sessionPackage, llmPackage] = skip ? [null, null] : await Promise.all([SESSION_LIB, LLM_LIB].map(fromCheckout));
+const [fixture, llmPackage] = skip ? [null, null] : await Promise.all([loadSessionFixture(), fromCheckout(LLM_LIB)]);
 
 const kitOf = () => ({
   AssistantStreamAccumulator: llmPackage.AssistantStreamAccumulator,
   BlockAssembler: llmPackage.BlockAssembler,
   lastAssistantStreamChunk: llmPackage.lastAssistantStreamChunk,
   errorChain: llmPackage.errorChain,
-  appendPluginRecord: sessionPackage.appendPluginRecord,
+  appendPluginRecord: fixture.store.appendPluginRecord,
 });
 
 // The summary call's port: the production entry over `llm`.
@@ -69,9 +66,7 @@ function sealedSession() {
   ];
   const log = sessionLog(events);
   const seqOf = event => events.indexOf(event);
-  const session = sessionPackage.Session.create(
-    'inner-summary', log, { version: 4, id: 'inner-summary', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0,
-  );
+  const session = fixture.detachedSession({ version: 4, id: 'inner-summary', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, { seed: log });
   return { session, seqOf, carrier, secondAsk, secondReply, headerWithTools };
 }
 
@@ -94,7 +89,7 @@ test('the call streams the pre-step selection over the derived history and one t
   const signal = new AbortController().signal;
   const slots = [{ seqs: [seqOf(carrier)] }, { seqs: [seqOf(secondAsk)] }, { seqs: [seqOf(secondReply)], step: { turn: 2, step: 1 } }];
 
-  await summarizeSlots({ sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal, held: NO_HELD, kit: kitOf() });
+  await summarizeSlots({ sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal, held: NO_HELD, kit: kitOf() });
 
   assert.equal(llm.calls.length, 1);
   const [{ signal: callSignal, ...options }] = llm.calls;
@@ -153,7 +148,7 @@ function locatingSession() {
     systemMessage(), turnStart(), ask, stepStart({ step: 1 }), run, failed, stepEnd({ step: 1 }), stepStart({ step: 2 }), inspect, readText, grepText,
     stepEnd({ step: 2 }), skill, stepStart({ step: 3 }), fix, edited, passed, stepEnd({ step: 3 }), turnEnd(),
   ];
-  const session = sessionPackage.Session.create('locating', sessionLog(events), { version: 4, id: 'locating', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0);
+  const session = fixture.detachedSession({ version: 4, id: 'locating', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, { seed: sessionLog(events) });
   const at = event => events.indexOf(event);
   const slots = [
     { seqs: [at(ask)] },
@@ -169,7 +164,7 @@ test('the tail names each slot by cues the request carries: who wrote a user or 
   const { session, slots } = locatingSession();
   const llm = recordingLlm(() => chunks());
 
-  await summarizeSlots({ sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
+  await summarizeSlots({ sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
 
   const tail = llm.calls[0].messages.at(-1);
   assert.deepEqual(rowLinesOf(tail), [
@@ -200,7 +195,7 @@ async function rowsOfLog(events, slotsOf, { range } = {}) {
   const slots = slotsOf(at);
   const llm = recordingLlm(() => chunks());
   await summarizeSlots({
-    sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: range?.(at) ?? slots.flatMap(slot => slot.seqs),
+    sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: range?.(at) ?? slots.flatMap(slot => slot.seqs),
     signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
   return rowLinesOf(llm.calls[0].messages.at(-1));
@@ -311,7 +306,7 @@ test('a successful stop with a reply whose notes hold one string per slot the mo
   const range = [...slots.flatMap(slot => slot.seqs), 99];
   const logLength = session.seq;
 
-  const outcome = await summarizeSlots({ sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range, signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
+  const outcome = await summarizeSlots({ sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range, signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
 
   assert.equal(outcome.ok, true);
   assert.equal(session.seq, logLength, 'the call appends nothing to the log');
@@ -376,7 +371,7 @@ async function outcomeOf(list, { slots, selection = SELECTION, held = NO_HELD } 
   const llm = recordingLlm(() => chunks(...list));
   const used = slots ?? slotsOf(fixture, fixture.seqOf);
   const outcome = await summarizeSlots({
-    sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection, slots: used, range: used.flatMap(slot => slot.seqs), signal: new AbortController().signal, held, kit: kitOf(),
+    sessionCall: callOver(llm), session: fixture.session, handoff: handoffViewOfSession(fixture.session), index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection, slots: used, range: used.flatMap(slot => slot.seqs), signal: new AbortController().signal, held, kit: kitOf(),
   });
   return { outcome, fixture, llm };
 }
@@ -451,11 +446,9 @@ function throwingStream(error, ...delivered) {
 
 // The call record data as the real `appendPluginRecord` takes it, read back from the log it was appended to.
 function appended(call) {
-  const target = sessionPackage.Session.create(
-    'call-record', undefined, { version: 4, id: 'call-record', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0,
-  );
+  const target = fixture.detachedSession({ version: 4, id: 'call-record', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 });
   const seq = kitOf().appendPluginRecord(target, 'plugin:session-watcher/inner-seal-call', call);
-  return sessionPackage.pluginRecordOf(target.eventAt(seq)).data;
+  return fixture.store.pluginRecordOf(target.eventAt(seq)).data;
 }
 
 test('a throw outside the stream on the first next() answers an empty stream and the thrown message as plain data', { skip }, async () => {
@@ -466,7 +459,7 @@ test('a throw outside the stream on the first next() answers an empty stream and
   const logLength = fixture.session.seq;
 
   const outcome = await summarizeSlots({
-    sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session: fixture.session, handoff: handoffViewOfSession(fixture.session), index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.equal(outcome.ok, false);
@@ -483,7 +476,7 @@ test('the record of a call that threw on its first next() is accepted by the rea
   const slots = slotsOf(fixture, fixture.seqOf);
 
   const { call } = await summarizeSlots({
-    sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session: fixture.session, handoff: handoffViewOfSession(fixture.session), index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.deepEqual(appended(call), JSON.parse(JSON.stringify(call)));
@@ -496,7 +489,7 @@ test('a throw after some chunks keeps those chunks beside the thrown message, an
   const llm = recordingLlm(() => throwingStream(aborted, { type: 'block-start', index: 0, blockType: 'text' }, { type: 'text-delta', index: 0, text: '{"1": "a' }));
 
   const outcome = await summarizeSlots({
-    sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session: fixture.session, handoff: handoffViewOfSession(fixture.session), index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.equal(outcome.ok, false);
@@ -509,7 +502,7 @@ test('a failure before the stream is consumed rejects with no call record data: 
   const fixture = sealedSession();
   const slots = slotsOf(fixture, fixture.seqOf);
   const call = (llm, session = fixture.session) => summarizeSlots({
-    sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   const deriving = Object.create(fixture.session, { deriveMessages: { value() { throw new Error('derive boom'); } } });
@@ -557,7 +550,7 @@ test('a selection that names no reasoning effort sends none and records none, wh
     const slots = slotsOf(fixture, fixture.seqOf);
 
     const outcome = await summarizeSlots({
-      sessionCall: callOver(llm), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+      sessionCall: callOver(llm), session: fixture.session, handoff: handoffViewOfSession(fixture.session), index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
     });
 
     assert.equal('reasoningEffort' in llm.calls[0], false);
@@ -567,9 +560,7 @@ test('a selection that names no reasoning effort sends none and records none, wh
   }
 });
 
-const detached = (id, events) => sessionPackage.Session.create(
-  id, sessionLog(events), { version: 4, id, createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0,
-);
+const detached = (id, events) => fixture.detachedSession({ version: 4, id, createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, { seed: sessionLog(events) });
 
 test('a history with no request header, or a header that holds no tools, sends no tools; the record names no header seq only in the first case', { skip }, async () => {
   const slots = [{ seqs: [2] }];
@@ -578,7 +569,7 @@ test('a history with no request header, or a header that holds no tools, sends n
   const results = [];
   for (const session of [headerless, toolless]) {
     const llm = recordingLlm(() => chunks(...reply('{"scores": {}, "notes": {}}', FINISH_STOP)));
-    const outcome = await summarizeSlots({ sessionCall: callOver(llm), session, index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: [2], signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
+    const outcome = await summarizeSlots({ sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: indexOf(session), events: session.snapshotEvents(), selection: SELECTION, slots, range: [2], signal: new AbortController().signal, held: NO_HELD, kit: kitOf() });
     assert.equal('tools' in llm.calls[0], false);
     results.push(outcome.call.input.headerSeq);
   }
@@ -591,6 +582,7 @@ test('the history, the cut and the header seq are those at the call: an event ap
   const { session, seqOf, headerWithTools } = fixture;
   const slots = slotsOf(fixture, fixture.seqOf);
   const index = indexOf(session);
+  const handoff = handoffViewOfSession(session);
   const before = { cut: session.snapshotEvents().at(-1).seq, derived: session.deriveMessages() };
   const llm = recordingLlm(() => (async function* () {
     kitOf().appendPluginRecord(session, 'plugin:session-watcher/noted', { v: 1 });
@@ -600,7 +592,7 @@ test('the history, the cut and the header seq are those at the call: an event ap
   })());
 
   const outcome = await summarizeSlots({
-    sessionCall: callOver(llm), session, index, events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(llm), session, handoff, index, events: session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.equal(session.snapshotEvents().at(-1).seq, before.cut + 2, 'the events were appended during consumption');
@@ -617,10 +609,11 @@ test('the header seq is the live index\'s latest, not the frozen slice\'s: a hea
   const index = indexOf(session);
   const header = session.append('request/header', { header: { config: { provider: 'deepseek', model: 'deepseek-v4-pro' } }, reason: 'change' });
   index.set(header.seq, eventFactOf(header));
+  const handoff = handoffViewOfSession(session, frozen);
   assert.ok(header.seq > seqOf(headerWithTools) && !frozen.some(event => event.seq === header.seq), 'fixture: the slice holds the earlier header alone');
 
   const outcome = await summarizeSlots({
-    sessionCall: callOver(recordingLlm(() => chunks(...reply(NOTES, FINISH_STOP)))), session, index, events: frozen, selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
+    sessionCall: callOver(recordingLlm(() => chunks(...reply(NOTES, FINISH_STOP)))), session, handoff, index, events: frozen, selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs), signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
 
   assert.equal(outcome.call.input.headerSeq, header.seq);
@@ -712,7 +705,7 @@ async function endedBeforeAssembly(t, list) {
   const fixture = sealedSession();
   const slots = slotsOf(fixture, fixture.seqOf);
   const outcome = await summarizeSlots({
-    sessionCall: sessionCallOver(recordingLlm(() => list), kit), session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs),
+    sessionCall: sessionCallOver(recordingLlm(() => list), kit), session: fixture.session, handoff: handoffViewOfSession(fixture.session), index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs),
     held: NO_HELD, signal: new AbortController().signal, kit,
   });
   t.mock.restoreAll();
@@ -735,7 +728,7 @@ test('the call ends when the stream iteration does: endedAt is read after the la
   const slots = slotsOf(fixture, fixture.seqOf);
   const threw = await summarizeSlots({
     sessionCall: callOver(recordingLlm(() => throwingStream(new Error('socket hang up'), { type: 'block-start', index: 0, blockType: 'text' }))),
-    session: fixture.session, index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs),
+    session: fixture.session, handoff: handoffViewOfSession(fixture.session), index: indexOf(fixture.session), events: fixture.session.snapshotEvents(), selection: SELECTION, slots, range: slots.flatMap(slot => slot.seqs),
     signal: new AbortController().signal, held: NO_HELD, kit: kitOf(),
   });
   assert.equal(typeof threw.call.endedAt, 'number');

@@ -125,14 +125,18 @@ const partText = part => part.text ?? (typeof part.output === 'string' ? part.ou
 const partsOf = item => (Array.isArray(item.content) ? item.content : typeof item.content === 'string' ? [{ text: item.content }] : []);
 
 // The text parts of a recorded body in request order, whichever protocol serialized it: each `{ index, role, text }`, `index` the message's position.
+// The adapter sends each content block of a message as a part of its own, and a carrier is one text of several blocks (its note, its file handles, its image sentences): a message whose parts are all text is one text here, its parts joined.
 function bodyTexts(route, body) {
+  const joined = (index, role, parts) => (parts.length > 0 && parts.every(part => part !== undefined) ? [{ index, role, text: parts.join('') }] : parts.filter(part => part !== undefined).map(text => ({ index, role, text })));
   if (route === 'responses') {
     return body.input.flatMap((item, index) => (item.type === 'function_call_output'
       ? [{ index, role: 'tool', text: typeof item.output === 'string' ? item.output : JSON.stringify(item.output) }]
-      : partsOf(item).map(partText).filter(text => text !== undefined).map(text => ({ index, role: item.role ?? item.type, text }))));
+      : joined(index, item.role ?? item.type, partsOf(item).map(partText))));
   }
-  return body.messages.flatMap((message, index) => message.content.flatMap(block => (block.text !== undefined ? [block.text]
-    : (block.toolResult?.content ?? []).map(part => part.text).filter(text => text !== undefined))).map(text => ({ index, role: message.role, text })));
+  return body.messages.flatMap((message, index) => (message.content.every(block => block.text !== undefined)
+    ? joined(index, message.role, message.content.map(block => block.text))
+    : message.content.flatMap(block => (block.text !== undefined ? [block.text]
+      : (block.toolResult?.content ?? []).map(part => part.text).filter(text => text !== undefined))).map(text => ({ index, role: message.role, text }))));
 }
 
 // What a main request asks of the model: the calls of the last directive among the trailing user-side messages, unless a tool result answered it.

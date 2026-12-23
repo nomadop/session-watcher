@@ -60,7 +60,7 @@ const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('h
 const CHECKOUT_PEER_DIRS = {
   '@deepseek-ai/dsh-compaction': 'packages/compaction/compaction',
   '@deepseek-ai/dsh-llm': 'packages/llm/llm',
-  '@deepseek-ai/dsh-session': 'packages/core/session',
+  '@deepseek-ai/dsh-session-store': 'packages/core/session-store',
   '@deepseek-ai/dsh-session-query': 'packages/session-query/session-query',
   '@deepseek-ai/dsh-tools': 'packages/core/tools',
 };

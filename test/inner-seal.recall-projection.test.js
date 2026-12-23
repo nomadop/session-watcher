@@ -161,8 +161,8 @@ test('an append advances the feed it was staged on whether or not its plan commi
   assert.deepEqual(placed(again, []), [], 'the dispatch had reached the request already');
 });
 
-test('a rewind, a replace and a rotate take their lane on a new feed from its start, so the requests of the lane state themselves again', () => {
-  for (const transition of ['rewind', 'replace', 'rotate']) {
+test('a rewind and a replace take their lane on a new feed from its start, so the requests of the lane state themselves again', () => {
+  for (const transition of ['rewind', 'replace']) {
     const { log, request } = eventLog();
     const projection = createRecallProjection();
     take(projection, frameOf('replace', log.entries));
@@ -257,7 +257,7 @@ test('a result the surface held until a later use released has no evidence where
 });
 
 test('the lane of a rewind or a replace states a request by the completions of its own frame as the lane of the frames before it did, and a completion of an earlier frame is no evidence of a later one', () => {
-  for (const transition of ['replace', 'rewind', 'rotate']) {
+  for (const transition of ['replace', 'rewind']) {
     const { log, request, completions } = fileLog();
     const projection = createRecallProjection();
     take(projection, frameOf('replace', log.entries), completions);

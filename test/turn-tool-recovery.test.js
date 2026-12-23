@@ -5,15 +5,16 @@ import {
   withLoadRecovery, withHeadlinesRecovery,
 } from '../lib/turn-tool-recovery.js';
 
-test('no_handoff_loaded names load_handoff as the precondition', () => {
+test('no_handoff_loaded sends the model to history_topics and names no handoff to load', () => {
   assert.equal(NO_HANDOFF_LOADED.error, 'no_handoff_loaded');
-  assert.match(NO_HANDOFF_LOADED.recovery, /load_handoff/);
+  assert.match(NO_HANDOFF_LOADED.recovery, /history_topics/);
+  assert.doesNotMatch(NO_HANDOFF_LOADED.recovery, /load_handoff/);
+  assert.equal(NO_HANDOFF_LOADED.recovery, NO_HANDOFF_MESSAGE);
 });
 
 // The sentences of the history tools, thrown as the tool's error with the text the contract gives, the address and the counts the
 // failure carries put in.
 test('the history read sentences are the contract\'s, with the facts of the failure put in', () => {
-  assert.equal(NO_HANDOFF_MESSAGE, 'No handoff is loaded in this session, so there is no history to read.');
   assert.equal(HISTORY_UNREADABLE_MESSAGE, 'The history could not be read this time; each call reads the store and the logs afresh.');
   assert.equal(labelOutOfRangeMessage({ label: 'S9', count: 7 }), 'S9 is not in this lineage; its sessions are S1 to S7.');
   assert.equal(

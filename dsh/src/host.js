@@ -16,18 +16,20 @@ import { attributionReaderOf } from './attribution-reader.js';
 import { createWatcherTable, writeDiagnostic, handlerFailed, hostDiagnostic } from './watcher-table.js';
 import { createModelNames } from './model-names.js';
 import { createEpochModelName } from './epoch-model-name.js';
-import { clockReadingOf, createBucketScore } from './bucket-score.js';
-import { createSessionCall } from './session-call.js';
+import { autoHandoffEnabled } from '../../lib/auto-handoff/capability.js';
+import { calibrationEnabled, clockReadingOf } from '../../lib/auto-handoff/calibration.js';
+import { createBucketScore } from './bucket-score.js';
+import { createAuxCall, createSessionCall } from './session-call.js';
 import { createRpcHandler } from './rpc.js';
 import { CARRIER_EVIDENCE_SERVICE, CARRIER_PREFIX_SERVICE, CARRIER_SETTINGS_SERVICE, PI_AI_SERVICE } from './pi-ai-integration.js';
 import { createCarrierEvidence } from './carrier-evidence.js';
 import { carrierCacheDepsOf, createCarrierCacheSwitch } from './carrier-cache-switch.js';
 import { createGrammarSwitch } from './grammar-switch.js';
 import { createSignalHub } from './signal.js';
-import { createHandoffDelivery, createTools } from './tools.js';
+import { dshRuntimeOf } from './capability.js';
+import { createHandoffDelivery, createHandoffStaging, createTools } from './tools.js';
 import { createContinueCommand } from './continue.js';
 import { createEventReadTool } from './event-read.js';
-import { EVENT_READ_GUIDANCE, EVENT_READ_TOOL } from '../../lib/harness/dsh/event-read.js';
 import { createLoadCommand } from './load.js';
 import { autoEntryText, registerSkills } from './skills.js';
 import { innerModeProjection, createModeSelection, createModeInheritance, createModeAccess, isModeInput } from './inner-mode.js';
@@ -40,11 +42,10 @@ import { carrierPrefixOf } from '../../lib/inner-seal/carrier.js';
 import { CARRIER_TABLE } from '../../lib/harness/dsh/carrier-table.js';
 import { createPreparedHandoffGuard } from './prepared-handoff-guard.js';
 import { createReadGuard } from './read-guard.js';
-import { loadedTokenOf } from './handoff-text.js';
 import { readGitState } from '../../lib/inner-seal/git-state.js';
 import { createInnerMonitor } from './inner-monitor.js';
 import { heldInContext, innerMonitorProjection, createMonitorAccess, isMonitorInput } from './inner-monitor-read.js';
-import { WALLET_ALERT_RECORD_TYPE, walletAlertRecordOf } from '../../lib/harness/dsh/wallet-alert-record.js';
+import { WALLET_ALERT_RECORD_TYPE, walletAlertPayloadOf } from '../../lib/harness/dsh/wallet-alert-record.js';
 
 /** The services `applyHost` reads on `ctx` itself, which the plugin face injects. */
 export const HOST_INJECT = ['sessions', 'sessionQuery', 'tools', 'skills', 'llm'];
@@ -60,17 +61,17 @@ const SESSION_NOT_FOUND = 'SESSION_QUERY_SESSION_NOT_FOUND';
  * The agent tools answer each calling session from its watcher, `get_turn_skeleton` and `submit_turn_notes` capturing the rows of the current member of the log up to its first handoff frame (`memberRowInterval`, the same rows the history reads hold), `watcher_status` and `get_bucket_summary` any session the host has run or persisted, and the skills are registered from the `SKILL.md` files under `skillsDir`; with `connection` and `webServer` present, the `/session-watcher` RPC channel answers from the watcher table, and the `/api/session-watcher.events` route streams the id of each session whose entry changes state, applies a frame, has its readings changed over the channel or is announced by `session/created`, which signals whether or not the table already holds its entry.
  * Each model call is measured under the `llm` catalog name of its provider and model id once `llm.resolveModelInfo` has answered one, and under the id until then; a pair keeps the first name it resolves to until the plugin remounts. An `agent/pre-step` listener (`createEpochModelName`) holds a step whose session has no measured call in its open epoch until the name of the model the step captured is resolved or fails to resolve, so the call that fixes the Epoch Model is mapped under it. The plugin requires `llm`, and a re-provided `llm` remounts the whole host, as a re-provided `sessions` does.
  * With the `commands`, `workingDirectory`, `fs` and `agents` services present, the `/sw-load` command (`createLoadCommand`) is registered on their injection's child, which reads a session's turn boundary from `agents`, and with `tokenMeter` as well, the `/sw-continue` command (`createContinueCommand`) on its own injection's child; each leaves with any service its injection names. Both deliver through the one `createHandoffDelivery` over the table, the store and the title service, which titles the loading session when one is mounted, read the kept text with `readObserved` over their child's `fs` and the process's shared Working Tree (`nodeWorkingTree`, the one the watchers attribute against), resolve a session's directory through their child's `workingDirectory.get`, and build their messages and events from `commandKit`, the `CompactionId`, `compactCheckpointSource` and `createUserMessage` values, read only there, so a caller that mounts neither command omits it.
- * With `queryKit`, the `extractSessionEventText` value of `dsh-session-query` and the `HarnessError` value of `dsh-llm`, the `sw_event_read` tool (`createEventReadTool`) is registered beside the others and answers any session the caller's directory holds from `ctx.sessionQuery`, with no watcher, and refuses an event of the caller's own session that the monitor's projection names (`heldInContext`), refusing none while the monitor's access is unpublished; with the `systemPrompt` service as well, its injection's child registers the tool's guidance (`EVENT_READ_GUIDANCE`) as a system prompt section at the session query order, empty for a step whose tool set does not hold the tool.
- * With `innerKit`, the `appendPluginRecord` and `pluginRecordOf` values of `dsh-session`, the `AssistantStreamAccumulator`, `BlockAssembler`, `assembleAssistantStream`, `lastAssistantStreamChunk`, `errorChain` and `createUserMessage` values of `dsh-llm`, the `toolPairingBalancedBefore` and `toolPairingBalancedAfter` values of `dsh-compaction` and the `loads` value of `ai-json-repair`, which the seal (`createInnerSeal`) and its auxiliary call (`summarizeSlots`) take as their `kit` and the monitor's projection (`innerMonitorProjection`) and rows read through it, `assembleAssistantStream` the monitor's alone and `loads` the auxiliary call's alone, which recovers a summary reply whose JSON syntax fails, and the `sessionProjections`, `agents`, `fs`, `attachments` and `tokenMeter` services present, the inner compaction feature's one child registers the session mode's projection (`innerModeProjection`) and awaits it before it publishes anything: the mode access the channel's `inner-mode` and `inner-mode/select` read (`createModeAccess`) and the watcher table's frames read as well, so a session whose mode is on has the qualified prefix of its Source for its Rate Lamp budget and one whose mode is off or invalid counts every call; the frames and the selection keep to the synchronous read of the instances the host holds, while the page's `inner-mode` answers through the access's `display`, which gives a session the host holds no instance of the state of its stored log, read once and folded under the registered projection (`readStored`), a `session/event` listener that publishes a session's id on a mode record, `turn/start`, an attempt record, an inner-seal carrier or a message of a handoff load, an `agent/created` listener that gives a plain subagent its parent's mode (`createModeInheritance`), which the serial creation awaits before the child's first turn, and the seal's `agent/pre-step` listener, registered with `prepend`, which reads the held text it quotes through `readUnobserved` over the child's `fs` and the shared tree, the C ratio of the session's live watcher (`getStatus`) and the calibrated pair of its epoch model (`getEpochModel`), each none without a live watcher, `attributionOf` (`attributionReaderOf` over the store), with which its quote reads the Attribution Record the recall feed's gate asks for (`lib/inner-seal/recall-feed.js`), the session's state items through `readState`, the adapter over the child's `sessionProjections.snapshot(session, ['todos', 'subagentCatalog'])`, its `agents`, and the context's `workingDirectory` and `jobs` services where they are provided, and its git state through `readGit`, which reads it in the directory the `workingDirectory` service shows (`readGitState`), and reads the registry of calls in flight of the host's one `createInnerMonitor`, built over `innerKit.appendPluginRecord` and the hub's `publish` and shared with the calibration's call entry, so a change of that registry signals as well; the read guard's `tools/post-execute` and `tools/result` listeners (`createReadGuard`) answer a native `read` of lines the session's context holds with an error once it has run, and record the block that took effect, over the live watcher's surface view (`table.surfaceView`), the entries' event facts, the shared Working Tree and the child's `fs`. Once those stand it registers the monitor's projection the same way and builds the monitor access the channel's `inner-monitor` endpoints read (`createMonitorAccess`) over the projection's state, the registry's entries, the host's `readSession`, which an attempt's and a handoff's details and a clear's settlement read the log through, the store's next task of a handoff (`nextTaskOf`, over `getHandoff`), and `readStored`, which supplies one log snapshot and its folded monitor state for sessions without a held instance and, whether or not the session is held, for the current settlement, a settlement target and a settlement's pruned lines, each of which reads from one snapshot, and `attributionOf` (`attributionReaderOf` over the store), through which a settlement reads the Attribution Records the recall feed's gate asks for. A rejected mode registration fails the child and publishes none of them; a monitor registration or access that fails is one `inner_monitor_register` stderr line that leaves the monitor access unpublished, nothing retried, until the child mounts again, and takes back nothing the mode wired. The seal's listener also asks the gate of the wallet reminders (`createHandoffGate`) while the `autoHandoff` switch is on, which reads a session's pending reminder from the watcher table's event facts and so needs neither the monitor's projection nor its access, and goes on with the handoff a `HANDOFF` verdict starts: the handoff's entry, the text of `AUTO.md` beside the `sw-handoff` skill's `SKILL.md` under `skillsDir` (`autoEntryText`, read at each use), which registers no skill and no command. The seal's listener first tries to append each wallet reminder the watcher table still holds (`recordReminders`); a refused append is a diagnostic and the step goes on. Once the model has prepared the handoff behind that entry, the child's `agent/turn-stopping` listener continues it in the turn that reaches its stop point, which is not necessarily the turn that prepared it (`createAutoContinuation`, over `commandKit`'s values, the `deliver` and `readFile` of the commands, the child's token meter and the working directory service read at each use): at that stop point it loads the handoff, clears the surface and queues the load's messages and its follow-up behind what the agent's next-step inbox holds, so the turn's next step admits them natively on the cleared surface, and its `tools/pre-execute` listener, the guard of a prepared handoff (`createPreparedHandoffGuard`); a caller that passes no `commandKit` has neither listener, so no continuation. The child's disposer withdraws both accesses, its listeners leave with it, and the appearance and the withdrawal of the accesses each publish every session `ctx.sessions` lists. With `innerKit` and the `systemPrompt` service as well, a child of its own registers `STATE_GUIDANCE` as a system prompt section shown while `innerModeOn` holds for the step's agent's session. A caller that mounts no feature omits `innerKit`.
+ * With `queryKit`, the `extractSessionEventText` value of `dsh-session-query` and the `HarnessError` value of `dsh-llm`, the `sw_event_read` tool (`createEventReadTool`) is registered beside the others and answers any session the caller's directory holds from `ctx.sessionQuery`, with no watcher, and refuses an event of the caller's own session that the monitor's projection names (`heldInContext`), refusing none while the monitor's access is unpublished.
+ * With `innerKit`, the `appendPluginRecord` and `pluginRecordOf` values of `dsh-session-store`, the `AssistantStreamAccumulator`, `BlockAssembler`, `assembleAssistantStream`, `lastAssistantStreamChunk`, `errorChain` and `createUserMessage` values of `dsh-llm`, the `toolPairingBalancedBefore` and `toolPairingBalancedAfter` values of `dsh-compaction` and the `loads` value of `ai-json-repair`, which the seal (`createInnerSeal`) and its auxiliary call (`summarizeSlots`) take as their `kit` and the monitor's projection (`innerMonitorProjection`) and rows read through it, `assembleAssistantStream` the monitor's alone and `loads` the auxiliary call's alone, which recovers a summary reply whose JSON syntax fails, and the `sessionProjections`, `agents`, `fs`, `attachments` and `tokenMeter` services present, the inner compaction feature's one child registers the session mode's projection (`innerModeProjection`) and awaits it before it publishes anything: the mode access the channel's `inner-mode` and `inner-mode/select` read (`createModeAccess`) and the watcher table's frames read as well, so a session whose mode is on has the qualified prefix of its Source for its Rate Lamp budget and one whose mode is off or invalid counts every call; the frames and the selection keep to the synchronous read of the instances the host holds, while the page's `inner-mode` answers through the access's `display`, which gives a session the host holds no instance of the state of its stored log, read once and folded under the registered projection (`readStored`), a `session/event` listener that publishes a session's id on a mode record, `turn/start`, an attempt record, an inner-seal carrier or a message of a handoff load, an `agent/created` listener that gives a plain subagent its parent's mode (`createModeInheritance`), which the serial creation awaits before the child's first turn, and the seal's `agent/pre-step` listener, registered with `prepend`, which reads the held text it quotes through `readUnobserved` over the child's `fs` and the shared tree, the C ratio of the session's live watcher (`getStatus`) and the calibrated pair of its epoch model (`getEpochModel`), each none without a live watcher, `attributionOf` (`attributionReaderOf` over the store), with which its quote reads the Attribution Record the recall feed's gate asks for (`lib/inner-seal/recall-feed.js`), the session's state items through `readState`, the adapter over the child's `sessionProjections.snapshot(session, ['todos', 'subagentCatalog'])`, its `agents`, and the context's `jobs` service where provided; a snapshot that reports a failure leaves out the whole state block, and `readGit` supplies the git state, which reads it in the directory the `workingDirectory` service shows (`readGitState`), and reads the registry of calls in flight of the host's one `createInnerMonitor`, built over `innerKit.appendPluginRecord` and the hub's `publish` and shared with the calibration's call entry, so a change of that registry signals as well; the read guard's `tools/post-execute` and `tools/result` listeners (`createReadGuard`) answer a native `read` of lines the session's context holds with an error once it has run, and record the block that took effect, over the live watcher's surface view (`table.surfaceView`), the entries' event facts, the shared Working Tree and the child's `fs`. Once those stand it registers the monitor's projection the same way and builds the monitor access the channel's `inner-monitor` endpoints read (`createMonitorAccess`) over the projection's state, the registry's entries, the host's `readSession`, which an attempt's and a handoff's details and a clear's settlement read the log through, the store's next task of a handoff (`nextTaskOf`, over `getHandoff`), and `readStored`, which supplies one log snapshot and its folded monitor state for sessions without a held instance and, whether or not the session is held, for the current settlement, a settlement target and a settlement's pruned lines, each of which reads from one snapshot, and `attributionOf` (`attributionReaderOf` over the store), through which a settlement reads the Attribution Records the recall feed's gate asks for. A rejected mode registration fails the child and publishes none of them; a monitor registration or access that fails is one `inner_monitor_register` stderr line that leaves the monitor access unpublished, nothing retried, until the child mounts again, and takes back nothing the mode wired. The seal's listener also asks the gate of the wallet reminders (`createHandoffGate`) while the automatic handoff is on (the `autoHandoff` switch on and a `workingDirectory` service present, `autoHandoffEnabled`; the guard and the continuation below read the same value), which reads a session's pending reminder from the watcher table's handoff view and so needs neither the monitor's projection nor its access, and goes on with the handoff a `HANDOFF` verdict starts: the handoff's entry, the text of `AUTO.md` beside the `sw-handoff` skill's `SKILL.md` under `skillsDir` (`autoEntryText`, read at each use), which registers no skill and no command. The seal's listener first tries to append each wallet reminder the watcher table still holds (`recordReminders`); a refused append is a diagnostic and the step goes on. Once the model has prepared the handoff behind that entry, the child's `agent/turn-stopping` listener continues it in the turn that reaches its stop point, which is not necessarily the turn that prepared it (`createAutoContinuation`, over `commandKit`'s values, the `stage` and `commit` of `createHandoffStaging`, the two steps of a delivery over the table, the store and the title service, the `readFile` of the commands, the child's token meter and the working directory service read at each use): at that stop point it reads the handoff and the files it keeps, records the delivery, clears the surface and queues the load's messages and its follow-up behind what the agent's next-step inbox holds, so the turn's next step admits them natively on the cleared surface, and its `tools/pre-execute` listener, the guard of a prepared handoff (`createPreparedHandoffGuard`), which the delivery lifts; the table reads whether a handoff is delivered from the store (`deliveredOf`); a caller that passes no `commandKit` has neither listener, so no continuation. The child's disposer withdraws both accesses, its listeners leave with it, and the appearance and the withdrawal of the accesses each publish every session `ctx.sessions` lists. With `innerKit` and the `systemPrompt` service as well, a child of its own registers `STATE_GUIDANCE` as a system prompt section shown while `innerModeOn` holds for the step's agent's session. A caller that mounts no feature omits `innerKit`.
  * With `innerKit` the host writes the watcher table's committed wallet reminders to the native log of their live session, whether or not Inner Mode is on. SW Events reads these records, not a reconstruction of the wallet clock.
- * With `innerKit` the host also registers the resource score calibration's `agent/pre-step` listener (`createBucketScore`), apart from the inner mode and its child: it reads the calibration's effective switch at each step (`bucketScoreCalibration` of `readSettings()`, or `autoHandoff`, which counts it as on and leaves the saved value as it is, and which the two scoring tools read the same way), takes the stream values of `innerKit`, the watcher the step finds ready in the table and the epoch's seals with the readings the table took on either side of each (`epochProgress`; the host sets the table's `sealReading` to the clock's own reading), and the session's event facts (`eventFacts`), which tell it whether a handoff has paused the session, and signals through the hub a session whose tiers it changed. Its request goes through the host's auxiliary-call entry (`createSessionCall`) with the seal's summary requests, so the monitor lists it whatever the inner mode is.
+ * With `innerKit` the host also registers the resource score calibration's `agent/pre-step` listener (`createBucketScore`), apart from the inner mode and its child: it reads the calibration's effective switch at each step (`bucketScoreCalibration` of `readSettings()`, or `autoHandoff`, which counts it as on and leaves the saved value as it is, and which the two scoring tools read the same way), takes the stream values of `innerKit`, the watcher the step finds ready in the table and the epoch's seals with the readings the table took on either side of each (`epochProgress`; the host sets the table's `sealReading` to the clock's own reading), and the session's handoff view (`handoffView`), which tells it whether a handoff has paused the session, and signals through the hub a session whose tiers it changed. Its request goes through the host's auxiliary-call entry (`createSessionCall`) with the seal's summary requests, so the monitor lists it whatever the inner mode is.
  * `readSettings()` answers the user's current settings, `{ preset, reminderCadence, fallbackModel, inheritInSubagents, carrierResponsesBreakpoint, bucketScoreCalibration, autoHandoff }`, the Config's volatile values as the plugin face reads them: the seal reads the policy and the backup model once per quote, the plain-subagent inheritance reads whether to give a child its parent's mode as the child is created, and `CARRIER_SETTINGS_SERVICE` answers the Responses breakpoint switch from `carrierResponsesBreakpoint` (off where the caller passes no `readSettings`) each time the pi-ai entry asks, so a save changes the next read and the host keeps no copy. A caller that passes `innerKit` passes it too.
  * A route's cache lifetime is the retention its profile declares: the service of the opt-in pi-ai entry (`pi-ai-integration.js`, read through `ctx.get` at each use) answers it from the configuration it read at startup while the entry is mounted and serves, and the Settings service answers it otherwise, an entry that reports a failure included. The channel's `pi-ai/status` answers that service's `failure` cause, null while the entry is not mounted.
  * The host provides `CARRIER_EVIDENCE_SERVICE` (`carrier-evidence.js`), which the opt-in pi-ai entry's wrapped payload hook reports each serialization's closed result to, `CARRIER_SETTINGS_SERVICE`, which the entry asks whether the owner's Responses breakpoint switch is on, and `CARRIER_PREFIX_SERVICE`, which it asks at each call of the hook what a carrier opens with (`carrierPrefixOf` over the DSH wording table); the seal takes a scope of the evidence service around each summary request's stream, and the request's call record keeps what the scope held. The channel's `carrier-cache/status` and `carrier-cache/set` answer the owner alone from the one switch (`carrier-cache-switch.js`) the host builds over the `pluginManager`, `loader` and `llm` services and the pi-ai entry's service, each read at the call.
  * `carrierInstallTarget()` is the install target of the official carrier cache bundle (`carrier-cache-switch.js`), `{ spec, version }` or null; the plugin face gives the bundle's name at the version of its own `package.json`, and a composition that passes none leaves a profile without the bundle with no switch.
  * `turnNotesRoot` is the Turn Notes root.
  * `pruneArmValue` is the value of the prune arm's environment variable (`PRUNE_ARM_ENV`, `lib/inner-seal/prune-arm.js`) as `dsh/src/index.js` read it, `undefined` where the variable is unset; the host validates it where the inner child mounts and a caller that passes none runs the merged arm.
- * `surfaceKit` is `{ foldSurface, projections }`, the surface fold of `@deepseek-ai/dsh-session` and the message projections of the current session format, which `dsh/src/index.js` imports and injects: the watcher table's drivers take each session's surface facts through them (`createSurfaceFacts`), so a frame may carry only the facts of the surface, and a surface the fold cannot read leaves the session's view unknown; the table's compositions take the same kit for the views of a log prefix (`surfaceAt` of `composeWatcher`). A caller that passes none, a test host that mounts no feature, states no surface fact: every view is known and holds what the calls left.
+ * `surfaceKit` is `{ foldSurface, projections }`, the surface fold of `@deepseek-ai/dsh-session-store` and the message projections of the current session format, which `dsh/src/index.js` imports and injects: the watcher table's drivers take each session's surface facts through them (`createSurfaceFacts`), so a frame may carry only the facts of the surface, and a surface the fold cannot read leaves the session's view unknown; the table's compositions take the same kit for the views of a log prefix (`surfaceAt` of `composeWatcher`). A caller that passes none, a test host that mounts no feature, states no surface fact: every view is known and holds what the calls left.
  * `surfaceTrace` (SW_SURFACE_TRACE_V1, temporary) is true when the process was started with the probe's switch on (`dsh/src/index.js` reads it once); the table then writes the lines of `surface-trace.js`.
  * `symbols` is a symbol port every watcher takes the structure model of a file from, or absent: a port that loads the grammar a file's point needs when the point needs it (`load` and `loaded`) makes an entry whose frame waits for one apply once the load has ended. Absent, no watcher has a port, so every file is valued as one with no tree, and no entry waits.
  * A file whose tree the port cannot give when a watcher values or selects it, its grammar not loaded or failing to load or its extraction throwing, is valued and selected as a file with no tree, and each time is one stderr line of the session (`writeDiagnostic`); the entry goes on.
@@ -111,11 +112,8 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
     const { session, inheritedEventCount, events } = snapshot;
     return { state: events.reduce((state, event) => definition.apply(state, event), definition.init(session, inheritedEventCount)), events };
   };
-  // The one effective value of the calibration, for its listener, both scoring tools and the wallet's follow of a restamped budget: the user's saved switch, or the auto handoff, which needs the tiers it keeps scored and leaves the saved value as it is.
-  const bucketScoreEnabled = () => {
-    const settings = readSettings?.();
-    return settings?.bucketScoreCalibration === true || settings?.autoHandoff === true;
-  };
+  // The one effective value of the calibration (`calibrationEnabled`), for its listener, both scoring tools and the wallet's follow of a restamped budget.
+  const bucketScoreEnabled = () => calibrationEnabled(readSettings?.());
   // Async, so a synchronous throw from the service is a rejection the warm-up settles rather than a throw on the feed path (test/dsh.host.lifecycle.test.js `throws synchronously leaves the entry live`).
   const modelNames = createModelNames({ resolve: async (provider, id) => ctx.llm.resolveModelInfo(provider, id) });
   const workingTree = nodeWorkingTree();
@@ -136,9 +134,11 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
     // The calibration clock's own reading, on either side of each inner seal.
     sealReading: clockReadingOf,
     cacheTtlFor: route => cacheTtlForRetention(readCacheRetention(route)),
+    // Whether a handoff is delivered, as the Store holds it, for the handoff view's readiness: none for a token the Store has no row of.
+    deliveredOf: token => getStore().handoffDelivered(token),
     // A host that passes neither `symbols` nor `grammars` has no port, so every file is valued as one with no tree and no entry waits.
-    compose: ({ sessionId, cwd, cacheTtl, onSurface }) => composeWatcher({
-      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot, readSession, workingTree, symbols: grammars?.port ?? symbols, surfaceKit, onSurface,
+    compose: ({ sessionId, cwd, cacheTtl, onSurface, syncTo, surfaceBefore }) => composeWatcher({
+      sessionId, cwd, cacheTtl, syncTo, surfaceBefore, store: getStore(), turnNotesRoot, readSession, workingTree, symbols: grammars?.port ?? symbols, surfaceKit, onSurface,
       onDiagnostic: diagnostic => writeDiagnostic(sessionId, diagnostic), persistResourceScores: true,
       readWalletCadence: readSettings === undefined ? undefined : () => readSettings().reminderCadence,
       // The ledger is the one the table advances under this id; the switch is read at each restamp, and a debt taken stays when it turns off.
@@ -163,6 +163,8 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
   // The one production entry of the host's auxiliary calls and the monitor that records them as they go: the seal's summary requests and the calibration's request go through it, and a call added later does too, recorded whatever its caller.
   const monitor = innerKit === undefined ? null : createInnerMonitor({ appendPluginRecord: innerKit.appendPluginRecord, publish: hub.publish });
   const sessionCall = innerKit === undefined ? null : createSessionCall({ llm: ctx.llm, kit: innerKit, monitor, carrier: carrierEvidence, readSession });
+  // The shared policy's auxiliary-call port over that entry, which the gate and the calibration ask through; the seal's summary reads the entry's native answer and stays on it.
+  const auxCall = innerKit === undefined ? null : createAuxCall({ sessionCall, eventFacts: sessionId => table.eventFacts(sessionId), kit: innerKit });
   // It reads the epoch model after `next()`, so a boundary a listener inside it writes has cleared it by then.
   ctx.on('agent/pre-step', createEpochModelName({
     awaitsEpochModel: (sessionId) => {
@@ -172,27 +174,27 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
     warm: pairs => modelNames.warm(pairs),
   }));
   // The calibration stands apart from the inner mode: it reads the watcher the step finds ready and waits for no bootstrap, so it needs the stream values alone, which `innerKit` holds whether or not the mode's child mounts.
-  // The automatic handoff's switch, read at each use: the gate reads it before it asks and the seal again once a `HANDOFF` is back and before it adds the entry.
-  const autoHandoffEnabled = () => readSettings?.().autoHandoff === true;
+  // Whether the automatic handoff is on, read at each use: the user's switch with the capability the host has at that moment (`autoHandoffEnabled`). The gate reads it before it asks, the seal again once a `HANDOFF` is back and before it adds the entry, the guard of a prepared handoff before it refuses and the continuation before it loads.
+  const autoHandoffOn = () => autoHandoffEnabled(readSettings?.(), dshRuntimeOf(ctx.get('workingDirectory')));
   // The calibration listener.
   const bucketScore = innerKit === undefined ? null : createBucketScore({
     enabled: bucketScoreEnabled,
     innerModeOn,
     progressOf: sessionId => table.epochProgress(sessionId),
-    eventFacts: sessionId => table.eventFacts(sessionId),
-    sessionCall, kit: innerKit, publish: hub.publish,
+    handoffView: session => table.handoffView(session),
+    auxCall, kit: innerKit, publish: hub.publish,
   });
   if (bucketScore !== null) ctx.on('agent/pre-step', bucketScore);
 
   const guarded = (sessionId, body) => {
     try { body(); } catch (error) { writeDiagnostic(sessionId, handlerFailed(error)); }
   };
-  // Appends the wallet reminders the table holds for a session to its log, oldest first. A refused append stays with the table for the next call and, through `guarded`, is a diagnostic.
+  // Appends the wallet reminders the table holds for a session to its log, oldest first, each as the plugin record its neutral SW Record is carried by. A refused append stays with the table for the next call and, through `guarded`, is a diagnostic.
   const recordReminders = (sessionId) => {
     const session = ctx.sessions.get(sessionId);
     if (session === undefined) return;
-    table.recordReminders(sessionId, (reminder) => {
-      innerKit.appendPluginRecord(session, WALLET_ALERT_RECORD_TYPE, walletAlertRecordOf(reminder));
+    table.recordReminders(sessionId, (record) => {
+      innerKit.appendPluginRecord(session, WALLET_ALERT_RECORD_TYPE, walletAlertPayloadOf(record));
     });
   };
 
@@ -207,25 +209,22 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
     table.ensure(session);
     table.feed(session.id, event);
   }));
-  ctx.on('session/disposed', session => guarded(session.id, () => table.dispose(session.id)));
+  // The disposal settles once its entry is removed, which may be behind frames in flight, and rejects with a failed archival, the same diagnostic a throwing body writes.
+  ctx.on('session/disposed', session => guarded(session.id, () => {
+    table.dispose(session.id).catch(error => writeDiagnostic(session.id, handlerFailed(error)));
+  }));
   // Read at each call: a deployment without a title service mounts the host all the same, and titles nothing.
   const sessionTitle = () => ctx.get('sessionTitle');
-  for (const definition of createTools({ defineTool, table, store: getStore(), publish: hub.publish, resolvePersisted, bucketScoreEnabled })) ctx.tools.register(definition);
+  const resolveAgentName = (agent, name, signal) => ctx.get('subagents')?.resolveName(agent, name, signal);
+  for (const definition of createTools({ defineTool, table, store: getStore(), publish: hub.publish, resolvePersisted, resolveAgentName, bucketScoreEnabled })) ctx.tools.register(definition);
   // The monitor's answer of whether an event is in a session's context whole, published with the monitor's access and withdrawn with it; the event read asks it at each call and refuses nothing while it is unpublished.
   let heldOf = null;
   // The event read answers from the session query service alone, so it stands outside the watcher table and every gate the other tools wait on; a caller without `queryKit` mounts none.
   if (queryKit !== undefined) {
     ctx.tools.register(createEventReadTool({ defineTool, ctx, ...queryKit, heldInContext: (sessionId, seq) => heldOf?.(sessionId, seq) === true }));
-    // The section is an effect of the child, so the callback returns nothing.
-    ctx.inject(['systemPrompt'], (child) => {
-      child.systemPrompt.section({
-        name: `tool:${EVENT_READ_TOOL}`,
-        order: child.systemPrompt.getSectionOrder('TOOL_SESSION_QUERY'),
-        text: ({ scope, toolSet }) => (ctx.tools.get(EVENT_READ_TOOL, scope, toolSet) === undefined ? '' : EVENT_READ_GUIDANCE),
-      });
-    });
   }
   const deliver = createHandoffDelivery({ table, store: getStore(), sessionTitle });
+  const { stage, commit } = createHandoffStaging({ table, store: getStore(), sessionTitle });
   registerSkills(ctx, { skillsDir });
   // The kept text of a load, read from the shared tree and recorded as the agent's observation through the `fs` of the child that registers the command.
   const readFileThrough = fs => (agent, key, ranges, signal) => readObserved({
@@ -236,20 +235,23 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
     fs, tree: workingTree, key, ranges, fileBytes: ATTRIBUTION_LIMITS.fileBytes, signal,
   });
   // The inner seal's read of a session's state, the DSH adapter of the carrier's state items: the cut and, for each item, a read of its value, none for an item whose source the host does not hold (an unregistered unit, a service that is not provided).
-  // The todo list and the subagent catalog come from one synchronous snapshot, whose cut is the block's; a snapshot that throws fails the whole read, which the seal reports once and answers with no state block. The services are read at each use, so an absent one leaves its item unavailable.
+  // The todo list and subagent catalog share one snapshot and its cut. A failed snapshot can contain older values; fail the whole read so the seal reports it and omits the state block.
   const stateOf = ({ sessionProjections, agents }) => (session) => {
-    const { asOfSeq, values } = sessionProjections.snapshot(session, ['todos', 'subagentCatalog']);
+    const snapshot = sessionProjections.snapshot(session, ['todos', 'subagentCatalog']);
+    if (Object.hasOwn(snapshot, 'error')) throw snapshot.error;
+    const { asOfSeq, values } = snapshot;
     const projected = (key, valueOf = value => value) => (Object.hasOwn(values, key) ? () => valueOf(values[key]) : undefined);
-    const workingDirectory = ctx.get('workingDirectory');
     const jobs = ctx.get('jobs');
+    const subagents = ctx.get('subagents');
     return {
       asOfSeq,
       items: {
-        workingDirectory: workingDirectory === undefined ? undefined : () => workingDirectory.get(session),
-        // The children `list_agents` shows, those it marks running.
-        subagents: projected('subagentCatalog', catalog => catalog
-          .filter(({ id, mode }) => mode === 'continuable' && agents.get(id)?.status === 'running')
-          .map(({ id, label }) => ({ id, label }))),
+        subagents: projected('subagentCatalog', catalog => catalog.flatMap(({ id, label, mode }) => {
+          const agent = mode === 'continuable' ? agents.get(id) : undefined;
+          if (agent?.status !== 'running') return [];
+          const name = subagents?.namesOf(agent).self ?? id;
+          return [name === id ? { id, label } : { id, label, name }];
+        })),
         jobs: jobs === undefined ? undefined : () => jobs.list(session.id)
           .filter(({ status }) => status === 'running' || status === 'stopping')
           .map(({ id, label }) => ({ id, label })),
@@ -257,7 +259,7 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
       },
     };
   };
-  // The seal's read of the git state in the directory the session's working directory item shows; it takes an await, so it is not among `stateOf`'s synchronous reads. None where the host holds no working directory service; a directory that cannot be read rejects.
+  // Git state reads the Session's directory asynchronously. Without the working directory service there is no Git state; a directory that cannot be read rejects.
   const gitStateOf = async (session, signal) => {
     const workingDirectory = ctx.get('workingDirectory');
     return workingDirectory === undefined ? null : readGitState({ cwd: workingDirectory.get(session), signal });
@@ -320,8 +322,8 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
       child.on('agent/created', async (payload) => {
         try { await inherit(payload); } catch (error) { writeDiagnostic(payload.agent.session.id, handlerFailed(error)); }
       });
-      // The gate over a session's pending wallet reminder, which the seal's listener asks (`createInnerSeal`); the reminder is read from the table's event facts, so the monitor's projection has no part in it.
-      const gate = createHandoffGate({ enabled: autoHandoffEnabled, eventFacts: table.eventFacts, sourceCalls: table.sourceCalls, sessionCall, kit: innerKit });
+      // The gate over a session's pending wallet reminder, which the seal's listener asks (`createInnerSeal`); the reminder is read from the table's handoff view, so the monitor's projection has no part in it.
+      const gate = createHandoffGate({ enabled: autoHandoffOn, handoffView: session => table.handoffView(session), auxCall, sourceCalls: table.sourceCalls, kit: innerKit });
       // The prune arm's variable (`lib/inner-seal/prune-arm.js` says what it selects) arrives as `pruneArmValue`, which `dsh/src/index.js` reads once from the process environment, so a later export reaches no running host. A supplied value outside `PRUNE_ARM_SETTINGS`, an empty string included, is read as unset beside one `prune_arm_invalid` line per inner-child mount.
       const pruneSetting = PRUNE_ARM_SETTINGS.includes(pruneArmValue) ? pruneArmValue : undefined;
       if (pruneArmValue !== undefined && pruneSetting === undefined) {
@@ -330,6 +332,7 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
       // Prepended, so the seal runs ahead of every other pre-step listener, a stock compaction's included, and they read the sealed surface.
       child.on('agent/pre-step', createInnerSeal({
         readMode: session => handle.stateOf(session),
+        handoffView: session => table.handoffView(session),
         eventFacts: sessionId => table.eventFacts(sessionId),
         readSession,
         surfaceView: sessionId => table.surfaceView(sessionId),
@@ -344,25 +347,24 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
         formalTiersOf,
         attributionOf,
         readSettings,
-        attachments: child.attachments, meter: child.tokenMeter, kit: innerKit, sessionCall, gate, autoHandoffEnabled,
+        attachments: child.attachments, meter: child.tokenMeter, kit: innerKit, sessionCall, gate, autoHandoffEnabled: autoHandoffOn,
         recordReminders: sessionId => guarded(sessionId, () => recordReminders(sessionId)),
         autoEntryText: () => autoEntryText({ skillsDir }), pruneSetting,
       }), { prepend: true });
       // The continuation of a ready handoff over the command kit's DSH values, which a caller that mounts neither command omits with it.
-      // It runs at the stop point of the turn that reaches it, not necessarily the one that prepared the handoff, so the clear lands ahead of the next step's native admission and the context producers that dedupe against the surface read the cleared one. The load reads the session's working directory once its delivery is made, so the service is taken here, ahead of any delivery: a host that holds none at the stop point begins no continuation, and the turn closes as it would.
+      // It runs at the stop point of the turn that reaches it, not necessarily the one that prepared the handoff, so the clear lands ahead of the next step's native admission and the context producers that dedupe against the surface read the cleared one. The load reads the session's working directory after the handoff is staged and before its delivery is recorded, so the service is taken here, ahead of the load: a host that holds none at the stop point begins no continuation, and the turn closes as it would.
       if (commandKit !== undefined) {
         child.on('agent/turn-stopping', async (payload) => {
+          // The service the load reads is the one present at the stop point; with none the switch is off and nothing reads it.
           const directory = ctx.get('workingDirectory');
-          if (directory === undefined) return;
           await createAutoContinuation({
-            eventFacts: sessionId => table.eventFacts(sessionId), enabled: autoHandoffEnabled, deliver, readFile: readFileThrough(child.fs), kit: commandKit, meter: child.tokenMeter,
+            handoffView: session => table.handoffView(session), enabled: autoHandoffOn, stage, commit, readFile: readFileThrough(child.fs), kit: commandKit, meter: child.tokenMeter,
             cwdOf: session => directory.get(session),
           })(payload);
         });
-        // Active only where the continuation can run, which is the switch on and the working directory service present.
         child.on('tools/pre-execute', createPreparedHandoffGuard({
-          eventFacts: sessionId => table.eventFacts(sessionId),
-          active: () => autoHandoffEnabled() && ctx.get('workingDirectory') !== undefined,
+          handoffView: session => table.handoffView(session),
+          active: autoHandoffOn,
         }));
       }
       // A native `read` of lines the session's context holds word for word is answered with an error after it has run, and the block is recorded as the result stands.
@@ -399,7 +401,7 @@ export function applyHost(ctx, { storePath, turnNotesRoot, defineTool, skillsDir
             const lineage = fromHandoff({ store: getStore(), handoffId });
             if (lineage.length === 0) return [];
             return newestMemberBlocks(await selectLoadPage({
-              store: getStore(), lineage, dialogueSource: createDshDialogueSource({ readSession }), dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
+              store: getStore(), lineage, dialogueSource: createDshDialogueSource({ readSession }), dialogueProjection: createDshDialogueProjection(),
             }));
           },
         });

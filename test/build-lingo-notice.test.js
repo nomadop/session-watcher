@@ -1,6 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -34,6 +34,12 @@ describe('the bundle that holds the compiled Lingo is shipped with a NOTICE of i
   it('a bundle that does not bundle it gets none', async () => {
     await bundle('without', 'export const answer = 42;');
     assert.ok(!existsSync(join(dir, 'without', 'NOTICE')));
+  });
+
+  it('the NOTICE of a directory names every bundle in it that holds the grouping', async () => {
+    const grouping = `export { groupTopics } from ${JSON.stringify(join(ROOT, 'lib', 'topic-grouping.js'))};`;
+    for (const name of ['first.js', 'second.js']) await bundle('pair', grouping, { outfile: join(dir, 'pair', name) });
+    assert.match(readFileSync(join(dir, 'pair', 'NOTICE'), 'utf8'), /^The code of Carrot2 bundled in first\.js and second\.js is under this license:$/m);
   });
 
   it('a build the plugin cannot read the inputs of fails instead of shipping no NOTICE', async () => {

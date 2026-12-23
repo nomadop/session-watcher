@@ -60,13 +60,13 @@ Claude Code session
 
 ## Session Lifecycle
 
-### 1. Hook (session-start)
+### 1. Mod (session start)
 
-Claude Code fires a hook on startup, resume, clear, or compact. The hook discovers the running server, hands it the transcript path, and injects any pending handoff tokens into the session context.
+Claude Code loads the plugin's Mod, which starts a watcher process of its own for the session, registers the model's tools and the `/sw-load` and `/sw-continue` commands, and speaks to the process over its pipes.
 
 ### 2. Server bootstrap
 
-The MCP entrypoint starts a watcher instance, an HTTP server on a loopback port, and writes a discovery file so that hooks and the statusline can locate it. The server lifecycle is tied to the Claude Code process.
+The watcher process starts a watcher instance and an HTTP server on a loopback port, and lives no longer than the Mod that started it.
 
 On resume (or any fresh process start with an existing transcript), the watcher reconstructs its state by re-reading the transcript from byte zero — rebuilding the full call history, measurement state, and segment boundaries from the file and from the file attribution stored when each call was first observed, through the same interpretation the live path uses. This is how per-call time series data survives a process restart without a stored copy of the series itself.
 
@@ -88,24 +88,23 @@ On boundary: finalize settlement, archive the segment for history, and reset all
 
 ### 5. Session rotation
 
-When Claude Code restarts within a grace window, the hook sends the new session-id. The server archives the current segment, switches to the new transcript, and updates its discovery file.
+When Claude Code switches session (`/clear`, an in-process `/resume`, a continuation into a handoff), the Mod gives its watcher process the new session id. The process archives the current segment and switches to the new transcript.
 
 ### 6. Shutdown
 
-On termination or idle timeout: stop timers, close connections, archive the final segment, and remove the discovery file. Segment archival persists profile summaries to SQLite — enough to reconstruct cross-segment trends but not the full per-call time series, which lives only in the current process memory.
+The watcher process ends when its pipe to the Mod closes or it is terminated: it stops its timers, closes connections, archives the open segment and releases the session's lock. A standalone `node server.js` also shuts down on an idle timeout and removes its state file. Segment archival persists profile summaries to SQLite — enough to reconstruct cross-segment trends but not the full per-call time series, which lives only in the current process memory.
 
 ## Handoff
 
 When a session ends, the agent can package its working context for the next session. The handoff mechanism bridges the gap between `/clear` (which destroys in-memory context) and the new session (which starts empty).
 
-1. The agent scores what the next task needs — each file at a tier that decides how much of it the handoff keeps, each skill kept or not — guided by the per-path token weights from B. It writes a structured summary (current state and intent, not history) and submits the package, which keeps what those scores give. The server persists this package on its own; nothing about the conversation is selected automatically.
+1. Tiers decide what the handoff keeps: each file's tier how much of it, each skill's whether it is kept. The periodic calibration, on by default, sets them; where it is off, the agent scores what the next task needs, guided by the per-path token weights from B. The agent writes a structured summary (current state and intent, not history) and submits the package, which keeps what the tiers in force give. The server persists this package on its own; nothing about the conversation is selected automatically.
 
-2. On `/clear`, the session-start hook fires for the new session. The hook queries persistent storage, finds the undelivered handoff for this project, and injects a reminder into the session context containing the load token, age, and task preview. The load skill reads this reminder and initiates the restore flow.
+2. After `/clear`, `/sw-load <token>` takes the handoff into the new session. Without the token, run `/sw-load` and pick a handoff from the list: that fills the prompt, and the next Enter loads it. `/sw-continue` and the automatic handoff start the next context themselves and load the session's own handoff into it.
 
-3. The load skill extracts the token from the injected reminder, retrieves the handoff package, and reads the kept paths range by range: each entry is a path with the line ranges its tier selected, and an entry without line ranges is skipped and listed so the agent reads it only when a step needs it. As these files are read, they flow through the normal pipeline — fold processes them, and the lines each result holds, matched against the file on disk, are added to B — so the baseline naturally rebuilds to reflect the carried context. The response also carries a page of the history notes behind the handoff — the newest blocks up to a fixed budget, each a stretch of the session log with the user's messages in it and the note written for it — and, where older blocks remain, an `older:` line giving the range that reads them. Before the notes sits a section of the handoff's keywords where it has any, the topics its lineage settled that no file holds, as the titles of a directory whose folders `history_topics` opens. Beside that page it carries the lineage itself: the headlines of the newest lineage members behind the handoff within a fixed budget, the older ones collapsed into runs marked `omitted`, so a successor sees the chain it inherits and not only the session immediately before it. The read tools go further into that same history: `history_notes` reads the next blocks, `history_grep` searches a literal that occurs verbatim in the log or the notes, or every literal of a keyword topic of the handoff given as `topic`, `history_locate` finds the blocks that mention a remembered term, and `history_topics` opens a folder of the topic directory or finds topics by words; `lineage_headlines` reads the headlines of an omitted run. Each resolves the lineage from the handoff this session loaded, so none of them takes a lineage identifier.
+3. The load retrieves the handoff package and reads the kept paths range by range: each entry is a path with the line ranges its tier selected, and an entry without line ranges is skipped and listed so the agent reads it only when a step needs it. As the text of these files enters the session, it flows through the normal pipeline — fold processes them, and the lines each result holds, matched against the file on disk, are added to B — so the baseline naturally rebuilds to reflect the carried context. The response also carries a page of the history notes behind the handoff — the newest blocks up to a fixed budget, each a stretch of the session log with the user's messages in it and the note written for it — and, where older blocks remain, an `older:` line giving the range that reads them. Before the notes sits a section of the handoff's keywords where it has any, the topics its lineage settled that no file holds, as the titles of a directory whose folders `history_topics` opens. Beside that page it carries the lineage itself: the headlines of the newest lineage members behind the handoff within a fixed budget, the older ones collapsed into runs marked `omitted`, so a successor sees the chain it inherits and not only the session immediately before it. The read tools go further into that same history: `history_notes` reads the next blocks, `history_grep` searches a literal that occurs verbatim in the log or the notes, or every literal of a keyword topic of the handoff given as `topic`, `history_locate` finds the blocks that mention a remembered term, and `history_topics` opens a folder of the topic directory or finds topics by words; `lineage_headlines` reads the headlines of an omitted run. Each resolves the lineage from the handoff this session loaded, so none of them takes a lineage identifier.
 
 **Why this works**
 
 - **B recovers from disk state, not snapshots.** The handoff carries path references, not cached token counts. If a file was deleted or changed since prepare, B reflects reality — stale entries do not inflate the baseline.
-- **Hook injection eliminates manual token passing.** The user does not need to remember or copy a token. The hook discovers and injects it; the agent picks it up on the first interaction.
 - **Turn notes preserve trajectory without bulk.** Rather than predicting which blocks of the context will matter later, the notes the agent wrote for the epoch's blocks are kept, and the newest are delivered as a page under a fixed token budget. What does not fit stays reachable through the read tools instead of being guessed at up front, and what the segment settled that no file holds can be named as keywords, which are kept as topics of the project and which the load page lists as a directory for the handoffs of its lineage, so the handoff package stays small without discarding the trail that led to it.

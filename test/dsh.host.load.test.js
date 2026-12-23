@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { LOAD_MESSAGE_KIND } from '../lib/harness/dsh/load-message.js';
-import { NOT_FRESH, loadedText } from '../dsh/src/load.js';
+import { loadedText } from '../dsh/src/load.js';
+import { NOT_FRESH } from '../lib/auto-handoff/load-plan.js';
 import { nodeWorkingTree } from '../dsh/src/composition.js';
 import { fakeSessionTitle } from './helpers/dsh-fake-context.js';
 import { dshCallLog, readResultText } from './helpers/attribution-fixtures.js';
@@ -155,10 +156,11 @@ const REFUSED = [
     seed: () => seedPending({ loadToken: 'sw-corrupt', pathsToKeep: 'not json' }),
     rawInput: 'sw-corrupt',
     text: 'Loading failed: corrupt_handoff',
+    unclaimed: 'sw-corrupt',
   },
 ];
 
-for (const { title, seed = () => {}, rawInput, text } of REFUSED) {
+for (const { title, seed = () => {}, rawInput, text, unclaimed } of REFUSED) {
   test(`${title} answers its text, and nothing is appended, injected, flushed or woken`, async () => {
     const { ctx, session, commands } = mountLoad();
     await settled();
@@ -169,6 +171,11 @@ for (const { title, seed = () => {}, rawInput, text } of REFUSED) {
     assert.deepEqual(await load(commands, agent, { rawInput }), failure(text));
     assert.deepEqual(log, ['maintenance', 'settled']);
     assert.deepEqual([session.appended, agent.injected, agent.woken, ctx.sessions.flushed], [[], [], [], []]);
+    if (unclaimed !== undefined) {
+      const row = getStore().getHandoffByToken(unclaimed);
+      assert.deepEqual([row.deliveredAt, row.deliveredSessionId], [null, null], 'the failed load claimed nothing');
+      assert.equal(getStore().findLatestDeliveryInSession(SESSION_ID), null, 'and left no handoff_load');
+    }
   });
 }
 

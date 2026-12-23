@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, mkdtempSync, cpSync, rmSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -28,29 +28,27 @@ test('plugin: .claude-plugin/marketplace.json declares this plugin', () => {
   assert.ok(entry, 'session-watcher listed in plugins');
 });
 
-test('plugin: plugin.json declares session-watcher MCP server with exec form', () => {
-  const p = join(ROOT, '.claude-plugin', 'plugin.json');
-  assert.ok(existsSync(p), 'plugin.json exists');
-  const m = JSON.parse(readFileSync(p, 'utf8'));
-  const srv = m.mcpServers?.['session-watcher'];
-  assert.ok(srv, 'session-watcher server declared');
-  assert.equal(srv.command, 'node');
-  assert.ok(Array.isArray(srv.args), 'args is an array');
-  assert.ok(srv.args[0].includes('dist/index.js'), 'args[0] points to dist/index.js');
+// The host hands `register` the manifest's default where nothing is saved.
+test('plugin: with nothing saved the periodic calibration is on and the automatic handoff off', () => {
+  const { userConfig } = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+  assert.equal(userConfig.bucketScoreCalibration.default, true);
+  assert.equal(userConfig.autoHandoff.default, false);
 });
 
-test('plugin: hooks/hooks.json uses exec form for SessionStart', () => {
-  const p = join(ROOT, 'hooks', 'hooks.json');
-  assert.ok(existsSync(p), 'hooks/hooks.json exists');
-  const m = JSON.parse(readFileSync(p, 'utf8'));
-  // SessionStart
-  const ss = m.hooks.SessionStart[0].hooks[0];
-  assert.equal(ss.type, 'command');
-  assert.equal(ss.command, 'node');
-  assert.ok(Array.isArray(ss.args), 'SessionStart hook uses exec form (args array)');
-  assert.ok(ss.args[0].includes('dist/hooks/session-start-entry.js'));
-  // Stop hook retired (2026-07-18) — gate + backstop now run in reader path
-  assert.equal(m.hooks.Stop, undefined, 'Stop hook must not be registered');
+test('plugin: plugin.json declares no MCP server, the Mod registering the tools', () => {
+  const m = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+  assert.equal(m.mcpServers, undefined);
+});
+
+test('plugin: hooks/hooks.json loads the built Mod and declares no command hook', () => {
+  const m = JSON.parse(readFileSync(join(ROOT, 'hooks', 'hooks.json'), 'utf8'));
+  assert.deepEqual(m.modules, ['../dist/hooks/register.js']);
+  assert.equal(m.hooks, undefined);
+});
+
+// The host refuses `$.command.register` for a name a skill of the plugin has, and then registers none of the Mod's commands.
+test('plugin: skills/ holds no sw-load, the command the Mod registers', () => {
+  assert.ok(!existsSync(join(ROOT, 'skills', 'sw-load')));
 });
 
 test('plugin: version consistency across plugin.json and package.json', () => {
@@ -61,11 +59,9 @@ test('plugin: version consistency across plugin.json and package.json', () => {
 
 test('plugin: dist/ contains bundled entry points', () => {
   assert.ok(existsSync(join(ROOT, 'dist', 'index.js')), 'dist/index.js exists');
-  assert.ok(existsSync(join(ROOT, 'dist', 'hooks', 'session-start-entry.js')), 'dist/hooks/session-start-entry.js exists');
-  assert.ok(existsSync(join(ROOT, 'dist', 'hooks', 'session-start.js')), 'dist/hooks/session-start.js exists');
-  // warn.js retired (2026-07-18) — Stop hook removed
+  assert.ok(existsSync(join(ROOT, 'dist', 'hooks', 'register.js')), 'dist/hooks/register.js exists');
+  assert.ok(existsSync(join(ROOT, 'dist', 'owner.js')), 'dist/owner.js exists');
   assert.ok(existsSync(join(ROOT, 'dist', 'public', 'index.html')), 'dist/public/index.html exists');
-  assert.ok(existsSync(join(ROOT, 'dist', 'statusline.js')), 'dist/statusline.js exists');
 });
 
 test('plugin: dist bundles are self-contained (no unbundled external imports)', () => {
@@ -90,9 +86,14 @@ test('plugin: dist bundles are self-contained (no unbundled external imports)', 
       CLAUDE_CODE_SESSION_ID: 'bundle-probe',
       SW_NO_OPEN: '1',
     };
-    for (const rel of ['index.js', 'hooks/session-start.js']) {
-      const bundlePath = join(tmp, 'dist', rel);
-      const result = spawnSync(process.execPath, [bundlePath], { timeout: 3000, encoding: 'utf8', env });
+    // The Mod is imported, the host running it as a module and not as a process.
+    const entries = {
+      'index.js': [join(tmp, 'dist', 'index.js')],
+      'owner.js': [join(tmp, 'dist', 'owner.js')],
+      'hooks/register.js': ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(join(tmp, 'dist', 'hooks', 'register.js')).href)});`],
+    };
+    for (const [rel, args] of Object.entries(entries)) {
+      const result = spawnSync(process.execPath, args, { timeout: 3000, encoding: 'utf8', env });
       // A spawn that never reached module load proves nothing, so an absent stderr must not pass by
       // default: the only tolerated failure is the timeout that killing a live server produces.
       assert.ok(

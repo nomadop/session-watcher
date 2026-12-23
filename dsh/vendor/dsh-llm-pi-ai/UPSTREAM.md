@@ -4,27 +4,30 @@ A temporary copy of the bootstrap of the DeepSeek Harness plugin `@deepseek-ai/d
 
 ## Source
 
-- Repository `deepseek-harness`, commit `66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db`, package version `0.2.2-rc.1`, path `packages/llm/llm-pi-ai/src/`.
+- Repository `deepseek-harness`, commit `bb6cdc38265d7e445b9ae6e18ff025cc918a9b87`, package version `0.3.0-rc.1`, path `packages/llm/llm-pi-ai/src/`. The commit id is the one the `v0.3.0-rc.1` source archive records in its header; the tree this copy was taken from carries no `.git`. `v0.3.0-rc.4` (commit `22a53e17f6b4c38096bfa655da76c46f2f9887b3`, package version `0.3.0-rc.4`) holds the same `src/` but for one documentation link in `catalog.ts`, so one copy serves both and `rc.1` is the floor.
 - License: MIT, `LICENSE` here is the repository's copy. The package ships `dist/` only, so the `pi-ai-index.js` build step in `scripts/build.js` carries this file's text into `dsh/dist/pi-ai-index.js`, which the build mirrors as `dsh/carrier-cache/dist/pi-ai-index.js`: the companion bundle package ships the same compiled file, so the notice reaches both packages.
-- Local tests ran against the checkout's installed `@earendil-works/pi-ai` `1.3.0`, its pnpm-patched build, and that checkout's built libraries; the vendored `provider-data.generated.ts` is the snapshot that commit generated for that SDK.
+- The vendored `provider-data.generated.ts` is the snapshot that commit generated for the `@earendil-works/pi-ai` it pins, `1.9.0`; the published packages of `rc.1` and `rc.4` resolve `1.10.0`, which the copy is run against unpatched.
 
 ## Scope
 
 Copied under `src/` with upstream's names: `auth.ts`, `catalog.ts`, `config.ts`, `discovery.ts`, `index.ts`, `login.ts`, `models.ts`, `provider.ts`, `provider-data.ts`, `provider-data.generated.ts`, `types.ts`. These are the modules the plugin's bootstrap, profile resolution, credential bridge, directory, discovery and sign-in flows need and the package does not export.
 
-Not copied: `adapter.ts`, `context.ts`, `replay.ts` and `stream.ts`. The request path is the installed package's public `PiAiAdapter`, so conversion, replay and streaming are the Harness's own.
+Not copied: `adapter.ts`, `context.ts`, `replay.ts`, `stream.ts`, `image-policy.ts` and `prefix-binding.ts`. The request path is the installed package's public `PiAiAdapter`, so conversion, replay, streaming, image policy and prefix binding are the Harness's own.
+
+Not copied either: `registry.ts` and `provider-row.ts`, the provider rows of `@deepseek-ai/dsh-llm-pi-ai/provider`. A provider row injects the `piAiProviders` service, which only the original adapter's `apply` provides, so a row stays unmounted while the original row is off and the entry serves the stock `providers` dictionary alone. `config.ts` still holds the row schema as upstream wrote it; nothing here reads it.
 
 ## Local deltas
 
 Each delta is a place where `src/` differs from the commit above; nothing else differs.
 
 - `src/index.ts`, the entry's identity: `PiAiAdapter` is imported from `@deepseek-ai/dsh-llm-pi-ai` and its two re-exports are dropped; `name` is `llm-pi-ai-carrier-cache`; `apply(ctx, config)` is `bootstrap(ctx, config, decorateProfiles)`, which passes each resolved profile map through `decorateProfiles` once, where it is memoized by the raw snapshot, so the adapter's snapshot identity stays stable.
+- `src/index.ts`, no provider rows: the module doc's provider-row paragraph, the `ProviderRowConfig` and registry type re-exports, the `rows` parameter of `directoryEntries`, `routesInEffect` and the `PiAiProviderRegistry` that ends `apply` are absent, and `profiles()` is the memoized dictionary alone. Its credential seam (`normalizeApiKey`, `INVALID_CREDENTIAL_CODE`: a named reference that resolves blank or malformed fails the request and never falls back, one that is not stored fails with `MISSING_CREDENTIAL`) and `onThinkingOmitted` are upstream's.
 - `src/catalog.ts`, `src/config.ts`, the compat gate: the `openai-responses` compat gate offers `supportsExplicitPromptCacheMode`, which the shared Responses gate withholds, and the profile schema carries the field. The Azure and Codex protocols keep the withheld gate. The carrier cache point does not need the declaration: while the owner's Responses breakpoint switch is on, `lib/llm-adapter/carrier-point.js` writes the breakpoint and the options that go with it into the payload of a request that gets one, whatever the route declares, and while it is off no breakpoint is written, a declaring route keeping the request pi-ai writes for such a route. The delta stays so a profile that already declares the field keeps loading, and the tests' declaring routes (`test/helpers/dsh-pi-ai-child.js`, which take the serializer's own options for a declaring route as the oracle of the breakpoint's companion options) need it; it can go once no profile declares the field and those tests take their oracle from a catalog model that declares it natively.
 - `src/index.ts`, the registration evidence: `bootstrap` answers `{ registeredRoutes() }`, the routes the registry accepted for the adapter as of its last registration or swap that returned, `[]` while the plugin is dormant. It has one reader, `dsh/src/pi-ai-index.js`, which offers it as `PI_AI_SERVICE.routes` (`dsh/src/pi-ai-integration.js`), the evidence `dsh/src/carrier-cache-switch.js` confirms a takeover from. Retiring the delta needs another source for that member, with the same meaning, in the entry that replaces this copy.
 
 ## Updating
 
-Copy the files again from the new commit, re-apply each local delta above, and run `test/dsh.pi-ai-carrier-cache.test.js` with `SW_DSH_CHECKOUT` set to that checkout. A change to `PiAiAdapterOptions` or to what `resolveProfiles` returns is what breaks the bootstrap. A change of the compiled adapter artifact, whatever source it comes from, calls for a version review of `dsh/carrier-cache/package.json` (the bundle's `./pi-ai` export carries the artifact, and an installed bundle updates only to a newer version); a change of the packages the entry imports calls for the bundle's `peerDependencies` to follow them.
+Copy the files again from the new commit, re-apply each local delta above, and run `test/dsh.pi-ai-carrier-cache.test.js` with `SW_DSH_CHECKOUT` set to a checkout of the host that new commit belongs to. A change to `PiAiAdapterOptions` or to what `resolveProfiles` returns is what breaks the bootstrap. A change of the compiled adapter artifact, whatever source it comes from, calls for a version review of `dsh/carrier-cache/package.json` (the bundle's `./pi-ai` export carries the artifact, and an installed bundle updates only to a newer version); a change of the packages the entry imports calls for the bundle's `peerDependencies` to follow them.
 
 ## Removing
 

@@ -1,12 +1,14 @@
-// The Claude Code owner's symbol grammars over its own host (`createServer`) and the real Claude Code composition: the owner loads a grammar when a point of its Source needs one, and a frame that waits for it is applied whole once it is loaded, with nothing of the frame in sight before. The first frame lands before anything is published, a tick that finds a frame waiting is dropped, not queued, a rotation takes its place behind the frame, a grammar that cannot be loaded leaves the frame applied, the file valued as one with no tree and the owner going on, and an owner that has stopped applies nothing.
+// The Claude Code owner's symbol grammars over its own host (`createServer`) and the real Claude Code composition: the owner loads a grammar when a point of its Source needs one, and a frame that waits for it is applied whole once it is loaded, with nothing of the frame in sight before. The first frame lands before anything is published, a tick that finds a frame waiting is dropped, not queued, a switch of session takes its place behind the frame and behind the switch before it, a grammar that cannot be loaded leaves the frame applied, the file valued as one with no tree and the owner going on, and an owner that has stopped applies nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { composeForTranscript } from './helpers/server-boot.js';
 import { gatedPort } from './helpers/gated-port.js';
+import { until } from './helpers/owner-pipe.js';
 import { CLAUDE_ASCII_PER_TOKEN, claudeCodeGrammarSource, FIRST_STOCK, grammarCounts } from './helpers/grammar-fixture.js';
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
@@ -103,7 +105,7 @@ test('a live frame that waits for a grammar is applied whole when it is loaded, 
   assert.equal(watcher.getHistory().length, 3, 'the rows the dropped tick left are read by the next one');
 });
 
-test('a rotation requested while a frame waits for a grammar is applied behind that frame', async (t) => {
+test('a switch asked for while a frame waits for a grammar runs behind that frame', async (t) => {
   const box = sandbox(t, 'sid-rotate');
   writeFileSync(box.transcriptPath, box.call);
   const port = gatedPort();
@@ -115,19 +117,54 @@ test('a rotation requested while a frame waits for a grammar is applied behind t
 
   const newPath = join(box.projectsRoot, 'sid-next.jsonl');
   writeFileSync(newPath, box.call);
-  const rotation = handle.doRotation('sid-next', newPath);
-  assert.ok(rotation instanceof Promise, 'the rotation takes its place behind the frame');
-  assert.equal(handle.currentSessionId(), 'sid-rotate');
+  const switching = handle.rebind('sid-next', newPath);
+  await settled();
+  assert.equal(handle.currentSessionId(), 'sid-rotate', 'the old session is bound until the frame has landed');
 
   port.release();
-  assert.deepEqual(await rotation, { ok: true, old_session_id: 'sid-rotate', new_session_id: 'sid-next', url: null });
+  assert.deepEqual(await switching, { ok: true, old_session_id: 'sid-rotate', new_session_id: 'sid-next', url: null });
   assert.equal(handle.currentSessionId(), 'sid-next');
-  assert.equal(store.getProfileSegments('sid-rotate').length, 1, 'the old session\'s segment was archived by the rotation');
+  assert.equal(store.getProfileSegments('sid-rotate').length, 1, 'the old session\'s segment was archived by the switch');
   const held = store._db.prepare('SELECT path FROM profile_paths WHERE session_id = ?').all('sid-rotate').map(row => row.path);
-  assert.deepEqual(held, [box.file], 'and it holds the file of the frame that landed ahead of the rotation');
+  assert.deepEqual(held, [box.file], 'and it holds the file of the frame that landed ahead of the switch');
 });
 
-test('a grammar that cannot be loaded for a live frame is no owner fatal: the frame is applied, the file valued as one with no tree and the load reported, and an owner that has stopped applies nothing of a frame that waited', async (t) => {
+test('a switch asked for while another still disposes of the old session runs after it, and moves on from the session that one bound', async (t) => {
+  const box = sandbox(t, 'sid-a');
+  writeFileSync(box.transcriptPath, box.call);
+  const port = gatedPort();
+  const { handle, binding, store, pump } = boot(t, box, 'sid-a', { symbols: port });
+  await handle.started;
+  await new Promise(resolve => handle.server.listen(0, '127.0.0.1', resolve));
+  let received = 0;
+  handle.server.on('request', () => { received += 1; });
+  const rotate = async (id) => {
+    const path = join(box.projectsRoot, `${id}.jsonl`);
+    writeFileSync(path, box.call);
+    const res = await fetch(`http://127.0.0.1:${handle.server.address().port}/api/rotate`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session_id: id, transcript_path: path }),
+    });
+    const { url: _url, ...body } = await res.json();
+    return body;
+  };
+  appendFileSync(box.transcriptPath, box.result + box.point);
+  assert.ok(pump() instanceof Promise, 'precondition: a frame of the bound session waits for its grammar');
+
+  const first = rotate('sid-b');
+  await until(() => received === 1, 'the first switch');
+  const second = rotate('sid-c');
+  await until(() => received === 2, 'the second switch');
+  await sleep(50);
+  assert.equal(binding.current().sessionId, 'sid-a', 'precondition: the first switch still waits for the frame');
+
+  port.release();
+  assert.deepEqual(await first, { ok: true, old_session_id: 'sid-a', new_session_id: 'sid-b' });
+  assert.deepEqual(await second, { ok: true, old_session_id: 'sid-b', new_session_id: 'sid-c' });
+  assert.equal(binding.current().sessionId, 'sid-c');
+  assert.deepEqual(['sid-a', 'sid-b', 'sid-c'].map(id => store.getProfileSegments(id).length), [1, 1, 0], 'both sessions left were disposed of, and only the last stays');
+});
+
+test('a grammar that cannot be loaded for a live frame is no owner fatal: the frame is applied, the file valued as one with no tree and the load reported, and a session disposed with the owner takes nothing of a frame that waited', async (t) => {
   const box = sandbox(t, 'sid-unloadable');
   writeFileSync(box.transcriptPath, box.call);
   const fatals = [];
@@ -155,11 +192,13 @@ test('a grammar that cannot be loaded for a live frame is no owner fatal: the fr
   const second = gatedPort();
   const stopped = boot(t, box2, 'sid-stopped', { symbols: second });
   await stopped.handle.started;
+  const stoppedWatcher = stopped.watcher;
   appendFileSync(box2.transcriptPath, box2.result + box2.point);
   const dropped = stopped.pump();
   stopped.handle.stopTimers();
+  stopped.binding.disposeAll();
   second.release();
   await dropped;
-  assert.equal(stopped.watcher.getHistory().length, 1, 'the frame is not applied after the owner stopped');
+  assert.equal(stoppedWatcher.getHistory().length, 1, 'the frame is not applied once the session is disposed');
   assert.equal(stopped.store.recallAttribution('sid-stopped', 't1'), null);
 });

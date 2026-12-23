@@ -60,10 +60,9 @@ async function loaded(body, extra = {}) {
 }
 
 function fakes() {
-  const useAnchoredPosition = () => null;
   const useDismissOnOutsidePointer = () => {};
   const createPortal = node => node;
-  return createDock({ useAnchoredPosition, useDismissOnOutsidePointer, createPortal });
+  return createDock({ useDismissOnOutsidePointer, createPortal });
 }
 
 function stubDocument(t) {
@@ -131,7 +130,7 @@ async function controls({ pricing, cRatioSource = 'table' }) {
  * A stand-in for React's commit of `DockView`, which has no DOM here: each `render(props)` server-renders the dock with `useEffect` and `useRef` recorded, then runs the effects whose dependencies changed (the previous cleanup first), as React does after a commit.
  * The pill and the panel are `focus()` spies bound to the first two refs, so the focus the dock moves is observable; `press(key)` delivers a `keydown` to the listeners the open dock holds on `document`.
  */
-function player(t, { placed = false } = {}) {
+function player(t) {
   stubDocument(t);
   const listeners = new Set();
   globalThis.document.addEventListener = (type, listener) => { if (type === 'keydown') listeners.add(listener); };
@@ -140,14 +139,12 @@ function player(t, { placed = false } = {}) {
   const nodes = [{ name: 'pill' }, { name: 'panel' }].map(node => ({ ...node, focus: () => focused.push(node.name) }));
   const refs = [];
   const slots = [];
-  const view = { placed };
   const panels = [];
-  const { DockView } = createDock({ useAnchoredPosition: () => (view.placed ? { left: 1, top: 2 } : null), useDismissOnOutsidePointer: () => {}, createPortal: (node) => { panels.push(node); return node; } });
+  const { DockView } = createDock({ useDismissOnOutsidePointer: () => {}, createPortal: (node) => { panels.push(node); return node; } });
   return {
     focused,
     panels,
     nodes,
-    view,
     render(props) {
       const pending = [];
       const { useEffect, useRef } = React;
@@ -313,7 +310,7 @@ test('a write answered after the popover closed changes nothing: the next openin
 test('a popover opened before the status names a model sends no read; the model arriving sends one, and a later status neither reads again, clears the draft nor moves focus', async (t) => {
   const { request, calls } = fakeRequest({ 'GET /api/pricing': DEFAULT_PAYLOAD });
   const pricing = createPricing({ request });
-  const p = player(t, { placed: true });
+  const p = player(t);
   const live = (model, status = {}) => ({ result: liveResult({ model, ...status }), pricing, open: true });
   p.render({ result: { kind: 'state', state: 'bootstrapping' }, pricing, open: true });
   p.render(live(''));
@@ -328,7 +325,7 @@ test('a popover opened before the status names a model sends no read; the model 
   assert.deepEqual(calls.map(call => call.key), ['GET /api/pricing'], 'neither a status update nor another model name reads');
   assert.equal(pricing.getSnapshot().read, '1', 'and the draft stays');
   assert.equal(pricing.getSnapshot().data, DEFAULT_PAYLOAD);
-  assert.deepEqual(p.focused, ['panel'], 'the panel took focus once placed, and the model arriving or changing does not take it again');
+  assert.deepEqual(p.focused, ['panel'], 'the panel took focus on opening, and the model arriving or changing does not take it again');
   p.render({ result: liveResult(), pricing, open: false });
   p.render({ result: liveResult({ model: 'glm-5.3' }), pricing, open: false });
   assert.deepEqual(calls.map(call => call.key), ['GET /api/pricing'], 'a closed popover reads never');
@@ -820,15 +817,14 @@ test('the inputs and the buttons are wired to the controller: typing, the preset
 
 // --- the popover and the readings ---
 
-test('an open popover is a named dialog the script can focus, and takes focus once placed: a hidden panel cannot, so not before, and not again on a later render', (t) => {
+test('the named dialog takes focus when opened and not again on a later render', (t) => {
   const p = player(t);
   const result = liveResult();
+  p.render({ result, open: false, pricing: idle() });
+  assert.deepEqual(p.focused, []);
   const html = p.render({ result, open: true, pricing: idle() });
   const dialog = /<div [^>]*role="dialog"[^>]*>/.exec(html)[0];
   assert.ok(dialog.includes('tabindex="-1"') && dialog.includes('aria-label="Session Watcher readings"'), dialog);
-  assert.deepEqual(p.focused, []);
-  p.view.placed = true;
-  p.render({ result, open: true, pricing: idle() });
   assert.deepEqual(p.focused, ['panel']);
   p.render({ result: liveResult({ cRatioSource: 'saved' }), open: true, pricing: idle() });
   assert.deepEqual(p.focused, ['panel']);
@@ -837,7 +833,7 @@ test('an open popover is a named dialog the script can focus, and takes focus on
 });
 
 test('Escape closes the popover and, once it has closed, puts focus back on the pill; a close that did not come from Escape leaves focus where the user put it', (t) => {
-  const p = player(t, { placed: true });
+  const p = player(t);
   const closes = [];
   const props = { result: liveResult(), pricing: idle(), onOpenChange: value => closes.push(value) };
   p.render({ ...props, open: true });

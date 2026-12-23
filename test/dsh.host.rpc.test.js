@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 import { applyHost } from '../dsh/src/host.js';
 import { createRpcHandler } from '../dsh/src/rpc.js';
+import { createRequest } from '../dsh/src/client/context.js';
+import { mount as mountPricingChip } from '../public/elements/pricingChip.js';
+import { pricingSourceLabel } from '../public/lib/pricingHelpers.js';
 import { PI_AI_SERVICE } from '../dsh/src/pi-ai-integration.js';
 import { LOCAL_CARRIER_BUNDLE, OFFICIAL_CARRIER_BUNDLE } from '../dsh/src/carrier-cache-switch.js';
 import { getStore, closeStoreGlobal } from '../lib/store.js';
@@ -35,11 +38,11 @@ import {
   modeKit, monitorKit, compactStreamOf, newSession, fakeAgents, forkSeedOf, sessionQueryError, sessionHeader,
   INHERITING_SETTINGS,
 } from './helpers/dsh-mode-kit.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 import { item, prunedAway, source, wrote } from './helpers/surface-frames.js';
 import { MIXED_ACTIVITY, PRUNED_FILE, REPO, mixedLog } from './helpers/dsh-settlement.js';
 import { realReadSession } from './helpers/dsh-real-session.js';
-const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+import { installDocument } from './helpers/fake-dom.js';
+const dialogueProjection = createDshDialogueProjection();
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
 // The code the session service rejects a read of an id it neither holds nor lists with.
@@ -188,9 +191,10 @@ test('every listed endpoint answers a live session with the value its express ro
   assert.notEqual(longRow.cRatio, modelPolicyFor(CLAUDE_MODEL, DEFAULT_CACHE_TTL).cRatio, 'the rows price apart');
   assert.equal(watcher.getEpochModel(), CLAUDE_MODEL);
   const priced = await call(handler, 'pricing', { sessionId });
-  assert.deepEqual(priced, live(pricingResponse({
-    model: CLAUDE_MODEL, saved: loadPricingOverride(CLAUDE_MODEL), policy: longRow, cacheTtl: LONG_CACHE_TTL,
-  })));
+  assert.deepEqual(priced, live({
+    ...pricingResponse({ model: CLAUDE_MODEL, saved: loadPricingOverride(CLAUDE_MODEL), policy: longRow, cacheTtl: LONG_CACHE_TTL }),
+    session_id: sessionId,
+  }));
   assert.equal(priced.value.payload.ttl, LONG_CACHE_TTL, 'the lifetime the entry declared is the one to look the price up under');
   assert.equal(priced.value.payload.effective.source, 'table');
   ctx.dispose();
@@ -325,9 +329,14 @@ test('a pricing write under one session\'s epoch model restamps every live watch
   const proRow = modelPolicyFor(PRO_MODEL, DEFAULT_CACHE_TTL).cRatio;
   const flashRow = modelPolicyFor(FLASH_MODEL, DEFAULT_CACHE_TTL).cRatio;
   assert.deepEqual(await Promise.all(ids.map(priceOf)), [[proRow, 'table'], [proRow, 'table'], [flashRow, 'table']]);
+  // A write answers what a read would right after it, naming the session that wrote.
+  const answerTo = sessionId => liveReply({
+    ...pricingResponse({ model: PRO_MODEL, saved: loadPricingOverride(PRO_MODEL), policy: modelPolicyFor(PRO_MODEL, DEFAULT_CACHE_TTL), cacheTtl: DEFAULT_CACHE_TTL }),
+    session_id: sessionId,
+  });
 
   const saved = await call(handler, 'pricing/save', { sessionId: 's-pro-a', readPrice: 1, writePrice: 7 });
-  assert.equal(saved.ok, true);
+  assert.deepEqual(saved, answerTo('s-pro-a'));
   assert.equal(saved.value.payload.effective.source, 'saved');
   assert.equal(saved.value.payload.ttl, DEFAULT_CACHE_TTL, 'a session whose route declared nothing is looked up under the default lifetime');
   assert.deepEqual(await Promise.all(ids.map(priceOf)), [[7, 'saved'], [7, 'saved'], [flashRow, 'table']]);
@@ -337,11 +346,44 @@ test('a pricing write under one session\'s epoch model restamps every live watch
   assert.deepEqual(await priceOf('s-pro-late'), [7, 'saved'], 'a watcher composed after the write resolves the override');
 
   const deleted = await call(handler, 'pricing/delete', { sessionId: 's-pro-b' });
-  assert.equal(deleted.ok, true);
+  assert.deepEqual(deleted, answerTo('s-pro-b'));
   assert.equal(deleted.value.payload.effective.source, 'table');
   assert.deepEqual(await Promise.all(['s-pro-a', 's-pro-b', 's-pro-late', 's-flash'].map(priceOf)),
     [[proRow, 'table'], [proRow, 'table'], [proRow, 'table'], [flashRow, 'table']]);
   assert.equal(table.get('s-pro-a').watcher.getStatus().cRatio, proRow);
+  ctx.dispose();
+});
+
+test('the dashboard\'s pricing chip shows, saves and resets a DSH session\'s prices over the real RPC answers', async (t) => {
+  const sessionId = 's-pro';
+  const { ctx, handler } = mountHost({ sessions: [fakeSession({ id: sessionId })], snapshots: { [sessionId]: logUnder({ model: PRO_MODEL }) } });
+  await settled();
+  installDocument(t);
+  const root = document.createElement('div');
+  const request = createRequest((endpoint, payload) => call(handler, endpoint, { ...payload, sessionId }));
+  const chip = mountPricingChip(root, { request, transport: { refresh() {} } });
+  const at = name => root.querySelector(`.sw-pricing-${name}`);
+  const shows = source => at('chip-label').innerHTML.endsWith(`write · ${pricingSourceLabel(source, PRO_MODEL)}`);
+  const tableSource = modelPolicyFor(PRO_MODEL, DEFAULT_CACHE_TTL).cRatioSource;
+  // The page's snapshot lands before the chip's first read is answered.
+  chip.update({ bucketData: (await call(handler, 'buckets', { sessionId })).value.payload });
+  await settled();
+  assert.ok(shows(tableSource), at('chip-label').innerHTML);
+  await at('chip').click();
+
+  at('read').value = '1';
+  at('write').value = '7';
+  at('read').dispatch('input');
+  await at('save').click();
+  assert.equal(at('save').textContent, '✓ Saved');
+  assert.ok(shows('saved'), at('chip-label').innerHTML);
+  assert.equal(loadPricingOverride(PRO_MODEL).writePrice, 7);
+
+  await at('reset').click();
+  assert.equal(loadPricingOverride(PRO_MODEL), null);
+  assert.ok(shows(tableSource), at('chip-label').innerHTML);
+  assert.equal(at('write').value, '', 'the form shows the table prices again');
+  assert.equal(at('error').style.display, 'none');
   ctx.dispose();
 });
 
@@ -981,7 +1023,7 @@ test('a session the host stores answers its handoffs and their detail over the c
   }]);
   // The payload the load would have sent: the production payload over the same store and the same logs the host reads.
   const sent = await loadedHandoffPayload({ found: true, handoff_id: handoffId, load_token: 'amber-falcon', created_at: priorEvents.at(-1).time, summary: 'the summary as sent', paths_to_keep: ['/repo/src/a.js'] }, {
-    store: getStore(), historyNotesBuilder: buildLoadPage, dialogueSource: createDshDialogueSource({ readSession }), dialogueProjection: createDshDialogueProjection({ loadedTokenOf }),
+    store: getStore(), historyNotesBuilder: buildLoadPage, dialogueSource: createDshDialogueSource({ readSession }), dialogueProjection: createDshDialogueProjection(),
     notice: createDshTurnRecovery().notice,
   });
   const ask = userMessage({ text: 'please work' });

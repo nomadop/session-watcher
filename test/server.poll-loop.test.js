@@ -43,8 +43,8 @@ test('with pollIntervalMs 0 and a readable Source, bootstrap applies one replay 
   const record = JSON.parse(readFileSync(published.path, 'utf8'));
   assert.equal(record.transcriptPath, transcriptPath);
   assert.deepEqual(Object.keys(record).sort(),
-    ['clientPid', 'pid', 'port', 'sessionId', 'startedAt', 'transcriptPath'],
-    'the discovery record is exactly the six retained fields');
+    ['pid', 'port', 'sessionId', 'startedAt', 'transcriptPath'],
+    'the discovery record is exactly the retained fields');
 });
 
 // ── 2. Listen-time discovery creation failure ────────────────────────────────
@@ -141,7 +141,7 @@ test('a snapshot write failure does not stop later ticks', async (t) => {
 
 // ── 5. An installed-driver no-frame tick ─────────────────────────────────────
 
-test('a no-frame tick updates the poll timestamp, advances Rate Lamp, and applies no frame', async (t) => {
+test('a no-frame tick updates the poll timestamp and applies no frame', async (t) => {
   _resetRateLampManagerForTest();
   _setServerTestClock(null);
   t.after(() => { _setServerTestClock(null); _resetRateLampManagerForTest(); });
@@ -308,9 +308,7 @@ test('the owner’s terminal close reports its diagnostics through the same sink
   t.after(() => composed.teardown());
   composed.store.archiveSegmentTelemetry = () => ({ status: 'failed_retryable' });
 
-  const result = composed.handle.closeCurrentSegment();
-  assert.ok(result.diagnostics.some(entry => entry.code === 'segment_telemetry_persist_failed'),
-    'precondition: the close produced the retryable-telemetry diagnostic');
+  composed.binding.disposeAll();
   assert.equal(lines.filter(line => line.includes('segment_telemetry_persist_failed')).length, 1,
     `the close wrote it once; saw ${JSON.stringify(lines)}`);
 });

@@ -25,7 +25,7 @@ Stands watch over long-running agent sessions: hands off in time, never rewrites
 
 A model's next step depends on what is in front of it: the state it is in and the evidence it holds. So whatever is taken out of a long session, the session should end up in a state it could have reached anyway, as if it had simply read less.
 
-Session Watcher keeps a long-running coding-agent session going on that rule. Where a compactor rewrites the context in place, Session Watcher restarts it: when carrying the context costs more than rebuilding it, the session hands itself off, clears its context and carries on with the same task in the same session, keeping the files the next step needs. The clear deletes nothing from the session log, and the agent can page, search and read earlier turns back along the handoff chain.
+Session Watcher keeps a long-running coding-agent session going on that rule. Where a compactor rewrites the context in place, Session Watcher restarts it: when carrying the context costs more than rebuilding it, the session hands itself off and carries on with the same task in a fresh context, keeping the files the next step needs. A handoff deletes nothing from the session log, and the agent can page, search and read earlier turns back along the handoff chain.
 
 <img src="dsh/assets/monitor-handoff.en.webp" alt="The SW Events tab of a DSH session: alerts, handoff checks and a handoff on the left, the files the segment holds on the right" width="820">
 
@@ -46,10 +46,10 @@ Then turn on **Automatic handoff** under Settings → Session Watcher → Remind
 | Host | Watch | Handoff by command | Automatic handoff | Inner compaction |
 |------|-------|--------------------|-------------------|------------------|
 | [DeepSeek Harness](dsh/README.en.md) | ✅ | ✅ | ✅ | experimental |
-| [Claude Code](claude-code/README.md) | ✅ | ✅ | planned | — |
+| [Claude Code](claude-code/README.md) | ✅ | ✅ | ✅ | — |
 | pi | next | | | |
 
-On Claude Code it watches and hands off by command today ([install](claude-code/README.md#install)); automatic handoff is planned there.
+On Claude Code it watches and hands off by command, or by itself once **Automatic handoff** is turned on in `/config`, in the terminal ([install](claude-code/README.md#install)).
 
 ## Why it quotes no savings multiple
 
@@ -118,7 +118,6 @@ A host is added by writing a harness for it under `lib/harness/<agent>/`; [`lib/
 
 ## Where it is going
 
-- Automatic handoff on Claude Code.
 - pi as the next host.
 - Summaries that are nothing but the log, and handoff notes that are nothing but the index.
 - Each layer usable on its own, inner compaction included once it leaves the experimental switch.
@@ -126,9 +125,8 @@ A host is added by writing a harness for it under `lib/harness/<agent>/`; [`lib/
 ## Privacy
 
 - No remote telemetry.
-- What the agent sends to its model provider is the host's usual traffic; on DSH that includes handoff text and the summary and scoring requests of the features you switch on.
-- Transcripts are read locally and never uploaded.
-- Files a transcript names are read locally to attribute tool output to their lines; their content stays in memory and is never uploaded.
+- Measurement reads transcripts, and the files they name, locally, to attribute tool output to their lines.
+- Handoff content and kept file text enter the host's normal model requests. Enabled features can make extra model requests.
 - Local aggregate usage and handoff records are stored under `~/.session-watcher`.
 - No transcript prose or file contents are stored in telemetry.
 - Each tool call's file attribution is stored with its session as paths, line numbers, character counts and a hash of each line, plus the name of the tool or command that made the call (for a shell command, also its main argument) — no file contents.

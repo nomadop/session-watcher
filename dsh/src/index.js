@@ -1,10 +1,10 @@
-// dsh/src/index.js — the Cordis plugin face of the session watcher: the one module that imports a DSH package, declaring the user's compaction settings as the plugin's Config and binding them, the production paths, `defineTool`, the `commandKit` values, the `innerKit` values and the `surfaceKit` values into `applyHost`: the `foldSurface` of `@deepseek-ai/dsh-session` and the message projections of `@deepseek-ai/dsh-session-format-catalog/message-projections`, with which the host folds the surface of a log.
+// dsh/src/index.js — the Cordis plugin face of the session watcher: the one module that imports a DSH package, declaring the user's compaction settings as the plugin's Config and binding them, the production paths, `defineTool`, the `commandKit` values, the `innerKit` values and the `surfaceKit` values into `applyHost`: the `foldSurface` of `@deepseek-ai/dsh-session-store` and the message projections of `@deepseek-ai/dsh-session-format-catalog/message-projections`, with which the host folds the surface of a log.
 import { fileURLToPath } from 'node:url';
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction';
 import { AssistantStreamAccumulator, BlockAssembler, HarnessError, assembleAssistantStream, createUserMessage, errorChain, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm';
-import { appendPluginRecord, foldSurface, pluginRecordOf } from '@deepseek-ai/dsh-session';
 import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections';
 import { extractSessionEventText } from '@deepseek-ai/dsh-session-query';
+import { appendPluginRecord, foldSurface, pluginRecordOf } from '@deepseek-ai/dsh-session-store';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import z from '@deepseek-ai/schemastery';
 import { loads } from 'ai-json-repair';
@@ -30,7 +30,7 @@ export const inject = HOST_INJECT;
 /**
  * The user's settings, the one authority of their names, values and defaults: every field is volatile, so DSH's settings page and Loader write it in place and the running references answer the saved value at the next read, with no restart.
  * `showCompactionOption` is read by the settings page and the new-session switch alone; the host reads the others.
- * `bucketScoreCalibration` is the global switch of the resource score calibration (`bucket-score.js`), off until saved on and independent of the inner mode.
+ * `bucketScoreCalibration` is the global switch of the resource score calibration (`calibrationEnabled` in `lib/auto-handoff/calibration.js`), on until saved off and independent of the inner mode.
  * `autoHandoff` is the switch of the automatic handoff, off until saved on: while it is on the calibration counts as on whatever `bucketScoreCalibration` holds, which the save never rewrites, so the saved calibration value stands again once it is off.
  * A route is exactly `{ provider, model }`, null while none is chosen; a policy is one of the presets the quote prices.
  * `reminderCadence` is one of the cadences of the wallet reminders (`lib/wallet-cadence.js`), balanced until saved otherwise; a save changes the cadence of the Context Epochs that lock one afterwards, and a locked epoch keeps its own.
@@ -43,7 +43,7 @@ export const Config = z.object({
   summaryFallbackModel: z.object({ provider: z.string().min(1).required(), model: z.string().min(1).required() }).default(null).volatile(),
   subagentsInheritCompaction: z.boolean().default(false).volatile(),
   carrierResponsesBreakpoint: z.boolean().default(false).volatile(),
-  bucketScoreCalibration: z.boolean().default(false).volatile(),
+  bucketScoreCalibration: z.boolean().default(true).volatile(),
   autoHandoff: z.boolean().default(false).volatile(),
 });
 

@@ -630,6 +630,7 @@ export function mount(root, ctx) {
     collapsedOverrides: new Map(),   // dir id → bool (user fold toggles)
     sectionCollapsed: { system: false, paths: false, output: true }, // section-level fold
     prevSegment: null,
+    prevSession: null,
     bDefault: 0,                     // the formal baseline of the data the tree was built from
     lastGoodBucketData: null,        // last non-null bd — fallback for transient failures
     _bodyTips: [],                   // tooltip elements appended to ctx.overlayRoot (for cleanup)
@@ -1283,12 +1284,14 @@ export function mount(root, ctx) {
       state.lastGoodBucketData = bd;
     }
 
-    // 2. Segment-change GC
+    // 2. Segment or session change GC: a draft is of one segment of one session.
     const currentSegment = snapshot?.status?.segment ?? bd.segment ?? null;
-    if (currentSegment !== state.prevSegment) {
+    const currentSession = bd.session_id ?? null;
+    if (currentSegment !== state.prevSegment || currentSession !== state.prevSession) {
       state.draft.clear();
       state.collapsedOverrides.clear();
       state.prevSegment = currentSegment;
+      state.prevSession = currentSession;
       dispatchPreview(true); // clear ghost
     }
 
@@ -1407,6 +1410,7 @@ export function mount(root, ctx) {
   applyBtn.addEventListener('click', async () => {
     if (applyBtn.disabled) return;
     const scores = scoresOf(state.tree, state.draft);
+    const session = state.prevSession;
     applyBtn.disabled = true;
     applyBtn.textContent = 'Applying…';
     let applied = false;
@@ -1414,17 +1418,18 @@ export function mount(root, ctx) {
       const res = await ctx.request('/api/user-overrides', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scores }),
+        body: JSON.stringify({ scores, ...(session !== null && { session_id: session }) }),
       });
       applied = res.ok;
     } catch (e) {
       console.error('[score apply]', e);
     }
-    if (applied) {
+    if (!applied) {
+      showApplyNotice('Scores were not applied');
+    } else if (session === state.prevSession) {
+      // A success that comes after the panel has left the session says nothing of the draft it holds now.
       state.draft.clear();
       dispatchPreview(true);
-    } else {
-      showApplyNotice('Scores were not applied');
     }
     applyBtn.textContent = 'Apply';
     render();

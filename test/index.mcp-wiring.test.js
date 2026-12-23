@@ -37,11 +37,18 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { userMessage, assistantObservation, usage, ts } from './helpers/transcript-fixtures.js';
 import { ccCallLog, ccReadResultText } from './helpers/attribution-fixtures.js';
+import {
+  APPLY_SCORES_WORDS, BUCKET_SUMMARY_WORDS, HISTORY_GREP_WORDS, HISTORY_LOCATE_WORDS, HISTORY_NOTES_WORDS, HISTORY_RANGE_WORDS,
+  HISTORY_TOPICS_WORDS, KEYWORDS_WORDS, LINEAGE_HEADLINES_WORDS, PREPARE_HANDOFF_WORDS, SCORE_CANDIDATES_WORDS, SUBMIT_TURN_NOTES_WORDS,
+  TURN_SKELETON_WORDS, WATCHER_STATUS_WORDS,
+} from '../lib/model-tool-words.js';
 import { scoreCandidatesText, statusDigest } from '../lib/wire.js';
+import { createTools } from '../dsh/src/tools.js';
 import { HISTORY_QUERY_MESSAGE, NO_HANDOFF_MESSAGE, TOPICS_EXCLUSIVE_MESSAGE, folderNotFoundMessage, queryFolderNotFoundMessage, topicNotFoundMessage } from '../lib/turn-tool-recovery.js';
 import { NO_TOPIC_LINE } from '../lib/history-render.js';
-import { KEYWORD_REASONS, KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
+import { KEYWORD_REASONS } from '../lib/handoff-keywords.js';
 import { partsOfLine, rowsOfText, tiersOfText } from './helpers/resource-list-text.js';
+import { BUILT_MOD, MOD, modHost } from './helpers/cc-mod-host.js';
 
 const INDEX_JS = join(dirname(fileURLToPath(import.meta.url)), '..', 'index.js');
 
@@ -162,6 +169,52 @@ describe('index.js entrypoint wiring, over a real MCP stdio session', { timeout:
   test('the tool list is exactly the set the entrypoint guard registers', async () => {
     const { tools } = await client.listTools(undefined, { timeout: REQUEST_TIMEOUT_MS });
     assert.deepEqual(tools.map(({ name }) => name).sort(), [...EXPECTED_TOOLS].sort());
+  });
+
+  test('each model tool both hosts register describes itself and its parameters by the one shared text', async () => {
+    const WORDS = {
+      watcher_status: WATCHER_STATUS_WORDS,
+      get_bucket_summary: BUCKET_SUMMARY_WORDS,
+      get_score_candidates: SCORE_CANDIDATES_WORDS,
+      apply_scores: APPLY_SCORES_WORDS,
+      prepare_handoff: PREPARE_HANDOFF_WORDS,
+      get_turn_skeleton: TURN_SKELETON_WORDS,
+      submit_turn_notes: SUBMIT_TURN_NOTES_WORDS,
+      history_notes: { ...HISTORY_NOTES_WORDS, range: HISTORY_RANGE_WORDS },
+      history_grep: { ...HISTORY_GREP_WORDS, range: HISTORY_RANGE_WORDS },
+      history_locate: { ...HISTORY_LOCATE_WORDS, range: HISTORY_RANGE_WORDS },
+      history_topics: HISTORY_TOPICS_WORDS,
+      lineage_headlines: LINEAGE_HEADLINES_WORDS,
+    };
+    const { tools } = await client.listTools(undefined, { timeout: REQUEST_TIMEOUT_MS });
+    const mcp = new Map(tools.map(({ name, description, inputSchema }) => [name, {
+      description, params: Object.fromEntries(Object.entries(inputSchema.properties ?? {}).map(([key, value]) => [key, value.description])),
+    }]));
+    // `sessionId` is the DSH host's own parameter.
+    const dsh = new Map(createTools({ defineTool: definition => definition, table: {}, store: {} }).map(({ name, description, parameters }) => [name, {
+      description, params: Object.fromEntries(Object.entries(parameters).filter(([key]) => key !== 'sessionId').map(([key, value]) => [key, value.description])),
+    }]));
+    for (const [name, { tool, ...params }] of Object.entries(WORDS)) {
+      assert.deepEqual(mcp.get(name), { description: tool, params }, `index.js ${name}`);
+      assert.deepEqual(dsh.get(name), { description: tool, params }, `DSH ${name}`);
+    }
+  });
+
+  test('the Mod registers the model tools but load_handoff and rotate_session, each with the description and the input this server lists', async (t) => {
+    const { tools } = await client.listTools(undefined, { timeout: REQUEST_TIMEOUT_MS });
+    const declared = ({ description, inputSchema }) => ({
+      description, type: inputSchema.type, properties: inputSchema.properties ?? {}, required: inputSchema.required ?? [],
+    });
+    const listed = new Map(tools.filter(({ name }) => name !== 'load_handoff' && name !== 'rotate_session').map(tool => [tool.name, declared(tool)]));
+    for (const entry of [MOD, BUILT_MOD]) {
+      const host = modHost({ entry });
+      t.after(() => host.unload());
+      await host.load({});
+      await host.start();
+      const registered = new Map(host.tools.map(tool => [tool.name, declared(tool)]));
+      assert.deepEqual([...registered.keys()].sort(), [...listed.keys()].sort(), entry.pathname);
+      for (const [name, tool] of listed) assert.deepEqual(registered.get(name), tool, `${name} of ${entry.pathname}`);
+    }
   });
 
   test('get_turn_skeleton writes this process\'s own transcript through the real turnService', async () => {

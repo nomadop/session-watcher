@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, symlinkSync, utimesSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveJsonl, resolveBySessionId } from '../server.js';
+import { resolveJsonl } from '../server.js';
 
 test('resolveJsonl: returns the newest .jsonl by mtime', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sw-resolve-'));
@@ -49,46 +49,4 @@ test('resolveJsonl: recurses into nested project dirs (CC layout)', () => {
   const f = join(nested, 'session.jsonl');
   writeFileSync(f, 'x');
   assert.equal(resolveJsonl(dir), f);
-});
-
-// 1:1 identity binding: the server↔transcript link must key on session_id, not mtime. CC lays
-// transcripts at <projectsRoot>/<encoded-cwd>/<sessionId>.jsonl; resolveBySessionId finds the file
-// named for the session regardless of CC's cwd-encoding, so a subagent's newer .jsonl can't hijack.
-test('resolveBySessionId: finds <sessionId>.jsonl nested under the projects root', () => {
-  const root = mkdtempSync(join(tmpdir(), 'sw-byid-'));
-  const enc = join(root, '-Users-me-repo');
-  mkdirSync(enc, { recursive: true });
-  const sid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-  const mine = join(enc, `${sid}.jsonl`);
-  writeFileSync(mine, 'x');
-  // A newer sibling (a subagent's transcript) must NOT win when we resolve by id.
-  const other = join(enc, 'ffffffff-0000-1111-2222-333333333333.jsonl');
-  writeFileSync(other, 'y');
-  const now = Date.now() / 1000;
-  utimesSync(mine, now - 1000, now - 1000); // ours is OLDER — mtime would pick the other
-  utimesSync(other, now, now);
-  assert.equal(resolveBySessionId(root, sid), mine);
-});
-
-test('resolveBySessionId: returns null when no file matches the session id', () => {
-  const root = mkdtempSync(join(tmpdir(), 'sw-byid-'));
-  const enc = join(root, '-Users-me-repo');
-  mkdirSync(enc, { recursive: true });
-  writeFileSync(join(enc, 'unrelated.jsonl'), 'x');
-  assert.equal(resolveBySessionId(root, 'no-such-session-id'), null);
-});
-
-test('resolveBySessionId: null for a falsy/sentinel session id (never guesses)', () => {
-  const root = mkdtempSync(join(tmpdir(), 'sw-byid-'));
-  writeFileSync(join(root, 'default.jsonl'), 'x'); // must not be matched by the 'default' sentinel
-  assert.equal(resolveBySessionId(root, ''), null);
-  assert.equal(resolveBySessionId(root, null), null);
-  assert.equal(resolveBySessionId(root, 'default'), null);
-});
-
-test('resolveBySessionId: never throws on an unreadable/nonexistent root', () => {
-  const missing = join(tmpdir(), 'sw-byid-missing-' + Date.now());
-  let out;
-  assert.doesNotThrow(() => { out = resolveBySessionId(missing, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'); });
-  assert.equal(out, null);
 });

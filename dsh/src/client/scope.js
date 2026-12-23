@@ -185,6 +185,7 @@ const BUSINESS_TEXT = 'color-mix(in srgb, var(--dsw-alias-state-business-primary
  */
 export const DOCK_CSS = `button[data-sw-dock] {
   position: relative;
+  anchor-name: var(--sw-dock-anchor);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -264,11 +265,16 @@ button[data-sw-dock] .sw-count[data-hot] {
 }
 div[data-sw-dock] {
   position: fixed;
+  position-anchor: var(--sw-dock-anchor);
+  --sw-dock-width: min(300px, calc(100% - 24px));
+  --sw-dock-top: max(12px, var(--dsh-frame-overlay-top, 12px));
+  --sw-dock-gap: 8px;
+  bottom: calc(anchor(top) + var(--sw-dock-gap));
+  left: clamp(12px, anchor(left), calc(100% - 12px - var(--sw-dock-width)));
   z-index: 1100;
   box-sizing: border-box;
-  width: 300px;
-  max-width: var(--dsh-anchored-max-width, none);
-  max-height: var(--dsh-anchored-max-height, none);
+  width: var(--sw-dock-width);
+  max-height: max(0px, calc(var(--sw-dock-anchor-top, 100dvh) - var(--sw-dock-top) - var(--sw-dock-gap)));
   padding: 16px;
   overflow-y: auto;
   overscroll-behavior: contain;

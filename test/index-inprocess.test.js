@@ -98,7 +98,7 @@ function spawnMcp(env, { preload = null } = {}) {
   });
 }
 
-test('SW_INPROCESS=1: MCP writes state file with clientPid on startup', async () => {
+test('SW_INPROCESS=1: MCP writes state file on startup', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sw-inproc-'));
   const stateDir = join(dir, 'state');
   mkdirSync(stateDir, { recursive: true });
@@ -126,14 +126,34 @@ test('SW_INPROCESS=1: MCP writes state file with clientPid on startup', async ()
     assert.ok(existsSync(stateFile), 'state file should be written');
     const state = JSON.parse(readFileSync(stateFile, 'utf8'));
     assert.equal(state.sessionId, sessionId);
-    // clientPid = process.ppid of the MCP child = our (test runner's) process.pid
-    assert.equal(state.clientPid, process.pid);
     assert.ok(state.port > 0);
     assert.ok(state.transcriptPath.includes(sessionId));
   } finally {
     child.kill('SIGTERM');
     await sleep(200);
   }
+});
+
+test('SW_INPROCESS=1: the transcript of a Claude Code under CLAUDE_CONFIG_DIR is located in its projects', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sw-inproc-config-'));
+  const stateDir = join(dir, 'state');
+  const configDir = join(dir, 'claude-config');
+  const projDir = join(configDir, 'projects', 'enc');
+  mkdirSync(projDir, { recursive: true });
+  const sessionId = `test-config-${Date.now()}`;
+  const transcriptPath = join(projDir, `${sessionId}.jsonl`);
+  writeFileSync(transcriptPath, usageLine(1000) + '\n');
+
+  const child = spawnMcp({ SW_STATE_DIR: stateDir, CLAUDE_CODE_SESSION_ID: sessionId, HOME: dir, CLAUDE_CONFIG_DIR: configDir });
+  t.after(async () => {
+    child.kill('SIGTERM');
+    await exitCodeOf(child);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const stateFile = join(stateDir, `${sessionId}.json`);
+  assert.ok(await waitFor(() => existsSync(stateFile)), 'state file should be written');
+  assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).transcriptPath, transcriptPath);
 });
 
 test('SW_INPROCESS=1: state file removed on SIGTERM (exit cleanup)', async () => {
@@ -597,63 +617,6 @@ test('normal MCP shutdown archives the terminal segment and removes discovery', 
     assert.equal(archived[0].archiveSource, 'live', 'a normal shutdown finalizes a LIVE segment');
   } finally {
     if (watcher) watcher.abort();
-    try { child.kill('SIGKILL'); } catch { /* already gone */ }
-  }
-});
-
-// ── the shipped SessionStart entry, as a process ─────────────────────────────
-// The entry `hooks/hooks.json` names is the shim, not the hook module it loads: the shim rewrites argv[1] to
-// its sibling so `isMainModule` inside that sibling fires and the hook body runs. Spawning the sibling
-// directly supplies its own argv[1], so only the shim as a process covers the rewrite. It is executed from
-// the built tree because that is the copy the manifest points at, and the sibling it imports is a bundle.
-const BUILT_HOOK_ENTRY = join(__dirname, '..', 'dist', 'hooks', 'session-start-entry.js');
-
-test('the built SessionStart entry rotates the running owner onto the session it announces', async () => {
-  const box = sandbox('hookentry');
-  writeFileSync(box.transcriptPath, measuredStep(null, 20000));
-  // The announced session, with its own Source under the same projects root, so the rotation resolves a
-  // locator that is not the one the owner currently holds.
-  const rotatedSessionId = `${box.sessionId}-rotated`;
-  const rotatedTranscript = join(dirname(box.transcriptPath), `${rotatedSessionId}.jsonl`);
-  writeFileSync(rotatedTranscript, measuredStep(null, 21000));
-  const rotatedStateFile = join(box.stateDir, `${rotatedSessionId}.json`);
-
-  const child = spawnMcp(box.env);
-  let hook = null;
-  try {
-    assert.ok(await waitFor(() => existsSync(box.stateFile)), 'the owner started');
-    const before = JSON.parse(readFileSync(box.stateFile, 'utf8'));
-    // The hook discovers its owner by matching the owner's clientPid against its OWN process.ppid, so the
-    // entry has to be a direct child of this process — the same parent the MCP child has.
-    assert.equal(before.clientPid, process.pid, 'precondition: this process is the client the owner recorded');
-
-    hook = spawn(process.execPath, [BUILT_HOOK_ENTRY], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { PATH: process.env.PATH, ...box.env },
-    });
-    let emitted = '';
-    hook.stdout.on('data', (d) => { emitted += d; });
-    hook.stdin.end(JSON.stringify({
-      session_id: rotatedSessionId,
-      source: 'startup',
-      transcript_path: rotatedTranscript,
-      cwd: box.dir,
-    }));
-    assert.equal(await exitCodeOf(hook), 0, 'the entry ran to completion');
-
-    // The owner rewrites discovery inside the rotation request, so the records are settled the moment the
-    // entry's own fetch has resolved — which it has, because the entry has exited.
-    assert.ok(existsSync(rotatedStateFile), 'the owner published a discovery record for the announced session');
-    const after = JSON.parse(readFileSync(rotatedStateFile, 'utf8'));
-    assert.equal(after.sessionId, rotatedSessionId, 'the new record names the announced session');
-    assert.equal(after.transcriptPath, rotatedTranscript, 'and carries that session as its locator');
-    assert.equal(after.pid, before.pid, 'the owner that was already running rotated, rather than a second one starting');
-    assert.equal(after.port, before.port, 'and it kept its port, so the URL the entry injected still reaches it');
-    assert.ok(!existsSync(box.stateFile), 'the record for the session it rotated away from is gone');
-    assert.ok(emitted.includes(`[Session Watcher] Server: http://127.0.0.1:${before.port}`),
-      `the entry answered SessionStart with the owner it rotated (got ${JSON.stringify(emitted)})`);
-  } finally {
-    if (hook) { try { hook.kill('SIGKILL'); } catch { /* already gone */ } }
     try { child.kill('SIGKILL'); } catch { /* already gone */ }
   }
 });

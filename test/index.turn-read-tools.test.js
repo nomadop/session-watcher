@@ -5,11 +5,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 import { registerTurnReadTools } from '../index.js';
-import { HISTORY_RANGE_PATTERN, HISTORY_RANGE_WORDS } from '../lib/history-range.js';
-import { HISTORY_GREP_WORDS } from '../lib/history-grep.js';
-import { HISTORY_LOCATE_WORDS } from '../lib/history-locate.js';
-import { HISTORY_NOTES_WORDS } from '../lib/history-notes.js';
-import { HISTORY_TOPICS_WORDS } from '../lib/history-topics.js';
+import { HISTORY_RANGE_PATTERN } from '../lib/history-range.js';
+import {
+  HISTORY_GREP_WORDS, HISTORY_LOCATE_WORDS, HISTORY_NOTES_WORDS, HISTORY_RANGE_WORDS, HISTORY_TOPICS_WORDS,
+} from '../lib/model-tool-words.js';
 import { HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, TOPICS_QUERY_MESSAGE, UNUSABLE_POSITIONS_MESSAGE } from '../lib/turn-tool-recovery.js';
 import { HISTORY_QUERY_LITERALS } from '../lib/turn-history-budget.js';
 

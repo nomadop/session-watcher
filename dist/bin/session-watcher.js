@@ -45,7 +45,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // lib/constants.js
-var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, LOCATE_CANDIDATES, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS, C_CUE_TEXT_CHARS, SLOT_CUE_CHARS, SLOT_SEGMENTATION, SEALED_HEAD_MARK, LOADED_LEAD_MARK, U_TEXT_TOKENS, HISTORY_ROW_TOKENS, HISTORY_GREP_ROWS, HISTORY_GREP_TOKENS, HISTORY_GREP_NEIGHBOR_BLOCKS, TOPIC_REGISTER_TOKENS, TOPIC_CUTS, TOPIC_ROOT_TOKENS, TOPIC_PAGE_TOKENS, init_constants = __esm({
+var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_PRESETS, CONTEXT_WINDOW_TABLE, DEFAULT_CONTEXT_WINDOW, RESERVED_OUTPUT, CTX_SAFETY_MARGIN, COALESCED_PERSIST_MS, IDLE_HEARTBEAT_MS, CHECKPOINT_WAIT_MS, CHECKPOINT_RETRY_MS, CTP_TABLE, DEFAULT_CTP, SKILL_FRAMING_TOKENS, DEPTH_HOT_LAP_COUNT, ALPHA_EMA, G_DELTA_CAP, G_FLOOR, MISS_CR_DROP, RECALL_SHARE_HALF_LIFE, RECALL_SHARE_ALPHA, GC_BATCH_LIMIT, GC_REPLAY_MAX_FILE_BYTES, GC_HANDOFF_MAX_AGE_DAYS, HANDOFF_MAX_SUMMARY_CHARS, HANDOFF_MAX_NEXT_TASK_CHARS, LINEAGE_HEADLINE_TOKEN_BUDGET, HANDOFF_TTL_DAYS, HANDOFF_TASK_PREVIEW_CHARS, NOTE_TOKEN_LIMIT, NOTE_PREVIEW_TOKENS, LOCATE_CANDIDATES, HANDOFF_TOKEN_MAX_RETRIES, WORKING_TREE_CACHE_ENTRIES, WORKING_TREE_CACHE_CHARS, ATTRIBUTION_LIMITS, FILE_FILL_THRESHOLDS, C_CUE_TEXT_CHARS, SLOT_CUE_CHARS, SLOT_SEGMENTATION, SEALED_HEAD_MARK, LOADED_LEAD_MARK, U_TEXT_TOKENS, HISTORY_ROW_TOKENS, HISTORY_GREP_ROWS, HISTORY_GREP_TOKENS, HISTORY_GREP_NEIGHBOR_BLOCKS, TOPIC_REGISTER_TOKENS, TOPIC_CUTS, TOPIC_ROOT_TOKENS, TOPIC_PAGE_TOKENS, init_constants = __esm({
   "lib/constants.js"() {
     PROMPT_CACHE_IDLE_TTL_TABLE = [
       { match: /deepseek/i, ttlMs: { short: 846e5, long: 846e5 } },
@@ -60,9 +60,9 @@ var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_P
       // its own only where one of those multipliers differs. The lookup takes the first match, so such a row
       // precedes the broader one whose pattern also matches its ids.
       { match: /fable.?5.?(1|2)/i, ratio: { "5m": 50, "1h": 80 } },
-      { match: /(opus|sonnet).?5.?5/i, ratio: { "5m": 25, "1h": 40 } },
+      { match: /(opus|sonnet).?5.?(5|6)/i, ratio: { "5m": 25, "1h": 40 } },
       { match: /claude|opus|sonnet|haiku|fable/i, ratio: { "5m": 12.5, "1h": 20 } },
-      { match: /6.?(1|2).?(sol|terra|astra)/i, ratio: { "5m": 25, "1h": 50 } },
+      { match: /6.?(1|2|3).?(sol|terra|astra)/i, ratio: { "5m": 25, "1h": 50 } },
       { match: /deepseek.*pro/i, ratio: 30 },
       { match: /deepseek/i, ratio: 50 }
     ], DEFAULT_C_RATIO = 30, MODEL_PRICING_PRESETS = [
@@ -128,14 +128,14 @@ var PROMPT_CACHE_IDLE_TTL_TABLE, C_RATIO_TABLE, DEFAULT_C_RATIO, MODEL_PRICING_P
       { match: /1m|-1m|opus-4-8/i, window: 1e6 },
       { match: /claude|opus|sonnet|haiku/i, window: 1e6 },
       { match: /deepseek/i, window: 1e6 }
-    ], DEFAULT_CONTEXT_WINDOW = 1e6, RESERVED_OUTPUT = 32e3, CTX_SAFETY_MARGIN = 8e3, COALESCED_PERSIST_MS = 2e3, IDLE_HEARTBEAT_MS = 5e3, CTP_TABLE = [
+    ], DEFAULT_CONTEXT_WINDOW = 1e6, RESERVED_OUTPUT = 32e3, CTX_SAFETY_MARGIN = 8e3, COALESCED_PERSIST_MS = 2e3, IDLE_HEARTBEAT_MS = 5e3, CHECKPOINT_WAIT_MS = 500, CHECKPOINT_RETRY_MS = 20, CTP_TABLE = [
       { match: /claude/i, family: "Claude", ascii: 2.45, cjk: 0.59 },
       // Anthropic tokenizer (n=5881)
       { match: /deepseek/i, family: "DeepSeek", ascii: 3.24, cjk: 0.94 },
       // DeepSeek tokenizer (n=5265)
       { match: /gpt/i, family: "GPT", ascii: 4.08, cjk: 1 }
       // GPT family, pooled, CJK fixed (docs/research/2026-11-25-gpt-deepseek-ctp-calibration.md)
-    ], DEFAULT_CTP = { ascii: 3, cjk: 1 }, SKILL_FRAMING_TOKENS = 40, DEPTH_HOT_LAP_COUNT = 3, ALPHA_EMA = 0.06, G_DELTA_CAP = 250, G_FLOOR = 100, MISS_CR_DROP = 0.95, RECALL_SHARE_HALF_LIFE = 32, RECALL_SHARE_ALPHA = 1 - 2 ** (-1 / RECALL_SHARE_HALF_LIFE), GC_BATCH_LIMIT = 3, GC_REPLAY_MAX_FILE_BYTES = 5e7, GC_HANDOFF_MAX_AGE_DAYS = 90, HANDOFF_MAX_SUMMARY_CHARS = 1e4, HANDOFF_MAX_NEXT_TASK_CHARS = 2e3, LINEAGE_HEADLINE_TOKEN_BUDGET = 3e3, HANDOFF_HOOK_TTL_DAYS = 7, HANDOFF_HOOK_MAX_DISPLAY = 3, HANDOFF_HOOK_QUERY_LIMIT = HANDOFF_HOOK_MAX_DISPLAY + 1, HANDOFF_HOOK_TASK_PREVIEW_CHARS = 200, NOTE_TOKEN_LIMIT = 800, NOTE_PREVIEW_TOKENS = 100, LOCATE_CANDIDATES = 5, HANDOFF_TOKEN_MAX_RETRIES = 5, WORKING_TREE_CACHE_ENTRIES = 256, WORKING_TREE_CACHE_CHARS = 64e6, ATTRIBUTION_LIMITS = {
+    ], DEFAULT_CTP = { ascii: 3, cjk: 1 }, SKILL_FRAMING_TOKENS = 40, DEPTH_HOT_LAP_COUNT = 3, ALPHA_EMA = 0.06, G_DELTA_CAP = 250, G_FLOOR = 100, MISS_CR_DROP = 0.95, RECALL_SHARE_HALF_LIFE = 32, RECALL_SHARE_ALPHA = 1 - 2 ** (-1 / RECALL_SHARE_HALF_LIFE), GC_BATCH_LIMIT = 3, GC_REPLAY_MAX_FILE_BYTES = 5e7, GC_HANDOFF_MAX_AGE_DAYS = 90, HANDOFF_MAX_SUMMARY_CHARS = 1e4, HANDOFF_MAX_NEXT_TASK_CHARS = 2e3, LINEAGE_HEADLINE_TOKEN_BUDGET = 3e3, HANDOFF_TTL_DAYS = 7, HANDOFF_TASK_PREVIEW_CHARS = 200, NOTE_TOKEN_LIMIT = 800, NOTE_PREVIEW_TOKENS = 100, LOCATE_CANDIDATES = 5, HANDOFF_TOKEN_MAX_RETRIES = 5, WORKING_TREE_CACHE_ENTRIES = 256, WORKING_TREE_CACHE_CHARS = 64e6, ATTRIBUTION_LIMITS = {
       candidates: 64,
       fileBytes: 16e6,
       sideChars: 1e5,
@@ -372,7 +372,7 @@ function getStore() {
 function closeStoreGlobal() {
   _instance && (closeStore(_instance), _instance = null);
 }
-var yieldTick, ARCHIVE_PRIORITY, SCHEMA_V1_SQL, V3_HANDOFF_COLUMNS, HANDOFF_FTS_OBJECTS, TURN_NOTE_FTS_OBJECTS, Store, _instance, init_store = __esm({
+var yieldTick, ARCHIVE_PRIORITY, SCHEMA_V1_SQL, V3_HANDOFF_COLUMNS, HANDOFF_FTS_OBJECTS, TURN_NOTE_FTS_OBJECTS, deliveryUnavailable, Store, _instance, init_store = __esm({
   "lib/store.js"() {
     init_constants();
     yieldTick = () => new Promise((r) => setImmediate(r)), ARCHIVE_PRIORITY = { snapshot: 1, replay: 2, live: 3 }, SCHEMA_V1_SQL = `
@@ -455,8 +455,10 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
       ["loader_version", "TEXT"],
       ["bucket_snapshot", "TEXT"],
       ["transcript_path", "TEXT"],
-      ["keywords", "TEXT"]
+      ["keywords", "TEXT"],
       // the keyword table of a handoff stored before the topic table; no longer written or read, the column stays (ADR 0025)
+      ["revision", "INTEGER NOT NULL DEFAULT 0"]
+      // the content version: only `updateHandoff` steps it, never the load-hash stamp or a claim; the DEFAULT is the initial value of stored and new rows alike
     ];
     HANDOFF_FTS_OBJECTS = [
       "handoff_fts",
@@ -469,7 +471,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
       "turn_note_fts_delete",
       "turn_note_fts_update"
     ];
-    Store = class _Store {
+    deliveryUnavailable = () => ({ ok: !1, error: "handoff_delivery_unavailable", retryable: !0 }), Store = class _Store {
       constructor(db) {
         this._db = db, this._closed = !1, this._stmts = {
           touchSession: db.prepare(`INSERT INTO sessions (session_id, created_at, updated_at, model, project_id) VALUES (?, ?, ?, ?, ?)
@@ -562,7 +564,8 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           // different instant than delivery).
           updateHandoff: db.prepare(`UPDATE handoff SET paths_to_keep = ?, summary = ?, next_task = ?,
          summary_tokens = ?, kept_tokens = ?, discarded_tokens = ?, prepared_at_turn = ?,
-         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?
+         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?,
+         revision = revision + 1
          WHERE load_token = ? AND delivered_at IS NULL`),
           // Stamp ONLY paths_to_keep (per-entry telemetry back-fill: hp at prepare / hl at load). Keyed by
           // handoff_id so a load-side stamp does not need the token in scope.
@@ -952,7 +955,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
       // --- Sweep (GC): replay-first archive-then-delete expired sessions ---
       sweep(maxAgeMs, {
         now = Date.now(),
-        isLiveSession,
+        isLiveSession: isLiveSession2,
         resolveTranscriptPath,
         replaySession,
         limit = GC_BATCH_LIMIT
@@ -974,7 +977,7 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
         let cutoff = now - maxAgeMs, expired = this._stmts.expiredSessions.all(cutoff), count = 0;
         for (let { session_id } of expired) {
           if (count >= limit) break;
-          if (isLiveSession && isLiveSession(session_id)) continue;
+          if (isLiveSession2 && isLiveSession2(session_id)) continue;
           let transcriptPath = resolveTranscriptPath ? resolveTranscriptPath(session_id) : null, canReplay = transcriptPath && replaySession && this._canReplay(transcriptPath), archiveOk = !1;
           try {
             canReplay ? (replaySession(session_id, transcriptPath), archiveOk = !0) : archiveOk = this._gcFromSnapshot(session_id);
@@ -1101,7 +1104,8 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
           deliveredSessionId: r.delivered_session_id,
           loaderVersion: r.loader_version,
           bucketSnapshot: r.bucket_snapshot,
-          transcriptPath: r.transcript_path
+          transcriptPath: r.transcript_path,
+          revision: r.revision
         } : null;
       }
       insertHandoff(row) {
@@ -1228,30 +1232,43 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
       static _classifyClaim(row, sessionId) {
         return row.delivered_session_id != null && row.delivered_session_id !== sessionId ? { claimResult: "duplicate", primarySessionId: row.delivered_session_id } : { claimResult: "primary", primarySessionId: null };
       }
-      // Delivery: read the handoff row, write the first primary binding when absent, write one `handoff_load`
+      // Delivery in one step: read the handoff row, write the first primary binding when absent, write one `handoff_load`
       // attempt, and return the detached row — all in one transaction, the row read once the write lock is held, so
-      // a revision of an undelivered handoff lands before the read or is refused after the binding. Response
-      // composition is the caller's and starts after commit, so a same-session retry recomposes rather than
-      // re-binds. Only the failure carries `ok` (`ok: false`); a delivered row has no `ok` field and an unknown
-      // token returns null, so a caller tells failure by `ok === false`.
+      // a revision of an undelivered handoff lands before the read or is refused after the binding. `opts.refuseIf(row)`
+      // is the caller's projection of that read, run before anything is written: a truthy answer is returned as it came,
+      // with nothing bound or recorded. What the caller answers and enriches with the row starts after commit, so a
+      // same-session retry recomposes rather than re-binds. The transaction's write failure answers `ok: false`; a
+      // refusal is whatever `refuseIf` gave, a delivered row has no `ok` field and an unknown token returns null.
       deliverHandoffByToken(token, opts = {}) {
-        let { sessionId = null, loaderVersion = null, consumerSegment = null } = opts;
+        let { sessionId = null, refuseIf = null } = opts;
         if (sessionId == null) {
-          let row2 = this._stmts.loadHandoffToken.get(token);
-          if (!row2) return null;
-          let out2 = _Store._camelizeHandoff(row2);
-          return out2.claimResult = "primary", out2.claimedNow = !1, out2;
+          let row = this._stmts.loadHandoffToken.get(token);
+          if (!row) return null;
+          let out = _Store._camelizeHandoff(row), refusal = refuseIf?.(out);
+          return refusal || (out.claimResult = "primary", out.claimedNow = !1, out);
         }
-        let now = Date.now(), claimResult = "primary", primarySessionId = null, claimedNow = !1, legacyBind = !1, row, readFailure = null;
+        return this._claimHandoff(token, opts, refuseIf);
+      }
+      // The second step of a delivery staged elsewhere: the claim of `deliverHandoffByToken`, made only while the
+      // row still stands at `revision`, the content version the caller staged. A row revised since is refused inside
+      // the transaction as the delivery's own unavailable answer, nothing bound, none of its content answered; the
+      // caller stages again to read the revised one. A row another session has bound is a duplicate as ever.
+      commitHandoffByToken(token, revision, opts = {}) {
+        return this._claimHandoff(token, opts, (row) => row.revision === revision ? null : deliveryUnavailable());
+      }
+      _claimHandoff(token, { sessionId = null, loaderVersion = null, consumerSegment = null }, refuseIf) {
+        let now = Date.now(), claimResult = "primary", primarySessionId = null, claimedNow = !1, legacyBind = !1, row, refusal = null, ownFailure = null;
         try {
           this._db.exec("BEGIN IMMEDIATE");
           try {
-            row = this._stmts.loadHandoffToken.get(token);
+            row = this._stmts.loadHandoffToken.get(token), row && (refusal = refuseIf?.(_Store._camelizeHandoff(row)) || null);
           } catch (e) {
-            throw readFailure = e, e;
+            throw ownFailure = e, e;
           }
           if (!row)
             return this._db.exec("ROLLBACK"), null;
+          if (refusal)
+            return this._db.exec("ROLLBACK"), refusal;
           row.delivered_at == null ? (this._stmts.markDelivered.run(now, sessionId, consumerSegment, loaderVersion, row.handoff_id), claimedNow = !0, row.delivered_at = now, row.delivered_session_id = sessionId, row.delivered_segment = consumerSegment, row.loader_version = loaderVersion) : row.delivered_session_id == null && (this._stmts.markDeliveredLegacy.run(sessionId, consumerSegment, loaderVersion, row.handoff_id), legacyBind = !0, claimedNow = !0, row.delivered_session_id = sessionId, row.delivered_segment = consumerSegment, row.loader_version = loaderVersion), { claimResult, primarySessionId } = _Store._classifyClaim(row, sessionId), legacyBind && (claimResult = "legacy_unattributed"), this._stmts.insertHandoffLoad.run(
             row.handoff_id,
             sessionId,
@@ -1266,11 +1283,16 @@ CREATE INDEX IF NOT EXISTS idx_profile_project_id ON profile(project_id);
             this._db.exec("ROLLBACK");
           } catch {
           }
-          if (e === readFailure) throw e;
-          return process.env.SW_DEBUG && console.error("[handoff_load]", e.message), { ok: !1, error: "handoff_delivery_unavailable", retryable: !0 };
+          if (e === ownFailure) throw e;
+          return process.env.SW_DEBUG && console.error("[handoff_load]", e.message), deliveryUnavailable();
         }
         let out = _Store._camelizeHandoff(row);
         return out.claimResult = claimResult, out.claimedNow = claimedNow, out;
+      }
+      // Whether the handoff `token` names is delivered, null where no row holds it.
+      handoffDelivered(token) {
+        let row = this.getHandoffByToken(token);
+        return row === null ? null : row.deliveredAt != null;
       }
       // The row a load_token names, delivered or not, or null. `getHandoff` is the lookup by handoff_id.
       getHandoffByToken(token) {
@@ -1674,17 +1696,160 @@ var INDEX_HEAD_BYTES, ReplayController, init_replay = __esm({
   }
 });
 
+// lib/handoff-facts.js
+var TOOL_EXECUTION, TOOL_ANSWER, INPUT_SOURCE, SW_RECORD, INPUT_SOURCES, FACT_TYPES, isFactObservation, init_handoff_facts = __esm({
+  "lib/handoff-facts.js"() {
+    TOOL_EXECUTION = "tool-execution", TOOL_ANSWER = "tool-answer", INPUT_SOURCE = "input-source", SW_RECORD = "sw-record", INPUT_SOURCES = Object.freeze({
+      USER: "user",
+      GESTURE: "gesture",
+      ENTRY: "entry",
+      SKILL: "skill",
+      SKILL_CALL: "skill-call",
+      PAYLOAD: "payload",
+      INJECTION: "injection"
+    }), FACT_TYPES = /* @__PURE__ */ new Set([TOOL_EXECUTION, TOOL_ANSWER, INPUT_SOURCE, SW_RECORD]), isFactObservation = (observation) => FACT_TYPES.has(observation.type);
+  }
+});
+
+// lib/harness/claude-code/members.js
+function createClaudeCodeMembers() {
+  let lines = /* @__PURE__ */ new Map();
+  return {
+    take(batches) {
+      for (let batch of batches)
+        for (let observation of batch)
+          observation.sourceEntryId !== null && saysSomething(observation) && lines.set(observation.sourceEntryId, observation.sourceOrdinal);
+    },
+    membersOf: (activePath) => activePath.flatMap((id) => lines.get(id) ?? []).sort((a, b) => a - b)
+  };
+}
+var saysSomething, init_members = __esm({
+  "lib/harness/claude-code/members.js"() {
+    init_handoff_facts();
+    saysSomething = (observation) => !isFactObservation(observation) || observation.type === INPUT_SOURCE;
+  }
+});
+
 // lib/member-rows.js
+function handoffFrameKindOf(name) {
+  return name.endsWith(TURN_SKELETON_TOOL) ? SKELETON_FRAME_KIND : name.endsWith(PREPARE_HANDOFF_TOOL) ? PREPARE_FRAME_KIND : null;
+}
 function memberRowInterval(observations, { createdAt } = {}) {
   let late = createdAt === void 0 ? -1 : observations.findIndex((observation) => observation.timestamp != null && observation.timestamp > createdAt), end = late < 0 ? observations.length : late, boundary = -1;
   for (let i = 0; i < end; i++) observations[i].type === "epoch-boundary" && (boundary = i);
   let frame = observations.slice(boundary + 1, end).find((observation) => observation.frame === HANDOFF_FRAME), stop = Math.min(frame?.sourceOrdinal ?? 1 / 0, late < 0 ? 1 / 0 : observations[late].sourceOrdinal);
   return { from: boundary < 0 ? -1 / 0 : observations[boundary].sourceOrdinal, to: stop - 1 };
 }
-var TURN_SKELETON_TOOL, PREPARE_HANDOFF_TOOL, SKILL_TOOL, HANDOFF_FRAME, REPLAY_FRAME, isHandoffFrameCall, holdsRow, init_member_rows = __esm({
+var TURN_SKELETON_TOOL, PREPARE_HANDOFF_TOOL, SKILL_TOOL, HANDOFF_FRAME, REPLAY_FRAME, ENTRY_FRAME_KIND, SKELETON_FRAME_KIND, PREPARE_FRAME_KIND, holdsRow, init_member_rows = __esm({
   "lib/member-rows.js"() {
-    TURN_SKELETON_TOOL = "get_turn_skeleton", PREPARE_HANDOFF_TOOL = "prepare_handoff", SKILL_TOOL = "skill", HANDOFF_FRAME = "handoff", REPLAY_FRAME = "replay", isHandoffFrameCall = (name) => name.endsWith(TURN_SKELETON_TOOL) || name.endsWith(PREPARE_HANDOFF_TOOL);
+    TURN_SKELETON_TOOL = "get_turn_skeleton", PREPARE_HANDOFF_TOOL = "prepare_handoff", SKILL_TOOL = "skill", HANDOFF_FRAME = "handoff", REPLAY_FRAME = "replay", ENTRY_FRAME_KIND = "entry", SKELETON_FRAME_KIND = "skeleton", PREPARE_FRAME_KIND = "prepare";
     holdsRow = ({ from, to }, row) => from <= row && row <= to;
+  }
+});
+
+// .claude-plugin/plugin.json
+var plugin_default, init_plugin = __esm({
+  ".claude-plugin/plugin.json"() {
+    plugin_default = {
+      name: "session-watcher",
+      description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off, by command or automatically, without rewriting it.",
+      version: "0.14.0",
+      author: {
+        name: "nomad"
+      },
+      homepage: "https://github.com/nomadop/session-watcher",
+      repository: "https://github.com/nomadop/session-watcher",
+      license: "MIT",
+      engines: {
+        "claude-code": ">=2.1.336"
+      },
+      userConfig: {
+        autoHandoff: {
+          type: "boolean",
+          title: "Automatic handoff",
+          description: "After a reminder about the cost of carrying old context, the model decides whether to hand off; after a handoff, work continues in a new session with a leaner context. Works in the terminal. Makes extra model calls and keeps periodic calibration on. The handoff strategy is still being refined. Feedback is welcome.",
+          default: !1
+        },
+        bucketScoreCalibration: {
+          type: "boolean",
+          title: "Calibrate measurement periodically",
+          description: "Periodically calibrates which files and skills a handoff or restart keeps, based on the session's current task. Makes extra model calls.",
+          default: !0
+        },
+        reminderCadence: {
+          type: "string",
+          title: "Reminder cadence",
+          description: "How often you get reminders about the cost of older context. More aggressive means earlier, more frequent reminders; more conservative means later reminders.",
+          options: ["Most aggressive", "Aggressive", "Balanced", "Conservative", "Most conservative"],
+          default: "Balanced"
+        }
+      },
+      keywords: [
+        "claude-code",
+        "long-running-sessions",
+        "context-management",
+        "session-handoff",
+        "context-cost",
+        "dashboard",
+        "statusline",
+        "mcp"
+      ]
+    };
+  }
+});
+
+// lib/plugin-id.js
+var PLUGIN_ID, init_plugin_id = __esm({
+  "lib/plugin-id.js"() {
+    init_plugin();
+    PLUGIN_ID = plugin_default.name;
+  }
+});
+
+// lib/inner-seal/call-record.js
+var CALL_RECORD_NAME, GATE_PURPOSE, GATE_DECISIONS, isObject, isSeq, isText, isGateVerdict, isCallRecord, gateVerdictOf, init_call_record = __esm({
+  "lib/inner-seal/call-record.js"() {
+    CALL_RECORD_NAME = "inner-call", GATE_PURPOSE = "handoff-gate", GATE_DECISIONS = Object.freeze(["CONTINUE", "HANDOFF"]), isObject = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq = (value) => Number.isSafeInteger(value) && value >= 0, isText = (value) => typeof value == "string", isGateVerdict = (value) => isObject(value) && isSeq(value.alertSeq) && GATE_DECISIONS.includes(value.decision), isCallRecord = (data) => isObject(data) && data.v === 1 && (data.range === void 0 || Array.isArray(data.range) && data.range.length > 0 && data.range.every(isSeq)) && Array.isArray(data.stream) && isObject(data.input) && isObject(data.input.tail) && (data.thrown === void 0 || isObject(data.thrown) && isText(data.thrown.message)), gateVerdictOf = (data) => isCallRecord(data) && data.purpose === GATE_PURPOSE && isGateVerdict(data.gateVerdict) ? { alertSeq: data.gateVerdict.alertSeq, decision: data.gateVerdict.decision } : null;
+  }
+});
+
+// lib/auto-handoff/record.js
+function isRecord(value) {
+  return !isObject2(value) || typeof value.name != "string" || !Object.hasOwn(DATA_CHECKS, value.name) || value.v !== RECORD_VERSION || !isObject2(value.data) ? !1 : DATA_CHECKS[value.name](value.data);
+}
+function walletAlertRecordOf({ event, sample, segment }) {
+  let { u, br, mf, bDefault } = sample.position;
+  return recordOf(WALLET_ALERT_RECORD, {
+    epoch: segment,
+    lap: event.billCount,
+    lamp: lampZone(br, { u, mf }),
+    L: sample.L_read,
+    bDefault,
+    u,
+    br,
+    ...isSeq2(sample.epochCalls) ? { calls: sample.epochCalls } : {}
+  });
+}
+var WALLET_ALERT_RECORD, CALL_RECORD, RECORD_VERSION, LAMP_ZONES, isObject2, isSeq2, DATA_CHECKS, recordOf, init_record = __esm({
+  "lib/auto-handoff/record.js"() {
+    init_bill_regret();
+    init_call_record();
+    WALLET_ALERT_RECORD = "wallet-alert", CALL_RECORD = "call", RECORD_VERSION = 1, LAMP_ZONES = Object.freeze(["white", "green", "amber", "red"]), isObject2 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq2 = (value) => Number.isSafeInteger(value) && value >= 0, DATA_CHECKS = {
+      [WALLET_ALERT_RECORD]: (data) => isSeq2(data.epoch) && isSeq2(data.lap) && data.lap > 0 && LAMP_ZONES.includes(data.lamp),
+      [CALL_RECORD]: (data) => data.purpose === GATE_PURPOSE && isGateVerdict(data.gateVerdict)
+    }, recordOf = (name, data) => ({ name, v: RECORD_VERSION, data });
+  }
+});
+
+// lib/harness/claude-code/markers.js
+var ENTRY_NOTE, PAYLOAD_NOTE, LOAD_READ_NOTE, RECORD_ROW, NOTE_VERSION, MARK_DATA, isMarkData, NOTE_CHECKS, isNoteData, OWN_TOOL_PREFIX, ownToolNameOf, init_markers = __esm({
+  "lib/harness/claude-code/markers.js"() {
+    init_plugin_id();
+    ENTRY_NOTE = `${PLUGIN_ID}.entry`, PAYLOAD_NOTE = `${PLUGIN_ID}.payload`, LOAD_READ_NOTE = `${PLUGIN_ID}.loadRead`, RECORD_ROW = `${PLUGIN_ID}.record`, NOTE_VERSION = 1, MARK_DATA = Object.freeze({ v: NOTE_VERSION }), isMarkData = (data) => data !== null && typeof data == "object" && data.v === NOTE_VERSION, NOTE_CHECKS = {
+      [ENTRY_NOTE]: isMarkData,
+      [PAYLOAD_NOTE]: isMarkData,
+      [LOAD_READ_NOTE]: (data) => isMarkData(data) && typeof data.path == "string" && data.path !== ""
+    }, isNoteData = (name, data) => typeof name == "string" && Object.hasOwn(NOTE_CHECKS, name) && NOTE_CHECKS[name](data), OWN_TOOL_PREFIX = `mcp__${PLUGIN_ID}__`, ownToolNameOf = (name) => name.startsWith(OWN_TOOL_PREFIX) ? name.slice(OWN_TOOL_PREFIX.length) : name;
   }
 });
 
@@ -1845,8 +2010,8 @@ function bashFeature(command) {
     let sub = i < tokens.length ? tokens[i] : "";
     name = sub ? `git ${sub}` : "git", argsStart = i + 1;
   } else if (tool === "bash" || tool === "sh") {
-    let script = tokens[1] || "", basename3 = script.includes("/") ? script.split("/").pop() : script;
-    name = basename3 ? `${tool} ${basename3}` : tool, argsStart = 2;
+    let script = tokens[1] || "", basename4 = script.includes("/") ? script.split("/").pop() : script;
+    name = basename4 ? `${tool} ${basename4}` : tool, argsStart = 2;
   } else if ((tool === "npm" || tool === "pnpm" || tool === "yarn") && tokens.length > 1) {
     let sub = tokens[1] || "";
     sub.startsWith("-") ? (name = tool, argsStart = 1) : (name = `${tool} ${sub}`, argsStart = 2);
@@ -1876,53 +2041,10 @@ var LEADING_COMMENT_RE, CD_PREAMBLE_RE, ECHO_PREAMBLE_RE, FN_PREAMBLE_RE, SED_LI
   }
 });
 
-// .claude-plugin/plugin.json
-var plugin_default, init_plugin = __esm({
-  ".claude-plugin/plugin.json"() {
-    plugin_default = {
-      name: "session-watcher",
-      description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off by command without rewriting it.",
-      version: "0.13.3",
-      author: {
-        name: "nomad"
-      },
-      homepage: "https://github.com/nomadop/session-watcher",
-      repository: "https://github.com/nomadop/session-watcher",
-      license: "MIT",
-      mcpServers: {
-        "session-watcher": {
-          command: "node",
-          args: [
-            "${CLAUDE_PLUGIN_ROOT}/dist/index.js"
-          ]
-        }
-      },
-      keywords: [
-        "claude-code",
-        "long-running-sessions",
-        "context-management",
-        "session-handoff",
-        "context-cost",
-        "dashboard",
-        "statusline",
-        "mcp"
-      ]
-    };
-  }
-});
-
-// lib/plugin-id.js
-var PLUGIN_ID, init_plugin_id = __esm({
-  "lib/plugin-id.js"() {
-    init_plugin();
-    PLUGIN_ID = plugin_default.name;
-  }
-});
-
 // lib/resource-key.js
-var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, HANDOFF_SKILL, LOAD_SKILL, isHandoffOwnSkillKey, defaultTierOf, SCORE_TIERS, init_resource_key = __esm({
+var SKILL_RESOURCE_PREFIX, isSkillKey, skillKeyOf, skillNameOf, HANDOFF_SKILL, LOAD_SKILL, isHandoffOwnSkillKey, defaultTierOf, SCORE_TIERS, quotedTiers, init_resource_key = __esm({
   "lib/resource-key.js"() {
-    SKILL_RESOURCE_PREFIX = "skill:", isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX), skillKeyOf = (name) => `${SKILL_RESOURCE_PREFIX}${name}`, skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length), HANDOFF_SKILL = "sw-handoff", LOAD_SKILL = "sw-load", isHandoffOwnSkillKey = (resourceKey, canonicalSkillName3) => isSkillKey(resourceKey) && [HANDOFF_SKILL, LOAD_SKILL].includes(canonicalSkillName3(skillNameOf(resourceKey))), defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A", SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
+    SKILL_RESOURCE_PREFIX = "skill:", isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX), skillKeyOf = (name) => `${SKILL_RESOURCE_PREFIX}${name}`, skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length), HANDOFF_SKILL = "sw-handoff", LOAD_SKILL = "sw-load", isHandoffOwnSkillKey = (resourceKey, canonicalSkillName3) => isSkillKey(resourceKey) && [HANDOFF_SKILL, LOAD_SKILL].includes(canonicalSkillName3(skillNameOf(resourceKey))), defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A", SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]), quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator);
   }
 });
 
@@ -2074,6 +2196,14 @@ function extractSkillText(entry) {
 function isTaskNotificationRow(entry) {
   return entry.type === "user" && typeof entry.message?.content == "string" && entry.message.content.trimStart().startsWith(TASK_NOTIFICATION_TAG);
 }
+function carriesToolResult(entry) {
+  let content = entry.message?.content;
+  return Array.isArray(content) && content.some((block) => block?.type === "tool_result");
+}
+function replyOf(entry) {
+  let id = entry.type === "assistant" ? entry.message?.id : null;
+  return typeof id == "string" && id !== "" ? id : null;
+}
 function isClaudeCodeUserTurnBoundary(entry) {
   if (!entry || entry.type !== "user" || entry.isSidechain === !0 || entry.isMeta === !0 || entry.isCompactSummary === !0) return !1;
   let message = entry.message;
@@ -2087,7 +2217,11 @@ function createTopology() {
     childrenById: /* @__PURE__ */ new Map(),
     roots: [],
     writeOrder: [],
-    activeLeafId: null
+    activeLeafId: null,
+    leaves: [],
+    replyRows: /* @__PURE__ */ new Map(),
+    resultIds: /* @__PURE__ */ new Set(),
+    boundaryIds: /* @__PURE__ */ new Set()
   };
 }
 function indexTopologyRow(topology, row) {
@@ -2099,6 +2233,12 @@ function indexTopologyRow(topology, row) {
     children || (children = /* @__PURE__ */ new Set(), topology.childrenById.set(parent, children)), children.add(id);
   } else topology.roots.includes(id) || topology.roots.push(id);
   topology.writeOrder.push(id);
+  let reply = replyOf(row.entry);
+  if (reply !== null) {
+    let ids = topology.replyRows.get(reply);
+    ids || (ids = [], topology.replyRows.set(reply, ids)), ids.push(id);
+  }
+  carriesToolResult(row.entry) && topology.resultIds.add(id), isCompactBoundary(row.entry) && topology.boundaryIds.add(id);
 }
 function newestWriteInSubtree(topology, rootId) {
   let subtree = /* @__PURE__ */ new Set(), stack = [rootId];
@@ -2123,12 +2263,20 @@ function resolveCanonical(topology) {
   let leafByRoot = topology.roots.map((rootId) => newestWriteInSubtree(topology, rootId)), newestId = topology.writeOrder[topology.writeOrder.length - 1], liveIndex = topology.roots.length - 1;
   for (let index = 0; index < leafByRoot.length; index++)
     leafByRoot[index] === newestId && (liveIndex = index);
-  let acceptedIds = /* @__PURE__ */ new Set(), activeLeafId = null, activePath = [];
-  for (let index = 0; index <= liveIndex; index++) {
-    activeLeafId = leafByRoot[index], activePath = canonicalPath(topology, activeLeafId);
-    for (let id of activePath) acceptedIds.add(id);
+  let leaves = leafByRoot.slice(0, liveIndex + 1), canonicalIds = /* @__PURE__ */ new Set(), activeLeafId = null, activePath = [];
+  for (let leaf of leaves) {
+    activeLeafId = leaf, activePath = canonicalPath(topology, leaf);
+    for (let id of activePath) canonicalIds.add(id);
   }
-  return { acceptedIds, activeLeafId, activePath };
+  return { canonicalIds, leaves, activeLeafId, activePath };
+}
+function observedIds(topology, canonicalIds) {
+  let observed = new Set(canonicalIds);
+  for (let ids of topology.replyRows.values())
+    if (ids.some((id) => canonicalIds.has(id))) for (let id of ids) observed.add(id);
+  for (let id of topology.resultIds) observed.has(topology.parentById.get(id)) && observed.add(id);
+  for (let id of topology.boundaryIds) observed.add(id);
+  return observed;
 }
 function messageIdFor(row) {
   let nativeId = row.entry.message?.id;
@@ -2138,11 +2286,18 @@ function isToolCallId(value) {
   return typeof value == "string" && value !== "";
 }
 function frameOf(name) {
-  return typeof name != "string" ? {} : claudeCodeToolEvidenceProfile.isLoadHandoffTool(name) ? { frame: REPLAY_FRAME } : isHandoffFrameCall(name) ? { frame: HANDOFF_FRAME } : {};
+  if (typeof name != "string") return {};
+  if (claudeCodeToolEvidenceProfile.isLoadHandoffTool(name)) return { frame: REPLAY_FRAME };
+  let frameKind = handoffFrameKindOf(name);
+  return frameKind === null ? {} : { frame: HANDOFF_FRAME, frameKind };
 }
 function nativeModelOf(entry) {
   let model = entry.message?.model;
   return typeof model == "string" ? model : null;
+}
+function ownPromptTextOf(entry) {
+  let prompt = entry.pluginPrompt;
+  return prompt?.name === PLUGIN_ID && typeof prompt.text == "string" ? prompt.text : null;
 }
 function contentObservations(row, base, messageId) {
   let entry = row.entry;
@@ -2157,6 +2312,8 @@ function contentObservations(row, base, messageId) {
     }] : [];
   let role = entry.type === "assistant" ? "assistant" : entry.type === "user" ? "human" : null;
   if (role === null) return [];
+  let submitted = role === "human" ? ownPromptTextOf(entry) : null;
+  if (submitted !== null) return [{ type: "text", role, text: submitted, messageId, ...base, provenance: role }];
   let content = entry.message?.content;
   if (typeof content == "string")
     return isTaskNotificationRow(entry) ? [{ type: "task-notification", text: content, ...base, provenance: "harness" }] : [{ type: "text", role, text: content, messageId, ...base, provenance: role }];
@@ -2194,50 +2351,99 @@ function contentObservations(row, base, messageId) {
       });
   return observations;
 }
-function observationsForRow(row, { epoch }) {
+function sentNoteOf(entry) {
+  if (entry.type !== "attachment" || entry.attachment?.type !== "plugin_note") return null;
+  let mark = entry.pluginRow;
+  if (mark?.plugin !== PLUGIN_ID || !isNoteData(mark.name, mark.data)) return null;
+  let { content, rowUuid } = entry.attachment;
+  return !isToolCallId(rowUuid) || !Array.isArray(content) || content.length === 0 || !content.every((part) => typeof part == "string") ? null : { name: mark.name, data: mark.data, rowUuid, text: content.join(`
+`) };
+}
+function noteObservations({ name, data, rowUuid, text }, base, messageId) {
+  return name === ENTRY_NOTE ? [{ ...inputSource(INPUT_SOURCES.ENTRY, base), frame: HANDOFF_FRAME, frameKind: ENTRY_FRAME_KIND }] : name === PAYLOAD_NOTE ? [inputSource(INPUT_SOURCES.PAYLOAD, base)] : name !== LOAD_READ_NOTE ? [] : [
+    {
+      type: "tool-use",
+      messageId,
+      model: null,
+      cwd: null,
+      toolUseId: rowUuid,
+      name: "read",
+      input: { file_path: data.path },
+      ...base,
+      provenance: "harness",
+      frame: REPLAY_FRAME
+    },
+    { type: "tool-result", toolUseId: rowUuid, content: text, isError: !1, resultMeta: { annotation: void 0 }, ...base, provenance: "harness" }
+  ];
+}
+function swRecordOf(entry) {
+  if (entry.type !== "system" || entry.pluginRow?.plugin !== PLUGIN_ID || entry.pluginRow.name !== RECORD_ROW) return null;
+  let { data } = entry.pluginRow;
+  return isRecord(data) ? { name: data.name, v: data.v, data: data.data } : null;
+}
+function callFacts(contents, base, calls) {
+  let facts = [];
+  for (let observation of contents) {
+    let { toolUseId } = observation;
+    if (observation.type === "tool-use" && observation.provenance === "assistant") {
+      calls.proposedAt.has(toolUseId) || calls.proposedAt.set(toolUseId, base.sourceOrdinal);
+      let name = typeof observation.name == "string" ? ownToolNameOf(observation.name) : observation.name;
+      facts.push({ type: TOOL_EXECUTION, toolUseId, name, ...base, provenance: "harness" });
+    } else if (observation.type === "tool-result" && calls.proposedAt.has(toolUseId) && !calls.succeeded.has(toolUseId)) {
+      let succeeded = observation.isError !== !0;
+      succeeded && calls.succeeded.add(toolUseId), facts.push({ type: TOOL_ANSWER, toolUseId, callSeqs: [calls.proposedAt.get(toolUseId)], succeeded, ...base, provenance: "harness" });
+    }
+  }
+  return facts;
+}
+function observationsForRow(row, { epoch, calls }) {
   let base = {
     sourceOrdinal: row.sourceOrdinal,
     sourceEntryId: row.sourceEntryId,
     timestamp: row.timestamp
   }, observations = [];
-  epoch && observations.push({ type: "epoch-boundary", ...base, provenance: "harness" }), isClaudeCodeUserTurnBoundary(row.entry) && observations.push({ type: "turn-boundary", ...base, provenance: "human" });
-  let messageId = messageIdFor(row);
-  observations.push(...contentObservations(row, base, messageId));
+  epoch && observations.push({ type: "epoch-boundary", ...base, provenance: "harness" });
+  let human = isClaudeCodeUserTurnBoundary(row.entry);
+  human && observations.push({ type: "turn-boundary", ...base, provenance: "human" });
+  let messageId = messageIdFor(row), contents = contentObservations(row, base, messageId);
+  observations.push(...contents);
+  let note = sentNoteOf(row.entry);
+  note !== null && !calls.notes.has(note.rowUuid) && (calls.notes.add(note.rowUuid), observations.push(...noteObservations(note, base, messageId)));
   let usage = normalizeClaudeCodeUsage(row.entry);
-  return usage && observations.push({
+  usage && observations.push({
     type: "usage",
     messageId,
     model: nativeModelOf(row.entry),
     usage,
     ...base,
     provenance: "assistant"
-  }), observations;
-}
-function carriesToolResult(entry) {
-  let content = entry.message?.content;
-  return Array.isArray(content) && content.some((block) => block?.type === "tool_result");
+  }), observations.push(...callFacts(contents, base, calls)), human && observations.push(inputSource(INPUT_SOURCES.USER, base));
+  let record = swRecordOf(row.entry);
+  return record !== null && observations.push({ type: SW_RECORD, record, ...base, provenance: "harness" }), observations;
 }
 function createClaudeCodeObservationReducer() {
-  let topology = createTopology(), epochOpenedForRoot = /* @__PURE__ */ new Set(), unobservedIds = /* @__PURE__ */ new Set(), activePath = [], firstUsageOrdinal = null;
+  let topology = createTopology(), epochOpenedAt = /* @__PURE__ */ new Set(), unobservedIds = /* @__PURE__ */ new Set(), activePath = [], firstUsageOrdinal = null, calls = epochCalls();
   function append(rows) {
-    let previousLeafId = topology.activeLeafId, kept = [];
+    let previousLeaves = topology.leaves, kept = [];
     for (let row of rows)
       row.entry.isSidechain !== !0 && (indexTopologyRow(topology, row), kept.push(row));
     let resolved = resolveCanonical(topology);
-    if (topology.activeLeafId = resolved.activeLeafId, activePath = resolved.activePath, previousLeafId !== null && !resolved.acceptedIds.has(previousLeafId))
+    topology.activeLeafId = resolved.activeLeafId, topology.leaves = resolved.leaves, activePath = resolved.activePath;
+    let observed = observedIds(topology, resolved.canonicalIds);
+    if (previousLeaves.some((id) => !observed.has(id)))
       return { batches: [], staleBranch: !0 };
     for (let id of unobservedIds)
-      if (resolved.acceptedIds.has(id)) return { batches: [], staleBranch: !0 };
+      if (observed.has(id)) return { batches: [], staleBranch: !0 };
     let batches = [];
     for (let row of kept) {
       let id = row.sourceEntryId;
-      if (firstUsageOrdinal === null && normalizeClaudeCodeUsage(row.entry) !== null && (firstUsageOrdinal = row.sourceOrdinal), id !== null && !resolved.acceptedIds.has(id) && !(carriesToolResult(row.entry) && resolved.acceptedIds.has(topology.parentById.get(id)))) {
+      if (firstUsageOrdinal === null && normalizeClaudeCodeUsage(row.entry) !== null && (firstUsageOrdinal = row.sourceOrdinal), id !== null && !observed.has(id)) {
         unobservedIds.add(id);
         continue;
       }
-      let nonFirstRoot = id !== null && topology.roots.indexOf(id) > 0, atOrAfterFirstUsage = firstUsageOrdinal !== null && row.sourceOrdinal >= firstUsageOrdinal, epoch = nonFirstRoot && atOrAfterFirstUsage && !epochOpenedForRoot.has(id);
-      epoch && epochOpenedForRoot.add(id);
-      let observations = observationsForRow(row, { epoch });
+      let nonFirstRoot = id !== null && topology.roots.indexOf(id) > 0, atOrAfterFirstUsage = firstUsageOrdinal !== null && row.sourceOrdinal >= firstUsageOrdinal, epoch = (isCompactBoundary(row.entry) || nonFirstRoot && atOrAfterFirstUsage) && !epochOpenedAt.has(id);
+      epoch && (epochOpenedAt.add(id), calls = epochCalls());
+      let observations = observationsForRow(row, { epoch, calls });
       observations.length > 0 && batches.push(observations);
     }
     return { batches, staleBranch: !1 };
@@ -2252,14 +2458,22 @@ function createClaudeCodeObservationReducer() {
   return { append, snapshot };
 }
 function reduceClaudeCodeSnapshot(rows) {
-  let reducer = createClaudeCodeObservationReducer(), { batches } = reducer.append(rows), { activeLeafId, activePath } = reducer.snapshot();
+  let reducer = createClaudeCodeObservationReducer(), batches = historyBatchesOf(reducer.append(rows).batches), { activeLeafId, activePath } = reducer.snapshot();
   return { batches, observations: batches.flat(), activeLeafId, activePath };
 }
-var NATIVE_MESSAGE_NAMESPACE, ROW_MESSAGE_NAMESPACE, KNOWN_USAGE_FIELDS, TASK_NOTIFICATION_TAG, LF, CR, init_transcript_observation = __esm({
+var NATIVE_MESSAGE_NAMESPACE, ROW_MESSAGE_NAMESPACE, KNOWN_USAGE_FIELDS, TASK_NOTIFICATION_TAG, LF, CR, isCompactBoundary, inputSource, epochCalls, batchesKeeping, measurementBatchesOf, historyBatchesOf, init_transcript_observation = __esm({
   "lib/harness/claude-code/transcript-observation.js"() {
+    init_handoff_facts();
     init_member_rows();
+    init_plugin_id();
+    init_record();
+    init_markers();
     init_tool_evidence_profile();
     NATIVE_MESSAGE_NAMESPACE = "cc:message:", ROW_MESSAGE_NAMESPACE = "cc:row:", KNOWN_USAGE_FIELDS = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"], TASK_NOTIFICATION_TAG = "<task-notification>", LF = 10, CR = 13;
+    isCompactBoundary = (entry) => entry.type === "system" && entry.subtype === "compact_boundary";
+    inputSource = (source, base) => ({ type: INPUT_SOURCE, source, ...base, provenance: "harness" });
+    epochCalls = () => ({ proposedAt: /* @__PURE__ */ new Map(), succeeded: /* @__PURE__ */ new Set(), notes: /* @__PURE__ */ new Set() });
+    batchesKeeping = (batches, keeps) => batches.map((batch) => batch.filter(keeps)).filter((batch) => batch.length > 0), measurementBatchesOf = (batches) => batchesKeeping(batches, (observation) => !isFactObservation(observation)), historyBatchesOf = (batches) => batchesKeeping(batches, (observation) => !isFactObservation(observation) || observation.frame !== void 0);
   }
 });
 
@@ -2267,15 +2481,37 @@ var NATIVE_MESSAGE_NAMESPACE, ROW_MESSAGE_NAMESPACE, KNOWN_USAGE_FIELDS, TASK_NO
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 function createClaudeCodeSourceDriver({
   sourceLocator = null,
-  firstReadableTransition = "replace",
+  locate = null,
   open = openSync,
   read = readSync,
   close = closeSync,
   stat = fstatSync
 } = {}) {
-  let locator = sourceLocator, offset = 0, nextSourceOrdinal = 1, inode = null, initialized = !1, reducer = createClaudeCodeObservationReducer(), pendingReplace = null, closeFailure = null;
+  let locator = sourceLocator, offset = 0, nextSourceOrdinal = 1, inode = null, initialized = !1, reducer = createClaudeCodeObservationReducer(), members = createClaudeCodeMembers(), nodes = [], toolResults = /* @__PURE__ */ new Set(), readToEnd = !1, pendingReplace = null, closeFailure = null;
   function rebuild(pendingCaptureMode = null) {
-    reducer = createClaudeCodeObservationReducer(), offset = 0, nextSourceOrdinal = 1, pendingReplace = { captureMode: pendingCaptureMode };
+    reducer = createClaudeCodeObservationReducer(), members = createClaudeCodeMembers(), offset = 0, nextSourceOrdinal = 1, toolResults.clear(), pendingReplace = { captureMode: pendingCaptureMode };
+  }
+  function noteToolResults(rows) {
+    for (let { entry } of rows) {
+      let content = entry.type === "user" ? entry.message?.content : null;
+      if (Array.isArray(content))
+        for (let block of content) block?.type === "tool_result" && toolResults.add(block.tool_use_id);
+    }
+  }
+  function openSource() {
+    if (locator !== null)
+      try {
+        return open(locator, "r");
+      } catch {
+      }
+    let found = locate?.() ?? null;
+    if (found === null) return null;
+    locator = found;
+    try {
+      return open(locator, "r");
+    } catch {
+      return null;
+    }
   }
   function readSpan(fd, from, until) {
     let length = Math.max(0, until - from);
@@ -2285,12 +2521,9 @@ function createClaudeCodeSourceDriver({
   }
   function advance({ captureMode = "live", limit = 1 / 0 } = {}) {
     if (closeFailure) throw closeFailure;
-    let fd;
-    try {
-      fd = open(locator, "r");
-    } catch {
-      return null;
-    }
+    readToEnd = !1;
+    let fd = openSource();
+    if (fd === null) return null;
     try {
       let status;
       try {
@@ -2305,19 +2538,27 @@ function createClaudeCodeSourceDriver({
       } catch {
         return null;
       }
+      readToEnd = offset + chunk.length === status.size;
       let reading = readClaudeCodeRows(chunk, {
         baseOffset: offset,
         sourceOrdinal: nextSourceOrdinal,
         maxBytes: chunk.length
-      }), appended = reducer.append(reading.rows);
+      });
+      if (initialized && !pendingReplace && reading.nextOffset === offset) return null;
+      let appended = reducer.append(reading.rows), rows = reading.rows;
       if (offset = reading.nextOffset, nextSourceOrdinal = reading.nextSourceOrdinal, inode = status.ino, appended.staleBranch) {
         rebuild("replay");
         let whole = readSpan(fd, 0, until), rebuilt = readClaudeCodeRows(whole, { maxBytes: whole.length });
-        appended = reducer.append(rebuilt.rows), offset = rebuilt.nextOffset, nextSourceOrdinal = rebuilt.nextSourceOrdinal;
+        appended = reducer.append(rebuilt.rows), rows = rebuilt.rows, offset = rebuilt.nextOffset, nextSourceOrdinal = rebuilt.nextSourceOrdinal;
       }
-      if (initialized && !pendingReplace && appended.batches.length === 0) return null;
-      let transition = initialized ? pendingReplace ? "replace" : "append" : firstReadableTransition, mode = pendingReplace?.captureMode ?? captureMode;
-      return initialized = !0, pendingReplace = null, transition === "replace" ? { transition, sourceLocator: locator, batches: appended.batches, sourceObserved: !0, captureMode: mode } : { transition, batches: appended.batches, sourceObserved: !0, captureMode: mode };
+      noteToolResults(rows), members.take(appended.batches);
+      let surface = members.membersOf(reducer.snapshot().activePath), moved = surface.length !== nodes.length || surface.some((seq, at) => seq !== nodes[at]);
+      if (initialized && !pendingReplace && appended.batches.length === 0 && !moved) return null;
+      nodes = surface;
+      let transition = initialized && !pendingReplace ? "append" : "replace", mode = pendingReplace?.captureMode ?? captureMode;
+      initialized = !0, pendingReplace = null;
+      let batches = measurementBatchesOf(appended.batches), facts = appended.batches.flat().filter(isFactObservation);
+      return { transition, sourceLocator: locator, batches, facts, nodes, sourceObserved: !0, captureMode: mode };
     } finally {
       try {
         close(fd);
@@ -2326,12 +2567,21 @@ function createClaudeCodeSourceDriver({
       }
     }
   }
-  return { advance, get sourceLocator() {
-    return locator;
-  } };
+  return {
+    advance,
+    hasToolResult: (toolUseId) => toolResults.has(toolUseId),
+    get readToEnd() {
+      return readToEnd;
+    },
+    get sourceLocator() {
+      return locator;
+    }
+  };
 }
 var init_source_driver = __esm({
   "lib/harness/claude-code/source-driver.js"() {
+    init_handoff_facts();
+    init_members();
     init_transcript_observation();
   }
 });
@@ -2508,6 +2758,77 @@ var AUTO_HANDOFF_KIND, init_auto_entry = __esm({
   }
 });
 
+// lib/harness/dsh/input-source.js
+function callsHandoffSkill(blocks) {
+  return blocks.some((block) => {
+    if (block?.type !== "tool-call" || block.name !== SKILL_TOOL) return !1;
+    try {
+      return JSON.parse(block.arguments)?.name === HANDOFF_SKILL;
+    } catch {
+      return !1;
+    }
+  });
+}
+function userInputSourceOf(message) {
+  let source = message?.source;
+  return source?.kind === "user" ? holdsHandoffGesture(message) ? INPUT_SOURCES.GESTURE : INPUT_SOURCES.USER : source?.kind === AUTO_HANDOFF_KIND ? INPUT_SOURCES.ENTRY : isHandoffSkillInvocation(source) ? INPUT_SOURCES.SKILL : isLoadPayload(source) ? INPUT_SOURCES.PAYLOAD : INPUT_SOURCES.INJECTION;
+}
+var SKILL_INVOCATION_KIND, isHandoffSkillInvocation, holdsHandoffGesture, assistantInputSourceOf, init_input_source = __esm({
+  "lib/harness/dsh/input-source.js"() {
+    init_resource_key();
+    init_member_rows();
+    init_handoff_facts();
+    init_auto_entry();
+    init_load_message();
+    SKILL_INVOCATION_KIND = "skill-invocation", isHandoffSkillInvocation = (source) => source?.kind === SKILL_INVOCATION_KIND && source.name === HANDOFF_SKILL;
+    holdsHandoffGesture = (message) => Array.isArray(message?.content) && message.content.every((block) => block?.type === "text" && typeof block.text == "string") && new RegExp(`^/${HANDOFF_SKILL}([ \\t][^\\n]*)?$`, "u").test(message.content.map((block) => block.text).join(`
+`).trim());
+    assistantInputSourceOf = (blocks) => callsHandoffSkill(blocks) ? INPUT_SOURCES.SKILL_CALL : null;
+  }
+});
+
+// lib/harness/dsh/plugin-record.js
+var pluginRecordType, init_plugin_record = __esm({
+  "lib/harness/dsh/plugin-record.js"() {
+    pluginRecordType = (name) => `plugin:session-watcher/${name}`;
+  }
+});
+
+// lib/harness/dsh/wallet-alert-record.js
+function isReadings(value) {
+  return value != null && isSeq3(value.epoch) && isSeq3(value.lap) && value.lap > 0 && LAMP_ZONES.includes(value.lamp) && [value.L, value.bDefault, value.u, value.br].every((n) => Number.isFinite(n) && n >= 0);
+}
+var WALLET_ALERT_RECORD_TYPE, isSeq3, walletAlertOf, init_wallet_alert_record = __esm({
+  "lib/harness/dsh/wallet-alert-record.js"() {
+    init_record();
+    init_plugin_record();
+    WALLET_ALERT_RECORD_TYPE = pluginRecordType(WALLET_ALERT_RECORD), isSeq3 = (value) => Number.isSafeInteger(value) && value >= 0;
+    walletAlertOf = (data) => data?.v === RECORD_VERSION && isReadings(data) ? { epoch: data.epoch, lap: data.lap, lamp: data.lamp } : null;
+  }
+});
+
+// lib/harness/dsh/sw-record.js
+function swRecordOf2(event) {
+  let record = null;
+  if (event.type === WALLET_ALERT_RECORD_TYPE) {
+    let alert = walletAlertOf(event.data);
+    alert !== null && (record = recordOf(WALLET_ALERT_RECORD, alert));
+  } else if (event.type === CALL_TYPE) {
+    let gateVerdict = gateVerdictOf(event.data);
+    gateVerdict !== null && (record = recordOf(CALL_RECORD, { purpose: GATE_PURPOSE, gateVerdict }));
+  }
+  return isRecord(record) ? record : null;
+}
+var CALL_TYPE, init_sw_record = __esm({
+  "lib/harness/dsh/sw-record.js"() {
+    init_record();
+    init_call_record();
+    init_plugin_record();
+    init_wallet_alert_record();
+    CALL_TYPE = pluginRecordType(CALL_RECORD_NAME);
+  }
+});
+
 // lib/line-align.js
 function splitLines(text) {
   let lines = text.split(/\r?\n/);
@@ -2658,8 +2979,8 @@ function foldCarried(sources) {
   return { paths, skills };
 }
 function isCarriedEvidenceSource(source) {
-  if (!isObject(source) || !Array.isArray(source.paths)) return !1;
-  let entriesSound = source.paths.every((entry) => isObject(entry) && typeof entry.path == "string" && entry.path !== "" && (entry.state === void 0 || typeof entry.state == "string") && (entry.write === void 0 || Array.isArray(entry.write) && entry.write.every(isLineWrite)) && isLineNumbers(entry.withdraw) && isLineNumbers(entry.omit)), removedSound = source.removed === void 0 || Array.isArray(source.removed) && source.removed.every((path) => typeof path == "string"), skillsSound = source.skills === void 0 || Array.isArray(source.skills) && source.skills.every((skill) => isObject(skill) && typeof skill.name == "string" && (skill.removed === !0 || typeof skill.text == "string"));
+  if (!isObject3(source) || !Array.isArray(source.paths)) return !1;
+  let entriesSound = source.paths.every((entry) => isObject3(entry) && typeof entry.path == "string" && entry.path !== "" && (entry.state === void 0 || typeof entry.state == "string") && (entry.write === void 0 || Array.isArray(entry.write) && entry.write.every(isLineWrite)) && isLineNumbers(entry.withdraw) && isLineNumbers(entry.omit)), removedSound = source.removed === void 0 || Array.isArray(source.removed) && source.removed.every((path) => typeof path == "string"), skillsSound = source.skills === void 0 || Array.isArray(source.skills) && source.skills.every((skill) => isObject3(skill) && typeof skill.name == "string" && (skill.removed === !0 || typeof skill.text == "string"));
   return entriesSound && removedSound && skillsSound;
 }
 function applyShown(shown, source) {
@@ -2677,10 +2998,10 @@ function foldShown(sources) {
   for (let source of sources) applyShown(shown, source);
   return shown;
 }
-var isObject, isLineNumbers, isLineWrite, init_carried_evidence = __esm({
+var isObject3, isLineNumbers, isLineWrite, init_carried_evidence = __esm({
   "lib/carried-evidence.js"() {
     init_working_tree_text();
-    isObject = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isLineNumbers = (value) => value === void 0 || Array.isArray(value) && value.every(Number.isInteger), isLineWrite = (pair) => Array.isArray(pair) && pair.length === 2 && Number.isInteger(pair[0]) && typeof pair[1] == "string";
+    isObject3 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isLineNumbers = (value) => value === void 0 || Array.isArray(value) && value.every(Number.isInteger), isLineWrite = (pair) => Array.isArray(pair) && pair.length === 2 && Number.isInteger(pair[0]) && typeof pair[1] == "string";
   }
 });
 
@@ -2741,7 +3062,7 @@ function baseOf(event) {
   return { sourceOrdinal: event.seq, sourceEntryId: String(event.seq), timestamp: event.time };
 }
 function isContent(content, ...shapes) {
-  return Array.isArray(content) && content.every((block) => isObject2(block) && shapes.every((shaped) => shaped(block)));
+  return Array.isArray(content) && content.every((block) => isObject4(block) && shapes.every((shaped) => shaped(block)));
 }
 function textOf(content) {
   return content.filter((block) => block.type === "text").map((block) => block.text).join("");
@@ -2757,7 +3078,7 @@ function parseArguments(raw) {
   }
 }
 function isUsage(usage) {
-  return isObject2(usage) && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens) && (usage.cacheReadTokens === void 0 || Number.isFinite(usage.cacheReadTokens)) && (usage.cacheWriteTokens === void 0 || Number.isFinite(usage.cacheWriteTokens));
+  return isObject4(usage) && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens) && (usage.cacheReadTokens === void 0 || Number.isFinite(usage.cacheReadTokens)) && (usage.cacheWriteTokens === void 0 || Number.isFinite(usage.cacheWriteTokens));
 }
 function usageOf2(usage) {
   return {
@@ -2830,11 +3151,19 @@ function reduceInnerSeal(event) {
 function reduceHarnessMessage(event) {
   if (event.surfaceOp !== "append") return nothing();
   let reduced = reduceUserText(event, "harness", { boundary: !1 });
-  return event.data?.source?.kind !== AUTO_HANDOFF_KIND ? reduced : { ...reduced, observations: reduced.observations.map((observation) => ({ ...observation, frame: HANDOFF_FRAME })) };
+  return event.data?.source?.kind !== AUTO_HANDOFF_KIND ? reduced : { ...reduced, observations: reduced.observations.map((observation) => ({ ...observation, frame: HANDOFF_FRAME, frameKind: ENTRY_FRAME_KIND })) };
 }
-function reduceUserMessage(event) {
+function withInputSource(event, reduced) {
+  if (reduced.diagnostics.length > 0 || faultOf(envelopeChecks(event)) !== null) return reduced;
+  let observation = { type: INPUT_SOURCE, source: userInputSourceOf(event.data), ...baseOf(event), provenance: "harness" };
+  return { ...reduced, observations: [...reduced.observations, observation] };
+}
+function reduceUserContent(event) {
   let kind = event.data?.source?.kind;
   return kind === "user" ? reduceUserText(event, "human", { boundary: !0 }) : kind === "compact-checkpoint" ? reduceCheckpoint(event) : kind === LOAD_MESSAGE_KIND ? reduceLoadMessage(event) : kind === INNER_SEAL_KIND ? reduceInnerSeal(event) : typeof kind == "string" ? reduceHarnessMessage(event) : violation(event, "data.source.kind");
+}
+function reduceUserMessage(event) {
+  return withInputSource(event, reduceUserContent(event));
 }
 function reduceAssistantMessage(event) {
   let { data } = event, message = data?.message, fault = faultOf([
@@ -2857,8 +3186,10 @@ function reduceAssistantMessage(event) {
     ...base,
     provenance: "assistant"
   });
-  for (let block of message.content)
-    block.type === "tool-call" && observations.push({
+  for (let block of message.content) {
+    if (block.type !== "tool-call") continue;
+    let frameKind = handoffFrameKindOf(block.name);
+    observations.push({
       type: "tool-use",
       messageId,
       model,
@@ -2869,16 +3200,38 @@ function reduceAssistantMessage(event) {
       hostTurn: data.turn,
       ...base,
       provenance: "assistant",
-      ...isHandoffFrameCall(block.name) ? { frame: HANDOFF_FRAME } : {}
+      ...frameKind === null ? {} : { frame: HANDOFF_FRAME, frameKind }
     });
-  return data.usage !== void 0 && observations.push({
+  }
+  data.usage !== void 0 && observations.push({
     type: "usage",
     messageId,
     model,
     usage: usageOf2(data.usage),
     ...base,
     provenance: "assistant"
-  }), { observations, diagnostics: [] };
+  });
+  let source = assistantInputSourceOf(message.content);
+  return source !== null && observations.push({ type: INPUT_SOURCE, source, ...base, provenance: "harness" }), { observations, diagnostics: [] };
+}
+function reduceToolCall(event) {
+  let { data } = event, fault = faultOf([
+    ...envelopeChecks(event),
+    ["data.turn", isIndex2(data?.turn)],
+    ["data.step", isIndex2(data?.step)],
+    ["data.callId", isId2(data?.callId)],
+    ["data.name", typeof data?.name == "string"]
+  ]);
+  return fault !== null ? violation(event, fault) : {
+    observations: [{
+      type: TOOL_EXECUTION,
+      toolUseId: callIdOf(data.turn, data.step, data.callId),
+      name: data.name,
+      ...baseOf(event),
+      provenance: "harness"
+    }],
+    diagnostics: []
+  };
 }
 function reduceToolResult(event) {
   if (!isSurfaceOp(event.surfaceOp)) return violation(event, "surfaceOp");
@@ -2891,20 +3244,30 @@ function reduceToolResult(event) {
     ["data.message.isError", message?.isError === void 0 || typeof message.isError == "boolean"],
     ["data.message.content", isContent(message?.content, textShaped)]
   ]);
-  return fault !== null ? violation(event, fault) : {
-    observations: [{
-      type: "tool-result",
-      toolUseId: callIdOf(data.turn, data.step, message.toolCallId),
-      content: textOf(message.content),
-      isError: message.isError,
-      // The tool's private metadata and failure identity ride uninterpreted, as Claude Code's
-      // `toolUseResult` does.
-      resultMeta: { meta: data.meta ?? null, error: data.error ?? null },
-      ...baseOf(event),
-      provenance: "harness"
-    }],
-    diagnostics: []
-  };
+  if (fault !== null) return violation(event, fault);
+  let toolUseId = callIdOf(data.turn, data.step, message.toolCallId), observations = [{
+    type: "tool-result",
+    toolUseId,
+    content: textOf(message.content),
+    isError: message.isError,
+    // The tool's private metadata and failure identity ride uninterpreted, as Claude Code's
+    // `toolUseResult` does.
+    resultMeta: { meta: data.meta ?? null, error: data.error ?? null },
+    ...baseOf(event),
+    provenance: "harness"
+  }], seqs = event.sourceEventSeqs;
+  return Array.isArray(seqs) && seqs.length > 0 && seqs.every(isIndex2) && observations.push({
+    type: TOOL_ANSWER,
+    toolUseId,
+    callSeqs: [...seqs],
+    succeeded: message.isError !== !0,
+    ...baseOf(event),
+    provenance: "harness"
+  }), { observations, diagnostics: [] };
+}
+function reduceRecord(event) {
+  let record = swRecordOf2(event);
+  return record === null || faultOf(envelopeChecks(event)) !== null ? nothing() : { observations: [{ type: SW_RECORD, record, ...baseOf(event), provenance: "harness" }], diagnostics: [] };
 }
 function reduceDshEvent(event) {
   switch (event.type) {
@@ -2912,17 +3275,19 @@ function reduceDshEvent(event) {
       return reduceUserMessage(event);
     case "assistant/message":
       return reduceAssistantMessage(event);
+    case "tool/call":
+      return reduceToolCall(event);
     case "tool/result":
       return reduceToolResult(event);
     default:
-      return nothing();
+      return reduceRecord(event);
   }
 }
 function foldInputOf(event) {
   let reduced = reduceDshEvent(event);
   return {
     ...reduced,
-    observations: reduced.observations.filter((observation) => !isArrival(observation)),
+    observations: reduced.observations.filter((observation) => !leavesFold(observation)),
     seq: event.seq,
     mainCall: isMainCall(event),
     ...isSettling(event) ? { settles: !0 } : {}
@@ -2931,22 +3296,25 @@ function foldInputOf(event) {
 function reduceDshSnapshot(events) {
   let batches = [], diagnostics = [], sealed = /* @__PURE__ */ new Set();
   for (let event of events) {
-    let reduced = reduceDshEvent(event);
-    reduced.observations.length > 0 && batches.push(reduced.observations), diagnostics.push(...reduced.diagnostics);
+    let reduced = reduceDshEvent(event), content = reduced.observations.filter((observation) => !isFactObservation(observation));
+    content.length > 0 && batches.push(content), diagnostics.push(...reduced.diagnostics);
     for (let seq of reduced.sealed ?? []) sealed.add(seq);
   }
   return { batches, observations: batches.flat(), diagnostics, sealed: [...sealed].sort((a, b) => a - b) };
 }
-var SCOPE, MESSAGE_NAMESPACE, isObject2, isIndex2, isId2, isSurfaceOp, nothing, textShaped, toolCallShaped, isRoute, isMainCall, isSettling, isArrival, init_transcript_observation2 = __esm({
+var SCOPE, MESSAGE_NAMESPACE, isObject4, isIndex2, isId2, isSurfaceOp, nothing, textShaped, toolCallShaped, isRoute, isMainCall, isSettling, isArrival, leavesFold, init_transcript_observation2 = __esm({
   "lib/harness/dsh/transcript-observation.js"() {
     init_load_message();
     init_auto_entry();
+    init_input_source();
+    init_sw_record();
     init_carrier();
+    init_handoff_facts();
     init_member_rows();
-    SCOPE = "dsh-transcript-observation", MESSAGE_NAMESPACE = "dsh:message:", isObject2 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isIndex2 = (value) => Number.isSafeInteger(value) && value >= 0, isId2 = (value) => typeof value == "string" && value !== "", isSurfaceOp = (value) => value === "append" || isObject2(value) && value.op === "replace", nothing = () => ({ observations: [], diagnostics: [] });
+    SCOPE = "dsh-transcript-observation", MESSAGE_NAMESPACE = "dsh:message:", isObject4 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isIndex2 = (value) => Number.isSafeInteger(value) && value >= 0, isId2 = (value) => typeof value == "string" && value !== "", isSurfaceOp = (value) => value === "append" || isObject4(value) && value.op === "replace", nothing = () => ({ observations: [], diagnostics: [] });
     textShaped = (block) => block.type !== "text" || typeof block.text == "string", toolCallShaped = (block) => block.type !== "tool-call" || isId2(block.id) && typeof block.name == "string" && typeof block.arguments == "string";
-    isRoute = (route) => isObject2(route) && typeof route.provider == "string" && typeof route.model == "string";
-    isMainCall = (event) => event.type === "assistant/message" && isIndex2(event.seq), isSettling = (event) => event.type === "step/start" || event.type === "step/end", isArrival = (observation) => observation.type === "text" && observation.role === "harness";
+    isRoute = (route) => isObject4(route) && typeof route.provider == "string" && typeof route.model == "string";
+    isMainCall = (event) => event.type === "assistant/message" && isIndex2(event.seq), isSettling = (event) => event.type === "step/start" || event.type === "step/end", isArrival = (observation) => observation.type === "text" && observation.role === "harness", leavesFold = (observation) => isArrival(observation) || isFactObservation(observation);
   }
 });
 
@@ -3000,7 +3368,7 @@ function openReplaySource(path) {
   return {
     harness: "claude-code",
     index: indexTranscript(path),
-    createDriver: () => createClaudeCodeSourceDriver({ sourceLocator: path, firstReadableTransition: "replace" }),
+    createDriver: () => createClaudeCodeSourceDriver({ sourceLocator: path }),
     header: null,
     dialogueSnapshot: null
   };
@@ -18937,7 +19305,7 @@ var require_query = __commonJS({
 var require_view = __commonJS({
   "node_modules/express/lib/view.js"(exports, module) {
     "use strict";
-    var debug = require_src()("express:view"), path = __require("path"), fs = __require("fs"), dirname5 = path.dirname, basename3 = path.basename, extname3 = path.extname, join9 = path.join, resolve4 = path.resolve;
+    var debug = require_src()("express:view"), path = __require("path"), fs = __require("fs"), dirname5 = path.dirname, basename4 = path.basename, extname3 = path.extname, join11 = path.join, resolve4 = path.resolve;
     module.exports = View;
     function View(name, options) {
       var opts = options || {};
@@ -18958,7 +19326,7 @@ var require_view = __commonJS({
       var path2, roots = [].concat(this.root);
       debug('lookup "%s"', name);
       for (var i = 0; i < roots.length && !path2; i++) {
-        var root = roots[i], loc = resolve4(root, name), dir = dirname5(loc), file = basename3(loc);
+        var root = roots[i], loc = resolve4(root, name), dir = dirname5(loc), file = basename4(loc);
         path2 = this.resolve(dir, file);
       }
       return path2;
@@ -18967,8 +19335,8 @@ var require_view = __commonJS({
       debug('render "%s"', this.path), this.engine(this.path, options, callback);
     };
     View.prototype.resolve = function(dir, file) {
-      var ext = this.ext, path2 = join9(dir, file), stat = tryStat(path2);
-      if (stat && stat.isFile() || (path2 = join9(dir, basename3(file, ext), "index" + ext), stat = tryStat(path2), stat && stat.isFile()))
+      var ext = this.ext, path2 = join11(dir, file), stat = tryStat(path2);
+      if (stat && stat.isFile() || (path2 = join11(dir, basename4(file, ext), "index" + ext), stat = tryStat(path2), stat && stat.isFile()))
         return path2;
     };
     function tryStat(path2) {
@@ -19026,7 +19394,7 @@ var require_content_disposition = __commonJS({
     "use strict";
     module.exports = contentDisposition;
     module.exports.parse = parse;
-    var basename3 = __require("path").basename, Buffer2 = require_safe_buffer().Buffer, ENCODE_URL_ATTR_CHAR_REGEXP = /[\x00-\x20"'()*,/:;<=>?@[\\\]{}\x7f]/g, HEX_ESCAPE_REGEXP = /%[0-9A-Fa-f]{2}/, HEX_ESCAPE_REPLACE_REGEXP = /%([0-9A-Fa-f]{2})/g, NON_LATIN1_REGEXP = /[^\x20-\x7e\xa0-\xff]/g, QESC_REGEXP = /\\([\u0000-\u007f])/g, QUOTE_REGEXP = /([\\"])/g, PARAM_REGEXP = /;[\x09\x20]*([!#$%&'*+.0-9A-Z^_`a-z|~-]+)[\x09\x20]*=[\x09\x20]*("(?:[\x20!\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\x20-\x7e])*"|[!#$%&'*+.0-9A-Z^_`a-z|~-]+)[\x09\x20]*/g, TEXT_REGEXP = /^[\x20-\x7e\x80-\xff]+$/, TOKEN_REGEXP = /^[!#$%&'*+.0-9A-Z^_`a-z|~-]+$/, EXT_VALUE_REGEXP = /^([A-Za-z0-9!#$%&+\-^_`{}~]+)'(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4,8}|)'((?:%[0-9A-Fa-f]{2}|[A-Za-z0-9!#$&+.^_`|~-])+)$/, DISPOSITION_TYPE_REGEXP = /^([!#$%&'*+.0-9A-Z^_`a-z|~-]+)[\x09\x20]*(?:$|;)/;
+    var basename4 = __require("path").basename, Buffer2 = require_safe_buffer().Buffer, ENCODE_URL_ATTR_CHAR_REGEXP = /[\x00-\x20"'()*,/:;<=>?@[\\\]{}\x7f]/g, HEX_ESCAPE_REGEXP = /%[0-9A-Fa-f]{2}/, HEX_ESCAPE_REPLACE_REGEXP = /%([0-9A-Fa-f]{2})/g, NON_LATIN1_REGEXP = /[^\x20-\x7e\xa0-\xff]/g, QESC_REGEXP = /\\([\u0000-\u007f])/g, QUOTE_REGEXP = /([\\"])/g, PARAM_REGEXP = /;[\x09\x20]*([!#$%&'*+.0-9A-Z^_`a-z|~-]+)[\x09\x20]*=[\x09\x20]*("(?:[\x20!\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\x20-\x7e])*"|[!#$%&'*+.0-9A-Z^_`a-z|~-]+)[\x09\x20]*/g, TEXT_REGEXP = /^[\x20-\x7e\x80-\xff]+$/, TOKEN_REGEXP = /^[!#$%&'*+.0-9A-Z^_`a-z|~-]+$/, EXT_VALUE_REGEXP = /^([A-Za-z0-9!#$%&+\-^_`{}~]+)'(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4,8}|)'((?:%[0-9A-Fa-f]{2}|[A-Za-z0-9!#$&+.^_`|~-])+)$/, DISPOSITION_TYPE_REGEXP = /^([!#$%&'*+.0-9A-Z^_`a-z|~-]+)[\x09\x20]*(?:$|;)/;
     function contentDisposition(filename, options) {
       var opts = options || {}, type = opts.type || "attachment", params = createparams(filename, opts.fallback);
       return format(new ContentDisposition(type, params));
@@ -19040,7 +19408,7 @@ var require_content_disposition = __commonJS({
           throw new TypeError("fallback must be a string or boolean");
         if (typeof fallback == "string" && NON_LATIN1_REGEXP.test(fallback))
           throw new TypeError("fallback must be ISO-8859-1 string");
-        var name = basename3(filename), isQuotedString = TEXT_REGEXP.test(name), fallbackName = typeof fallback != "string" ? fallback && getlatin1(name) : basename3(fallback), hasFallback = typeof fallbackName == "string" && fallbackName !== name;
+        var name = basename4(filename), isQuotedString = TEXT_REGEXP.test(name), fallbackName = typeof fallback != "string" ? fallback && getlatin1(name) : basename4(fallback), hasFallback = typeof fallbackName == "string" && fallbackName !== name;
         return (hasFallback || !isQuotedString || HEX_ESCAPE_REGEXP.test(name)) && (params["filename*"] = name), (isQuotedString || hasFallback) && (params.filename = hasFallback ? fallbackName : name), params;
       }
     }
@@ -19395,7 +19763,7 @@ var require_range_parser = __commonJS({
 var require_send = __commonJS({
   "node_modules/send/index.js"(exports, module) {
     "use strict";
-    var createError = require_http_errors(), debug = require_src()("send"), deprecate = require_depd()("send"), destroy = require_destroy(), encodeUrl = require_encodeurl(), escapeHtml = require_escape_html(), etag = require_etag(), fresh = require_fresh(), fs = __require("fs"), mime = require_mime(), ms = require_ms2(), onFinished = require_on_finished(), parseRange = require_range_parser(), path = __require("path"), statuses = require_statuses(), Stream = __require("stream"), util = __require("util"), extname3 = path.extname, join9 = path.join, normalize3 = path.normalize, resolve4 = path.resolve, sep = path.sep, BYTES_RANGE_REGEXP = /^ *bytes=/, MAX_MAXAGE = 3600 * 24 * 365 * 1e3, UP_PATH_REGEXP = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
+    var createError = require_http_errors(), debug = require_src()("send"), deprecate = require_depd()("send"), destroy = require_destroy(), encodeUrl = require_encodeurl(), escapeHtml = require_escape_html(), etag = require_etag(), fresh = require_fresh(), fs = __require("fs"), mime = require_mime(), ms = require_ms2(), onFinished = require_on_finished(), parseRange = require_range_parser(), path = __require("path"), statuses = require_statuses(), Stream = __require("stream"), util = __require("util"), extname3 = path.extname, join11 = path.join, normalize3 = path.normalize, resolve4 = path.resolve, sep = path.sep, BYTES_RANGE_REGEXP = /^ *bytes=/, MAX_MAXAGE = 3600 * 24 * 365 * 1e3, UP_PATH_REGEXP = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
     module.exports = send;
     module.exports.mime = mime;
     function send(req, path2, options) {
@@ -19530,7 +19898,7 @@ var require_send = __commonJS({
       if (root !== null) {
         if (path2 && (path2 = normalize3("." + sep + path2)), UP_PATH_REGEXP.test(path2))
           return debug('malicious path "%s"', path2), this.error(403), res;
-        parts = path2.split(sep), path2 = normalize3(join9(root, path2));
+        parts = path2.split(sep), path2 = normalize3(join11(root, path2));
       } else {
         if (UP_PATH_REGEXP.test(path2))
           return debug('malicious path "%s"', path2), this.error(403), res;
@@ -19611,7 +19979,7 @@ var require_send = __commonJS({
       function next(err) {
         if (++i >= self._index.length)
           return err ? self.onStatError(err) : self.error(404);
-        var p = join9(path2, self._index[i]);
+        var p = join11(path2, self._index[i]);
         debug('stat "%s"', p), fs.stat(p, function(err2, stat) {
           if (err2) return next(err2);
           if (stat.isDirectory()) return next();
@@ -21878,23 +22246,18 @@ function gatherCandidates(segments, base, workingTree) {
         file !== null && cite(file, line);
       }
     }
-  }, input = segments.filter(({ side }) => side === "input"), followed = new Set(input.filter(({ lines }) => holdsCd(lines))), dropsRawView = followed.size > 0 && input.some(({ inner }) => inner), outputDirectory = base;
-  for (let segment of input)
-    dropsRawView && !segment.inner || (followed.has(segment) ? outputDirectory = followCommand(segment.lines, base, workingTree, (directory, spelling, line) => {
+  }, input = segments.filter(({ side }) => side === "input"), wholeOf = ({ inner, lines }) => inner && lines.length === 1 && lines[0].raw.length <= PATH_CHARS && PATH_SHAPE.test(lines[0].raw) && !lines[0].raw.split(PATH_SEPARATOR).includes("..") ? fileOf(base, lines[0].raw) : null, wholes = new Map(input.map((segment) => [segment, wholeOf(segment)])), followed = new Set(input.filter((segment) => wholes.get(segment) === null && holdsCd(segment.lines))), dropsRawView = followed.size > 0 && input.some(({ inner }) => inner), outputDirectory = base;
+  for (let segment of input) {
+    if (dropsRawView && !segment.inner) continue;
+    let whole = wholes.get(segment);
+    whole !== null ? cite(whole, segment.lines[0]) : followed.has(segment) ? outputDirectory = followCommand(segment.lines, base, workingTree, (directory, spelling, line) => {
       let file = fileOf(directory, spelling);
       file !== null && cite(file, line);
-    }) : readCues(segment.lines, base));
+    }) : readCues(segment.lines, base);
+  }
   for (let { side, lines } of segments)
     side === "output" && readCues(lines, outputDirectory);
   return [...candidates.values()];
-}
-function clueOf(pathClue2, base, workingTree) {
-  let clue = typeof pathClue2 == "function" ? pathClue2() : null;
-  if (typeof clue?.argument != "string" || typeof clue.reported != "string") return null;
-  let key = workingTree.resolve(base, clue.argument);
-  if (key === null || key !== workingTree.resolve(null, clue.reported)) return null;
-  let stat = workingTree.stat(key);
-  return stat?.isFile !== !0 ? null : { candidate: { key, size: stat.size, order: 0, cited: 1, outputAt: [] }, rows: clue.rows };
 }
 function readCandidates(candidates, bound, workingTree, stats) {
   stats.candidates.observed.push(candidates.length), candidates.length > bound.candidates && stats.candidates.rejected.push(candidates.length);
@@ -22102,29 +22465,29 @@ function createResourceAttribution({ workingTree, limits } = {}) {
   for (let method of ["resolve", "stat", "readText"])
     if (typeof workingTree?.[method] != "function")
       throw new TypeError(`Resource Attribution workingTree must provide ${method}`);
-  function attributeSides(sides, base, pathClue2) {
-    let stats = newStats(), counter = { lines: 0, segments: 0 }, segments = [], skipped = !1;
+  function attributeSides(sides, base) {
+    let stats = newStats(), counter = { lines: 0, segments: 0 }, segments = [];
     for (let side of sides) {
       if (stats.sideChars.observed.push(side.text.length), side.text.length > bound.sideChars) {
-        stats.sideChars.rejected.push(side.text.length), skipped = !0;
+        stats.sideChars.rejected.push(side.text.length);
         continue;
       }
       let report = { deepest: 0 };
       segments.push(...segmentsOf(side, bound.decodeDepth, report, counter)), stats.decodeDepth.observed.push(report.deepest), report.deepest > bound.decodeDepth && stats.decodeDepth.rejected.push(report.deepest);
     }
-    let cited = gatherCandidates(segments, base, workingTree), clue = cited.length === 0 && !skipped ? clueOf(pathClue2, base, workingTree) : null, candidates = readCandidates(clue === null ? cited : [clue.candidate], bound, workingTree, stats), matched = clue === null ? segments : rowsOf(segments, clue.rows), claims = createClaims();
-    claimRuns(declaredRuns(matched, candidates), claims, bound.evidenceFloor);
+    let candidates = readCandidates(gatherCandidates(segments, base, workingTree), bound, workingTree, stats), claims = createClaims();
+    claimRuns(declaredRuns(segments, candidates), claims, bound.evidenceFloor);
     let budget = { cells: bound.alignCells };
-    return claimRuns(alignedRuns(matched, candidates, claims, bound, budget, stats), claims, bound.evidenceFloor), anchoredLines(matched, candidates, claims), answerOf(sides, claims.taken, stats);
+    return claimRuns(alignedRuns(segments, candidates, claims, bound, budget, stats), claims, bound.evidenceFloor), anchoredLines(segments, candidates, claims), answerOf(sides, claims.taken, stats);
   }
-  function attribute({ base, input, output, pathClue: pathClue2 } = {}) {
+  function attribute({ base, input, output } = {}) {
     let values = { input, output }, sides = SIDES.map((name) => {
       let parts = partsOf(values[name]);
       return { name, parts, text: parts.join(`
 `) };
     });
     try {
-      return attributeSides(sides, base, pathClue2);
+      return attributeSides(sides, base);
     } catch (error) {
       return {
         matches: [],
@@ -22136,14 +22499,13 @@ function createResourceAttribution({ workingTree, limits } = {}) {
   }
   return { attribute };
 }
-var LIMIT_NAMES, SIDES, GAP_FILL_CHARS, ANCHOR_CHARS, PATH_CHARS, EVIDENCE_CHARS, isBlock, isJsonSpace, TOKEN_BREAK, PATH_SHAPE, UNCITED, STATEMENT_END, SUBSHELL_OPEN, SUBSHELL_CLOSE, MARKS, VARIABLE, EXPANSION, ASSIGNMENT, rowsOf, distanceOf, byPriority, placedTier, newStats, init_resource_attribution = __esm({
+var LIMIT_NAMES, SIDES, GAP_FILL_CHARS, ANCHOR_CHARS, PATH_CHARS, EVIDENCE_CHARS, isBlock, isJsonSpace, TOKEN_BREAK, PATH_SHAPE, PATH_SEPARATOR, UNCITED, STATEMENT_END, SUBSHELL_OPEN, SUBSHELL_CLOSE, MARKS, VARIABLE, EXPANSION, ASSIGNMENT, distanceOf, byPriority, placedTier, newStats, init_resource_attribution = __esm({
   "lib/resource-attribution.js"() {
     init_line_align();
     init_working_tree_text();
     LIMIT_NAMES = ["candidates", "fileBytes", "sideChars", "decodeDepth", "alignCells", "evidenceFloor"], SIDES = ["input", "output"], GAP_FILL_CHARS = 3, ANCHOR_CHARS = 24, PATH_CHARS = 4096, EVIDENCE_CHARS = 12, isBlock = (value) => value !== null && typeof value == "object" && !Array.isArray(value) && typeof value.type == "string";
     isJsonSpace = (code) => code === 32 || code === 9 || code === 10 || code === 13;
-    TOKEN_BREAK = /[\s|;&<>]/, PATH_SHAPE = /[/\\.]/, UNCITED = Number.MAX_SAFE_INTEGER, STATEMENT_END = /* @__PURE__ */ Symbol("statement end"), SUBSHELL_OPEN = /* @__PURE__ */ Symbol("subshell open"), SUBSHELL_CLOSE = /* @__PURE__ */ Symbol("subshell close"), MARKS = /* @__PURE__ */ new Map([[";", STATEMENT_END], ["&", STATEMENT_END], ["(", SUBSHELL_OPEN], [")", SUBSHELL_CLOSE]]), VARIABLE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g, EXPANSION = /[$`]/, ASSIGNMENT = /^([A-Za-z_]\w*)=(.*)$/;
-    rowsOf = (segments, { first, last }) => segments.filter(({ side, inner }) => side === "output" && !inner).map((segment) => ({ ...segment, lines: segment.lines.filter(({ pos }) => pos >= first && pos <= last) }));
+    TOKEN_BREAK = /[\s|;&<>]/, PATH_SHAPE = /[/\\.]/, PATH_SEPARATOR = /[/\\]/, UNCITED = Number.MAX_SAFE_INTEGER, STATEMENT_END = /* @__PURE__ */ Symbol("statement end"), SUBSHELL_OPEN = /* @__PURE__ */ Symbol("subshell open"), SUBSHELL_CLOSE = /* @__PURE__ */ Symbol("subshell close"), MARKS = /* @__PURE__ */ new Map([[";", STATEMENT_END], ["&", STATEMENT_END], ["(", SUBSHELL_OPEN], [")", SUBSHELL_CLOSE]]), VARIABLE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g, EXPANSION = /[$`]/, ASSIGNMENT = /^([A-Za-z_]\w*)=(.*)$/;
     distanceOf = (candidate, line) => line.side === "input" ? UNCITED : candidate.outputAt.reduce((nearest, at) => Math.min(nearest, Math.abs(at - line.pos)), UNCITED);
     byPriority = (a, b) => b.cohesion - a.cohesion || a.candidate.cited - b.candidate.cited || a.distance - b.distance || a.candidate.order - b.candidate.order || a.start - b.start || a.seq - b.seq;
     placedTier = (line) => line.declared !== null ? "drifted" : "aligned";
@@ -22167,30 +22529,30 @@ function resolvedLoadToken(text) {
   }
 }
 function readEntry(raw) {
-  if (!isObject3(raw) || !isCount(raw.key) || !isCount(raw.chars) || !isCount(raw.cjk) || raw.cjk > raw.chars) return null;
+  if (!isObject5(raw) || !isCount(raw.key) || !isCount(raw.chars) || !isCount(raw.cjk) || raw.cjk > raw.chars) return null;
   let entry = { key: raw.key, chars: raw.chars, cjk: raw.cjk };
   return isFingerprint(raw.fp) && (entry.fp = raw.fp), raw.moved === !0 && (entry.moved = !0), entry;
 }
 function readImpact(raw) {
-  if (!isObject3(raw) || !isText(raw.resourceKey) || raw.resourceKey.length === 0 || raw.kind !== "replace-fragments" && raw.kind !== "merge-fragments" || !Array.isArray(raw.entries) || raw.entries.length === 0) return null;
+  if (!isObject5(raw) || !isText2(raw.resourceKey) || raw.resourceKey.length === 0 || raw.kind !== "replace-fragments" && raw.kind !== "merge-fragments" || !Array.isArray(raw.entries) || raw.entries.length === 0) return null;
   let entries = raw.entries.map(readEntry);
   return entries.includes(null) || new Set(entries.map((entry) => entry.key)).size !== entries.length ? null : { resourceKey: raw.resourceKey, kind: raw.kind, entries };
 }
 function readEffect(raw) {
-  if (!isObject3(raw) || raw.access !== "read" && raw.access !== "write" || !Array.isArray(raw.impacts) || raw.impacts.length === 0) return null;
+  if (!isObject5(raw) || raw.access !== "read" && raw.access !== "write" || !Array.isArray(raw.impacts) || raw.impacts.length === 0) return null;
   let impacts = raw.impacts.map(readImpact);
   return impacts.includes(null) ? null : { access: raw.access, impacts };
 }
 function readResidual(raw) {
-  if (!(!isObject3(raw) || !isText(raw.groupKey) || raw.groupKey.length === 0) && !(!isText(raw.kind) || !isText(raw.detail) || !isCount(raw.weight)))
+  if (!(!isObject5(raw) || !isText2(raw.groupKey) || raw.groupKey.length === 0) && !(!isText2(raw.kind) || !isText2(raw.detail) || !isCount(raw.weight)))
     return { groupKey: raw.groupKey, kind: raw.kind, detail: raw.detail, weight: raw.weight };
 }
 function readRecord(raw) {
-  if (!isObject3(raw) || raw.v !== RECORD_VERSION || !Array.isArray(raw.effects)) return null;
+  if (!isObject5(raw) || raw.v !== RECORD_VERSION2 || !Array.isArray(raw.effects)) return null;
   let effects = raw.effects.map(readEffect);
   if (effects.includes(null)) return null;
   let residual = raw.residual === null ? null : readResidual(raw.residual);
-  return residual === void 0 ? null : { v: RECORD_VERSION, effects, residual };
+  return residual === void 0 ? null : { v: RECORD_VERSION2, effects, residual };
 }
 function impactFor({ resourceKey, lines }, files) {
   let fingerprints = files?.[resourceKey], entries = /* @__PURE__ */ new Map();
@@ -22280,20 +22642,12 @@ function requireMethods(owner, label, methods) {
 function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
   requireMethods(attribution, "attribution", ["attribute"]), requireMethods(profile, "profile", ["residualIdentity", "isLoadHandoffTool", "nonFileResource"]);
   for (let name of LIMIT_NAMES2) requireLimit2(limits, name);
-  let bound = { maxCells: limits.alignCells, minTrim: limits.evidenceFloor }, pathClueOf = (call) => typeof profile.pathClue == "function" ? () => profile.pathClue(call) : void 0;
+  let bound = { maxCells: limits.alignCells, minTrim: limits.evidenceFloor };
   function partition(pending, observation, scratch) {
     let { matches, files, unmatched } = attribution.attribute({
       base: pending.base,
       input: pending.input,
-      output: observation.content,
-      pathClue: pathClueOf({
-        name: pending.name,
-        input: pending.input,
-        replayed: pending.replayed,
-        content: observation.content,
-        isError: observation.isError,
-        resultMeta: observation.resultMeta
-      })
+      output: observation.content
     }), handled = /* @__PURE__ */ new Set(), unjudged = /* @__PURE__ */ new Set(), effects = [];
     for (let access of ["write", "read"]) {
       let impacts = matches.filter((match) => match.side === "input" == (access === "write")).map((match) => {
@@ -22306,7 +22660,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
     }
     let weight = unmatched.input + unmatched.output + residentPart(matches, effects, scratch, unjudged), { groupKey, kind, detail } = pending.residual;
     return {
-      v: RECORD_VERSION,
+      v: RECORD_VERSION2,
       effects,
       residual: weight > 0 ? { groupKey, kind, detail, weight } : null
     };
@@ -22322,8 +22676,6 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
       awaitLoadToken: profile.isLoadHandoffTool(name) && explicitTokenOf(name, input) === null,
       name,
       input,
-      // A call the host wrote back from what was stored shows the model no result of its own.
-      replayed: observation.frame === REPLAY_FRAME,
       base: baseOf2(observation, sessionCwd),
       nonFile,
       residual: nonFile === null ? profile.residualIdentity(name, input) : null
@@ -22346,15 +22698,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
       let recorded = typeof recall == "function" ? readRecord(recall(pair.toolUseId)) : null, impacts = recorded ? recorded.effects.flatMap((effect) => effect.impacts) : attribution.attribute({
         base: baseOf2(pair, sessionCwd),
         input,
-        output: pair.result,
-        pathClue: pathClueOf({
-          name: pair.name,
-          input,
-          replayed: !1,
-          content: pair.result,
-          isError: pair.isError,
-          resultMeta: pair.resultMeta
-        })
+        output: pair.result
       }).matches;
       return [...new Set(impacts.map((impact) => impact.resourceKey))];
     } catch {
@@ -22363,14 +22707,13 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
   }
   return { interpretCall, completeCall, resourceKeysOf };
 }
-var cjkOf, isFingerprint, RECORD_VERSION, isObject3, isCount, isText, isVacated, charsHeld, LIMIT_NAMES2, init_tool_evidence = __esm({
+var cjkOf, isFingerprint, RECORD_VERSION2, isObject5, isCount, isText2, isVacated, charsHeld, LIMIT_NAMES2, init_tool_evidence = __esm({
   "lib/tool-evidence.js"() {
     init_line_align();
-    init_member_rows();
     init_resource_attribution();
     init_token_estimate();
     cjkOf = (text) => (text.match(CJK_RE) ?? []).length, isFingerprint = (value) => Number.isInteger(value) && value >= 0 && value <= 4294967295;
-    RECORD_VERSION = 1, isObject3 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isCount = (value) => typeof value == "number" && Number.isFinite(value) && value >= 0, isText = (value) => typeof value == "string";
+    RECORD_VERSION2 = 1, isObject5 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isCount = (value) => typeof value == "number" && Number.isFinite(value) && value >= 0, isText2 = (value) => typeof value == "string";
     isVacated = ({ chars, cjk, fp, moved }) => chars === 0 && cjk === 0 && fp === void 0 && moved !== !0;
     charsHeld = (held) => {
       let total = 0;
@@ -22660,6 +23003,114 @@ var SCOPE2, linesOf, cjkOf2, emptyEpoch, copyEpoch, carriedImpacts, extendsSourc
       resourcesOf: noAnswer
     });
     positionKey = (batch, index) => `${batch}:${index}`;
+  }
+});
+
+// lib/format-age.js
+function formatAge(createdAt) {
+  let diffMs = Math.max(0, Date.now() - createdAt), mins = Math.floor(diffMs / 6e4);
+  if (mins < 60) return `${mins} min ago`;
+  let hours = Math.floor(mins / 60);
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
+}
+var init_format_age = __esm({
+  "lib/format-age.js"() {
+  }
+});
+
+// lib/auto-handoff/reads.js
+function factsOf(view) {
+  let facts = { epochs: [], inputs: /* @__PURE__ */ new Map(), executions: /* @__PURE__ */ new Map(), answers: [], results: /* @__PURE__ */ new Map(), alerts: /* @__PURE__ */ new Map(), verdicts: [] };
+  for (let observation of view.observations) {
+    let seq = observation.sourceOrdinal;
+    switch (observation.type) {
+      case "epoch-boundary":
+        facts.epochs.push(seq);
+        break;
+      case INPUT_SOURCE:
+        facts.inputs.set(seq, observation.source);
+        break;
+      case TOOL_EXECUTION:
+        facts.executions.set(seq, observation);
+        break;
+      case TOOL_ANSWER:
+        facts.answers.push(observation);
+        break;
+      case "tool-result":
+        facts.results.set(seq, observation);
+        break;
+      case SW_RECORD: {
+        let { name, data } = observation.record;
+        name === WALLET_ALERT_RECORD && facts.alerts.set(seq, { epoch: data.epoch, lamp: data.lamp }), name === CALL_RECORD && facts.verdicts.push({ seq, ...data.gateVerdict });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return facts;
+}
+function executionsAnswered({ executions }, answer, toolName) {
+  return answer.callSeqs.filter((callSeq) => {
+    let execution = executions.get(callSeq);
+    return execution?.name === toolName && execution.toolUseId === answer.toolUseId;
+  });
+}
+function readyTokenOf(result) {
+  if (result.isError === !0 || !result.content.startsWith("{")) return null;
+  try {
+    let reply = JSON.parse(result.content);
+    return reply.status === "ready" && typeof reply.load_token == "string" && reply.load_token !== "" ? reply.load_token : null;
+  } catch {
+    return null;
+  }
+}
+var init_reads = __esm({
+  "lib/auto-handoff/reads.js"() {
+    init_handoff_facts();
+    init_record();
+  }
+});
+
+// lib/auto-handoff/phase.js
+function pauseSeqOf(facts, opened) {
+  let pause = null;
+  for (let answer of facts.answers)
+    if (answer.succeeded)
+      for (let callSeq of executionsAnswered(facts, answer, TURN_SKELETON_TOOL))
+        callSeq > opened && (pause === null || callSeq < pause) && (pause = callSeq);
+  return pause;
+}
+function readyAfter(facts, pauseSeq) {
+  let { answers, results } = facts;
+  return answers.some((answer) => answer.sourceOrdinal > pauseSeq && answer.succeeded && executionsAnswered(facts, answer, PREPARE_HANDOFF_TOOL).length > 0 && results.has(answer.sourceOrdinal) && readyTokenOf(results.get(answer.sourceOrdinal)) !== null);
+}
+function surfaceEntryOf(nodes, { epochs, inputs }) {
+  let opening = new Set(epochs), openedAt = -1;
+  for (let seq of nodes) opening.has(seq) && seq > openedAt && (openedAt = seq);
+  let entry = null;
+  for (let seq of nodes) inputs.get(seq) === ENTRY && seq > openedAt && (entry === null || seq > entry) && (entry = seq);
+  return entry;
+}
+function phaseOf(view) {
+  let facts = factsOf(view), { epochs, alerts, verdicts, inputs } = facts, pauseSeq = pauseSeqOf(facts, epochs.at(-1) ?? -1);
+  if (pauseSeq !== null) return { phase: readyAfter(facts, pauseSeq) ? "ready" : "paused", pauseSeq };
+  let latest = null;
+  for (let verdict of verdicts)
+    alerts.get(verdict.alertSeq)?.epoch === epochs.length && (latest === null || verdict.seq > latest.seq) && (latest = verdict);
+  if (latest === null || latest.decision !== "HANDOFF") return NONE;
+  let entry = surfaceEntryOf(view.nodes, facts);
+  if (entry !== null && entry > latest.seq) return { phase: "entered", pauseSeq: null };
+  for (let [seq, source] of inputs)
+    if (seq > latest.seq && source === ENTRY) return NONE;
+  return { phase: "judged", pauseSeq: null };
+}
+var ENTRY, GESTURE, USER, SKILL, SKILL_CALL, PAYLOAD, INJECTION, NONE, init_phase = __esm({
+  "lib/auto-handoff/phase.js"() {
+    init_handoff_facts();
+    init_member_rows();
+    init_reads();
+    ({ ENTRY, GESTURE, USER, SKILL, SKILL_CALL, PAYLOAD, INJECTION } = INPUT_SOURCES), NONE = Object.freeze({ phase: "none", pauseSeq: null });
   }
 });
 
@@ -23092,7 +23543,7 @@ function createHandoffComposition({
       candidates: rows.map((row) => ({
         load_token: row.loadToken,
         created_at: row.createdAt,
-        next_task_preview: row.nextTask ? row.nextTask.slice(0, HANDOFF_HOOK_TASK_PREVIEW_CHARS) : null
+        next_task_preview: row.nextTask ? row.nextTask.slice(0, HANDOFF_TASK_PREVIEW_CHARS) : null
       }))
     };
   }
@@ -23112,6 +23563,10 @@ function createHandoffComposition({
       paths_to_keep: paths
     };
     return row.projectId && (out.project_dir = row.projectId), skills && (out.skills_to_keep = skills), row.nextTask && (out.next_task = row.nextTask), out;
+  }
+  function projectStaged(row) {
+    let projected = projectDelivered(row);
+    return projected.found ? { ...projected, revision: row.revision } : projected;
   }
   function stampLoadHashes(row, { projectRoot, force }) {
     let payload;
@@ -23139,6 +23594,7 @@ function createHandoffComposition({
     searchResponse,
     ambiguityResponse,
     projectDelivered,
+    projectStaged,
     stampLoadHashes,
     countFileLinesBounded
   };
@@ -23627,9 +24083,9 @@ function cueText(text, width) {
 function valuesOf(value, key, found = []) {
   return typeof value == "string" ? found.push(value) : typeof value == "number" || typeof value == "boolean" ? found.push(key === void 0 ? String(value) : `${key} ${value}`) : Array.isArray(value) ? value.forEach((item) => valuesOf(item, key, found)) : value !== null && typeof value == "object" && Object.entries(value).forEach(([name, item]) => valuesOf(item, name, found)), found;
 }
-function writeCall(call, textOf3) {
+function writeCall(call, textOf2) {
   let text = valuesOf(call.args).join(" ").trim();
-  return text === "" ? outcomeOf(call) : `${outcomeOf(call)}: ${textOf3(text)}`;
+  return text === "" ? outcomeOf(call) : `${outcomeOf(call)}: ${textOf2(text)}`;
 }
 function callCueOf(call, width) {
   return writeCall(call, (text) => cueText(text, width));
@@ -23783,7 +24239,15 @@ function groupSlots(lines, rules, { entities, stored = [], sealed = [], params =
     sourceEntryId: call.first.sourceEntryId,
     timestamp: call.first.timestamp,
     cue: call.cue
-  }), frozenHeadAt = (key) => {
+  }), headBefore = (lower, call, allowArrival) => {
+    let upper = call.first.sourceOrdinal, userRow = firstAbove(headOrdinals, lower);
+    if (userRow !== void 0 && userRow < upper) return userHead(turnAt.get(userRow));
+    if (allowArrival) {
+      let arrival = arrivals[lowerBound(arrivals, ordinalOfEntity, lower + 1)];
+      if (arrival !== void 0 && arrival.sourceOrdinal < upper) return arrivalHead(arrival);
+    }
+    return assistantHead(call);
+  }, frozenHeadAt = (key) => {
     if (turnAt.has(key)) return userHead(turnAt.get(key));
     let row = [];
     for (let at2 = lowerBound(entities, ordinalOfEntity, key); at2 < entities.length && entities[at2].sourceOrdinal === key; at2++)
@@ -23820,20 +24284,15 @@ function groupSlots(lines, rules, { entities, stored = [], sealed = [], params =
       if (mainCalls[before].cue === mainCalls[at2].cue) return !1;
     return !0;
   }, gapBefore = (at2) => {
-    let lower = mainCalls[at2 - 1].first.sourceOrdinal, upper = mainCalls[at2].first.sourceOrdinal, userRow = firstAbove(headOrdinals, lower);
-    if (userRow !== void 0 && userRow < upper) return { tier: "a", key: userRow, head: userHead(turnAt.get(userRow)) };
-    let [from, to] = [mainCalls[at2 - 1].hostTurn, mainCalls[at2].hostTurn];
-    if (from != null && to != null && from !== to) {
-      let arrival = arrivals[lowerBound(arrivals, ordinalOfEntity, lower + 1)];
-      return arrival !== void 0 && arrival.sourceOrdinal < upper ? { tier: "b", key: arrival.sourceOrdinal, head: arrivalHead(arrival) } : { tier: "b", key: upper, head: assistantHead(mainCalls[at2]) };
-    }
-    return { tier: distinctAt(at2) ? "c" : "d", key: upper, head: assistantHead(mainCalls[at2]) };
+    let previous = mainCalls[at2 - 1], call = mainCalls[at2], [from, to] = [previous.hostTurn, call.hostTurn], hostStop = from != null && to != null && from !== to, head = headBefore(previous.first.sourceOrdinal, call, hostStop), tier = head.kind === "user" ? "a" : hostStop ? "b" : distinctAt(at2) ? "c" : "d";
+    return { head, tier };
   }, firstAt = mainCalls.findIndex((call) => call.first.sourceOrdinal > frozenEnd), cutSlots = [];
   if (firstAt !== -1) {
-    let calls = mainCalls.slice(firstAt), gaps = calls.map((_, index) => index === 0 ? null : gapBefore(firstAt + index)), userRow = firstAbove(headOrdinals, frozenEnd), opener = calls[0].first.sourceOrdinal, starts = [userRow !== void 0 && userRow < opener ? { key: userRow, head: userHead(turnAt.get(userRow)), tier: null } : { key: opener, head: assistantHead(calls[0]), tier: null }];
+    let calls = mainCalls.slice(firstAt), gaps = calls.map((_, index) => index === 0 ? null : gapBefore(firstAt + index)), starts = [{ head: headBefore(frozenEnd, calls[0], !0), tier: null }];
     for (let index of partitionSlots(gaps.map((gap) => ({ gap: gap?.tier })), params)) starts.push(gaps[index]);
-    starts.forEach(({ key, head, tier }, index) => {
-      cutSlots.push(slotOf(key, index + 1 < starts.length ? starts[index + 1].key - 1 : lastRow, head, tier, !1));
+    starts.forEach(({ head, tier }, index) => {
+      let next = starts[index + 1];
+      cutSlots.push(slotOf(head.sourceOrdinal, next === void 0 ? lastRow : next.head.sourceOrdinal - 1, head, tier, !1));
     });
   }
   let slots = [...frozenSlots, ...cutSlots].sort((a, b) => a.key - b.key), at = -1;
@@ -24290,14 +24749,11 @@ var ascending, NUMBER, byAnchor, byTime, coveringBlock, viewOf2, init_history_bl
 function withHeadlinesRecovery(result) {
   return result?.error === "lineage_headlines_unavailable" ? { ...result, recovery: "Call lineage_headlines again; it reads the store afresh on every call." } : result;
 }
-var NO_HANDOFF_LOADED, NO_HANDOFF_MESSAGE, HISTORY_UNREADABLE_MESSAGE, labelOutOfRangeMessage, rowUnplacedMessage, INVALID_RANGE_MESSAGE, HISTORY_QUERY_MESSAGE, topicNotFoundMessage, TOPICS_EXCLUSIVE_MESSAGE, TOPICS_QUERY_MESSAGE, folderNotFoundMessage, FOLDERS_UNLISTED_MESSAGE, queryFolderNotFoundMessage, QUERY_UNLISTED_MESSAGE, UNUSABLE_POSITIONS_MESSAGE, init_turn_tool_recovery = __esm({
+var NO_HANDOFF_MESSAGE, NO_HANDOFF_LOADED, HISTORY_UNREADABLE_MESSAGE, labelOutOfRangeMessage, rowUnplacedMessage, INVALID_RANGE_MESSAGE, HISTORY_QUERY_MESSAGE, topicNotFoundMessage, TOPICS_EXCLUSIVE_MESSAGE, TOPICS_QUERY_MESSAGE, folderNotFoundMessage, FOLDERS_UNLISTED_MESSAGE, queryFolderNotFoundMessage, QUERY_UNLISTED_MESSAGE, UNUSABLE_POSITIONS_MESSAGE, init_turn_tool_recovery = __esm({
   "lib/turn-tool-recovery.js"() {
     init_history_range();
     init_turn_history_budget();
-    NO_HANDOFF_LOADED = Object.freeze({
-      error: "no_handoff_loaded",
-      recovery: "This session has no delivered handoff, so there is no lineage to read. Call load_handoff first; the read tools resolve their lineage from that delivery."
-    }), NO_HANDOFF_MESSAGE = "No handoff is loaded in this session, so there is no history to read.", HISTORY_UNREADABLE_MESSAGE = "The history could not be read this time; each call reads the store and the logs afresh.", labelOutOfRangeMessage = ({ label, count }) => `${label} is not in this lineage; its sessions are S1 to S${count}.`, rowUnplacedMessage = ({ label, row, covers }) => `${formatAddress(label, row)} belongs to no session of this lineage${covers ? `; ${label} covers ${formatBlockRange(label, covers.from, covers.to)}` : ""}.`, INVALID_RANGE_MESSAGE = "range must be S{k}, S{k}:{n} or S{k}:{a}-{b}, as in S7:7520-7671, or two of those joined by a dash, each carrying its own S{k}, as in S2:880-S6:4063 or S2-S6. Row numbers are always written after an S{k}:, and a range that runs to the newest session ends on that session's label.", HISTORY_QUERY_MESSAGE = `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`, topicNotFoundMessage = ({ topic }) => `${topic} is not a topic of this project; history_topics finds topics by query.`, TOPICS_EXCLUSIVE_MESSAGE = "Pass topic, query or folder; only folder and query go together.", TOPICS_QUERY_MESSAGE = `query takes 1 to ${HISTORY_QUERY_LITERALS} words or phrases, none blank, each short enough to print whole on one row.`, folderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this load; folders are the lines ending in / that the load page and history_topics print.`, FOLDERS_UNLISTED_MESSAGE = "The folders could not be listed this time; history_topics finds topics by query.", queryFolderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this query now; pass the query alone to list its folders again.`, QUERY_UNLISTED_MESSAGE = "The topics this query matches could not be listed this time; pass other words.", UNUSABLE_POSITIONS_MESSAGE = "k must be positions of this lineage: numbers and closed ranges separated by commas, such as 3, 2-5 or 1,4-6, with no spaces and no S prefix, and each number must name a session that has a headline. Take them from the labels of the load reply's lineage, where S2-S5 is 2-5.";
+    NO_HANDOFF_MESSAGE = "No handoff is loaded in this session, so there is no lineage to read. history_topics finds what earlier sessions of this project settled: pass the words of the matter as query.", NO_HANDOFF_LOADED = Object.freeze({ error: "no_handoff_loaded", recovery: NO_HANDOFF_MESSAGE }), HISTORY_UNREADABLE_MESSAGE = "The history could not be read this time; each call reads the store and the logs afresh.", labelOutOfRangeMessage = ({ label, count }) => `${label} is not in this lineage; its sessions are S1 to S${count}.`, rowUnplacedMessage = ({ label, row, covers }) => `${formatAddress(label, row)} belongs to no session of this lineage${covers ? `; ${label} covers ${formatBlockRange(label, covers.from, covers.to)}` : ""}.`, INVALID_RANGE_MESSAGE = "range must be S{k}, S{k}:{n} or S{k}:{a}-{b}, as in S7:7520-7671, or two of those joined by a dash, each carrying its own S{k}, as in S2:880-S6:4063 or S2-S6. Row numbers are always written after an S{k}:, and a range that runs to the newest session ends on that session's label.", HISTORY_QUERY_MESSAGE = `q takes 1 to ${HISTORY_QUERY_LITERALS} literals, none blank, each short enough to print whole on one row.`, topicNotFoundMessage = ({ topic }) => `${topic} is not a topic of this project; history_topics finds topics by query.`, TOPICS_EXCLUSIVE_MESSAGE = "Pass topic, query or folder; only folder and query go together.", TOPICS_QUERY_MESSAGE = `query takes 1 to ${HISTORY_QUERY_LITERALS} words or phrases, none blank, each short enough to print whole on one row.`, folderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this load; folders are the lines ending in / that the load page and history_topics print.`, FOLDERS_UNLISTED_MESSAGE = "The folders could not be listed this time; history_topics finds topics by query.", queryFolderNotFoundMessage = ({ folder }) => `${folder} is not a folder of this query now; pass the query alone to list its folders again.`, QUERY_UNLISTED_MESSAGE = "The topics this query matches could not be listed this time; pass other words.", UNUSABLE_POSITIONS_MESSAGE = "k must be positions of this lineage: numbers and closed ranges separated by commas, such as 3, 2-5 or 1,4-6, with no spaces and no S prefix, and each number must name a session that has a headline. Take them from the labels of the load reply's lineage, where S2-S5 is 2-5.";
   }
 });
 
@@ -24611,7 +25067,7 @@ async function grepHistory({
 
 ${renderHistory({ members: membersOf(outside.taken), trailer: [...listed(outside), ...closing()] })}`;
 }
-var BODY_KIND, kindOf, HISTORY_GREP_WORDS, sentinel, userRowOf2, rowOf4, init_history_grep = __esm({
+var BODY_KIND, kindOf, sentinel, userRowOf2, rowOf4, init_history_grep = __esm({
   "lib/history-grep.js"() {
     init_constants();
     init_dialogue_tool();
@@ -24622,10 +25078,6 @@ var BODY_KIND, kindOf, HISTORY_GREP_WORDS, sentinel, userRowOf2, rowOf4, init_hi
     init_turn_history_budget();
     BODY_KIND = { human: "U", harness: "H", assistant: "A" };
     kindOf = (entity) => entity.kind === "body" ? BODY_KIND[entity.role] : entity.kind === "call" ? "C" : "R";
-    HISTORY_GREP_WORDS = Object.freeze({
-      tool: "Find rows of the log and the notes behind the loaded handoff by literal text, as grep -F -i -n would.",
-      q: "Literals to find; a row holding any of them is a hit. Give several short fragments you are sure the log holds word for word rather than one long phrase."
-    });
     sentinel = (code, facts) => Object.assign(new Error(code), { code, ...facts }), userRowOf2 = ({ row, text, cutFrom }) => ({ row, kind: "U", text, ...cutFrom === void 0 ? {} : { cutFrom } });
     rowOf4 = (hit) => ({ row: hit.ordinal, kind: hit.kind, text: hit.text, focus: { at: hit.at, length: hit.length }, ...hit.result === void 0 ? {} : { result: hit.result } });
   }
@@ -24640,7 +25092,7 @@ function receiveKeywords(keywords) {
   if (!Array.isArray(keywords)) return { items: [{ refusal: { reason: KEYWORD_REASONS.notArray } }], topics: [] };
   let seen = /* @__PURE__ */ new Map(), topics = /* @__PURE__ */ new Map();
   return { items: keywords.map((item) => {
-    if (!isObject4(item) || typeof item.topic != "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
+    if (!isObject6(item) || typeof item.topic != "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
     let { topic } = item, list = typeof item.literals == "string" ? [item.literals] : item.literals;
     if (!Array.isArray(list)) return { refusal: { topic, reason: KEYWORD_REASONS.shape } };
     let key = keywordTopicKey(topic);
@@ -24691,7 +25143,7 @@ function settleKeywords({ items }, reasonOf, failed = /* @__PURE__ */ new Set())
     rejected.push(...refused2), sent && !kept.has(key) && !announced.has(key) && (announced.add(key), rejected.push({ topic, reason: failed.has(key) ? KEYWORD_REASONS.storeFailed : KEYWORD_REASONS.topicNotStored }));
   return { added, rejected };
 }
-var KEYWORD_REASONS, overBudgetReason, ARRAY_WORDS, TOPIC_WORDS, LITERALS_WORDS, KEYWORDS_WORDS, keywordTopicKey, isObject4, init_handoff_keywords = __esm({
+var KEYWORD_REASONS, overBudgetReason, keywordTopicKey, isObject6, init_handoff_keywords = __esm({
   "lib/handoff-keywords.js"() {
     init_history_grep();
     init_history_render();
@@ -24704,9 +25156,7 @@ var KEYWORD_REASONS, overBudgetReason, ARRAY_WORDS, TOPIC_WORDS, LITERALS_WORDS,
       topicNotStored: "no literal of this topic was kept, so the topic was not stored",
       storeFailed: "the topic could not be stored this time",
       notArray: "keywords is not an array of { topic, literals } items"
-    }), overBudgetReason = (entries) => `found in ${entries} rows, more than this topic keeps; use a longer or rarer fragment`, ARRAY_WORDS = "Keywords mark what this segment settled that a later session may need again and no file holds: a figure found, a standard or property set, a direction rejected, a term coined, a verbal authorization. Leave out commits, files, plans and progress. Pass none when nothing qualifies. Earlier handoffs' keywords carry over on their own; pass only new topics and new literals. A rejected literal may be resubmitted with the load_token, or left out.", TOPIC_WORDS = "The matter its literals settle, named in words that read without this conversation; or a topic as the load page or history_topics prints it, to add to it.", LITERALS_WORDS = "Short strings copied exactly as the conversation printed them, distinctive enough to turn up only where it was settled: a figure, a term, the user's own phrase, the decisive fragment of an error.", KEYWORDS_WORDS = Object.freeze({
-      keywords: `${ARRAY_WORDS} Pass an array of { topic, literals } objects. topic: ${TOPIC_WORDS} literals: an array of strings. ${LITERALS_WORDS}`
-    }), keywordTopicKey = (topic) => foldAscii(topic.trim()).replace(/\s+/g, " "), isObject4 = (value) => value !== null && typeof value == "object" && !Array.isArray(value);
+    }), overBudgetReason = (entries) => `found in ${entries} rows, more than this topic keeps; use a longer or rarer fragment`, keywordTopicKey = (topic) => foldAscii(topic.trim()).replace(/\s+/g, " "), isObject6 = (value) => value !== null && typeof value == "object" && !Array.isArray(value);
   }
 });
 
@@ -24857,6 +25307,8 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
   "lib/session-watcher.js"() {
     init_resource_key();
     init_surface_projection();
+    init_format_age();
+    init_phase();
     init_turn_note();
     init_turn();
     init_constants();
@@ -24897,12 +25349,14 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         readWalletCadence = null,
         onBudgetRestamp = null,
         onSurface = null,
+        syncTo = null,
+        surfaceBefore = null,
         now = () => Date.now()
       } = {}) {
         invariant2(store !== null && typeof store == "object", "store is required"), invariant2(dialogueProjection !== null && typeof dialogueProjection == "object", "dialogueProjection is required"), invariant2(
           dialogueSource !== null && typeof dialogueSource == "object" && typeof dialogueSource.read == "function",
           "dialogueSource is required and exposes read"
-        ), invariant2(handoffComposition !== null && typeof handoffComposition == "object", "handoffComposition is required"), invariant2(typeof loaderVersion == "string" && loaderVersion.length > 0, "loaderVersion is required"), invariant2(typeof turnNotesRoot == "string" && turnNotesRoot.length > 0, "turnNotesRoot is required and has no fallback"), invariant2(typeof createEngine == "function", "createEngine must be a function"), invariant2(typeof createMeasurementProjection2 == "function", "createMeasurementProjection must be a function"), invariant2(typeof createSurfaceProjection2 == "function", "createSurfaceProjection must be a function"), invariant2(createRecallProjection2 === null || typeof createRecallProjection2 == "function", "createRecallProjection must be a function"), invariant2(typeof modelPolicyFor2 == "function", "modelPolicyFor must be a function"), invariant2(resourceKeysOf === null || typeof resourceKeysOf == "function", "resourceKeysOf must be a function"), invariant2(canonicalSkillName3 === null || typeof canonicalSkillName3 == "function", "canonicalSkillName must be a function"), invariant2(selectLines === null || typeof selectLines == "function", "selectLines must be a function"), invariant2(readText === null || typeof readText == "function", "readText must be a function"), invariant2(readWalletCadence === null || typeof readWalletCadence == "function", "readWalletCadence must be a function"), invariant2(onBudgetRestamp === null || typeof onBudgetRestamp == "function", "onBudgetRestamp must be a function"), invariant2(onSurface === null || typeof onSurface == "function", "onSurface must be a function"), invariant2(typeof now == "function", "now must be a function"), this._projectId = projectId, this._projectRoot = projectRoot, this._turnNotesRoot = turnNotesRoot, this._loaderVersion = loaderVersion, this._store = store, this._dialogueSource = dialogueSource, this._dialogueProjection = dialogueProjection, this._handoff = handoffComposition, this._createEngine = createEngine, this._createProjection = createMeasurementProjection2, this._createSurface = createSurfaceProjection2, this._createRecall = createRecallProjection2, this._modelPolicyFor = modelPolicyFor2, this._resourceKeysOf = resourceKeysOf, this._canonicalSkillName = canonicalSkillName3 ?? ((name) => name), this._selectLines = selectLines, this._readText = readText, this._now = now, this._persistResourceScores = persistResourceScores === !0, this._readWalletCadence = readWalletCadence, this._onBudgetRestamp = onBudgetRestamp, this._onSurface = onSurface, this._startMs = now(), this._sessionId = sessionId, this._sourceLocator = sourceLocator, this._hasObservedSource = !1, this._streamRevision = 0, this._qualifiedCalls = null, this._applying = !1, this._prepared = null, this._liveMark = !1, this._epochStart = null, this._scoreSnapshot = null, this._scoresLoaded = !1, this._walletCadence = null, this._readings = /* @__PURE__ */ new Map(), this._surface = null, this._surfaceView = null, this._surfaceDown = !1, this._recall = createRecallProjection2 === null ? null : createRecallProjection2(), this._resolveModelPolicy = (modelId) => readPolicy(this._modelPolicyFor, modelId) ?? readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null), this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy }), this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings), this._installSurface(this._newSurface(this._sourceLocator, this._sessionId)), this._surfaceView = this._surface.current();
+        ), invariant2(handoffComposition !== null && typeof handoffComposition == "object", "handoffComposition is required"), invariant2(typeof loaderVersion == "string" && loaderVersion.length > 0, "loaderVersion is required"), invariant2(typeof turnNotesRoot == "string" && turnNotesRoot.length > 0, "turnNotesRoot is required and has no fallback"), invariant2(typeof createEngine == "function", "createEngine must be a function"), invariant2(typeof createMeasurementProjection2 == "function", "createMeasurementProjection must be a function"), invariant2(typeof createSurfaceProjection2 == "function", "createSurfaceProjection must be a function"), invariant2(createRecallProjection2 === null || typeof createRecallProjection2 == "function", "createRecallProjection must be a function"), invariant2(typeof modelPolicyFor2 == "function", "modelPolicyFor must be a function"), invariant2(resourceKeysOf === null || typeof resourceKeysOf == "function", "resourceKeysOf must be a function"), invariant2(canonicalSkillName3 === null || typeof canonicalSkillName3 == "function", "canonicalSkillName must be a function"), invariant2(selectLines === null || typeof selectLines == "function", "selectLines must be a function"), invariant2(readText === null || typeof readText == "function", "readText must be a function"), invariant2(readWalletCadence === null || typeof readWalletCadence == "function", "readWalletCadence must be a function"), invariant2(onBudgetRestamp === null || typeof onBudgetRestamp == "function", "onBudgetRestamp must be a function"), invariant2(onSurface === null || typeof onSurface == "function", "onSurface must be a function"), invariant2(syncTo === null == (surfaceBefore === null), "syncTo and surfaceBefore are injected together"), invariant2(syncTo === null || typeof syncTo == "function" && typeof surfaceBefore == "function", "syncTo and surfaceBefore must be functions"), invariant2(typeof now == "function", "now must be a function"), this._projectId = projectId, this._projectRoot = projectRoot, this._turnNotesRoot = turnNotesRoot, this._loaderVersion = loaderVersion, this._store = store, this._dialogueSource = dialogueSource, this._dialogueProjection = dialogueProjection, this._handoff = handoffComposition, this._createEngine = createEngine, this._createProjection = createMeasurementProjection2, this._createSurface = createSurfaceProjection2, this._createRecall = createRecallProjection2, this._modelPolicyFor = modelPolicyFor2, this._resourceKeysOf = resourceKeysOf, this._canonicalSkillName = canonicalSkillName3 ?? ((name) => name), this._selectLines = selectLines, this._readText = readText, this._now = now, this._persistResourceScores = persistResourceScores === !0, this._readWalletCadence = readWalletCadence, this._onBudgetRestamp = onBudgetRestamp, this._syncTo = syncTo, this._surfaceBefore = surfaceBefore, this._onSurface = onSurface, this._startMs = now(), this._sessionId = sessionId, this._sourceLocator = sourceLocator, this._hasObservedSource = !1, this._streamRevision = 0, this._qualifiedCalls = null, this._applying = !1, this._prepared = null, this._liveMark = !1, this._epochStart = null, this._scoreSnapshot = null, this._scoresLoaded = !1, this._walletCadence = null, this._readings = /* @__PURE__ */ new Map(), this._surface = null, this._surfaceView = null, this._surfaceDown = !1, this._recall = createRecallProjection2 === null ? null : createRecallProjection2(), this._resolveModelPolicy = (modelId) => readPolicy(this._modelPolicyFor, modelId) ?? readPolicy(this._modelPolicyFor, null) ?? this._modelPolicyFor(null), this._engine = this._createEngine({ resolveModelPolicy: this._resolveModelPolicy }), this._projection = this._createProjection(this._sourceLocator, this._resolveModelPolicy, this._readings), this._installSurface(this._newSurface(this._sourceLocator, this._sessionId)), this._surfaceView = this._surface.current();
       }
       // ── Frame application ──────────────────────────────────────────────────────
       /**
@@ -24923,12 +25377,14 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
        *
        * The Surface Projection stages the frame ahead of the measurement and its view is published when the application ends, after every batch
        * has reached the Engine (`surfaceView`). A frame that fails, wherever it does, retires the view: `surfaceView()` answers `UNKNOWN_VIEW`, the
-       * `append` and `rewind` frames after it throw before anything is staged, and a `replace` or a `rotate`, which builds the surface again, is what
+       * `append` and `rewind` frames after it throw before anything is staged, and a `replace`, which builds the surface again, is what
        * restores it. The Engine, the log and the Store are not rolled back with it. A frame offered while another is being prepared, settled or applied, or
        * while one is prepared and waiting for its commit, is refused where it is offered: that is a misuse of the entry, no failure of a frame, and it retires nothing.
        *
-       * @param {{ transition: 'append'|'replace'|'rewind'|'rotate', batches: object[][], sourceObserved: boolean,
-       *           captureMode: 'live'|'replay', sourceLocator?: *, sessionId?: string, qualifiedCalls?: number, surface?: object[], lane?: object[] }} frame
+       * `sourceLocator`, when an `append` states it, is where the Source is now: the watcher takes it and nothing else of the frame changes.
+       *
+       * @param {{ transition: 'append'|'replace'|'rewind', batches: object[][], sourceObserved: boolean,
+       *           captureMode: 'live'|'replay', sourceLocator?: *, qualifiedCalls?: number, surface?: object[], lane?: object[] }} frame
        * @returns {{ changed: boolean, diagnostics: object[] }}
        */
       applyHarnessFrame(frame) {
@@ -24952,12 +25408,12 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         return this._prepared = plan, { wait: plan.wait, commit: () => this._commit(plan) };
       }
       _checkFrame(frame) {
-        invariant2(frame !== null && typeof frame == "object", "frame must be an object"), invariant2(["append", "replace", "rewind", "rotate"].includes(frame.transition), `unsupported frame transition: ${String(frame.transition)}`), invariant2(
+        invariant2(frame !== null && typeof frame == "object", "frame must be an object"), invariant2(["append", "replace", "rewind"].includes(frame.transition), `unsupported frame transition: ${String(frame.transition)}`), invariant2(
           frame.qualifiedCalls === void 0 || Number.isSafeInteger(frame.qualifiedCalls) && frame.qualifiedCalls >= 0,
           "qualifiedCalls must be a non-negative integer"
         ), invariant2(frame.lane === void 0 || Array.isArray(frame.lane), "lane must be an array"), invariant2(this._applying === !1, "reentrant applyHarnessFrame is not supported"), invariant2(this._prepared === null, "a prepared frame is waiting to be committed"), invariant2(
           !this._surfaceDown || frame.transition !== "append" && frame.transition !== "rewind",
-          `a ${frame.transition} frame follows a frame that failed: the source is rebuilt by a replace or a rotate`
+          `a ${frame.transition} frame follows a frame that failed: the source is rebuilt by a replace`
         );
       }
       // The work a frame does with state behind it: the preparation, the settling of the points that waited and the application, each synchronous. It is one busy
@@ -24980,7 +25436,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       }
       /**
        * The view of what the main surface holds as of the last frame applied: a frame is part of it from the moment its application ends, and a frame
-       * prepared and not committed is not. `UNKNOWN_VIEW` once a frame failed, until a `replace` or a `rotate` rebuilds it.
+       * prepared and not committed is not. `UNKNOWN_VIEW` once a frame failed, until a `replace` rebuilds it.
        * @returns {object} a view of `lib/surface-projection.js`
        */
       surfaceView() {
@@ -24999,14 +25455,10 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         let restored = this._surfaceDown;
         this._surface = surface, this._surfaceDown = !1, restored && this._onSurface?.({ state: "restored" });
       }
-      // The session a frame's batches bind: a rotate's own, else the source's.
-      _sessionOf(frame) {
-        return frame.transition === "rotate" ? frame.sessionId ?? this._sessionId : this._sessionId;
-      }
-      // The staging of `frame` on the surface, the first thing either entry does with it: a `replace` or a `rotate` stages on a surface built for it, the
+      // The staging of `frame` on the surface, the first thing either entry does with it: a `replace` stages on a surface built for it, the
       // other frames on the one the source holds (a `rewind` takes its own epoch again inside `stage`). Nothing is published, and the measurement is not asked.
-      _stageSurface(frame, sessionId) {
-        let rebuilt = frame.transition === "replace" || frame.transition === "rotate" ? this._newSurface(frame.sourceLocator, sessionId) : null, surface = rebuilt ?? this._surface;
+      _stageSurface(frame) {
+        let rebuilt = frame.transition === "replace" ? this._newSurface(frame.sourceLocator, this._sessionId) : null, surface = rebuilt ?? this._surface;
         return { surfaceNew: rebuilt, surface: surface.stage(frame) };
       }
       // The staging of `frame` on the Recall Projection, behind the surface's: the plan states the facts of the requests of the frame's lane at their places among the
@@ -25014,17 +25466,16 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       _stageRecall(frame, surface) {
         return this._recall === null ? NO_RECALL : this._recall.stage(frame, surface);
       }
-      // The projection of `frame` ahead of its commit: the Projection that takes its batches (the new one of a `replace` or a `rotate`, the
+      // The projection of `frame` ahead of its commit: the Projection that takes its batches (the new one of a `replace`, the
       // epoch's own rewound for a `rewind`), and for each observation what it projected, what it projected of the facts the surface completed after it,
       // and the actions that wait for the commit. The facts the surface completed ahead of the first observation are `leadProjected`.
       _prepare(frame) {
-        let sessionId = this._sessionOf(frame), staged = this._stageSurface(frame, sessionId), plan = {
+        let staged = this._stageSurface(frame), plan = {
           frame,
           steps: [],
           lead: [],
           leadProjected: [],
           projection: this._projection,
-          readings: this._readings,
           wait: null,
           settled: !1,
           deferrals: [],
@@ -25034,7 +25485,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
           afterCommit: (action) => (current === null ? plan.lead : current.actions).push(action),
           defer: (deferral) => plan.deferrals.push(deferral)
         }, contextAt = frameContextAt(plan.surface, frameCtx);
-        return frame.transition === "replace" ? plan.projection = this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, this._readings) : frame.transition === "rewind" ? this._projection.rewindEpoch(frameCtx) : frame.transition === "rotate" && (plan.readings = /* @__PURE__ */ new Map(), plan.projection = this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, plan.readings)), plan.leadProjected = leadFacts(plan.surface, plan.recall).map((fact) => plan.projection.projectFact(fact, frameCtx)), (frame.batches ?? []).forEach((batch, batchIndex) => {
+        return frame.transition === "replace" ? plan.projection = this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, this._readings) : frame.transition === "rewind" && this._projection.rewindEpoch(frameCtx), plan.leadProjected = leadFacts(plan.surface, plan.recall).map((fact) => plan.projection.projectFact(fact, frameCtx)), (frame.batches ?? []).forEach((batch, batchIndex) => {
           batch.forEach((observation, index) => {
             current = { observation, actions: [], projected: null, facts: [] };
             let at = contextAt(batchIndex, index);
@@ -25055,14 +25506,13 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       // The one application of a frame behind both entries: `plan` is null for a frame applied at once, whose observations are projected as the
       // Engine takes them, else the plan `_prepare` made of it. Both entries run it inside `_inFrame`.
       _apply(frame, plan) {
-        let { surfaceNew, surface } = plan ?? this._stageSurface(frame, this._sessionOf(frame)), recall = plan?.recall ?? this._stageRecall(frame, surface), diagnostics = [], captureMode = frame.captureMode === "replay" ? "replay" : "live", rebuilt = !1, revisionBefore = this._streamRevision, budgetBefore = frame.transition === "rewind" && this._qualifiedCalls !== null ? this._engine.readRateLampFrame(0, this._qualifiedCalls).samples : null;
+        let { surfaceNew, surface } = plan ?? this._stageSurface(frame), recall = plan?.recall ?? this._stageRecall(frame, surface), diagnostics = [], captureMode = frame.captureMode === "replay" ? "replay" : "live", rebuilt = !1, revisionBefore = this._streamRevision, budgetBefore = frame.transition === "rewind" && this._qualifiedCalls !== null ? this._engine.readRateLampFrame(0, this._qualifiedCalls).samples : null;
         if (frame.transition === "replace")
           this._installFreshRuntime(frame.sourceLocator, plan?.projection ?? null, surfaceNew), rebuilt = !0, this._hasObservedSource = this._hasObservedSource || frame.sourceObserved === !0, this._streamRevision += 1;
         else if (frame.transition === "rewind")
           this._rewindEpoch(plan !== null), rebuilt = !0, this._hasObservedSource = this._hasObservedSource || frame.sourceObserved === !0, this._streamRevision += 1;
-        else if (frame.transition === "rotate")
-          this._rotate(frame, captureMode, diagnostics, plan, surfaceNew), this._hasObservedSource = frame.sourceObserved === !0, this._streamRevision += 1;
         else {
+          this._sourceLocator = frame.sourceLocator ?? this._sourceLocator;
           let observedBefore = this._hasObservedSource;
           this._hasObservedSource = observedBefore || frame.sourceObserved === !0, !observedBefore && this._hasObservedSource && (this._streamRevision += 1);
         }
@@ -25202,15 +25652,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         let held = new Set(this._engine.scoreCandidates().map(({ key }) => key));
         this._engine.applyScores(Object.fromEntries(Object.entries(saved.scores).filter(([key]) => held.has(key))));
       }
-      // The candidate Projection is bound to the new locator BEFORE the old segment closes, so the closing
-      // segment's telemetry is joined by the Projection that collected it while the replacement already exists.
-      // A blocking finalization failure discards the candidate and leaves the old identity and runtime intact.
-      _rotate(frame, captureMode, diagnostics, plan, surface) {
-        let readings = plan?.readings ?? /* @__PURE__ */ new Map(), candidate = plan?.projection ?? this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, readings), result = this._engine.closeCurrentSegment();
-        for (let entry of result.diagnostics) diagnostics.push(entry);
-        this._consumeClosedSegment(result, captureMode, diagnostics), this._projection = candidate, this._installSurface(surface), this._readings = readings, this._sessionId = frame.sessionId ?? this._sessionId, this._sourceLocator = frame.sourceLocator ?? null, this._epochStart = null, this._scoreSnapshot = null, this._scoresLoaded = !1;
-      }
-      // The one closed-segment consumer behind a successful epoch, a rotate and an explicit close.
+      // The one closed-segment consumer behind a successful epoch and an explicit close.
       _consumeClosedSegment(result, captureMode, diagnostics) {
         this._liveMark = !1;
         let closedSegment = result.closedSegments[0] ?? null, finished = this._projection.finishSegment(closedSegment, { captureMode });
@@ -25443,6 +25885,16 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
           this._keepsScores() && this._store.save(this._sessionId, RESOURCE_SCORES_KEY, snapshot), this._scoreSnapshot = snapshot;
         }));
       }
+      // The anchor an automatic write names: the identity of the Context Epoch it was asked in.
+      epochAnchor() {
+        return this._epochIdentity();
+      }
+      // The automatic write of a calibration (`applyScores` is the user's and names no anchor): taken, as `applyScores` takes a
+      // batch, only while the epoch the anchor names is the open one; a write asked in an epoch since ended is dropped, and the
+      // reply says so (`stale`) with nothing changed.
+      applyCalibration(scores, anchor) {
+        return anchor !== this._epochIdentity() ? { changed: !1, rejected: [], stale: !0 } : this.applyScores(scores);
+      }
       // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among: a file held with no line included, which the monitor's file list reads.
       scoreCandidates() {
         return this._engine.scoreCandidates();
@@ -25479,7 +25931,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
       // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
       // moved since that point, so the selection and the contribution can differ.
       // Only the resources the surface view holds count, in the selection and in the contribution alike: a file the view holds at no line is not held, and a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
-      // `held` is the view of an earlier point of the log (a pause's cut, `surfaceAt` of the composition), else the one the last applied frame left; one that is unknown throws (`_readableView`).
+      // `held` is the view of an earlier point of the log (a pause's cut, `_cutAt`), else the one the last applied frame left; one that is unknown throws (`_readableView`).
       _keptByTiers(held = null) {
         let view = this._readableView(held ?? this._surfaceView), lines = view.heldPaths(), heldSkills = view.heldSkills(), inView = (key) => !isHandoffOwnSkillKey(key, this._canonicalSkillName) && (isSkillKey(key) ? heldSkills.has(skillNameOf(key)) : (lines.get(key)?.length ?? 0) > 0), files = [], skills = [];
         for (let { key, kind, tier } of this._engine.scoreCandidates()) {
@@ -25537,8 +25989,29 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
           createdAt
         }).lineage;
       }
+      // What a handoff prepared at `checkpoint` is cut by, `{ held }`, or null where the checkpoint cannot be read. `held` is the surface view of the log ahead of the pause the open Context Epoch is in (`pauseSeq` of `phaseOf` over the handoff view `syncTo` reads at the checkpoint, the log ahead of it read by `surfaceBefore`), null outside a pause, where `_keptByTiers` reads the surface the last applied frame left.
+      // A host that injected no readers, and a call that names no checkpoint, cut nothing. A cut that cannot be read throws and is never replaced by the surface the last frame left.
+      async _cutAt(checkpoint) {
+        if (this._syncTo === null || checkpoint === void 0) return { held: null };
+        let handoff = this._syncTo(checkpoint);
+        if (handoff === null) return null;
+        let { pauseSeq } = phaseOf(handoff);
+        if (pauseSeq === null) return { held: null };
+        let held = await this._surfaceBefore(pauseSeq);
+        if (held === null) throw new Error(`session ${this._sessionId} has no entry to read what it held before the pause`);
+        return { held };
+      }
       // A registration scans the calling session's segment at the cutoff of that attempt. It resolves lineage only where a topic has a literal to scan. Topic rows are written after the handoff row, under its id and project; the legacy keywords column is not assigned.
-      async prepareHandoff({ summary, nextTask, loadToken, keywords, held = null } = {}) {
+      // The checkpoint is read before anything else: one that cannot be read refuses the call as a whole, a revision included, with nothing written and the same call free to be made again.
+      async prepareHandoff({ summary, nextTask, loadToken, keywords, checkpoint } = {}) {
+        let cut = await this._cutAt(checkpoint);
+        if (cut === null)
+          return {
+            status: "error",
+            error: "checkpoint_unavailable",
+            retryable: !0,
+            instruction: "No handoff was stored: this call's session state is not readable yet. prepare_handoff can be called again later."
+          };
         let engineMeasurement = this._engine.getHandoffMeasurement(), measurement = {
           ...engineMeasurement,
           measurement: {
@@ -25557,7 +26030,7 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
           measurement,
           // Only file resources are bucket candidates; a Skill carries no path a consumer could re-read.
           filePaths: measurement.paths.filter((row2) => !isSkillKey(row2.path)),
-          kept: this._keptByTiers(held),
+          kept: this._keptByTiers(cut.held),
           ctp: this._resolveModelPolicy(measurement.epochModel).ctp,
           projectRoot: this._projectRoot
         };
@@ -25621,31 +26094,64 @@ var DIAGNOSTIC_SCOPE, RESOURCE_SCORES_KEY, WALLET_CADENCE_KEY, BUDGET_FIELDS, sa
         }
         return this._handoff.searchResponse(results);
       }
-      // The handoffs of this session's project a person may pick one from, in the Store's browsing order. Unlike
-      // `deliverHandoff` it delivers nothing and applies no auto-match window, producer exclusion or cap; a null
-      // project is an empty catalog, and a Store failure propagates.
+      // The handoffs of this session's project a person may pick one from, the rows both hosts' pickers show,
+      // `{ loadToken, age, nextTask, deliveredAt }` in the Store's browsing order. Unlike `deliverHandoff` it delivers
+      // nothing and applies no auto-match window, producer exclusion or cap; a null project is an empty catalog, and a
+      // Store failure propagates.
       listHandoffCandidates() {
-        return this._store.listHandoffCandidatesByProject(this._projectId);
+        return this._store.listHandoffCandidatesByProject(this._projectId).map(({ loadToken, createdAt, nextTask, deliveredAt }) => ({
+          loadToken,
+          age: formatAge(createdAt),
+          nextTask,
+          deliveredAt
+        }));
       }
-      // One session, segment and project captured at entry: the response is composed after the delivery
-      // transaction commits, and it must describe the consumer that actually claimed the row.
+      // The handoff a delivery is of: `{ token }`, the one the caller names or the one pending for the project that this
+      // session may auto-match, or `{ answer }`, what a delivery of no one handoff answers, none pending or several.
+      // It writes nothing.
+      _chooseHandoff(loadToken) {
+        if (typeof loadToken == "string" && loadToken.length > 0) return { token: loadToken };
+        if (!this._projectId) return { answer: { found: !1 } };
+        let pending = this._store.findPendingHandoffsByProject(this._projectId, this._sessionId, {
+          ttlMs: HANDOFF_TTL_DAYS * 24 * 3600 * 1e3
+        });
+        return pending.status === "none" ? { answer: { found: !1 } } : pending.status === "ambiguous" ? { answer: this._handoff.ambiguityResponse(pending.rows) } : { token: pending.row.loadToken };
+      }
+      // The delivery of a handoff in one step, for a caller that reads nothing between the choice of the handoff and its
+      // claim. One session, segment and project captured at entry, so the delivery describes the consumer that actually
+      // claimed the row. A session-bound delivery reads the row and projects its payload in the claim's transaction,
+      // ahead of the binding, so a keep list that cannot be parsed is refused before anything is bound or recorded; the
+      // projection is answered, and the load hashes stamped, only once the delivery has committed. A delivery with no
+      // session is a pure read: nothing is bound, recorded or stamped.
       async deliverHandoff({ loadToken } = {}) {
-        let sessionId = this._sessionId, projectId = this._projectId, consumerSegment = this._engine.getStatus().segment, token = loadToken;
-        if (typeof token != "string" || token.length === 0) {
-          if (!projectId) return { found: !1 };
-          let pending = this._store.findPendingHandoffsByProject(projectId, sessionId, {
-            ttlMs: HANDOFF_HOOK_TTL_DAYS * 24 * 3600 * 1e3
-          });
-          if (pending.status === "none") return { found: !1 };
-          if (pending.status === "ambiguous") return this._handoff.ambiguityResponse(pending.rows);
-          token = pending.row.loadToken;
-        }
-        let delivered = this._store.deliverHandoffByToken(token, {
+        let sessionId = this._sessionId, consumerSegment = this._engine.getStatus().segment, chosen = this._chooseHandoff(loadToken);
+        if (chosen.answer) return chosen.answer;
+        let { token } = chosen, projection = null, delivered = this._store.deliverHandoffByToken(token, {
           sessionId,
           loaderVersion: this._loaderVersion,
-          consumerSegment
+          consumerSegment,
+          refuseIf: (row) => (projection = this._handoff.projectDelivered(row), projection.found ? null : projection)
         });
-        return delivered ? delivered.ok === !1 ? delivered : (this._stampLoadHashes(delivered, sessionId), this._handoff.projectDelivered(delivered)) : { found: !1 };
+        return delivered ? delivered.ok === !1 || delivered.found === !1 ? delivered : (this._stampLoadHashes(delivered, sessionId), projection) : { found: !1 };
+      }
+      // The first step of a delivery in two: the payload of the handoff a token names, with the revision it stands at.
+      // Nothing is bound or recorded. What the caller does with the payload takes as long as it takes; `commitHandoff`
+      // takes the revision back, so the delivery it records is of the content the caller read.
+      stageHandoff({ loadToken }) {
+        let row = this._store.getHandoffByToken(loadToken);
+        return row ? this._handoff.projectStaged(row) : { found: !1 };
+      }
+      // The second step: record this session's delivery of the revision `stageHandoff` gave, the claim and the
+      // load hashes as `deliverHandoff` makes them. A handoff revised since is refused as the delivery's own
+      // unavailable answer (retryable) with none of its content, and a handoff another session has delivered at that
+      // revision is a duplicate. The answer carries no content: the caller has it from `stageHandoff`.
+      commitHandoff({ loadToken, revision } = {}) {
+        let sessionId = this._sessionId, delivered = this._store.commitHandoffByToken(loadToken, revision, {
+          sessionId,
+          loaderVersion: this._loaderVersion,
+          consumerSegment: this._engine.getStatus().segment
+        });
+        return delivered ? delivered.ok === !1 ? delivered : (this._stampLoadHashes(delivered, sessionId), { found: !0, handoff_id: delivered.handoffId, claim_result: delivered.claimResult }) : { found: !1 };
       }
       // Re-hash each kept path on THIS machine so a consumer can tell a carried file that moved from one that
       // did not. Only the bound primary stamps, so a duplicate consumer can never clobber the primary's record,
@@ -26767,6 +27273,668 @@ var USAGE_KEYS, SKILL_COUNTED_TIERS, VALUED_TIERS, effectiveTierOf, SETTLEMENT_E
   }
 });
 
+// lib/rate-lamp-manager.js
+function _startCoalescedTimer() {
+  if (_coalescedTimer) return;
+  _coalescedTimer = (_testScheduler || setInterval)(_flushCoalescedPersist, COALESCED_PERSIST_MS), _coalescedTimer && typeof _coalescedTimer.unref == "function" && _coalescedTimer.unref();
+}
+function _flushCoalescedPersist() {
+  for (let sid of _pendingPersistSids)
+    if (!_enospcPaused.has(sid))
+      try {
+        let ledger = _ledgers.get(sid);
+        if (!ledger) {
+          _pendingPersistSids.delete(sid);
+          continue;
+        }
+        persistLedger(sid, ledger);
+      } catch (e) {
+        _enospcPaused.add(sid), _counters.enospcEngagements++, process.env.SW_DEBUG && console.error(`[rate-lamp] ENOSPC pause engaged for ${sid}:`, e.message);
+      }
+  _pendingPersistSids.clear();
+  for (let sid of _enospcPaused)
+    try {
+      let ledger = _ledgers.get(sid);
+      if (!ledger) {
+        _enospcPaused.delete(sid);
+        continue;
+      }
+      persistLedger(sid, ledger, { force: !0 }), clearEnospcPause(sid);
+    } catch {
+    }
+}
+function schedulePersist(sessionId) {
+  _enospcPaused.has(sessionId) || (_pendingPersistSids.has(sessionId) ? _counters.coalesceHits++ : (_counters.coalesceMisses++, _pendingPersistSids.add(sessionId)), _startCoalescedTimer());
+}
+function isEnospcPaused(sessionId) {
+  return _enospcPaused.has(sessionId);
+}
+function clearEnospcPause(sessionId) {
+  _enospcPaused.delete(sessionId), _counters.enospcRecoveries++;
+}
+function persistLedger(sessionId, ledger, { force = !1 } = {}) {
+  let serialized = JSON.stringify(ledger);
+  !force && _lastSaved.get(sessionId) === serialized || (_testWriter ? _testWriter(sessionId, ledger) : saveRateLampState(sessionId, ledger), _lastSaved.set(sessionId, serialized), _counters.diskWrites++);
+}
+function reanchorLedger(persisted, { currentKey, frameTailSeq, frameTurnSeq }) {
+  return {
+    ...persisted && persisted.stateKey === currentKey ? { ...persisted } : freshLedger(currentKey),
+    stateKey: currentKey,
+    // PRESERVED on a match: billProgress, billCycleCount, walletPhase, walletLapCount, walletDebt.
+    // The folded cursor moves to the frame TAIL, which is what skips this frame's samples.
+    lastAppliedFoldedCallSeq: frameTailSeq,
+    pausedReason: null,
+    // A pulse is an in-process single-turn signal. Carrying `lastStopEvent` across a discontinuity would
+    // re-render an alert for context this stream no longer contains.
+    lastStopEvent: null,
+    currentTurnSeq: frameTurnSeq
+  };
+}
+function qualifiedBudget(base, frame, scale) {
+  let budget = { ...base, billProgress: 0, billCycleCount: 0, walletPhase: 0, walletLapCount: 0, lastAppliedFoldedCallSeq: 0, pausedReason: null };
+  delete budget.walletDebt;
+  for (let sample of frame.samples) budget = applyFoldedCallSample(budget, sample, scale);
+  let { billProgress, billCycleCount, walletPhase, walletLapCount, pausedReason } = budget;
+  return {
+    billProgress,
+    billCycleCount,
+    walletPhase,
+    walletLapCount,
+    pausedReason,
+    lastAppliedFoldedCallSeq: frame.foldedCallSeq,
+    lastStopEvent: null,
+    currentTurnSeq: frame.turnSeq
+  };
+}
+function mergeLedgerIntoStatus(status, ledger, currentKey, scale = DEFAULT_WALLET_SCALE) {
+  if (status.rateLamp = status.rateLamp || {}, status.rateLamp.rentMeter || (status.rateLamp.rentMeter = RENT_METER_DEFAULT()), !status.rateLamp?.reliable || !ledger || ledger.stateKey !== currentKey)
+    return status.rateLamp.dhat = status.rateLamp.dhat ?? null, status;
+  let rl = status.rateLamp;
+  rl.billProgress = ledger.billProgress, rl.billingCycle = { progress: ledger.billProgress }, rl.billCycleCount = ledger.billCycleCount ?? 0, rl.currentTurnSeq = ledger.currentTurnSeq, ledger.lastStopEvent && (rl.lastStopEvent = ledger.lastStopEvent);
+  let interval = cadencedWalletInterval(rl.mfLocal, scale);
+  return rl.rentMeter = {
+    cycleProgress: ledger.billProgress,
+    depthActive: !0,
+    depthProgress: ledger.walletPhase,
+    backstopInterval: Number.isFinite(interval) ? interval : null,
+    backstopLapCount: ledger.walletLapCount,
+    depthHot: ledger.walletLapCount >= DEPTH_HOT_LAP_COUNT
+  }, enrichStatusLandmarks(status), status;
+}
+function enrichStatusLandmarks(status) {
+  status.rateLamp = status.rateLamp || {}, status.rateLamp.rentMeter || (status.rateLamp.rentMeter = RENT_METER_DEFAULT());
+  let rl = status.rateLamp;
+  return rl.B_default > 0 && rl.C_RATIO > 0 && (rl.wallP = wallPositionFor(rl.C_RATIO)), status;
+}
+function mutateLedger(ledger, reason, fn) {
+  let before = JSON.stringify(ledger), draft = structuredClone(ledger);
+  return fn(draft), JSON.stringify(draft) === before ? ledger : (draft.ledgerRevision = (ledger.ledgerRevision ?? 0) + 1, draft);
+}
+function hydrateLedger(sessionId) {
+  let live = _ledgers.get(sessionId);
+  if (live) return live;
+  let disk = loadRateLampState(sessionId);
+  if (!disk) return null;
+  let cleaned = { ...disk, lastStopEvent: null };
+  return _ledgers.set(sessionId, cleaned), cleaned;
+}
+function advanceRateLampToCurrent(watcher, sessionId, { forcePoll = !1 } = {}) {
+  let ledger = hydrateLedger(sessionId), frame = watcher.readRateLampFrame(ledger ? ledger.lastAppliedFoldedCallSeq : 0);
+  if (!(frame.status?.reliable === !0))
+    return ledger ? (ledger = mutateLedger(ledger, "unreliable-frame", (l) => {
+      l.pausedReason = frame.status?.unavailableReason || "insufficient_data", l.lastAppliedFoldedCallSeq = frame.foldedCallSeq, l.currentTurnSeq = frame.turnSeq;
+    }), _ledgers.set(sessionId, ledger), schedulePersist(sessionId), { ledger, status: frame.status, bill: null, fired: [], diagnostics: [] }) : { ledger: null, status: frame.status, bill: null, fired: [], diagnostics: [] };
+  let { scale, diagnostics } = watcher.lockWalletCadence(), currentKey = stateKeyForStatus({ segment: frame.progress.segment }), revisionChanged = _lastSeenRevision.get(sessionId) !== frame.streamRevision, sequenceGap = ledger != null && frame.foldedCallSeq < ledger.lastAppliedFoldedCallSeq;
+  sequenceGap && process.env.SW_DEBUG && console.error("[rate-lamp] seq mismatch \u2192 re-anchored, cycleCount preserved");
+  let drained = frame;
+  if (revisionChanged || sequenceGap || !ledger || ledger.stateKey !== currentKey) {
+    if (frame.qualified === !0) {
+      ledger && ledger.lastAppliedFoldedCallSeq > 0 && (frame = watcher.readRateLampFrame(0));
+      let base = ledger && ledger.stateKey === currentKey ? ledger : freshLedger(currentKey);
+      ledger = mutateLedger(base, "replace-budget", (draft) => {
+        Object.assign(draft, qualifiedBudget(draft, frame, scale)), delete draft.walletDebt;
+      });
+    } else
+      ledger = reanchorLedger(ledger, { currentKey, frameTailSeq: frame.foldedCallSeq, frameTurnSeq: frame.turnSeq });
+    drained = { ...frame, samples: [] }, _lastSeenRevision.set(sessionId, frame.streamRevision);
+  }
+  let fired;
+  return ledger = mutateLedger(ledger, "advance-events", (l) => {
+    fired = drainFrame(l, drained, scale);
+  }), _ledgers.set(sessionId, ledger), schedulePersist(sessionId), { ledger, status: frame.status, bill: null, fired: fired.map((reminder) => ({ ...reminder, segment: frame.progress.segment })), diagnostics };
+}
+function getLiveLedger(sessionId) {
+  return _ledgers.get(sessionId) ?? null;
+}
+function getDebugCounters() {
+  return { ..._counters };
+}
+function releaseSession(sessionId) {
+  let ledger = _ledgers.get(sessionId);
+  if (ledger)
+    try {
+      persistLedger(sessionId, ledger, { force: !0 });
+    } catch {
+    }
+  _ledgers.delete(sessionId), _lastSaved.delete(sessionId), _lastSeenRevision.delete(sessionId), _pendingPersistSids.delete(sessionId), _enospcPaused.delete(sessionId);
+}
+var RENT_METER_DEFAULT, _ledgers, _lastSaved, _lastSeenRevision, _pendingPersistSids, _enospcPaused, _counters, _testWriter, _testScheduler, _coalescedTimer, init_rate_lamp_manager = __esm({
+  "lib/rate-lamp-manager.js"() {
+    init_rate_lamp_store();
+    init_bill_regret();
+    init_wallet_cadence();
+    init_constants();
+    RENT_METER_DEFAULT = () => ({
+      cycleProgress: 0,
+      depthActive: !1,
+      depthProgress: 0,
+      backstopInterval: null,
+      backstopLapCount: 0,
+      depthHot: !1
+    }), _ledgers = /* @__PURE__ */ new Map(), _lastSaved = /* @__PURE__ */ new Map(), _lastSeenRevision = /* @__PURE__ */ new Map(), _pendingPersistSids = /* @__PURE__ */ new Set(), _enospcPaused = /* @__PURE__ */ new Set(), _counters = {
+      diskWrites: 0,
+      coalesceHits: 0,
+      // schedulePersist calls that joined an existing pending
+      coalesceMisses: 0,
+      // schedulePersist calls that added a new pending
+      enospcEngagements: 0,
+      enospcRecoveries: 0
+    }, _testWriter = null, _testScheduler = null, _coalescedTimer = null;
+  }
+});
+
+// lib/session-table.js
+function createSessionTable({ open, readSnapshot, diagnosticOf, writeDiagnostic, onWalletReminders }) {
+  let entries = /* @__PURE__ */ new Map(), listeners = /* @__PURE__ */ new Set(), closed = !1, report = (sessionId, code, error) => writeDiagnostic(sessionId, diagnosticOf(code, error));
+  function notify(sessionId, changed2) {
+    for (let listener of listeners)
+      try {
+        listener(sessionId, { changed: changed2 });
+      } catch (error) {
+        report(sessionId, "handler_failed", error);
+      }
+  }
+  function writeAll(sessionId, diagnostics) {
+    for (let diagnostic4 of diagnostics) writeDiagnostic(sessionId, diagnostic4);
+  }
+  let liveView = (entry) => ({ state: "live", watcher: entry.watcher, ...entry.opening.view });
+  function settleWaiters(entry, settle) {
+    for (let waiter of entry.waiters)
+      waiter.release(), settle(waiter);
+    entry.waiters.clear();
+  }
+  function fail(entry, diagnostic4) {
+    let from = entry.state;
+    entry.state = "failed", entry.diagnostic = diagnostic4, writeDiagnostic(entry.sessionId, diagnostic4), entry.opening.failed?.(from, diagnostic4), releaseSession(entry.sessionId), settleWaiters(entry, (waiter) => waiter.reject(new Error(diagnostic4.message))), notify(entry.sessionId, !1);
+  }
+  function remove(entry) {
+    entry.state !== "removed" && (entry.state = "removed", entries.delete(entry.sessionId), releaseSession(entry.sessionId), settleWaiters(entry, (waiter) => waiter.reject(missingEntry(entry.sessionId))), notify(entry.sessionId, !1), entry.disposal?.resolve());
+  }
+  let current = (entry) => entry.state === "bootstrapping" || entry.state === "live";
+  function turnLive(entry) {
+    entry.state = "live", entry.opening.live?.();
+    let view = liveView(entry);
+    settleWaiters(entry, (waiter) => waiter.resolve(view)), notify(entry.sessionId, entry.changed);
+  }
+  let prepare = (entry, frame, stage) => (stage.preparing(), entry.watcher.prepareHarnessFrame(frame));
+  function landing(prepared, stage) {
+    stage.committing();
+    let result = prepared.commit();
+    return stage.committed(), result;
+  }
+  function landed(entry, result, announce) {
+    writeAll(entry.sessionId, result.diagnostics);
+    try {
+      let { fired, diagnostics } = advanceRateLampToCurrent(entry.watcher, entry.sessionId, { forcePoll: !1 });
+      writeAll(entry.sessionId, diagnostics), fired.length > 0 && !entry.disposed && (entry.unrecorded.push(...fired.map(walletAlertRecordOf)), onWalletReminders?.(entry.sessionId, fired));
+    } catch (error) {
+      report(entry.sessionId, "handler_failed", error);
+    }
+    if (announce) {
+      notify(entry.sessionId, result.changed);
+      return;
+    }
+    entry.changed ||= result.changed, entry.pulls && entry.state === "bootstrapping" && !entry.disposed && turnLive(entry);
+  }
+  async function finish(entry, prepared, stage, announce) {
+    try {
+      prepared.wait !== null && await prepared.wait, current(entry) && landed(entry, landing(prepared, stage), announce);
+    } catch (error) {
+      current(entry) && fail(entry, diagnosticOf("frame_application_failed", error));
+    } finally {
+      entry.inflight -= 1;
+    }
+  }
+  function submit(entry, frame, announce, tag) {
+    let stage = entry.opening.framed?.(frame, tag) ?? NO_STAGE;
+    if (entry.inflight === 0) {
+      let prepared = prepare(entry, frame, stage);
+      if (prepared.wait === null) {
+        landed(entry, landing(prepared, stage), announce);
+        return;
+      }
+      entry.inflight = 1, entry.tail = finish(entry, prepared, stage, announce);
+      return;
+    }
+    entry.inflight += 1, entry.tail = entry.tail.then(() => {
+      if (!current(entry)) {
+        entry.inflight -= 1;
+        return;
+      }
+      let prepared;
+      try {
+        prepared = prepare(entry, frame, stage);
+      } catch (error) {
+        entry.inflight -= 1, fail(entry, diagnosticOf("frame_application_failed", error));
+        return;
+      }
+      return finish(entry, prepared, stage, announce);
+    });
+  }
+  function onFramePath(entry, run) {
+    try {
+      return run(), !0;
+    } catch (error) {
+      return fail(entry, diagnosticOf("frame_application_failed", error)), !1;
+    }
+  }
+  function install(entry, events) {
+    let frames = [entry.driver.install(events)];
+    for (let { event } of entry.pending) entry.driver.feed(event);
+    entry.pending = [], frames.push(...entry.driver.drain());
+    for (let frame of frames) submit(entry, frame, !1);
+  }
+  async function installed(entry) {
+    for (; ; ) {
+      if (await entry.tail, entry.state !== "bootstrapping") return !1;
+      if (entry.pending.length === 0 && entry.inflight === 0) return !0;
+      let fed = entry.pending;
+      entry.pending = [];
+      for (let { event, tag } of fed)
+        if (!onFramePath(entry, () => {
+          let frame = entry.driver.feed(event);
+          frame !== null && submit(entry, frame, !1, tag);
+        })) return !1;
+    }
+  }
+  async function bootstrap(entry, reading) {
+    try {
+      let snapshot;
+      try {
+        snapshot = await reading;
+      } catch (error) {
+        entry.state === "bootstrapping" && fail(entry, diagnosticOf("read_session_rejected", error));
+        return;
+      }
+      if (entry.opening.snapshotRead?.(snapshot.events), entry.state !== "bootstrapping" || (await entry.opening.beforeInstall?.([...snapshot.events, ...entry.pending.map(({ event }) => event)]), entry.state !== "bootstrapping") || !onFramePath(entry, () => install(entry, snapshot.events))) return;
+      for (; entry.pending.length > 0 || entry.inflight > 0; )
+        if (!await installed(entry)) return;
+      if (entry.state !== "bootstrapping") return;
+      if (entry.disposed) {
+        retire(entry, entry.disposal.reject);
+        return;
+      }
+      turnLive(entry);
+    } catch (error) {
+      current(entry) && fail(entry, diagnosticOf("handler_failed", error));
+    } finally {
+      entry.disposed && remove(entry);
+    }
+  }
+  function ensure(session) {
+    if (closed) throw new Error("the watcher table is closed");
+    let sessionId = session.id;
+    if (entries.has(sessionId)) return;
+    let entry = {
+      sessionId,
+      state: "bootstrapping",
+      disposed: !1,
+      diagnostic: null,
+      waiters: /* @__PURE__ */ new Set(),
+      pending: [],
+      // The reminders the Rate Lamp committed that no append has taken yet, each as the neutral SW Record its trigger sample states, its epoch the sample's own.
+      unrecorded: [],
+      // The frames of the entry in flight, the promise of the last of them, whether its disposal waits behind them, and whether a frame of its first read changed the reading.
+      inflight: 0,
+      tail: Promise.resolve(),
+      closing: !1,
+      changed: !1,
+      // The resolvers of the entry's disposal, once one has been asked for.
+      disposal: null
+    }, opening = open(session, {
+      get state() {
+        return entry.state;
+      },
+      get inflight() {
+        return entry.inflight;
+      }
+    });
+    Object.assign(entry, { opening, watcher: opening.watcher, driver: opening.driver, pulls: typeof opening.driver.advance == "function" });
+    let reading = entry.pulls ? null : readSnapshot(sessionId);
+    entries.set(sessionId, entry), entry.pulls || bootstrap(entry, reading);
+  }
+  function appear(session) {
+    if (closed) throw new Error("the watcher table is closed");
+    let stale = entries.get(session.id);
+    if (stale === void 0) {
+      ensure(session);
+      return;
+    }
+    stale.state === "bootstrapping" && stale.pending.length > 0 && report(
+      session.id,
+      "revival_dropped_live_events",
+      `the revival ended an entry that held ${stale.pending.length} events no frame had applied; the wallet samples and Attribution Records of that stretch may be missing`
+    );
+    let waiters = new Set(stale.waiters);
+    stale.waiters.clear(), remove(stale);
+    try {
+      ensure(session);
+    } catch (error) {
+      for (let waiter of waiters)
+        waiter.release(), waiter.reject(error);
+      throw error;
+    }
+    let fresh = entries.get(session.id);
+    for (let waiter of waiters) fresh.waiters.add(waiter);
+  }
+  function feed(sessionId, event) {
+    let entry = entries.get(sessionId);
+    entry === void 0 || entry.closing || (entry.opening.received?.(event), current(entry) && onFramePath(entry, () => {
+      let tag = entry.opening.arrived?.(event);
+      if (entry.state === "bootstrapping") {
+        entry.pending.push({ event, tag });
+        return;
+      }
+      let frame = entry.driver.feed(event);
+      frame !== null && submit(entry, frame, !0, tag);
+    }));
+  }
+  function pump(sessionId, { limit } = {}) {
+    let entry = entries.get(sessionId);
+    if (!(entry === void 0 || entry.closing || !current(entry)))
+      return entry.inflight === 0 && onFramePath(entry, () => {
+        let frame = entry.driver.advance({ captureMode: entry.state === "live" ? "live" : "replay", limit });
+        frame !== null && submit(entry, frame, entry.state === "live");
+      }), entry.inflight > 0 ? entry.tail : void 0;
+  }
+  function retire(entry, refused2) {
+    if (entry.state !== "removed")
+      try {
+        entry.state !== "failed" && writeAll(entry.sessionId, entry.watcher.closeCurrentSegment().diagnostics);
+      } catch (error) {
+        refused2(error);
+      } finally {
+        remove(entry);
+      }
+  }
+  function retireBehind(entry) {
+    entry.closing = !0, entry.tail = entry.tail.then(() => retire(entry, entry.disposal.reject));
+  }
+  function dispose(sessionId) {
+    let entry = entries.get(sessionId);
+    if (entry === void 0) return Promise.resolve();
+    if (entry.disposal !== null) return entry.disposal.promise.catch(() => {
+    });
+    entry.disposal = Promise.withResolvers();
+    let { promise, reject } = entry.disposal;
+    return entry.state === "bootstrapping" ? (entry.disposed = !0, entry.pulls && (entry.inflight > 0 ? retireBehind(entry) : remove(entry))) : entry.state === "live" && entry.inflight > 0 ? retireBehind(entry) : retire(entry, reject), promise;
+  }
+  function disposeAll() {
+    closed = !0;
+    for (let entry of [...entries.values()])
+      entry.state === "live" ? retire(entry, (error) => report(entry.sessionId, "handler_failed", error)) : remove(entry);
+  }
+  function get(sessionId) {
+    let entry = entries.get(sessionId);
+    return entry === void 0 ? { state: "unobserved" } : entry.state === "live" ? liveView(entry) : entry.state === "failed" ? { state: "failed", diagnostic: entry.diagnostic } : { state: "bootstrapping" };
+  }
+  function waitLive(sessionId, signal) {
+    let entry = entries.get(sessionId);
+    return entry === void 0 ? Promise.reject(missingEntry(sessionId)) : entry.state === "live" ? Promise.resolve(liveView(entry)) : entry.state === "failed" ? Promise.reject(new Error(entry.diagnostic.message)) : signal.aborted ? Promise.reject(aborted(sessionId, signal)) : new Promise((resolve4, reject) => {
+      let onAbort = () => reject(aborted(sessionId, signal)), waiter = { resolve: resolve4, reject, release: () => signal.removeEventListener("abort", onAbort) };
+      entry.waiters.add(waiter), signal.addEventListener("abort", onAbort, { once: !0 });
+    });
+  }
+  function live() {
+    return [...entries.values()].filter((entry) => entry.state === "live").map(({ sessionId, watcher }) => ({ sessionId, watcher }));
+  }
+  function onChange(listener) {
+    listeners.add(listener);
+  }
+  let openingOf = (sessionId) => entries.get(sessionId)?.opening;
+  function recordReminders(sessionId, append) {
+    let entry = entries.get(sessionId);
+    if (entry !== void 0)
+      for (; entry.unrecorded.length > 0; )
+        append(entry.unrecorded[0]), entry.unrecorded.shift();
+  }
+  function returnReminders(sessionId, records) {
+    entries.get(sessionId)?.unrecorded.unshift(...records);
+  }
+  return { ensure, appear, feed, pump, dispose, disposeAll, get, waitLive, live, onChange, openingOf, recordReminders, returnReminders };
+}
+var missingEntry, aborted, NO_STAGE, init_session_table = __esm({
+  "lib/session-table.js"() {
+    init_rate_lamp_manager();
+    init_record();
+    missingEntry = (sessionId) => new Error(`session ${sessionId} has no watcher`), aborted = (sessionId, signal) => new Error(
+      `session ${sessionId}: the wait for its watcher was aborted`,
+      { cause: signal.reason }
+    ), NO_STAGE = Object.freeze({ preparing() {
+    }, committing() {
+    }, committed() {
+    } });
+  }
+});
+
+// lib/harness/claude-code/handoff-view.js
+function createHandoffLog() {
+  let observations = [], nodes = null, preparations = /* @__PURE__ */ new Set();
+  function take({ transition, batches, facts, nodes: members }) {
+    transition === "replace" && (observations = [], preparations = /* @__PURE__ */ new Set());
+    let taken = [...batches.flat(), ...facts].sort((a, b) => a.sourceOrdinal - b.sourceOrdinal);
+    for (let observation of taken)
+      observation.type === TOOL_EXECUTION && observation.name === PREPARE_HANDOFF_TOOL && preparations.add(observation.toolUseId);
+    for (let observation of taken) {
+      if (observation.type !== "tool-result") {
+        observations.push(observation);
+        continue;
+      }
+      let content = preparations.has(observation.toolUseId) ? sideTextOf(observation.content) : observation.content;
+      observations.push({ ...observation, content, isError: observation.isError === !0 });
+    }
+    nodes = members;
+  }
+  return { take, observations: () => observations, nodes: () => nodes };
+}
+function handoffViewOf({ log, sessionId, delivered = () => null }) {
+  let nodes = log.nodes();
+  return nodes === null ? null : { source: { sessionId }, observations: log.observations(), nodes, isOwn: () => !0, delivered };
+}
+var init_handoff_view = __esm({
+  "lib/harness/claude-code/handoff-view.js"() {
+    init_handoff_facts();
+    init_member_rows();
+    init_resource_attribution();
+  }
+});
+
+// lib/harness/claude-code/transcript-locator.js
+import { existsSync, readdirSync } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join3 } from "node:path";
+function projectsRootOf(env = process.env) {
+  return join3(env.CLAUDE_CONFIG_DIR || join3(homedir2(), ".claude"), "projects");
+}
+function locateTranscript(projectsRoot, sessionId) {
+  if (!sessionId || sessionId === "default" || /[/\\]/.test(sessionId)) return null;
+  let projects;
+  try {
+    projects = readdirSync(projectsRoot, { withFileTypes: !0 });
+  } catch {
+    return null;
+  }
+  for (let project of projects) {
+    if (!project.isDirectory()) continue;
+    let path = join3(projectsRoot, project.name, `${sessionId}.jsonl`);
+    if (existsSync(path)) return path;
+  }
+  return null;
+}
+var init_transcript_locator = __esm({
+  "lib/harness/claude-code/transcript-locator.js"() {
+  }
+});
+
+// lib/harness/claude-code/session-binding.js
+function createSessionBinding({
+  compose,
+  projectsRoot = null,
+  locate = projectsRoot === null ? () => null : (sessionId) => locateTranscript(projectsRoot, sessionId),
+  createSourceDriver = createClaudeCodeSourceDriver,
+  writeDiagnostics,
+  delivered = null
+}) {
+  let bound = null, switches = Promise.resolve(), switching = 0, boundListener = () => ({}), failureListener = () => {
+  }, reportFailure = (error) => {
+    setImmediate(() => failureListener(error));
+  };
+  function handoffLogOf(sessionId) {
+    let log = createHandoffLog();
+    return {
+      handoffView: () => handoffViewOf({ log, sessionId, delivered }),
+      framed: (frame) => ({ preparing() {
+      }, committing() {
+      }, committed: () => log.take(frame) })
+    };
+  }
+  let table = createSessionTable({
+    open: (session, entry) => {
+      let handoff = delivered === null ? {} : handoffLogOf(session.id), watcher = compose({ ...session, handoffView: handoff.handoffView }), driver = createSourceDriver({ sourceLocator: session.sourceLocator, locate: () => locate(session.id) }), opening = {
+        sessionId: session.id,
+        watcher,
+        driver,
+        entry,
+        view: { driver },
+        failure: null,
+        starting: !1,
+        ...handoff,
+        failed: (_from, diagnostic4) => {
+          opening.failure = diagnostic4.cause, opening.starting || reportFailure(diagnostic4.cause);
+        }
+      };
+      return opening;
+    },
+    diagnosticOf: (code, error) => ({ scope: "session-binding", code, message: error?.message ?? String(error), cause: error }),
+    writeDiagnostic: (_sessionId, diagnostic4) => writeDiagnostics([diagnostic4])
+  });
+  function openEntry(sessionId, sourceLocator) {
+    return table.ensure({ id: sessionId, sourceLocator }), table.openingOf(sessionId);
+  }
+  let failureOf = (opening) => table.get(opening.sessionId).state === "failed" ? opening.failure : null;
+  function start(sessionId, sourceLocator) {
+    let opening = openEntry(sessionId, sourceLocator);
+    bound = opening, opening.starting = !0;
+    let settle = () => {
+      opening.starting = !1;
+      let failure = failureOf(opening);
+      if (failure !== null) throw failure;
+    }, landing = table.pump(sessionId);
+    return landing !== void 0 ? landing.then(settle) : settle();
+  }
+  async function switchTo(sessionId, { transcriptPath = null, requireTranscript = !1, acquire, release: release2 }) {
+    let previous = bound.sessionId;
+    if (sessionId === previous) return { ok: !0, noop: !0 };
+    let sourceLocator = transcriptPath || locate(sessionId);
+    if (sourceLocator === null && requireTranscript) return { ok: !1, error: "transcript_not_found" };
+    await acquire?.(sessionId), await table.dispose(previous);
+    let opening = openEntry(sessionId, sourceLocator);
+    await table.pump(sessionId);
+    let failure = failureOf(opening);
+    if (failure !== null) throw failure;
+    bound = opening;
+    let added = boundListener();
+    return release2?.(previous), { ok: !0, old_session_id: previous, new_session_id: sessionId, ...added };
+  }
+  function bind(sessionId, options = {}) {
+    switching += 1;
+    let run = switches.then(() => switchTo(sessionId, options)).finally(() => {
+      switching -= 1;
+    });
+    return switches = run, run.catch(reportFailure), run;
+  }
+  return {
+    start,
+    bind,
+    locate,
+    current: () => bound,
+    state: () => table.get(bound.sessionId).state,
+    pump: () => table.pump(bound.sessionId),
+    switching: () => switching > 0,
+    busy: () => switching > 0 || bound.entry.inflight > 0,
+    recordReminders: (append) => table.recordReminders(bound.sessionId, append),
+    returnReminders: (records) => table.returnReminders(bound.sessionId, records),
+    disposeAll: () => table.disposeAll(),
+    onChange: (listener) => table.onChange((sessionId, change) => {
+      sessionId === bound?.sessionId && listener(change);
+    }),
+    onBound: (listener) => {
+      boundListener = listener;
+    },
+    onFailure: (listener) => {
+      failureListener = listener;
+    }
+  };
+}
+var init_session_binding = __esm({
+  "lib/harness/claude-code/session-binding.js"() {
+    init_session_table();
+    init_handoff_view();
+    init_source_driver();
+    init_transcript_locator();
+  }
+});
+
+// lib/owner-lock.js
+import { existsSync as existsSync2, mkdirSync as mkdirSync3 } from "node:fs";
+import { join as join4 } from "node:path";
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+function safeSessionId(sessionId) {
+  let s = String(sessionId ?? "");
+  return !s || s === "." || s === ".." || /[/\\\0]/.test(s) || s.includes("..") ? "__invalid_session__" : s;
+}
+function tryAcquire(path) {
+  let db = new DatabaseSync2(path);
+  try {
+    db.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    if (db.close(), error.errcode === SQLITE_BUSY) return null;
+    throw error;
+  }
+  return heldHere.add(path), {
+    release() {
+      heldHere.delete(path) && db.close();
+    }
+  };
+}
+function isOwnerLockHeld(stateDir, sessionId) {
+  let path = ownerLockPath(stateDir, sessionId);
+  if (heldHere.has(path)) return !0;
+  if (!existsSync2(path)) return !1;
+  try {
+    let lock = tryAcquire(path);
+    return lock === null ? !0 : (lock.release(), !1);
+  } catch {
+    return !0;
+  }
+}
+var SQLITE_BUSY, heldHere, ownerLockPath, init_owner_lock = __esm({
+  "lib/owner-lock.js"() {
+    SQLITE_BUSY = 5, heldHere = /* @__PURE__ */ new Set();
+    ownerLockPath = (stateDir, sessionId) => join4(stateDir, `${safeSessionId(sessionId)}.owner`);
+  }
+});
+
 // lib/measurement-projection.js
 function priced(effects, ctp) {
   return effects.map(({ access, impacts }) => {
@@ -27350,167 +28518,6 @@ var init_cache_ttl = __esm({
   }
 });
 
-// lib/rate-lamp-manager.js
-function _startCoalescedTimer() {
-  if (_coalescedTimer) return;
-  _coalescedTimer = (_testScheduler || setInterval)(_flushCoalescedPersist, COALESCED_PERSIST_MS), _coalescedTimer && typeof _coalescedTimer.unref == "function" && _coalescedTimer.unref();
-}
-function _flushCoalescedPersist() {
-  for (let sid of _pendingPersistSids)
-    if (!_enospcPaused.has(sid))
-      try {
-        let ledger = _ledgers.get(sid);
-        if (!ledger) {
-          _pendingPersistSids.delete(sid);
-          continue;
-        }
-        persistLedger(sid, ledger);
-      } catch (e) {
-        _enospcPaused.add(sid), _counters.enospcEngagements++, process.env.SW_DEBUG && console.error(`[rate-lamp] ENOSPC pause engaged for ${sid}:`, e.message);
-      }
-  _pendingPersistSids.clear();
-  for (let sid of _enospcPaused)
-    try {
-      let ledger = _ledgers.get(sid);
-      if (!ledger) {
-        _enospcPaused.delete(sid);
-        continue;
-      }
-      persistLedger(sid, ledger, { force: !0 }), clearEnospcPause(sid);
-    } catch {
-    }
-}
-function schedulePersist(sessionId) {
-  _enospcPaused.has(sessionId) || (_pendingPersistSids.has(sessionId) ? _counters.coalesceHits++ : (_counters.coalesceMisses++, _pendingPersistSids.add(sessionId)), _startCoalescedTimer());
-}
-function isEnospcPaused(sessionId) {
-  return _enospcPaused.has(sessionId);
-}
-function clearEnospcPause(sessionId) {
-  _enospcPaused.delete(sessionId), _counters.enospcRecoveries++;
-}
-function persistLedger(sessionId, ledger, { force = !1 } = {}) {
-  let serialized = JSON.stringify(ledger);
-  !force && _lastSaved.get(sessionId) === serialized || (_testWriter ? _testWriter(sessionId, ledger) : saveRateLampState(sessionId, ledger), _lastSaved.set(sessionId, serialized), _counters.diskWrites++);
-}
-function reanchorLedger(persisted, { currentKey, frameTailSeq, frameTurnSeq }) {
-  return {
-    ...persisted && persisted.stateKey === currentKey ? { ...persisted } : freshLedger(currentKey),
-    stateKey: currentKey,
-    // PRESERVED on a match: billProgress, billCycleCount, walletPhase, walletLapCount, walletDebt.
-    // The folded cursor moves to the frame TAIL, which is what skips this frame's samples.
-    lastAppliedFoldedCallSeq: frameTailSeq,
-    pausedReason: null,
-    // A pulse is an in-process single-turn signal. Carrying `lastStopEvent` across a discontinuity would
-    // re-render an alert for context this stream no longer contains.
-    lastStopEvent: null,
-    currentTurnSeq: frameTurnSeq
-  };
-}
-function qualifiedBudget(base, frame, scale) {
-  let budget = { ...base, billProgress: 0, billCycleCount: 0, walletPhase: 0, walletLapCount: 0, lastAppliedFoldedCallSeq: 0, pausedReason: null };
-  delete budget.walletDebt;
-  for (let sample of frame.samples) budget = applyFoldedCallSample(budget, sample, scale);
-  let { billProgress, billCycleCount, walletPhase, walletLapCount, pausedReason } = budget;
-  return {
-    billProgress,
-    billCycleCount,
-    walletPhase,
-    walletLapCount,
-    pausedReason,
-    lastAppliedFoldedCallSeq: frame.foldedCallSeq,
-    lastStopEvent: null,
-    currentTurnSeq: frame.turnSeq
-  };
-}
-function mergeLedgerIntoStatus(status, ledger, currentKey, scale = DEFAULT_WALLET_SCALE) {
-  if (status.rateLamp = status.rateLamp || {}, status.rateLamp.rentMeter || (status.rateLamp.rentMeter = RENT_METER_DEFAULT()), !status.rateLamp?.reliable || !ledger || ledger.stateKey !== currentKey)
-    return status.rateLamp.dhat = status.rateLamp.dhat ?? null, status;
-  let rl = status.rateLamp;
-  rl.billProgress = ledger.billProgress, rl.billingCycle = { progress: ledger.billProgress }, rl.billCycleCount = ledger.billCycleCount ?? 0, rl.currentTurnSeq = ledger.currentTurnSeq, ledger.lastStopEvent && (rl.lastStopEvent = ledger.lastStopEvent);
-  let interval = cadencedWalletInterval(rl.mfLocal, scale);
-  return rl.rentMeter = {
-    cycleProgress: ledger.billProgress,
-    depthActive: !0,
-    depthProgress: ledger.walletPhase,
-    backstopInterval: Number.isFinite(interval) ? interval : null,
-    backstopLapCount: ledger.walletLapCount,
-    depthHot: ledger.walletLapCount >= DEPTH_HOT_LAP_COUNT
-  }, enrichStatusLandmarks(status), status;
-}
-function enrichStatusLandmarks(status) {
-  status.rateLamp = status.rateLamp || {}, status.rateLamp.rentMeter || (status.rateLamp.rentMeter = RENT_METER_DEFAULT());
-  let rl = status.rateLamp;
-  return rl.B_default > 0 && rl.C_RATIO > 0 && (rl.wallP = wallPositionFor(rl.C_RATIO)), status;
-}
-function mutateLedger(ledger, reason, fn) {
-  let before = JSON.stringify(ledger), draft = structuredClone(ledger);
-  return fn(draft), JSON.stringify(draft) === before ? ledger : (draft.ledgerRevision = (ledger.ledgerRevision ?? 0) + 1, draft);
-}
-function hydrateLedger(sessionId) {
-  let live = _ledgers.get(sessionId);
-  if (live) return live;
-  let disk = loadRateLampState(sessionId);
-  if (!disk) return null;
-  let cleaned = { ...disk, lastStopEvent: null };
-  return _ledgers.set(sessionId, cleaned), cleaned;
-}
-function advanceRateLampToCurrent(watcher, sessionId, { forcePoll = !1 } = {}) {
-  let ledger = hydrateLedger(sessionId), frame = watcher.readRateLampFrame(ledger ? ledger.lastAppliedFoldedCallSeq : 0);
-  if (!(frame.status?.reliable === !0))
-    return ledger ? (ledger = mutateLedger(ledger, "unreliable-frame", (l) => {
-      l.pausedReason = frame.status?.unavailableReason || "insufficient_data", l.lastAppliedFoldedCallSeq = frame.foldedCallSeq, l.currentTurnSeq = frame.turnSeq;
-    }), _ledgers.set(sessionId, ledger), schedulePersist(sessionId), { ledger, status: frame.status, bill: null, fired: [], diagnostics: [] }) : { ledger: null, status: frame.status, bill: null, fired: [], diagnostics: [] };
-  let { scale, diagnostics } = watcher.lockWalletCadence(), currentKey = stateKeyForStatus({ segment: frame.progress.segment }), revisionChanged = _lastSeenRevision.get(sessionId) !== frame.streamRevision, sequenceGap = ledger != null && frame.foldedCallSeq < ledger.lastAppliedFoldedCallSeq;
-  sequenceGap && process.env.SW_DEBUG && console.error("[rate-lamp] seq mismatch \u2192 re-anchored, cycleCount preserved");
-  let drained = frame;
-  if (revisionChanged || sequenceGap || !ledger || ledger.stateKey !== currentKey) {
-    if (frame.qualified === !0) {
-      ledger && ledger.lastAppliedFoldedCallSeq > 0 && (frame = watcher.readRateLampFrame(0));
-      let base = ledger && ledger.stateKey === currentKey ? ledger : freshLedger(currentKey);
-      ledger = mutateLedger(base, "replace-budget", (draft) => {
-        Object.assign(draft, qualifiedBudget(draft, frame, scale)), delete draft.walletDebt;
-      });
-    } else
-      ledger = reanchorLedger(ledger, { currentKey, frameTailSeq: frame.foldedCallSeq, frameTurnSeq: frame.turnSeq });
-    drained = { ...frame, samples: [] }, _lastSeenRevision.set(sessionId, frame.streamRevision);
-  }
-  let fired;
-  return ledger = mutateLedger(ledger, "advance-events", (l) => {
-    fired = drainFrame(l, drained, scale);
-  }), _ledgers.set(sessionId, ledger), schedulePersist(sessionId), { ledger, status: frame.status, bill: null, fired: fired.map((reminder) => ({ ...reminder, segment: frame.progress.segment })), diagnostics };
-}
-function getLiveLedger(sessionId) {
-  return _ledgers.get(sessionId) ?? null;
-}
-function getDebugCounters() {
-  return { ..._counters };
-}
-var RENT_METER_DEFAULT, _ledgers, _lastSaved, _lastSeenRevision, _pendingPersistSids, _enospcPaused, _counters, _testWriter, _testScheduler, _coalescedTimer, init_rate_lamp_manager = __esm({
-  "lib/rate-lamp-manager.js"() {
-    init_rate_lamp_store();
-    init_bill_regret();
-    init_wallet_cadence();
-    init_constants();
-    RENT_METER_DEFAULT = () => ({
-      cycleProgress: 0,
-      depthActive: !1,
-      depthProgress: 0,
-      backstopInterval: null,
-      backstopLapCount: 0,
-      depthHot: !1
-    }), _ledgers = /* @__PURE__ */ new Map(), _lastSaved = /* @__PURE__ */ new Map(), _lastSeenRevision = /* @__PURE__ */ new Map(), _pendingPersistSids = /* @__PURE__ */ new Set(), _enospcPaused = /* @__PURE__ */ new Set(), _counters = {
-      diskWrites: 0,
-      coalesceHits: 0,
-      // schedulePersist calls that joined an existing pending
-      coalesceMisses: 0,
-      // schedulePersist calls that added a new pending
-      enospcEngagements: 0,
-      enospcRecoveries: 0
-    }, _testWriter = null, _testScheduler = null, _coalescedTimer = null;
-  }
-});
-
 // lib/turn-browse.js
 function rootOpening(rows) {
   let end = rows.findIndex((row) => (row.note ?? "") !== "");
@@ -27715,7 +28722,7 @@ async function loadedHandoffPayload(core, { store, historyNotesBuilder, dialogue
     return process.env.SW_DEBUG && console.error("[history_notes_load]", err), { ...delivered, history_notes_error: "history_notes_unavailable" };
   }
 }
-var quotedTiers, INVALID_SCORES_MESSAGE, APPLY_SCORES_WORDS, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE, SURFACE_UNAVAILABLE_MESSAGE, init_wire = __esm({
+var INVALID_SCORES_MESSAGE, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE, SURFACE_UNAVAILABLE_MESSAGE, STALE_SESSION_MESSAGE, init_wire = __esm({
   "lib/wire.js"() {
     init_rate_lamp_manager();
     init_bill_regret();
@@ -27729,12 +28736,8 @@ var quotedTiers, INVALID_SCORES_MESSAGE, APPLY_SCORES_WORDS, INVALID_BUCKET_FILE
     init_resource_key();
     init_resource_list();
     init_constants();
-    quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator), INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`, APPLY_SCORES_WORDS = {
-      tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it; get_score_candidates lists the resources and the tiers.",
-      scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
-      others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out, a skill left out under any of them but A; omit to leave them unchanged`
-    };
-    INVALID_BUCKET_FILE_MESSAGE = "Body must contain { path: string }", NOT_HELD_MESSAGE = "The path is not held in the current context.", SURFACE_UNAVAILABLE_MESSAGE = "What the current context holds could not be read.";
+    INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`;
+    INVALID_BUCKET_FILE_MESSAGE = "Body must contain { path: string }", NOT_HELD_MESSAGE = "The path is not held in the current context.", SURFACE_UNAVAILABLE_MESSAGE = "What the current context holds could not be read.", STALE_SESSION_MESSAGE = "The session has changed. Close this form and open it again.";
   }
 });
 
@@ -27750,9 +28753,9 @@ var init_project_key = __esm({
 });
 
 // lib/legacy-cleanup.js
-import { readdirSync, unlinkSync, rmdirSync, existsSync } from "node:fs";
-import { join as join3 } from "node:path";
-import { homedir as homedir2 } from "node:os";
+import { readdirSync as readdirSync2, unlinkSync, rmdirSync, existsSync as existsSync3 } from "node:fs";
+import { join as join5 } from "node:path";
+import { homedir as homedir3 } from "node:os";
 var init_legacy_cleanup = __esm({
   "lib/legacy-cleanup.js"() {
   }
@@ -27849,8 +28852,8 @@ var PRESET_ID_MAX_CHARS, NO_MODEL_MESSAGE, init_pricing_store = __esm({
 });
 
 // lib/state-reaper.js
-import { readdirSync as readdirSync2, statSync as statSync4, unlinkSync as unlinkSync2, readFileSync as readFileSync6, rmSync as rmSync2 } from "node:fs";
-import { join as join4 } from "node:path";
+import { readdirSync as readdirSync3, statSync as statSync4, unlinkSync as unlinkSync2, readFileSync as readFileSync6, rmSync as rmSync2 } from "node:fs";
+import { join as join6 } from "node:path";
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return !1;
   try {
@@ -27859,10 +28862,11 @@ function isPidAlive(pid) {
     return e.code !== "ESRCH";
   }
 }
-function isLivePortFile(sessionId, portDir) {
+function isLiveSession(sessionId, portDir) {
   if (!portDir || !sessionId || /[/\\\0]/.test(sessionId) || sessionId === ".." || sessionId === ".") return !1;
+  if (isOwnerLockHeld(portDir, sessionId)) return !0;
   try {
-    let p = join4(portDir, `${sessionId}.json`), record = JSON.parse(readFileSync6(p, "utf8"));
+    let p = join6(portDir, `${sessionId}.json`), record = JSON.parse(readFileSync6(p, "utf8"));
     return record.pid && isPidAlive(record.pid);
   } catch {
     return !1;
@@ -27877,7 +28881,7 @@ function sweepStaleState({
 }) {
   return store.sweep(maxAgeMs, {
     now,
-    isLiveSession: portDir ? (sid) => isLivePortFile(sid, portDir) : void 0,
+    isLiveSession: portDir ? (sid) => isLiveSession(sid, portDir) : void 0,
     // Neither a replay callback nor a transcript path is passed: an expired session is archived
     // from its profile snapshot, and one whose archive fails is left in place for a later start to
     // retry. Reconstruction stays the carry sweep's job, which composes a `SessionWatcher` through
@@ -27888,13 +28892,13 @@ function sweepStaleState({
 function sweepStalePortFiles(portDir, { now = Date.now(), maxAgeMs = MAX_AGE_MS } = {}) {
   let removed = 0, entries;
   try {
-    entries = readdirSync2(portDir);
+    entries = readdirSync3(portDir);
   } catch {
     return 0;
   }
   for (let f of entries) {
     if (!f.endsWith(".json")) continue;
-    let p = join4(portDir, f);
+    let p = join6(portDir, f);
     try {
       let st = statSync4(p);
       if (now - st.mtimeMs > maxAgeMs) {
@@ -27911,21 +28915,21 @@ function sweepStalePortFiles(portDir, { now = Date.now(), maxAgeMs = MAX_AGE_MS 
   return removed;
 }
 function sweepStaleTurnNotes(stateDir, { now = Date.now(), maxAgeMs = MAX_AGE_MS } = {}) {
-  let root = join4(stateDir, "turn-notes"), entries;
+  let root = join6(stateDir, "turn-notes"), entries;
   try {
-    entries = readdirSync2(root, { withFileTypes: !0 });
+    entries = readdirSync3(root, { withFileTypes: !0 });
   } catch {
     return 0;
   }
   let removed = 0;
   for (let entry of entries) {
     if (!entry.isDirectory()) continue;
-    let dir = join4(root, entry.name);
+    let dir = join6(root, entry.name);
     try {
       let latest = statSync4(dir).mtimeMs;
-      for (let name of readdirSync2(dir))
+      for (let name of readdirSync3(dir))
         try {
-          latest = Math.max(latest, statSync4(join4(dir, name)).mtimeMs);
+          latest = Math.max(latest, statSync4(join6(dir, name)).mtimeMs);
         } catch {
         }
       now - latest > maxAgeMs && (rmSync2(dir, { recursive: !0, force: !0 }), removed++);
@@ -27937,6 +28941,7 @@ function sweepStaleTurnNotes(stateDir, { now = Date.now(), maxAgeMs = MAX_AGE_MS
 var MAX_AGE_MS, init_state_reaper = __esm({
   "lib/state-reaper.js"() {
     init_constants();
+    init_owner_lock();
     MAX_AGE_MS = 10080 * 60 * 1e3;
   }
 });
@@ -27999,7 +29004,7 @@ var BAR_WIDTH, tagOf, kFmt, LAMP_EMOJI, init_statusline_format = __esm({
 });
 
 // lib/harness/claude-code/carry-sweep.js
-import { existsSync as existsSync2, statSync as statSync5 } from "node:fs";
+import { existsSync as existsSync4, statSync as statSync5 } from "node:fs";
 function replaySessionTelemetry(sessionId, transcriptPath, {
   store,
   createWatcher,
@@ -28008,7 +29013,7 @@ function replaySessionTelemetry(sessionId, transcriptPath, {
 } = {}) {
   if (typeof createWatcher != "function")
     throw new Error("replaySessionTelemetry requires the host's createWatcher composition callback");
-  if (!transcriptPath || !existsSync2(transcriptPath)) return null;
+  if (!transcriptPath || !existsSync4(transcriptPath)) return null;
   try {
     let stat = statSync5(transcriptPath);
     if (!stat.isFile()) return null;
@@ -28016,10 +29021,7 @@ function replaySessionTelemetry(sessionId, transcriptPath, {
   } catch {
     return null;
   }
-  let watcher = createWatcher({ store, sessionId, sourceLocator: transcriptPath }), driver = createClaudeCodeSourceDriver({
-    sourceLocator: transcriptPath,
-    firstReadableTransition: "replace"
-  }), advances = 0, sawFrame = !1;
+  let watcher = createWatcher({ store, sessionId, sourceLocator: transcriptPath }), driver = createClaudeCodeSourceDriver({ sourceLocator: transcriptPath }), advances = 0, sawFrame = !1;
   for (; advances++ < RECONSTRUCTION_GUARD_MAX; ) {
     let frame = driver.advance({ captureMode: "replay" });
     if (!frame) break;
@@ -28039,8 +29041,8 @@ var package_default, init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.13.3",
-      description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
+      version: "0.14.0",
+      description: "Replay Claude Code transcripts and DeepSeek Harness session logs in a local dashboard.",
       type: "module",
       license: "MIT",
       author: "Longju Cheng",
@@ -28224,7 +29226,7 @@ function selectPage({ topics, group, capacity, path, nextTask }) {
   }), rest.length && rows.push({ kind: "folder", name: OTHERS_FOLDER, line: folderLine([...path, OTHERS_FOLDER]), members: rest }), assertPriced(weightTokens(best.w), rows.map(({ line }) => line)), rows;
 }
 function rootPage(directory) {
-  return rowsOf2(directory, directory.topics, []);
+  return rowsOf(directory, directory.topics, []);
 }
 function folderPage(directory, handle) {
   let rows = rootPage(directory), topics = directory.topics, path = [];
@@ -28232,11 +29234,11 @@ function folderPage(directory, handle) {
     let folder = rows.find((row) => row.name === name);
     if (!folder) return null;
     let members = new Set(folder.members);
-    topics = topics.filter(({ position }) => members.has(position)), path.push(name), rows = rowsOf2(directory, topics, path);
+    topics = topics.filter(({ position }) => members.has(position)), path.push(name), rows = rowsOf(directory, topics, path);
   }
   return rows;
 }
-var ASCII_STRING, HAN_RUN, pageCost, REST, STANDING, NAMED, sign, bytes, nameOrder, gcd, lcm, preferred, outranks, topicRow, rowsOf2, init_topic_directory = __esm({
+var ASCII_STRING, HAN_RUN, pageCost, REST, STANDING, NAMED, sign, bytes, nameOrder, gcd, lcm, preferred, outranks, topicRow, rowsOf, init_topic_directory = __esm({
   "lib/topic-directory.js"() {
     init_constants();
     init_history_render();
@@ -28248,7 +29250,7 @@ var ASCII_STRING, HAN_RUN, pageCost, REST, STANDING, NAMED, sign, bytes, nameOrd
       return a;
     }, lcm = (a, b) => a / gcd(a, b) * b, preferred = (a, b) => sign(a.primary, b.primary) || sign(a.shared, b.shared) || sign(a.seen, b.seen) || sign(b.code, a.code);
     outranks = (a, b, rescue) => rescue && weightTokens(a.w) !== weightTokens(b.w) ? weightTokens(a.w) < weightTokens(b.w) : preferred(a, b) > 0, topicRow = ({ position, title }) => ({ kind: "topic", position, line: title });
-    rowsOf2 = ({ nextTask, group, rootTokens = TOPIC_ROOT_TOKENS, pageTokens = TOPIC_PAGE_TOKENS }, subset, path) => selectPage({ topics: subset, group, capacity: path.length ? pageTokens : rootTokens, path, nextTask });
+    rowsOf = ({ nextTask, group, rootTokens = TOPIC_ROOT_TOKENS, pageTokens = TOPIC_PAGE_TOKENS }, subset, path) => selectPage({ topics: subset, group, capacity: path.length ? pageTokens : rootTokens, path, nextTask });
   }
 });
 
@@ -45500,7 +46502,7 @@ function openQueryFolder({ documents, query, group, folder }) {
   if (rows === null) throw Object.assign(new Error("query_folder_not_found"), { code: "query_folder_not_found", folder });
   return pageLines(rows);
 }
-var HISTORY_TOPICS_WORDS, directoryOf2, HAN_RUN2, K1, B, init_history_topics = __esm({
+var directoryOf2, HAN_RUN2, K1, B, init_history_topics = __esm({
   "lib/history-topics.js"() {
     init_history_grep();
     init_handoff_keywords();
@@ -45509,12 +46511,6 @@ var HISTORY_TOPICS_WORDS, directoryOf2, HAN_RUN2, K1, B, init_history_topics = _
     init_topic_grouping();
     init_topic_rows();
     init_turn_tool_recovery();
-    HISTORY_TOPICS_WORDS = Object.freeze({
-      tool: "Find what earlier sessions of this project settled, by topic: list the titles a query matches or a folder holds, or read the rows a topic was settled in.",
-      folder: "A line ending in / as the load page or history_topics prints it.",
-      query: "Words of the matter you look for; topics whose title or literals hold them come back, best match first.",
-      topic: "A title as the load page or history_topics prints it; returns the rows it was settled in, newest first."
-    });
     directoryOf2 = (topics, nextTask, group = groupTopics) => ({ topics, nextTask, group });
     HAN_RUN2 = new RegExp("\\p{Script=Han}+", "gu"), K1 = 1.2, B = 0.75;
   }
@@ -45612,7 +46608,7 @@ async function buildLoadPage({ notice, ...args }) {
 
 `);
 }
-var HISTORY_NOTES_WORDS, logRow, blockItem, LOAD_PAGE_NOTICE, storedText, init_history_notes = __esm({
+var logRow, blockItem, LOAD_PAGE_NOTICE, storedText, init_history_notes = __esm({
   "lib/history-notes.js"() {
     init_constants();
     init_history_blocks();
@@ -45623,9 +46619,7 @@ var HISTORY_NOTES_WORDS, logRow, blockItem, LOAD_PAGE_NOTICE, storedText, init_h
     init_topic_directory();
     init_turn_history_budget();
     init_turn();
-    HISTORY_NOTES_WORDS = Object.freeze({
-      tool: "Read the notes of the history behind the loaded handoff. A block is a stretch of one session's log: the user's messages in it and a note of what the assistant did there. Without a range it reads the newest blocks."
-    }), logRow = ({ row, text, cutFrom }) => ({ row, kind: "U", text, ...cutFrom === void 0 ? {} : { cutFrom } }), blockItem = (block) => ({
+    logRow = ({ row, text, cutFrom }) => ({ row, kind: "U", text, ...cutFrom === void 0 ? {} : { cutFrom } }), blockItem = (block) => ({
       block: {
         start: block.key,
         end: block.end,
@@ -45678,7 +46672,7 @@ ${renderHistory({ members: listed(everywhere) })}`;
   let holding = members.filter((member) => admittedBy(member).some((record) => record.note != null && record.note !== "")), covered = holding.length === 0 ? null : formatResolvedRange({ from: { label: holding[0].label, row: null }, to: { label: holding.at(-1).label, row: null } });
   return noNoteMentionsLine(covered);
 }
-var HISTORY_LOCATE_WORDS, facesOf, init_history_locate = __esm({
+var facesOf, init_history_locate = __esm({
   "lib/history-locate.js"() {
     init_constants();
     init_history_blocks();
@@ -45687,10 +46681,7 @@ var HISTORY_LOCATE_WORDS, facesOf, init_history_locate = __esm({
     init_history_range();
     init_history_render();
     init_turn();
-    HISTORY_LOCATE_WORDS = Object.freeze({
-      tool: "Find the blocks whose notes, user messages or touched paths mention what you remember, when the exact wording is unknown. The blocks holding the most of them come back.",
-      q: "Words or short fragments you remember; a block need not hold all of them."
-    }), facesOf = (record) => [record.note, record.uText, record.searchTerms].filter((face) => typeof face == "string" && face !== "").map(foldAscii);
+    facesOf = (record) => [record.note, record.uText, record.searchTerms].filter((face) => typeof face == "string" && face !== "").map(foldAscii);
   }
 });
 
@@ -45825,15 +46816,28 @@ var EXPECTED_FAILURES, init_turn_read_service = __esm({
 
 // lib/harness/claude-code/dialogue-source.js
 import { readFileSync as readFileSync7 } from "node:fs";
-function createClaudeCodeDialogueSource({ readFile = readFileSync7 } = {}) {
+import { basename as basename2 } from "node:path";
+function createClaudeCodeDialogueSource({
+  readFile = readFileSync7,
+  locate = (sessionId) => locateTranscript(projectsRootOf(), sessionId)
+} = {}) {
+  function acquire(sourceLocator) {
+    try {
+      return readFile(sourceLocator);
+    } catch {
+    }
+    let moved = typeof sourceLocator == "string" ? locate(basename2(sourceLocator, ".jsonl")) : null;
+    if (moved === null) return null;
+    try {
+      return readFile(moved);
+    } catch {
+      return null;
+    }
+  }
   return {
     async read(sourceLocator) {
-      let buffer;
-      try {
-        buffer = readFile(sourceLocator);
-      } catch {
-        return { status: "unavailable", observations: [] };
-      }
+      let buffer = acquire(sourceLocator);
+      if (buffer === null) return { status: "unavailable", observations: [] };
       let rows = readClaudeCodeRows(buffer, { atEof: !0 }).rows;
       return { status: "ok", observations: reduceClaudeCodeSnapshot(rows).observations };
     }
@@ -45841,7 +46845,30 @@ function createClaudeCodeDialogueSource({ readFile = readFileSync7 } = {}) {
 }
 var init_dialogue_source = __esm({
   "lib/harness/claude-code/dialogue-source.js"() {
+    init_transcript_locator();
     init_transcript_observation();
+  }
+});
+
+// lib/loaded-lead.js
+function loadedTokenOf(text) {
+  let match = typeof text == "string" ? LEAD_PATTERN.exec(text) : null;
+  if (match === null) return null;
+  try {
+    let token = JSON.parse(match[1]);
+    return typeof token == "string" ? token : null;
+  } catch {
+    return null;
+  }
+}
+function loadedDisplayOf(text, store) {
+  let token = loadedTokenOf(text);
+  return token === null ? text : `${LOADED_LEAD_MARK} ${store.getHandoffByToken(token)?.nextTask || token}`;
+}
+var LEAD_PATTERN, init_loaded_lead = __esm({
+  "lib/loaded-lead.js"() {
+    init_constants();
+    LEAD_PATTERN = /^Handoff ("(?:[^"\\]|\\.)*") is loaded\./;
   }
 });
 
@@ -45909,15 +46936,14 @@ function createClaudeCodeDialogueProjection() {
     groupSlots(lines, input) {
       return groupSlots(lines, rules, input);
     },
-    displayUser(text) {
-      return text;
-    }
+    displayUser: loadedDisplayOf
   };
 }
 var TAG_BLOCKS, CAPTURE, EXIT_ECHO, EXIT_COMMAND, ASK_TOOL_NAME, ASK_FALLBACK_HEAD, ASK_FALLBACK_TAIL, init_history_turn_rules = __esm({
   "lib/harness/claude-code/history-turn-rules.js"() {
     init_turn();
     init_dialogue_fold();
+    init_loaded_lead();
     init_turn_history_budget();
     TAG_BLOCKS = /<(command-[a-z-]+|local-command-[a-z-]+|bash-[a-z-]+)>[\s\S]*?<\/\1>/g, CAPTURE = /<(command-name|command-args|bash-input)>([\s\S]*?)<\/\1>/g, EXIT_ECHO = "<command-name>/exit</command-name>", EXIT_COMMAND = "/exit";
     ASK_TOOL_NAME = "AskUserQuestion", ASK_FALLBACK_HEAD = 200, ASK_FALLBACK_TAIL = 200;
@@ -46109,7 +47135,7 @@ var isInitiated, init_recall_judge = __esm({
 });
 
 // lib/inner-seal/recall-feed.js
-function createRecallFeed({ retain = !1, recordOf = () => null, same } = {}) {
+function createRecallFeed({ retain = !1, recordOf: recordOf2 = () => null, same } = {}) {
   let chain = createSealChain(), judge = createRecallJudge({ same }), latest = null, named = /* @__PURE__ */ new Map(), samples = /* @__PURE__ */ new Map(), steps = /* @__PURE__ */ new Map();
   function stateOf({ key, operation, read }, text) {
     if (operation !== "read" || typeof read != "function" || typeof text != "string") return { key, proof: !1 };
@@ -46126,7 +47152,7 @@ function createRecallFeed({ retain = !1, recordOf = () => null, same } = {}) {
     let call = latest.sample.calls.get(result.callId);
     if (call?.kind !== "other" || call.settled !== void 0) return entry;
     let naming = named.get(result.callId);
-    return { ...entry, result: { ...result, ...naming === void 0 ? { evidence: returnedOf(recordOf(result.toolUseId)) } : { state: stateOf(naming, result.text) } } };
+    return { ...entry, result: { ...result, ...naming === void 0 ? { evidence: returnedOf(recordOf2(result.toolUseId)) } : { state: stateOf(naming, result.text) } } };
   }
   function keep(seq, step, sample) {
     samples.set(seq, sample), steps.has(step) || steps.set(step, /* @__PURE__ */ new Map());
@@ -46203,67 +47229,15 @@ var init_recall_projection = __esm({
 });
 
 // lib/inner-seal/end-record.js
-var END_RECORD_NAME, SEAL_OUTCOMES, SUMMARIZED_OUTCOME, SCORE_OUTCOMES, END_OUTCOMES, isObject5, isSeq, isText2, isSlot, isEndRecord, init_end_record = __esm({
+var END_RECORD_NAME, SEAL_OUTCOMES, SUMMARIZED_OUTCOME, SCORE_OUTCOMES, END_OUTCOMES, isObject7, isSeq4, isText3, isSlot, isEndRecord, init_end_record = __esm({
   "lib/inner-seal/end-record.js"() {
-    END_RECORD_NAME = "inner-end", SEAL_OUTCOMES = Object.freeze(["failed", "cancelled"]), SUMMARIZED_OUTCOME = "summarized", SCORE_OUTCOMES = Object.freeze(["applied", "unchanged", "unscored", "invalid", "rejected", "timeout", ...SEAL_OUTCOMES]), END_OUTCOMES = Object.freeze(["completed", ...SCORE_OUTCOMES, SUMMARIZED_OUTCOME]), isObject5 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq = (value) => Number.isSafeInteger(value) && value >= 0, isText2 = (value) => typeof value == "string", isSlot = (value) => isObject5(value) && Array.isArray(value.seqs) && value.seqs.length > 0 && value.seqs.every(isSeq) && isText2(value.text), isEndRecord = (data) => isObject5(data) && data.v === 1 && isSeq(data.attempt) && END_OUTCOMES.includes(data.outcome) && isText2(data.reason) && (data.change === void 0 || isObject5(data.change)) && (data.outcome !== SUMMARIZED_OUTCOME || Array.isArray(data.slots) && data.slots.every(isSlot) && Array.isArray(data.verbatimSeqs) && data.verbatimSeqs.every(isSeq));
-  }
-});
-
-// lib/inner-seal/call-record.js
-var CALL_RECORD_NAME, GATE_PURPOSE, GATE_DECISIONS, isObject6, isSeq2, isText3, isGateVerdict, isCallRecord, gateVerdictOf, init_call_record = __esm({
-  "lib/inner-seal/call-record.js"() {
-    CALL_RECORD_NAME = "inner-call", GATE_PURPOSE = "handoff-gate", GATE_DECISIONS = Object.freeze(["CONTINUE", "HANDOFF"]), isObject6 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq2 = (value) => Number.isSafeInteger(value) && value >= 0, isText3 = (value) => typeof value == "string", isGateVerdict = (value) => isObject6(value) && isSeq2(value.alertSeq) && GATE_DECISIONS.includes(value.decision), isCallRecord = (data) => isObject6(data) && data.v === 1 && (data.range === void 0 || Array.isArray(data.range) && data.range.length > 0 && data.range.every(isSeq2)) && Array.isArray(data.stream) && isObject6(data.input) && isObject6(data.input.tail) && (data.thrown === void 0 || isObject6(data.thrown) && isText3(data.thrown.message)), gateVerdictOf = (data) => isCallRecord(data) && data.purpose === GATE_PURPOSE && isGateVerdict(data.gateVerdict) ? { alertSeq: data.gateVerdict.alertSeq, decision: data.gateVerdict.decision } : null;
-  }
-});
-
-// lib/harness/dsh/plugin-record.js
-var pluginRecordType, init_plugin_record = __esm({
-  "lib/harness/dsh/plugin-record.js"() {
-    pluginRecordType = (name) => `plugin:session-watcher/${name}`;
-  }
-});
-
-// lib/harness/dsh/wallet-alert-record.js
-function isReadings(value) {
-  return value != null && isSeq3(value.epoch) && isSeq3(value.lap) && value.lap > 0 && LAMP_ZONES.includes(value.lamp) && [value.L, value.bDefault, value.u, value.br].every((n) => Number.isFinite(n) && n >= 0);
-}
-var WALLET_ALERT_RECORD_TYPE, VERSION, LAMP_ZONES, isSeq3, walletAlertOf, init_wallet_alert_record = __esm({
-  "lib/harness/dsh/wallet-alert-record.js"() {
-    init_bill_regret();
-    init_plugin_record();
-    WALLET_ALERT_RECORD_TYPE = pluginRecordType("wallet-alert"), VERSION = 1, LAMP_ZONES = ["white", "green", "amber", "red"], isSeq3 = (value) => Number.isSafeInteger(value) && value >= 0;
-    walletAlertOf = (data) => data?.v === VERSION && isReadings(data) ? { epoch: data.epoch, lap: data.lap, lamp: data.lamp } : null;
+    END_RECORD_NAME = "inner-end", SEAL_OUTCOMES = Object.freeze(["failed", "cancelled"]), SUMMARIZED_OUTCOME = "summarized", SCORE_OUTCOMES = Object.freeze(["applied", "unchanged", "unscored", "invalid", "rejected", "timeout", ...SEAL_OUTCOMES]), END_OUTCOMES = Object.freeze(["completed", ...SCORE_OUTCOMES, SUMMARIZED_OUTCOME]), isObject7 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq4 = (value) => Number.isSafeInteger(value) && value >= 0, isText3 = (value) => typeof value == "string", isSlot = (value) => isObject7(value) && Array.isArray(value.seqs) && value.seqs.length > 0 && value.seqs.every(isSeq4) && isText3(value.text), isEndRecord = (data) => isObject7(data) && data.v === 1 && isSeq4(data.attempt) && END_OUTCOMES.includes(data.outcome) && isText3(data.reason) && (data.change === void 0 || isObject7(data.change)) && (data.outcome !== SUMMARIZED_OUTCOME || Array.isArray(data.slots) && data.slots.every(isSlot) && Array.isArray(data.verbatimSeqs) && data.verbatimSeqs.every(isSeq4));
   }
 });
 
 // lib/harness/dsh/event-facts.js
 function markerOf(source) {
   return source?.kind === INNER_SEAL_KIND ? "carrier" : source?.kind === CHECKPOINT_KIND ? "checkpoint" : isLoadPayload(source) ? "payload" : null;
-}
-function readyOf(message) {
-  if (message?.isError === !0) return null;
-  let text = textOf2(message);
-  if (!text.startsWith("{")) return null;
-  try {
-    let reply = JSON.parse(text);
-    return reply.status === "ready" && typeof reply.load_token == "string" && reply.load_token !== "" && typeof message.toolCallId == "string" ? { callId: message.toolCallId, token: reply.load_token } : null;
-  } catch {
-    return null;
-  }
-}
-function callsHandoffSkill(blocks) {
-  return blocks.some((block) => {
-    if (block?.type !== "tool-call" || block.name !== SKILL_TOOL) return !1;
-    try {
-      return JSON.parse(block.arguments)?.name === HANDOFF_SKILL;
-    } catch {
-      return !1;
-    }
-  });
-}
-function succeededOf(event) {
-  let message = event.data?.message;
-  return event.type !== "tool/result" || isPrunedResult(event) || message?.isError === !0 || typeof message?.toolCallId != "string" || !Array.isArray(event.sourceEventSeqs) ? null : { callId: message.toolCallId, callSeqs: event.sourceEventSeqs };
 }
 function eventFactOf(event) {
   let message = event.data?.message ?? event.data, assistant = event.type === "assistant/message", blocks = assistant && Array.isArray(message?.content) ? message.content : [], marker = event.type === "user/message" ? markerOf(message?.source) : null;
@@ -46276,38 +47250,18 @@ function eventFactOf(event) {
     owner: { turn: event.data?.turn, step: event.data?.step },
     assistant,
     answer: blocks.some((block) => block?.type === "text") && !blocks.some((block) => block?.type === "tool-call"),
-    skeletonCall: loggedCallOf(event, TURN_SKELETON_TOOL),
-    summarized: isSummarizedEnd(event),
-    walletAlert: event.type === WALLET_ALERT_RECORD_TYPE ? walletAlertOf(event.data) : null,
-    gateVerdict: event.type === CALL_TYPE ? gateVerdictOf(event.data) : null,
-    autoEntry: event.type === "user/message" && message?.source?.kind === AUTO_HANDOFF_KIND,
-    handoffLoad: loadsHandoffSkill(event, message, blocks),
-    userInput: event.type === "user/message" && message?.source?.kind === "user",
-    handoffGesture: event.type === "user/message" && message?.source?.kind === "user" && holdsHandoffGesture(message),
-    injection: event.type === "user/message" && message?.source?.kind !== "user",
-    prepareCall: loggedCallOf(event, PREPARE_HANDOFF_TOOL),
-    ready: event.type === "tool/result" ? readyOf(event.data?.message) : null,
-    succeeded: succeededOf(event),
-    pruned: isPrunedResult(event) ? { turn: event.data?.turn, step: event.data?.step, callId: event.data?.message?.toolCallId } : null
+    summarized: isSummarizedEnd(event)
   };
 }
-var CHECKPOINT_KIND, END_TYPE, CALL_TYPE, isSummarizedEnd, textOf2, loadsHandoffSkill, holdsHandoffGesture, loggedCallOf, isPrunedResult, init_event_facts = __esm({
+var CHECKPOINT_KIND, END_TYPE, isSummarizedEnd, isPrunedResult, init_event_facts = __esm({
   "lib/harness/dsh/event-facts.js"() {
     init_load_message();
     init_carrier();
     init_end_record();
-    init_call_record();
-    init_wallet_alert_record();
-    init_auto_entry();
     init_plugin_record();
     init_source_facts();
     init_transcript_observation2();
-    init_resource_key();
-    init_member_rows();
-    CHECKPOINT_KIND = "compact-checkpoint", END_TYPE = pluginRecordType(END_RECORD_NAME), CALL_TYPE = pluginRecordType(CALL_RECORD_NAME), isSummarizedEnd = (event) => event.type === END_TYPE && isEndRecord(event.data) && event.data.outcome === SUMMARIZED_OUTCOME;
-    textOf2 = (message) => (Array.isArray(message?.content) ? message.content : []).filter((block) => block?.type === "text" && typeof block.text == "string").map((block) => block.text).join("");
-    loadsHandoffSkill = (event, message, blocks) => event.type === "user/message" ? message?.source?.kind === "skill-invocation" && message.source.name === HANDOFF_SKILL : callsHandoffSkill(blocks), holdsHandoffGesture = (message) => Array.isArray(message?.content) && message.content.every((block) => block?.type === "text" && typeof block.text == "string") && new RegExp(`^/${HANDOFF_SKILL}([ \\t][^\\n]*)?$`, "u").test(message.content.map((block) => block.text).join(`
-`).trim()), loggedCallOf = (event, name) => event.type === "tool/call" && event.data?.name === name && typeof event.data.callId == "string" ? event.data.callId : null;
+    CHECKPOINT_KIND = "compact-checkpoint", END_TYPE = pluginRecordType(END_RECORD_NAME), isSummarizedEnd = (event) => event.type === END_TYPE && isEndRecord(event.data) && event.data.outcome === SUMMARIZED_OUTCOME;
     isPrunedResult = (event) => event.type === "tool/result" && event.surfaceOp?.op === "replace";
   }
 });
@@ -46400,7 +47354,7 @@ function createDshAskHeadRule() {
     return { kind: "HEAD", text: storedUText(labelled).uText.length < labelled.length ? plain : labelled };
   };
 }
-function createDshDialogueProjection({ loadedTokenOf: loadedTokenOf2 }) {
+function createDshDialogueProjection() {
   let rules = [
     createDshHumanHeadRule(),
     createDshAskHeadRule()
@@ -46415,10 +47369,7 @@ function createDshDialogueProjection({ loadedTokenOf: loadedTokenOf2 }) {
     groupSlots(lines, input) {
       return groupSlots(lines, rules, input);
     },
-    displayUser(text, store) {
-      let token = loadedTokenOf2(text);
-      return token === null ? text : `${LOADED_LEAD_MARK} ${store.getHandoffByToken(token)?.nextTask || token}`;
-    }
+    displayUser: loadedDisplayOf
   };
 }
 var ASK_TOOL_NAME2, init_history_turn_rules2 = __esm({
@@ -46427,25 +47378,9 @@ var ASK_TOOL_NAME2, init_history_turn_rules2 = __esm({
     init_constants();
     init_cue();
     init_dialogue_fold();
+    init_loaded_lead();
     init_ask_result();
     ASK_TOOL_NAME2 = "ask_user_question";
-  }
-});
-
-// dsh/src/handoff-text.js
-function loadedTokenOf(text) {
-  let match = typeof text == "string" ? LEAD_PATTERN.exec(text) : null;
-  if (match === null) return null;
-  try {
-    let token = JSON.parse(match[1]);
-    return typeof token == "string" ? token : null;
-  } catch {
-    return null;
-  }
-}
-var LEAD_PATTERN, init_handoff_text = __esm({
-  "dsh/src/handoff-text.js"() {
-    LEAD_PATTERN = /^Handoff ("(?:[^"\\]|\\.)*") is loaded\./;
   }
 });
 
@@ -46667,6 +47602,14 @@ function textEntriesOf(value, fields, what) {
     throw new Error(`the ${what} is not a list of entries with ${fields.join(" and ")} texts`);
   return value.map((entry) => Object.fromEntries(fields.map((field) => [field, entry[field]])));
 }
+function subagentEntriesOf(value) {
+  return textEntriesOf(value, AGENT_FIELDS, "subagent list").map((entry, at) => {
+    let { name } = value[at];
+    if (name === void 0) return entry;
+    if (typeof name != "string" || name === "") throw new Error("the subagent name is not a non-empty text");
+    return { ...entry, name };
+  });
+}
 function listedRows(text, none, row) {
   if (text === none) return [];
   let matches = text.split(`
@@ -46692,19 +47635,20 @@ function stateSameOf(key, shown, answered) {
   if (item === void 0) throw new Error(`the state block has no item ${key}`);
   return item.same(item.normalize(shown), item.normalize(answered));
 }
-var carriesEvidence, isTodoItem, sameEntries, entryList, AGENT_FIELDS, TODO_FIELDS, SUBAGENT_ROW, JOB_ROW, SHELL_MARKER, stateItem, CARRIER_TABLE, itemOf, readerOf, init_carrier_table = __esm({
+var carriesEvidence, isTodoItem, sameEntries, AGENT_FIELDS, TODO_FIELDS, entryName, entryList, SUBAGENT_ROW, JOB_ROW, SHELL_MARKER, stateItem, CARRIER_TABLE, itemOf, readerOf, init_carrier_table = __esm({
   "lib/harness/dsh/carrier-table.js"() {
     init_carrier();
     init_git_state();
     init_git_state_warning();
     init_load_message();
     carriesEvidence = (source) => source?.kind === INNER_SEAL_KIND || source?.kind === LOAD_MESSAGE_KIND && Array.isArray(source.paths), isTodoItem = (item) => item !== null && typeof item == "object" && typeof item.content == "string" && typeof item.status == "string";
-    sameEntries = (fields, a, b) => a.length === b.length && a.every((entry, at) => fields.every((field) => entry[field] === b[at][field])), entryList = (entries) => entries.map(({ id, label }) => `${id} \u2014 ${label}`).join("; "), AGENT_FIELDS = ["id", "label"], TODO_FIELDS = ["content", "status"];
+    sameEntries = (fields, a, b) => a.length === b.length && a.every((entry, at) => fields.every((field) => entry[field] === b[at][field])), AGENT_FIELDS = ["id", "label"], TODO_FIELDS = ["content", "status"], entryName = ({ id, name = id }) => name, entryList = (entries) => entries.map((entry) => `${entryName(entry)} \u2014 ${entry.label}`).join("; ");
     SUBAGENT_ROW = /^(?<id>\S+) \[running\] — (?<label>.*)$/, JOB_ROW = /^(?<id>\S+) \[[^\]\s]+\] (?:running|stopping) — (?<label>.*)$/, SHELL_MARKER = /^\[(?:stderr\]|output truncated; |sandbox: |timed out after \d+ms\]|stopped: |killed by signal: |exit code: \d+\]|still running after \d+ms; )/m, stateItem = ({ tool, label, ...rest }) => Object.freeze({ ...rest, tool, label: label(tool) });
     CARRIER_TABLE = Object.freeze({
       addresses: "Work done in this session. Each line opens with the seq numbers of its events in this session's log, which the session history tools can read for detail a line leaves out. A line marked user: is that message's full text, word for word.",
       imageReadTool: "read_image",
       stateItems: Object.freeze([
+        // DSH now shows the directory in runtime context; this item interprets earlier carriers and tool calls.
         stateItem({
           key: "workingDirectory",
           tool: "working_directory",
@@ -46723,9 +47667,10 @@ var carriesEvidence, isTodoItem, sameEntries, entryList, AGENT_FIELDS, TODO_FIEL
           key: "subagents",
           tool: "list_agents",
           label: (tool) => `Running subagents, as ${tool} would show:`,
-          normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "subagent list"),
+          normalize: subagentEntriesOf,
           isEmpty: (entries) => entries.length === 0,
           same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
+          sameShown: (a, b) => sameEntries(AGENT_FIELDS, a, b) && a.every((entry, at) => entryName(entry) === entryName(b[at])),
           text: entryList,
           facts: (args) => ({ children: args?.scope === void 0 || args.scope === "children" }),
           reading: ({ children }, text) => children ? listedRows(text, "(no subagents)", SUBAGENT_ROW) : void 0
@@ -46783,13 +47728,13 @@ var EVENT_READ_TOOL, NATIVE_EVENT_READ, EVENT_READ_GUIDANCE, isText4, init_event
 
 // lib/inner-seal/carrier-data.js
 function prunedOf(data) {
-  let field = isObject7(data) ? data[PRUNED_FIELD] : void 0;
-  return !isObject7(field) || !Array.isArray(field.files) || !Array.isArray(field.skills) || field.files.length === 0 && field.skills.length === 0 ? null : field.files.every(isPrunedFile) && field.skills.every(isPrunedSkill) ? copyOf(field) : null;
+  let field = isObject8(data) ? data[PRUNED_FIELD] : void 0;
+  return !isObject8(field) || !Array.isArray(field.files) || !Array.isArray(field.skills) || field.files.length === 0 && field.skills.length === 0 ? null : field.files.every(isPrunedFile) && field.skills.every(isPrunedSkill) ? copyOf(field) : null;
 }
-var PRUNED_FIELD, isObject7, isNonEmptyString, isPrunedLine, isPrunedFile, isPrunedSkill, copyOf, init_carrier_data = __esm({
+var PRUNED_FIELD, isObject8, isNonEmptyString, isPrunedLine, isPrunedFile, isPrunedSkill, copyOf, init_carrier_data = __esm({
   "lib/inner-seal/carrier-data.js"() {
     init_resource_key();
-    PRUNED_FIELD = "pruned", isObject7 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isNonEmptyString = (value) => typeof value == "string" && value !== "", isPrunedLine = (pair) => Array.isArray(pair) && pair.length === 2 && Number.isSafeInteger(pair[0]) && pair[0] >= 1 && typeof pair[1] == "string", isPrunedFile = (file) => isObject7(file) && isNonEmptyString(file.path) && SCORE_TIERS.includes(file.tier) && Array.isArray(file.lines) && file.lines.length > 0 && file.lines.every(isPrunedLine), isPrunedSkill = (skill) => isObject7(skill) && isNonEmptyString(skill.name), copyOf = ({ files, skills }) => ({
+    PRUNED_FIELD = "pruned", isObject8 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isNonEmptyString = (value) => typeof value == "string" && value !== "", isPrunedLine = (pair) => Array.isArray(pair) && pair.length === 2 && Number.isSafeInteger(pair[0]) && pair[0] >= 1 && typeof pair[1] == "string", isPrunedFile = (file) => isObject8(file) && isNonEmptyString(file.path) && SCORE_TIERS.includes(file.tier) && Array.isArray(file.lines) && file.lines.length > 0 && file.lines.every(isPrunedLine), isPrunedSkill = (skill) => isObject8(skill) && isNonEmptyString(skill.name), copyOf = ({ files, skills }) => ({
       files: files.map(({ path, tier, lines }) => ({ path, tier, lines: lines.map(([line, text]) => [line, text]) })),
       skills: skills.map(({ name }) => ({ name }))
     });
@@ -46811,17 +47756,17 @@ var INNER_QUOTE, KAPPA_PRESETS, NO_RESULT, init_quote = __esm({
 });
 
 // lib/inner-seal/attempt-record.js
-var ATTEMPT_RECORD_NAME, isObject8, isSeq4, hasRequestShell, isAttemptRecord, init_attempt_record = __esm({
+var ATTEMPT_RECORD_NAME, isObject9, isSeq5, hasRequestShell, isAttemptRecord, init_attempt_record = __esm({
   "lib/inner-seal/attempt-record.js"() {
     init_quote();
-    ATTEMPT_RECORD_NAME = "inner-attempt", isObject8 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq4 = (value) => Number.isSafeInteger(value) && value >= 0, hasRequestShell = (data) => isObject8(data) && data.v === 1 && isObject8(data.request) && isObject8(data.request.messages) && isObject8(data.request.messages.tail), isAttemptRecord = (data) => hasRequestShell(data) && isObject8(data.range) && isSeq4(data.range.first) && isSeq4(data.range.last) && isSeq4(data.range.count);
+    ATTEMPT_RECORD_NAME = "inner-attempt", isObject9 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isSeq5 = (value) => Number.isSafeInteger(value) && value >= 0, hasRequestShell = (data) => isObject9(data) && data.v === 1 && isObject9(data.request) && isObject9(data.request.messages) && isObject9(data.request.messages.tail), isAttemptRecord = (data) => hasRequestShell(data) && isObject9(data.range) && isSeq5(data.range.first) && isSeq5(data.range.last) && isSeq5(data.range.count);
   }
 });
 
 // lib/inner-seal/read-block-record.js
-var READ_BLOCK_RECORD_NAME, isObject9, isIndex3, isText5, isReadBlockRecord, init_read_block_record = __esm({
+var READ_BLOCK_RECORD_NAME, isObject10, isIndex3, isText5, isReadBlockRecord, init_read_block_record = __esm({
   "lib/inner-seal/read-block-record.js"() {
-    READ_BLOCK_RECORD_NAME = "inner-read-block", isObject9 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isIndex3 = (value) => Number.isSafeInteger(value) && value >= 0, isText5 = (value) => typeof value == "string" && value !== "", isReadBlockRecord = (data) => isObject9(data) && data.v === 1 && isIndex3(data.turn) && isIndex3(data.step) && isText5(data.callId) && isText5(data.path) && isIndex3(data.first) && isIndex3(data.last) && data.first <= data.last;
+    READ_BLOCK_RECORD_NAME = "inner-read-block", isObject10 = (value) => value !== null && typeof value == "object" && !Array.isArray(value), isIndex3 = (value) => Number.isSafeInteger(value) && value >= 0, isText5 = (value) => typeof value == "string" && value !== "", isReadBlockRecord = (data) => isObject10(data) && data.v === 1 && isIndex3(data.turn) && isIndex3(data.step) && isText5(data.callId) && isText5(data.path) && isIndex3(data.first) && isIndex3(data.last) && data.first <= data.last;
   }
 });
 
@@ -46889,7 +47834,7 @@ function dispatchFactOf(data) {
   let state = stateCallOf(data);
   return state === void 0 ? call : { ...call, state };
 }
-function factsOf(event, context) {
+function factsOf2(event, context) {
   let { type, data } = event;
   return isMainCall(event) ? { request: requestFactOf(event, context) } : type === "tool/call" ? factOf("dispatch", dispatchFactOf(data)) : type === READ_BLOCK_TYPE ? event.ignorable === !0 && isReadBlockRecord(data) ? factOf("block", callFactOf(data, data.callId)) : {} : type === "tool/result" ? factOf("result", answerFactOf(event)) : {};
 }
@@ -46908,7 +47853,7 @@ function commitFactOf(event, input) {
 }
 function createRecallEntries({ sessionId }) {
   function push(event, input) {
-    let facts = factsOf(event, { sessionId }), carrier = carrierFactOf(event);
+    let facts = factsOf2(event, { sessionId }), carrier = carrierFactOf(event);
     return { entry: {
       seq: event.seq,
       ...startsEpoch(input) ? { epochStart: !0 } : {},
@@ -47071,32 +48016,13 @@ function isLoadHandoffTool2(name) {
 function nonFileResource2({ name, input }) {
   return name === "skill" && input.name ? { resourceKey: skillKeyOf(input.name) } : null;
 }
-function resultOf(content) {
-  let lines = splitLines(content), last = lines.length - 4;
-  if (last < FIRST_ROW) return null;
-  let [path, type, open] = lines;
-  if (!path.startsWith(PATH_OPEN) || !path.endsWith(PATH_CLOSE) || type !== "<type>file</type>" || open !== "<content>" || lines[last + 1] !== "" || !FOOTER.test(lines[last + 2]) || lines[last + 3] !== "</content>") return null;
-  for (let at = FIRST_ROW; at <= last; at++) if (!ROW.test(lines[at])) return null;
-  return { reported: path.slice(PATH_OPEN.length, -PATH_CLOSE.length), rows: { first: FIRST_ROW, last } };
-}
-function pathClue({ name, input, replayed, content, isError, resultMeta }) {
-  if (name !== "read" || replayed === !0 || isError === !0) return null;
-  let argument = input?.file_path;
-  if (typeof argument != "string" || typeof content != "string") return null;
-  let result = resultOf(content);
-  if (result === null) return null;
-  let stated = resultMeta?.meta?.path;
-  return stated !== void 0 && stated !== result.reported ? null : { argument, reported: result.reported, rows: result.rows };
-}
-var MCP_PREFIX2, AGENT_TOOLS, canonicalSkillName2, FOOTER, ROW, FIRST_ROW, PATH_OPEN, PATH_CLOSE, dshToolEvidenceProfile, init_tool_evidence_profile2 = __esm({
+var MCP_PREFIX2, AGENT_TOOLS, canonicalSkillName2, dshToolEvidenceProfile, init_tool_evidence_profile2 = __esm({
   "lib/harness/dsh/tool-evidence-profile.js"() {
     init_bash_feature();
-    init_line_align();
     init_resource_key();
     MCP_PREFIX2 = "mcp__", AGENT_TOOLS = /* @__PURE__ */ new Set(["subagent", "subagent_fork", "workflow", "send_message"]);
     canonicalSkillName2 = (name) => name;
-    FOOTER = /^\((?:End of file - total \d+ lines|Showing lines \d+-\d+ of \d+\. Use offset=\d+ to continue\.|Output capped\. Showing lines \d+-\d+\. Use offset=\d+ to continue\.)\)$/, ROW = /^\d+: /, FIRST_ROW = 3, PATH_OPEN = "<path>", PATH_CLOSE = "</path>";
-    dshToolEvidenceProfile = { residualIdentity: residualIdentity2, isLoadHandoffTool: isLoadHandoffTool2, canonicalSkillName: canonicalSkillName2, nonFileResource: nonFileResource2, pathClue };
+    dshToolEvidenceProfile = { residualIdentity: residualIdentity2, isLoadHandoffTool: isLoadHandoffTool2, canonicalSkillName: canonicalSkillName2, nonFileResource: nonFileResource2 };
   }
 });
 
@@ -47127,7 +48053,7 @@ __export(composition_exports, {
   selectedLinesFor: () => selectedLinesFor
 });
 import { tmpdir } from "node:os";
-import { join as join5 } from "node:path";
+import { join as join7 } from "node:path";
 function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
   let tree = workingTree ?? nodeWorkingTree(), attribution = createResourceAttribution({ workingTree: tree, limits: ATTRIBUTION_LIMITS }), interpreter = createToolEvidenceInterpreter({
     attribution,
@@ -47159,9 +48085,11 @@ function composeWatcher({
   readWalletCadence,
   onBudgetRestamp,
   surfaceKit,
-  onSurface
+  onSurface,
+  syncTo,
+  surfaceBefore
 }) {
-  let dialogueSource = createDshDialogueSource({ readSession }), dialogueProjection = createDshDialogueProjection({ loadedTokenOf }), { surfaceInterpreter, isLoadHandoffTool: isLoadHandoffTool3, canonicalSkillName: canonicalSkillName3, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic }), policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
+  let dialogueSource = createDshDialogueSource({ readSession }), dialogueProjection = createDshDialogueProjection(), { surfaceInterpreter, isLoadHandoffTool: isLoadHandoffTool3, canonicalSkillName: canonicalSkillName3, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic }), policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
   return { watcher: new SessionWatcher({
     sessionId,
     sourceLocator: sessionId,
@@ -47181,7 +48109,7 @@ function composeWatcher({
       lazyValues,
       readings
     }),
-    // The Surface Projection is rebuilt per `replace` and per `rotate` like the Measurement Projection. Its diagnostics carry the scope
+    // The Surface Projection is rebuilt per `replace` like the Measurement Projection. Its diagnostics carry the scope
     // `attribution_recall_failed` has always had, and the watcher states no recall for a log with no session.
     createSurfaceProjection: (_locator, { recall }) => createSurfaceProjection({
       scope: "session-watcher",
@@ -47190,7 +48118,7 @@ function composeWatcher({
       sessionCwd: cwd,
       recall: recall ?? void 0
     }),
-    // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace`, `rotate` and `rewind` of the source.
+    // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace` and `rewind` of the source.
     createRecallProjection: () => createRecallProjection({ same: stateSameOf }),
     resourceKeysOf,
     canonicalSkillName: canonicalSkillName3,
@@ -47200,6 +48128,8 @@ function composeWatcher({
     persistResourceScores,
     readWalletCadence,
     onBudgetRestamp,
+    syncTo,
+    surfaceBefore,
     onSurface
     // SW_SURFACE_TRACE_V1
   }), dialogueSource, dialogueProjection, surfaceAt: (events) => {
@@ -47238,51 +48168,30 @@ var DSH_TURN_NOTES_ROOT, init_composition = __esm({
     init_working_tree_text();
     init_dialogue_source2();
     init_history_turn_rules2();
-    init_handoff_text();
     init_measurement_projection3();
     init_carrier_table();
     init_source_driver2();
     init_surface_facts();
     init_tool_evidence_profile2();
     init_node_working_tree();
-    DSH_TURN_NOTES_ROOT = join5(tmpdir(), "session-watcher", "turn-notes");
+    DSH_TURN_NOTES_ROOT = join7(tmpdir(), "session-watcher", "turn-notes");
   }
 });
 
 // server.js
 import { createServer as createHttpServer } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { dirname as dirname2, join as join6, resolve as resolve3, isAbsolute as isAbsolute3, normalize as normalize2 } from "node:path";
-import { readdirSync as readdirSync3, statSync as statSync6, mkdirSync as mkdirSync3, unlinkSync as unlinkSync3, openSync as openSync2, writeSync, closeSync as closeSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { homedir as homedir3 } from "node:os";
-function safeSessionId(sessionId) {
-  let s = String(sessionId ?? "");
-  return !s || s === "." || s === ".." || /[/\\\0]/.test(s) || s.includes("..") ? "__invalid_session__" : s;
-}
-function resolveBySessionId(projectsRoot, sessionId) {
-  if (!sessionId || sessionId === "default") return null;
-  let wanted = `${sessionId}.jsonl`, hits = [], walk = (dir, depth) => {
-    if (depth > 3) return;
-    let entries;
-    try {
-      entries = readdirSync3(dir, { withFileTypes: !0 });
-    } catch {
-      return;
-    }
-    for (let e of entries) {
-      let p = join6(dir, e.name);
-      e.isDirectory() ? walk(p, depth + 1) : e.name === wanted && hits.push(p);
-    }
-  };
-  return walk(projectsRoot, 0), hits.length ? hits[0] : null;
-}
+import { dirname as dirname2, join as join8, resolve as resolve3, isAbsolute as isAbsolute3, normalize as normalize2 } from "node:path";
+import { readdirSync as readdirSync4, statSync as statSync6, readFileSync as readFileSync8, mkdirSync as mkdirSync4, unlinkSync as unlinkSync3, openSync as openSync2, writeSync, closeSync as closeSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
 function shouldIdleShutdown({ sseClientsSize, lastRequestMono, now }) {
   return sseClientsSize === 0 && now - lastRequestMono > IDLE_SHUTDOWN_MS;
 }
 function nodeWorkingTree2() {
   return sharedWorkingTree2 ??= createNodeWorkingTree({
     path: { isAbsolute: isAbsolute3, resolve: resolve3, normalize: normalize2 },
-    homeDir: homedir3(),
+    homeDir: homedir4(),
     cacheEntries: WORKING_TREE_CACHE_ENTRIES,
     cacheChars: WORKING_TREE_CACHE_CHARS
   }), sharedWorkingTree2;
@@ -47321,7 +48230,10 @@ function createWatcherComposition({
   workingTree,
   symbols = null,
   onDiagnostic,
-  persistResourceScores = !1
+  persistResourceScores = !1,
+  handoffView,
+  onBudgetRestamp,
+  readWalletCadence
 } = {}) {
   let {
     surfaceInterpreter,
@@ -47333,22 +48245,35 @@ function createWatcherComposition({
     lazyValues,
     selectLines,
     readText
-  } = interpretersFor2({ workingTree, projectRoot, symbols, onDiagnostic });
+  } = interpretersFor2({ workingTree, projectRoot, symbols, onDiagnostic }), surfaceOf = (recall) => createSurfaceProjection({
+    scope: "session-watcher",
+    interpreter: surfaceInterpreter,
+    skillPayload: claudeCodeToolEvidenceProfile.skillPayloadCounts,
+    sessionCwd: projectRoot,
+    recall
+  }), cutReaders = handoffView === void 0 ? {} : {
+    syncTo: (checkpoint) => checkpoint === null ? null : handoffView(),
+    surfaceBefore: (pauseSeq) => {
+      let surface = surfaceOf(sessionId ? (toolUseId) => store.recallAttribution(sessionId, toolUseId) : void 0), ahead = handoffView().observations.filter((observation) => observation.sourceOrdinal < pauseSeq && !isFactObservation(observation));
+      return surface.stage({ transition: "replace", captureMode: "replay", batches: [ahead] }).commit(), surface.current();
+    }
+  };
   return new SessionWatcher({
+    ...cutReaders,
     sessionId,
     sourceLocator,
     projectId,
     projectRoot,
     // Derived once from the host's existing state directory. `SessionWatcher` has no state-directory
     // fallback, so a composition that forgot this cannot silently write Turn Notes into the real install.
-    turnNotesRoot: join6(stateDir || PORT_DIR, "turn-notes"),
+    turnNotesRoot: join8(stateDir || PORT_DIR, "turn-notes"),
     handoffComposition: createHandoffComposition(),
     loaderVersion: PLUGIN_VERSION,
     store,
     dialogueSource: dialogueSource || createClaudeCodeDialogueSource(),
     dialogueProjection: createClaudeCodeDialogueProjection(),
     createEngine: createMeasurementEngine,
-    // The Projection is rebuilt per `replace` and per `rotate`, so the factory takes the effective model resolver and the
+    // The Projection is rebuilt per `replace`, so the factory takes the effective model resolver and the
     // readings of the files the application owns rather than closing over them. The locator the application hands first is not read.
     createMeasurementProjection: (_locator, resolveModelPolicy, readings) => createClaudeCodeMeasurementProjection({
       resolveModelPolicy,
@@ -47358,15 +48283,8 @@ function createWatcherComposition({
       lazyValues,
       readings
     }),
-    // The Surface Projection is rebuilt per `replace` and per `rotate` like the Measurement Projection. Its diagnostics carry the scope
-    // `attribution_recall_failed` has always had, and the watcher states no recall for a log with no session.
-    createSurfaceProjection: (_locator, { recall }) => createSurfaceProjection({
-      scope: "session-watcher",
-      interpreter: surfaceInterpreter,
-      skillPayload: claudeCodeToolEvidenceProfile.skillPayloadCounts,
-      sessionCwd: projectRoot,
-      recall: recall ?? void 0
-    }),
+    // The Surface Projection is rebuilt per `replace` like the Measurement Projection; the watcher states no recall for a log with no session.
+    createSurfaceProjection: (_locator, { recall }) => surfaceOf(recall ?? void 0),
     resourceKeysOf,
     canonicalSkillName: canonicalSkillName3,
     selectLines,
@@ -47377,6 +48295,8 @@ function createWatcherComposition({
     // price, if any, is read here too, from the Store at each resolution.
     modelPolicyFor: (modelId) => effectiveModelPolicyFor(modelId, cacheTtl),
     persistResourceScores,
+    onBudgetRestamp,
+    readWalletCadence,
     now
   });
 }
@@ -47395,80 +48315,94 @@ function createDiagnosticsOutlet() {
     }
   };
 }
-function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId = null, onIdleShutdown = null, onOwnerFatal = null, projectsRoot = null, projectRoot = null, projectId = null, stateDir = null, sourceLocator = null, cacheTtl, publicDir = join6(__dirname, "public"), store = null, disableTelemetrySweep = !1, historyNotesBuilder: injectedHistoryNotesBuilder = buildLoadPage, dialogueSource: injectedDialogueSource = null, createSourceDriver = createClaudeCodeSourceDriver, resolveSourceLocator = resolveBySessionId, recordDiagnostics = createDiagnosticsOutlet() }) {
+function createServer({ binding, pollIntervalMs = 1e3, sessionId, sourceLocator = null, onIdleShutdown = null, onOwnerFatal = null, projectRoot = null, projectId = null, stateDir = null, cacheTtl, publicDir = join8(__dirname, "public"), store = null, disableTelemetrySweep = !1, historyNotesBuilder: injectedHistoryNotesBuilder = buildLoadPage, dialogueSource: injectedDialogueSource = null, recordDiagnostics = createDiagnosticsOutlet(), entryRoutes = !0 }) {
   let app = (0, import_express.default)(), startMs = Date.now(), sseClients = /* @__PURE__ */ new Set(), server = createHttpServer(app), resolveStore = () => store || getStore(), dialogueSource = injectedDialogueSource || createClaudeCodeDialogueSource(), dialogueProjection = createClaudeCodeDialogueProjection(), history = { dialogueSource, dialogueProjection, notice: TURN_NOTICE }, formatLoadedHandoff = (core) => loadedHandoffPayload(core, {
     store: resolveStore(),
     historyNotesBuilder: injectedHistoryNotesBuilder,
     ...history
-  }), activeWatcher = watcher, activate = (next) => {
-    activeWatcher = next;
+  }), boundWatcher = () => binding.current().watcher, boundSessionId = () => binding.current().sessionId, playbackWatcher = null, activeWatcher = () => playbackWatcher ?? boundWatcher(), activate = (next) => {
+    playbackWatcher = next;
   }, lastRequestMono = performance.now();
   app.use((req, res, next) => {
     lastRequestMono = performance.now(), next();
   });
-  let currentSessionId = sessionId, effectiveStateDir = stateDir || PORT_DIR, pollTimer = null, lastAdvanceMono = -1 / 0, lastSnapshotMono = -1 / 0, _nowMono = () => _globalTestClockMono ?? performance.now(), ownerMeta = { pid: process.pid, startedAt: startMs, clientPid: process.ppid }, driver = null, candidate = null, RESOLVE_BACKOFF_MS = [1e3, 2e3, 4e3, 8e3, 16e3, 3e4], resolveAttempts = 0, nextResolveMono = -1 / 0, publishedDiscoveryPaths = /* @__PURE__ */ new Set();
-  function writeDiscovery(targetSessionId) {
-    let path = join6(effectiveStateDir, `${safeSessionId(targetSessionId)}.json`);
+  let effectiveStateDir = stateDir || PORT_DIR, pollTimer = null, lastAdvanceMono = -1 / 0, attached = !1, lastSnapshotMono = -1 / 0, _nowMono = () => _globalTestClockMono ?? performance.now(), ownerMeta = { pid: process.pid, startedAt: startMs }, publishedDiscoveryPaths = /* @__PURE__ */ new Set(), publishedLocator;
+  function writeDiscovery() {
+    let { sessionId: targetSessionId, driver } = binding.current(), path = join8(effectiveStateDir, `${safeSessionId(targetSessionId)}.json`);
     try {
-      return mkdirSync3(effectiveStateDir, { recursive: !0 }), writeFileSync2(path, JSON.stringify({
+      return mkdirSync4(effectiveStateDir, { recursive: !0 }), writeFileSync2(path, JSON.stringify({
         port: server.address()?.port ?? null,
         pid: ownerMeta.pid,
-        clientPid: ownerMeta.clientPid,
-        // The resolved session locator: null while unresolved, the retained candidate's path while unreadable,
-        // and the installed driver's path after acquisition.
-        transcriptPath: driver?.sourceLocator ?? candidate?.sourceLocator ?? null,
+        // Where the driver last found the transcript: null while it has none.
+        transcriptPath: driver.sourceLocator,
         sessionId: targetSessionId,
         startedAt: ownerMeta.startedAt
-      })), publishedDiscoveryPaths.add(path), { ok: !0, path };
+      })), publishedDiscoveryPaths.add(path), publishedLocator = driver.sourceLocator, { ok: !0, path };
     } catch (error) {
       return process.env.SW_DEBUG && console.error("[discovery]", error.message), { ok: !1, path, error };
     }
+  }
+  function removeDiscovery() {
+    for (let path of publishedDiscoveryPaths)
+      try {
+        JSON.parse(readFileSync8(path, "utf8")).pid === ownerMeta.pid && unlinkSync3(path);
+      } catch {
+      }
   }
   let ownerFatalNotified = !1;
   function failOwner(error) {
     ownerFatalNotified || (ownerFatalNotified = !0, pollTimer && (clearInterval(pollTimer), pollTimer = null), onOwnerFatal && onOwnerFatal(error));
   }
-  let inflight = null;
-  function track(promise) {
-    let tracked = promise.finally(() => {
-      inflight === tracked && (inflight = null);
-    });
-    return inflight = tracked, tracked;
-  }
   let stopped = !1;
-  function applyFrame(frame) {
-    let prepared = watcher.prepareHarnessFrame(frame), commit = () => {
-      let result = prepared.commit();
-      return recordDiagnostics(result.diagnostics), result;
-    };
-    return prepared.wait === null ? commit() : prepared.wait.then(() => stopped ? null : commit());
+  function writeToStreams(message) {
+    let data = `data: ${JSON.stringify(message)}
+
+`;
+    for (let c of sseClients)
+      try {
+        c.write(data);
+      } catch {
+        sseClients.delete(c);
+      }
   }
   app.get("/api/health", (req, res) => {
     res.json({ ok: !0, port: server.address()?.port ?? null, uptime: Math.floor((Date.now() - startMs) / 1e3), pid: ownerMeta.pid, startedAt: ownerMeta.startedAt });
-  }), app.get("/api/status", (req, res, next) => {
-    try {
-      let ledger = activeWatcher !== watcher && _replayController ? _replayController.ledger : getLiveLedger(currentSessionId), status = statusWireWithLedger(activeWatcher.getStatus(), ledger, activeWatcher.walletIntervalScale());
-      if (req.query.debug && status.rateLamp?.billingCycle && (status.rateLamp.billingCycle.cycleCountInSegment = ledger?.billCycleCount ?? 0), req.query.fmt === "line") {
-        status.port = server.address()?.port ?? null;
-        let line = formatLine(status), port = status.port ?? "", url = port ? ` http://127.0.0.1:${port}` : "", firstNewline = line.indexOf(`
+  });
+  function statusPayload({ debug = !1 } = {}) {
+    let ledger = playbackWatcher !== null && _replayController ? _replayController.ledger : getLiveLedger(boundSessionId()), status = statusWireWithLedger(activeWatcher().getStatus(), ledger, activeWatcher().walletIntervalScale());
+    return debug && status.rateLamp?.billingCycle && (status.rateLamp.billingCycle.cycleCountInSegment = ledger?.billCycleCount ?? 0), status;
+  }
+  function statusLineOf(status) {
+    status.port = server.address()?.port ?? null;
+    let line = formatLine(status), url = status.port ? ` http://127.0.0.1:${status.port}` : "", firstNewline = line.indexOf(`
 `);
-        return firstNewline === -1 ? res.type("text/plain").send(line + url) : res.type("text/plain").send(line.slice(0, firstNewline) + url + line.slice(firstNewline));
-      }
+    return firstNewline === -1 ? line + url : line.slice(0, firstNewline) + url + line.slice(firstNewline);
+  }
+  app.get("/api/status", (req, res, next) => {
+    try {
+      let status = statusPayload({ debug: !!req.query.debug });
+      if (req.query.fmt === "line") return res.type("text/plain").send(statusLineOf(status));
       res.json(status);
     } catch (e) {
       next(e);
     }
   }), app.get("/api/history", (req, res) => {
-    let h = activeWatcher.getHistory();
+    let h = activeWatcher().getHistory();
     if (req.query.since) {
       let t = Date.parse(req.query.since);
       Number.isNaN(t) || (h = h.filter((p) => Date.parse(p.ts) >= t));
     }
     res.json(h);
-  }), app.get("/api/buckets", (req, res, next) => {
+  });
+  let buckets = () => bucketsPayload({
+    bucketData: activeWatcher().getBucketData(),
+    status: activeWatcher().getStatus(),
+    sessionId: boundSessionId(),
+    now: Date.now()
+  });
+  app.get("/api/buckets", (req, res, next) => {
     try {
-      let bd = activeWatcher.getBucketData(), s = activeWatcher.getStatus();
-      res.json(bucketsPayload({ bucketData: bd, status: s, sessionId: currentSessionId, now: Date.now() }));
+      res.json(buckets());
     } catch (e) {
       next(e);
     }
@@ -47478,59 +48412,63 @@ function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId 
 `), sseClients.add(res);
     let del = () => sseClients.delete(res);
     req.on("close", del), req.on("aborted", del), res.on("close", del), res.on("error", del), req.socket && req.socket.setTimeout(3e4, () => req.socket.destroy());
-  }), app.use(import_express.default.json({ limit: "64kb" })), app.post("/api/user-overrides", (req, res) => {
-    if (_replayController)
-      return res.status(409).json({ error: "replay_active", message: "Cannot modify scores during replay" });
-    let { scores } = req.body || {};
-    if (!isScoreMap(scores))
-      return res.status(400).json({ error: "invalid_body", message: INVALID_SCORES_MESSAGE });
-    let { changed: changed2, rejected } = watcher.applyScores(scores);
-    if (rejected.length > 0) return res.status(400).json(scoreRejection(rejected));
-    if (sseClients.size > 0) {
-      let msg = `data: ${JSON.stringify({ type: "scan" })}
-
-`;
-      for (let c of sseClients)
-        try {
-          c.write(msg);
-        } catch {
-          sseClients.delete(c);
-        }
-    }
-    res.json({ ...statusWire(watcher.getStatus()), changed: changed2 });
-  }), app.post("/api/preview", (req, res) => {
+  }), app.use(import_express.default.json({ limit: "64kb" }));
+  function refusedAsStale(req, res) {
+    let stated = req.method === "DELETE" ? req.query.session_id : req.body?.session_id;
+    return stated === void 0 || stated === boundSessionId() ? !1 : (res.status(409).json({ error: "stale_session", message: STALE_SESSION_MESSAGE }), !0);
+  }
+  function applyScoreBatch(scores) {
+    if (_replayController) return { status: 409, body: { error: "replay_active", message: "Cannot modify scores during replay" } };
+    if (!isScoreMap(scores)) return { status: 400, body: { error: "invalid_body", message: INVALID_SCORES_MESSAGE } };
+    let watcher = boundWatcher(), { changed: changed2, rejected } = watcher.applyScores(scores);
+    return rejected.length > 0 ? { status: 400, body: scoreRejection(rejected) } : (writeToStreams({ type: "scan" }), { status: 200, body: { ...statusWire(watcher.getStatus()), changed: changed2 } });
+  }
+  app.post("/api/user-overrides", (req, res) => {
+    if (!_replayController && refusedAsStale(req, res)) return;
+    let { status, body } = applyScoreBatch(req.body?.scores);
+    res.status(status).json(body);
+  });
+  function applyCalibrationBatch(batch, anchor) {
+    let applied = boundWatcher().applyCalibration(batch, anchor);
+    return applied.changed && writeToStreams({ type: "scan" }), applied;
+  }
+  app.post("/api/preview", (req, res) => {
     if (_replayController)
       return res.status(409).json({ error: "replay_active", message: "Cannot preview scores during replay" });
     let { scores } = req.body || {};
     if (!isScoreMap(scores))
       return res.status(400).json({ error: "invalid_body", message: INVALID_SCORES_MESSAGE });
-    let scenario = watcher.readScenario(scores);
+    let scenario = boundWatcher().readScenario(scores);
     if (scenario.rejected) return res.status(400).json(scoreRejection(scenario.rejected));
     res.json({ scenario });
-  }), app.get("/api/score-candidates", (req, res) => {
-    if (_replayController)
-      return res.status(409).json({ error: "replay_active", message: "Cannot read score candidates during replay" });
-    let { listed, held } = watcher.scoreChoices();
-    res.json({ candidates: listed, held });
+  });
+  function scoreCandidates() {
+    if (_replayController) return { error: "replay_active", message: "Cannot read score candidates during replay" };
+    let { listed, held } = boundWatcher().scoreChoices();
+    return { candidates: listed, held };
+  }
+  app.get("/api/score-candidates", (req, res) => {
+    let body = scoreCandidates();
+    res.status(body.error ? 409 : 200).json(body);
   }), app.post("/api/bucket/file", (req, res) => {
     let { path } = req.body || {};
     if (typeof path != "string") return res.status(400).json({ error: "invalid_body", message: INVALID_BUCKET_FILE_MESSAGE });
     let lineNumbers;
     try {
-      lineNumbers = activeWatcher.getHeldLines(path);
+      lineNumbers = activeWatcher().getHeldLines(path);
     } catch {
       return res.status(503).json({ error: "surface_unavailable", message: SURFACE_UNAVAILABLE_MESSAGE });
     }
     if (lineNumbers === null) return res.status(404).json({ error: "not_held", message: NOT_HELD_MESSAGE });
-    res.json(heldFilePayload(path, lineNumbers, nodeWorkingTree2(), { fileBytes: ATTRIBUTION_LIMITS.fileBytes }, (text) => activeWatcher.selectHeldLines(path, text)));
+    res.json(heldFilePayload(path, lineNumbers, nodeWorkingTree2(), { fileBytes: ATTRIBUTION_LIMITS.fileBytes }, (text) => activeWatcher().selectHeldLines(path, text)));
   });
   let _replayController = null;
   app.post("/api/replay/start", async (req, res) => {
-    let { transcript, speed = 4 } = req.body || {}, replayPath = transcript || driver?.sourceLocator || null;
+    let { transcript, speed = 4 } = req.body || {}, replayPath = transcript || binding.current().driver.sourceLocator || null;
     if (!replayPath) return res.status(400).json({ error: "no transcript available" });
     _replayController && (_replayController.stop(), _replayController = null);
     try {
-      activate(watcher);
+      activate(null);
       let [{ ReplayController: ReplayController2 }, { openReplaySource: openReplaySource2 }] = await Promise.all([
         Promise.resolve().then(() => (init_replay(), replay_exports)),
         Promise.resolve().then(() => (init_replay_assembly(), replay_assembly_exports))
@@ -47543,7 +48481,7 @@ function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId 
           sessionId: null,
           cwd: source.header.cwd,
           store: resolveStore(),
-          turnNotesRoot: join6(effectiveStateDir, "turn-notes"),
+          turnNotesRoot: join8(effectiveStateDir, "turn-notes"),
           readSession: async () => source.dialogueSnapshot,
           cacheTtl: () => cacheTtl
         }).watcher;
@@ -47563,17 +48501,8 @@ function createServer({ watcher, pollIntervalMs = 1e3, sessionId, hookSessionId 
         speed,
         onAdvance: () => {
           if (sseClients.size > 0) {
-            let prog = _replayController?.progress, tick = JSON.stringify({ type: "tick", uptime: activeWatcher.getStatus().uptime, replay: prog ? { current: prog.current, total: prog.total, speed: prog.speed, paused: prog.paused } : void 0 });
-            for (let c of sseClients)
-              try {
-                c.write(`data: ${tick}
-
-data: ${JSON.stringify({ type: "scan" })}
-
-`);
-              } catch {
-                sseClients.delete(c);
-              }
+            let prog = _replayController?.progress;
+            writeToStreams({ type: "tick", uptime: activeWatcher().getStatus().uptime, replay: prog ? { current: prog.current, total: prog.total, speed: prog.speed, paused: prog.paused } : void 0 }), writeToStreams({ type: "scan" });
           }
         }
       }), _replayController.start(), res.json({ ok: !0, total: index.length, speed });
@@ -47581,7 +48510,7 @@ data: ${JSON.stringify({ type: "scan" })}
       res.status(500).json({ error: e.message });
     }
   }), app.post("/api/replay/stop", (req, res) => {
-    _replayController && (_replayController.stop(), _replayController = null), activate(watcher), res.json({ ok: !0 });
+    _replayController && (_replayController.stop(), _replayController = null), activate(null), res.json({ ok: !0 });
   }), app.post("/api/replay/speed", (req, res) => {
     let { speed } = req.body || {};
     if (!_replayController) return res.status(400).json({ error: "no active replay" });
@@ -47601,23 +48530,23 @@ data: ${JSON.stringify({ type: "scan" })}
     token_not_found: 404,
     token_collision: 500
   };
-  app.post("/api/handoff/prepare", async (req, res, next) => {
+  entryRoutes && app.post("/api/handoff/prepare", async (req, res, next) => {
     try {
       let body = req.body || {}, unknown = unknownPrepareParameters(body);
       if (unknown) return res.status(400).json(unknownPrepareReply(unknown));
-      let { summary, next_task, load_token, keywords } = body, out = await watcher.prepareHandoff({ summary, nextTask: next_task, loadToken: load_token, keywords });
+      let { summary, next_task, load_token, keywords } = body, out = await boundWatcher().prepareHandoff({ summary, nextTask: next_task, loadToken: load_token, keywords });
       if (out.status === "error")
         return res.status(PREPARE_ERROR_STATUS[out.error] ?? 400).json(out);
       res.json(out);
     } catch (e) {
       next(e);
     }
-  }), app.get("/api/handoff/load", async (req, res, next) => {
+  }), entryRoutes && app.get("/api/handoff/load", async (req, res, next) => {
     try {
       let { load_token, query, query_mode } = req.query;
       if (!load_token && query)
-        return res.json(watcher.searchHandoffs({ query: String(query), queryMode: query_mode }));
-      let delivered = await watcher.deliverHandoff(
+        return res.json(boundWatcher().searchHandoffs({ query: String(query), queryMode: query_mode }));
+      let delivered = await boundWatcher().deliverHandoff(
         load_token ? { loadToken: String(load_token) } : {}
       );
       return delivered.ok === !1 ? res.status(503).json({ error: delivered.error, retryable: delivered.retryable === !0 }) : delivered.found ? res.json(await formatLoadedHandoff(delivered)) : res.json(delivered);
@@ -47642,40 +48571,46 @@ data: ${JSON.stringify({ type: "scan" })}
       next(e);
     }
   }), app.get("/api/turn/browse", (req, res) => {
-    let store2 = resolveStore(), lineage = forLoadedHandoff({ store: store2, sessionId: currentSessionId }), { sections } = buildTurnBrowse({ store: store2, lineage, dialogueProjection });
+    let store2 = resolveStore(), lineage = forLoadedHandoff({ store: store2, sessionId: boundSessionId() }), { sections } = buildTurnBrowse({ store: store2, lineage, dialogueProjection });
     return res.json({ sections });
   });
   let buildPricingResponse = () => {
-    let model = activeWatcher.getEpochModel() ?? "";
-    return pricingResponse({
-      model,
-      saved: loadPricingOverride(model),
-      policy: modelPolicyFor(model, cacheTtl),
-      cacheTtl
-    });
-  }, refreshReadPolicies = () => recordDiagnostics(watcher.refreshReadPolicies().diagnostics);
+    let model = activeWatcher().getEpochModel() ?? "";
+    return {
+      ...pricingResponse({
+        model,
+        saved: loadPricingOverride(model),
+        policy: modelPolicyFor(model, cacheTtl),
+        cacheTtl
+      }),
+      session_id: boundSessionId()
+    };
+  }, refreshReadPolicies = () => recordDiagnostics(boundWatcher().refreshReadPolicies().diagnostics);
   app.get("/api/pricing", (req, res) => {
     res.json(buildPricingResponse());
   }), app.post("/api/pricing", (req, res, next) => {
     if (_replayController)
       return res.status(409).json({ error: "replay_active", message: "Cannot change pricing during replay" });
-    try {
-      let { readPrice, writePrice } = req.body || {};
-      validatePricingInput({ readPrice, writePrice });
-    } catch (e) {
-      return res.status(400).json({ error: "invalid_input", message: e.message });
-    }
-    try {
-      let { readPrice, writePrice, presetId } = req.body || {}, safePresetId = sanitizePresetId(presetId), model = watcher.getEpochModel() ?? "";
-      if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
-      savePricingOverride(model, { readPrice, writePrice, presetId: safePresetId }), refreshReadPolicies(), res.json(buildPricingResponse());
-    } catch (e) {
-      next(e);
+    if (!refusedAsStale(req, res)) {
+      try {
+        let { readPrice, writePrice } = req.body || {};
+        validatePricingInput({ readPrice, writePrice });
+      } catch (e) {
+        return res.status(400).json({ error: "invalid_input", message: e.message });
+      }
+      try {
+        let { readPrice, writePrice, presetId } = req.body || {}, safePresetId = sanitizePresetId(presetId), model = boundWatcher().getEpochModel() ?? "";
+        if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
+        savePricingOverride(model, { readPrice, writePrice, presetId: safePresetId }), refreshReadPolicies(), res.json(buildPricingResponse());
+      } catch (e) {
+        next(e);
+      }
     }
   }), app.delete("/api/pricing", (req, res) => {
     if (_replayController)
       return res.status(409).json({ error: "replay_active", message: "Cannot change pricing during replay" });
-    let model = watcher.getEpochModel() ?? "";
+    if (refusedAsStale(req, res)) return;
+    let model = boundWatcher().getEpochModel() ?? "";
     if (!model) return res.status(409).json({ error: "no_model", message: NO_MODEL_MESSAGE });
     deletePricingOverride(model), refreshReadPolicies(), res.json(buildPricingResponse());
   }), app.get("/api/debug/rate-lamp/:sid", (req, res) => {
@@ -47688,7 +48623,7 @@ data: ${JSON.stringify({ type: "scan" })}
       recentStopEvents: (ledger?.recentStopEvents || []).length
     };
     res.json({ ledger, counters, sizes, enospcPaused: isEnospcPaused(sid) });
-  }), app.get("/", (req, res) => res.sendFile(join6(publicDir, "dashboard.html"))), app.get("/dashboard", (req, res) => res.sendFile(join6(publicDir, "dashboard.html"))), app.use(import_express.default.static(publicDir, {
+  }), app.get("/", (req, res) => res.sendFile(join8(publicDir, "dashboard.html"))), app.get("/dashboard", (req, res) => res.sendFile(join8(publicDir, "dashboard.html"))), app.use(import_express.default.static(publicDir, {
     setHeaders: (res) => {
       res.setHeader("Cache-Control", "no-cache");
     }
@@ -47697,47 +48632,29 @@ data: ${JSON.stringify({ type: "scan" })}
     let status = Number.isInteger(err?.status) ? err.status : 500;
     res.status(status).json({ error: status === 413 ? "payload_too_large" : status === 400 ? "bad_request" : "internal" });
   });
-  function afterApplication(changed2) {
+  function afterChange({ changed: changed2 }) {
+    if (publishedLocator !== void 0 && binding.current().driver.sourceLocator !== publishedLocator && writeDiscovery(), !changed2 || stopped) return;
     try {
-      let { ledger } = advanceRateLampToCurrent(watcher, currentSessionId, { forcePoll: !1 });
-      process.env.SW_DEBUG && ledger && console.error("[rate-lamp shadow]", JSON.stringify({ billProgress: ledger.billProgress, cycles: ledger.billCycleCount, paused: ledger.pausedReason, applied: ledger.lastAppliedFoldedCallSeq }));
-    } catch (e) {
-      process.env.SW_DEBUG && console.error("[rate-lamp]", e.message);
-    }
-    try {
-      if (sseClients.size > 0 && !_replayController) {
-        let tick = JSON.stringify({ type: "tick", uptime: watcher.getStatus().uptime });
-        for (let c of sseClients)
-          try {
-            c.write(`data: ${tick}
-
-`);
-          } catch {
-            sseClients.delete(c);
-          }
-      }
-      if (changed2) for (let c of sseClients)
-        try {
-          c.write(`data: ${JSON.stringify({ type: "scan" })}
-
-`);
-        } catch {
-          sseClients.delete(c);
-        }
+      writeToStreams({ type: "scan" });
     } catch (e) {
       process.env.SW_DEBUG && console.error("[sse]", e.message);
     }
-    if (changed2) {
-      let now = _nowMono();
-      if (now - lastSnapshotMono >= SNAPSHOT_THROTTLE_MS) {
-        lastSnapshotMono = now;
-        try {
-          let snap = watcher.getTerminalSnapshot();
-          resolveStore().saveBatch(currentSessionId, [["profile_snapshot", snap]], { model: snap.model });
-        } catch (e) {
-          process.env.SW_DEBUG && console.error("[profile_snapshot]", e.message);
-        }
+    let now = _nowMono();
+    if (!(now - lastSnapshotMono < SNAPSHOT_THROTTLE_MS)) {
+      lastSnapshotMono = now;
+      try {
+        let snap = boundWatcher().getTerminalSnapshot();
+        resolveStore().saveBatch(boundSessionId(), [["profile_snapshot", snap]], { model: snap.model });
+      } catch (e) {
+        process.env.SW_DEBUG && console.error("[profile_snapshot]", e.message);
       }
+    }
+  }
+  function heartbeat() {
+    try {
+      sseClients.size > 0 && !_replayController && writeToStreams({ type: "tick", uptime: boundWatcher().getStatus().uptime });
+    } catch (e) {
+      process.env.SW_DEBUG && console.error("[sse]", e.message);
     }
     try {
       onIdleShutdown && shouldIdleShutdown({ sseClientsSize: sseClients.size, lastRequestMono, now: performance.now() }) && onIdleShutdown();
@@ -47745,53 +48662,33 @@ data: ${JSON.stringify({ type: "scan" })}
       process.env.SW_DEBUG && console.error("[idle-shutdown]", e.message);
     }
   }
-  function runAcquisition() {
-    if (candidate === null) {
-      let now = _nowMono();
-      if (now < nextResolveMono) return;
-      let found = sourceLocator ?? (projectsRoot && currentSessionId ? resolveSourceLocator(projectsRoot, currentSessionId) : null);
-      if (!found) {
-        let step = RESOLVE_BACKOFF_MS[Math.min(resolveAttempts, RESOLVE_BACKOFF_MS.length - 1)];
-        resolveAttempts += 1, nextResolveMono = now + step;
-        return;
-      }
-      candidate = createSourceDriver({ sourceLocator: found, firstReadableTransition: "replace" });
-    }
-    let frame = candidate.advance({ captureMode: "replay" });
-    if (!frame) return;
-    let installing = candidate, installed = (result2) => {
-      result2 !== null && (driver = installing, candidate = null, publishedDiscoveryPaths.size > 0 && writeDiscovery(currentSessionId), afterApplication(result2.changed));
-    }, discarded = (error) => {
-      throw candidate = null, error;
-    }, result;
-    try {
-      result = applyFrame(frame);
-    } catch (error) {
-      return discarded(error);
-    }
-    return result instanceof Promise ? result.then(installed, discarded) : installed(result);
-  }
-  function runLiveTick() {
-    let now = _nowMono();
-    if (sseClients.size === 0 && now - lastAdvanceMono < IDLE_HEARTBEAT_MS) return;
-    let frame = driver.advance({ captureMode: "live" });
-    if (lastAdvanceMono = _nowMono(), !frame) {
-      afterApplication(!1);
-      return;
-    }
-    let result = applyFrame(frame);
-    if (!(result instanceof Promise)) {
-      afterApplication(result.changed);
-      return;
-    }
-    return result.then((applied) => {
-      applied !== null && afterApplication(applied.changed);
-    });
-  }
   function runPollTick() {
-    if (inflight !== null) return;
-    let tick = driver === null ? runAcquisition() : runLiveTick();
-    return tick instanceof Promise ? track(tick) : void 0;
+    if (binding.busy()) return;
+    if (binding.state() === "live") {
+      let now = _nowMono();
+      if (sseClients.size === 0 && now - lastAdvanceMono < IDLE_HEARTBEAT_MS) return;
+      lastAdvanceMono = now;
+    }
+    let landing = binding.pump(), done = () => {
+      attached ||= binding.state() === "live", !stopped && attached && heartbeat();
+    };
+    if (landing !== void 0) return landing.then(done);
+    done();
+  }
+  async function advanceTo(checkpoint, records = [], deadline = performance.now() + CHECKPOINT_WAIT_MS) {
+    let bound = binding.current();
+    for (; ; ) {
+      if (binding.switching() || binding.current() !== bound || binding.state() === "failed") return null;
+      let landing = binding.pump(), state = binding.state();
+      if (state === "failed") return null;
+      if (state === "live" && landing === void 0 && bound.driver.readToEnd && checkpoint.every((id) => bound.driver.hasToolResult(id))) {
+        let view = bound.handoffView();
+        if (records.every((uuid) => view?.observations.some(({ type, sourceEntryId }) => type === SW_RECORD && sourceEntryId === uuid))) return view;
+      }
+      let left = deadline - performance.now();
+      if (left <= 0) return null;
+      await (landing === void 0 ? sleep(Math.min(left, CHECKPOINT_RETRY_MS)) : Promise.race([landing, sleep(left)]));
+    }
   }
   function startPolling() {
     pollIntervalMs <= 0 || (pollTimer = setInterval(() => {
@@ -47815,59 +48712,35 @@ data: ${JSON.stringify({ type: "scan" })}
         sseClients.delete(c);
       }
   }, 15e3);
-  pingTimer.unref?.();
-  function doRotation(newSessionId, transcriptPath) {
-    if (inflight !== null) return track(inflight.then(() => rotate(newSessionId, transcriptPath)));
-    let result = rotate(newSessionId, transcriptPath);
-    return result instanceof Promise ? track(result) : result;
-  }
-  function rotate(newSessionId, transcriptPath) {
-    if (newSessionId === currentSessionId) return { ok: !0, noop: !0 };
-    let newPath = transcriptPath || null;
-    if (!newPath && projectsRoot && (newPath = resolveBySessionId(projectsRoot, newSessionId)), !newPath) return { ok: !1, error: "transcript_not_found" };
-    let rotated = createSourceDriver({ sourceLocator: newPath, firstReadableTransition: "append" }), initial = rotated.advance({ captureMode: "live" }), frame = {
-      transition: "rotate",
-      sessionId: newSessionId,
-      sourceLocator: newPath,
-      batches: initial ? initial.batches : [],
-      sourceObserved: !!initial,
-      captureMode: "live"
-    }, rotatedTo = (result2) => {
-      if (result2 === null) throw new Error("the owner has stopped");
-      let oldSessionId = currentSessionId;
-      driver = rotated, currentSessionId = newSessionId, lastSnapshotMono = -1 / 0;
-      let oldStateFile = join6(effectiveStateDir, `${safeSessionId(oldSessionId)}.json`), published = writeDiscovery(newSessionId), warning;
+  pingTimer.unref?.(), binding.onBound(() => {
+    attached = !0, lastSnapshotMono = -1 / 0;
+    let added = {};
+    if (publishedDiscoveryPaths.size > 0) {
+      let retired = [...publishedDiscoveryPaths], published = writeDiscovery();
       if (published.ok) {
-        if (published.path !== oldStateFile)
-          try {
-            unlinkSync3(oldStateFile), publishedDiscoveryPaths.delete(oldStateFile);
-          } catch {
-          }
+        for (let path of retired)
+          if (path !== published.path)
+            try {
+              unlinkSync3(path), publishedDiscoveryPaths.delete(path);
+            } catch {
+            }
       } else
-        warning = "state_file_write_failed";
-      try {
-        advanceRateLampToCurrent(watcher, currentSessionId, { forcePoll: !1 });
-      } catch (e) {
-        process.env.SW_DEBUG && console.error("[rotate rate-lamp]", e.message);
-      }
-      let port = server.address()?.port, url = port ? `http://127.0.0.1:${port}` : null, out = { ok: !0, old_session_id: oldSessionId, new_session_id: newSessionId, url };
-      return warning && (out.warning = warning), out;
-    }, refused2 = (error) => {
-      throw failOwner(error), error;
-    }, result;
-    try {
-      result = applyFrame(frame);
-    } catch (error) {
-      return refused2(error);
+        added = { warning: "state_file_write_failed" };
     }
-    return result instanceof Promise ? result.then(rotatedTo, refused2) : rotatedTo(result);
+    return writeToStreams({ type: "scan" }), added;
+  });
+  async function rebind(newSessionId, transcriptPath) {
+    let result = await binding.bind(newSessionId, { transcriptPath, requireTranscript: !0 });
+    if (!result.ok || result.noop) return result;
+    let port = server.address()?.port;
+    return { ...result, url: port ? `http://127.0.0.1:${port}` : null };
   }
-  app.post("/api/rotate", async (req, res) => {
+  entryRoutes && app.post("/api/rotate", async (req, res) => {
     let { session_id, transcript_path } = req.body || {};
     if (!session_id) return res.status(400).json({ ok: !1, error: "missing_session_id" });
     let result;
     try {
-      result = await doRotation(session_id, transcript_path);
+      result = await rebind(session_id, transcript_path);
     } catch (err) {
       return console.error("[rotate]", err), res.status(500).json({ error: "internal" });
     }
@@ -47883,7 +48756,7 @@ data: ${JSON.stringify({ type: "scan" })}
         let sessions = sweepStaleState({ store: resolveStore(), portDir: effectiveStateDir }), ports = sweepStalePortFiles(effectiveStateDir);
         process.env.SW_DEBUG && console.error("[state-sweep]", sessions, ports);
       }).then(() => resolveStore().backfillPendingTelemetry({
-        resolveTranscript: (sid) => resolveBySessionId(projectsRoot, sid),
+        resolveTranscript: binding.locate,
         // Reconstruction composes its own `SessionWatcher` through the host's factory, so a carry sweep's
         // archival path is this owner's own rather than a second table. It reconstructs into THIS owner's
         // store, which is what keeps an injected-store harness sweeping its own database. The project
@@ -47906,7 +48779,7 @@ data: ${JSON.stringify({ type: "scan" })}
             cacheTtl
           })
         }),
-        excludeSessionIds: currentSessionId,
+        excludeSessionIds: boundSessionId(),
         // don't sweep the still-live session (Set-or-string accepted)
         limit: 200,
         budgetMs: 1500
@@ -47918,15 +48791,17 @@ data: ${JSON.stringify({ type: "scan" })}
     }, 250), sweepTimer.unref());
   }
   let turnService = {
-    getTurnSkeleton: () => watcher.getTurnSkeleton(),
-    submitTurnNotes: (input) => watcher.submitTurnNotes(input || {})
+    getTurnSkeleton: () => boundWatcher().getTurnSkeleton(),
+    submitTurnNotes: (input) => boundWatcher().submitTurnNotes(input || {})
   }, turnReadService = createTurnReadService({
     store: resolveStore,
-    sessionId: () => currentSessionId,
+    sessionId: boundSessionId,
     projectId: () => projectId,
     dialogueSource,
     dialogueProjection
-  }), bootstrap = runPollTick(), started = Promise.resolve();
+  });
+  binding.onChange(afterChange), binding.onFailure(failOwner);
+  let bootstrap = binding.start(sessionId, sourceLocator), started = Promise.resolve();
   return bootstrap === void 0 ? scheduleStartupMaintenance() : started = bootstrap.then(scheduleStartupMaintenance), {
     app,
     server,
@@ -47937,26 +48812,34 @@ data: ${JSON.stringify({ type: "scan" })}
     stopTimers: () => {
       stopped = !0, clearInterval(pollTimer), clearInterval(pingTimer), sweepTimer && clearTimeout(sweepTimer);
     },
-    doRotation,
-    currentSessionId: () => currentSessionId,
+    rebind,
+    currentSessionId: boundSessionId,
     turnService,
     turnReadService,
-    // Listen-time discovery creation, and every later republication, go through the one writer. It REPORTS
-    // its outcome: the caller decides whether a failure prevents startup or is merely logged.
-    publishDiscovery: () => writeDiscovery(currentSessionId),
-    // The discovery paths this owner actually published. Cleanup deletes only these, after its pid check.
+    advanceTo,
+    status: statusPayload,
+    statusLines: () => statusLineOf(statusPayload()).split(`
+`),
+    buckets,
+    scoreCandidates,
+    applyScores: (scores) => applyScoreBatch(scores).body,
+    applyCalibration: applyCalibrationBatch,
+    loadedPayload: formatLoadedHandoff,
+    // Listen-time discovery creation. It REPORTS its outcome: the caller decides whether a failure prevents
+    // startup or is merely logged.
+    publishDiscovery: writeDiscovery,
+    // A record the caller wrote itself under this owner's identity, which a switch retires like its own.
+    adoptDiscoveryPath: (path) => {
+      publishedDiscoveryPaths.add(path);
+    },
+    removeDiscovery,
     publishedDiscoveryPaths: () => [...publishedDiscoveryPaths],
-    // One tick, exposed so a test drives acquisition, the idle gate and live polling deterministically
+    // One tick, exposed so a test drives reading, the idle gate and live polling deterministically
     // instead of waiting on a timer.
     runPollTick,
     // The Transcript Playback controller this closure owns, exposed so a consumer reads the very ledger the
     // playback status branch merges rather than a copy of it.
-    replayController: () => _replayController,
-    // Terminal application finalization, for the owner's cleanup sequence.
-    closeCurrentSegment: () => {
-      let result = watcher.closeCurrentSegment();
-      return recordDiagnostics(result.diagnostics), result;
-    }
+    replayController: () => _replayController
   };
 }
 var import_express, _major, _minor, __dirname, PORT_DIR, _globalTestClockMono, _idleEnv, IDLE_SHUTDOWN_MS, SNAPSHOT_THROTTLE_MS, sharedWorkingTree2, init_server = __esm({
@@ -47964,13 +48847,16 @@ var import_express, _major, _minor, __dirname, PORT_DIR, _globalTestClockMono, _
     import_express = __toESM(require_express2(), 1);
     init_session_watcher();
     init_engine();
-    init_source_driver();
+    init_session_binding();
+    init_transcript_locator();
+    init_owner_lock();
     init_measurement_projection2();
     init_tool_evidence_profile();
     init_working_tree();
     init_resource_attribution();
     init_tool_evidence();
     init_surface_projection();
+    init_handoff_facts();
     init_file_valuation();
     init_working_tree_text();
     init_cache_ttl();
@@ -47997,15 +48883,13 @@ var import_express, _major, _minor, __dirname, PORT_DIR, _globalTestClockMono, _
     init_turn_recovery();
     [_major, _minor] = process.versions.node.split(".").map(Number);
     (_major < 22 || _major === 22 && _minor < 16) && (console.error("Session Watcher requires Node >=22.16.0 (node:sqlite)"), process.exit(1));
-    __dirname = dirname2(fileURLToPath(import.meta.url));
-    PORT_DIR = process.env.SW_STATE_DIR || join6(homedir3(), ".session-watcher");
-    _globalTestClockMono = null, _idleEnv = Number(process.env.SW_IDLE_TTL_MS), IDLE_SHUTDOWN_MS = Number.isFinite(_idleEnv) ? _idleEnv : 1440 * 60 * 1e3, SNAPSHOT_THROTTLE_MS = 3e4;
+    __dirname = dirname2(fileURLToPath(import.meta.url)), PORT_DIR = process.env.SW_STATE_DIR || join8(homedir4(), ".session-watcher"), _globalTestClockMono = null, _idleEnv = Number(process.env.SW_IDLE_TTL_MS), IDLE_SHUTDOWN_MS = Number.isFinite(_idleEnv) ? _idleEnv : 1440 * 60 * 1e3, SNAPSHOT_THROTTLE_MS = 3e4;
     sharedWorkingTree2 = null;
   }
 });
 
 // bin/replay-server.js
-import { dirname as dirname3, join as join7 } from "node:path";
+import { dirname as dirname3, join as join9 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 async function startReplayServer({ transcriptPath, speed = 20, port = 0 }) {
   let { harness, index } = openReplaySource(transcriptPath);
@@ -48013,21 +48897,23 @@ async function startReplayServer({ transcriptPath, speed = 20, port = 0 }) {
     throw new Error(`No usage events found in ${transcriptPath}.`);
   let ownerLocator = harness === "dsh" ? null : transcriptPath;
   initStore(":memory:");
-  let cleanedUp = !1, cacheTtl = resolveClaudeCodeCacheTtl(), watcher = createWatcherComposition({
-    sessionId: "replay",
-    sourceLocator: ownerLocator,
-    projectId: null,
-    projectRoot: process.cwd(),
-    stateDir: null,
-    store: getStore(),
-    cacheTtl
-  }), publicDir = join7(__dirname2, "..", "public"), { server, stopTimers, sseClients } = createServer({
-    watcher,
+  let cleanedUp = !1, cacheTtl = resolveClaudeCodeCacheTtl(), recordDiagnostics = createDiagnosticsOutlet(), binding = createSessionBinding({
+    writeDiagnostics: recordDiagnostics,
+    compose: ({ id, sourceLocator }) => createWatcherComposition({
+      sessionId: id,
+      sourceLocator,
+      projectId: null,
+      projectRoot: process.cwd(),
+      stateDir: null,
+      store: getStore(),
+      cacheTtl
+    })
+  }), publicDir = join9(__dirname2, "..", "public"), { server, stopTimers, sseClients } = createServer({
+    binding,
+    recordDiagnostics,
     pollIntervalMs: 0,
     sessionId: "replay",
-    hookSessionId: null,
     onIdleShutdown: null,
-    projectsRoot: null,
     projectRoot: process.cwd(),
     sourceLocator: ownerLocator,
     stateDir: null,
@@ -48069,6 +48955,7 @@ var __dirname2, init_replay_server = __esm({
   "bin/replay-server.js"() {
     init_replay_assembly();
     init_server();
+    init_session_binding();
     init_cache_ttl();
     init_store();
     __dirname2 = dirname3(fileURLToPath2(import.meta.url));
@@ -48080,8 +48967,8 @@ var cli_exports = {};
 __export(cli_exports, {
   runCli: () => runCli
 });
-import { existsSync as existsSync3, statSync as statSync7 } from "node:fs";
-import { join as join8, dirname as dirname4 } from "node:path";
+import { existsSync as existsSync5, statSync as statSync7 } from "node:fs";
+import { join as join10, dirname as dirname4 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 import { exec } from "node:child_process";
 import { release } from "node:os";
@@ -48092,11 +48979,11 @@ async function runCli(args) {
 }
 async function runStaticDemo(args) {
   let publicDir = [
-    join8(__dirname3, "..", "public"),
+    join10(__dirname3, "..", "public"),
     // bundled (dist/bin/../public = dist/public)
-    join8(__dirname3, "..", "dist", "public")
+    join10(__dirname3, "..", "dist", "public")
     // source dev fallback
-  ].find((p) => existsSync3(join8(p, "demo.html")));
+  ].find((p) => existsSync5(join10(p, "demo.html")));
   publicDir || (console.error("Error: Demo assets not found. Try reinstalling: npm install -g @nomadop/session-watcher"), process.exit(1));
   let MIME = {
     ".html": "text/html",
@@ -48106,7 +48993,7 @@ async function runStaticDemo(args) {
     ".svg": "image/svg+xml",
     ".png": "image/png"
   }, server = createHttpServer2((req, res) => {
-    let url2 = new URL(req.url, "http://localhost"), filePath = join8(publicDir, url2.pathname === "/" ? "demo.html" : url2.pathname);
+    let url2 = new URL(req.url, "http://localhost"), filePath = join10(publicDir, url2.pathname === "/" ? "demo.html" : url2.pathname);
     if (!filePath.startsWith(publicDir)) {
       res.writeHead(403), res.end();
       return;
@@ -48128,7 +49015,7 @@ async function runStaticDemo(args) {
 }
 async function runReplay(args) {
   let transcriptPath = args.transcriptPath;
-  existsSync3(transcriptPath) || (console.error(`Error: File not found: ${transcriptPath}`), process.exit(1));
+  existsSync5(transcriptPath) || (console.error(`Error: File not found: ${transcriptPath}`), process.exit(1));
   try {
     statSync7(transcriptPath);
   } catch (e) {
@@ -48256,7 +49143,7 @@ function parseCliArgs(argv) {
 }
 
 // bin/session-watcher.js
-var VERSION2 = "0.13.3", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
+var VERSION = "0.14.0", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
 if (isMain) {
   let args = parseCliArgs(process.argv.slice(2));
   args.command === "help" && (console.log(`Usage: session-watcher <command> [options]
@@ -48270,9 +49157,9 @@ Options:
   --port N                    Server port, 0 = auto (default: 0)
   --no-open                   Don't auto-open browser
   --help, -h                  Show this help
-  --version, -V               Show version`), process.exit(0)), args.command === "version" && (console.log(VERSION2), process.exit(0)), args.error && (console.error(`Error: ${args.error}`), process.exit(1));
+  --version, -V               Show version`), process.exit(0)), args.command === "version" && (console.log(VERSION), process.exit(0)), args.error && (console.error(`Error: ${args.error}`), process.exit(1));
   let { runCli: runCli2 } = await Promise.resolve().then(() => (init_cli(), cli_exports));
-  await runCli2({ ...args, version: VERSION2 });
+  await runCli2({ ...args, version: VERSION });
 }
 export {
   parseCliArgs

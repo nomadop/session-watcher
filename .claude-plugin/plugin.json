@@ -1,19 +1,35 @@
 {
   "name": "session-watcher",
-  "description": "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off by command without rewriting it.",
-  "version": "0.13.3",
+  "description": "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off, by command or automatically, without rewriting it.",
+  "version": "0.14.0",
   "author": {
     "name": "nomad"
   },
   "homepage": "https://github.com/nomadop/session-watcher",
   "repository": "https://github.com/nomadop/session-watcher",
   "license": "MIT",
-  "mcpServers": {
-    "session-watcher": {
-      "command": "node",
-      "args": [
-        "${CLAUDE_PLUGIN_ROOT}/dist/index.js"
-      ]
+  "engines": {
+    "claude-code": ">=2.1.336"
+  },
+  "userConfig": {
+    "autoHandoff": {
+      "type": "boolean",
+      "title": "Automatic handoff",
+      "description": "After a reminder about the cost of carrying old context, the model decides whether to hand off; after a handoff, work continues in a new session with a leaner context. Works in the terminal. Makes extra model calls and keeps periodic calibration on. The handoff strategy is still being refined. Feedback is welcome.",
+      "default": false
+    },
+    "bucketScoreCalibration": {
+      "type": "boolean",
+      "title": "Calibrate measurement periodically",
+      "description": "Periodically calibrates which files and skills a handoff or restart keeps, based on the session's current task. Makes extra model calls.",
+      "default": true
+    },
+    "reminderCadence": {
+      "type": "string",
+      "title": "Reminder cadence",
+      "description": "How often you get reminders about the cost of older context. More aggressive means earlier, more frequent reminders; more conservative means later reminders.",
+      "options": ["Most aggressive", "Aggressive", "Balanced", "Conservative", "Most conservative"],
+      "default": "Balanced"
     }
   },
   "keywords": [

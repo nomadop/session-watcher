@@ -2,7 +2,7 @@
 // It reads neither the watcher table nor the log files, so it answers for any session the caller's directory holds, whether or not the host measures it.
 import { projectDialogue } from '../../lib/dialogue-fold.js';
 import { createDshDialogueSource } from '../../lib/harness/dsh/dialogue-source.js';
-import { EVENT_READ_TOOL, formatEventRead, isCallTarget, resultSeqsOf } from '../../lib/harness/dsh/event-read.js';
+import { EVENT_READ_GUIDANCE, EVENT_READ_TOOL, formatEventRead, isCallTarget, resultSeqsOf } from '../../lib/harness/dsh/event-read.js';
 import { hostDiagnostic, writeDiagnostic } from './watcher-table.js';
 
 const UNTITLED = 'untitled';
@@ -80,6 +80,7 @@ export function createEventReadTool({ defineTool, ctx, extractSessionEventText, 
 
   return defineTool({
     name: EVENT_READ_TOOL,
+    guidance: { order: 'TOOL_SESSION_QUERY', text: EVENT_READ_GUIDANCE },
     description: 'Read the full unabridged text of one event and optional neighboring raw-event summaries from an authorized session.',
     parameters: {
       session_id: { type: 'string', description: 'Target session id. Omit for the current session.' },

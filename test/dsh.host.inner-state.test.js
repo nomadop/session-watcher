@@ -1,4 +1,4 @@
-// The host's inner child hands its seal the state read: `readState(session)`, the DSH adapter over `child.sessionProjections.snapshot(session, ['todos', 'subagentCatalog'])` and the `agents`, `workingDirectory` and `jobs` services, and `readGit(session, signal)`, the git state of the session's working directory, mounted through `applyHost` over a fake context and a real detached `Session` of the checkout `SW_DSH_CHECKOUT` names, driven by a pre-step the seal answers. Without the checkout every case skips.
+// The host's inner child hands its seal the state read: `readState(session)`, the DSH adapter over `child.sessionProjections.snapshot(session, ['todos', 'subagentCatalog'])` and the `agents` and `jobs` services, and `readGit(session, signal)`, the git state of the session's working directory, mounted through `applyHost` over a fake context and a real detached `Session` of the checkout `SW_DSH_CHECKOUT` names, driven by a pre-step the seal answers. Without the checkout every case skips.
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -20,7 +20,7 @@ import { DEFAULT_SETTINGS, fakeAgents, newSession } from './helpers/dsh-mode-kit
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const LIBS = {
-  session: 'packages/core/session/lib/index.js',
+  session: 'packages/core/session-store/lib/index.js',
   llm: 'packages/llm/llm/lib/index.js',
   compaction: 'packages/compaction/compaction/lib/index.js',
 };
@@ -187,7 +187,7 @@ const everything = () => ({ asOfSeq: 77, values: { todos: TODOS, subagentCatalog
 // The working directory is a real directory that is no repository: the git state is read in it.
 const allServices = () => ({ workingDirectory: workingDirectoryAt(dir), jobs: jobsListing(JOB_ROWS) });
 
-test('the seal the host builds reads the state through one snapshot of the todos and the subagent catalog and the three services: the carrier shows the working directory, the continuable children whose agent is running with their labels, the running and stopping jobs with theirs and the todo list, under the cut of that snapshot', { skip }, async (t) => {
+test('the seal the host builds reads the state through one snapshot of the todos and the subagent catalog and the services: the carrier shows the continuable children whose agent is running with their labels, the running and stopping jobs with theirs and the todo list, under the cut of that snapshot', { skip }, async (t) => {
   const session = sessionAtMinimum('s-host-state-all');
   const services = allServices();
   const { projections, appended, lines } = await sealThroughHost(t, session, everything, { services, agents: agentsWith(STATUSES) });
@@ -197,7 +197,6 @@ test('the seal the host builds reads the state through one snapshot of the todos
   assert.deepEqual(carrier.data.source.state, {
     asOfSeq: 77,
     items: {
-      workingDirectory: { value: dir },
       subagents: { value: [{ id: 'child-run', label: 'review the parser' }, { id: 'child-run-2', label: 'port the tests' }] },
       jobs: { value: [{ id: 'bash-1', label: 'npm run watch' }, { id: 'bash-3', label: 'server' }] },
       todos: { value: TODOS },
@@ -212,13 +211,12 @@ test('the seal the host builds reads the state through one snapshot of the todos
   assert.deepEqual(services.jobs.calls, [session.id], 'the jobs of the session');
 });
 
-test('an item whose service or unit the host does not hold is unavailable and nothing is reported: no jobs service, no working directory service, a todo unit or a catalog unit that is not registered, and a todo list that is null and was never shown', { skip }, async (t) => {
+test('an item whose service or unit the host does not hold is unavailable and nothing is reported: no jobs service, a todo unit or a catalog unit that is not registered, and a todo list that is null and was never shown', { skip }, async (t) => {
   const rows = [
-    ['no jobs service', { workingDirectory: workingDirectoryAt(dir) }, everything, ['workingDirectory', 'subagents', 'todos']],
-    ['no working directory service', { jobs: jobsListing(JOB_ROWS) }, everything, ['subagents', 'jobs', 'todos']],
-    ['no todo unit', allServices(), () => ({ asOfSeq: 5, values: { subagentCatalog: CATALOG } }), ['workingDirectory', 'subagents', 'jobs']],
-    ['no catalog unit', allServices(), () => ({ asOfSeq: 5, values: { todos: TODOS } }), ['workingDirectory', 'jobs', 'todos']],
-    ['a null todo list', allServices(), () => ({ asOfSeq: 5, values: { todos: null, subagentCatalog: CATALOG } }), ['workingDirectory', 'subagents', 'jobs']],
+    ['no jobs service', {}, everything, ['subagents', 'todos']],
+    ['no todo unit', allServices(), () => ({ asOfSeq: 5, values: { subagentCatalog: CATALOG } }), ['subagents', 'jobs']],
+    ['no catalog unit', allServices(), () => ({ asOfSeq: 5, values: { todos: TODOS } }), ['jobs', 'todos']],
+    ['a null todo list', allServices(), () => ({ asOfSeq: 5, values: { todos: null, subagentCatalog: CATALOG } }), ['subagents', 'jobs']],
     ['no unit and no service', {}, () => ({ asOfSeq: 5, values: {} }), []],
   ];
   for (const [why, services, answer, shown] of rows) {
@@ -241,9 +239,10 @@ test('a state item whose tool the session does not list is not read: no service 
   assert.deepEqual(lines.filter(line => line.includes('inner_')), []);
 });
 
-test('a snapshot that throws fails the state as a whole: one line, no state on the source, and the carrier stands', { skip }, async (t) => {
-  const session = sessionAtMinimum('s-host-state-snapshot-throws');
-  const { appended, lines } = await sealThroughHost(t, session, () => { throw new Error('the projections could not be read'); }, { services: allServices(), agents: agentsWith(STATUSES) });
+test('a snapshot reporting an error omits the entire state block even when it returns old values: one diagnostic and the carrier stands', { skip }, async (t) => {
+  const session = sessionAtMinimum('s-host-state-snapshot-fails');
+  const answer = () => ({ ...everything(), error: new Error('the projections could not be read') });
+  const { appended, lines } = await sealThroughHost(t, session, answer, { services: allServices(), agents: agentsWith(STATUSES) });
 
   const carrier = carrierOf(appended);
   assert.equal(carrier?.data.source.kind, INNER_SEAL_KIND, 'the seal committed');
@@ -263,10 +262,9 @@ test('a service read that throws fails its item alone: one line naming it, the o
 
   assert.deepEqual(Object.keys(carrierOf(appended).data.source.state.items), ['subagents', 'todos']);
   assert.deepEqual(lines.filter(line => line.includes('inner_')), [
-    `${session.id} [dsh-host] inner_state_failed: workingDirectory: the directory could not be read`,
     `${session.id} [dsh-host] inner_state_failed: jobs: the jobs could not be listed`,
     `${session.id} [dsh-host] inner_state_failed: git: the directory could not be read`,
-  ], 'the git state reads in the same directory, so it fails with it');
+  ]);
 });
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -286,7 +284,7 @@ test('the seal the host builds reads the git state in the session\'s working dir
 
   const carrier = carrierOf(appended);
   assert.equal(carrier?.data.source.kind, INNER_SEAL_KIND, 'the seal committed');
-  assert.deepEqual(Object.keys(carrier.data.source.state.items), ['workingDirectory', 'subagents', 'jobs', 'todos', 'git']);
+  assert.deepEqual(Object.keys(carrier.data.source.state.items), ['subagents', 'jobs', 'todos', 'git']);
   assert.deepEqual(carrier.data.source.state.items.git, { value: gitText(repo) });
   assert.match(carrier.data.source.state.items.git.value, /^## main\n\?\? new\.txt\n[0-9a-f]+ first commit$/u);
   assert.deepEqual(carrier.data.content, renderCarrier(carrier.data.source, CARRIER_TABLE));
@@ -300,7 +298,7 @@ test('a git state that cannot be read costs the item and one line, never the sea
 
   const carrier = carrierOf(appended);
   assert.equal(carrier?.data.source.kind, INNER_SEAL_KIND, 'the seal committed');
-  assert.deepEqual(Object.keys(carrier.data.source.state.items), ['workingDirectory', 'subagents', 'jobs', 'todos']);
+  assert.deepEqual(Object.keys(carrier.data.source.state.items), ['subagents', 'jobs', 'todos']);
   const reported = lines.filter(line => line.includes('inner_'));
   assert.equal(reported.length, 1, lines.join('\n'));
   assert.ok(reported[0].startsWith(`${session.id} [dsh-host] inner_state_failed: git: `), reported[0]);

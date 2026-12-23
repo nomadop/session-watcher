@@ -22,10 +22,9 @@ import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
 import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialogue-source.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 import {
-  assistantMessage, compactCheckpoint, loadFollowUp, loadPayload, loadReads, sessionLog, systemMessage, toolResult,
-  userMessage,
+  assistantMessage, compactCheckpoint, gateCallRecord, ignorableEvent, loadFollowUp, loadPayload, loadReads, sessionLog,
+  systemMessage, toolCall, toolResult, userMessage, walletAlertRecord,
 } from './helpers/dsh-events.js';
 import {
   assistantToolUse, chain, observationsOf, toolResult as claudeToolResult, ts, userMessage as claudeUser, writeTranscript,
@@ -41,7 +40,7 @@ const member = (sessionId, { window = OPEN_WINDOW, locator = sessionId } = {}) =
 // A window that ends where the handoff of the member was stored: between the event `seq` and the one after it.
 const endingAfter = (events, seq, after = null) => ({ after, through: events[seq].time + 1 });
 
-const dshProjection = createDshDialogueProjection({ loadedTokenOf });
+const dshProjection = createDshDialogueProjection();
 const dshLogs = new Map();
 const dshSource = createDshDialogueSource({
   readSession: async (id) => {
@@ -217,6 +216,34 @@ describe('a historical member is read to its createdAt', () => {
     assert.equal(await grep(LATE.lineage, ['AFTER-CREATED-NEEDLE', 'AFTER-CREATED-REPLY', 'B-SKELETON-NEEDLE', 'B-LATE-NEEDLE']), 'no hit in S1-S2');
     assert.deepEqual(placesOf(await grep(LATE.lineage, ['A works', 'B works'])), ['S1:2 A', 'S2:7 A']);
     await assert.rejects(() => grep(LATE.lineage, ['A'], 'S1:3'), error => error.code === 'row_unplaced');
+  });
+
+  // The facts an automatic handoff reads (`lib/handoff-facts.js`) are no rows. The same log is made twice from the same events: one states a call's execution, two records and an injection that holds no text at the rows after the member's createdAt, the other has an event that states nothing at each of those rows. Were a fact a row, it would be the first row after createdAt and end the member before the rows it holds.
+  test('a log that states facts after the cut reads at every address as the log that states none there', async () => {
+    const head = [systemMessage(), userMessage({ text: 'A asks' }), assistantMessage({ text: 'A works' })];
+    const facts = [
+      toolCall({ callId: 'c1', name: 'read' }),
+      walletAlertRecord(),
+      gateCallRecord({ alertSeq: 4, decision: 'HANDOFF' }),
+      userMessage({ kind: 'agent-message' }),
+    ];
+    const silent = facts.map(() => ignorableEvent());
+    const tail = [assistantMessage({ text: 'AFTER-CUT-NEEDLE a message after the handoff was stored' })];
+    const [stating, quiet] = [facts, silent].map((rows, i) => {
+      const events = sessionLog([...head, ...rows, ...tail]);
+      return [seed(`facts-${i}`, events, { window: endingAfter(events, 2) })];
+    });
+
+    // A read names its session by the label of its log, which the two logs do not share.
+    const readAt = async (lineage, address) => (await grep(lineage, ['A'], address)).replaceAll(/facts-\d/g, 'facts');
+    for (const address of ['S1:2', 'S1:3', 'S1:4', 'S1:5', 'S1:6', 'S1:1-S1:6']) {
+      assert.equal(await readAt(stating, address), await readAt(quiet, address), address);
+    }
+    assert.deepEqual(placesOf(await grep(stating, ['A asks', 'A works'])), ['S1:1 U', 'S1:2 A']);
+    for (const lineage of [stating, quiet]) {
+      assert.equal(await grep(lineage, ['AFTER-CUT-NEEDLE']), 'no hit in S1');
+      await assert.rejects(() => grep(lineage, ['A'], 'S1:7'), error => error.code === 'row_unplaced');
+    }
   });
 });
 

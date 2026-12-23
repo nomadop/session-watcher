@@ -72,6 +72,10 @@ test('the state block through the shipped host over the real todos unit and work
   runShippedScenario(t, 'loop-state', CHECKOUT, LOOP);
 });
 
+test('a new seal shows a running child by the name the real list_agents shows, while keeping its Session ID', SHIPPED, (t) => {
+  runShippedScenario(t, 'loop-state-subagent-name', CHECKOUT, LOOP);
+});
+
 test('children of the real subagent runtime: a plain subagent takes its parent\'s mode, on or off, as its own record before its first turn, and a fork whose inherited completed-turn prefix holds a checkpoint and a load counts that prefix\'s unsealed steps toward its seal', SHIPPED, (t) => {
   runShippedScenario(t, 'loop-creation', CHECKOUT, LOOP);
 });

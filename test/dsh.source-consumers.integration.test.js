@@ -21,7 +21,7 @@ import {
 } from './helpers/dsh-events.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
-const SESSION_LIB = 'packages/core/session/lib/index.js';
+const SESSION_LIB = 'packages/core/session-store/lib/index.js';
 const LLM_LIB = 'packages/llm/llm/lib/index.js';
 const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
   : [SESSION_LIB, LLM_LIB].find(path => !existsSync(join(CHECKOUT, path)))?.replace(/^/, 'SW_DSH_CHECKOUT names no ') ?? false;

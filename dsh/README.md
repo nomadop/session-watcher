@@ -12,9 +12,9 @@
 dsh plugin --profile web add @nomadop/session-watcher-dsh
 ```
 
-`dsh web` 启动的是 `web` profile；请把插件加到你实际运行的 profile。需要 DSH 0.2.2-rc.1 或更高版本。
+`dsh web` 启动的是 `web` profile；请把插件加到你实际运行的 profile。需要 DSH 0.3.0-rc.1 或更高版本。
 
-装好后，在 设置 → Session Watcher → 提醒与交接 里打开 **自动交接** 并保存。它默认关闭，因为每次判定都要额外调用一次模型；打开之后，收到提醒的会话自己判断是否交接并接着做下去。不打开时，插件只观测，并在你下命令时交接。
+装好后，在 设置 → Session Watcher → 提醒与交接 里打开 **自动交接** 并保存。它默认关闭，因为每次判定都要额外调用一次模型；打开之后，收到提醒的会话自己判断是否交接并接着做下去。不打开时，插件观测，并在你下命令时交接。
 
 本包自带 `sw_event_read` 工具，把调用方所在目录下某个会话的一个事件中的消息、工具调用与工具结果按原文读回；无需另外挂载。原始事件记录仍由 DSH 可选的原生 `session_event_read` 读取。
 
@@ -22,7 +22,7 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 ## 自动交接
 
-**自动交接** 默认关闭，在 设置 → Session Watcher → 提醒与交接 里打开并保存。开启后，会话在下一个可检查的工作步骤上，对仍待处理的最新一条钱包提醒额外调用一次模型，判断是否交接；若交接，它替换旧上下文，在同一会话继续工作，不需要你输入命令。开启期间「定期校准测量」保持开启。判定、交接和失败时的处置见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff)。
+**自动交接** 默认关闭，在 设置 → Session Watcher → 提醒与交接 里打开并保存。开启后，会话在下一个可检查的工作步骤上，对仍待处理的最新一条钱包提醒额外调用一次模型，判断是否交接；若交接，它替换旧上下文，在同一会话继续工作，不需要你输入命令。「定期校准测量」默认开启，会额外调用模型，可在同一页关掉；自动交接开启期间它保持开启。判定、交接和失败时的处置见 [DSH 插件文档](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff)。
 
 ![SW事件标签页：左侧是提醒、交接判定和交接，右侧是当前分段持有的文件](assets/monitor-handoff.webp)
 
@@ -30,7 +30,7 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 ## 交接并继续
 
-1. 让 agent 使用 `sw-handoff` skill。它只挑出下一个任务要用到的文件和 skill，写好摘要和下一个任务，并返回一个 token。
+1. 让 agent 使用 `sw-handoff` skill。它写好摘要和下一个任务，并返回一个 token；保留哪些文件和 skill 由当前档位决定，默认由定期校准打分。
 2. 在 Web 输入框里输入 `/sw-continue`。它原地清空会话，并加载本会话准备的最新一份交接。
 3. agent 直接从下一步继续，除非任务还留着一个待回答的问题。保留的文件按磁盘上的当前内容读取；摘要、最近的 lineage 标题和最新历史的笔记随交接一起回来。
 

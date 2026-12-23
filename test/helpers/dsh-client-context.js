@@ -3,12 +3,11 @@
 
 export const TAB_CSS = '@scope ([data-sw-tab]) { :scope { color: red; } }';
 
-/** Recording stand-ins for the two primitives hooks and the portal `index.js` hands in. */
+/** Recording stand-ins for the dismissal hook and the portal `index.js` hands in. */
 export function hookFakes() {
-  const calls = { anchored: [], dismiss: [], portal: [] };
+  const calls = { dismiss: [], portal: [] };
   return {
     calls,
-    useAnchoredPosition: (options) => { calls.anchored.push(options); return null; },
     useDismissOnOutsidePointer: (...args) => { calls.dismiss.push(args); },
     createPortal: (node, target) => { calls.portal.push(target); return node; },
   };

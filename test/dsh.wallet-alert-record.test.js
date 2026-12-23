@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { lampZone } from '../lib/bill-regret.js';
-import { walletAlertRecordOf } from '../lib/harness/dsh/wallet-alert-record.js';
+import { walletAlertRecordOf } from '../lib/auto-handoff/record.js';
+import { walletAlertPayloadOf } from '../lib/harness/dsh/wallet-alert-record.js';
 import { advanceRateLampToCurrent, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { closeStoreGlobal, initStore } from '../lib/store.js';
 
@@ -51,7 +52,14 @@ test('a frame whose first sample fires a reminder and whose tail sits in another
   assert.equal(fired.length, 1, 'the one reminder of the frame');
   assert.equal(fired[0].event.seq, 2, 'the first sample fired it');
   assert.notEqual(lampZone(RED.br, RED), lampZone(GREEN.br, GREEN), 'precondition: the frame tail reads another zone');
-  assert.deepEqual(walletAlertRecordOf(fired[0]), {
-    v: 1, epoch: 0, lap: fired[0].event.billCount, lamp: lampZone(GREEN.br, GREEN), L: 300_000, bDefault: GREEN.bDefault, u: GREEN.u, br: GREEN.br,
-  });
+  const data = { epoch: 0, lap: fired[0].event.billCount, lamp: lampZone(GREEN.br, GREEN), L: 300_000, bDefault: GREEN.bDefault, u: GREEN.u, br: GREEN.br };
+  assert.deepEqual(walletAlertRecordOf(fired[0]), { name: 'wallet-alert', v: 1, data });
+  assert.deepEqual(walletAlertPayloadOf(walletAlertRecordOf(fired[0])), { v: 1, ...data });
+});
+
+test('the plugin record a reminder is carried by is the bytes the log has always held: its version first, then the epoch of its own sample, and the calls of its epoch where the sample counted them', () => {
+  const reminder = { event: { billCount: 3 }, segment: 2, sample: { L_read: 300_000, epochCalls: 5, position: { u: 1.2, br: 0.4, mf: 0.3, bDefault: 250_000 } } };
+  const bytes = reminder => JSON.stringify(walletAlertPayloadOf(walletAlertRecordOf(reminder)));
+  assert.equal(bytes(reminder), '{"v":1,"epoch":2,"lap":3,"lamp":"red","L":300000,"bDefault":250000,"u":1.2,"br":0.4,"calls":5}');
+  assert.equal(bytes({ ...reminder, sample: { ...reminder.sample, epochCalls: undefined } }), '{"v":1,"epoch":2,"lap":3,"lamp":"red","L":300000,"bDefault":250000,"u":1.2,"br":0.4}');
 });

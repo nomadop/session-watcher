@@ -7,7 +7,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { enumerateDialogueEntities, projectDialogue } from '../lib/dialogue-fold.js';
-import { HANDOFF_FRAME, REPLAY_FRAME } from '../lib/member-rows.js';
+import {
+  ENTRY_FRAME_KIND, HANDOFF_FRAME, PREPARE_FRAME_KIND, REPLAY_FRAME, SKELETON_FRAME_KIND,
+} from '../lib/member-rows.js';
+import { isFactObservation } from '../lib/handoff-facts.js';
 import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
 import { foldInputOf, reduceDshEvent, reduceDshSnapshot } from '../lib/harness/dsh/transcript-observation.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
@@ -24,6 +27,7 @@ import {
 
 const MCP = 'mcp__plugin_session-watcher_session-watcher__';
 const toolUses = observations => observations.filter(observation => observation.type === 'tool-use');
+const contentOf = observations => observations.filter(observation => !isFactObservation(observation));
 const frameOfName = (observations, name) => toolUses(observations).find(observation => observation.name === name)?.frame;
 
 describe('the DSH reducer marks', () => {
@@ -39,12 +43,31 @@ describe('the DSH reducer marks', () => {
   });
 
   test('the auto handoff entry is a handoff frame, and a message of any other harness kind is none', () => {
-    const entry = reduceDshEvent(dshUser({ text: 'prepare the handoff', kind: AUTO_HANDOFF_KIND })).observations;
+    const entry = contentOf(reduceDshEvent(dshUser({ text: 'prepare the handoff', kind: AUTO_HANDOFF_KIND })).observations);
     assert.deepEqual(entry.map(({ type, role, frame }) => [type, role, frame]), [['text', 'harness', HANDOFF_FRAME]]);
-    const other = reduceDshEvent(dshUser({ text: 'a skill note', kind: 'skill-injection' })).observations;
+    const other = contentOf(reduceDshEvent(dshUser({ text: 'a skill note', kind: 'skill-injection' })).observations);
     assert.deepEqual(other.map(({ frame }) => frame), [undefined]);
     const human = reduceDshEvent(dshUser({ text: 'hello' })).observations;
     assert.equal(human.some(({ frame }) => frame !== undefined), false);
+  });
+
+  test('each handoff frame states which it is: the entry, a skeleton call or a preparation call, and a mark that is none states no kind', () => {
+    const event = assistantMessage({
+      toolCalls: [{ id: 'k1', name: 'get_turn_skeleton' }, { id: 'k2', name: 'prepare_handoff' }, { id: 'k3', name: 'read' }],
+    });
+    const { observations } = reduceDshEvent(event);
+    const kindOfName = name => toolUses(observations).find(observation => observation.name === name)?.frameKind;
+    assert.equal(kindOfName('get_turn_skeleton'), SKELETON_FRAME_KIND);
+    assert.equal(kindOfName('prepare_handoff'), PREPARE_FRAME_KIND);
+    assert.equal(kindOfName('read'), undefined);
+    const entry = contentOf(reduceDshEvent(dshUser({ text: 'prepare the handoff', kind: AUTO_HANDOFF_KIND })).observations);
+    assert.deepEqual(entry.map(({ frameKind }) => frameKind), [ENTRY_FRAME_KIND]);
+    const other = contentOf(reduceDshEvent(dshUser({ text: 'a skill note', kind: 'skill-injection' })).observations);
+    assert.deepEqual(other.map(({ frameKind }) => frameKind), [undefined]);
+    for (const load of [loadPayload(), loadReads()]) {
+      const uses = toolUses(reduceDshEvent(load).observations);
+      assert.deepEqual(uses.map(({ frameKind }) => frameKind), uses.map(() => undefined), 'a replay frame states no kind');
+    }
   });
 
   test('every call of a load message is a replay frame, the payload\'s and the retained reads\' alike, and its results are marked by no one', () => {
@@ -59,7 +82,7 @@ describe('the DSH reducer marks', () => {
   test('the measurement input still holds a load\'s calls and results, the marks riding along', () => {
     const event = loadReads();
     const input = foldInputOf(event).observations;
-    assert.deepEqual(input.map(({ type }) => type), reduceDshEvent(event).observations.map(({ type }) => type));
+    assert.deepEqual(input.map(({ type }) => type), contentOf(reduceDshEvent(event).observations).map(({ type }) => type));
     assert.ok(input.some(({ type }) => type === 'tool-use'));
     assert.ok(input.some(({ type }) => type === 'tool-result'));
   });
@@ -75,6 +98,22 @@ describe('the Claude Code reducer marks, by the end of the tool name as isLoadHa
   test('an MCP-qualified skeleton or preparation call is a handoff frame, and the bare name too', () => {
     const marked = frames([`${MCP}get_turn_skeleton`, `${MCP}prepare_handoff`, 'prepare_handoff']);
     assert.deepEqual(Object.values(marked), [HANDOFF_FRAME, HANDOFF_FRAME, HANDOFF_FRAME]);
+  });
+
+  test('each handoff frame states which it is, by the same end of the name, and a replay frame or no frame states none', () => {
+    const entries = chain([
+      userMessage({ uuid: 'u0', text: 'go', timestamp: ts(0) }),
+      ...[`${MCP}get_turn_skeleton`, `${MCP}prepare_handoff`, 'prepare_handoff', 'get_turn_skeleton', `${MCP}load_handoff`, 'Read'].map((name, i) => callOf(name, i + 1)),
+    ]);
+    const kinds = Object.fromEntries(toolUses(observationsOf(entries)).map(observation => [observation.name, observation.frameKind]));
+    assert.deepEqual(kinds, {
+      [`${MCP}get_turn_skeleton`]: SKELETON_FRAME_KIND,
+      [`${MCP}prepare_handoff`]: PREPARE_FRAME_KIND,
+      prepare_handoff: PREPARE_FRAME_KIND,
+      get_turn_skeleton: SKELETON_FRAME_KIND,
+      [`${MCP}load_handoff`]: undefined,
+      Read: undefined,
+    });
   });
 
   test('a load_handoff call is a replay frame, whatever it asked or found, and a Read or a submission is none', () => {

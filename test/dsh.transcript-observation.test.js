@@ -6,6 +6,7 @@ import {
   callUsageOf, foldInputOf, isMainCall, reduceDshEvent, reduceDshSnapshot,
 } from '../lib/harness/dsh/transcript-observation.js';
 import { createSourceFold } from '../lib/measurement/source-fold.js';
+import { isFactObservation } from '../lib/handoff-facts.js';
 import { REPLAY_FRAME } from '../lib/member-rows.js';
 import {
   userMessage, assistantMessage, toolCall, toolResult, attempt, requestHeader, requestContext,
@@ -26,6 +27,11 @@ const USAGE = {
 
 const typesOf = observations => observations.map(observation => observation.type);
 
+// What a user/message is to a handoff as an input (`lib/handoff-facts.js`): the last observation of every message whose envelope the reducer accepts,
+// whether it appends, replaces or carries no text.
+const contentOf = reduced => ({ ...reduced, observations: reduced.observations.filter(observation => !isFactObservation(observation)) });
+const inputOf = (event, source) => ({ type: 'input-source', source, ...at(event), provenance: 'harness' });
+
 // --- User messages ---
 
 test('a user-kind message yields a turn-boundary and a human text on the same seq', () => {
@@ -37,6 +43,7 @@ test('a user-kind message yields a turn-boundary and a human text on the same se
         type: 'text', role: 'human', text: 'Refactor the parser.', messageId: `dsh:message:${event.data.id}`,
         ...at(event), provenance: 'human',
       },
+      inputOf(event, 'user'),
     ],
     diagnostics: [],
   });
@@ -45,19 +52,19 @@ test('a user-kind message yields a turn-boundary and a human text on the same se
 test('a user message without text yields its turn-boundary and no text', () => {
   for (const event of [userMessage(), userMessage({ text: '' })]) {
     assert.deepEqual(reduceDshEvent(event), {
-      observations: [{ type: 'turn-boundary', ...at(event), provenance: 'human' }],
+      observations: [{ type: 'turn-boundary', ...at(event), provenance: 'human' }, inputOf(event, 'user')],
       diagnostics: [],
     });
   }
 });
 
-test('a compact-checkpoint replacement yields one epoch-boundary first and nothing else', () => {
+test('a compact-checkpoint replacement yields one epoch-boundary first and no other content', () => {
   const event = compactCheckpoint({ startSeq: 0, endSeq: 40, text: 'The session so far, summarised.' });
   assert.deepEqual(reduceDshEvent(event), {
-    observations: [{ type: 'epoch-boundary', ...at(event), provenance: 'harness' }],
+    observations: [{ type: 'epoch-boundary', ...at(event), provenance: 'harness' }, inputOf(event, 'injection')],
     diagnostics: [],
   });
-  assert.deepEqual(reduceDshEvent({ ...event, surfaceOp: 'append' }), NOTHING, 'an appended checkpoint');
+  assert.deepEqual(reduceDshEvent({ ...event, surfaceOp: 'append' }), { observations: [inputOf(event, 'injection')], diagnostics: [] }, 'an appended checkpoint');
 });
 
 // Kinds harness producers inject, this plugin's own `session-watcher` among them.
@@ -73,25 +80,25 @@ test('an appended user/message of any other kind yields one harness text and no 
       observations: [{
         type: 'text', role: 'harness', text: 'Injected context.', messageId: `dsh:message:${event.data.id}`,
         ...at(event), provenance: 'harness',
-      }],
+      }, inputOf(event, 'injection')],
       diagnostics: [],
     }, kind);
   }
 });
 
-test('a replacement frame of any other user/message kind yields nothing: it writes a node that already arrived', () => {
+test('a replacement frame of any other user/message kind yields no content: it writes a node that already arrived', () => {
   for (const kind of INJECTED_KINDS) {
     const event = { ...userMessage({ text: 'Injected context.', kind }), surfaceOp: { op: 'replace', endSeq: 4 } };
-    assert.deepEqual(reduceDshEvent(event), NOTHING, kind);
+    assert.deepEqual(reduceDshEvent(event), { observations: [inputOf(event, 'injection')], diagnostics: [] }, kind);
   }
 });
 
-test('an arriving message joins its text blocks, yields nothing for empty text, and reports a malformed id or content as one shape-violation', () => {
+test('an arriving message joins its text blocks, yields no text for empty text, and reports a malformed id or content as one shape-violation', () => {
   const event = userMessage({ text: 'a', kind: 'agent-message' });
   event.data.content = [{ type: 'text', text: 'one ' }, { type: 'image' }, { type: 'text', text: 'two' }];
-  assert.deepEqual(reduceDshEvent(event).observations.map(({ role, text }) => [role, text]), [['harness', 'one two']]);
+  assert.deepEqual(reduceDshEvent(event).observations.filter(({ type }) => type === 'text').map(({ role, text }) => [role, text]), [['harness', 'one two']]);
   for (const content of [[], [{ type: 'text', text: '' }], [{ type: 'image' }]]) {
-    assert.deepEqual(reduceDshEvent({ ...event, data: { ...event.data, content } }), NOTHING, JSON.stringify(content));
+    assert.deepEqual(reduceDshEvent({ ...event, data: { ...event.data, content } }), { observations: [inputOf(event, 'injection')], diagnostics: [] }, JSON.stringify(content));
   }
   for (const [field, data] of [
     ['data.id', { ...event.data, id: '' }],
@@ -107,11 +114,11 @@ test('an arriving message joins its text blocks, yields nothing for empty text, 
 
 // --- Inner seals ---
 
-test('an inner-seal carrier yields no observation and answers the seqs it cites as sealed, whatever its surface op says', () => {
+test('an inner-seal carrier yields no content and answers the seqs it cites as sealed, whatever its surface op says', () => {
   const carrier = innerSealCarrier({ sourceEventSeqs: [9, 3, 4, 5], startSeq: 3, endSeq: 5, text: 'C, then B.' });
-  assert.deepEqual(reduceDshEvent(carrier), { observations: [], diagnostics: [], sealed: [9, 3, 4, 5] });
+  assert.deepEqual(reduceDshEvent(carrier), { observations: [inputOf(carrier, 'injection')], diagnostics: [], sealed: [9, 3, 4, 5] });
   for (const surfaceOp of [undefined, 'append', { op: 'replace', endSeq: 4 }]) {
-    assert.deepEqual(reduceDshEvent({ ...carrier, surfaceOp }), { observations: [], diagnostics: [], sealed: [9, 3, 4, 5] }, JSON.stringify(surfaceOp));
+    assert.deepEqual(reduceDshEvent({ ...carrier, surfaceOp }), { observations: [inputOf(carrier, 'injection')], diagnostics: [], sealed: [9, 3, 4, 5] }, JSON.stringify(surfaceOp));
   }
 });
 
@@ -163,7 +170,7 @@ test('the input of the source fold carries no arriving message, so a seal of arr
   const arrival = userMessage({ text: 'A subagent settled.', kind: 'subagent-settled' });
   const input = foldInputOf(arrival);
   assert.deepEqual(input, { observations: [], diagnostics: [], seq: arrival.seq, mainCall: false });
-  assert.equal(reduceDshEvent(arrival).observations.length, 1, 'the Dialogue side reads it');
+  assert.deepEqual(typesOf(reduceDshSnapshot([arrival]).observations), ['text'], 'the Dialogue side reads it');
 
   const events = [
     userMessage({ text: 'Question.' }), arrival, assistantMessage({ step: 1, text: 'Answer.', usage: USAGE }),
@@ -263,6 +270,7 @@ test('a load message yields one tool-use, a replay frame, and one tool-result pe
       ...pair(LOAD_CALLS[0], { load_token: 'sw-token' }),
       ...pair(LOAD_CALLS[1], { file_path: '/repo/src/a.js', offset: 3, limit: 2 }),
       ...pair(LOAD_CALLS[2], { file_path: '/repo/src/empty.js', offset: 1, limit: 40 }),
+      inputOf(event, 'payload'),
     ],
     diagnostics: [],
   });
@@ -271,8 +279,8 @@ test('a load message yields one tool-use, a replay frame, and one tool-result pe
 test('the payload message and the read message reduce, in order, to the observations of one message holding the same calls', () => {
   const payloadEvent = loadMessage({ route: LOAD_ROUTE, calls: LOAD_CALLS.slice(0, 1) });
   const readEvent = loadMessage({ route: LOAD_ROUTE, calls: LOAD_CALLS.slice(1) });
-  const single = reduceDshEvent(loadMessage({ route: LOAD_ROUTE, calls: LOAD_CALLS }));
-  const split = [payloadEvent, readEvent].map(reduceDshEvent);
+  const single = contentOf(reduceDshEvent(loadMessage({ route: LOAD_ROUTE, calls: LOAD_CALLS })));
+  const split = [payloadEvent, readEvent].map(event => contentOf(reduceDshEvent(event)));
 
   assert.deepEqual(split.map(reduced => reduced.diagnostics), [[], []]);
   assert.deepEqual(single.diagnostics, []);
@@ -288,7 +296,7 @@ test('the payload message and the read message reduce, in order, to the observat
 test('two loads never share a toolUseId', () => {
   const first = loadMessage({ calls: LOAD_CALLS });
   const second = loadMessage({ calls: LOAD_CALLS.map(call => ({ ...call, id: call.id.replace('1a2b3c4d', '5e6f7a8b') })) });
-  const idsOf = event => reduceDshEvent(event).observations.map(observation => observation.toolUseId);
+  const idsOf = event => contentOf(reduceDshEvent(event)).observations.map(observation => observation.toolUseId);
   const ids = [...idsOf(first), ...idsOf(second)];
   assert.equal(new Set(ids).size, ids.length / 2);
   assert.deepEqual(new Set(idsOf(second)), new Set(LOAD_CALLS.map(call => call.id.replace('1a2b3c4d', '5e6f7a8b'))));
@@ -507,7 +515,7 @@ test('the same provider call id in two steps yields two tool-use ids, each share
 
 // --- Events that yield nothing ---
 
-test('attempts, tool calls, request headers, request contexts, turn, step and compaction events yield nothing', () => {
+test('attempts, request headers, request contexts, turn, step and compaction events yield nothing', () => {
   const original = toolResult({ callId: 'call_read', text: 'export const a = 1;' });
   const failure = { message: 'stream ended before the response completed', code: 'PI_AI_ERROR' };
   const events = [
@@ -515,7 +523,6 @@ test('attempts, tool calls, request headers, request contexts, turn, step and co
       usageChunk: { inputTokens: 3, outputTokens: 20, totalTokens: 9_623, cacheWriteTokens: 9_600 },
       finish: { kind: 'error', failure },
     }),
-    toolCall({ callId: 'call_read', name: 'read', arguments: '{"file_path":"src/a.js"}' }),
     requestHeader({ reason: 'series', startsSeries: true }),
     requestContext(),
     turnStart(), stepStart(), stepEnd(), turnEnd(),

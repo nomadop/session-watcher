@@ -24,16 +24,16 @@ const EVENTS_URL = 'api/session-watcher.events';
  * Turning hidden closes the stream and turning visible opens another; a connection generation whose number differs from the last one seen closes a held stream and opens another, while a lost generation changes nothing and the first one seen only records its number.
  * A hidden page leaves the last state in place: the tab is not shown, and the stream that opens on turning visible restarts from `connecting`.
  * The view entry's `inject(sessionId)` hands the session's store, the stream's connection state as `signalState` (one subscribable `connecting`, `live` or `disconnected` for every session), a call that binds the session into every RPC call the tab's elements make, and the theme as the `useTheme` hook;
- * the dock entry's hands the same store and the same call, from which the dock makes its price block controller (`dock-pricing.js`), and the dock is built from the handed placement hooks and portal.
+ * The dock entry hands the dock the same store and call for its price block controller (`dock-pricing.js`). The dock uses the supplied dismissal hook and portal.
  * The session mode's `ModeToggle` registers in `conversation.hero.options` and `ModeMark` in `conversation.session.header.actions` for every declaration lifetime of each slot; both entries' `inject(sessionId)` hand the session's mode reader (`mode-reader.js`), and the toggle also a call that binds the session into `inner-mode/select`.
  * The `/sw-load` picker (`handoff-picker.js`) registers under its own `ctx.inject` on `commandUi`, `sessions` and `conversation`, so the view and the dock do not wait for those services.
  * The monitor view (`monitor-register.js`) registers in `conversation.view` under its own `ctx.inject` on `slots`, for every session whatever its inner mode; its `inject(sessionId)` hands the session's monitor stores and its session store, whose frames and opens signal as above while a handle has subscribers.
  *
  * @param {object} ctx - the client plugin context with `slots`, `locale`, `theme` and `connection`.
- * The category of DSH's Settings, which also shows the failure of the opt-in pi-ai entry that the channel's `pi-ai/status` reports, and the new-session switch's visibility follow the host's configuration mirror from injection children of their own (`settings.js`), so the tab, the dock and the mode entries do not wait for `configForms`, `remote` or `remote.session`: the switch is hidden until the mirror holds the setting on, and the category is registered under `settings.section` once the services stand.
- * @param {{ tabCss: string, useAnchoredPosition: Function, useDismissOnOutsidePointer: Function, createPortal: Function }} options
+ * The category of DSH's Settings, which also shows the failure of the opt-in pi-ai entry that the channel's `pi-ai/status` reports, and the new-session switch's visibility follow the host's configuration mirror from injection children of their own (`settings.js`), so the tab, the dock and the mode entries do not wait for `configForms`, `remote` or `remote.models`: the switch is hidden until the mirror holds the setting on, and the category is registered under `settings.section` once the services stand.
+ * @param {{ tabCss: string, useDismissOnOutsidePointer: Function, createPortal: Function }} options
  */
-export function applyClient(ctx, { tabCss, useAnchoredPosition, useDismissOnOutsidePointer, createPortal }) {
+export function applyClient(ctx, { tabCss, useDismissOnOutsidePointer, createPortal }) {
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'session-watcher: dictionaries');
   ctx.effect(() => {
     const tag = document.createElement('style');
@@ -121,7 +121,7 @@ export function applyClient(ctx, { tabCss, useAnchoredPosition, useDismissOnOuts
       hooks: { theme },
     }),
   }, SessionWatcherTab));
-  const { Dock } = createDock({ useAnchoredPosition, useDismissOnOutsidePointer, createPortal });
+  const { Dock } = createDock({ useDismissOnOutsidePointer, createPortal });
   // `order` places the dock after the host's own entries; the slot renders only in the resident composer.
   ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
     name: 'conversation.composer.dock',
@@ -151,5 +151,5 @@ export function applyClient(ctx, { tabCss, useAnchoredPosition, useDismissOnOuts
   ctx.inject(['commandUi', 'sessions', 'conversation'], child => registerHandoffPicker(child, { call, t }));
   ctx.inject(['slots'], child => registerMonitorView(child, { monitors, sessions, t }));
   ctx.inject(['configForms'], child => optionVisibility.bind(child));
-  ctx.inject(['slots', 'configForms', 'remote', 'remote.session'], child => registerSettingsSection(child, { t, call }));
+  ctx.inject(['slots', 'configForms', 'remote', 'remote.models'], child => registerSettingsSection(child, { t, call }));
 }

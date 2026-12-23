@@ -143,6 +143,16 @@ describe('the state a seal carries', () => {
     }
   });
 
+  test('a retained seal that showed only the Session id does not hide the name on the next seal', () => {
+    const old = showing({ subagents: { value: AGENT_A } });
+    const named = [{ ...AGENT_A[0], name: 'reviewer/checker' }];
+    const { state } = carry({ subagents: named }, [old]);
+    assert.equal(renderState(old.state, STATE_ITEMS).split('\n').at(-1), 'Running subagents, as list_agents would show: agent-1 — review');
+    assert.equal(renderState(state, STATE_ITEMS).split('\n').at(-1), 'Running subagents, as list_agents would show: reviewer/checker — review');
+    const repeated = carry({ subagents: named }, [old, { ...old, state }]);
+    assert.deepEqual(repeated.state.items.subagents, { value: named, unchanged: true });
+  });
+
   test('the nearest retained carrier that shows an item decides, whatever carriers that show other items or none stand between: A, B, A is shown again, and an earlier source that holds no state, as a load\'s read message, or one without the item is no anchor', () => {
     const todos = value => showing({ todos: { value } });
     const other = showing({ jobs: { value: JOB_A } });

@@ -1,8 +1,8 @@
-// `clearSurface`, the clear as one compaction transaction, over a recording session and a kit that stands in for the DSH values it is handed: the events it appends, the range it shadows and how it fails. The same transaction against the real DSH packages is `test/dsh.continue.integration.test.js`.
+// `clearSurface`, the clear as one compaction transaction, and `continueInto`, the port over it that answers what the clear came to, over a recording session and a kit that stands in for the DSH values it is handed: the events it appends, the range it shadows and how it fails. The same transaction against the real DSH packages is `test/dsh.continue.integration.test.js`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { clearSurface, ClearError } from '../dsh/src/continue.js';
+import { clearSurface, ClearError, continueInto } from '../dsh/src/continue.js';
 import {
   sessionLog, systemMessage, turnStart, turnEnd, stepStart, stepEnd, userMessage, assistantMessage, toolResult,
 } from './helpers/dsh-events.js';
@@ -249,4 +249,47 @@ test('a refused error end after a refused replacement is tried once and the repl
   assert.equal(error.cause, refusal);
   assert.deepEqual(typesOf(session), ['compaction/start', 'compaction/summary']);
   assert.equal(attempts.filter(type => type === 'compaction/end').length, 1);
+});
+
+// The port over the same conversation, as the stop point of an automatic handoff calls it; `session` comes back for the reading.
+function portOver({ failAppend, ...overrides } = {}) {
+  const session = recordingSession({ events: conversation(), failAppend });
+  const run = () => continueInto({ session, meter: fakeTokenMeter(), kit, token: TOKEN, turn: 3, ...overrides });
+  return { session, run };
+}
+
+test('a clear that ran answers continued with the session\'s id, and so does a surface with nothing after its head, where nothing is cleared', () => {
+  const cleared = portOver();
+  assert.deepEqual(cleared.run(), { kind: 'continued', sessionId: cleared.session.id });
+  assert.deepEqual(typesOf(cleared.session), ['compaction/start', 'compaction/summary', 'user/message', 'compaction/end']);
+
+  const session = recordingSession({ events: sessionLog([systemMessage()]) });
+  assert.deepEqual(continueInto({ session, meter: fakeTokenMeter(), kit, token: TOKEN, turn: 3 }), { kind: 'continued', sessionId: session.id });
+  assert.deepEqual(session.appended, []);
+});
+
+test('a clear whose close is refused after its checkpoint stood answers partial with the session\'s id and the clear\'s own error: the context is changed and the rest is not whole', () => {
+  const refusal = new Error('end refused');
+  const { session, run } = portOver({ failAppend: (type) => { if (type === 'compaction/end') throw refusal; } });
+  const result = run();
+  assert.equal(result.kind, 'partial');
+  assert.equal(result.sessionId, session.id);
+  assert.ok(result.error instanceof ClearError);
+  assert.equal(result.error.cause, refusal);
+  assert.equal(result.reason, result.error.message);
+  assert.deepEqual(typesOf(session), ['compaction/start', 'compaction/summary', 'user/message']);
+});
+
+test('a clear refused as its checkpoint is written answers declined and never partial: the surface is as it was, though the failure carries the same commit code as a refused close', () => {
+  const refusal = new Error('replacement refused');
+  const { session, run } = portOver({ failAppend: (type) => { if (type === 'user/message') throw refusal; } });
+  const surface = session.surface.nodes;
+  const result = run();
+  assert.equal(result.kind, 'declined');
+  assert.equal('sessionId' in result, false);
+  assert.ok(result.error instanceof ClearError);
+  assert.equal(result.error.code, 'commit');
+  assert.equal(result.error.cause, refusal);
+  assert.equal(result.reason, result.error.message);
+  assert.deepEqual(session.surface.nodes, surface);
 });

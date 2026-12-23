@@ -68,9 +68,8 @@ test('load with no opts (legacy caller) still returns content and does not throw
 
 test('a null-session load does NOT stamp the binding, so a later real session can still bind', async () => {
   // A null-session load must be a pure read (no stamp): stamping delivered_at with
-  // delivered_session_id=NULL would permanently block any later real consumer from binding (the
-  // delivered_at IS NULL guard never fires again) AND make every later different session mislabel
-  // as claim_result='primary'.
+  // delivered_session_id=NULL would make a delivery with no consumer, which the first real session
+  // would bind only as 'legacy_unattributed' instead of a fresh primary.
   const id = await seed();
   const legacy = store.deliverHandoffByToken('carry-lyric-gear');   // no sessionId
   assert.ok(legacy, 'still returns content (fail-open)');
@@ -127,7 +126,7 @@ test('重试幂等：同 payload 第二次仍交付内容，且父边可解析',
   const token = 'carry-lyric-gear';
   const projectId = 'proj-retry-idempotent';
   store._db.prepare('UPDATE handoff SET project_id = ? WHERE handoff_id = ?').run(projectId, id);
-  // 成功形状不变（22 个 camelized handoff 列 + claimResult + claimedNow），没有 ok 字段 ——
+  // 成功形状不变（camelized handoff 列 + claimResult + claimedNow），没有 ok 字段 ——
   // ok:false 只是新增的失败判别式，不要拿 ok===true 断言成功。
   const first = store.deliverHandoffByToken(token, { sessionId: 'sess-consumer' });
   const again = store.deliverHandoffByToken(token, { sessionId: 'sess-consumer' });

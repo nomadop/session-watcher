@@ -76,7 +76,7 @@ function watch({
     get driver() { return driver; },
     snapshot(entries) {
       writeFileSync(file, transcriptBytes(entries));
-      driver = createClaudeCodeSourceDriver({ sourceLocator: file, firstReadableTransition: 'replace' });
+      driver = createClaudeCodeSourceDriver({ sourceLocator: file });
       return apply(driver.advance({ captureMode: 'replay' }));
     },
     feed(entries) {
@@ -210,7 +210,7 @@ describe('the Attribution Records a session keeps', () => {
     assert.deepEqual(rig.diagnostics, []);
   });
 
-  test('the first read of a Source, an identity-change rebuild that takes the caller\'s live mode, and a rotate frame write no record', () => {
+  test('the first read of a Source and an identity-change rebuild that takes the caller\'s live mode write no record', () => {
     const log = ccCallLog([
       { name: 'Read', input: { file_path: 'src/a.js' }, content: ccReadResultText(A_LINES) },
       { name: 'Bash', input: { command: 'cat src/b.js' }, content: linesText(B_LINES) },
@@ -238,26 +238,6 @@ describe('the Attribution Records a session keeps', () => {
     assert.equal(recordCount(store, SESSION), 1, 'the third call was folded by the rebuild and keeps nothing');
     assert.deepEqual(pathKeysOf(rig.watcher), [B], 'the second call replays from its record over a tree that is gone');
 
-    // The host's rotation: a fresh driver over the new Source, its first read inside one live `rotate` frame.
-    const rotatedFile = join(dir, 'rotated.jsonl');
-    const rotatedLog = ccCallLog([
-      { name: 'Read', input: { file_path: 'src/a.js' }, content: ccReadResultText(A_LINES) },
-      { name: 'Bash', input: { command: 'cat src/b.js' }, content: linesText(B_LINES) },
-    ]);
-    tree.set(TREE);
-    writeFileSync(rotatedFile, transcriptBytes(rotatedLog.entries.slice(0, rotatedLog.cuts[0])));
-    const rotated = createClaudeCodeSourceDriver({ sourceLocator: rotatedFile, firstReadableTransition: 'append' });
-    const initial = rotated.advance({ captureMode: 'live' });
-    rig.apply({
-      transition: 'rotate', sessionId: ELSEWHERE, sourceLocator: rotatedFile, batches: initial.batches,
-      sourceObserved: true, captureMode: 'live',
-    });
-    assert.equal(recordCount(store, ELSEWHERE), 0, 'a rotate frame keeps nothing, though it carries a call');
-    appendFileSync(rotatedFile, transcriptBytes(rotatedLog.entries.slice(rotatedLog.cuts[0], rotatedLog.cuts[1])));
-    rig.apply(rotated.advance({ captureMode: 'live' }));
-    assert.equal(recordCount(store, ELSEWHERE), 1, 'the next live append keeps its call under the new session id');
-    assert.equal(recordCount(store, SESSION), 1, 'and nothing more under the old one');
-    assert.notEqual(store.recallAttribution(ELSEWHERE, ccToolUseIdOf(2)), null);
     assert.deepEqual(rig.diagnostics, []);
   });
 
@@ -659,6 +639,33 @@ describe('search', () => {
 // ── Attribution by text ──────────────────────────────────────────────────────
 
 describe('attribution by text', () => {
+  // Claude Code writes one reply that calls in parallel as a row per block under one `message.id`, and each result under its own call's row,
+  // so a result written last that answers the earlier call leaves the later call's rows off the canonical chain.
+  test('every call of a parallel reply is attributed, held and priced, the result of the earlier one written last, in as many steps as the replies', () => {
+    const usageAt = step => transcript.usage({ input: 2, output: 40, cacheRead: 50_000 * (step - 1), cacheWrite: 50_000 });
+    const use = (uuid, parentUuid, toolUseId, filePath) => transcript.assistantToolUse({
+      uuid, parentUuid, messageId: 'm-parallel', toolUseId, name: 'Read', input: { file_path: filePath }, timestamp: transcript.ts(2), usage: usageAt(1),
+    });
+    const entries = [
+      transcript.userMessage({ uuid: 'u-q', text: 'Read both.', timestamp: transcript.ts(1) }),
+      use('a1', 'u-q', 'tu_1', 'src/a.js'),
+      use('a2', 'a1', 'tu_2', 'src/b.js'),
+      transcript.toolResult({ uuid: 'r2', parentUuid: 'a2', toolUseId: 'tu_2', content: ccReadResultText(B_LINES), timestamp: transcript.ts(3) }),
+      transcript.toolResult({ uuid: 'r1', parentUuid: 'a1', toolUseId: 'tu_1', content: ccReadResultText(A_LINES), timestamp: transcript.ts(4) }),
+      transcript.assistantObservation({
+        uuid: 'a3', parentUuid: 'r1', messageId: 'm-after', blocks: [{ type: 'text', text: 'Both read.' }], timestamp: transcript.ts(5), usage: usageAt(2),
+      }),
+    ];
+    const rig = watch({ store: newStore(), workingTree: treeOf().workingTree });
+    rig.snapshot(entries);
+
+    assert.equal(rig.watcher.getHistory().length, 2, 'one point per reply');
+    assert.deepEqual(pathKeysOf(rig.watcher), [A, B]);
+    assert.ok(rowFor(rig.watcher, B).tokens > 0, 'the read of the later call is priced');
+    assert.deepEqual([...rig.watcher.surfaceView().heldPaths().keys()].sort(), [A, B]);
+    assert.deepEqual(rig.diagnostics, []);
+  });
+
   test('attributes a call by the lines it shows, whatever tool made it', () => {
     // A tool no table names, that answers with a file's text.
     const log = ccCallLog([{ name: 'mcp__acme__read_text_file', input: { path: 'src/b.js' }, content: linesText(B_LINES) }]);
@@ -668,6 +675,14 @@ describe('attribution by text', () => {
     const rig = watch({ store: newStore(), workingTree: treeOf().workingTree });
     rig.snapshot(log.entries);
     assert.deepEqual(pathKeysOf(rig.watcher), [B]);
+  });
+
+  test('attributes a Read of a path with spaces to the file it names, not to the file a piece of that name would name', () => {
+    const SPACED = '/repo/my docs/guide notes.js';
+    const log = ccCallLog([{ name: 'Read', input: { file_path: SPACED }, content: ccReadResultText(B_LINES) }]);
+    const rig = watch({ store: newStore(), workingTree: treeOf({ [SPACED]: linesText(B_LINES), '/repo/notes.js': linesText(B_LINES) }).workingTree });
+    rig.snapshot(log.entries);
+    assert.deepEqual(pathKeysOf(rig.watcher), [SPACED]);
   });
 
   test('charges a Skill call and its payload row to the Engine as a skill resource, and keeps no record', () => {
@@ -708,8 +723,6 @@ describe('the readings of the files a Claude Code rebuild takes again', () => {
   // A file of rows too many for the R budget, whose estimate at R is the rows it clips to under a header that counts the
   // lines the disk holds: at a longer disk the same rows are worth a longer header.
   const LONG_LINES = Array.from({ length: 60 }, (_, index) => `export const row${index + 1} = '${'x'.repeat(30)}';`);
-  const LONG = { [A]: linesText(LONG_LINES) };
-  const LONGER = { [A]: linesText([...LONG_LINES, ...LONG_LINES]) };
   const FIRST = [
     callOf('a-1', 'u-q', 'src/a.js', 'toolu_a', 2, transcript.usage({ input: 3, output: 40, cacheWrite: 50_000 })),
     resultOf('r-1', 'a-1', 'toolu_a', A_LINES, 3),
@@ -763,32 +776,6 @@ describe('the readings of the files a Claude Code rebuild takes again', () => {
     cold.snapshot([QUESTION, ...FIRST, ...REPLACING]);
     cold.watcher.applyScores({ [B]: 'R' });
     assert.notDeepEqual(baselineOf(cold.watcher), baselineOf(rig.watcher));
-    assert.deepEqual(rig.diagnostics, []);
-  });
-
-  test('a rotate frame leaves the readings of the session it leaves behind, so a call of the new one that carries the same tool use id is valued at the disk of the rotate', () => {
-    const log = ccCallLog([{ name: 'Read', input: { file_path: 'src/a.js' }, content: ccReadResultText(LONG_LINES) }]);
-    const tree = treeOf(LONG);
-    const rig = watch({ store: newStore(), workingTree: tree.workingTree });
-    rig.snapshot(log.entries.slice(0, 1));
-    rig.feed(log.entries.slice(1));
-    rig.watcher.applyScores({ [A]: 'R' });
-    const before = rig.watcher.getBucketData().bDefault;
-
-    tree.set(LONGER);
-    const rotatedFile = join(dir, 'rotated.jsonl');
-    writeFileSync(rotatedFile, transcriptBytes(log.entries));
-    const initial = createClaudeCodeSourceDriver({ sourceLocator: rotatedFile, firstReadableTransition: 'append' }).advance({ captureMode: 'live' });
-    rig.apply({
-      transition: 'rotate', sessionId: ELSEWHERE, sourceLocator: rotatedFile, batches: initial.batches, sourceObserved: true, captureMode: 'live',
-    });
-    rig.watcher.applyScores({ [A]: 'R' });
-
-    const cold = watch({ store: newStore(), workingTree: treeOf(LONGER).workingTree, sessionId: 's-cold' });
-    cold.snapshot(log.entries);
-    cold.watcher.applyScores({ [A]: 'R' });
-    assert.notEqual(cold.watcher.getBucketData().bDefault, before, 'precondition: the same rows under a longer header are worth more');
-    assert.equal(rig.watcher.getBucketData().bDefault, cold.watcher.getBucketData().bDefault);
     assert.deepEqual(rig.diagnostics, []);
   });
 });

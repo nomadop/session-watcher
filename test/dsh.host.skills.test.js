@@ -11,10 +11,6 @@ import { registerSkills } from '../dsh/src/skills.js';
 import { createTools } from '../dsh/src/tools.js';
 import { getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
-import { discoverHandoffs, formatHandoffContext } from '../lib/handoff-discovery.js';
-import {
-  HANDOFF_HOOK_TTL_DAYS, HANDOFF_HOOK_QUERY_LIMIT, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_TASK_PREVIEW_CHARS,
-} from '../lib/constants.js';
 import { createFakeContext, fakeSession, fakeAgent } from './helpers/dsh-fake-context.js';
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
@@ -57,14 +53,6 @@ function seedPendingHandoff({ sourceSessionId = 's-source', cwd = CWD } = {}) {
   });
 }
 
-// The text the Claude Code SessionStart hook builds for `sessionId` under `cwd`.
-function hookText(sessionId, cwd = CWD) {
-  const rows = discoverHandoffs(storePath(), resolve(cwd), sessionId, {
-    ttlDays: HANDOFF_HOOK_TTL_DAYS, queryLimit: HANDOFF_HOOK_QUERY_LIMIT,
-  });
-  return formatHandoffContext(rows, HANDOFF_HOOK_MAX_DISPLAY, HANDOFF_HOOK_TASK_PREVIEW_CHARS);
-}
-
 // A newly created agent announced with `source`.
 function announce(ctx, source, session = fakeSession({ id: 's-agent', cwd: CWD })) {
   const agent = fakeAgent(session);
@@ -97,7 +85,7 @@ test('every SKILL.md under the directory registers once with its frontmatter nam
   registerSkills(ctx, { skillsDir: SKILLS_DIR });
 
   const skills = shippedSkills().sort(byName);
-  assert.equal(skills.length, 3);
+  assert.equal(skills.length, 2);
   const registered = [...ctx.skills.registered].sort(byName);
   assert.deepEqual(registered.map(({ content, ...registration }) => registration), skills.map(skill => ({
     name: skill.name, description: skill.description, source: 'bundled',
@@ -109,11 +97,10 @@ test('every SKILL.md under the directory registers once with its frontmatter nam
   });
 });
 
-test('an agent announced at startup and at resume is injected no message although the hook announces its project\'s pending handoff', () => {
+test('an agent announced at startup and at resume is injected no message though its project has a pending handoff', () => {
   const { ctx } = mountHost();
   seedPendingHandoff();
 
-  assert.match(hookText('s-agent'), /tok-pending/, 'the hook announces the seeded handoff');
   for (const source of ['startup', 'resume']) assert.deepEqual(announce(ctx, source).injected, [], source);
 });
 

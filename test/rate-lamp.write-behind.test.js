@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freshLedger, stateKeyOf } from '../lib/rate-lamp-store.js';
+import { harnessBinding } from './helpers/server-boot.js';
 import {
   _resetRateLampManagerForTest,
   _setRateLampManagerTestHooks,
@@ -230,7 +231,8 @@ test('C5a-1: /api/debug/rate-lamp/:sid accessible from loopback', async (t) => {
   };
 
   const stateDir = mkdtempSync(join(tmpdir(), 'sw-debug-route-'));
-  const { app, server } = createSWServer({ watcher, pollIntervalMs: 0, sessionId: sid, stateDir, disableTelemetrySweep: true });
+  const { binding } = harnessBinding({ compose: () => watcher, guard: false, writeDiagnostics: () => {} });
+  const { server } = createSWServer({ binding, pollIntervalMs: 0, sessionId: sid, stateDir, disableTelemetrySweep: true });
 
   const origDebug = process.env.SW_DEBUG;
   delete process.env.SW_DEBUG;
@@ -278,7 +280,8 @@ test('C5a-1: /api/debug/rate-lamp/:sid rejects non-loopback without SW_DEBUG', a
   };
 
   const stateDir = mkdtempSync(join(tmpdir(), 'sw-debug-route-'));
-  const { app, server } = createSWServer({ watcher, pollIntervalMs: 0, sessionId: sid, stateDir, disableTelemetrySweep: true });
+  const { binding } = harnessBinding({ compose: () => watcher, guard: false, writeDiagnostics: () => {} });
+  const { server } = createSWServer({ binding, pollIntervalMs: 0, sessionId: sid, stateDir, disableTelemetrySweep: true });
 
   const origDebug = process.env.SW_DEBUG;
   delete process.env.SW_DEBUG;

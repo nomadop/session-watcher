@@ -34,7 +34,7 @@ export function openReplaySource(path) {
   return {
     harness: 'claude-code',
     index: indexTranscript(path),
-    createDriver: () => createClaudeCodeSourceDriver({ sourceLocator: path, firstReadableTransition: 'replace' }),
+    createDriver: () => createClaudeCodeSourceDriver({ sourceLocator: path }),
     header: null,
     dialogueSnapshot: null,
   };

@@ -5,6 +5,9 @@
 
 import { resolveActivePresetId, isDriftedFromPreset, pricingSourceLabel } from '../lib/pricingHelpers.js';
 
+/** The reason a failed Reset shows when its answer gives none. */
+export const RESET_FAILED_MESSAGE = 'Reset failed. Please try again.';
+
 // State machine states
 const STATE = {
   PRISTINE: 'pristine',
@@ -111,6 +114,14 @@ export function mount(root, ctx) {
   let presets = [];
   let activePresetId = null;
 
+  // The session of the prices held, of the page's latest snapshot, and of the prices the form was filled from: a write goes under the last.
+  // A form that no session's prices have filled has no such session and writes nothing.
+  let priceSession = null;
+  let pageSession = null;
+  let formSession = null;
+  // The page session a price read in flight is for, null for a read made before the first snapshot; undefined while none is in flight.
+  let readingFor;
+
   // ── Chip rendering ────────────────────────────────────────────────────────
 
   function updateChipLabel() {
@@ -134,8 +145,8 @@ export function mount(root, ctx) {
   }
 
   function updateRatioDisplay() {
-    // Use input-derived ratio if available, else fall back to effective ratio from server
-    const ratio = computeInputRatio() ?? effectiveRatio;
+    // Use input-derived ratio if available, else fall back to the server's ratio of the prices the form holds
+    const ratio = computeInputRatio() ?? (formSession === null ? null : effectiveRatio);
     if (ratio == null || ratio === 0) {
       ratioDisplay.textContent = '—';
     } else {
@@ -155,7 +166,8 @@ export function mount(root, ctx) {
     return Math.abs(r - effectiveReadPrice) < 1e-9 && Math.abs(w - effectiveWritePrice) < 1e-9;
   }
 
-  function applyFormState(state) {
+  function applyFormState(requested) {
+    const state = formSession === null ? STATE.PRISTINE : requested;
     formState = state;
 
     noticeEl.style.display = 'none';
@@ -217,26 +229,22 @@ export function mount(root, ctx) {
 
   // ── Popover open/close ────────────────────────────────────────────────────
 
+  // Fills the form with the prices held, where they are of the page's session; else the form is left empty to wait for those.
   function populateInputsFromEffective() {
-    if (effectiveReadPrice != null) {
-      readInput.value = effectiveReadPrice.toFixed(4);
-    } else {
-      readInput.value = '';
-    }
-    if (effectiveWritePrice != null) {
-      writeInput.value = effectiveWritePrice.toFixed(4);
-    } else {
-      writeInput.value = '';
-    }
-    sourceDisplay.textContent = sourceLabel();
+    const held = priceSession !== null && (pageSession === null || priceSession === pageSession);
+    formSession = held ? priceSession : null;
+    readInput.value = held && effectiveReadPrice != null ? effectiveReadPrice.toFixed(4) : '';
+    writeInput.value = held && effectiveWritePrice != null ? effectiveWritePrice.toFixed(4) : '';
+    sourceDisplay.textContent = held ? sourceLabel() : '—';
+    resetBtn.disabled = !held;
     updateRatioDisplay();
   }
 
   function openPopover() {
     if (popoverOpen) return;
     popoverOpen = true;
-    populateInputsFromEffective();
-    applyFormState(STATE.PRISTINE);
+    showHeldPrices();
+    if (formSession === null) readPrices();
     popover.style.display = 'block';
     chip.setAttribute('aria-expanded', 'true');
   }
@@ -244,6 +252,7 @@ export function mount(root, ctx) {
   function closePopover() {
     if (!popoverOpen) return;
     popoverOpen = false;
+    formSession = null;
     popover.style.display = 'none';
     chip.setAttribute('aria-expanded', 'false');
     errorEl.style.display = 'none';
@@ -279,21 +288,24 @@ export function mount(root, ctx) {
       const res = await ctx.request('/api/pricing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ readPrice, writePrice, presetId: activePresetId }),
+        body: JSON.stringify({ readPrice, writePrice, presetId: activePresetId, session_id: formSession }),
       });
 
       if (res.ok) {
         const data = await res.json();
-        applyPricingData(data);
-        updateChipLabel();
-        applyFormState(STATE.SAVED);
+        if (applyPricingData(data)) {
+          updateChipLabel();
+          applyFormState(STATE.SAVED);
+          setTimeout(() => {
+            if (formState === STATE.SAVED) {
+              populateInputsFromEffective();
+              applyFormState(STATE.PRISTINE);
+            }
+          }, 1200);
+        } else {
+          showHeldPrices();
+        }
         transport.refresh();
-        setTimeout(() => {
-          if (formState === STATE.SAVED) {
-            populateInputsFromEffective();
-            applyFormState(STATE.PRISTINE);
-          }
-        }, 1200);
       } else {
         const data = await res.json().catch(() => ({}));
         applyFormState(STATE.ERROR);
@@ -309,21 +321,30 @@ export function mount(root, ctx) {
     resetBtn.disabled = true;
     resetBtn.textContent = 'Resetting…';
     try {
-      const res = await ctx.request('/api/pricing', { method: 'DELETE' });
+      const res = await ctx.request(`/api/pricing?session_id=${encodeURIComponent(formSession)}`, { method: 'DELETE' });
       if (res.ok) {
         const data = await res.json();
-        applyPricingData(data);
-        updateChipLabel();
-        populateInputsFromEffective();
-        applyFormState(STATE.PRISTINE);
+        if (applyPricingData(data)) updateChipLabel();
+        showHeldPrices();
         transport.refresh();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        applyFormState(STATE.ERROR);
+        errorEl.textContent = data.message || RESET_FAILED_MESSAGE;
       }
     } catch (err) {
-      // best-effort; silently re-enable
+      applyFormState(STATE.ERROR);
+      errorEl.textContent = RESET_FAILED_MESSAGE;
     } finally {
-      resetBtn.disabled = false;
+      resetBtn.disabled = formSession === null;
       resetBtn.textContent = 'Reset';
     }
+  }
+
+  // The form at the prices held, with nothing to save.
+  function showHeldPrices() {
+    populateInputsFromEffective();
+    applyFormState(STATE.PRISTINE);
   }
 
   // ── Data loading ──────────────────────────────────────────────────────────
@@ -340,9 +361,12 @@ export function mount(root, ctx) {
     }
   }
 
+  // Takes the prices of an answer, unless they are of a session the page has left or of one with no model yet, which has no prices to edit and
+  // is read again at a later snapshot; answers whether it did.
   function applyPricingData(data) {
     const eff = data?.effective;
-    if (!eff) return;
+    if (!eff || data.modelDefault?.model === '' || (pageSession !== null && data.session_id !== pageSession)) return false;
+    priceSession = data.session_id ?? null;
     effectiveReadPrice = eff.readPrice ?? null;
     effectiveWritePrice = eff.writePrice ?? null;
     effectiveSource = eff.source ?? null;
@@ -363,24 +387,34 @@ export function mount(root, ctx) {
 
     // Show Reset when there's a saved override or preset
     resetBtn.style.display = (effectiveSource === 'saved' || effectiveSource === 'preset') ? '' : 'none';
+    return true;
   }
 
   function sourceLabel() {
     return pricingSourceLabel(effectiveSource, modelName);
   }
 
-  async function loadInitialPricing() {
+  async function loadPricing() {
     try {
       const res = await ctx.request('/api/pricing');
       if (res.ok) {
         const data = await res.json();
-        applyPricingData(data);
+        if (!applyPricingData(data)) return;
         updateChipLabel();
-        if (popoverOpen) populateInputsFromEffective();
+        // A form waiting for its prices takes these; one already filled keeps what it shows.
+        if (popoverOpen && formSession === null) showHeldPrices();
       }
     } catch {
       chipLabel.textContent = 'pricing unavailable';
     }
+  }
+
+  // Reads the prices of the page's session, unless that read is in flight.
+  function readPrices() {
+    const session = pageSession;
+    if (session === readingFor) return;
+    readingFor = session;
+    loadPricing().finally(() => { if (readingFor === session) readingFor = undefined; });
   }
 
   // ── Event wiring ──────────────────────────────────────────────────────────
@@ -414,10 +448,14 @@ export function mount(root, ctx) {
 
   // ── Element contract ──────────────────────────────────────────────────────
 
-  loadInitialPricing();
+  readPrices();
 
-  function update(_snapshot) {
-    // pricing chip is mostly self-contained (GET/POST/DELETE /api/pricing)
+  // The prices are read again when the page's session is not the one they are of.
+  function update(snapshot) {
+    const session = snapshot?.bucketData?.session_id ?? null;
+    if (session === null) return;
+    pageSession = session;
+    if (session !== priceSession) readPrices();
   }
 
   function destroy() {

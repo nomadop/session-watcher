@@ -9,10 +9,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { applyHost, HOST_INJECT } from '../dsh/src/host.js';
 import { openStore, closeStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
-import { KEYWORDS_WORDS } from '../lib/handoff-keywords.js';
+import { KEYWORDS_WORDS } from '../lib/model-tool-words.js';
 import { reusedCallIdAcrossSteps, userMessage, requestHeader, innerSealCarrier } from './helpers/dsh-events.js';
 import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
 import { runShippedScenario, shippedEntrySkip } from './helpers/dsh-shipped-entry.js';
+import { channelOn, mountTokenLogin, RecordCredentials } from './helpers/dsh-shipped-loop.js';
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
@@ -24,24 +25,18 @@ const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
 
-// The Claude Code set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
+// The SW MCP set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
 const EXPECTED_TOOLS = [
   'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'history_grep', 'history_locate', 'history_notes', 'history_topics', 'lineage_headlines', 'prepare_handoff',
   'submit_turn_notes',
   'watcher_status',
 ];
-const EXPECTED_SKILLS = ['sw-explain', 'sw-handoff', 'sw-load'];
+const EXPECTED_SKILLS = ['sw-explain', 'sw-handoff'];
 
 // The events' route and model id, and the catalog name the smoke's adapter gives it: one no policy row matches, so a price under the id cannot pass for one under the name.
 const ROUTE = 'deepseek';
 const MODEL = 'deepseek-v4-pro';
 const CATALOG_NAME = 'Smoke Catalog Model';
-
-// The `credentials` service Connection keeps its browser-session record in.
-class RecordCredentials {
-  record = undefined;
-  async modifyRecord(_key, mutate) { const next = await mutate(this.record); if (next !== undefined) this.record = next; return this.record; }
-}
 
 // A client of the `/session-watcher` channel at `authority` holding `cookie`: each call POSTs the client-request envelope and answers the reply's `result`, failing the case on any status but 200 with the Cordis errors `ctx` logged.
 function channelClient(ctx, authority, cookie) {
@@ -114,14 +109,19 @@ test('the plugin loads on a real context, measures an appended session, serves i
   skip, timeout: 30_000,
 }, async (t) => {
   const [
-    { Context }, { SessionStore }, { SystemPrompt }, { ToolRuntime, defineTool }, { SkillRegistry }, { SessionQueryEngine },
-    connectionPlugin, { WebServer }, jsonlPersistence, { LlmRuntime, LlmAdapter },
+    { Context }, { SessionStore }, testkit, { default: PersistedSessionDataService }, { buildSessionHeader }, { SystemPrompt }, { ToolRuntime, defineTool }, nativeToolRegistry, { SkillRegistry },
+    { SessionProjectionRegistry }, { SessionQueryEngine }, connectionPlugin, { WebServer }, jsonlPersistence, { LlmRuntime, LlmAdapter },
   ] = await Promise.all([
     CORDIS,
+    'packages/core/session-store/lib/index.js',
+    'packages/test-support/agent-loop-testkit/lib/index.js',
+    'packages/session/session-data-persisted/lib/index.js',
     'packages/core/session/lib/index.js',
     'packages/core/system-prompt/lib/index.js',
     'packages/core/tools/lib/index.js',
+    'packages/core/tool-registry-native/lib/index.js',
     'packages/skill/skill/lib/index.js',
+    'packages/session/session-projection/lib/index.js',
     'packages/session-query/session-query/lib/index.js',
     'packages/client/connection/lib/index.js',
     'packages/host/webserver/lib/index.js',
@@ -155,15 +155,19 @@ test('the plugin loads on a real context, measures an appended session, serves i
   });
 
   ctx.provide('credentials', new RecordCredentials());
+  await ctx.plugin(PersistedSessionDataService);
   await ctx.plugin(SessionStore);
+  await ctx.plugin(SessionProjectionRegistry);
   await ctx.plugin(SystemPrompt);
   await ctx.plugin(ToolRuntime);
+  await ctx.plugin(nativeToolRegistry);
   await ctx.plugin(SkillRegistry);
   await ctx.plugin(jsonlPersistence, { root: join(dir, 'sessions') });
   await ctx.plugin(EmptySearchEngine);
   // Each its own plugin, as the Loader mounts them: `webServer` comes from a sibling fiber, not from the root.
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
   await ctx.plugin(connectionPlugin);
+  await mountTokenLogin(ctx);
   await ctx.plugin(LlmRuntime);
   ctx.llm.registerAdapter([ROUTE], new CatalogAdapter());
 
@@ -176,17 +180,10 @@ test('the plugin loads on a real context, measures an appended session, serves i
     },
   });
   await fiber;
-  const authority = `127.0.0.1:${ctx.webServer.port}`;
-  const login = new URL(ctx.connection.authenticatedUrl(`http://${authority}`));
-  let cookie;
-  ctx.connection.authorizeIndex(
-    { headers: { host: authority }, method: 'GET', url: `${login.pathname}${login.search}` },
-    { writeHead(_status, headers) { cookie = headers?.['set-cookie']?.split(';', 1)[0]; }, end() {} },
-  );
-  assert.ok(cookie, 'the token exchange set no cookie');
+  const { authority, cookie } = await channelOn(ctx);
   const { post, call } = channelClient(ctx, authority, cookie);
 
-  const session = ctx.sessions.create(undefined, { meta: { cwd: dir } });
+  const session = await testkit.createLiveSession(ctx, { id: 'smoke-live', meta: { cwd: dir } });
   const sessionId = session.id;
   // `session/created` is dispatched inside `create`, so before any append only that subscription can have made the entry.
   const created = valueOf(await call('status', { sessionId }), 'status');
@@ -201,10 +198,9 @@ test('the plugin loads on a real context, measures an appended session, serves i
 
   // Prepared with its log as the seed and never entered, so no event announces it: only the persisted listing knows the session.
   const storedId = 'smoke-persisted-only';
-  const stored = ctx.sessions.prepare(storedId, { meta: { cwd: dir }, seed: reusedCallIdAcrossSteps() });
-  const handle = await ctx.sessionPersistence.create(stored.header);
-  await handle.append(stored.snapshotEvents());
-  await handle.close();
+  const storedData = await ctx.sessionData.create(buildSessionHeader(storedId, { cwd: dir }), { seed: reusedCallIdAcrossSteps() });
+  await storedData.flush();
+  await storedData.close();
   assert.deepEqual(valueOf(await call('status', { sessionId: storedId }), 'status'), { state: 'bootstrapping' });
   assert.equal((await untilSettled(call, storedId)).state, 'live');
   for (const id of [sessionId, storedId]) {
@@ -226,24 +222,24 @@ test('the plugin loads on a real context, measures an appended session, serves i
   session.append(type, data, { surfaceOp });
   assert.equal(await events.next(), `data: ${JSON.stringify({ sessionId })}\n\n`, 'the append signals its session');
 
-  assert.deepEqual(ctx.tools.schemas().map(schema => schema.name).sort(), EXPECTED_TOOLS);
-  const { parameters } = ctx.tools.schemas().find(schema => schema.name === 'watcher_status');
+  assert.deepEqual(ctx.tools.getAll().map(schema => schema.name).sort(), EXPECTED_TOOLS);
+  const { parameters } = ctx.tools.getAll().find(schema => schema.name === 'watcher_status');
   assert.deepEqual(Object.keys(parameters.properties), ['sessionId']);
   assert.equal(parameters.properties.sessionId.type, 'string');
   assert.equal(parameters.required, undefined, 'sessionId is optional');
   // `test/dsh.host.tools.test.js` defines tools on an identity `defineTool` that never compiles a schema, so a `required: true` left on either parameter is seen here alone.
-  const prepare = ctx.tools.schemas().find(schema => schema.name === 'prepare_handoff').parameters;
+  const prepare = ctx.tools.getAll().find(schema => schema.name === 'prepare_handoff').parameters;
   assert.deepEqual(Object.keys(prepare.properties).sort(), ['keywords', 'load_token', 'next_task', 'summary']);
   assert.equal(prepare.properties.keywords.description, KEYWORDS_WORDS.keywords, 'the open schema carries the one text both hosts register');
   assert.equal(prepare.required, undefined, 'none of them is required');
   // The batch's keys are the Engine's to judge, so its schema bounds the shape only: an object with any keys, and required.
-  const scoring = ctx.tools.schemas().find(schema => schema.name === 'apply_scores').parameters;
+  const scoring = ctx.tools.getAll().find(schema => schema.name === 'apply_scores').parameters;
   assert.deepEqual(Object.keys(scoring.properties), ['scores', 'others']);
   assert.equal(scoring.properties.scores.type, 'object');
   assert.equal(scoring.properties.scores.additionalProperties, true);
   assert.deepEqual(scoring.properties.others.enum, ['N', 'R', 'S', 'B', 'A'], 'others takes every tier of the vocabulary');
   assert.deepEqual(scoring.required, ['scores'], 'others is optional');
-  assert.deepEqual(Object.keys(ctx.tools.schemas().find(schema => schema.name === 'get_score_candidates').parameters.properties ?? {}), []);
+  assert.deepEqual(Object.keys(ctx.tools.getAll().find(schema => schema.name === 'get_score_candidates').parameters.properties ?? {}), []);
   assert.deepEqual((await ctx.skills.list()).map(skill => skill.name).sort(), EXPECTED_SKILLS);
 
   await fiber.dispose();
@@ -269,14 +265,18 @@ test('a persisted-only session revived by DSH has its entry rebuilt from the liv
   skip, timeout: 30_000,
 }, async (t) => {
   const [
-    { Context }, { SessionStore }, { SystemPrompt }, { ToolRuntime, defineTool }, { SkillRegistry }, { SessionQueryEngine },
-    connectionPlugin, { WebServer }, jsonlPersistence, { LlmRuntime },
+    { Context }, { SessionStore }, { default: PersistedSessionDataService }, { buildSessionHeader }, { SystemPrompt }, { ToolRuntime, defineTool }, nativeToolRegistry, { SkillRegistry },
+    { SessionProjectionRegistry }, { SessionQueryEngine }, connectionPlugin, { WebServer }, jsonlPersistence, { LlmRuntime },
   ] = await Promise.all([
     CORDIS,
+    'packages/core/session-store/lib/index.js',
+    'packages/session/session-data-persisted/lib/index.js',
     'packages/core/session/lib/index.js',
     'packages/core/system-prompt/lib/index.js',
     'packages/core/tools/lib/index.js',
+    'packages/core/tool-registry-native/lib/index.js',
     'packages/skill/skill/lib/index.js',
+    'packages/session/session-projection/lib/index.js',
     'packages/session-query/session-query/lib/index.js',
     'packages/client/connection/lib/index.js',
     'packages/host/webserver/lib/index.js',
@@ -294,14 +294,18 @@ test('a persisted-only session revived by DSH has its entry rebuilt from the liv
     rmSync(dir, { recursive: true, force: true });
   });
   ctx.provide('credentials', new RecordCredentials());
+  await ctx.plugin(PersistedSessionDataService);
   await ctx.plugin(SessionStore);
+  await ctx.plugin(SessionProjectionRegistry);
   await ctx.plugin(SystemPrompt);
   await ctx.plugin(ToolRuntime);
+  await ctx.plugin(nativeToolRegistry);
   await ctx.plugin(SkillRegistry);
   await ctx.plugin(jsonlPersistence, { root: join(dir, 'sessions') });
   await ctx.plugin(class extends SessionQueryEngine {});
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
   await ctx.plugin(connectionPlugin);
+  await mountTokenLogin(ctx);
   await ctx.plugin(LlmRuntime);
   let table;
   await ctx.plugin({
@@ -311,26 +315,20 @@ test('a persisted-only session revived by DSH has its entry rebuilt from the liv
       ({ table } = applyHost(pluginCtx, { defineTool, storePath: join(dir, 'store.sqlite'), turnNotesRoot: join(dir, 'turn-notes'), skillsDir: SKILLS_DIR, surfaceKit: SURFACE_KIT }));
     },
   });
-  const authority = `127.0.0.1:${ctx.webServer.port}`;
-  const login = new URL(ctx.connection.authenticatedUrl(`http://${authority}`));
-  let cookie;
-  ctx.connection.authorizeIndex(
-    { headers: { host: authority }, method: 'GET', url: `${login.pathname}${login.search}` },
-    { writeHead(_status, headers) { cookie = headers?.['set-cookie']?.split(';', 1)[0]; }, end() {} },
-  );
+  const { authority, cookie } = await channelOn(ctx);
   const { call } = channelClient(ctx, authority, cookie);
 
   // The session ended: its log is persisted and nothing holds its instance.
   const id = 'smoke-revived';
   const log = reusedCallIdAcrossSteps();
-  const revival = ctx.sessions.prepare(id, { meta: { cwd: dir }, seed: log });
-  const handle = await ctx.sessionPersistence.create(revival.header);
-  await handle.append(log);
-  await handle.close();
+  const storedData = await ctx.sessionData.create(buildSessionHeader(id, { cwd: dir }), { seed: log });
+  await storedData.flush();
+  await storedData.close();
   assert.deepEqual(valueOf(await call('status', { sessionId: id }), 'status'), { state: 'bootstrapping' }, 'the first request makes the entry from the persisted log');
   const stale = await table.waitLive(id, AbortSignal.timeout(5000));
 
   // Revived: the constructor appended the end-seed before the instance was announced, and no listener was told.
+  const revival = ctx.sessions.prepare(await ctx.sessionData.open(id, { mode: 'write' }), { mode: 'restore' });
   const endSeed = revival.snapshotEvents().at(-1);
   assert.equal(endSeed.type, 'session/end-seed');
   ctx.sessions.enter(revival);

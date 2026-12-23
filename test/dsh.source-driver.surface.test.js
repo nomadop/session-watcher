@@ -4,11 +4,12 @@ import assert from 'node:assert/strict';
 
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { createSurfaceFacts } from '../lib/harness/dsh/surface-facts.js';
-import { callIdOf } from '../lib/harness/dsh/transcript-observation.js';
+import { callIdOf, reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
+import { SW_RECORD, TOOL_ANSWER, TOOL_EXECUTION, isFactObservation } from '../lib/handoff-facts.js';
 import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
 import {
-  assistantMessage, compactCheckpoint, innerSealCarrier, prunedResult, sessionLog, stepEnd, stepStart, toolResult, turnEnd, turnStart,
-  userMessage, imageMessage, imageOffload, loadReads,
+  assistantMessage, compactCheckpoint, gateCallRecord, ignorableEvent, innerSealCarrier, prunedResult, sessionLog, stepEnd, stepStart,
+  toolCall, toolResult, turnEnd, turnStart, userMessage, imageMessage, imageOffload, loadReads, walletAlertRecord,
 } from './helpers/dsh-events.js';
 
 const NEEDS_CHECKOUT = SURFACE_KIT === null ? { skip: 'SW_DSH_CHECKOUT is unset' } : {};
@@ -134,6 +135,38 @@ describe('the facts a frame carries', NEEDS_CHECKOUT, () => {
     pruneFrame.surface.push('edited');
     const rewind = driver.feed(events[9]);
     assert.deepEqual(atsOf(rewind), [4, 8, 9]);
+  });
+});
+
+describe('the facts of an automatic handoff', NEEDS_CHECKOUT, () => {
+  // The same content in two logs. One states, at the rows between it, a call's execution, the result that answers it and two records this plugin wrote; the other has an event that states nothing at each of those rows and a result that cites nothing. A fact is no content (`lib/handoff-facts.js`), so the frames, their lanes aside, are the same.
+  test('a log that states them makes the frames of the log that states none, and the events that state nothing else make none', () => {
+    const head = userMessage({ text: 'ask' });
+    const harness = note();
+    const call = callMessage('c1', 1);
+    const execution = toolCall({ callId: 'c1', name: 'read' });
+    const result = toolResult({ callId: 'c1', step: 1, text: 'long' });
+    const records = [walletAlertRecord(), gateCallRecord({ alertSeq: 3, decision: 'HANDOFF' })];
+    const seal = carrier([harness]);
+    const prune = prunedResult(result);
+    const stating = sessionLog([head, harness, call, execution, { ...result, sourceEventSeqs: [execution.seq] }, ...records, seal, prune]);
+    const quiet = sessionLog([head, harness, call, ignorableEvent(), result, ...records.map(() => ignorableEvent()), seal, prune]);
+
+    const factTypes = log => new Set(log.flatMap(event => reduceDshEvent(event).observations).filter(isFactObservation).map(({ type }) => type));
+    for (const type of [TOOL_EXECUTION, TOOL_ANSWER, SW_RECORD]) {
+      assert.equal(factTypes(stating).has(type), true, `precondition: the log states ${type}`);
+      assert.equal(factTypes(quiet).has(type), false, `precondition: the log states no ${type}`);
+    }
+
+    const framesOf = (log) => {
+      const { install, frames } = run({ snapshot: log.slice(0, 2), live: log.slice(2) });
+      return [install, ...frames];
+    };
+    const [stated, silent] = [stating, quiet].map(framesOf);
+    const withoutLane = frames => frames.map(frame => (frame === null ? null : { ...frame, lane: undefined }));
+    assert.deepEqual(withoutLane(stated), withoutLane(silent));
+    assert.deepEqual(stated.map(frame => frame === null), [false, false, true, false, true, true, false, false], 'the execution and the two records make no frame');
+    for (const frame of stated.filter(each => each !== null)) assert.equal(frame.batches.flat().some(isFactObservation), false);
   });
 });
 

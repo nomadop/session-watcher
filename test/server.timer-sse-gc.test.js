@@ -114,7 +114,7 @@ test('C5b-1: idle heartbeat skips the tick when a reader advanced recently (mono
   const countingDriver = {
     advance() {
       advanceCount++;
-      // A real driver's first readable advance returns its configured transition, which is what INSTALLS it;
+      // A real driver's first readable advance returns a replace frame, which is what INSTALLS it;
       // afterwards "no new rows" is no frame. Without that first frame the host would still be acquiring, and
       // acquisition deliberately runs above the gate — so the gate would never be the thing under test.
       if (installed) return null;

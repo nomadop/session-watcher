@@ -1,4 +1,4 @@
-The code of Carrot2 bundled in index.js is under this license:
+The code of Carrot2 bundled in index.js and owner.js is under this license:
 
 
 Carrot2 Project
@@ -42,7 +42,7 @@ This product includes software developed by the Carrot2 Project.
 
 ---
 
-The code of Carrot2 bundled in index.js comes with this notice:
+The code of Carrot2 bundled in index.js and owner.js comes with this notice:
 
 This product includes software developed by The Apache Software
 Foundation (http://www.apache.org/) [repackaged Apache Mahout Math classes].
@@ -52,7 +52,7 @@ https://github.com/mmastrac/nanojson
 
 ---
 
-The code of the Mahout interfaces of Carrot2 bundled in index.js comes with this notice:
+The code of the Mahout interfaces of Carrot2 bundled in index.js and owner.js comes with this notice:
 
 Copyright 1999 CERN - European Organization for Nuclear Research.
 Permission to use, copy, modify, distribute and sell this software and its documentation for any purpose
@@ -63,7 +63,7 @@ It is provided "as is" without expressed or implied warranty.
 
 ---
 
-The code of HPPC bundled in index.js is under this license:
+The code of HPPC bundled in index.js and owner.js is under this license:
 
 
                                  Apache License
@@ -270,7 +270,7 @@ The code of HPPC bundled in index.js is under this license:
 
 ---
 
-The code of HPPC bundled in index.js comes with this notice:
+The code of HPPC bundled in index.js and owner.js comes with this notice:
 
 ACKNOWLEDGEMENT
 ===============
@@ -286,7 +286,7 @@ HPPC borrowed code, ideas or both from:
 
 ---
 
-The code of the TeaVM runtime bundled in index.js is under this license:
+The code of the TeaVM runtime bundled in index.js and owner.js is under this license:
 
 
                                  Apache License
@@ -493,7 +493,7 @@ The code of the TeaVM runtime bundled in index.js is under this license:
 
 ---
 
-The code of the TeaVM runtime bundled in index.js comes with this notice:
+The code of the TeaVM runtime bundled in index.js and owner.js comes with this notice:
 
 This product includes software developed by Alexey Andreev
 (http://teavm.org).
@@ -510,7 +510,7 @@ Joda.org (http://www.joda.org/).
 
 ---
 
-The data of CLDR 37 (likely subtags, number patterns and symbols, currency names) bundled in index.js is under this license; it is modified from CLDR JSON 37.0.0, which TeaVM compiled into JavaScript tables:
+The data of CLDR 37 (likely subtags, number patterns and symbols, currency names) bundled in index.js and owner.js is under this license; it is modified from CLDR JSON 37.0.0, which TeaVM compiled into JavaScript tables:
 
 UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE
 
@@ -565,7 +565,7 @@ of the copyright holder.
 
 ---
 
-The data of the Unicode Character Database (the lower-case mapping of UnicodeData.txt) bundled in index.js is under this license; it is modified, TeaVM having compiled it into a JavaScript table:
+The data of the Unicode Character Database (the lower-case mapping of UnicodeData.txt) bundled in index.js and owner.js is under this license; it is modified, TeaVM having compiled it into a JavaScript table:
 
 UNICODE LICENSE V3
 

@@ -52,6 +52,25 @@ test('sweepStaleState respects custom maxAgeMs', async () => {
   assert.equal(sweepStaleState({ store, maxAgeMs: 1 * 24 * 3600 * 1000 }), 1);
 });
 
+test('sweepStaleState keeps an expired session whose owner lock is held or whose port file names a live process, and takes one with neither', async (t) => {
+  const { sweepStaleState } = await import('../lib/state-reaper.js');
+  const { acquireOwnerLock } = await import('../lib/owner-lock.js');
+  const store = getStore();
+  const old = Date.now() - 8 * 24 * 3600 * 1000;
+  for (const sid of ['held', 'ported', 'released', 'neither']) {
+    store._db.prepare('INSERT INTO sessions (session_id, created_at, updated_at) VALUES (?, ?, ?)').run(sid, old, old);
+    store._db.prepare('INSERT INTO state (session_id, key, value, updated_at) VALUES (?, ?, ?, ?)').run(sid, 'ledger', '{}', old);
+  }
+  const held = await acquireOwnerLock(dir, 'held', { waitMs: 0 });
+  t.after(() => held.release());
+  (await acquireOwnerLock(dir, 'released', { waitMs: 0 })).release();
+  writeJson(dir, 'ported.json', { pid: process.pid, port: 1 });
+
+  sweepStaleState({ store, portDir: dir });
+  const kept = store._db.prepare('SELECT session_id FROM sessions ORDER BY session_id').all().map(row => row.session_id);
+  assert.deepEqual(kept, ['held', 'ported']);
+});
+
 test('sweepStalePortFiles removes old port files with dead pid', async () => {
   const { sweepStalePortFiles } = await import('../lib/state-reaper.js');
   const portDir = mkdtempSync(join(tmpdir(), 'sw-ports-'));

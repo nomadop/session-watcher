@@ -84,7 +84,8 @@ function writeForeignProjectSource() {
   const foreignRoot = mkdtempSync(join(tmpdir(), 'sw-foreign-root-'));
   const readPath = join(foreignRoot, 'carried.js');
   writeFileSync(readPath, MEASURED_CONTENT);
-  writeFileSync(join(projectsRoot, `${FOREIGN_SESSION}.jsonl`),
+  mkdirSync(join(projectsRoot, 'encoded-cwd'));
+  writeFileSync(join(projectsRoot, 'encoded-cwd', `${FOREIGN_SESSION}.jsonl`),
     measuredTranscript({ steps: 2, paths: [readPath] }).map(row => JSON.stringify(row) + '\n').join(''));
   return projectsRoot;
 }

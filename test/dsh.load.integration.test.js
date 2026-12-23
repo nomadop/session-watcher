@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import nodePath, { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { NOT_FRESH, createLoadCommand, handOver, loadHandoffInto } from '../dsh/src/load.js';
+import { createLoadCommand, handOver, loadHandoffInto } from '../dsh/src/load.js';
+import { NOT_FRESH } from '../lib/auto-handoff/load-plan.js';
 import { clearSurface, createContinueCommand } from '../dsh/src/continue.js';
 import { LOAD_MESSAGE_KIND } from '../lib/harness/dsh/load-message.js';
 import { composeWatcher, nodeWorkingTree } from '../dsh/src/composition.js';

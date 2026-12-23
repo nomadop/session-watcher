@@ -97,6 +97,52 @@ export function assistantToolUse({
   return assistantObservation({ uuid, parentUuid, messageId, blocks, timestamp, model, usage });
 }
 
+// The two rows Claude Code writes for a note a Mod appends with `$.session.append`, in the shape of CC 2.1.354: the queued copy holds the
+// text in `heldContent` under an empty `content`, and the sent copy, whose `uuid` is the `rowUuid` both name, holds it in `content` beside
+// what the model was sent. `name` null is a note that carries no `pluginRow`, as one that `session.load` brought in does.
+function noteRow({ uuid, rowUuid, parentUuid, name, data, plugin, timestamp, attachment, extra = {} }) {
+  return {
+    parentUuid: parentUuid ?? null, isSidechain: false,
+    attachment: { type: 'plugin_note', plugin, rowUuid, ...attachment },
+    type: 'attachment', uuid, timestamp,
+    ...(name === null ? {} : { pluginRow: { plugin, name, data } }),
+    ...extra,
+  };
+}
+
+export function queuedNote({ rowUuid, uuid = `${rowUuid}-queued`, parentUuid, name = null, data, text, plugin = 'session-watcher', timestamp }) {
+  return noteRow({ uuid, rowUuid, parentUuid, name, data, plugin, timestamp, attachment: { content: [], heldContent: [text] } });
+}
+
+export function sentNote({ rowUuid, uuid = rowUuid, parentUuid, name = null, data, text, plugin = 'session-watcher', sentAs = 'beside', timestamp }) {
+  const wrapped = text.replaceAll('<system-reminder', '&lt;system-reminder');
+  return noteRow({
+    uuid, rowUuid, parentUuid, name, data, plugin, timestamp, attachment: { content: [text], sentAs },
+    extra: {
+      rendered: [{ content: `<system-reminder>\nNote from the ${plugin} plugin, not from the user:\n${wrapped}\n</system-reminder>` }],
+      renderedRole: sentAs === 'system' ? 'system' : 'user',
+    },
+  });
+}
+
+// The row a `$.session.append` of a named `system` message writes: an SW Record when the name is this plugin's record name.
+export function recordRow({ uuid, parentUuid, data, name = 'session-watcher.record', plugin = 'session-watcher', timestamp }) {
+  return {
+    parentUuid: parentUuid ?? null, isSidechain: false, type: 'system', subtype: 'informational', content: '', isMeta: false,
+    timestamp, uuid, level: 'info', pluginRow: { plugin, name, data },
+  };
+}
+
+// The user row of a prompt a plugin submits between turns: `message.content` is the host's framing of the text, `pluginPrompt` the text as submitted.
+export function pluginPromptRow({ uuid, parentUuid, text, plugin = 'session-watcher', timestamp }) {
+  return {
+    parentUuid: parentUuid ?? null, isSidechain: false, type: 'user',
+    message: { role: 'user', content: `The ${plugin} plugin sent a message:\n${text}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.` },
+    uuid, timestamp, origin: { kind: 'plugin', name: plugin }, promptSource: 'system', turnOrigin: 'system',
+    pluginPrompt: { name: plugin, text },
+  };
+}
+
 export function compactSummary({ uuid, timestamp, text = 'summary' }) {
   return topologyRoot({
     type: 'user', uuid, parentUuid: null, isSidechain: false, timestamp,

@@ -13,7 +13,6 @@ import { parseHistoryRange, resolveHistoryRange } from '../lib/history-range.js'
 import { createDshDialogueSource } from '../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../lib/harness/dsh/history-turn-rules.js';
 import { assistantMessage, sessionLog, systemMessage, toolResult, userMessage } from './helpers/dsh-events.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'sw-history-scan-'));
 const store = openStore(join(dir, 't.sqlite'));
@@ -23,7 +22,7 @@ const OPEN_WINDOW = { after: null, through: Number.MAX_SAFE_INTEGER };
 const member = (sessionId, { window = OPEN_WINDOW, locator = sessionId } = {}) =>
   ({ sessionId, sourceLocator: locator, sourceLabel: locator, handoffId: 1, window });
 
-const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+const dialogueProjection = createDshDialogueProjection();
 const logs = new Map();
 const opened = [];
 const dialogueSource = createDshDialogueSource({

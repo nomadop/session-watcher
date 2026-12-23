@@ -1,28 +1,26 @@
 // The auxiliary call over a session (`dsh/src/session-call.js`) against the real DSH packages of the checkout `SW_DSH_CHECKOUT` names, imported from it by file path: the real detached `Session` the request is read from and the real stream kit, over a recording `llm.stream`. Without the checkout every case skips. The call's use by the inner seal is `test/dsh.inner-summary.test.js`'s.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { createInnerMonitor } from '../dsh/src/inner-monitor.js';
 import { INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE } from '../dsh/src/inner-seal.js';
+import { compose } from '../lib/auto-handoff/compose.js';
 import { createSessionCall, streamSessionCall } from '../dsh/src/session-call.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
 import { assistantMessage, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall, toolResult, turnEnd, turnStart, userMessage } from './helpers/dsh-events.js';
+import { handoffViewOfSession } from './helpers/dsh-handoff-view.js';
+import { loadSessionFixture, sessionFixtureSkip } from './helpers/dsh-session-fixture.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
-const SESSION_LIB = 'packages/core/session/lib/index.js';
 const LLM_LIB = 'packages/llm/llm/lib/index.js';
 
-const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
-  : !existsSync(join(CHECKOUT, SESSION_LIB)) ? `SW_DSH_CHECKOUT names no ${SESSION_LIB}`
-  : !existsSync(join(CHECKOUT, LLM_LIB)) ? `SW_DSH_CHECKOUT names no ${LLM_LIB}`
-  : false;
+const skip = sessionFixtureSkip(CHECKOUT, LLM_LIB);
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
-const [sessionPackage, llmPackage] = skip ? [null, null] : await Promise.all([SESSION_LIB, LLM_LIB].map(fromCheckout));
+const [fixture, llmPackage] = skip ? [null, null] : await Promise.all([loadSessionFixture(), fromCheckout(LLM_LIB)]);
 
 const kitOf = () => ({
   AssistantStreamAccumulator: llmPackage.AssistantStreamAccumulator,
@@ -34,8 +32,10 @@ const kitOf = () => ({
 const TOOLS = [{ name: 'read', description: 'Read a file.', parameters: { type: 'object', properties: {} } }];
 const SELECTION = { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'high' };
 const PURPOSE = 'session-call-test';
+// Where the policy cuts the history of a call over `session`: the start of the handoff in its pause, none where there is none.
+const cutOf = session => compose(handoffViewOfSession(session), { purpose: PURPOSE, tail: 'x', selection: SELECTION }).cut;
 
-// A log of one finished turn whose request header holds tools, held as a detached `Session`; `index` is the `seq → eventFactOf` Map the host's feed keeps for it.
+// A log of one finished turn whose request header holds tools, held as a detached `Session`; `cut` is where the policy cuts its history (none, with no handoff in its pause) and `index` the `seq → eventFactOf` Map its feed keeps.
 function loggedSession() {
   const header = requestHeader();
   const events = [
@@ -43,10 +43,8 @@ function loggedSession() {
     { ...header, data: { ...header.data, header: { ...header.data.header, tools: TOOLS } } },
     assistantMessage({ text: 'first reply' }), stepEnd(), turnEnd(),
   ];
-  const session = sessionPackage.Session.create(
-    'session-call', sessionLog(events), { version: 4, id: 'session-call', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0,
-  );
-  return { session, index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), headerSeq: events.findIndex(event => event.data?.header !== undefined) };
+  const session = fixture.detachedSession({ version: 4, id: 'session-call', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, { seed: sessionLog(events) });
+  return { session, cut: cutOf(session), index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), headerSeq: events.findIndex(event => event.data?.header !== undefined) };
 }
 
 async function* chunks(...list) {
@@ -62,12 +60,12 @@ const reply = text => [
 ];
 
 test('the request is the given route over the derived history and the caller\'s tail with its purpose and signal, and the result carries the call\'s own evidence: the route, the input, the stream, its real finish, its usage as the host reads it and the assembled text', { skip }, async () => {
-  const { session, index, headerSeq } = loggedSession();
+  const { session, cut, index, headerSeq } = loggedSession();
   const calls = [];
   const llm = { stream(options) { calls.push(options); return chunks(...reply('{"scores":{}}'), USAGE, FINISH_STOP); } };
   const signal = new AbortController().signal;
 
-  const result = await streamSessionCall({ llm, session, index, selection: SELECTION, tailText: 'Score the bucket.', purpose: PURPOSE, signal, kit: kitOf() });
+  const result = await streamSessionCall({ llm, session, cut, index, selection: SELECTION, tailText: 'Score the bucket.', purpose: PURPOSE, signal, kit: kitOf() });
 
   const tail = { role: 'user', content: [{ type: 'text', text: 'Score the bucket.' }] };
   assert.equal(calls.length, 1);
@@ -85,14 +83,14 @@ test('the request is the given route over the derived history and the caller\'s 
 });
 
 test('a stream that throws after some chunks keeps them: the thrown message, the usage reported before the throw, no finish and no assembled blocks or text', { skip }, async () => {
-  const { session, index } = loggedSession();
+  const { session, cut, index } = loggedSession();
   async function* breaking() {
     yield* reply('partial');
     yield USAGE;
     throw new TypeError('socket closed', { cause: new Error('reset') });
   }
 
-  const result = await streamSessionCall({ llm: { stream: breaking }, session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf() });
+  const result = await streamSessionCall({ llm: { stream: breaking }, session, cut, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf() });
 
   assert.deepEqual(result.thrown, { message: 'socket closed: reset' });
   assert.equal(llmPackage.joinAssistantStreamText(result.stream), 'partial');
@@ -104,7 +102,7 @@ test('a stream that throws after some chunks keeps them: the thrown message, the
 });
 
 test('the observer is dispatched before the carrier scope opens, and the scope stands around the call that starts the stream and the whole iteration: the order the adapter\'s evidence for this request depends on', { skip }, async () => {
-  const { session, index } = loggedSession();
+  const { session, cut, index } = loggedSession();
   const order = [];
   const observer = { dispatch: ({ options }) => order.push(`dispatch ${options.purpose}`), chunk: () => order.push('chunk') };
   const carrier = {
@@ -115,16 +113,16 @@ test('the observer is dispatched before the carrier scope opens, and the scope s
   };
   const llm = { stream() { order.push('stream'); return chunks(...reply('x'), FINISH_STOP); } };
 
-  const result = await streamSessionCall({ llm, session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), observer, carrier });
+  const result = await streamSessionCall({ llm, session, cut, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), observer, carrier });
 
   assert.deepEqual(order, [`dispatch ${PURPOSE}`, 'scope', 'run', 'stream', 'chunk', 'chunk', 'chunk', 'chunk', 'run end', 'evidence']);
   assert.deepEqual(result.carrierCache, { results: [{ result: 'native' }], omitted: 0 });
 });
 
 test('the observer is dispatched with the very options the stream receives and the call\'s own input, before the request is sent, and is told of each chunk once it is accumulated', { skip }, async () => {
-  const { session, index } = loggedSession();
+  const { session, cut, index } = loggedSession();
   const text = '{"scores":{}}';
-  const cut = Math.floor(text.length / 2);
+  const half = Math.floor(text.length / 2);
   const calls = [];
   const seen = [];
   const streamed = [];
@@ -136,26 +134,26 @@ test('the observer is dispatched with the very options the stream receives and t
   const llm = {
     stream(options) {
       calls.push(options);
-      return chunks({ type: 'block-start', index: 0, blockType: 'text' }, { type: 'text-delta', index: 0, text: text.slice(0, cut) }, { type: 'text-delta', index: 0, text: text.slice(cut) }, { type: 'block-end', index: 0, block: { type: 'text', text } }, FINISH_STOP);
+      return chunks({ type: 'block-start', index: 0, blockType: 'text' }, { type: 'text-delta', index: 0, text: text.slice(0, half) }, { type: 'text-delta', index: 0, text: text.slice(half) }, { type: 'block-end', index: 0, block: { type: 'text', text } }, FINISH_STOP);
     },
   };
 
-  const result = await streamSessionCall({ llm, session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), observer });
+  const result = await streamSessionCall({ llm, session, cut, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), observer });
 
   assert.deepEqual(seen, [['dispatch', 0], ...Array.from({ length: 5 }, () => ['chunk', 1])], 'dispatched before the request is sent, then one note for each of the five chunks');
   assert.equal(request.options, calls[0], 'the options are the very object the stream received');
   assert.equal(request.input, result.input, 'the input is the call\'s own');
-  assert.deepEqual(streamed, ['', text.slice(0, cut), text, text, text], 'stream() answers the accumulator as it stands at each note');
+  assert.deepEqual(streamed, ['', text.slice(0, half), text, text, text], 'stream() answers the accumulator as it stands at each note');
   assert.deepEqual(request.stream(), result.stream, 'and as it ended');
   assert.deepEqual(Object.keys(request).sort(), ['input', 'options', 'stream']);
 });
 
 test('a request that cannot be sent is dispatched and then rejects with the error itself, while a request that cannot be built is never dispatched', { skip }, async () => {
-  const { session, index } = loggedSession();
+  const { session, cut, index } = loggedSession();
   const refused = new Error('stream boom');
   const dispatches = [];
   const observer = { dispatch: request => dispatches.push(request), chunk() { throw new Error('no chunk was accumulated'); } };
-  const call = (llm, target = session) => streamSessionCall({ llm, session: target, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), observer });
+  const call = (llm, target = session) => streamSessionCall({ llm, session: target, cut, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), observer });
 
   const sent = [];
   await assert.rejects(call({ stream(options) { sent.push(options); throw refused; } }), error => error === refused);
@@ -179,10 +177,10 @@ function entryOver(llm, readSession) {
 }
 
 test('a call of any caller that settles nothing is left whole by the entry: its attempt, its call with the stream and an end that says it completed, and no entry in flight', { skip }, async () => {
-  const { session, index } = loggedSession();
+  const { session, cut, index } = loggedSession();
   const { records, published, monitor, sessionCall } = entryOver({ stream: () => chunks(...reply('hello'), USAGE, FINISH_STOP) });
 
-  const answer = await sessionCall({ session, index, selection: SELECTION, tailText: 'x', purpose: 'a-third-caller', signal: new AbortController().signal });
+  const answer = await sessionCall({ session, cut, index, selection: SELECTION, tailText: 'x', purpose: 'a-third-caller', signal: new AbortController().signal });
 
   assert.deepEqual(records.map(({ type }) => type), [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE]);
   assert.equal(records[1].data.attempt, records[0].seq, 'the call names its attempt');
@@ -195,19 +193,19 @@ test('a call of any caller that settles nothing is left whole by the entry: its 
 });
 
 test('the entry closes a call it could not finish as failed, a stream that threw with the call it left and a request that never went with none', { skip }, async () => {
-  const { session, index } = loggedSession();
+  const { session, cut, index } = loggedSession();
   async function* breaking() {
     yield* reply('partial');
     throw new TypeError('socket closed');
   }
   const threw = entryOver({ stream: breaking });
-  await threw.sessionCall({ session, index, selection: SELECTION, tailText: 'x', purpose: 'a-third-caller', signal: new AbortController().signal });
+  await threw.sessionCall({ session, cut, index, selection: SELECTION, tailText: 'x', purpose: 'a-third-caller', signal: new AbortController().signal });
   assert.deepEqual(threw.records.map(({ type }) => type), [INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE]);
   assert.deepEqual([threw.records[2].data.outcome, threw.records[2].data.reason], ['failed', 'socket closed']);
   assert.deepEqual(threw.records[1].data.thrown, { message: 'socket closed' });
 
   const unsent = entryOver({ stream() { throw new Error('no route'); } });
-  await assert.rejects(unsent.sessionCall({ session, index, selection: SELECTION, tailText: 'x', purpose: 'a-third-caller', signal: new AbortController().signal }), /no route/);
+  await assert.rejects(unsent.sessionCall({ session, cut, index, selection: SELECTION, tailText: 'x', purpose: 'a-third-caller', signal: new AbortController().signal }), /no route/);
   assert.deepEqual(unsent.records.map(({ type }) => type), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE]);
   assert.deepEqual([unsent.records[1].data.outcome, unsent.records[1].data.reason], ['failed', 'no route']);
 });
@@ -247,11 +245,9 @@ function handoffLog(begin) {
   const logged = toolCall({ callId: 'skel-1', name: 'get_turn_skeleton', step });
   handoff.push(stepStart({ step }), skeleton, logged, { ...toolResult({ callId: 'skel-1', text: 'the skeleton', step }), sourceEventSeqs: [logged.seq] }, stepEnd({ step }));
   const events = [...work, ...handoff];
-  const session = sessionPackage.Session.create(
-    'handoff-call', sessionLog(events), { version: 4, id: 'handoff-call', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, 0,
-  );
+  const session = fixture.detachedSession({ version: 4, id: 'handoff-call', createdAt: 1, isSeeded: false, cwd: '/repo', delegationDepth: 0 }, { seed: sessionLog(events) });
   const all = session.snapshotEvents();
-  return { session, index: new Map(all.map(event => [event.seq, eventFactOf(event)])), events: all, startSeq: events.indexOf(start ?? skeleton) };
+  return { session, cut: cutOf(session), index: new Map(all.map(event => [event.seq, eventFactOf(event)])), events: all, startSeq: events.indexOf(start ?? skeleton) };
 }
 
 const textOf = message => message.content.map(block => block.text ?? block.name ?? '').join('|');
@@ -266,13 +262,13 @@ test('a call during a handoff\'s pause sees the surface only up to where the han
   // A gesture that stands in the user\'s own words about the task is part of that task: the handoff begins at the instructions the host injects, and the message stays.
   const kept = { mixed: [...WORK, 'keep working on the task, and /sw-handoff when done', 'the catalog'] };
   for (const begin of ['auto', 'slash', 'mixed', 'call', 'bare']) {
-    const { session, index, events, startSeq } = handoffLog(begin);
+    const { session, cut, index, events, startSeq } = handoffLog(begin);
     const full = session.deriveMessages();
     const sent = [];
     const { records, sessionCall } = entryOver({ stream(options) { sent.push(options); return chunks(...reply('ok'), USAGE, FINISH_STOP); } });
     const claimed = { role: 'user', content: [{ type: 'text', text: 'a message the step took' }] };
 
-    await sessionCall({ session, index, selection: SELECTION, tailText: 'Score the bucket.', purpose: PURPOSE, signal: new AbortController().signal, claimedMessages: [claimed], events });
+    await sessionCall({ session, cut, index, selection: SELECTION, tailText: 'Score the bucket.', purpose: PURPOSE, signal: new AbortController().signal, claimedMessages: [claimed], events });
 
     const history = sent[0].messages.slice(0, -2);
     assert.deepEqual(history, full.slice(0, history.length), `${begin}: a strict prefix of the whole surface`);
@@ -291,22 +287,22 @@ test('a call during a handoff\'s pause sees the surface only up to where the han
 });
 
 test('a call over a session with no pause sends the whole surface and records the whole log as its history, and reads no event of the log', { skip }, async () => {
-  const { session, index } = loggedSession();
+  const { session, cut, index } = loggedSession();
   const calls = [];
   const readSession = async () => { throw new Error('no read is wanted'); };
   const { records, sessionCall } = entryOver({ stream(options) { calls.push(options); return chunks(...reply('ok'), USAGE, FINISH_STOP); } }, readSession);
 
-  await sessionCall({ session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal });
+  await sessionCall({ session, cut, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal });
 
   assert.deepEqual(calls[0].messages.slice(0, -1), session.deriveMessages());
   assert.equal(records[1].data.input.throughSeq, session.seq - 1);
 });
 
 test('the events a cut projects from are the caller\'s own read when it gives one and a read of the session\'s log otherwise, and a read that holds no event of a surface node, or fails, is a request that is never dispatched', { skip }, async () => {
-  const { session, index, events } = handoffLog('auto');
+  const { session, cut, index, events } = handoffLog('auto');
   const dispatched = [];
   const llm = { stream(options) { dispatched.push(options); return chunks(...reply('ok'), USAGE, FINISH_STOP); } };
-  const call = (extra) => streamSessionCall({ llm, session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), ...extra });
+  const call = (extra) => streamSessionCall({ llm, session, cut, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, kit: kitOf(), ...extra });
   const read = [];
 
   await call({ readSession: async (id) => { read.push(id); return { events }; } });
@@ -322,7 +318,7 @@ test('the events a cut projects from are the caller\'s own read when it gives on
   const entry = (readSession, extra) => {
     const sent = [];
     const { records, sessionCall } = entryOver({ stream(options) { sent.push(options); return chunks(...reply('ok'), USAGE, FINISH_STOP); } }, readSession);
-    return { sent, records, run: () => sessionCall({ session, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, ...extra }) };
+    return { sent, records, run: () => sessionCall({ session, cut, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal: new AbortController().signal, ...extra }) };
   };
   for (const [label, built, rejection] of [
     ['an event the read lacks', entry(async () => ({ events: events.filter(event => event.seq !== 2) })), /holds no event 2 of its surface/u],

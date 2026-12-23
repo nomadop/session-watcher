@@ -1,6 +1,6 @@
 // test/turn-loaded-lead.test.js — the follow-up message a handoff load supplies, shown as its next task on every read of a
-// stored user text: the load page, search, locate, the drawer's browse and the lineage headline. The stored text is left
-// as it was, a Claude Code history shows every text as stored, and a checkpoint's text or a typed command is no follow-up.
+// stored user text: the load page, search, locate, the drawer's browse and the lineage headline, under either harness. The
+// stored text is left as it was, and a checkpoint's text or a typed command is no follow-up.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,14 +20,15 @@ import { composeWatcher } from '../dsh/src/composition.js';
 import {
   assistantMessage, header, loadFollowUp, sessionLog, stepEnd, stepStart, systemMessage, turnStart, userMessage,
 } from './helpers/dsh-events.js';
-import { checkpointText, loadedLead, loadedTokenOf } from '../dsh/src/handoff-text.js';
+import { checkpointText } from '../dsh/src/handoff-text.js';
+import { loadedLead } from '../lib/loaded-lead.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'sw-turn-loaded-lead-'));
 const store = openStore(join(dir, 't.sqlite'));
 after(() => { closeStore(store); rmSync(dir, { recursive: true, force: true }); });
 
 const { notice } = createDshTurnRecovery();
-const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+const dialogueProjection = createDshDialogueProjection();
 const OPEN_WINDOW = { after: null, through: Number.MAX_SAFE_INTEGER };
 const member = (sessionId, handoffId = 1) => ({ sessionId, sourceLocator: sessionId, sourceLabel: sessionId, handoffId, window: OPEN_WINDOW });
 const history = events => ({ dialogueSource: createDshDialogueSource({ readSession: async () => ({ events }) }), dialogueProjection });
@@ -104,14 +105,20 @@ test('a replaced text carries no truncation marker, and the stored text is as it
   assert.deepEqual({ uText: row.uText, uOriginalChars: row.uOriginalChars }, { uText: text, uOriginalChars: text.length + 500 });
 });
 
-test('a Claude Code history shows the same text as it is stored', async () => {
+test('a Claude Code history reads a follow-up as the DSH history does and a plain message as it is, and keeps both as stored', async () => {
   handoff('plain-pika', 'Fix the parser');
   const text = followUp('plain-pika');
   const sessionId = stored(text);
 
-  const { sections } = buildTurnBrowse({ store, lineage: [member(sessionId)], dialogueProjection: createClaudeCodeDialogueProjection() });
-  assert.equal(sections[0].entries[0].u_text, text);
-  assert.equal(sections[0].headline, text);
+  const claudeCode = createClaudeCodeDialogueProjection();
+  const { page, ...rest } = await shownOn(sessionId, claudeCode);
+  const shown = `${LOADED_LEAD_MARK} Fix the parser`;
+  assert.deepEqual(rest, { search: shown, locate: shown, browse: shown, headline: shown });
+  assert.equal(page.split('\n')[1].endsWith(`U: ${shown}`), true);
+  assert.equal(store.listTurnNotes(sessionId)[0].uText, text);
+
+  const { sections } = buildTurnBrowse({ store, lineage: [member(stored('Fix the parser first'))], dialogueProjection: claudeCode });
+  assert.equal(sections[0].entries[0].u_text, 'Fix the parser first');
 });
 
 test('a checkpoint\'s text and a command the user typed are no follow-up', async () => {

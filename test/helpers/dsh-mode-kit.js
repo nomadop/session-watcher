@@ -1,11 +1,14 @@
 // test/helpers/dsh-mode-kit.js — the `dsh-session` values the session mode reaches through the kit (`appendPluginRecord`, `pluginRecordOf`) and the sessions they work on, the `dsh-llm` stream readers the monitor adds, the surface fold and message projections the DSH surface facts take, and the session query service's failure.
-// With `SW_DSH_CHECKOUT` naming a built checkout the values are the real package's over its real detached `Session`, and a checkout that lacks a built artifact throws where it is loaded; without one a recording double stands in, with the same grammar, envelope and `ignorable` mark, and `SURFACE_KIT` is null.
+// With `SW_DSH_CHECKOUT` naming a built checkout the values are the real package's over its real detached `Session` (`dsh-session-fixture.js`), and a checkout that lacks a built artifact throws where it is loaded; without one a recording double stands in, with the same grammar, envelope and `ignorable` mark, and `SURFACE_KIT` is null.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { SESSION_FIXTURE_LIBS, loadSessionFixture } from './dsh-session-fixture.js';
+
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
-const SESSION_LIB = 'packages/core/session/lib/index.js';
+const SESSION_LIB = 'packages/core/session-store/lib/index.js';
+const FORK_LIB = 'packages/core/session/lib/index.js';
 const QUERY_LIB = 'packages/session-query/session-query/lib/index.js';
 const LLM_LIB = 'packages/llm/llm/lib/index.js';
 const PROJECTIONS_LIB = 'packages/session/session-format-catalog/lib/types/message-projections.js';
@@ -18,6 +21,9 @@ async function artifact(path) {
 }
 
 const real = await artifact(SESSION_LIB);
+const fork = await artifact(FORK_LIB);
+for (const path of SESSION_FIXTURE_LIBS) await artifact(path);
+const fixture = real === null ? null : await loadSessionFixture(CHECKOUT);
 const query = await artifact(QUERY_LIB);
 const llm = await artifact(LLM_LIB);
 const projections = await artifact(PROJECTIONS_LIB);
@@ -37,13 +43,18 @@ export const SURFACE_KIT = real === null ? null : Object.freeze({ foldSurface: r
 const PLUGIN_RECORD_TYPE = /^plugin:[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/u;
 
 // A detached log with the members of `Session` the mode reads: `id`, `header`, `firstLiveSeq`, `eventAt`, `snapshotEvents` and `append`, which answers the event it appended as the real method does.
-// As the real constructor does, a supplied seed is followed by the end-seed marker unless it ends in one, and `firstLiveSeq` is the log's length before that marker.
-function doubleSession({ id, header, seed }) {
+// As the real constructor does, a new session's non-empty log is followed by the end-seed marker unless it ends in one, a seeded one's log by a marker tagged inherited unless its cut already holds one, a stored session's log always by one, and `firstLiveSeq` is the log's length before that marker.
+function doubleSession({ id, header, seed, inheritedEventCount = 0, mode }) {
   const log = (seed ?? []).map(event => structuredClone(event));
   const firstLiveSeq = log.length;
-  if (seed !== undefined && log.at(-1)?.type !== 'session/end-seed') {
-    log.push({ type: 'session/end-seed', seq: log.length, time: Date.now(), data: header.isSeeded ? { inherited: true } : {} });
-  }
+  const last = log.at(-1);
+  const cut = log[inheritedEventCount];
+  const marker = data => log.push({ type: 'session/end-seed', seq: log.length, time: Date.now(), data });
+  if (mode === 'restore') {
+    if (last?.type !== 'session/end-seed') marker({});
+  } else if (header.isSeeded) {
+    if (!(cut?.type === 'session/end-seed' && cut.data.inherited === true)) marker({ inherited: true });
+  } else if (last !== undefined && last.type !== 'session/end-seed') marker({});
   return {
     id,
     header,
@@ -99,18 +110,18 @@ export function withoutEventAt(session) {
 export const sessionHeader = (id, extra = {}) => ({ version: 4, id, createdAt: 1, isSeeded: false, ...extra });
 
 /**
- * A detached session of `id`; `header` adds to the header (`origin`, `parentSession`, `isSeeded`), `seed` and `inheritedEventCount` seed the log as a fork's child is seeded.
+ * A detached session of `id`; `header` adds to the header (`origin`, `parentSession`, `isSeeded`), `seed` and `inheritedEventCount` seed the log as a fork's child is seeded, and `mode` `restore` makes it a stored session as a resume reads it.
  * `seed` is an array of events whose seqs are their indexes.
  */
-export function newSession(id, { header = {}, seed, inheritedEventCount } = {}) {
+export function newSession(id, { header = {}, seed, inheritedEventCount, mode = 'create' } = {}) {
   const full = sessionHeader(id, header);
-  if (real !== null) return real.Session.create(id, seed, full, inheritedEventCount);
-  return doubleSession({ id, header: full, seed });
+  if (fixture !== null) return fixture.detachedSession(full, { seed, inheritedEventCount, mode });
+  return doubleSession({ id, header: full, seed, inheritedEventCount, mode });
 }
 
 /** The inclusive prefix `through` of `session` as a fork's child is seeded with it: the events, the inherited cut and the closers of an open tail. */
 export function forkSeedOf(session, through) {
-  if (real !== null) return real.buildForkSeed(session.snapshotEvents(), through);
+  if (fork !== null) return fork.buildForkSeed(session.snapshotEvents(), through);
   const prefix = session.snapshotEvents().slice(0, through + 1);
   return [...prefix, { type: 'session/end-seed', seq: through + 1, time: prefix[through].time, data: { inherited: true } }];
 }

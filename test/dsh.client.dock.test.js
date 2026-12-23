@@ -11,13 +11,12 @@ const translate = dictionary => (key, params = {}) => dictionary[key].replace(/\
 const tEn = translate(en);
 const tZh = translate(zh);
 
-/** Pass-through hook fakes and a portal that returns its node, each recording its calls. */
-function fakes({ position = null } = {}) {
-  const calls = { anchored: [], dismiss: [], portal: [] };
-  const useAnchoredPosition = (options) => { calls.anchored.push(options); return position; };
+/** The dismissal hook and a portal that returns its node, each recording its calls. */
+function fakes() {
+  const calls = { dismiss: [], portal: [] };
   const useDismissOnOutsidePointer = (...args) => { calls.dismiss.push(args); };
-  const createPortal = (node, target) => { calls.portal.push(target); return node; };
-  return { calls, ...createDock({ useAnchoredPosition, useDismissOnOutsidePointer, createPortal }) };
+  const createPortal = (node, target) => { calls.portal.push({ node, target }); return node; };
+  return { calls, ...createDock({ useDismissOnOutsidePointer, createPortal }) };
 }
 
 /** A `document` stub carrying the `body` the open popover portals into, restored after the case. */
@@ -194,49 +193,36 @@ test('a lap count above zero puts a badge on the pill showing the count up to 99
   assert.ok(badge(3, true).includes('data-hot=""'));
 });
 
-test('the hooks run on every render, open or closed', (t_) => {
+test('outside-pointer dismissal follows the open state and counts the portaled panel as inside', (t_) => {
   stubDocument(t_);
   const { DockView, calls } = fakes();
   const onOpenChange = () => {};
-  const renders = [
-    { result: null, open: false },
-    { result: UNRELIABLE, open: false },
-    { result: liveResult(), open: false },
-    { result: liveResult(), open: true },
-  ];
-  for (const props of renders) render(DockView, { ...props, onOpenChange });
-  assert.equal(calls.anchored.length, renders.length);
-  assert.equal(calls.dismiss.length, renders.length);
-  for (const [index, options] of calls.anchored.entries()) {
-    assert.equal(options.open, renders[index].open);
-    assert.equal(options.side, 'top');
-    assert.equal(typeof options.gap, 'number');
-    assert.equal(typeof options.margin, 'number');
-    const [root, open, setOpen, portal] = calls.dismiss[index];
-    assert.equal(root, options.anchorRef, 'the dismissal root is the anchor');
-    assert.equal(portal, options.panelRef, 'the portaled panel counts as inside');
-    assert.equal(open, renders[index].open);
-    assert.equal(setOpen, onOpenChange);
-  }
+  render(DockView, { result: null, onOpenChange });
+  render(DockView, { result: liveResult(), open: true, onOpenChange });
+  assert.deepEqual(calls.dismiss.map(([, open, setOpen]) => [open, setOpen]), [[false, onOpenChange], [true, onOpenChange]]);
+  const [root, , , panel] = calls.dismiss[1];
+  assert.notEqual(root, panel);
+  assert.equal(calls.portal[0].node.ref, panel);
 });
 
 const open = (DockView, props) => render(DockView, { open: true, ...props });
 
-test('an open popover is portaled into document.body as one dialog, hidden until the position is measured, under a reading and without one', (t_) => {
+test('each open popover is portaled into document.body as a named dialog anchored to its own pill', (t_) => {
   const doc = stubDocument(t_);
   const { DockView, calls } = fakes();
-  for (const result of [liveResult(), UNRELIABLE, null]) {
-    const html = open(DockView, { result });
-    assert.match(html, /^<button [^>]*aria-expanded="true"/);
-    assert.match(panelOf(html), /^<div data-sw-dock="" role="dialog" aria-label="Session Watcher readings"/);
-    assert.ok(panelOf(html).includes('visibility:hidden'), 'the panel stays hidden until the position is measured');
-  }
-  assert.deepEqual(calls.portal, [doc.body, doc.body, doc.body]);
-
-  const placed = fakes({ position: { left: 10, top: 20 } });
-  const positioned = open(placed.DockView, { result: liveResult() });
-  assert.ok(panelOf(positioned).includes('left:10px;top:20px'), positioned);
-  assert.ok(!positioned.includes('visibility:hidden'));
+  const props = { t: tEn, open: true, onOpenChange: () => {}, alert: null, pricing: unread() };
+  const html = renderToString(React.createElement(React.Fragment, null,
+    React.createElement(DockView, { ...props, result: liveResult() }),
+    React.createElement(DockView, { ...props, result: null })));
+  const pills = html.match(/<button [^>]*aria-expanded="true"[^>]*>/g);
+  const panels = html.match(/<div data-sw-dock="" role="dialog" aria-label="Session Watcher readings"[^>]*>/g);
+  assert.equal(pills?.length, 2);
+  assert.equal(panels?.length, 2);
+  const anchors = pills.map(pill => attr(pill, 'style'));
+  for (const anchor of anchors) assert.match(anchor, /^--sw-dock-anchor:--sw-dock-[\w-]+$/);
+  assert.notEqual(anchors[0], anchors[1]);
+  assert.deepEqual(panels.map(panel => attr(panel, 'style')), anchors);
+  assert.deepEqual(calls.portal.map(({ target }) => target), [doc.body, doc.body]);
 });
 
 test('an open popover without a reading holds the header with the pill\'s word and one line: the state text, or for a live result that there is not enough data yet', (t_) => {

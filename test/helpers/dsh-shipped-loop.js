@@ -85,23 +85,36 @@ export function loaderOf(rows = {}) {
 export const loaderWith = providers => loaderOf({ [ORIGINAL_ROW]: { config: { providers } } });
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// The `credentials` service Connection keeps its browser-session record in; it resolves each reference `placeholders` names to its placeholder value.
+// The `credentials` service the token login keeps its signing secret and device-credential journal in, a record per key; it resolves each reference `placeholders` names to its placeholder value.
 export class RecordCredentials {
-  record = undefined;
+  records = new Map();
   constructor(placeholders = {}) { this.placeholders = placeholders; }
-  async modifyRecord(_key, mutate) { const next = await mutate(this.record); if (next !== undefined) this.record = next; return this.record; }
+  async readRecord(key) { return this.records.get(key); }
+  async modifyRecord(key, mutate) {
+    const next = await mutate(this.records.get(key));
+    if (next !== undefined) this.records.set(key, next);
+    return this.records.get(key);
+  }
+  async deleteRecord(key) { this.records.delete(key); }
+  async listRecords() { return [...this.records].map(([key, record]) => ({ key, kind: record.kind })); }
   async resolve(ref) { return Object.hasOwn(this.placeholders, ref) ? { value: this.placeholders[ref] } : undefined; }
 }
 
-// The authenticated channel of the real Connection on `ctx`: its authority, the session cookie and `call(endpoint, payload)`, which answers the endpoint's result.
-export function channelOn(ctx) {
+/** Mounts the checkout's token login, the provider that admits a browser by the signed login URL, on a context that holds `credentials`, the WebServer and Connection. */
+export async function mountTokenLogin(ctx) {
+  await ctx.plugin(await fromCheckout('packages/host/authentication-token/lib/index.js'));
+}
+
+// The authenticated channel of the real Connection on `ctx`, logged in through the token provider's own signed login URL over the real WebServer: its authority, the session cookie and `call(endpoint, payload)`, which answers the endpoint's result.
+export async function channelOn(ctx) {
   const authority = `127.0.0.1:${ctx.webServer.port}`;
-  const login = new URL(ctx.connection.authenticatedUrl(`http://${authority}`));
-  let cookie;
-  ctx.connection.authorizeIndex(
-    { headers: { host: authority }, method: 'GET', url: `${login.pathname}${login.search}` },
-    { writeHead(_status, headers) { cookie = headers?.['set-cookie']?.split(';', 1)[0]; }, end() {} },
-  );
+  const entries = [];
+  ctx.emit(ctx.webServer, 'webserver/entry-url', `http://${authority}`, entries);
+  const login = entries.find(entry => entry.open === true)?.url;
+  assert.ok(login, 'the token login offered no entry url');
+  const exchanged = await fetch(login, { redirect: 'manual' });
+  assert.equal(exchanged.status, 303, 'the token exchange did not redirect');
+  const cookie = exchanged.headers.getSetCookie()[0]?.split(';', 1)[0];
   assert.ok(cookie, 'the token exchange set no cookie');
   let rpcSeq = 0;
   const call = async (endpoint, payload) => {
@@ -117,6 +130,15 @@ export function channelOn(ctx) {
   };
 
   return { authority, cookie, call };
+}
+
+/**
+ * A live session of `id` in the store of `ctx`, created in the fixture's directory and announced through the store's own lifecycle, over the `sessionData` provider `ctx` holds.
+ * `meta` adds to the header (`origin`, `parentSession`, `isSeeded`); `options` are the fixture's `seed` and `inheritedEventCount`.
+ */
+export async function liveSession(ctx, id, meta = {}, options = {}) {
+  const testkit = await fromCheckout('packages/test-support/agent-loop-testkit/lib/index.js');
+  return testkit.createLiveSession(ctx, { id, meta: { cwd: process.env.TMPDIR, ...meta }, ...options });
 }
 
 /**
@@ -169,7 +191,7 @@ function* textChunks(text, usage, padding) {
 
 /**
  * An adapter registered on the real llm service. A request's `purpose` tells it apart: the seal's auxiliary call (`inner-compaction`) answers `summary(count, options)` chunks, `count` the slot count its tail names; a stock compaction summary (`compaction`) answers `stockSummary`; the bucket score's call (`BUCKET_SCORE_PURPOSE`) answers what `score(options)` returns, a text or `{ chunks }` (`null` as text without one), awaited so that a case may hold its answer back or reject it; the semantic gate's call (`GATE_PURPOSE_LITERAL`) is the kind `gate`, answered as `gate(options)` answers in the same way (`CONTINUE` by default) and counted apart from the main requests; every other request is a main request of its session, n counting them, and answers `reply(n, options)`: a text, `{ toolCalls }` (each `{ id, name, arguments }`, finishing with tool calls) or `{ chunks }`.
- * A model resolves under `modelNames[model] ?? model` as its name, and a resolve called with no signal, a name lookup as the host makes it, stays pending until the promise `nameLookupGate` when given; `lookups` records each resolve in order with whether it carried a signal. A model resolves with `contextWindows[model] ?? contextWindow` as its window when one is given, with `reasoningEfforts` as the efforts it accepts (without it a request naming an effort is refused), and with `toolUpdate` as the route's tool update mode: without it the llm service strips the tool-registry messages from what the adapter receives. Every request is recorded with its kind, session, purpose, route and messages.
+ * A model resolves under `modelNames[model] ?? model` as its name, and a resolve called with no signal, a name lookup as the host makes it, stays pending until the promise `nameLookupGate` when given; `lookups` records each resolve in order with whether it carried a signal. A model resolves with `contextWindows[model] ?? contextWindow` as its window when one is given, with `reasoningEfforts` as the efforts it accepts (without it a request naming an effort is refused), and with `toolUpdate` as the route's tool update mode: without it the llm service strips the tool-registry messages from what the adapter receives. Every request is recorded with its kind, session, purpose, route, messages and the tools it declares.
  * With `padding`, a text or a function of `reply`'s arguments answering a text or undefined, a main reply that is a non-empty text carries what it names as a second text block, and one that is `{ toolCalls }` as a text block ahead of its calls, which keep their ids, names and arguments; `{ chunks }` replies, the auxiliary call's summary and the stock summary are answered as they are, so an empty step stays empty.
  */
 export function loopAdapter(LlmAdapter, {
@@ -194,7 +216,7 @@ export function loopAdapter(LlmAdapter, {
       const kind = options.purpose === 'inner-compaction' ? 'summary' : options.purpose === 'compaction' ? 'stock' : options.purpose === BUCKET_SCORE_PURPOSE ? 'score' : options.purpose === GATE_PURPOSE_LITERAL ? 'gate' : 'main';
       this.requests.push({
         kind, summary: kind === 'summary', sessionId: options.sessionId, purpose: options.purpose,
-        provider: options.provider, model: options.model, messages: options.messages,
+        provider: options.provider, model: options.model, messages: options.messages, tools: options.tools,
       });
       if (kind === 'score' || kind === 'gate') {
         const answer = await (kind === 'score' ? score : gate)(options);
@@ -235,7 +257,12 @@ export function loopAdapter(LlmAdapter, {
 }
 
 /**
- * The services the shipped host entry injects, each the checkout's real one, on `ctx`: the local fs (cwd the fixture's `TMPDIR`), the agent loop's prerequisites with the working directory, the token meter, the local attachment store under the fixture's `DSH_HOME`, the session-query engine, and the WebServer and Connection on a loopback port; the `skills` registry is a double that registers nothing.
+ * The part of the `ptcRuntime` service the PTC tool registry reads to present its prompt sections and its `run_code` tool: the source language, the program format, whether an environment is retained and the provider's usage guidance. It runs no program, so a scenario over it never calls `run_code`.
+ */
+const ptcRuntimeDouble = () => ({ language: 'typescript', programFormat: 'function-body', retainsState: false, executionInstructions: '' });
+
+/**
+ * The services the shipped host entry injects, each the checkout's real one, on `ctx`: the local fs (cwd the fixture's `TMPDIR`), the agent loop's prerequisites with the working directory, the token meter, the local attachment store under the fixture's `DSH_HOME`, the session-query engine, and the WebServer, Connection and token login on a loopback port; the `skills` registry is a double that registers nothing.
  * The llm service comes with the loop's prerequisites, so a context that mounts this holds no other `llm`.
  */
 export async function mountHostServices(ctx) {
@@ -248,6 +275,8 @@ export async function mountHostServices(ctx) {
     'packages/attachment/attachment-local/lib/index.js',
     'packages/session-query/session-query/lib/index.js',
   ].map(fromCheckout));
+  // A fixture that mounts the services over a context of its own (`mountComposition`) has already given it the credentials double that resolves its placeholders; it is kept.
+  if (ctx.get('credentials') === undefined) ctx.provide('credentials', new RecordCredentials());
   await ctx.plugin(fsLocal.default, { cwd: process.env.TMPDIR });
   await testkit.mountAgentLoopTestDependencies(ctx, { workingDirectory: true });
   await ctx.plugin(tokenMeter.default);
@@ -255,6 +284,7 @@ export async function mountHostServices(ctx) {
   await ctx.plugin(sessionQuery.default);
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
   await ctx.plugin(connectionPlugin);
+  await mountTokenLogin(ctx);
   ctx.provide('skills', { register() { return () => {}; } });
 }
 
@@ -262,15 +292,15 @@ export async function mountHostServices(ctx) {
  * The shipped entry over the real loop: the profile's runtime resolution loads the built entry, mounted beside the real session store, projection registry, agent registry, agent loop, local fs (cwd the fixture's `TMPDIR`) and working directory, tool runtime, token meter, local attachment store under the fixture's `DSH_HOME`, session-query engine, Connection and WebServer, and an adapter of `loopAdapter` on the `mock` route.
  * With `subagents`, the real subagent runtime and its in-process `spawn` and `fork` providers mount before the entry.
  * With `commands`, the real command runtime mounts before the entry, which registers `/sw-continue` and `/sw-load` on it.
- * With `tools`, the real `tool-fs` (read, edit, write; `read_image` beside the attachment store) and the fs observation policy mount before the entry. With `skills`, the real skill registry, which the entry registers its bundled skills on, and the `skill` tool do; without it `skills` is a double that registers nothing. With `persistence` or `stock`, the JSONL persistence under the fixture's `DSH_HOME` does. With `stock`, the stock consumers of `agent/pre-step` mount before the entry too: `compaction-basic` under `stock.compaction` and the session checkpoint policy.
- * With `workingDirectory` false the real working directory service is not mounted, as a composition that drops it is: the real native file tools, which inject it, stay off with it, and the entry's own tools and the loop stay. With `todo`, the real `tool-todo` mounts before the entry: its `todos` unit stands on the projection registry the entry's inner child reads and its `todo_write` tool on the tool runtime. With `directoryTool`, the real `tool-working-directory` does, its `working_directory` tool on the tool runtime beside the working directory service the loop mounts.
+ * With `tools`, the real `tool-fs` (read, edit, write; `read_image` beside the attachment store) and the fs observation policy mount before the entry. With `skills`, the real skill registry, which the entry registers its bundled skills on, and the `skill` tool do; without it `skills` is a double that registers nothing. With `persistence` or `stock`, the JSONL persistence under the fixture's `DSH_HOME` does; `persistence: 'sqlite'` mounts the SQLite persistence there instead, with the SQLite session-query engine (its derived index under `DSH_HOME`) as the session-query service. With `stock`, the stock consumers of `agent/pre-step` mount before the entry too: `compaction-basic` under `stock.compaction` and the session checkpoint policy.
+ * With `toolMode` `'native'` or `'ptc'` the loop's tool registry is that one's, as the testkit mounts it; `'ptc'` stands on a `ptcRuntime` that runs no program (`ptcRuntimeDouble`). With `workingDirectory` false the real working directory service is not mounted, as a composition that drops it is: the real native file tools, which inject it, stay off with it, and the entry's own tools and the loop stay. With `todo`, the real `tool-todo` mounts before the entry: its `todos` unit stands on the projection registry the entry's inner child reads and its `todo_write` tool on the tool runtime.
  * With `contexts`, the real `agent-instructions` and `time-context` mount before the entry: the first request of a session then carries the workspace instructions and the time reading admitted ahead of it, beside the skill catalog `skills` publishes.
  * With `piAi`, the checkout's `llm-pi-ai` adapter under `piAi.config`, or with `piAi.replacement` the built opt-in pi-ai entry of this package over the Loader service `piAi.loader` (`loaderOf`), mounts before the entry, and the credentials double resolves `piAi.placeholders`.
  * `settings` is the entry's configuration as the Loader would hand it, the fields the user saved (none by default, so the Config's own defaults stand). With `refuseProjection`, the projection registry rejects the registration of the projection under that key, as a registration that cannot be made does.
  * With `events`, the events route is opened on the context once the entry is mounted and its reader answered as `events` (`eventsOn`).
  * Answers the context, the channel's `call`, the adapter, the harness that creates agents, the llm package, `save`, which writes new settings into the running entry through the Loader row it is mounted as (none with `piAi.replacement`), and, with `events`, the events reader.
  */
-export async function mountShippedLoop({ stock, tools = false, skills = false, contexts = false, persistence = false, commands = false, subagents = false, todo = false, directoryTool = false, workingDirectory = true, piAi, events = false, settings = {}, refuseProjection, ...script }) {
+export async function mountShippedLoop({ stock, tools = false, skills = false, contexts = false, persistence = false, commands = false, subagents = false, todo = false, workingDirectory = true, toolMode, piAi, events = false, settings = {}, refuseProjection, ...script }) {
   const [
     { Context }, connectionPlugin, { WebServer }, appBoot, testkit, fsLocal, tokenMeter, llm, attachmentLocal, sessionQuery, loaderModule,
   ] = await Promise.all([
@@ -299,13 +329,16 @@ export async function mountShippedLoop({ stock, tools = false, skills = false, c
   const entry = await loadEntry();
 
   ctx.provide('credentials', new RecordCredentials(piAi?.placeholders));
+  if (toolMode === 'ptc') ctx.provide('ptcRuntime', ptcRuntimeDouble());
   await ctx.plugin(fsLocal.default, { cwd: process.env.TMPDIR });
-  await testkit.mountAgentLoopTestDependencies(ctx, { workingDirectory });
+  await testkit.mountAgentLoopTestDependencies(ctx, { workingDirectory, ...toolMode === undefined ? {} : { tools: { mode: toolMode } } });
   await ctx.plugin(tokenMeter.default);
   await ctx.plugin(attachmentLocal.default);
-  await ctx.plugin(sessionQuery.default);
+  if (persistence === 'sqlite') await ctx.plugin((await fromCheckout('packages/session-query/session-query-sqlite/lib/index.js')).default, { path: join(DSH_HOME, 'session-query.sqlite') });
+  else await ctx.plugin(sessionQuery.default);
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
   await ctx.plugin(connectionPlugin);
+  await mountTokenLogin(ctx);
   if (refuseProjection !== undefined) {
     const { sessionProjections } = ctx;
     const register = sessionProjections.register.bind(sessionProjections);
@@ -347,10 +380,9 @@ export async function mountShippedLoop({ stock, tools = false, skills = false, c
     await ctx.plugin(toolFs);
   }
   if (todo) await ctx.plugin(await fromCheckout('packages/todo/tool-todo/lib/index.js'), { allowParallelInProgress: true });
-  if (directoryTool) await ctx.plugin(await fromCheckout('packages/session/tool-working-directory/lib/index.js'));
   if (persistence || stock !== undefined) {
-    const jsonl = await fromCheckout('packages/session/session-persistence-jsonl/lib/index.js');
-    await ctx.plugin(jsonl, { root: join(DSH_HOME, 'sessions') });
+    const backend = await fromCheckout(persistence === 'sqlite' ? 'packages/session/session-persistence-sqlite/lib/index.js' : 'packages/session/session-persistence-jsonl/lib/index.js');
+    await ctx.plugin(backend, { root: join(DSH_HOME, 'sessions') });
   }
   if (subagents) {
     const [runtime, spawn, fork] = await Promise.all([
@@ -397,7 +429,7 @@ export async function mountShippedLoop({ stock, tools = false, skills = false, c
   }
   const harness = await testkit.mountAgentLoopTestHarness(ctx);
   await sleep(50);
-  const channel = channelOn(ctx);
+  const channel = await channelOn(ctx);
   return { ctx, call: channel.call, adapter, harness, llm, save, ...(events ? { events: await eventsOn(channel) } : {}) };
 }
 
@@ -412,17 +444,18 @@ export async function readHeld(ctx, sessionId) {
 }
 
 /**
- * The real context and its real session store, Connection and WebServer, the shipped entry mounted on them over the services in `provided`.
+ * The real context and its real session store over the testkit's in-memory session data, Connection, token login and WebServer, the shipped entry mounted on them over the services in `provided`.
  * `readSession(sessionId)` is the persisted read the host's watcher table bootstraps from; the default reads the live session's own log. `listSessions` is the persisted listing the on-demand bootstrap reads, empty by default.
  * Answers the context, the entry's fiber, an authenticated `call(endpoint, payload)` over the real channel, the real events route's reader and the helpers a scenario drives.
  */
 // `settings` is the entry's configuration as the Loader would hand it; these scenarios hold the mode child's wiring, in which a plain subagent is given its parent's mode, so the user's inheritance choice is on.
 export async function mountShipped({ provided, readSession, listSessions = async () => [], withRealRegistry = false, settings = { subagentsInheritCompaction: true } }) {
   const [
-    { Context }, { SessionStore }, connectionPlugin, { WebServer }, appBoot,
+    { Context }, { SessionStore }, testkit, connectionPlugin, { WebServer }, appBoot,
   ] = await Promise.all([
     'vendor/cordis/lib/index.js',
-    'packages/core/session/lib/index.js',
+    'packages/core/session-store/lib/index.js',
+    'packages/test-support/agent-loop-testkit/lib/index.js',
     'packages/client/connection/lib/index.js',
     'packages/host/webserver/lib/index.js',
     'packages/boot/app-boot/lib/index.js',
@@ -442,9 +475,11 @@ export async function mountShipped({ provided, readSession, listSessions = async
   assert.deepEqual(Object.keys(entry).sort(), ['Config', 'apply', 'inject', 'name']);
 
   ctx.provide('credentials', new RecordCredentials());
+  await ctx.plugin(testkit.MemorySessionDataService);
   await ctx.plugin(SessionStore);
   await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
   await ctx.plugin(connectionPlugin);
+  await mountTokenLogin(ctx);
   if (withRealRegistry) {
     const [{ SessionProjectionRegistry }, { AgentRegistry }] = await Promise.all([
       'packages/session/session-projection/lib/index.js',
@@ -473,7 +508,7 @@ export async function mountShipped({ provided, readSession, listSessions = async
   const fiber = ctx.plugin({ name: entry.name, inject: entry.inject, Config: entry.Config, apply: entry.apply }, settings);
   await fiber;
 
-  const channel = channelOn(ctx);
+  const channel = await channelOn(ctx);
   // The frames the route has written so far, read until none arrives for `quiet` ms.
   const events = await eventsOn(channel);
 

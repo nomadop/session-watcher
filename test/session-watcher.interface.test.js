@@ -45,7 +45,6 @@ function makeEngine(script = {}) {
     },
     closeCurrentSegment() {
       engine.closeCalls += 1;
-      if (script.closeThrows) throw new Error('engine finalization failed');
       const answer = script.close ? script.close(engine) : null;
       return { closedSegments: [], diagnostics: [], ...(answer || {}) };
     },
@@ -182,7 +181,6 @@ function build(over = {}) {
 const appendFrame = (batches = [], over = {}) => ({ transition: 'append', batches, sourceObserved: false, captureMode: 'live', ...over });
 const replaceFrame = (locator, batches = [], over = {}) => ({ transition: 'replace', sourceLocator: locator, batches, sourceObserved: true, captureMode: 'live', ...over });
 const rewindFrame = (batches = [], over = {}) => ({ transition: 'rewind', batches, sourceObserved: true, captureMode: 'replay', ...over });
-const rotateFrame = (sessionId, locator, batches = [], over = {}) => ({ transition: 'rotate', sessionId, sourceLocator: locator, batches, sourceObserved: false, captureMode: 'live', ...over });
 
 // ── Construction ─────────────────────────────────────────────────────────────
 
@@ -232,65 +230,7 @@ describe('applyHarnessFrame', () => {
     assert.equal(watcher.getStatus().sourceLocator, null, 'the locator is the frame-less one it was');
   });
 
-  test('rotate creates its candidate before closing the old segment through the old Projection', () => {
-    const order = [];
-    const projections = [];
-    const watcher = build({
-      createEngine: () => makeEngine({ close: () => ({ closedSegments: [closedSegment()] }) }),
-      createMeasurementProjection: (locator) => {
-        order.push(`create:${locator}`);
-        const p = makeProjection(locator, { finish: () => { order.push(`finish:${locator}`); return {}; } });
-        projections.push(p);
-        return p;
-      },
-    });
-    order.length = 0;
-    watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/rotated.jsonl', [[{ type: 'text', tag: 'after' }]]));
-    assert.deepEqual(order, ['create:/t/rotated.jsonl', 'finish:null'],
-      'the candidate exists before the old Projection finishes the closing segment');
-    assert.deepEqual(projections[1].seen.map(o => o.tag), ['after'], 'candidate batches land on the installed candidate');
-    // Without this the closing segment could go null and both assertions above would still hold, leaving a
-    // case that only re-covers the null path.
-    assert.equal(projections[0].finishes[0].closed?.segment, 0,
-      'the old Projection finished a real closing segment, so the artifact it derives is a present one');
-  });
-
-  test('rotate closes the old segment before changing session and locator', () => {
-    const seen = [];
-    const watcher = build({
-      sessionId: 'sid-old',
-      sourceLocator: '/t/old.jsonl',
-      createEngine: () => makeEngine({ close: () => ({ closedSegments: [closedSegment({ segment: 4 })] }) }),
-      store: (() => {
-        const store = makeStore();
-        const inner = store.archiveSegmentProfile.bind(store);
-        store.archiveSegmentProfile = (sessionId, segment, snapshot, paths) => { seen.push(sessionId); return inner(sessionId, segment, snapshot, paths); };
-        return store;
-      })(),
-    });
-    watcher.applyHarnessFrame(rotateFrame('sid-new', '/t/new.jsonl'));
-    assert.deepEqual(seen, ['sid-old'], 'the dying segment is archived under the old session id');
-    assert.equal(watcher.getStatus().sourceLocator, '/t/new.jsonl');
-  });
-
-  test('failed rotate finalization discards the candidate, leaves the old session, locator and runtime intact and refuses the increments after it', () => {
-    const projections = [];
-    const watcher = build({
-      sessionId: 'sid-old',
-      sourceLocator: '/t/old.jsonl',
-      createEngine: () => makeEngine({ closeThrows: true }),
-      createMeasurementProjection: (locator) => { const p = makeProjection(locator); projections.push(p); return p; },
-    });
-    assert.throws(() => watcher.applyHarnessFrame(rotateFrame('sid-new', '/t/new.jsonl', [[{ type: 'text' }]])), /engine finalization failed/);
-    assert.equal(watcher.getStatus().sourceLocator, '/t/old.jsonl');
-    assert.equal(projections.length, 2, 'the candidate was created');
-    assert.deepEqual(projections[1].seen, [], 'the discarded candidate projected nothing');
-    // The old runtime still answers, and a frame that failed refuses the increments after it: a later append reaches no Projection.
-    assert.throws(() => watcher.applyHarnessFrame(appendFrame([[{ type: 'text', tag: 'later' }]])), /follows a frame that failed/);
-    assert.deepEqual(projections[0].seen, []);
-  });
-
-  test('successful epoch, rotate and explicit close each finish the closing segment once; an empty Engine result passes null', () => {
+  test('successful epoch and explicit close each finish the closing segment once; an empty Engine result passes null', () => {
     const epochProjection = [];
     const epoch = build({
       createEngine: () => makeEngine({ ingest: (records) => (records[0].type === 'epoch' ? { closedSegments: [closedSegment()] } : {}) }),
@@ -311,7 +251,7 @@ describe('applyHarnessFrame', () => {
     assert.equal(emptyProjection[0].finishes[0].closed, null, 'an empty Engine result passes null');
   });
 
-  test('successful replace, rewind and rotate increment streamRevision; append only on the first observed source', () => {
+  test('successful replace and rewind increment streamRevision; append only on the first observed source', () => {
     const watcher = build();
     const revision = () => watcher.readRateLampFrame(0).streamRevision;
     const start = revision();
@@ -325,8 +265,6 @@ describe('applyHarnessFrame', () => {
     assert.equal(revision(), start + 2);
     watcher.applyHarnessFrame(rewindFrame());
     assert.equal(revision(), start + 3);
-    watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl'));
-    assert.equal(revision(), start + 4);
   });
 
   // A rewind over an Engine whose samples read `before` until the rewind and `after` from it on, the count the frames state cutting what the Engine reads.
@@ -387,15 +325,13 @@ describe('applyHarnessFrame', () => {
 
   });
 
-  test('sourceObserved latches for append and replace and resets from the rotate frame', () => {
+  test('sourceObserved latches for append and replace', () => {
     const watcher = build({ createEngine: () => makeEngine({ status: { apiCalls: 0, rateLamp: { reliable: false, unavailableReason: 'insufficient_data' } } }) });
     assert.equal(watcher.getStatus().rateLamp.unavailableReason, 'no_transcript');
     watcher.applyHarnessFrame(appendFrame([], { sourceObserved: true }));
     assert.equal(watcher.getStatus().rateLamp.unavailableReason, 'insufficient_data');
     watcher.applyHarnessFrame(appendFrame([], { sourceObserved: false }));
     assert.equal(watcher.getStatus().rateLamp.unavailableReason, 'insufficient_data', 'the latch survives an unobserved append');
-    watcher.applyHarnessFrame(rotateFrame('sid-2', '/t/b.jsonl', [], { sourceObserved: false }));
-    assert.equal(watcher.getStatus().rateLamp.unavailableReason, 'no_transcript', 'rotate resets it from the frame');
   });
 
   test('sourceObserved true with zero batches changes no_transcript to insufficient_data', () => {
@@ -816,14 +752,13 @@ describe('score restoration across a replace frame', () => {
   const boundary = sourceEntryId => ({ type: 'epoch-boundary', sourceEntryId });
   const epochRecords = observation => (observation.type === 'epoch-boundary' ? { records: [{ type: 'epoch' }] } : null);
 
-  function rig({ segments = [], sessionId = 'sid-a', closeThrows = false, ingestThrows = false } = {}) {
+  function rig({ segments = [], sessionId = 'sid-a', ingestThrows = false } = {}) {
     const engines = [];
     const watcher = build({
       sessionId,
       createEngine: () => {
         const engine = makeEngine({
           status: { segment: segments[engines.length] ?? 0 },
-          closeThrows,
           close: held => { held.tiers = {}; },
           ingest: (records, held) => {
             if (records.some(record => record.type !== 'epoch')) return null;
@@ -914,36 +849,23 @@ describe('score restoration across a replace frame', () => {
     assert.equal(later.tierNow(), 'R');
   });
 
-  test('a rotate drops them, even to the session they were written in, and scores written after it are the new session\'s own', () => {
-    const { watcher, tierNow } = rig();
-    watcher.applyScores({ [KEY]: 'N' });
-    watcher.applyHarnessFrame(rotateFrame('sid-b', '/t/b.jsonl', [[boundary('c1')]]));
-    watcher.applyHarnessFrame(replayOf('c1'));
-    assert.equal(tierNow(), 'A', 'the other session\'s epoch began at the same entry and holds the same resource');
+  test('an automatic write is taken only into the epoch its anchor names: once a boundary has entered the next epoch it is dropped, and the user\'s own apply is not', () => {
+    const { watcher, engines, tierNow } = rig();
+    const anchor = watcher.epochAnchor();
+    assert.deepEqual(watcher.applyCalibration({ [KEY]: 'N' }, anchor), { changed: true, rejected: [] });
+    assert.equal(tierNow(), 'N');
 
-    const roundTrip = rig();
-    roundTrip.watcher.applyHarnessFrame(appendFrame([[boundary('c1')]]));
-    roundTrip.watcher.applyScores({ [KEY]: 'N' });
-    roundTrip.watcher.applyHarnessFrame(rotateFrame('sid-b', '/t/b.jsonl', [[boundary('c1')]]));
-    roundTrip.watcher.applyHarnessFrame(rotateFrame('sid-a', '/t/a.jsonl', [[boundary('c1')]]));
-    roundTrip.watcher.applyHarnessFrame(replayOf('c1'));
-    assert.equal(roundTrip.tierNow(), 'A', 'back in the first session, the epoch is a new one');
+    watcher.applyHarnessFrame(appendFrame([[boundary('50')]]));
+    assert.deepEqual(watcher.applyCalibration({ [KEY]: 'R' }, anchor), { changed: false, rejected: [], stale: true });
+    assert.deepEqual([engines.at(-1).scoreWrites.length, tierNow()], [1, 'A'], 'the stale write reached neither the Engine nor the tiers');
 
-    const own = rig({ segments: [3, 0] });
-    own.watcher.applyScores({ [KEY]: 'N' });
-    own.watcher.applyHarnessFrame(rotateFrame('sid-b', '/t/b.jsonl', [[boundary('c1')]]));
-    own.watcher.applyScores({ [KEY]: 'R' });
-    own.watcher.applyHarnessFrame(replayOf('c1'));
-    assert.equal(own.tierNow(), 'R', 'the new session\'s own scores survive the Engine\'s renumbering');
+    assert.deepEqual(watcher.applyScores({ [KEY]: 'S' }), { changed: true, rejected: [] });
+    assert.equal(tierNow(), 'S', 'the user\'s apply names no anchor and is taken');
+    assert.equal(watcher.applyCalibration({ [KEY]: 'N' }, watcher.epochAnchor()).changed, true, 'an anchor read in the open epoch is taken');
+    assert.equal(tierNow(), 'N');
   });
 
-  test('a rotate or an epoch whose application fails moves neither the identity nor the scores', () => {
-    const rotating = rig({ closeThrows: true });
-    rotating.watcher.applyScores({ [KEY]: 'N' });
-    assert.throws(() => rotating.watcher.applyHarnessFrame(rotateFrame('sid-b', '/t/b.jsonl')), /engine finalization failed/);
-    rotating.watcher.applyHarnessFrame(replaceFrame('/t/b.jsonl'));
-    assert.equal(rotating.tierNow(), 'N');
-
+  test('an epoch whose application fails moves neither the identity nor the scores', () => {
     const epoch = rig({ ingestThrows: true });
     epoch.watcher.applyScores({ [KEY]: 'N' });
     assert.throws(() => epoch.watcher.applyHarnessFrame(appendFrame([[boundary('50')]])), /engine ingest failed/);

@@ -11,6 +11,7 @@ import { composeWatcher } from '../dsh/src/composition.js';
 import { createReadGuard, READ_BLOCK_RECORD_TYPE } from '../dsh/src/read-guard.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
+import { createHandoffLog } from '../lib/harness/dsh/handoff-view.js';
 import { initStore, getStore, closeStoreGlobal } from '../lib/store.js';
 import {
   getLiveLedger, isEnospcPaused, _resetRateLampManagerForTest,
@@ -27,6 +28,9 @@ import {
 import { SURFACE_KIT } from './helpers/dsh-mode-kit.js';
 import { dshCallLog, editableTree, readResultText } from './helpers/attribution-fixtures.js';
 import { gatedPort } from './helpers/gated-port.js';
+import { recordingSession } from './helpers/dsh-fake-context.js';
+import { SCENARIOS, decisionsOf } from './helpers/handoff-scenarios.js';
+import { NATIVE } from './helpers/dsh-handoff-scenario-logs.js';
 import * as seals from './helpers/dsh-authored-seals.js';
 import { prepareSymbolGrammars } from '../lib/symbol-outline.js';
 
@@ -64,7 +68,7 @@ function fakeReader() {
 }
 
 // A table over `composeWatcher` and the temporary store, under the handed `modelNames` or the table's own default; `composed` keeps what each `compose` returned, by session id, and `adapt` may replace members of the composition before the table receives it.
-function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree, surfaceKit, sealReading, surfaceTrace } = {}) {
+function buildTable({ cacheTtlFor, modelNames, adapt = composition => composition, store = () => getStore(), symbols, workingTree, surfaceKit, sealReading, surfaceTrace, deliveredOf } = {}) {
   const reader = fakeReader();
   const composed = new Map();
   const table = createWatcherTable({
@@ -74,6 +78,7 @@ function buildTable({ cacheTtlFor, modelNames, adapt = composition => compositio
     ...(surfaceKit ? { surfaceKit } : {}),
     ...(sealReading ? { sealReading } : {}),
     ...(surfaceTrace ? { surfaceTrace } : {}),
+    ...(deliveredOf ? { deliveredOf } : {}),
     compose: ({ sessionId, cwd, cacheTtl, onSurface }) => {
       const composition = adapt(composeWatcher({
         sessionId, cwd, cacheTtl, store: store(), turnNotesRoot: join(dir, 'turn-notes'), readSession: reader.readSession, symbols, workingTree, surfaceKit, onSurface,
@@ -1029,6 +1034,7 @@ test('the snapshot merge makes the index ready before the model-name warm-up has
   assert.deepEqual(names.calls, [[PROVIDER, MODEL]]);
   assert.deepEqual(table.get('s-warming'), { state: 'bootstrapping' }, 'the measurement is still waiting for the names');
   assert.deepEqual(table.eventFacts('s-warming'), factsOf(log));
+  assert.notEqual(table.handoffView(recordingSession({ id: 's-warming', events: log })), null, 'the handoff view is read as the index is');
   names.fulfil(PROVIDER, MODEL, MODEL_NAME);
   await settled();
   assert.equal(table.get('s-warming').state, 'live');
@@ -1079,6 +1085,126 @@ test('a disposed entry drops its index, whether it was live or still bootstrappi
   reader.settle('s-gone-early', log.slice(0, FIRST_STEP_END + 1));
   await settled();
   assert.equal(table.eventFacts('s-gone-early'), null);
+});
+
+// ── The handoff view ────────────────────────────────────────────────────────────────────────────────────────
+
+// The observations the handoff view of a whole log holds: the log read at once.
+const observationsOf = log => createHandoffLog(log).observations();
+
+test('the handoff view is read where the event index is: not before the snapshot, not for a rejected one, still after the measurement failed, and not after disposal', async (t) => {
+  captureStderr(t);
+  const log = reusedCallIdAcrossSteps();
+  const failing = new Set();
+  const { table, reader } = buildTable({
+    adapt: (composition, sessionId) => {
+      const { watcher } = composition;
+      const apply = watcher.prepareHarnessFrame.bind(watcher);
+      watcher.prepareHarnessFrame = (frame) => {
+        if (failing.delete(sessionId)) throw new Error('frame broke');
+        return apply(frame);
+      };
+      return composition;
+    },
+  });
+  const viewOf = sessionId => table.handoffView(recordingSession({ id: sessionId, events: log }));
+  const readsWhereIndexReads = sessionId => assert.equal(viewOf(sessionId) === null, table.eventFacts(sessionId) === null, sessionId);
+  assert.equal(viewOf('s-lacking'), null, 'a session the table lacks');
+
+  table.ensure(sessionOf('s-view'));
+  for (const event of log.slice(FIRST_STEP_END - 1)) table.feed('s-view', event);
+  assert.equal(viewOf('s-view'), null, 'fed events alone do not make the view ready');
+  readsWhereIndexReads('s-view');
+  reader.settle('s-view', log.slice(0, FIRST_STEP_END + 1));
+  await settled();
+  assert.notEqual(viewOf('s-view'), null);
+  readsWhereIndexReads('s-view');
+
+  table.ensure(sessionOf('s-view-failed'));
+  reader.settle('s-view-failed', log.slice(0, FIRST_STEP_END + 1));
+  await settled();
+  table.feed('s-view-failed', log[FIRST_STEP_END + 1]);
+  failing.add('s-view-failed');
+  table.feed('s-view-failed', log[FIRST_STEP_END + 2]);
+  assert.equal(table.get('s-view-failed').state, 'failed');
+  for (const event of log.slice(FIRST_STEP_END + 3)) table.feed('s-view-failed', event);
+  assert.deepEqual(viewOf('s-view-failed').observations, observationsOf(log), 'a failed entry still takes the events');
+  readsWhereIndexReads('s-view-failed');
+
+  table.ensure(sessionOf('s-view-rejected'));
+  reader.reject('s-view-rejected', new Error('snapshot unavailable'));
+  await settled();
+  for (const event of log) table.feed('s-view-rejected', event);
+  assert.equal(viewOf('s-view-rejected'), null);
+  readsWhereIndexReads('s-view-rejected');
+
+  table.dispose('s-view');
+  assert.equal(viewOf('s-view'), null);
+  readsWhereIndexReads('s-view');
+});
+
+test('the handoff view of an entry whose snapshot arrived behind events fed before it is the view of the whole log, at the surface and the boundary of the session it is asked for', async () => {
+  const log = reusedCallIdAcrossSteps();
+  const { table, reader } = buildTable();
+  table.ensure(sessionOf('s-handoff-view'));
+  for (const event of log.slice(FIRST_STEP_END - 1)) table.feed('s-handoff-view', event);
+  reader.settle('s-handoff-view', log.slice(0, FIRST_STEP_END + 1));
+  await settled();
+
+  const session = recordingSession({ id: 's-handoff-view', events: log, inheritedEventCount: 2 });
+  const view = table.handoffView(session);
+  assert.deepEqual(view.observations, observationsOf(log));
+  assert.deepEqual(view.source, { sessionId: 's-handoff-view' });
+  assert.deepEqual(view.nodes, [...session.surface.nodes]);
+  assert.deepEqual([1, 2, 3].map(seq => view.isOwn(seq)), [false, true, true]);
+});
+
+test('an entry fed event by event reads the handoff view of an entry read at once, its observations, surface order and own boundary alike, at every cut after the first step\'s end', async (t) => {
+  captureStderr(t);
+  const base = reusedCallIdAcrossSteps();
+  // The carrier at seq 11 stands where the assistant message it seals stood, so from there the surface's order is not the seqs' order.
+  const log = sessionLog([...base.slice(0, 11), innerSealCarrier({ sourceEventSeqs: [3] }), ...base.slice(11)]);
+  const { table, reader } = buildTable();
+  const sessionAt = (sessionId, cut) => recordingSession({ id: sessionId, events: log.slice(0, cut), inheritedEventCount: 2 });
+  const ownOf = (view, cut) => log.slice(0, cut).map(({ seq }) => view.isOwn(seq));
+  for (let cut = FIRST_STEP_END + 1; cut <= log.length; cut += 1) {
+    const [live, cold] = [`s-live-${cut}`, `s-cold-${cut}`];
+    table.ensure(sessionOf(live));
+    reader.settle(live, log.slice(0, FIRST_STEP_END + 1));
+    table.ensure(sessionOf(cold));
+    reader.settle(cold, log.slice(0, cut));
+    await settled();
+    for (const event of log.slice(FIRST_STEP_END + 1, cut)) table.feed(live, event);
+    const [liveView, coldView] = [live, cold].map(sessionId => table.handoffView(sessionAt(sessionId, cut)));
+    assert.notEqual(liveView, null);
+    assert.deepEqual(liveView.observations, coldView.observations, `observations at cut ${cut}`);
+    assert.deepEqual(liveView.nodes, coldView.nodes, `surface order at cut ${cut}`);
+    assert.deepEqual(ownOf(liveView, cut), ownOf(coldView, cut), `own boundary at cut ${cut}`);
+  }
+  const last = table.handoffView(sessionAt(`s-live-${log.length}`, log.length));
+  assert.deepEqual(last.nodes, [1, 11, 5, 8, 10], 'the surface is in the model\'s order, the carrier ahead of the older tool result');
+  assert.deepEqual(ownOf(last, log.length).slice(0, 4), [false, false, true, true], 'the first two events are inherited');
+});
+
+test('each session\'s entry holds the facts of its own log: events fed to two sessions alternately, the one session\'s handoff view is the log read at once of its own events and the handoff ready in one is none of the other\'s', async (t) => {
+  captureStderr(t);
+  const lastExpect = id => SCENARIOS.find(scenario => scenario.id === id).checkpoints.at(-1).expect;
+  const logs = { 's-main': NATIVE['no-reminder'](), 's-sub': NATIVE['ready-refuses-tools']() };
+  const { table, reader } = buildTable({ deliveredOf: () => false });
+  for (const [sessionId, log] of Object.entries(logs)) {
+    table.ensure(sessionOf(sessionId));
+    reader.settle(sessionId, log.slice(0, 1));
+  }
+  await settled();
+  const longest = Math.max(...Object.values(logs).map(log => log.length));
+  for (let at = 1; at < longest; at += 1) {
+    for (const sessionId of ['s-sub', 's-main']) if (at < logs[sessionId].length) table.feed(sessionId, logs[sessionId][at]);
+  }
+  for (const [sessionId, scenarioId] of [['s-main', 'no-reminder'], ['s-sub', 'ready-refuses-tools']]) {
+    const view = table.handoffView(recordingSession({ id: sessionId, events: logs[sessionId] }));
+    assert.deepEqual(view.observations, observationsOf(logs[sessionId]), `${sessionId} holds the observations of its own log`);
+    assert.deepEqual(decisionsOf(view), lastExpect(scenarioId), sessionId);
+  }
 });
 
 // ── The surface before a cut ─────────────────────────────────────────────────────────────────────────────────

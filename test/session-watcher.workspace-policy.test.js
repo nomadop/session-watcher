@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { createMeasurementEngine } from '../lib/measurement/engine.js';
 import { createClaudeCodeMeasurementProjection } from '../lib/harness/claude-code/measurement-projection.js';
-import { readClaudeCodeRows, createClaudeCodeObservationReducer } from '../lib/harness/claude-code/transcript-observation.js';
+import {
+  readClaudeCodeRows, createClaudeCodeObservationReducer, measurementBatchesOf,
+} from '../lib/harness/claude-code/transcript-observation.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
 import {
   ts, chain, usage, userMessage, assistantToolUse, assistantObservation, toolResult, compactSummary,
@@ -41,7 +43,7 @@ function makeFeeder() {
     const buffer = Buffer.from(linked.map(entry => JSON.stringify(entry) + '\n').join(''));
     const read = readClaudeCodeRows(buffer, { sourceOrdinal: ordinal, atEof: true });
     ordinal = read.nextSourceOrdinal;
-    return reducer.append(read.rows).batches;
+    return measurementBatchesOf(reducer.append(read.rows).batches);
   };
 }
 
@@ -135,7 +137,7 @@ describe('scores beside the path they name', () => {
     assert.equal(tierOf('/repo/src/keep.js'), 'R');
   });
 
-  test('an append retains the scores while an epoch, an explicit close and a rotate clear them', () => {
+  test('an append retains the scores while an epoch and an explicit close clear them', () => {
     const tierOf = (watcher, path) => watcher.getBucketData().paths.find(p => p.path === path)?.tier ?? null;
     // Each case gets its own watcher AND its own reducer: the scores are epoch-local, so the seeded
     // state has to be reachable independently in every one of them.
@@ -164,9 +166,5 @@ describe('scores beside the path they name', () => {
     const closed = seeded();
     closed.watcher.closeCurrentSegment();
     assert.equal(tierOf(closed.watcher, '/repo/src/kept.js'), null, 'an explicit close cleared it');
-
-    const rotated = seeded();
-    rotated.watcher.applyHarnessFrame({ transition: 'rotate', sessionId: 'sid-2', sourceLocator: '/t/rotated.jsonl', batches: [], sourceObserved: false, captureMode: 'live' });
-    assert.equal(tierOf(rotated.watcher, '/repo/src/kept.js'), null, 'a rotation cleared it through the Engine finalizer');
   });
 });

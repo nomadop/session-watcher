@@ -64,7 +64,7 @@ async function rigOf(options = {}) {
     summary,
     ...options,
   });
-  const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+  const { appendPluginRecord } = await fromCheckout('packages/core/session-store/lib/index.js');
   const plant = session => appendPluginRecord(session, WALLET_RECORD, { v: 1, epoch: 0, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
   writeFileSync(KEPT, Array.from({ length: KEPT_LINES }, (_, index) => `kept line ${index + 1}`).join('\n') + '\n');
   writeFileSync(LATE, Array.from({ length: 6 }, (_, index) => `late line ${index + 1}`).join('\n') + '\n');

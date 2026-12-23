@@ -116,7 +116,7 @@ test('a profile written through the Settings service under the namespace the rep
   runShippedScenario(t, 'loader-settings-write', CHECKOUT, PI_AI);
 });
 
-test('the replacement entry owes a request what the original adapter does besides its body: the request-headers contributors see its purpose and session, and a route naming a credential that is not stored fails before any request leaves with the same failure', SHIPPED, (t) => {
+test('the replacement entry owes a request what the original adapter does besides its body: the request-headers contributors see its purpose and session, and a route naming a credential that is not stored, one stored blank and one stored with an illegal character each fail before any request leaves with the same failure, the environment\'s own key left unused', SHIPPED, (t) => {
   runShippedScenario(t, 'headers-and-credentials', CHECKOUT, PI_AI);
 });
 

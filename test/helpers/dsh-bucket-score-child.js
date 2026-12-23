@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { BUCKET_SCORE_INTERVAL_CALLS } from '../../dsh/src/bucket-score.js';
+import { BUCKET_SCORE_INTERVAL_CALLS } from '../../lib/auto-handoff/calibration.js';
 import { renderResourceList } from '../../lib/resource-list.js';
 import { mountShippedLoop, settled, turnOf, untilLive } from './dsh-shipped-loop.js';
 
@@ -41,7 +41,7 @@ const SCENARIOS = {
     const mount = settings => mountShippedLoop({ tools: true, skills: true, persistence: true, settings, reply, score: () => 'null' });
 
     // The switch is off: the interval passes and no request is made.
-    let rig = await mount({});
+    let rig = await mount({ bucketScoreCalibration: false });
     const agent = await rig.harness.create(`calibration-${Date.now().toString(16)}`, ROUTE, { cwd: dir });
     const sessionId = agent.session.id;
     await untilLive(rig.call, sessionId);
@@ -421,7 +421,7 @@ const SCENARIOS = {
     ctx.on('agent/created', ({ agent }) => { created.set(agent.id, agent); });
     const activation = await ctx.subagents.startActivation({
       provider: 'spawn', label: 'chain', delivery: 'caller', signal: new AbortController().signal,
-      request: { parent, prompt: [{ type: 'text', text: `chain:${BUCKET_SCORE_INTERVAL_CALLS + 2}` }], signal: new AbortController().signal },
+      parent, prompt: [{ type: 'text', text: `chain:${BUCKET_SCORE_INTERVAL_CALLS + 2}` }],
     });
     await activation.result;
     const child = created.get(activation.childId);

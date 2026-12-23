@@ -7,9 +7,7 @@ import {
 } from '../../lib/wire.js';
 import { buildTurnBrowse } from '../../lib/turn-browse.js';
 import { createDshDialogueProjection } from '../../lib/harness/dsh/history-turn-rules.js';
-import { loadedTokenOf } from './handoff-text.js';
 import { forLoadedHandoff } from '../../lib/lineage.js';
-import { formatAge } from '../../lib/handoff-discovery.js';
 import {
   loadPricingOverride, savePricingOverride, deletePricingOverride, validatePricingInput, sanitizePresetId, NO_MODEL_MESSAGE,
 } from '../../lib/pricing-store.js';
@@ -76,12 +74,14 @@ export function createRpcHandler({
   piAiFailure = () => null, carrierCache = () => null, grammarSwitch = () => null,
 }) {
   // The turn browse shows user texts as the DSH Dialogue Adapter does.
-  const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+  const dialogueProjection = createDshDialogueProjection();
   // The policy is the one the watcher meters under, priced at the lifetime its entry declares.
-  function pricing({ cacheTtl }, model) {
-    return pricingResponse({
-      model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl), cacheTtl,
-    });
+  // The answer names the session that asked, which the dashboard's chip holds it against.
+  function pricing({ cacheTtl }, model, sessionId) {
+    return {
+      ...pricingResponse({ model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl), cacheTtl }),
+      session_id: sessionId,
+    };
   }
 
   // A read or a write names the epoch model; an epoch that has none yet, as a new session or a compact checkpoint leaves it, is refused.
@@ -98,11 +98,11 @@ export function createRpcHandler({
     }
   }
 
-  function writePricing(entry, write) {
+  function writePricing(entry, sessionId, write) {
     return atEpochModel(entry, (model) => {
       write(model);
       refreshLive();
-      return live(pricing(entry, model));
+      return live(pricing(entry, model, sessionId));
     });
   }
 
@@ -145,23 +145,19 @@ export function createRpcHandler({
       if (scenario.rejected) return failure('invalid_scores', scoreRejection(scenario.rejected).message);
       return live({ scenario });
     },
-    pricing: entry => atEpochModel(entry, model => live(pricing(entry, model))),
-    'pricing/save': (entry, { readPrice, writePrice, presetId }) => {
+    pricing: (entry, { sessionId }) => atEpochModel(entry, model => live(pricing(entry, model, sessionId))),
+    'pricing/save': (entry, { sessionId, readPrice, writePrice, presetId }) => {
       try {
         validatePricingInput({ readPrice, writePrice });
       } catch (error) {
         return failure('invalid_input', error.message);
       }
-      return writePricing(entry, model => savePricingOverride(model, { readPrice, writePrice, presetId: sanitizePresetId(presetId) }));
+      return writePricing(entry, sessionId, model => savePricingOverride(model, { readPrice, writePrice, presetId: sanitizePresetId(presetId) }));
     },
-    'pricing/delete': entry => writePricing(entry, deletePricingOverride),
+    'pricing/delete': (entry, { sessionId }) => writePricing(entry, sessionId, deletePricingOverride),
     // A Store failure rejects the call, which the carrier answers as a transport failure; no empty catalog stands in for it.
-    // The Host shapes each item's age, since the Client imports no `lib/`.
-    'handoff/list': ({ watcher }) => live({
-      items: watcher.listHandoffCandidates().map(({ loadToken, createdAt, nextTask, deliveredAt }) => ({
-        loadToken, age: formatAge(createdAt), nextTask, deliveredAt,
-      })),
-    }),
+    // Each item carries its age as text, since the Client imports no `lib/`.
+    'handoff/list': ({ watcher }) => live({ items: watcher.listHandoffCandidates() }),
   };
 
   // The selection answers synchronously from the call, so its lock check and append share one stretch; the read awaits, which no selection waits on.

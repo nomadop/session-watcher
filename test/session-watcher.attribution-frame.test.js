@@ -111,17 +111,15 @@ describe('which frames can write an attribution record', () => {
     ['append with no captureMode', { transition: 'append', captureMode: undefined }, false],
     ['replace claiming live', { transition: 'replace', captureMode: 'live', sourceLocator: '/t/b.jsonl' }, false],
     ['replace and replay', { transition: 'replace', captureMode: 'replay', sourceLocator: '/t/b.jsonl' }, false],
-    ['rotate', { transition: 'rotate', captureMode: 'live', sessionId: 'sid-b', sourceLocator: '/t/b.jsonl' }, false],
   ];
   for (const [name, over, writes] of FRAMES) {
-    const sessionId = over.transition === 'rotate' ? 'sid-b' : 'sid-a';
 
     test(`${name}: a miss matches the tree and asks the store${writes ? ' and keeps the record' : ' only'}`, () => {
       const { watcher, store, engine } = build();
       watcher.applyHarnessFrame(frame(['t1'], over));
 
       assert.deepEqual(store.calls.map(call => call.method), writes ? ['recall', 'remember'] : ['recall']);
-      assert.ok(store.calls.every(call => call.sessionId === sessionId && call.toolUseId === 't1'));
+      assert.ok(store.calls.every(call => call.sessionId === 'sid-a' && call.toolUseId === 't1'));
       assert.deepEqual(keysOf(engine), [MATCHED_KEYS], 'the call is attributed to the lines of the file either way');
       assert.deepEqual(store.recorded.map(kept => kept.toolUseId), writes ? ['t1'] : []);
       if (writes) {
@@ -134,7 +132,7 @@ describe('which frames can write an attribution record', () => {
       watcher.applyHarnessFrame(frame(['t1'], over));
 
       assert.deepEqual(store.calls.map(call => call.method), ['recall']);
-      assert.ok(store.calls.every(call => call.sessionId === sessionId && call.toolUseId === 't1'));
+      assert.ok(store.calls.every(call => call.sessionId === 'sid-a' && call.toolUseId === 't1'));
       assert.deepEqual(keysOf(engine), [[7]], 'the call is what the store says it was');
       assert.deepEqual(store.recorded, []);
     });
@@ -150,33 +148,13 @@ describe('where the record of a call stands among what the frame does', () => {
 });
 
 describe('the session a frame is bound to', () => {
-  test('a rotate binds its own batches and the live appends after it to the new session', () => {
-    const { watcher, store } = build();
-    watcher.applyHarnessFrame(frame(['t1']));
-    watcher.applyHarnessFrame(frame(['t2'], { transition: 'rotate', sessionId: 'sid-b', sourceLocator: '/t/b.jsonl' }));
-    watcher.applyHarnessFrame(frame(['t3']));
-
-    assert.deepEqual(store.calls, [
-      { method: 'recall', sessionId: 'sid-a', toolUseId: 't1' },
-      { method: 'remember', sessionId: 'sid-a', toolUseId: 't1' },
-      { method: 'recall', sessionId: 'sid-b', toolUseId: 't2' },
-      { method: 'recall', sessionId: 'sid-b', toolUseId: 't3' },
-      { method: 'remember', sessionId: 'sid-b', toolUseId: 't3' },
-    ]);
-  });
-
   for (const empty of [null, '']) {
-    test(`a watcher with session ${JSON.stringify(empty)} makes no store call until a rotate names one`, () => {
+    test(`a watcher with session ${JSON.stringify(empty)} makes no store call`, () => {
       const { watcher, store, engine } = build({ sessionId: empty });
       watcher.applyHarnessFrame(frame(['t1']));
 
       assert.deepEqual(store.calls, []);
       assert.deepEqual(keysOf(engine), [MATCHED_KEYS], 'the frame still ingests');
-
-      watcher.applyHarnessFrame(frame([], { transition: 'rotate', sessionId: 'sid-b', sourceLocator: '/t/b.jsonl' }));
-      watcher.applyHarnessFrame(frame(['t2']));
-      assert.deepEqual(store.calls.map(call => [call.method, call.sessionId]),
-        [['recall', 'sid-b'], ['remember', 'sid-b']]);
     });
   }
 });

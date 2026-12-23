@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { BUCKET_SCORE_INNER_INTERVAL_CALLS, clockReadingOf, createBucketScore } from '../dsh/src/bucket-score.js';
+import { BUCKET_SCORE_INNER_INTERVAL_CALLS, clockReadingOf } from '../lib/auto-handoff/calibration.js';
+import { createBucketScore } from '../dsh/src/bucket-score.js';
 import { composeWatcher } from '../dsh/src/composition.js';
 import { createWatcherTable } from '../dsh/src/watcher-table.js';
 import { closeStoreGlobal, getStore, initStore } from '../lib/store.js';
@@ -104,8 +105,8 @@ async function askedOver(plan) {
     enabled: () => true,
     innerModeOn: () => true,
     progressOf: sessionId => table.epochProgress(sessionId),
-    eventFacts: sessionId => table.eventFacts(sessionId),
-    sessionCall: async ({ start }) => { asked.push(start.score); return { outcome: 'applied', usage: null }; },
+    handoffView: target => table.handoffView(target),
+    auxCall: async ({ start }) => { asked.push(start.score); return { outcome: 'applied', usage: null }; },
     kit: { errorChain: String },
     publish: () => {},
   });

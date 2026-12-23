@@ -342,6 +342,47 @@ describe('output that a harness or a shell has reshaped', () => {
   });
 });
 
+describe('an input string that is a file', () => {
+  test('is the cue of that file whole, so a piece of its name cites no other file of that name', () => {
+    const lines = ['opens the ledger', 'prices each entry', 'closes the books'];
+    const text = `${lines.join('\n')}\n`;
+    const input = { file_path: 'my docs/guide notes.js' };
+    const output = lines.join('\n');
+    const result = run(attributionOver({ '/repo/my docs/guide notes.js': text, '/repo/notes.js': text }), { input, output });
+    assert.deepEqual(shapeOf(result), [['/repo/my docs/guide notes.js', 'output', lines.map((line, k) => [k + 1, 'aligned', line])]]);
+    assert.deepEqual(result.stats.candidates.observed, [1]);
+    assertConserved(result, { input, output });
+  });
+
+  test('is no cue where it has not the shape of a path, as a word without it is none', () => {
+    const lines = ['FROM the base image', 'COPY the library tree', 'RUN the server build'];
+    const text = `${lines.join('\n')}\n`;
+    const result = run(attributionOver({ '/repo/Dockerfile': text, '/repo/LICENSE': text }), {
+      input: { pattern: 'LICENSE', path: 'Dockerfile' }, output: lines.join('\n'),
+    });
+    assert.deepEqual(result.matches, []);
+    assert.deepEqual(result.stats.candidates.observed, [0]);
+  });
+
+  test('is read whole though it starts like a `cd`, and no piece of it cites a file', () => {
+    const lines = ['opens the ledger', 'prices each entry', 'closes the books'];
+    const text = `${lines.join('\n')}\n`;
+    const result = run(attributionOver({ '/repo/cd docs/x.js': text, '/repo/docs/x.js': text }), {
+      input: { file_path: 'cd docs/x.js' }, output: lines.join('\n'),
+    });
+    assert.deepEqual(shapeOf(result), [['/repo/cd docs/x.js', 'output', lines.map((line, k) => [k + 1, 'aligned', line])]]);
+  });
+
+  test('is read word by word where it holds a `..` segment, since folding it would drop the words before', () => {
+    const first = ['opens the first ledger', 'prices each first entry'];
+    const second = ['opens the second ledger', 'prices each second entry'];
+    const result = run(attributionOver({ '/repo/a.js': `${first.join('\n')}\n`, '/repo/b.js': `${second.join('\n')}\n` }), {
+      input: { command: 'cat a.js lib/../b.js' }, output: [...first, ...second].join('\n'),
+    });
+    assert.deepEqual(result.matches.map(({ resourceKey }) => resourceKey), ['/repo/a.js', '/repo/b.js']);
+  });
+});
+
 describe('a command that changes directory', () => {
   // Every file holds lines of its own, so the key an attribution gets says which of them the call read.
   const linesOf = tag => ['opens the ledger', 'prices each entry', 'closes the books'].map(line => `${tag} ${line}`);
@@ -400,6 +441,14 @@ describe('a command that changes directory', () => {
       assertConserved(result, { input, output });
     });
   }
+
+  test('a command that would name a file as a whole, its `..` folded, is still read as the shell reads it', () => {
+    const copies = attributionOver({ '/repo/same.txt': fileText('same'), '/repo/sub/same.txt': fileText('same'), '/repo/sub/folder/keep.txt': 'kept\n' });
+    const input = { command: 'cd sub && cat folder/../same.txt' };
+    const output = linesOf('same').join('\n');
+    const result = run(copies, { input, output });
+    assert.deepEqual(shapeOf(result), [['/repo/sub/same.txt', 'output', alignedLines('same')]]);
+  });
 
   test('`(cd a && cat x.txt); cat y.txt` reads the first file under a and the second under the session directory', () => {
     const input = { command: '(cd a && cat x.txt); cat y.txt' };

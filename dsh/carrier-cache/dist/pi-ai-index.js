@@ -79,6 +79,12 @@ var CACHE_CONTROL_FORMAT_GATE = {
   anthropic: true
 };
 var CACHE_CONTROL_FORMATS = Object.keys(CACHE_CONTROL_FORMAT_GATE);
+var PROMPT_CACHE_KEY_MODE_GATE = {
+  auto: true,
+  enabled: true,
+  disabled: true
+};
+var PROMPT_CACHE_KEY_MODES = Object.keys(PROMPT_CACHE_KEY_MODE_GATE);
 var CHAT_TEMPLATE_VAR_GATE = {
   "thinking.enabled": true,
   "thinking.effort": true,
@@ -114,6 +120,8 @@ var COMPLETIONS_COMPAT_GATE = {
   maxTokensField: "offer",
   requiresToolResultName: "offer",
   requiresAssistantAfterToolResult: "offer",
+  requiresNonNullAssistantContent: "offer",
+  requiresToolsWithToolHistory: "offer",
   requiresThinkingAsText: "offer",
   requiresReasoningContentOnAssistantMessages: "offer",
   thinkingFormat: "offer",
@@ -124,6 +132,7 @@ var COMPLETIONS_COMPAT_GATE = {
   vllmPriority: "offer",
   supportsStrictMode: "offer",
   cacheControlFormat: "offer",
+  promptCacheKeyMode: "offer",
   supportsLongCacheRetention: "offer",
   openRouterRouting: "withhold",
   vercelGatewayRouting: "withhold",
@@ -138,6 +147,7 @@ var RESPONSES_COMPAT_GATE = {
   supportsDeveloperRole: "offer",
   supportsMaxOutputTokens: "offer",
   supportsStrictMode: "offer",
+  promptCacheKeyMode: "offer",
   supportsLongCacheRetention: "offer",
   sessionAffinityFormat: "withhold",
   supportsOpenAIGrammarTools: "withhold",
@@ -159,18 +169,24 @@ var ANTHROPIC_COMPAT_GATE = {
   forceAdaptiveThinking: "offer",
   allowEmptySignature: "offer",
   supportsStrictTools: "offer",
+  supportsMessageThreads: "offer",
+  supportsMidConvoSystemMessages: "offer",
+  supportsMidConvoToolChanges: "offer",
   sendSessionAffinityHeaders: "withhold",
   sessionAffinityFormat: "withhold",
-  supportsMidConvoSystemMessages: "withhold",
-  supportsMidConvoToolChanges: "withhold",
   supportsMidConvoEffort: "withhold",
   allowedFallbackModels: "withhold"
 };
 var BEDROCK_COMPAT_GATE = {
-  supportsStrictMode: "offer"
+  supportsStrictMode: "offer",
+  supportsReasoningReplay: "withhold"
 };
 var MISTRAL_COMPAT_GATE = {
+  supportsStrictMode: "offer",
   supportsMidConvoSystemMessages: "withhold"
+};
+var GOOGLE_COMPAT_GATE = {
+  supportsStrictMode: "offer"
 };
 var COMPAT_GATES = {
   "mistral-conversations": MISTRAL_COMPAT_GATE,
@@ -179,7 +195,9 @@ var COMPAT_GATES = {
   "azure-openai-responses": RESPONSES_COMPAT_GATE,
   "openai-codex-responses": RESPONSES_COMPAT_GATE,
   "anthropic-messages": ANTHROPIC_COMPAT_GATE,
-  "bedrock-converse-stream": BEDROCK_COMPAT_GATE
+  "bedrock-converse-stream": BEDROCK_COMPAT_GATE,
+  "google-generative-ai": GOOGLE_COMPAT_GATE,
+  "google-vertex": GOOGLE_COMPAT_GATE
 };
 function compatGate(api) {
   return COMPAT_GATES[api];
@@ -321,7 +339,10 @@ function resolveRouteModels(request, validation = "strict") {
     const base = defaults.get(entry.id);
     const api = request.api ?? base?.api ?? routeApi;
     if (api === void 0) {
-      invalid(provider, `model "${entry.id}" needs an api; the installed catalog does not describe it, so set the route's api to the wire protocol its endpoint speaks`);
+      if (defaults.size === 0) {
+        invalid(provider, `model "${entry.id}" needs an api; the installed catalog does not describe it, so set the route's api to the wire protocol its endpoint speaks`);
+      }
+      invalid(provider, `cannot serve model "${entry.id}"; the installed catalog does not list it, and this provider's models use more than one API protocol, so its protocol cannot be inferred; add the model through a custom model API instead`);
     }
     const baseUrl = request.baseURL ?? base?.baseUrl ?? providerBaseUrl;
     if (baseUrl === void 0) {
@@ -379,6 +400,7 @@ function resolveRouteModels(request, validation = "strict") {
 
 // dsh/vendor/dsh-llm-pi-ai/src/provider.ts
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
+import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 
@@ -405,7 +427,8 @@ function createProvider(input) {
 var PROTOCOLS = {
   "openai-completions": openAICompletionsApi,
   "openai-responses": openAIResponsesApi,
-  "anthropic-messages": anthropicMessagesApi
+  "anthropic-messages": anthropicMessagesApi,
+  "google-generative-ai": googleGenerativeAIApi
 };
 function supportedProtocols() {
   return Object.keys(PROTOCOLS);
@@ -462,6 +485,7 @@ var DEFAULT_STREAM_IDLE_TIMEOUT_MS = 3e5;
 var DEFAULT_MAX_REQUEST_IMAGE_BYTES = 20 * 1024 * 1024;
 var DEFAULT_MAX_REQUEST_IMAGES = 50;
 var DEFAULT_IMAGE_OFFLOAD_COUNT_QUANTUM = 10;
+var DEFAULT_REQUEST_IMAGE_BUDGET_COUNT = 20;
 var DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET = 2048 * 2048;
 var DEFAULT_REQUEST_IMAGE_MAX_BYTES = 1024 * 1024;
 var DEFAULT_CONTEXT_WINDOW = 1e6;
@@ -492,6 +516,8 @@ var compatProfile = z.object({
   maxTokensField: z.union(MAX_TOKENS_FIELDS),
   requiresToolResultName: z.boolean(),
   requiresAssistantAfterToolResult: z.boolean(),
+  requiresNonNullAssistantContent: z.boolean(),
+  requiresToolsWithToolHistory: z.boolean(),
   requiresThinkingAsText: z.boolean(),
   requiresReasoningContentOnAssistantMessages: z.boolean(),
   thinkingFormat: z.union(SUPPORTED_THINKING_FORMATS),
@@ -503,6 +529,7 @@ var compatProfile = z.object({
   supportsMaxOutputTokens: z.boolean(),
   supportsStrictMode: z.boolean(),
   cacheControlFormat: z.union(CACHE_CONTROL_FORMATS),
+  promptCacheKeyMode: z.union(PROMPT_CACHE_KEY_MODES),
   supportsLongCacheRetention: z.boolean(),
   supportsExplicitPromptCacheMode: z.boolean(),
   supportsEagerToolInputStreaming: z.boolean(),
@@ -510,7 +537,10 @@ var compatProfile = z.object({
   supportsTemperature: z.boolean(),
   forceAdaptiveThinking: z.boolean(),
   allowEmptySignature: z.boolean(),
-  supportsStrictTools: z.boolean()
+  supportsStrictTools: z.boolean(),
+  supportsMessageThreads: z.boolean(),
+  supportsMidConvoSystemMessages: z.boolean(),
+  supportsMidConvoToolChanges: z.boolean()
 });
 var reasoningEfforts = z.dict(
   z.union([z.string(), z.const(null)]),
@@ -557,12 +587,19 @@ var profile = z.object({
   maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES),
   maxRequestImages: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGES),
   imageOffloadCountQuantum: z.number().step(1).min(1),
+  requestImageBudgetCount: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_REQUEST_IMAGE_BUDGET_COUNT),
   requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET),
-  requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES),
+  requestImageMaxDimension: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+  requestImageMaxBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   retryPolicy: RetryPolicySchema
 });
 var Config = z.object({
   providers: z.dict(profile).default({}).volatile()
+});
+var profileFields = profile.dict;
+var ProviderConfig = z.object({
+  provider: z.string().required(),
+  ...Object.fromEntries(Object.entries(profileFields).map(([field, schema]) => [field, schema.volatile()]))
 });
 function assertServiceable(config, previous) {
   const changed = Object.fromEntries(Object.entries(config.providers ?? {}).filter(([provider, profile2]) => !deepEqualJson(profile2, previous?.providers?.[provider])));
@@ -598,6 +635,12 @@ function resolveProfiles(providers, validation = "strict") {
   const resolved = /* @__PURE__ */ new Map();
   for (const [provider, source] of entries) {
     rejectRemovedFields(provider, source);
+    if ("imageTargetBytes" in source) {
+      throw new Error("llm-pi-ai: imageTargetBytes is not configurable; pi uses the effective per-image cap as the target");
+    }
+    if ("maxImageBytes" in source) {
+      throw new Error(`llm-pi-ai: provider "${provider}" must use requestImageMaxBytes to set the per-image cap; maxImageBytes is internal`);
+    }
     if (provider.length === 0) throw new Error("llm-pi-ai: provider names must be non-empty");
     if (source.baseURL !== void 0 && source.baseURL.length === 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" has an empty baseURL`);
@@ -613,8 +656,15 @@ function resolveProfiles(providers, validation = "strict") {
       );
     }
     const maxRequestImageBytes = source.maxRequestImageBytes ?? DEFAULT_MAX_REQUEST_IMAGE_BYTES;
-    if (!Number.isInteger(maxRequestImageBytes) || maxRequestImageBytes <= 0) {
+    if (!Number.isSafeInteger(maxRequestImageBytes) || maxRequestImageBytes <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImageBytes must be a positive integer`);
+    }
+    const requestImageBudgetCount = source.requestImageBudgetCount ?? DEFAULT_REQUEST_IMAGE_BUDGET_COUNT;
+    if (!Number.isSafeInteger(requestImageBudgetCount) || requestImageBudgetCount <= 0) {
+      throw new Error(`llm-pi-ai: provider "${provider}" requestImageBudgetCount must be a positive safe integer`);
+    }
+    if (requestImageBudgetCount > Math.floor(maxRequestImageBytes / 4)) {
+      throw new Error(`llm-pi-ai: provider "${provider}" maxRequestImageBytes must allow four base64 bytes per requestImageBudgetCount`);
     }
     const maxRequestImages = source.maxRequestImages ?? DEFAULT_MAX_REQUEST_IMAGES;
     if (!Number.isSafeInteger(maxRequestImages) || maxRequestImages <= 0) {
@@ -628,9 +678,11 @@ function resolveProfiles(providers, validation = "strict") {
     if (!Number.isSafeInteger(requestImagePixelBudget) || requestImagePixelBudget <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" requestImagePixelBudget must be a positive safe integer`);
     }
-    const requestImageMaxBytes = source.requestImageMaxBytes ?? DEFAULT_REQUEST_IMAGE_MAX_BYTES;
-    if (!Number.isSafeInteger(requestImageMaxBytes) || requestImageMaxBytes <= 0) {
-      throw new Error(`llm-pi-ai: provider "${provider}" requestImageMaxBytes must be a positive safe integer`);
+    for (const field of ["requestImageMaxDimension", "requestImageMaxBytes"]) {
+      const value = source[field];
+      if (value !== void 0 && (!Number.isSafeInteger(value) || value <= 0)) {
+        throw new Error(`llm-pi-ai: provider "${provider}" ${field} must be a positive safe integer`);
+      }
     }
     const defaultInput = [...source.defaultInput ?? DEFAULT_INPUT];
     if (defaultInput.length === 0) {
@@ -665,9 +717,10 @@ function resolveProfiles(providers, validation = "strict") {
       if (validation === "strict" || !(error instanceof PiAiCatalogError)) throw error;
       catalogError ??= error.message;
     }
-    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, ...rest } = source;
+    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source;
     resolved.set(provider, {
       ...rest,
+      ...requestImageMaxBytes === void 0 ? {} : { maxImageBytes: requestImageMaxBytes },
       provider,
       displayName,
       ...apiKeyEnv === void 0 ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
@@ -676,7 +729,7 @@ function resolveProfiles(providers, validation = "strict") {
       maxRequestImages,
       imageOffloadCountQuantum,
       requestImagePixelBudget,
-      requestImageMaxBytes,
+      requestImageBudgetCount,
       retryPolicy: resolveRetryPolicy(retryPolicy, `llm-pi-ai: provider "${provider}" retryPolicy`),
       ...rest.headers === void 0 ? {} : { headers: { ...rest.headers } },
       ...rest.thinkingBudgets === void 0 ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
@@ -691,7 +744,8 @@ function resolveProfiles(providers, validation = "strict") {
 
 // dsh/vendor/dsh-llm-pi-ai/src/index.ts
 import { launchEnvironmentOf as launchEnvironmentOf2 } from "@deepseek-ai/dsh-launch-environment";
-import { assertUsableApiKey, LlmError as LlmError3, resolveImageAttachmentAccess } from "@deepseek-ai/dsh-llm";
+import { normalizeApiKey as normalizeApiKey2 } from "@deepseek-ai/dsh-credentials";
+import { INVALID_CREDENTIAL_CODE as INVALID_CREDENTIAL_CODE2, LlmError as LlmError3, resolveImageAttachmentAccess } from "@deepseek-ai/dsh-llm";
 import { deepEqualJson as deepEqualJson2 } from "@deepseek-ai/dsh-util-values";
 import { PiAiAdapter } from "@deepseek-ai/dsh-llm-pi-ai";
 
@@ -820,15 +874,18 @@ function authContextFrom(ctx) {
 }
 
 // dsh/vendor/dsh-llm-pi-ai/src/discovery.ts
-import { INVALID_CREDENTIAL_CODE, LlmError as LlmError2, normalizeApiKey } from "@deepseek-ai/dsh-llm";
+import { normalizeApiKey } from "@deepseek-ai/dsh-credentials";
+import { INVALID_CREDENTIAL_CODE, LlmError as LlmError2 } from "@deepseek-ai/dsh-llm";
 import { attributionHeaders } from "@deepseek-ai/dsh-llm";
 var LISTABLE_PROTOCOLS = /* @__PURE__ */ new Set([
   "anthropic-messages",
+  "google-generative-ai",
   "openai-completions",
   "openai-responses"
 ]);
 var ANTHROPIC_VERSION = "2023-06-01";
 var ANTHROPIC_MODEL_LIMIT = 1e3;
+var GEMINI_MODEL_LIMIT = 1e3;
 var MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 function capacity(...candidates) {
   for (const candidate of candidates) {
@@ -844,6 +901,7 @@ function label(...candidates) {
 }
 function listingUrl(baseURL, api) {
   const base = baseURL.replace(/\/+$/, "");
+  if (api === "google-generative-ai") return `${base}/models?pageSize=${String(GEMINI_MODEL_LIMIT)}`;
   if (api !== "anthropic-messages") return `${base}/models`;
   const root = base.endsWith("/v1") ? base.slice(0, -3) : base;
   return `${root}/v1/models?limit=${String(ANTHROPIC_MODEL_LIMIT)}`;
@@ -926,6 +984,32 @@ function readListing(body) {
   }
   return models;
 }
+function readGeminiListing(body) {
+  const listed = body?.models;
+  if (!Array.isArray(listed)) {
+    throw new LlmError2(
+      `the endpoint's model listing has no "models" array; enter this provider's models by hand`,
+      "DISCOVERY_FAILED"
+    );
+  }
+  const models = [];
+  for (const raw of listed) {
+    const entry = raw;
+    const methods = entry?.supportedGenerationMethods;
+    if (Array.isArray(methods) && !methods.includes("generateContent")) continue;
+    const id = label(entry?.name)?.replace(/^models\//, "");
+    if (id === void 0 || id.length === 0) continue;
+    const contextWindow = capacity(entry?.inputTokenLimit);
+    const maxTokens = capacity(entry?.outputTokenLimit);
+    models.push({
+      id,
+      name: label(entry?.displayName) ?? id,
+      ...contextWindow === void 0 ? {} : { contextWindow },
+      ...maxTokens === void 0 ? {} : { maxTokens }
+    });
+  }
+  return models;
+}
 function usableProbeKey(raw) {
   const checked = normalizeApiKey(raw);
   if (checked.ok) return checked.value;
@@ -971,6 +1055,8 @@ async function discoverModels(request, storedProfile) {
     if (api === "anthropic-messages") {
       headers.set("anthropic-version", ANTHROPIC_VERSION);
       if (apiKey !== void 0) headers.set("x-api-key", apiKey);
+    } else if (api === "google-generative-ai") {
+      if (apiKey !== void 0) headers.set("x-goog-api-key", apiKey);
     } else if (apiKey !== void 0) {
       headers.set("authorization", `Bearer ${apiKey}`);
     }
@@ -1007,7 +1093,7 @@ async function discoverModels(request, storedProfile) {
   } catch (error) {
     throw new LlmError2(`${url} did not answer with JSON`, "DISCOVERY_FAILED", { cause: error });
   }
-  return readListing(body);
+  return api === "google-generative-ai" ? readGeminiListing(body) : readListing(body);
 }
 
 // dsh/vendor/dsh-llm-pi-ai/src/login.ts
@@ -1131,9 +1217,10 @@ var PROVIDER_DATA = {
   "opencode": { env: ["OPENCODE_API_KEY"] },
   "opencode-go": { env: ["OPENCODE_API_KEY"] },
   "openrouter": { env: ["OPENROUTER_API_KEY"], defaultBaseURL: "https://openrouter.ai/api/v1" },
-  "qwen-token-plan": { env: ["QWEN_TOKEN_PLAN_API_KEY"], defaultBaseURL: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1" },
-  "qwen-token-plan-cn": { env: ["QWEN_TOKEN_PLAN_CN_API_KEY"], defaultBaseURL: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" },
-  "qwen-token-plan-individual": { env: ["QWEN_TOKEN_PLAN_API_KEY"], defaultBaseURL: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1" },
+  "qwen-token-plan": { env: ["QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"], defaultBaseURL: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1" },
+  "qwen-token-plan-cn": { env: ["QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"], defaultBaseURL: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1" },
+  "qwen-token-plan-individual": { env: ["QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"], defaultBaseURL: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1" },
+  "qwen-token-plan-individual-cn": { env: ["QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"], defaultBaseURL: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1" },
   "radius": { env: ["RADIUS_API_KEY"], defaultBaseURL: "https://radius.pi.dev/v1" },
   "together": { env: ["TOGETHER_API_KEY"], defaultBaseURL: "https://api.together.ai/v1" },
   "typesafe": { env: ["TYPESAFE_API_KEY"] },
@@ -1144,7 +1231,8 @@ var PROVIDER_DATA = {
   "xiaomi-token-plan-cn": { env: ["XIAOMI_TOKEN_PLAN_CN_API_KEY"], defaultBaseURL: "https://token-plan-cn.xiaomimimo.com/v1" },
   "xiaomi-token-plan-sgp": { env: ["XIAOMI_TOKEN_PLAN_SGP_API_KEY"], defaultBaseURL: "https://token-plan-sgp.xiaomimimo.com/v1" },
   "zai": { env: ["ZAI_API_KEY"], defaultBaseURL: "https://api.z.ai/api/coding/paas/v4" },
-  "zai-coding-cn": { env: ["ZAI_CODING_CN_API_KEY"], defaultBaseURL: "https://open.bigmodel.cn/api/coding/paas/v4" }
+  "zai-coding-cn": { env: ["ZAI_CODING_CN_API_KEY"], defaultBaseURL: "https://open.bigmodel.cn/api/coding/paas/v4" },
+  "google-ai-ultra": { env: [], defaultBaseURL: "https://generativelanguage.googleapis.com/v1beta" }
 };
 
 // dsh/vendor/dsh-llm-pi-ai/src/provider-data.ts
@@ -1217,7 +1305,15 @@ function bootstrap(ctx, config, decorateProfiles) {
     if (ref === void 0) return void 0;
     const credentials = ctx.get("credentials");
     const hit = credentials !== void 0 ? (await credentials.resolve(ref))?.value : launchEnvironmentOf2(ctx).get(ref)?.value;
-    if (hit !== void 0 && hit.length > 0) return assertUsableApiKey(hit, "llm-pi-ai", ref);
+    if (hit !== void 0 && hit.length > 0) {
+      const checked = normalizeApiKey2(hit);
+      if (checked.ok) return checked.value;
+      const defect = {
+        empty: `is blank; set ${ref} to the raw key (the web Models page writes it) or export it in the launching environment`,
+        illegalCharacters: `contains characters no HTTP header can carry; set ${ref} to the raw key alone (the web Models page writes it)`
+      };
+      throw new LlmError3(`llm-pi-ai: the API key resolved from ${ref} ${defect[checked.reason]}`, INVALID_CREDENTIAL_CODE2);
+    }
     throw new LlmError3(
       `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${ref}, which is not set \u2014 store ${ref} through the credentials service (the web Models page writes it) or export it, and remove apiKeyEnv only if this provider should authenticate from pi-ai's own environment discovery`,
       "MISSING_CREDENTIAL"
@@ -1239,6 +1335,9 @@ function bootstrap(ctx, config, decorateProfiles) {
       ctx.logger.warn(
         `llm-pi-ai: unusable replay state on assistant history for route "${provider}/${model}"; sending that message as provider-neutral content (${reason})`
       );
+    },
+    onThinkingOmitted: ({ provider, model, count }) => {
+      ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`);
     }
   });
   ctx.inject(["authorization"], (authorized) => {

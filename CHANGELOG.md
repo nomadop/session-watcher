@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.14.0 (2026-12-23) — Claude Code hands off automatically, and DSH moves to 0.3.0
+
+### Before upgrading
+
+- **DSH 0.3.0-rc.1 or newer is required** — by the DSH plugin and the carrier cache companion (0.4.0). Stop the host, then upgrade the runtime together with the plugin and, where it is installed, the companion; a live package update does not cross the runtime boundary. [Updating an installed bundle](https://nomadop.github.io/session-watcher/docs/dsh/#updating-an-installed-bundle) describes the order.
+- **Claude Code 2.1.336 or newer is required** — restart Claude Code after updating. The plugin registers no MCP server: permission rules naming `mcp__plugin_session-watcher_session-watcher__*` no longer match its tools, now `mcp__session-watcher__*`. If you added a `statusLine` command running `dist/statusline.js` to your settings, delete it. [Install](https://github.com/nomadop/session-watcher/blob/main/claude-code/README.md#install) has the steps.
+- **The `load_handoff` and `rotate_session` tools are gone from the Claude Code plugin** — the plugin switches sessions by itself, and a handoff is loaded with `/sw-load` or `/sw-continue`. Both commands work in the terminal only, so a `claude -p` or SDK script cannot load a handoff through the plugin. A bare `/sw-load` lists handoffs instead of matching one by search text or by project.
+
+### Claude Code
+
+- **Automatic handoff** — after a reminder about the cost of carrying old context, the model decides whether to hand off, and work continues in a new session. It is off by default, works in the terminal and makes extra model calls; the first line of the status line ends with `[auto handoff off]` while it is off. Turn it on with `/config session-watcher.autoHandoff=true`.
+- **`/sw-load` and `/sw-continue` are commands of the plugin** — `/sw-load <token>` adds the handoff and the kept files' text to a new session without starting a turn; a bare `/sw-load` lists the project's handoffs to pick from; `/sw-continue` switches to a new session holding the session's newest handoff and resumes the task. A session start no longer announces a pending handoff. [Claude Code sessions](https://nomadop.github.io/session-watcher/docs/guarantees/#claude-code-sessions) and [MCP tools](https://nomadop.github.io/session-watcher/docs/guarantees/#mcp-tools) describe both.
+- **Settings in `/config`** — automatic handoff, periodic calibration and reminder cadence.
+- **Fixes** — every compaction boundary opens a new context epoch; a parallel reply is observed whole; history follows a transcript moved to another project directory; a dashboard write names the session its data came from, and the page follows a session switch.
+
+### DSH plugin and Claude Code
+
+- **Periodic calibration is on by default** — it makes extra model calls to set which files and skills a handoff keeps, and the model's own scoring tools are refused while it is on. A saved off stays off; automatic handoff, when on, calibrates regardless. [MCP tools](https://nomadop.github.io/session-watcher/docs/guarantees/#mcp-tools) and, on DSH, [Scoring resources at checkpoints](https://nomadop.github.io/session-watcher/docs/dsh/#scoring-resources-at-checkpoints) describe how to turn it off.
+- **`prepare_handoff` that cannot read its checkpoint is refused as retryable**, with `checkpoint_unavailable`.
+- **Built-in cache pricing covers Opus and Sonnet 5.6 and the 6.3 Sol, Terra and Astra models.**
+
+### DSH plugin
+
+- **A delivered handoff no longer counts as ready** — after a delivery nothing loads or clears it again automatically, and tool calls are no longer refused for it.
+- **A failed automatic load leaves no delivery** — the continuation reads the kept files before it commits, so a load that fails as a whole, is cancelled or finds the setting off can be loaded again. [When it stops](https://nomadop.github.io/session-watcher/docs/dsh/#when-it-stops) describes recovery.
+- **Without a working directory service, automatic handoff takes no action** — no check, instructions, refusal or clear; calibration stays on.
+- **Fixes** — `watcher_status` and `get_bucket_summary` take a subagent's name from `list_agents` as well as its Session ID, and seals show that name; a session that opens with a message from an agent or the host has a turn note slot that starts at that message.
+
 ## 0.13.3 (2026-12-21) — Topics settle into one table for the project
 
 ### DSH plugin and Claude Code
@@ -36,7 +64,7 @@
 ### DSH plugin
 
 - **The host gates tools after automatic handoff preparation** — while automatic handoff is active and the session owns a ready handoff, the host refuses tool calls other than `prepare_handoff`. The model can revise the handoff with the same token, and the host loads it at a qualifying turn stop. [Automatic handoff](https://nomadop.github.io/session-watcher/docs/dsh/#the-handoff) describes when the guard applies and how to recover from a failed load.
-- **Calibration uses a longer interval in Inner Mode** — when a seal lowers the held baseline, a rebound up to the pre-seal level does not count as new growth for the calibration clock. [Scoring at checkpoints](https://nomadop.github.io/session-watcher/docs/dsh/#scoring-resources-at-checkpoints-opt-in) describes the triggers.
+- **Calibration uses a longer interval in Inner Mode** — when a seal lowers the held baseline, a rebound up to the pre-seal level does not count as new growth for the calibration clock. [Scoring at checkpoints](https://nomadop.github.io/session-watcher/docs/dsh/#scoring-resources-at-checkpoints) describes the triggers.
 - **Handoff size excludes files held with no lines** — a file already cut to no lines at the handoff pause no longer contributes to the kept-token estimate.
 
 ## 0.13.0 (2026-12-17) — A directory for handoff topics and recall by what tools return
@@ -92,7 +120,7 @@
 ### DSH plugin
 
 - **A handoff pauses on its skeleton** — the phase of a handoff is one reading of the open context epoch's log, the same for a manual and an automatic handoff and with Inner Mode on or off. The pause starts when `get_turn_skeleton` succeeds and lasts to the epoch's end: the handoff check does not ask, nothing is sealed or quoted, and a handoff prepared inside it keeps only the files and skills the context held when the pause began, each file by the lines it held then. A failed `get_turn_skeleton` holds nothing back, and a handoff whose pause log cannot be read fails with an error and stores nothing. Going on in the context a handoff was captured in is unsupported. [Automatic handoff](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff) describes it.
-- **Periodic scoring runs on one clock** — the main calls of the epoch fill it over `BUCKET_SCORE_INTERVAL_CALLS`, and content read in that no attempt has judged fills it sooner (`BUCKET_SCORE_CLOCK_TOLERANCE`); a handoff's pause takes one attempt, and the handoff no longer calls the calibration itself. The request now carries the messages the step took that are not yet in the history, and one that included such messages is cancelled by a stop. [Scoring resources at checkpoints](https://nomadop.github.io/session-watcher/docs/dsh/#scoring-resources-at-checkpoints-opt-in) describes it.
+- **Periodic scoring runs on one clock** — the main calls of the epoch fill it over `BUCKET_SCORE_INTERVAL_CALLS`, and content read in that no attempt has judged fills it sooner (`BUCKET_SCORE_CLOCK_TOLERANCE`); a handoff's pause takes one attempt, and the handoff no longer calls the calibration itself. The request now carries the messages the step took that are not yet in the history, and one that included such messages is cancelled by a stop. [Scoring resources at checkpoints](https://nomadop.github.io/session-watcher/docs/dsh/#scoring-resources-at-checkpoints) describes it.
 - **Reminder cadence** — Settings → Session Watcher → Reminders sets how often wallet reminders come, from most aggressive to most conservative, balanced by default. A context epoch fixes its cadence at its first reliable measurement; the Claude Code plugin runs every epoch at the default. [Reminder cadence](https://nomadop.github.io/session-watcher/docs/dsh/#reminder-cadence) describes it.
 - **The reminder clock follows revalued calls** — while periodic scoring or automatic handoff is on, a change of tiers or of the pricing override that revalues calls the clock already counted changes how fast it runs afterwards, never backward and never withdrawing a reminder already raised.
 - **SW Events** — a reminder that reached the sweet zone shows under **All** without warning styling, and each reminder and handoff check shows the step it was reached at. **Current segment settlement** joins **Current segment files** in the tab's toolbar.

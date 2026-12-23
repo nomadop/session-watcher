@@ -36,6 +36,9 @@ export const compiledLingoHeader = () => [
   ...NOTICES.filter(notice => notice.modified).map(notice => `The ${notice.kind} of ${notice.what} in this file is under vendor/lingo/licenses/${notice.file}; ${notice.modified}.`),
 ].map(line => `// ${line}`).join('\n');
 
+// The bundles this process has written that hold the compiled Lingo, by directory: the one `NOTICE` of a directory names them all.
+const bundlesOf = new Map();
+
 // The licenses go where the artifact is loaded, so that exactly the bundles that bundle it carry them: as legal comments in the bundle, and as a `NOTICE` beside its file, the one place of a package's files that its documentation can point to.
 // In a module's source esbuild keeps every `//!` line as a comment of its own and drops one that repeats an earlier line of the bundle (the blank lines, and most of the second Apache text), so the comments are `/*! … */`, each text whole.
 export const lingoLicenses = {
@@ -49,7 +52,10 @@ export const lingoLicenses = {
     }));
     b.onEnd(result => {
       if (!Object.keys(result.metafile.inputs).some(path => LINGO_ARTIFACT.test(path))) return;
-      writeFileSync(join(dirname(outfile), 'NOTICE'), `${NOTICES.map(notice => textOf(notice, basename(outfile))).join('\n\n---\n\n')}\n`);
+      const directory = dirname(outfile);
+      const names = (bundlesOf.get(directory) ?? new Set()).add(basename(outfile));
+      bundlesOf.set(directory, names);
+      writeFileSync(join(directory, 'NOTICE'), `${NOTICES.map(notice => textOf(notice, [...names].join(' and '))).join('\n\n---\n\n')}\n`);
     });
   },
 };

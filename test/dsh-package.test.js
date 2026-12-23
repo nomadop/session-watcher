@@ -13,7 +13,7 @@ const rootManifest = readJson('package.json');
 
 test('the host floor is the one `engines.dsh` declares, every @deepseek-ai/dsh-* dependency is a peer at that floor and none is a dependency', () => {
   const floor = manifest.engines.dsh;
-  assert.equal(floor, '>=0.2.2-rc.1');
+  assert.equal(floor, '>=0.3.0-rc.1');
   const peers = Object.entries(manifest.peerDependencies ?? {});
   assert.ok(peers.length > 0);
   for (const [name, range] of peers) {
@@ -25,10 +25,11 @@ test('the host floor is the one `engines.dsh` declares, every @deepseek-ai/dsh-*
   }
 });
 
-test('the host folds the surface of a log through @deepseek-ai/dsh-session-format-catalog, a required peer at the host floor', () => {
-  const name = '@deepseek-ai/dsh-session-format-catalog';
-  assert.equal(manifest.peerDependencies[name], manifest.engines.dsh);
-  assert.equal(manifest.peerDependenciesMeta?.[name], undefined, 'the host has no surface without it');
+test('the host declares the Session Store and its message projection catalog as required peers', () => {
+  for (const name of ['@deepseek-ai/dsh-session-store', '@deepseek-ai/dsh-session-format-catalog']) {
+    assert.equal(manifest.peerDependencies[name], manifest.engines.dsh);
+    assert.equal(manifest.peerDependenciesMeta?.[name], undefined, name);
+  }
 });
 
 test("the version is the root package's", () => {
@@ -54,7 +55,7 @@ test('the client half is declared and its artifact registers under the package n
   assert.equal(spec.id, manifest.name);
   const devRequire = createRequire(import.meta.url);
   const GaugeIcon = () => null;
-  const primitives = { IconGaugeOutlineMedium: GaugeIcon, useAnchoredPosition: () => null, useDismissOnOutsidePointer: () => {} };
+  const primitives = { IconGaugeOutlineMedium: GaugeIcon, useDismissOnOutsidePointer: () => {} };
   const exports = spec.factory((specifier) => {
     if (specifier === 'react' || specifier === 'react-dom') return devRequire(specifier);
     if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return primitives;

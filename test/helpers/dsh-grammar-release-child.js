@@ -18,7 +18,7 @@ import { dshCallLog, readResultText } from './attribution-fixtures.js';
 import { mountComposition, waitFor } from './dsh-pi-ai-fixture.js';
 import { activeRow, addFromRegistry, bundlesOf, hostActive, manifestOfProfile, packageDir } from './dsh-release-profile.js';
 import { brokenEntryBundleTarball, coreTarball, damagedBundleTarball, manifestOf, registryPnpm, startRegistry, UPSTREAM, workingTreeTarball } from './dsh-release-registry.js';
-import { channelOn, fromCheckout, loopAdapter, mountHostServices, turnOf } from './dsh-shipped-loop.js';
+import { channelOn, fromCheckout, liveSession, loopAdapter, mountHostServices, turnOf } from './dsh-shipped-loop.js';
 import { CORPUS, GROUP_CORPUS } from './grammar-corpus.js';
 import { TSX_ASSET, TS_ASSET, abiRejectedBytes, fixtureBytes } from './grammar-assets.js';
 
@@ -72,12 +72,12 @@ async function profileWithHost(registry, options = {}) {
   const rig = await profileOver(registry, options);
   assert.equal((await rig.manager.installBundle(`${SW}@${SW_TEST_VERSION}`, { saveExact: true, enabled: true })).application, 'applied');
   assert.ok(await hostActive(rig), 'the host is mounted');
-  return withChannel(rig);
+  return await withChannel(rig);
 }
 
 /** `rig` with the host's channel and a record of the manager's installs and selections from now on. */
-function withChannel(rig) {
-  const channel = channelOn(rig.ctx);
+async function withChannel(rig) {
+  const channel = await channelOn(rig.ctx);
   const operations = [];
   for (const method of ['installBundle', 'setBundleEnabled']) {
     const original = rig.manager[method].bind(rig.manager);
@@ -102,16 +102,16 @@ const FILES = {
 };
 
 /**
- * A session of the host's real store with a working directory of its own holding `files`, whose log reads them in order, one call each. `read(name)` appends the events up to the end of the call that reads `name`: the point of the call that follows is the first to value the file. `end()` appends the rest of the log.
+ * A session of the host's real store, created through its session data service, with a working directory of its own holding `files`, whose log reads them in order, one call each. `read(name)` appends the events up to the end of the call that reads `name`: the point of the call that follows is the first to value the file. `end()` appends the rest of the log.
  */
-function sessionOver(ctx, id, files) {
+async function sessionOver(ctx, id, files) {
   const cwd = join(process.env.TMPDIR, id);
   const names = Object.keys(files);
   for (const name of names) {
     mkdirSync(dirname(join(cwd, name)), { recursive: true });
     writeFileSync(join(cwd, name), `${files[name].join('\n')}\n`);
   }
-  const session = ctx.sessions.create(id, { meta: { cwd } });
+  const session = await liveSession(ctx, id, { cwd });
   const { events, cuts } = dshCallLog(names.map(name => ({ name: 'read', args: { file_path: join(cwd, name) }, text: readResultText(join(cwd, name), files[name]) })));
   let appended = 0;
   const appendUntil = (until) => {
@@ -222,7 +222,7 @@ const SCENARIOS = {
     let loads = 0;
     core.Language.load = function counted(...args) { loads += 1; return loadGrammar.apply(this, args); };
 
-    const live = sessionOver(ctx, 's-grammar', FILES);
+    const live = await sessionOver(ctx, 's-grammar', FILES);
     live.read('src/a.js');
     await pointsAfter(call, live.id, 1);
     live.read('src/b.js');
@@ -324,7 +324,7 @@ const SCENARIOS = {
     for (const file of [published.host, published.core]) registry.publish(file);
     const rig = await profileWithHost(registry);
     const { ctx, call, operations } = rig;
-    const live = sessionOver(ctx, 's-grammar', FILES);
+    const live = await sessionOver(ctx, 's-grammar', FILES);
     live.read('src/a.js');
     live.read('src/b.js');
     live.read('src/c.js');
@@ -359,7 +359,7 @@ const SCENARIOS = {
     for (const file of [published.host, published.core, published.bundle]) registry.publish(file);
     const rig = await profileWithHost(registry);
     const { ctx, call } = rig;
-    const live = sessionOver(ctx, 's-grammar', FILES);
+    const live = await sessionOver(ctx, 's-grammar', FILES);
     live.read('src/a.js');
     live.read('src/b.js');
     await pointsAfter(call, live.id, 2);
@@ -494,7 +494,7 @@ const SCENARIOS = {
     for (const file of [published.host, published.core, published.bundle]) registry.publish(file);
     const rig = await profileWithHost(registry);
     const { ctx, call } = rig;
-    const live = sessionOver(ctx, 's-grammar', FILES);
+    const live = await sessionOver(ctx, 's-grammar', FILES);
     live.read('src/a.js');
     live.read('src/b.js');
     await pointsAfter(call, live.id, 2);
@@ -527,7 +527,7 @@ const SCENARIOS = {
     for (const file of [published.host, published.core, published.bundle]) registry.publish(file);
     const rig = await profileWithHost(registry);
     const { ctx, call } = rig;
-    const live = sessionOver(ctx, 's-grammar', FILES);
+    const live = await sessionOver(ctx, 's-grammar', FILES);
     live.read('src/a.js');
     live.read('src/b.js');
     await pointsAfter(call, live.id, 2);
@@ -599,8 +599,8 @@ const SCENARIOS = {
     const first = await profileOver(registry, { hmr: false, selected: [SW], prepare: addHost });
     assert.ok(await hostActive(first), 'the host is mounted at the start');
     assert.equal(activeRow(first.ctx, 'session-watcher-grammar-javascript'), false);
-    const before = withChannel(first);
-    const live = sessionOver(before.ctx, 's-grammar', FILES);
+    const before = await withChannel(first);
+    const live = await sessionOver(before.ctx, 's-grammar', FILES);
     live.read('src/a.js');
     live.read('src/b.js');
     await pointsAfter(before.call, live.id, 2);
@@ -616,9 +616,9 @@ const SCENARIOS = {
     // The next start: the profile as the first one saved it.
     const second = await profileOver(registry, { hmr: false, selected: [SW, JAVASCRIPT.bundle], prepare: async (where) => { await addHost(where); await addBundle(where); } });
     assert.ok(await hostActive(second), 'the host is mounted');
-    const after = withChannel(second);
+    const after = await withChannel(second);
     assert.ok(await waitFor(async () => (await grammarStatus(after.call)).state === 'ready', 30_000), 'the grammar stands once the start has validated it');
-    const again = sessionOver(after.ctx, 's-grammar-again', FILES);
+    const again = await sessionOver(after.ctx, 's-grammar-again', FILES);
     again.read('src/a.js');
     again.read('src/b.js');
     again.read('src/c.js');
@@ -684,7 +684,7 @@ function probeFiles(names) {
  */
 async function compareSessionWithBaseline(rig, id, entries, languageOf) {
   const { ctx, call } = rig;
-  const live = sessionOver(ctx, id, Object.fromEntries(entries));
+  const live = await sessionOver(ctx, id, Object.fromEntries(entries));
   for (const [name] of entries) live.read(name);
   live.end();
   await pointsAfter(call, live.id, entries.length + 1);
@@ -749,7 +749,7 @@ async function groupLifecycle(id) {
   const exts = Object.keys(ASSET_OF[id]);
   const names = id === 'typescript' ? ['src/a.ts', 'src/b.tsx', 'src/c.mts', 'notes.md'] : ['src/a.py', 'src/b.py', 'src/c.py', 'notes.md'];
   const [a, b, c, notes] = names;
-  const live = sessionOver(ctx, `s-${id}`, probeFiles(names));
+  const live = await sessionOver(ctx, `s-${id}`, probeFiles(names));
   live.read(a);
   live.read(b);
   await pointsAfter(call, live.id, 2);
@@ -820,7 +820,7 @@ async function mixed() {
   const rig = await profileOverAllGroups();
   const { ctx, call, registry, published } = rig;
   const names = ['src/a.py', 'src/a.ts', 'src/a.js', 'src/a.tsx', 'src/a.mts', 'notes.md', 'src/b.js', 'src/b.ts', 'src/b.py', 'pad.md'];
-  const live = sessionOver(ctx, 's-mixed', probeFiles(names));
+  const live = await sessionOver(ctx, 's-mixed', probeFiles(names));
   const [aPy, aTs, aJs, aTsx, aMts, notes, bJs, bTs, bPy] = names;
   let asked = new Set();
   const installOf = async (id) => {
@@ -875,7 +875,7 @@ async function tsxFailure() {
   const rig = await profileOverAllGroups({ damage: { typescript: { replace: { [TSX_ASSET]: Buffer.from('not a wasm module') } } } });
   const { ctx, call, registry, published } = rig;
   const names = ['src/a.ts', 'src/a.tsx', 'src/a.js', 'src/a.py', 'notes.md', 'pad.md'];
-  const live = sessionOver(ctx, 's-tsx-failure', probeFiles(names));
+  const live = await sessionOver(ctx, 's-tsx-failure', probeFiles(names));
   const [aTs, aTsx, aJs, aPy, notes] = names;
   for (const id of ['javascript', 'python']) assert.deepEqual(await call('grammar/set', confirmationOf(id)), { ok: true, value: { outcome: 'enabled', installed: true } }, id);
   assert.deepEqual(await call('grammar/set', confirmationOf('typescript')), { ok: true, value: { outcome: 'asset-failed', reason: 'asset-invalid', asset: TSX_ASSET, installed: true } });

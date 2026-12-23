@@ -1,5 +1,5 @@
-// dsh/src/handoff-text.js — the handoff checkpoint and the lead of the follow-up a load supplies.
-// The producers (`continue.js`, `load.js`) and the monitor (`inner-monitor-read.js`) share their wording.
+// dsh/src/handoff-text.js — the text of the DSH handoff checkpoint, whose producer (`continue.js`) and reader (the monitor, `inner-monitor-read.js`) share its wording.
+// The opening sentence of the follow-up a load supplies is every host's (`lib/loaded-lead.js`).
 
 const COMMAND_CHECKPOINT_LEAD = '[Session Watcher] Context cleared by /sw-continue. Handoff token: ';
 const AUTO_CHECKPOINT_LEAD = '[Session Watcher] Context cleared for automatic handoff. Handoff token: ';
@@ -13,24 +13,4 @@ export function checkpointTokenOf(text) {
   const lead = [COMMAND_CHECKPOINT_LEAD, AUTO_CHECKPOINT_LEAD].find(each => text.startsWith(each));
   if (lead === undefined) return null;
   return text.slice(lead.length) || null;
-}
-
-/** A value as a JSON string, so it reads back whole, with each slash that follows whitespace escaped (`\/` is `/` in JSON): inside such a string only that slash can begin a whitespace-bounded `/name` token. */
-export const quoted = value => JSON.stringify(value).replace(/(?<=\s)\//g, '\\/');
-
-/** The opening sentence of a loaded handoff's follow-up message. */
-export const loadedLead = token => `Handoff ${quoted(token)} is loaded.`;
-
-const LEAD_PATTERN = /^Handoff ("(?:[^"\\]|\\.)*") is loaded\./;
-
-/** The token a follow-up message opens by naming, or null for any text that does not open with the sentence `loadedLead` writes. */
-export function loadedTokenOf(text) {
-  const match = typeof text === 'string' ? LEAD_PATTERN.exec(text) : null;
-  if (match === null) return null;
-  try {
-    const token = JSON.parse(match[1]);
-    return typeof token === 'string' ? token : null;
-  } catch {
-    return null;
-  }
 }

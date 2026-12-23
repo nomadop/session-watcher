@@ -13,10 +13,13 @@ import { openStore, closeStore } from '../lib/store.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const CORDIS = 'vendor/cordis/lib/index.js';
+const STORE_LIB = 'packages/core/session-store/lib/index.js';
+const SESSION_LIB = 'packages/core/session/lib/index.js';
+const TESTKIT_LIB = 'packages/test-support/agent-loop-testkit/lib/index.js';
+const PERSISTED_LIB = 'packages/session/session-data-persisted/lib/index.js';
 
 const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
-  : !existsSync(join(CHECKOUT, CORDIS)) ? `SW_DSH_CHECKOUT names no ${CORDIS}`
-  : false;
+  : [CORDIS, STORE_LIB, SESSION_LIB, TESTKIT_LIB, PERSISTED_LIB].find(path => !existsSync(join(CHECKOUT, path)))?.replace(/^/, 'SW_DSH_CHECKOUT names no ') ?? false;
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
 
@@ -26,14 +29,17 @@ const SEGMENT = 0;
 const ROUTE = 'test-route';
 const FILLER = 'fixture '.repeat(60).trim();
 
-// Every service the transaction touches, mounted on one context, and the DSH values to build events with; the context is disposed when the case ends.
-async function mountDsh(t) {
+// Every service the transaction touches, mounted on one context, and the DSH values to build events with; the context is disposed when the case ends. The session data lives in memory, or, with `persistence`, in the JSONL persistence over `persistence.root`, which a read open of the stored log validates.
+async function mountDsh(t, { persistence } = {}) {
   const [
-    { Context }, { SessionStore }, { default: SessionProjectionRegistry },
+    { Context }, { SessionStore }, { SessionId }, testkit, { default: PersistedSessionDataService }, { default: SessionProjectionRegistry },
     { TokenMeter }, llm, compaction, commandsPkg,
   ] = await Promise.all([
     CORDIS,
-    'packages/core/session/lib/index.js',
+    STORE_LIB,
+    SESSION_LIB,
+    TESTKIT_LIB,
+    PERSISTED_LIB,
     'packages/session/session-projection/lib/index.js',
     'packages/llm/token-meter/lib/index.js',
     'packages/llm/llm/lib/index.js',
@@ -42,6 +48,11 @@ async function mountDsh(t) {
   ].map(fromCheckout));
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
+  if (persistence === undefined) await ctx.plugin(testkit.MemorySessionDataService);
+  else {
+    await ctx.plugin(await fromCheckout('packages/session/session-persistence-jsonl/lib/index.js'), { root: persistence.root });
+    await ctx.plugin(PersistedSessionDataService);
+  }
   await ctx.plugin(SessionStore);
   await ctx.plugin(SessionProjectionRegistry);
   await ctx.plugin(TokenMeter);
@@ -50,7 +61,9 @@ async function mountDsh(t) {
     compactCheckpointSource: compaction.compactCheckpointSource,
     createUserMessage: llm.createUserMessage,
   };
-  return { ctx, kit, llm, commandsPkg };
+  let created = 0;
+  const newSession = () => testkit.createLiveSession(ctx, { id: SessionId(`continue-${created += 1}`) });
+  return { ctx, kit, llm, commandsPkg, newSession };
 }
 
 // Two closed turns behind a system head: the first holds a tool call paired with its result, so the range the clear shadows crosses a pair whole, and it opens its step before the system message, which the loader refuses outside an open step.
@@ -97,7 +110,7 @@ const surfaceTokens = (ctx, session) => ({
 test('the clear leaves the head and one checkpoint, which the token meter and the projection price alike', { skip }, async (t) => {
   const dsh = await mountDsh(t);
   const { ctx, kit } = dsh;
-  const session = ctx.sessions.create();
+  const session = await dsh.newSession();
   converse(session, dsh);
   const head = session.surface.nodes[0];
   const before = ctx.tokenMeter.measure(session);
@@ -127,7 +140,7 @@ test('the clear leaves the head and one checkpoint, which the token meter and th
 test('the transaction is closed, so a second clear shadows the first checkpoint and the two prices still agree', { skip }, async (t) => {
   const dsh = await mountDsh(t);
   const { ctx, kit } = dsh;
-  const session = ctx.sessions.create();
+  const session = await dsh.newSession();
   converse(session, dsh);
   clear(ctx, kit, session);
   const [head, first] = session.surface.nodes;
@@ -144,8 +157,8 @@ test('the transaction is closed, so a second clear shadows the first checkpoint 
 });
 
 test('a surface holding only its head is left as it is', { skip }, async (t) => {
-  const { ctx, kit, llm } = await mountDsh(t);
-  const session = ctx.sessions.create();
+  const { ctx, kit, llm, newSession } = await mountDsh(t);
+  const session = await newSession();
   session.append('system/message', { turn: 1, step: 1, message: llm.createSystemMessage('You are a coding agent.') }, { surfaceOp: 'append' });
   const logged = session.seq;
 
@@ -155,27 +168,18 @@ test('a surface holding only its head is left as it is', { skip }, async (t) => 
 
 // DSH validates the lifecycle order when a session log is opened, so the reload is the real-layer proof that the transaction's order conforms.
 test('control: the loader accepts the cleared session', { skip }, async (t) => {
-  const dsh = await mountDsh(t);
-  const { ctx, kit } = dsh;
-  const jsonl = await fromCheckout('packages/session/session-persistence-jsonl/lib/index.js');
   const directory = mkdtempSync(join(tmpdir(), 'sw-dsh-loader-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  await ctx.plugin(jsonl, { root: directory });
-  const session = ctx.sessions.create();
+  const dsh = await mountDsh(t, { persistence: { root: directory } });
+  const { ctx, kit } = dsh;
+  const session = await dsh.newSession();
   converse(session, dsh);
   assert.ok(clear(ctx, kit, session), 'the fixture holds a range to clear');
   const live = session.snapshotEvents().map(event => event.type);
+  assert.equal(await ctx.sessions.flush(session), true, 'the persistence takes part in the flush');
 
-  const writer = await ctx.sessionPersistence.create(session.header);
-  await writer.append(session.snapshotEvents());
-  await writer.close();
-  const reader = await ctx.sessionPersistence.open(session.id, 'read');
-  try {
-    const { events } = await reader.read();
-    assert.deepEqual(events.map(event => event.type), live);
-  } finally {
-    await reader.close();
-  }
+  const stored = await ctx.sessionData.open(session.id, { mode: 'read' });
+  assert.deepEqual(stored.snapshotEvents().map(event => event.type), live);
 });
 
 const thrownBy = (run) => {
@@ -187,7 +191,7 @@ const thrownBy = (run) => {
 test('a replacement the surface refuses closes the compaction with an error end, and the next clear of the session succeeds', { skip }, async (t) => {
   const dsh = await mountDsh(t);
   const { ctx, kit } = dsh;
-  const session = ctx.sessions.create();
+  const session = await dsh.newSession();
   converse(session, dsh);
   const nodes = [...session.surface.nodes];
   const dropped = nodes[2];
@@ -224,7 +228,7 @@ async function mountCommand(t, dsh) {
     closeStore(store);
     rmSync(directory, { recursive: true, force: true });
   });
-  const session = ctx.sessions.create();
+  const session = await dsh.newSession();
   converse(session, dsh);
   store.insertHandoff({
     sessionId: session.id, segment: SEGMENT, loadToken: TOKEN, createdAt: 1000, pathsToKeep: '[]', summary: 'summary', summaryTokens: 10,

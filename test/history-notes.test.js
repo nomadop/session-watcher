@@ -18,7 +18,6 @@ import { createClaudeCodeDialogueSource } from '../lib/harness/claude-code/dialo
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
 import { assistantMessage, sessionLog, systemMessage, userMessage } from './helpers/dsh-events.js';
 import { assistantObservation, chain, ts, userMessage as claudeUser, writeTranscript } from './helpers/transcript-fixtures.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'sw-history-notes-'));
 const store = openStore(join(dir, 't.sqlite'));
@@ -28,7 +27,7 @@ const OPEN_WINDOW = { after: null, through: Number.MAX_SAFE_INTEGER };
 const member = (sessionId, { window = OPEN_WINDOW, locator = sessionId } = {}) =>
   ({ sessionId, sourceLocator: locator, sourceLabel: locator, handoffId: 1, window });
 
-const dshProjection = createDshDialogueProjection({ loadedTokenOf });
+const dshProjection = createDshDialogueProjection();
 const dshLogs = new Map();
 const dshSource = createDshDialogueSource({
   readSession: async (id) => {

@@ -1,10 +1,8 @@
-// Delayed attach: an owner whose Source does not exist yet keeps `driver = null`, searches for a locator on
-// its own schedule, and installs only once a readable Source has produced an applied frame.
+// Delayed attach: an owner whose Source does not exist yet serves no reading, its driver looking for the transcript
+// under the projects root at each read, and installs once a readable Source has produced an applied frame.
 //
-// Acquisition is observed through the two things it actually does — resolver calls and candidate advances —
-// both injected, so the schedule and the retry are pinned without reading any host field. Every server here
-// takes an explicit stateDir under TMP: without one it falls back to PORT_DIR under the real home, and
-// discovery publication is part of what this file exercises.
+// Every server here takes an explicit stateDir under TMP: without one it falls back to PORT_DIR under the real home,
+// and discovery publication is part of what this file exercises.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -18,25 +16,24 @@ process.on('exit', () => { try { rmSync(TMP, { recursive: true, force: true }); 
 import { createServer, createWatcherComposition, _setServerTestClock } from '../server.js';
 import { openStore, closeStore } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
-import { strictWatcherFacade } from './helpers/server-boot.js';
+import { harnessBinding } from './helpers/server-boot.js';
 import { assistantToolUse, chain, toolResult, ts, usage } from './helpers/transcript-fixtures.js';
 import { readClaudeCodeRows, reduceClaudeCodeSnapshot } from '../lib/harness/claude-code/transcript-observation.js';
 
-const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000];
-
-function boot({ sessionId, projectsRoot, createSourceDriver, resolveSourceLocator, sourceLocator = null }) {
+function boot({ sessionId, projectsRoot, createSourceDriver, sourceLocator = null }) {
   const dir = mkdtempSync(join(TMP, 'owner-'));
   const stateDir = mkdtempSync(join(TMP, 'state-'));
   const store = openStore(join(dir, 'store.sqlite'));
-  const watcher = createWatcherComposition({
-    sessionId, sourceLocator, projectId: null, projectRoot: dir, stateDir, store,
+  const { binding, watcherOf } = harnessBinding({
+    projectsRoot, createSourceDriver, writeDiagnostics: () => {},
+    compose: ({ id, sourceLocator: locator }) => createWatcherComposition({
+      sessionId: id, sourceLocator: locator, projectId: null, projectRoot: dir, stateDir, store,
+    }),
   });
   const handle = createServer({
-    watcher: strictWatcherFacade(watcher), pollIntervalMs: 0, sessionId, projectsRoot,
-    projectRoot: dir, stateDir, store, sourceLocator, disableTelemetrySweep: true,
-    ...(createSourceDriver ? { createSourceDriver } : {}),
-    ...(resolveSourceLocator ? { resolveSourceLocator } : {}),
+    binding, pollIntervalMs: 0, sessionId, projectRoot: dir, stateDir, store, sourceLocator, disableTelemetrySweep: true,
   });
+  const watcher = watcherOf(sessionId);
   return {
     handle, watcher, store, stateDir,
     revision: () => watcher.readRateLampFrame(-1).streamRevision,
@@ -58,7 +55,7 @@ const measuredRows = (tag, cacheRead) => chain([
   toolResult({ uuid: `r-${tag}`, toolUseId: `t-${tag}`, content: `out ${tag}` }),
 ]);
 
-test('startup with an unresolved locator keeps driver null and publishes transcriptPath null', async (t) => {
+test('startup with no transcript applies no frame and publishes transcriptPath null', async (t) => {
   _resetRateLampManagerForTest();
   const sessionId = randomUUID();
   const projectsRoot = mkdtempSync(join(TMP, 'projects-'));
@@ -85,44 +82,27 @@ test('startup with an unresolved locator keeps driver null and publishes transcr
   assert.equal(status.model, '', 'an owner with no measured step answers the empty model identity');
 });
 
-test('resolver calls follow the immediate, exponential, 30-second-capped schedule', async (t) => {
+test('a transcript that appears later, in any project directory, installs on the next tick and names itself in the discovery record', async (t) => {
   _resetRateLampManagerForTest();
   const sessionId = randomUUID();
-  const projectsRoot = mkdtempSync(join(TMP, 'projects-sched-'));
-
-  // The resolver is a host collaborator, so it is injected and counted. Patching a module-level `readdirSync`
-  // would not work: an ESM named import is BOUND at link time, so reassigning it on the namespace changes
-  // nothing the host calls.
-  let attempts = 0;
-  // The clock is set BEFORE the owner exists: bootstrap performs the immediate attempt, and its backoff is
-  // measured from this value rather than from whatever real time the process happened to be at.
-  let clock = 1_000_000;
-  _setServerTestClock(clock);
-  const owner = boot({
-    sessionId, projectsRoot,
-    resolveSourceLocator: () => { attempts++; return null; },   // resolution always fails
-  });
+  const projectsRoot = mkdtempSync(join(TMP, 'projects-later-'));
+  const owner = boot({ sessionId, projectsRoot });
   t.after(() => owner.teardown());
+  await new Promise(r => owner.handle.server.listen(0, '127.0.0.1', r));
+  const { path } = owner.handle.publishDiscovery();
 
-  // The bootstrap tick attempted resolution IMMEDIATELY.
-  assert.equal(attempts, 1, 'the first attempt is immediate, with no wait');
-
-  // Locator resolution proceeds without an SSE client; the idle gate governs installed-driver polling.
-  _setServerTestClock(clock + 500);
   owner.handle.runPollTick();
-  assert.equal(attempts, 1, 'a tick inside the first backoff window performs no attempt');
+  assert.equal(owner.revision(), 0, 'nothing to read yet');
 
-  for (const step of BACKOFF_MS) {
-    const before = attempts;
-    clock += step;
-    _setServerTestClock(clock);
-    owner.handle.runPollTick();
-    assert.equal(attempts, before + 1, `a tick at +${step}ms attempted exactly once`);
-    _setServerTestClock(clock + 1);
-    owner.handle.runPollTick();
-    assert.equal(attempts, before + 1, `the tick right after +${step}ms was suppressed`);
-  }
-  assert.deepEqual(BACKOFF_MS.slice(-3), [30000, 30000, 30000]);
+  const subdir = join(projectsRoot, 'encoded-cwd');
+  mkdirSync(subdir, { recursive: true });
+  const transcriptPath = join(subdir, `${sessionId}.jsonl`);
+  writeFileSync(transcriptPath, measuredRows('later', 42000).map(r => JSON.stringify(r) + '\n').join(''));
+  owner.handle.runPollTick();
+
+  assert.equal(owner.revision(), 1);
+  assert.equal(owner.watcher.getStatus().apiCalls, 1);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).transcriptPath, transcriptPath);
 });
 
 test('failed resolution emits no frame and changes no runtime state', async (t) => {
@@ -133,43 +113,26 @@ test('failed resolution emits no frame and changes no runtime state', async (t) 
   t.after(() => owner.teardown());
 
   const statusBefore = owner.watcher.getStatus();
-  let clock = 2_000_000;
-  for (const step of [1000, 2000, 4000]) {
-    clock += step;
-    _setServerTestClock(clock);
-    owner.handle.runPollTick();
-  }
+  for (let i = 0; i < 3; i++) owner.handle.runPollTick();
   assert.equal(owner.revision(), 0, 'still no frame');
   assert.deepEqual(owner.watcher.getStatus().rateLamp, statusBefore.rateLamp, 'and no runtime state moved');
   assert.equal(owner.watcher.getHistory().length, 0);
 });
 
-test('an unavailable candidate is retried without another directory scan, and installs when it becomes readable', async (t) => {
+test('a Source found and not readable yet publishes its locator, is read again on every tick, and installs with one replace', async (t) => {
   _resetRateLampManagerForTest();
   const sessionId = randomUUID();
-  const projectsRoot = mkdtempSync(join(TMP, 'projects-cand-'));
-  const subdir = join(projectsRoot, 'encoded-cwd');
-  mkdirSync(subdir, { recursive: true });
-  const transcriptPath = join(subdir, `${sessionId}.jsonl`);
-  // The file EXISTS so the locator resolves, but the driver reports it unreadable until we say otherwise.
-  writeFileSync(transcriptPath, '');
+  const transcriptPath = join(mkdtempSync(join(TMP, 'projects-cand-')), `${sessionId}.jsonl`);
 
   let advances = 0;
   let readable = false;
-  // Resolution attempts are counted through the INJECTED resolver: it is the host collaborator that performs
-  // the directory scan, so "the host stops scanning" is exactly "the resolver stops being called".
-  let scans = 0;
   const owner = boot({
-    sessionId, projectsRoot,
-    resolveSourceLocator: () => { scans++; return transcriptPath; },
-    createSourceDriver: ({ sourceLocator: locator, firstReadableTransition }) => ({
+    sessionId, sourceLocator: transcriptPath,
+    createSourceDriver: ({ sourceLocator: locator }) => ({
       advance({ captureMode }) {
         advances++;
         if (!readable) return null;      // open/stat/read failure: no frame, no consumed transition
-        // The first readable advance always reports its CONFIGURED transition, with `sourceObserved: true`,
-        // even when the Source holds no complete valid row.
         assert.equal(captureMode, 'replay', 'acquisition advances in Source Reconstruction mode');
-        assert.equal(firstReadableTransition, 'replace');
         return { transition: 'replace', sourceLocator: locator, batches: [], sourceObserved: true, captureMode: 'replay' };
       },
       get sourceLocator() { return locator; },
@@ -177,39 +140,23 @@ test('an unavailable candidate is retried without another directory scan, and in
   });
   t.after(() => owner.teardown());
 
-  const scansAfterResolve = scans;
-  assert.equal(scansAfterResolve, 1, 'the locator resolved on the first, immediate attempt');
-  assert.ok(advances >= 1, 'the bootstrap tick resolved the locator and advanced the candidate');
-  assert.equal(owner.revision(), 0, 'an unreadable candidate installs nothing');
-
-  // Every later tick retries the RETAINED candidate — and performs no further directory scan.
-  let clock = 3_000_000;
+  assert.equal(advances, 1, 'the bootstrap read the Source once');
+  assert.equal(owner.revision(), 0, 'an unreadable Source installs nothing');
   for (let i = 0; i < 3; i++) {
-    clock += 60_000;
-    _setServerTestClock(clock);
     const before = advances;
     owner.handle.runPollTick();
-    assert.equal(advances, before + 1, 'each tick retried the candidate exactly once');
+    assert.equal(advances, before + 1, 'each tick reads it again');
   }
-  assert.equal(scans, scansAfterResolve, 'once resolved, the host stops scanning directories');
   assert.equal(owner.revision(), 0, 'still nothing installed');
 
-  // The locator RESOLVED, so discovery publishes it even though the Source is not readable yet: the field is
-  // the host's resolved session binding, and baseline published the path as soon as it had one. A consumer
-  // needs it to find the session, not to learn whether a read succeeded.
+  // The record names the session's transcript, not whether a read of it succeeded.
   await new Promise(r => owner.handle.server.listen(0, '127.0.0.1', r));
   const first = owner.handle.publishDiscovery();
-  assert.equal(JSON.parse(readFileSync(first.path, 'utf8')).transcriptPath, transcriptPath,
-    'a resolved-but-unreadable candidate still publishes its own locator');
+  assert.equal(JSON.parse(readFileSync(first.path, 'utf8')).transcriptPath, transcriptPath);
 
-  // The Source becomes readable: ONE `replace` installs the driver, and discovery is rewritten from it.
   readable = true;
-  clock += 60_000;
-  _setServerTestClock(clock);
   owner.handle.runPollTick();
   assert.equal(owner.revision(), 1, 'the initial replace was applied exactly once');
-  assert.equal(JSON.parse(readFileSync(first.path, 'utf8')).transcriptPath, transcriptPath,
-    'the deferred installation rewrote discovery from the installed driver');
 });
 
 test('[delta] initial Source installation runs changed postprocessing once', async (t) => {
@@ -231,7 +178,7 @@ test('[delta] initial Source installation runs changed postprocessing once', asy
   let liveAdvances = 0;
   let readable = false;
   const owner = boot({
-    sessionId, projectsRoot,
+    sessionId, sourceLocator: transcriptPath,
     createSourceDriver: ({ sourceLocator: locator }) => ({
       advance({ captureMode }) {
         if (captureMode === 'replay') replayAdvances++; else liveAdvances++;
@@ -291,7 +238,7 @@ test('[delta] initial Source installation runs changed postprocessing once', asy
     'the Rate Lamp cursor sits at the installation frame\'s tail, the instant the snapshot names');
 });
 
-test('a deferred-install discovery rewrite failure keeps the installed driver and previous discovery', async (t) => {
+test('a deferred-install discovery rewrite failure leaves the session installed', async (t) => {
   _resetRateLampManagerForTest();
   const sessionId = randomUUID();
   const projectsRoot = mkdtempSync(join(TMP, 'projects-rw-'));
@@ -302,13 +249,13 @@ test('a deferred-install discovery rewrite failure keeps the installed driver an
 
   let readable = false;
   const owner = boot({
-    sessionId, projectsRoot,
-    createSourceDriver: ({ sourceLocator: locator }) => ({
+    sessionId,
+    createSourceDriver: () => ({
       advance() {
         if (!readable) return null;
-        return { transition: 'replace', sourceLocator: locator, batches: [], sourceObserved: true, captureMode: 'replay' };
+        return { transition: 'replace', sourceLocator: transcriptPath, batches: [], sourceObserved: true, captureMode: 'replay' };
       },
-      get sourceLocator() { return locator; },
+      get sourceLocator() { return readable ? transcriptPath : null; },
     }),
   });
   t.after(() => owner.teardown());
@@ -316,19 +263,16 @@ test('a deferred-install discovery rewrite failure keeps the installed driver an
   await new Promise(r => owner.handle.server.listen(0, '127.0.0.1', r));
   const first = owner.handle.publishDiscovery();
   assert.equal(first.ok, true);
-  const before = readFileSync(first.path, 'utf8');
 
   // Make the rewrite impossible, then let the deferred installation happen.
   rmSync(owner.stateDir, { recursive: true, force: true });
   writeFileSync(owner.stateDir, 'not a directory');
   readable = true;
-  _setServerTestClock(5_000_000);
   owner.handle.runPollTick();
 
-  // The driver is installed regardless: the rewrite is a discovery convenience, and it is NON-blocking, so
+  // The frame is applied regardless: the rewrite is a discovery convenience, and it is NON-blocking, so
   // there is no warning and no owner-fatal path.
-  assert.equal(owner.revision(), 1, 'the candidate was applied and installed');
-  void before;
+  assert.equal(owner.revision(), 1);
 });
 
 test('completing an incomplete row produces a live append after installation', async (t) => {

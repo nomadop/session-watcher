@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDshPlaybackDriver, indexDshLog } from '../lib/harness/dsh/playback.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
-import { reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
+import { foldInputOf } from '../lib/harness/dsh/transcript-observation.js';
 import { hasDshFixture, readDshFixture } from './helpers/dsh-fixtures.js';
 import * as E from './helpers/dsh-events.js';
 import { SESSION, opening, readCall, stepOf } from './helpers/dsh-settlement.js';
@@ -29,7 +29,7 @@ const USAGE = { inputTokens: 3, outputTokens: 20, totalTokens: 9623, cacheWriteT
 
 // The batches of an event slice with at most one main call, whose step in the epoch is given by the fixture.
 const measuredBatches = (events, epochCalls) => events.flatMap((event) => {
-  const { observations } = reduceDshEvent(event);
+  const { observations } = foldInputOf(event);
   const batch = event.type === 'assistant/message' ? [
     { type: 'main-call', sourceOrdinal: event.seq },
     ...observations.map(observation => observation.type === 'usage' ? { ...observation, epochCalls } : observation),

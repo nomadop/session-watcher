@@ -12,28 +12,26 @@ import { activeRow, addFromRegistry, bundlesOf, FIBER_ACTIVE, hostActive, manife
 import {
   activation, CARRIER_TABLE, carrierPrefixOf, COMPANION_SPECIFIER, conversationOf, endpoints, joinedText, KEY_REF, mountComposition, REPLACEMENT_ID, REPLACEMENT_SPECIFIER, send, waitFor,
 } from './dsh-pi-ai-fixture.js';
-import { coreTarball, manifestOf, RELEASED_COMPANION, RELEASED_SW, registryPnpm, releasedTarball, startRegistry, workingTreeTarball } from './dsh-release-registry.js';
+import { coreTarball, manifestOf, registryPnpm, startRegistry, workingTreeTarball } from './dsh-release-registry.js';
 
 const [scenario] = process.argv.slice(2);
 
 const SW = '@nomadop/session-watcher-dsh';
 const COMPANION = OFFICIAL_CARRIER_BUNDLE;
-/** The version the candidate Session Watcher package is staged under: newer than the release the migration starts from, and no release's identity. */
-const SW_TEST_VERSION = '0.11.2-carrier-upgrade-test.0';
-/** A request of the endpoint the release after the previous one added, for a session that exists nowhere: what it is answered with tells whether the host that is running has it. */
-const SETTLEMENT_TARGET = { sessionId: 'none', segment: 0, through: 0, seq: 0 };
+/** A staged predecessor that can mount on the same RC host as the candidate. */
+const FROM_VERSION = '0.0.0-rc-fixture.0';
+const PREVIOUS_PATCH = `- id: llm-pi-ai
+  name: '@deepseek-ai/dsh-llm-pi-ai'
+  disabled: true
+- insert:
+    - id: ${REPLACEMENT_ID}
+      name: '${REPLACEMENT_SPECIFIER}'
+`;
 
 const ANTHROPIC = { provider: 'sw-anthropic', model: 'fixture-claude' };
 const route = origin => ({
   api: 'anthropic-messages', baseURL: origin, apiKeyEnv: KEY_REF, models: [{ id: 'fixture-claude', contextWindow: 200_000, maxTokens: 4_096, input: ['text'], reasoningEfforts: false }],
 });
-
-/** `a` is a newer plain release than `b`. */
-const newer = (a, b) => {
-  const [x, y] = [a, b].map(version => version.split('.').map(Number));
-  const at = x.findIndex((part, index) => part !== y[index]);
-  return at !== -1 && x[at] > y[at];
-};
 
 /** The promise's value, or a failure naming `what` when it has not settled within `ms`. */
 async function bounded(promise, ms, what) {
@@ -46,24 +44,18 @@ async function bounded(promise, ms, what) {
 }
 
 // ── The packages ────────────────────────────────────────────────────────────
-// The tarballs this working tree packs: the companion as its manifest stands and the Session Watcher package staged under `SW_TEST_VERSION`, so the workspace manifest keeps the version of the main release; `core` is the parser the host package declares as its one dependency, which the registry must serve for the host to install.
+// Both test identities carry code that mounts on this RC. The registry also serves the parser the host depends on.
+const packed = async (directory, root, staging) => {
+  const file = await workingTreeTarball(directory, root, staging);
+  return { file, version: manifestOf(file).version };
+};
+
 async function candidates(root) {
-  const companion = await workingTreeTarball('dsh/carrier-cache', root);
-  const host = await workingTreeTarball('dsh', root, { version: SW_TEST_VERSION });
-  const { file: core } = await coreTarball(root);
-  return { companion: { file: companion, version: manifestOf(companion).version }, host: { file: host, version: SW_TEST_VERSION }, core: { file: core } };
-}
-
-// The tarballs the previous releases carried, repacked from the commits that released them.
-async function released(root) {
-  const companion = await releasedTarball(RELEASED_COMPANION, 'dsh/carrier-cache', root);
-  const host = await releasedTarball(RELEASED_SW, 'dsh', root);
-  return { companion: { file: companion, version: manifestOf(companion).version }, host: { file: host, version: manifestOf(host).version } };
-}
-
-// A companion that moves the adapter into its own package is a new version of it: an installed copy updates only to a newer one.
-function assertBumped(candidate, previous) {
-  assert.ok(newer(candidate.version, previous.version), `the companion of this working tree is ${candidate.version}, not newer than the released ${previous.version}: an installed companion has nothing to update to`);
+  return {
+    companion: await packed('dsh/carrier-cache', root),
+    host: await packed('dsh', root),
+    core: await coreTarball(root),
+  };
 }
 
 // ── The profile ─────────────────────────────────────────────────────────────
@@ -103,6 +95,7 @@ function replacementOf(rig) {
 // What the profile shows while the companion serves: the original row off and unmounted with its dictionary where it was, the replacement mounted from `specifier` under no configuration of its own and owned by the package at `ownerDir`, serving the route.
 function assertServing(rig, { specifier, ownerDir, ownerVersion, ownerName }) {
   const original = rowOf(rig.ctx, 'llm-pi-ai');
+  assert.ok(original, `the Loader holds the original row: ${JSON.stringify([...rig.ctx.loader.entries()].map(({ id, options }) => [id, options.name]))}`);
   assert.equal(original.disabled, true, 'the original row stays disabled');
   assert.notEqual(original.fiber?.state, FIBER_ACTIVE, 'and unmounted');
   assert.deepEqual(Object.keys(original.options.config.providers), ['sw-anthropic'], 'with its provider configuration');
@@ -120,10 +113,9 @@ const SCENARIOS = {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
     const served = await endpoints();
-    const previous = await released(root);
+    const competitor = await packed('dsh/carrier-cache', root, { version: FROM_VERSION });
     const next = await candidates(root);
-    assertBumped(next.companion, previous.companion);
-    for (const each of [previous.companion, next.companion, next.host, next.core]) registry.publish(each.file);
+    for (const each of [next.companion, next.host, next.core, competitor]) registry.publish(each.file);
     const rig = await profileOver(registry, served);
     const { ctx, manager } = rig;
     const plan = await manager.registries();
@@ -133,7 +125,7 @@ const SCENARIOS = {
     assert.equal((await manager.installBundle(`${SW}@${next.host.version}`, { saveExact: true, enabled: true })).application, 'applied');
     assert.ok(await hostActive(rig), 'the host is mounted');
 
-    const channel = channelOn(ctx);
+    const channel = await channelOn(ctx);
     assert.deepEqual(await channel.call('carrier-cache/status', {}), { ok: true, value: { state: 'not-installed', install: { name: COMPANION, version: next.companion.version } } }, 'the host offers the companion at the packed version');
     for (const body of [{ enabled: true }, { enabled: true, confirmInstall: false }]) {
       assert.deepEqual(await channel.call('carrier-cache/set', body), { ok: true, value: { outcome: 'install-confirmation-required' } });
@@ -145,7 +137,7 @@ const SCENARIOS = {
     assert.deepEqual(await channel.call('carrier-cache/set', { enabled: true, confirmInstall: true }), { ok: true, value: { outcome: 'enabled', installed: true } });
     assert.equal(manifestOfProfile(rig).dependencies[COMPANION], next.companion.version, 'the registry identity at its exact version');
     assert.ok(bundlesOf(rig).includes(COMPANION), 'selected');
-    assert.equal(registry.tarballRequests(COMPANION, previous.companion.version), 0, 'the released companion is not the one fetched');
+    assert.equal(registry.tarballRequests(COMPANION, competitor.version), 0, 'the registry latest is not the one fetched');
     const [bundle] = (await manager.listBundles()).filter(each => each.name === COMPANION);
     assert.deepEqual([bundle.installed, bundle.enabled, bundle.version, bundle.availability, bundle.error], [true, true, next.companion.version, 'profile', undefined]);
     assert.deepEqual(bundle.rows.map(({ rowId, moduleName }) => ({ rowId, moduleName })), [{ rowId: REPLACEMENT_ID, moduleName: COMPANION_SPECIFIER }]);
@@ -185,28 +177,30 @@ const SCENARIOS = {
     await registry.close();
   },
 
-  // A profile started from the previous releases, the Session Watcher package and the companion it selected, updated through the methods the Plugins page calls: the companion first, after which the old host still has its route, then the Session Watcher package, whose new tarball is held back to look at the profile in between.
+  // Update RC-compatible staged packages through the Plugins page's methods: the companion first, then the host, holding back its tarball to check the running profile between removal and reinstall.
   async 'migration'() {
     const root = process.env.TMPDIR;
     const registry = await startRegistry();
     const served = await endpoints();
-    const previous = await released(root);
+    const previous = {
+      companion: await packed('dsh/carrier-cache', root, { version: FROM_VERSION, patch: PREVIOUS_PATCH }),
+      host: await packed('dsh', root, { version: FROM_VERSION }),
+    };
     const next = await candidates(root);
-    assertBumped(next.companion, previous.companion);
     for (const each of [previous.host, previous.companion, next.companion, next.host, next.core]) registry.publish(each.file);
     const rig = await profileOver(registry, served);
     const { ctx, manager } = rig;
     const nativeRequest = await conversation(rig);
     assert.deepEqual(carrierPoints(nativeRequest), [false, false]);
 
-    // The old distributed state: the previous Session Watcher release and the previous companion, selected.
+    // Both staged identities start selected.
     for (const [name, each] of [[SW, previous.host], [COMPANION, previous.companion]]) {
       assert.equal((await manager.installBundle(`${name}@${each.version}`, { saveExact: true, enabled: true })).application, 'applied', name);
     }
     assert.ok(await hostActive(rig), 'the previous host is mounted');
     assert.ok(await waitFor(() => activeRow(ctx, REPLACEMENT_ID), 30_000), 'and the previous companion\'s row');
     assertServing(rig, { specifier: REPLACEMENT_SPECIFIER, ownerDir: packageDir(rig, SW), ownerName: SW, ownerVersion: previous.host.version });
-    await conversation(rig);
+    assert.deepEqual(carrierPoints(await conversation(rig)), [false, true]);
 
     // The companion first.
     const offered = await manager.listVersions(COMPANION);
@@ -218,27 +212,24 @@ const SCENARIOS = {
     assert.ok(bundlesOf(rig).includes(COMPANION), 'the companion is still selected');
     assert.ok(await waitFor(() => activeRow(ctx, REPLACEMENT_ID) && ctx.get(PI_AI_SERVICE)?.failure === null, 30_000));
     // The old host, now beside the companion that carries the adapter, still gets its route.
-    const oldChannel = channelOn(ctx);
+    const oldChannel = await channelOn(ctx);
     assert.deepEqual(await oldChannel.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
-    const unknown = await oldChannel.call('inner-monitor/settlement/target', SETTLEMENT_TARGET);
-    assert.equal(unknown.error?.code, 'unknown_endpoint', 'the previous release has no endpoint of the settlement target');
-    await conversation(rig);
+    assert.deepEqual(carrierPoints(await conversation(rig)), [false, true]);
     assertServing(rig, { specifier: COMPANION_SPECIFIER, ownerDir: packageDir(rig, COMPANION), ownerName: COMPANION, ownerVersion: next.companion.version });
 
     // The Session Watcher package second, its new tarball held back.
     const hostOffered = await manager.listVersions(SW);
     assert.equal(hostOffered.status, 'listed');
     assert.equal(hostOffered.installed, previous.host.version);
-    assert.deepEqual(hostOffered.versions.map(each => [each.version, each.bundle, each.incompatible]), [[SW_TEST_VERSION, true, undefined]]);
-    assert.equal(registry.tarballRequests(SW, SW_TEST_VERSION), 0, 'the new tarball has not been fetched yet');
-    const held = registry.hold(SW, SW_TEST_VERSION);
+    assert.deepEqual(hostOffered.versions.map(each => [each.version, each.bundle, each.incompatible]), [[next.host.version, true, undefined]]);
+    assert.equal(registry.tarballRequests(SW, next.host.version), 0, 'the new tarball has not been fetched yet');
+    const held = registry.hold(SW, next.host.version);
     let second;
     try {
-      second = manager.updateBundle(SW, SW_TEST_VERSION).catch(error => error);
+      second = manager.updateBundle(SW, next.host.version).catch(error => error);
       await bounded(Promise.race([held.reached, second.then((ended) => { throw new Error(`the update ended before it asked for the new tarball: ${JSON.stringify(ended)}`); })]), 60_000, 'the request for the new Session Watcher tarball');
-      // The old package is removed and the new one is not yet there.
+      // No host is installed or selected while the new tarball is held.
       assert.equal(existsSync(packageDir(rig, SW)), false, 'no Session Watcher package on disk');
-      assert.equal(Object.hasOwn(manifestOfProfile(rig).dependencies, SW), false);
       assert.equal(bundlesOf(rig).includes(SW), false);
       assert.equal(rowOf(ctx, 'session-watcher'), undefined, 'its host row is gone');
       assert.equal(ctx.get(CARRIER_EVIDENCE_SERVICE), undefined, 'and with it the host\'s own service');
@@ -252,19 +243,16 @@ const SCENARIOS = {
       held.release();
     }
     const done = await second;
-    assert.deepEqual([done.from, done.to, done.step, done.result.application, done.restore], [previous.host.version, SW_TEST_VERSION, 'install', 'applied', undefined]);
+    assert.deepEqual([done.from, done.to, done.step, done.result.application, done.restore], [previous.host.version, next.host.version, 'install', 'applied', undefined]);
 
     // Both updated: the new host mounted over the companion that is already selected.
     assert.ok(await hostActive(rig), 'the updated host is mounted');
     assert.ok(bundlesOf(rig).includes(SW) && bundlesOf(rig).includes(COMPANION));
     const host = ctx.pluginPackages.packageOf(SW, ctx.baseUrl);
-    assert.deepEqual([host.version, realpathSync(host.dir)], [SW_TEST_VERSION, realpathSync(packageDir(rig, SW))]);
+    assert.deepEqual([host.version, realpathSync(host.dir)], [next.host.version, realpathSync(packageDir(rig, SW))]);
     assertServing(rig, { specifier: COMPANION_SPECIFIER, ownerDir: packageDir(rig, COMPANION), ownerName: COMPANION, ownerVersion: next.companion.version });
-    const channel = channelOn(ctx);
+    const channel = await channelOn(ctx);
     assert.deepEqual(await channel.call('carrier-cache/status', {}), { ok: true, value: { state: 'on' } });
-    // The running host is the new release's code: it answers an endpoint the previous release does not have.
-    const target = await channel.call('inner-monitor/settlement/target', SETTLEMENT_TARGET);
-    assert.notEqual(target.error?.code, 'unknown_endpoint');
     assert.deepEqual(carrierPoints(await conversation(rig)), [false, true], 'a carrier of the current format ends in the marker');
     await ctx.fiber.dispose();
     await served.close();

@@ -230,10 +230,15 @@ test('pricing chip: reset button sends DELETE and reverts chip', async ({ page }
     body: JSON.stringify({ readPrice: 4, writePrice: 16 }),
   });
 
+  // The session of the prices the form is filled with: the server holds the one.
+  const { session_id: priced } = await (await fetch(`${base}/api/pricing`)).json();
+  expect(priced).toBeTruthy();
+
+  // The session each DELETE names in its query string.
   const deleteRequests = [];
-  await page.route('**/api/pricing', async (route) => {
+  await page.route('**/api/pricing*', async (route) => {
     if (route.request().method() === 'DELETE') {
-      deleteRequests.push(true);
+      deleteRequests.push(new URL(route.request().url()).searchParams.get('session_id'));
     }
     await route.continue();
   });
@@ -255,8 +260,8 @@ test('pricing chip: reset button sends DELETE and reverts chip', async ({ page }
   // Wait briefly for DELETE to fire
   await page.waitForTimeout(500);
 
-  // DELETE should have been intercepted
-  expect(deleteRequests.length).toBeGreaterThan(0);
+  // One DELETE, under the session of the form's prices
+  expect(deleteRequests).toEqual([priced]);
 
   // Chip label should still be populated
   const chipLabel = chip.locator('.sw-pricing-chip-label');

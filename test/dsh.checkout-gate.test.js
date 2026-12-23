@@ -21,7 +21,7 @@ test('the kit of the real host values throws on load when the configured checkou
   ], { encoding: 'utf8', env: { PATH: process.env.PATH, ...checkout === undefined ? {} : { SW_DSH_CHECKOUT: checkout } }, cwd: fileURLToPath(new URL('..', import.meta.url)) });
   const configured = load(MISSING);
   assert.notEqual(configured.status, 0);
-  assert.match(configured.stderr, /SW_DSH_CHECKOUT names no built packages\/core\/session\/lib\/index\.js/);
+  assert.match(configured.stderr, /SW_DSH_CHECKOUT names no built packages\/core\/session-store\/lib\/index\.js/);
   const unset = load(undefined);
   assert.equal(unset.status, 0, unset.stderr);
   assert.equal(unset.stdout.trim(), '[false,null]');

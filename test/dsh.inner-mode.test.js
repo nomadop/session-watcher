@@ -166,18 +166,18 @@ test('a fork inherits the mode records with its prefix and the listener adds non
   const emptyFork = newSession('f0', { header: { isSeeded: true, origin: 'subagent', parentSession: parent.id }, seed: [], inheritedEventCount: 0 });
   await inherit(emptyFork);
   assert.deepEqual(recordsOf(emptyFork), [], 'a fork of an empty prefix: its first event is the inherited end-seed marker');
-  const emptySeed = subagentOf(parent, 'seeded-empty', { seed: [] });
-  await inherit(emptySeed);
-  assert.deepEqual(recordsOf(emptySeed), [], 'a child whose first event is the end-seed marker, its header unseeded');
-  assert.equal(emptySeed.header.isSeeded, false);
-  assert.equal(emptySeed.firstLiveSeq, 0);
-  assert.deepEqual(inherit.reads, ['f0', 'seeded-empty'], 'only a child that holds no seed is read');
+  const emptyResumed = subagentOf(parent, 'resumed-empty', { mode: 'restore' });
+  await inherit(emptyResumed);
+  assert.deepEqual(recordsOf(emptyResumed), [], 'a resumed child whose stored log is empty: its first event is the resume end-seed marker, its header unseeded');
+  assert.equal(emptyResumed.header.isSeeded, false);
+  assert.equal(emptyResumed.firstLiveSeq, 0);
+  assert.deepEqual(inherit.reads, ['f0', 'resumed-empty'], 'only a child that holds no seed is read');
   const earlier = newSession('earlier-run');
   earlier.append('turn/start', { turn: 1 });
   const resumed = newSession('resumed', { header: { origin: 'subagent', parentSession: parent.id }, seed: earlier.snapshotEvents() });
   await inherit(resumed);
   assert.deepEqual(recordsOf(resumed), [], 'a child that already holds events');
-  assert.deepEqual(inherit.reads, ['f0', 'seeded-empty']);
+  assert.deepEqual(inherit.reads, ['f0', 'resumed-empty']);
 });
 
 test('a plain subagent gets its parent\'s valid mode, on or off, blank included, as its own record, which its fold reads', async () => {

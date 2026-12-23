@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { applyHost } from '../dsh/src/host.js';
 import { composeWatcher } from '../dsh/src/composition.js';
-import { createHandoffDelivery, createTools } from '../dsh/src/tools.js';
+import { createHandoffDelivery, createHandoffStaging, createTools } from '../dsh/src/tools.js';
 import { createWatcherTable } from '../dsh/src/watcher-table.js';
 import { initStore, getStore, closeStoreGlobal } from '../lib/store.js';
 import { _resetRateLampManagerForTest, getLiveLedger } from '../lib/rate-lamp-manager.js';
@@ -17,6 +17,7 @@ import { PROMPT_CACHE_IDLE_TTL_TABLE, SHORT_CACHE_TTL } from '../lib/constants.j
 import { buildLoadPage } from '../lib/history-notes.js';
 import { TOPIC_OUTSIDE_LINE } from '../lib/history-render.js';
 import { createTurnReadService } from '../lib/turn-read-service.js';
+import { PREPARE_HANDOFF_TOOL, TURN_SKELETON_TOOL } from '../lib/member-rows.js';
 import {
   HISTORY_QUERY_MESSAGE, INVALID_RANGE_MESSAGE, NO_HANDOFF_MESSAGE, TOPICS_EXCLUSIVE_MESSAGE, TOPICS_QUERY_MESSAGE,
   UNUSABLE_POSITIONS_MESSAGE, folderNotFoundMessage, queryFolderNotFoundMessage, topicNotFoundMessage, withLoadRecovery,
@@ -40,7 +41,7 @@ import { item, prunedAway, source, wrote } from './helpers/surface-frames.js';
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
 const NODE_MODULES = fileURLToPath(new URL('../node_modules/', import.meta.url));
 
-// The Claude Code set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
+// The SW MCP set `test/index.mcp-wiring.test.js` holds, `rotate_session` and `load_handoff` removed.
 const EXPECTED_TOOLS = [
   'apply_scores', 'get_bucket_summary', 'get_score_candidates', 'get_turn_skeleton', 'history_grep', 'history_locate', 'history_notes', 'history_topics', 'lineage_headlines', 'prepare_handoff',
   'submit_turn_notes',
@@ -93,13 +94,18 @@ function mountHost({ sessions = [], snapshots = {}, readSession, listSessions, s
   const tool = name => registered.find(definition => definition.name === name);
   const deliver = createHandoffDelivery({ table, store: getStore(), sessionTitle: () => ctx.get('sessionTitle') });
   const load = (args, id, signal = new AbortController().signal) => deliver({ agent: { session: { id } }, signal, args });
-  return { ctx, table, registered, tool, deliver, load };
+  const staging = createHandoffStaging({ table, store: getStore(), sessionTitle: () => ctx.get('sessionTitle') });
+  const stage = (args, id, signal = new AbortController().signal) => staging.stage({ agent: { session: { id } }, signal, args });
+  const commit = (args, id, revision, signal = new AbortController().signal) => staging.commit({ agent: { session: { id } }, signal, args, revision });
+  return { ctx, table, registered, tool, deliver, load, stage, commit };
 }
 
-// Each call that waits on the calling session's watcher: every tool by name, and the commands' delivery.
-const waitingCalls = ({ tool, load }) => [
+// Each call that waits on the calling session's watcher: every tool by name, the commands' delivery and the two steps of the automatic continuation's.
+const waitingCalls = ({ tool, load, stage, commit }) => [
   ...EXPECTED_TOOLS.map(name => [name, id => run(tool(name), MINIMAL_ARGS[name], id)]),
   ['createHandoffDelivery', id => load({}, id)],
+  ['createHandoffStaging stage', id => stage({ load_token: 'token' }, id)],
+  ['createHandoffStaging commit', id => commit({ load_token: 'token' }, id, 1)],
 ];
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
@@ -151,9 +157,17 @@ async function prepareNoted(tool, sessionId, keywords) {
 // The token of that reply.
 const prepareNotedHandoff = async (tool, sessionId, keywords) => (await prepareNoted(tool, sessionId, keywords)).load_token;
 
-test('the registered names are the Claude Code set minus rotate_session and load_handoff, and the event read', async () => {
+test('the registered names are the SW MCP set minus rotate_session and load_handoff, and the event read', async () => {
   const { ctx, registered } = mountHost();
   assert.deepEqual(registered.map(definition => definition.name).sort(), [...EXPECTED_TOOLS, 'sw_event_read'].sort());
+  ctx.dispose();
+});
+
+test('the pause and the handoff\'s preparation are registered under the names the handoff policy reads', async () => {
+  const { ctx, registered } = mountHost();
+  const names = registered.map(definition => definition.name);
+  assert.ok(names.includes(TURN_SKELETON_TOOL));
+  assert.ok(names.includes(PREPARE_HANDOFF_TOOL));
   ctx.dispose();
 });
 
@@ -319,6 +333,46 @@ test('watcher_status named at a persisted session the table lacks reads it once,
 // The summary `get_bucket_summary` owes a session: the text of its watcher's buckets, written from the working directory the tests give its sessions, and the payload that text is made from.
 const summaryOf = (table, sessionId) => bucketSummaryText(table.get(sessionId).watcher.getBucketData(), sessionId, { cwd: join(dir, 'repo') });
 const payloadOf = (table, sessionId) => bucketSummaryPayload(table.get(sessionId).watcher.getBucketData(), sessionId);
+
+test('both status tools take the names of the calling agent’s tree as well as exact Session ids', async (t) => {
+  const { ctx, tool } = mountHost({
+    sessions: ['root-id', 'child-id', 'other-root-id'].map(id => fakeSession({ id })),
+    listSessions: () => [persisted('grandchild-id'), persisted('unrelated-id')],
+  });
+  t.after(() => ctx.dispose());
+  const exec = execFor('root-id');
+  const other = execFor('other-root-id');
+  const tree = new Map([['lead', 'root-id'], ['reviewer', 'child-id'], ['reviewer/checker', 'grandchild-id']]);
+  const subagents = {
+    async resolveName(agent, name, signal) {
+      assert.equal(this, subagents);
+      if (agent === other.agent) {
+        assert.equal(signal, other.signal);
+        throw Object.assign(new Error('no such name in the calling tree'), { code: 'AGENT_NAME_NOT_FOUND' });
+      }
+      assert.equal(agent, exec.agent);
+      assert.equal(signal, exec.signal);
+      assert.ok(tree.has(name), `a known Session id should not need the tree resolver: ${name}`);
+      return tree.get(name);
+    },
+  };
+  ctx.provide('subagents', subagents);
+
+  for (const name of ['watcher_status', 'get_bucket_summary']) {
+    const read = (target, caller = exec) => tool(name).execute({ sessionId: target }, caller);
+    for (const [address, id] of tree) {
+      const byName = await read(address);
+      const byId = await read(id);
+      if (name === 'watcher_status') assert.equal(byName.sessionId, id);
+      else assert.ok(byName.includes(id));
+      assert.deepEqual(byName, byId, `${name}: ${address} and ${id} read the same session`);
+    }
+    await assert.rejects(read('reviewer/checker', other));
+    const byId = await read('unrelated-id', other);
+    if (name === 'watcher_status') assert.equal(byId.sessionId, 'unrelated-id');
+    else assert.ok(byId.includes('unrelated-id'));
+  }
+});
 
 test('get_bucket_summary named at another live session replies that session\'s files and waits on the caller\'s watcher never', async (t) => {
   t.mock.method(console, 'error', () => {});
@@ -644,14 +698,14 @@ test('the handoff delivery, get_bucket_summary and the turn reads answer the val
 });
 
 // The tools over a watcher table composed over `workingTree`. A `compose` of the production composition is all
-// `applyHost` adds, and it hands the composition no tree: the process's own reads the real files.
+// `applyHost` adds, and it hands the composition no tree: the process's own reads the real files; it forwards the readers the table gives it as `applyHost` does.
 function mountAttributedTable({ snapshots, workingTree, publish, cacheTtlFor, cwd = '/repo' }) {
   initStore(join(dir, 'store.sqlite'));
   const readSession = async sessionId => ({ session: {}, inheritedEventCount: 0, events: snapshots[sessionId] ?? [] });
   const table = createWatcherTable({
     readSession, cacheTtlFor,
-    compose: ({ sessionId, cwd, cacheTtl }) => composeWatcher({
-      sessionId, cwd, cacheTtl, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession,
+    compose: ({ sessionId, cwd, cacheTtl, syncTo, surfaceBefore }) => composeWatcher({
+      sessionId, cwd, cacheTtl, syncTo, surfaceBefore, store: getStore(), turnNotesRoot: join(dir, 'turn-notes'), readSession,
       workingTree,
     }),
   });
@@ -1022,6 +1076,30 @@ test('a handoff the log of the pause cannot be read for is no handoff: the tool 
   }
 });
 
+// `docs/superpowers/specs/2026-12-21-auto-handoff-seam-design.md` 「Pause 冻结集合」: a prepare whose checkpoint cannot be read is refused retryably and stores nothing, and the same call is answered once the session is readable. The entry here goes between the tool's wait for it and the watcher's read of the checkpoint.
+test('a prepare whose session\'s entry ends before its call reaches the watcher is refused retryably with nothing stored, and answered once the session appears again', async () => {
+  const sessionId = 's-ended';
+  const session = fakeSession({ id: sessionId });
+  const { ctx, table, tool } = mountHost({ sessions: [session] });
+  try {
+    await settled();
+    assert.equal(table.get(sessionId).state, 'live', 'precondition: the entry is live, so the tool\'s wait for it is already answered');
+    const calling = run(tool('prepare_handoff'), { summary: 'the summary' }, sessionId);
+    ctx.emit('session/disposed', session);
+    const refused = await calling;
+    assert.deepEqual([refused.status, refused.error, refused.retryable], ['error', 'checkpoint_unavailable', true]);
+    assert.equal(handoffRows(), 0);
+
+    ctx.emit('session/created', session);
+    await settled();
+    const ready = await run(tool('prepare_handoff'), { summary: 'the summary' }, sessionId);
+    assert.equal(ready.status, 'ready');
+    assert.equal(handoffRows(), 1);
+  } finally {
+    table.disposeAll();
+  }
+});
+
 // A session whose seal restates what it holds before the pause. Three files are read by a call each: a.js, which has grown two lines at its head since, b.js and c.js; the carrier states a.js as the file reads now, the last two lines of b.js and c.js with every line pruned (`pruneChanges`), which it holds at no line. The turn skeleton is called behind the carrier and c.js read again after it; with `ghost` the carrier replaces a node the surface does not hold, which no fold can read.
 const SEALED_FILES = {
   'src/a.js': ['// header', '// notes', 'a one', 'a two', 'a three', 'a four'],
@@ -1156,6 +1234,16 @@ test('malformed range, q and k are refused inside execute', async () => {
     await assert.rejects(run(tool('lineage_headlines'), { k }, 's-live'), { message: UNUSABLE_POSITIONS_MESSAGE }, k);
   }
   assert.equal((await run(tool('lineage_headlines'), { k: '1' }, 's-live')).error, 'no_handoff_loaded');
+  ctx.dispose();
+});
+
+test('a headlines read with no delivered handoff answers no_handoff_loaded and sends the model to history_topics, since this host registers no load_handoff tool for the model to call', async () => {
+  const { ctx, tool } = mountHost({ sessions: [fakeSession({ id: 's-live' })] });
+  await settled();
+  const reply = await run(tool('lineage_headlines'), { k: '1' }, 's-live');
+  assert.equal(reply.error, 'no_handoff_loaded');
+  assert.match(reply.recovery, /history_topics/);
+  assert.doesNotMatch(reply.recovery, /load_handoff/);
   ctx.dispose();
 });
 

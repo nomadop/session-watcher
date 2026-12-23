@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { BUCKET_SCORE_INTERVAL_CALLS } from '../../dsh/src/bucket-score.js';
+import { BUCKET_SCORE_INTERVAL_CALLS } from '../../lib/auto-handoff/calibration.js';
 import { clearSurface } from '../../dsh/src/continue.js';
-import { GATE_TAIL, GATE_TAIL_STRICT } from '../../dsh/src/handoff-gate.js';
+import { GATE_TAIL, GATE_TAIL_STRICT } from '../../lib/auto-handoff/gate.js';
 import {
   CARRIER_KIND, fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShippedLoop, REPLY_PADDING, SEAL_TURNS, settled, slotNotes, sleep, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
@@ -195,7 +195,7 @@ const SCENARIOS = {
   },
 
   async 'gate-stop-over-history'() {
-    const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+    const { appendPluginRecord } = await fromCheckout('packages/core/session-store/lib/index.js');
     const file = join(ROOT, 'committed.txt');
     writeFileSync(file, 'committed input\n');
     const started = Promise.withResolvers();
@@ -241,7 +241,7 @@ const SCENARIOS = {
     await ctx.fiber.dispose();
   },
 
-  // A gate that fails ends the host turn with the error before the step's request: its stream throwing, a reply that is no decision and a verdict the log refuses are each an error turn with the step not entered, the user's input not on the surface and nothing consumed, and the next user message asks over the same reminder until a verdict is written.
+  // A gate that fails ends the host turn with the error before the step's request: its stream throwing, a reply that is no decision and a verdict the log refuses are each an error turn with the step not entered, the user's input not on the surface and handed back to the inbox, and the turns that follow ask over the same reminder until a verdict is written.
   async 'gate-failures'() {
     let behave = () => 'DO NOT HANDOFF';
     const rig = await mountShippedLoop({ persistence: true, settings: { autoHandoff: true }, reply: workReply, gate: options => behave(options) });
@@ -290,13 +290,20 @@ const SCENARIOS = {
       evidence.push({ label, error: end.data.reason.error.message.slice(0, 80) });
     }
 
-    // The next user message asks over the same reminder, and its verdict consumes it.
+    // A turn that ends before its step starts returns the input it claimed to the head of the inbox (`ReactLoopInbox.returnClaims`), so each failed case left its input queued, in the order sent, and the later cases' new input queued behind it.
+    const held = cases.map(([label]) => `the user's message while ${label}`);
+    assert.deepEqual(agent.inbox.nextTurn.map(message => textsIn(message)), held, 'every failed turn\'s input is back in the inbox');
+    // The next user message queues behind them: the turns that follow replay each held input as a turn of its own, the first of them asks over the same reminder, and a reminder is judged once.
+    const next = 'the user\'s message after the failures';
     behave = () => 'DO NOT HANDOFF';
-    const gates = requestsOf(rig.adapter, 'gate').length;
-    assert.deepEqual((await drive.turn('the user\'s message after the failures')).length, 1, 'the next message asks once');
-    assert.equal(requestsOf(rig.adapter, 'gate').length, gates + 1);
-    assert.deepEqual(verdicts().map(event => event.data.gateVerdict), [{ alertSeq: alert.id, decision: 'CONTINUE' }], 'the one reminder is judged, once');
-    assert.deepEqual(await drive.turn(), [], 'and not again');
+    const asked = await drive.turn(next);
+    assert.deepEqual(userTexts().slice(-held.length - 1), [...held, next], 'the held input enters in the order sent, the new message last');
+    assert.equal(agent.inbox.nextTurn.length, 0, 'the inbox is drained');
+    const judged = verdicts().map(event => event.data.gateVerdict);
+    assert.deepEqual(judged[0], { alertSeq: alert.id, decision: 'CONTINUE' }, 'the first replayed turn judges the same reminder');
+    assert.equal(new Set(judged.map(verdict => verdict.alertSeq)).size, judged.length, 'no reminder is judged twice');
+    assert.equal(asked.length, judged.length, 'each gate request ended in its verdict');
+    assert.deepEqual(await drive.turn(), [], 'and nothing is asked again');
     console.log(JSON.stringify({ alert: alert.id, evidence }));
     await rig.ctx.fiber.dispose();
   },
@@ -351,7 +358,7 @@ const SCENARIOS = {
 
   // Under the inner mode the gate asks at the step whose quote triggers the seal, before the summary and with no other trigger: a reminder pending earlier waits until then, a `CONTINUE` leaves the seal as quoted, a `HANDOFF` summarizes and seals nothing while the switch stands and leaves the quote's seal where it is off by then, a cancel that comes with the verdict's commit ends the turn before any summary and leaves the verdict, and a gate that fails ends the turn before any summary; a paused skeleton's summary asks nothing.
   async 'gate-inner'() {
-    const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+    const { appendPluginRecord } = await fromCheckout('packages/core/session-store/lib/index.js');
     let behave = () => 'DO NOT HANDOFF';
     const rig = await mountShippedLoop({ tools: true, persistence: true, padding: REPLY_PADDING, settings: { autoHandoff: true }, reply, summary, gate: options => behave(options) });
     const { adapter, call, harness, llm } = rig;
@@ -461,7 +468,7 @@ const SCENARIOS = {
       assert.equal(kindsFrom(agent.session, next).includes('gate'), false, 'the judged reminder is not asked about again');
     }
 
-    // A gate that fails ends the turn before any summary, with the reminder pending: the next message asks again and then seals.
+    // A gate that fails ends the turn before any summary, with the reminder pending and the turn's message handed back to the inbox: the next message runs that held message first, which asks again and then seals, and its own step follows.
     {
       const { agent, alertSeq } = await session('failure');
       behave = () => 'maybe';
@@ -472,10 +479,11 @@ const SCENARIOS = {
       assert.equal(agent.session.snapshotEvents().slice(at).findLast(event => event.type === 'turn/end').data.reason.kind, 'error');
       assert.equal(summaryAttempts(agent.session).length, 0, 'no summary attempt');
       assert.deepEqual(verdictsOf(agent.session), []);
+      assert.deepEqual(agent.inbox.nextTurn.map(message => textsIn(message)), ['the step whose gate fails'], 'the failed turn\'s message is held for the next turn');
       behave = () => 'DO NOT HANDOFF';
       const next = adapter.requests.length;
       await turnOf(agent, llm, 'the next message');
-      assert.deepEqual(kindsFrom(agent.session, next), ['gate', 'summary', 'main']);
+      assert.deepEqual(kindsFrom(agent.session, next), ['gate', 'summary', 'main', 'main'], 'the held message\'s turn asks and seals, then the next message\'s step');
       assert.deepEqual(verdictsOf(agent.session), [{ alertSeq, decision: 'CONTINUE' }], 'the same reminder is judged');
       assert.equal(agent.session.snapshotEvents().filter(isCarrier).length, 1);
     }
@@ -500,7 +508,7 @@ const SCENARIOS = {
   // A reminder belongs to the epoch its own sample states: one recorded for an epoch that has ended, after the boundary, is not asked about, while the open epoch's own reminder is; and a session read cold from the log as saved holds the same pending state, a reminder still pending asked once and a judged one not asked again.
   async 'gate-epoch-and-cold'() {
     const { CompactionId, compactCheckpointSource } = await fromCheckout('packages/compaction/compaction/lib/index.js');
-    const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+    const { appendPluginRecord } = await fromCheckout('packages/core/session-store/lib/index.js');
     let base = 0;
     const mount = () => mountShippedLoop({ persistence: true, settings: { autoHandoff: true }, reply: n => workReply(n - base) });
     let rig = await mount();
@@ -703,7 +711,7 @@ const SCENARIOS = {
 
   // A verdict consumes a reminder only as the gate's own call record that names a reminder of the open epoch: a call of another purpose that carries the member, and a gate record that names a seq no reminder stands at, leave the reminder pending; the gate's own verdict then consumes it.
   async 'gate-verdict-validity'() {
-    const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+    const { appendPluginRecord } = await fromCheckout('packages/core/session-store/lib/index.js');
     const rig = await mountShippedLoop({ persistence: true, settings: { autoHandoff: true }, reply: workReply });
     const agent = await rig.harness.create(`validity-${Date.now().toString(16)}`, ROUTE, { cwd: process.env.TMPDIR });
     const { session } = agent;

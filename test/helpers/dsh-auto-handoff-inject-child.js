@@ -7,8 +7,9 @@ import { join } from 'node:path';
 
 import { fileURLToPath } from 'node:url';
 import { eventFactsOf } from '../../lib/harness/dsh/event-facts.js';
-import { handoffPhaseOf } from '../../dsh/src/handoff-phase.js';
-import { BUCKET_SCORE_INNER_INTERVAL_CALLS } from '../../dsh/src/bucket-score.js';
+import { phaseOf as handoffPhaseOf } from '../../lib/auto-handoff/phase.js';
+import { BUCKET_SCORE_INNER_INTERVAL_CALLS } from '../../lib/auto-handoff/calibration.js';
+import { handoffViewOfSession } from './dsh-handoff-view.js';
 import {
   fromCheckout, INNER_ATTEMPT_RECORD_TYPE, INNER_CALL_RECORD_TYPE, INNER_END_RECORD_TYPE, mountShippedLoop, pinCRatio, REPLY_PADDING, SEAL_STEPS, SEAL_TURNS, SEAL_WAIT_TURNS, slotNotes, turnOf, untilLive,
 } from './dsh-shipped-loop.js';
@@ -49,7 +50,7 @@ const verdictsOf = session => typed(session, INNER_CALL_RECORD_TYPE).filter(even
 const summaryAttempts = session => typed(session, INNER_ATTEMPT_RECORD_TYPE).filter(event => event.data.request.options.purpose === 'inner-compaction');
 const carriersOf = session => session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source?.kind === CARRIER_KIND);
 // The phase of the session's handoff as the log and the surface hold it now.
-const phaseOf = session => handoffPhaseOf(eventFactsOf(session.snapshotEvents()), session.surface.nodes).phase;
+const phaseOf = session => handoffPhaseOf(handoffViewOfSession(session)).phase;
 const kindsFrom = (adapter, session, from) => adapter.requests.slice(from).filter(request => request.sessionId === session.id).map(request => request.kind);
 
 // The turn is cancelled as the committed record `match` says it is: the commit stands and the host ends the turn aborted. Answers the call that takes the hook off.
@@ -81,7 +82,7 @@ async function rigOf({ settings = { autoHandoff: true }, ...options } = {}) {
     gate: gateOptions => state.behave(gateOptions),
     ...options,
   });
-  const { appendPluginRecord } = await fromCheckout('packages/core/session/lib/index.js');
+  const { appendPluginRecord } = await fromCheckout('packages/core/session-store/lib/index.js');
   const plant = session => appendPluginRecord(session, WALLET_RECORD, { v: 1, epoch: 0, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
   // A session, in the inner mode or not, that has taken `turns` plain turns with a reminder pending since its second.
   const session = async (label, { inner, turns = inner ? SEAL_TURNS : 2 }) => {
@@ -240,7 +241,7 @@ const SCENARIOS = {
     const live = [];
     for (const { agent, phase } of sessions) {
       assert.equal(phaseOf(agent.session), phase, `live: ${phase}`);
-      live.push({ id: agent.session.id, phase, pauseSeq: handoffPhaseOf(eventFactsOf(agent.session.snapshotEvents()), agent.session.surface.nodes).pauseSeq });
+      live.push({ id: agent.session.id, phase, pauseSeq: handoffPhaseOf(handoffViewOfSession(agent.session)).pauseSeq });
       await rig.ctx.sessions.flush(agent.session);
     }
     await rig.ctx.fiber.dispose();
@@ -251,7 +252,7 @@ const SCENARIOS = {
     for (const { id, phase, pauseSeq } of live) {
       const resumed = (await rig.ctx.agents.resume({ resumeSessionId: id, agentOptions: ROUTE })).agent;
       await untilLive(rig.call, id);
-      const cold = handoffPhaseOf(eventFactsOf(resumed.session.snapshotEvents()), resumed.session.surface.nodes);
+      const cold = handoffPhaseOf(handoffViewOfSession(resumed.session));
       assert.deepEqual(cold, { phase, pauseSeq }, `cold: ${phase}`);
       rig.plant(resumed.session);
       const from = rig.adapter.requests.length;
@@ -262,6 +263,34 @@ const SCENARIOS = {
       evidence[phase] = cold;
     }
     console.log(JSON.stringify(evidence));
+    await rig.ctx.fiber.dispose();
+  },
+
+  // A host with no working directory service cannot continue a handoff, so the automatic handoff is off for it whatever the switch says: a log that holds a judged HANDOFF no step has admitted, read cold by such a host, gets no entry at its next step, where a host with the service adds it (`pause-cold`).
+  async 'pause-cold-no-directory'() {
+    let rig = await rigOf();
+    rig.state.behave = () => 'DO HANDOFF';
+    const { agent } = await rig.session('judged-no-directory', { inner: false });
+    const restore = cancelOn(agent, isVerdict);
+    await turnOf(agent, rig.llm, 'the step whose verdict is cancelled');
+    restore();
+    assert.equal(phaseOf(agent.session), 'judged');
+    assert.equal(entriesOf(agent.session).length, 0, 'the cancelled step admitted no entry');
+    const { id } = agent.session;
+    await rig.ctx.sessions.flush(agent.session);
+    await rig.ctx.fiber.dispose();
+
+    rig = await rigOf({ workingDirectory: false });
+    assert.equal(rig.ctx.get('workingDirectory'), undefined, 'the composition mounts no working directory service');
+    rig.state.behave = () => { throw new Error('the gate asks nothing where the automatic handoff is off'); };
+    const resumed = (await rig.ctx.agents.resume({ resumeSessionId: id, agentOptions: ROUTE })).agent;
+    await untilLive(rig.call, id);
+    assert.equal(phaseOf(resumed.session), 'judged', 'the log holds the judged handoff');
+    const from = rig.adapter.requests.length;
+    await turnOf(resumed, rig.llm, 'the first message after the restart');
+    assert.deepEqual(kindsFrom(rig.adapter, resumed.session, from), ['main'], 'no gate');
+    assert.equal(entriesOf(resumed.session).length, 0, 'no entry');
+    console.log(JSON.stringify({ kinds: kindsFrom(rig.adapter, resumed.session, from) }));
     await rig.ctx.fiber.dispose();
   },
 

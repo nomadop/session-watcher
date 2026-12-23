@@ -55,6 +55,10 @@ test('a session read cold from its saved log holds the phase it held live, judge
   runShippedScenario(t, 'pause-cold', CHECKOUT, INJECT);
 });
 
+test('a host with no working directory service adds no entry to a judged HANDOFF its cold-read log holds, where a host with the service adds it at the next step', SHIPPED, (t) => {
+  runShippedScenario(t, 'pause-cold-no-directory', CHECKOUT, INJECT);
+});
+
 test('under the inner mode the calibration comes once at the HANDOFF step, where its clock is exactly due and its start record names the clock, and once at the step behind the skeleton, where it names the pause', SHIPPED, (t) => {
   runShippedScenario(t, 'pause-calibration', CHECKOUT, INJECT);
 });

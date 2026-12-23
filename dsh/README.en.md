@@ -12,7 +12,7 @@
 dsh plugin --profile web add @nomadop/session-watcher-dsh
 ```
 
-`dsh web` boots the `web` profile; add the plugin to the profile you run. It needs DSH 0.2.2-rc.1 or later.
+`dsh web` boots the `web` profile; add the plugin to the profile you run. It needs DSH 0.3.0-rc.1 or later.
 
 Once it is installed, turn on **Automatic handoff** under Settings → Session Watcher → Reminders and handoff, and save. It is off until you do, because each check it makes is an extra model call; once it is on, a session that has been reminded decides for itself whether to hand off and carries on. While it is off, the plugin watches and hands off when you say so.
 
@@ -22,7 +22,7 @@ An optional pi-ai adapter entry, `@nomadop/session-watcher-dsh/pi-ai`, marks the
 
 ## Automatic handoff
 
-**Automatic handoff** is off until you turn it on and save under Settings → Session Watcher → Reminders and handoff. While it is on, the next working step that can be checked makes an extra model call over the latest wallet reminder still pending, to decide whether to hand off; if it does, it replaces the old context and resumes work in the same session, with no command from you. **Calibrate measurement periodically** stays on while it is on. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff) give the check, the handoff and what happens when either fails.
+**Automatic handoff** is off until you turn it on and save under Settings → Session Watcher → Reminders and handoff. While it is on, the next working step that can be checked makes an extra model call over the latest wallet reminder still pending, to decide whether to hand off; if it does, it replaces the old context and resumes work in the same session, with no command from you. **Calibrate measurement periodically** is on by default and makes extra model calls; you can turn it off on the same page, except while automatic handoff is on, which keeps it on. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff) give the check, the handoff and what happens when either fails.
 
 ![The SW Events tab: alerts, handoff checks and a handoff on the left, the files the segment holds on the right](assets/monitor-handoff.en.webp)
 
@@ -30,7 +30,7 @@ This is a session with automatic handoff on. In segment #1 the alert is followed
 
 ## Hand off and keep going
 
-1. Ask the agent to use the `sw-handoff` skill. It picks only the files and skills the next task needs in hand, writes a summary and the next task, and answers with a token.
+1. Ask the agent to use the `sw-handoff` skill. It writes a summary and the next task, and answers with a token; the current tiers decide which files and skills are kept, and periodic calibration scores them by default.
 2. Type `/sw-continue` in the Web composer. It clears the session in place and loads the newest handoff this session prepared.
 3. The agent carries on from the next step, unless the task left a question open. The kept files are read from disk as they are now; the summary, the latest lineage headlines and the notes of the newest history come back with the handoff.
 

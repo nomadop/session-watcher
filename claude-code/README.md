@@ -1,12 +1,12 @@
 # Session Watcher for Claude Code
 
-[Session Watcher](../README.md) as a Claude Code plugin: it reads the session transcript as it is written, shows where the session sits on its cost curve, and carries what you choose across a restart. On Claude Code it watches and hands off by command; neither the dashboard nor the statusline changes the conversation.
+[Session Watcher](../README.md) as a Claude Code plugin: it reads the session transcript as it is written, shows where the session sits on its cost curve, and carries what you choose across a restart. On Claude Code it watches, and hands off by command or, with **Automatic handoff** on, by itself; neither the dashboard nor the statusline changes the conversation.
 
 <img src="../assets/dashboard.gif" alt="Session Watcher dashboard" width="820">
 
 ## Install
 
-Requires Node.js ≥ 22.16.
+Requires Node.js ≥ 22.16 and Claude Code ≥ 2.1.336.
 
 ```bash
 # 1. Add the marketplace (one-time)
@@ -20,36 +20,19 @@ Or from within a Claude Code session:
 ```
 /plugin marketplace add nomadop/session-watcher
 /plugin install session-watcher@session-watcher
-/reload-plugins
 ```
 
 This registers:
-- **MCP tools** — available in every session
-- **SessionStart hook** — points the running watcher at a new session and announces pending handoffs
+- **A Mod** — the watcher's tools, the `/sw-load` and `/sw-continue` commands and the statusline. It starts a process of its own that measures the session
+- **Skills** — `/sw-handoff` and `/sw-explain`
 
-If you installed or updated in an already-running session, run `/reload-plugins` to activate.
+After installing or updating, restart Claude Code. Permission rules saved for the plugin's earlier tool names (`mcp__plugin_session-watcher_session-watcher__…`) do not cover its tools, now named `mcp__session-watcher__…`.
+
+To have Session Watcher hand off by itself, run `/config session-watcher.autoHandoff=true` in Claude Code. While it is off, the statusline ends with `[auto handoff off]`.
 
 ## Statusline
 
-The plugin system does not yet support declaring a statusline. Add to your `~/.claude/settings.json`:
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "<plugin-install-path>/dist/statusline.js"
-  }
-}
-```
-
-Find your plugin path with:
-```bash
-find ~/.claude/plugins/cache -path '*/session-watcher/*/dist/statusline.js' -print
-```
-
-Or check via `claude plugin details session-watcher@session-watcher`.
-
-**Note:** the plugin cache path changes on version update. After updating, re-run the command above and update your statusline path.
+The statusline is there once the plugin is installed. If an earlier version had you add a `statusLine` command running `dist/statusline.js` to `~/.claude/settings.json`, delete it.
 
 One compact line:
 
@@ -63,11 +46,13 @@ The bucket panel shows exactly which files, skills, and tools are consuming your
 
 ## Handoff
 
-When it's time to restart, handoff preserves the state you want to keep. Run `/sw-handoff` to prepare a package — the resources the tier scores in force keep, working summary, next task. Then `/clear`, and in the fresh session run `/sw-load` to restore. Only what the scores kept is rebuilt.
+When it's time to restart, handoff preserves the state you want to keep. Run `/sw-handoff` to prepare a package — the resources the tier scores in force keep, working summary, next task. Then `/clear`, and in the fresh session run `/sw-load <token>` to restore (without the token, run `/sw-load`, pick a handoff to fill the prompt, then press Enter to load it); or run `/sw-continue`, which starts a new session from the last handoff and resumes the task. Only what the scores kept is rebuilt.
+
+With **Automatic handoff** on, the model decides after a cost reminder whether to hand off, and the work continues in a new session with no command from you. **Automatic handoff**, off by default, and **Calibrate measurement periodically**, on by default, are settings of this plugin in `/config`; each makes extra model calls. **Reminder cadence**, there too, sets how often the cost reminders come, Balanced by default; a change takes effect from the next context epoch. `/sw-load`, `/sw-continue` and the automatic handoff work in the terminal only.
 
 <img src="../assets/handoff.gif" alt="Handoff workflow" width="820">
 
-## MCP tools
+## Tools
 
 The [Guarantees page](https://nomadop.github.io/session-watcher/docs/guarantees/#mcp-tools) tables the tools the plugin registers, with where the two hosts differ.
 
@@ -86,21 +71,20 @@ Your coding agent (Claude Code)
         │  writes session transcript
         ▼
 ┌───────────────────────────────────────────────────────┐
-│  Session Watcher (in-process MCP server)              │
+│  Session Watcher (Mod-owned; follows session switches)│
 │  ───────────────────────────────────────────────────  │
 │  harness/claude-code  — read rows, emit observations  │
 │  measurement/engine   — B (context belief), epochs    │
 │  session-watcher      — apply frames, run operations  │
 │  rate-lamp            — rent ledger + wallet clock    │
 │  server.js            — Express + SSE dashboard       │
-│  statusline           — one-line shell client         │
 └───────────────────────────────────────────────────────┘
-        │  dashboard  ·  statusline  ·  MCP
-        ▼
-   Your browser / terminal status bar
+        │  dashboard                  │  pipe
+        ▼                             ▼
+   Your browser               Mod — tools, commands, statusline
 ```
 
-Session Watcher reads from the transcript and never writes to it.
+The watcher reads the transcript and never edits it. What the plugin adds to a session (its reminder records and a handoff's notes) the Mod appends through Claude Code.
 
 ## Uninstall
 

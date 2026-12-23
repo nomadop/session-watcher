@@ -17,7 +17,6 @@ import { createFileValues } from '../../lib/file-valuation.js';
 import { readableTextOf } from '../../lib/working-tree-text.js';
 import { createDshDialogueSource } from '../../lib/harness/dsh/dialogue-source.js';
 import { createDshDialogueProjection } from '../../lib/harness/dsh/history-turn-rules.js';
-import { loadedTokenOf } from './handoff-text.js';
 import { createDshMeasurementProjection } from '../../lib/harness/dsh/measurement-projection.js';
 import { stateSameOf } from '../../lib/harness/dsh/carrier-table.js';
 import { createDshSourceDriver } from '../../lib/harness/dsh/source-driver.js';
@@ -66,21 +65,23 @@ function interpretersFor({ workingTree, cwd, symbols, onDiagnostic }) {
  * `symbols` is the port the file estimates take their structure model from (`createFileValues`), and `onDiagnostic` the callback a composition given one must pass beside it: the valuation reports through it each tree the port could not give, as a measurement point and as a reader's selection alike.
  *
  * `surfaceKit` is `{ foldSurface, projections }`, the surface fold and the message projections the host's table translates the surface facts of the live log through (`createSurfaceFacts`); a composition given none states no surface fact, the replay route's.
+ * `syncTo(checkpoint)` and `surfaceBefore(seq)` are the readers of the checkpoint a handoff is prepared at, given together or not at all (`SessionWatcher`): `syncTo` is the watcher table's `handoffView(session)`, the handoff view of the session handed in as the checkpoint, and `surfaceBefore` the Surface Projection of the log ahead of a seq, the one of the two bound to the id of the session its entry is assembled for; a composition that passes none, the replay route's, cuts no handoff at its pause.
  * `surfaceAt(events)` answers the view of a raw event prefix, apart from the watcher and whatever its state: a Surface Projection of its own over the frame of a DSH source driver installed with the prefix, which takes its surface facts through a translation of the same `surfaceKit` as the live driver's, so the prefix reads as the live log read at that point. It recalls the session's saved records, none for a null session id, and keeps none.
  *
  * @param {{ sessionId: string|null, cwd: string|null, store: object, turnNotesRoot: string,
  *   readSession: (sessionId: string) => Promise<{ events: object[] }>,
  *   cacheTtl: () => string|null, readWalletCadence?: () => string, onBudgetRestamp?: (restamp: object) => void,
+ *   syncTo?: (checkpoint: object) => (object|null), surfaceBefore?: (seq: number) => Promise<(object|null)>,
  *   workingTree?: object, symbols?: ?object, onDiagnostic?: (diagnostic: object) => void, persistResourceScores?: boolean,
  *   surfaceKit?: { foldSurface: Function, projections: object[] } }} options
  * @returns {{ watcher: SessionWatcher, dialogueSource: object, dialogueProjection: object,
  *   surfaceAt: (events: object[]) => object }} `surfaceAt` answers a view of `lib/surface-projection.js`
  */
 export function composeWatcher({
-  sessionId, cwd, store, turnNotesRoot, readSession, cacheTtl, workingTree, symbols = null, onDiagnostic, persistResourceScores = false, readWalletCadence, onBudgetRestamp, surfaceKit, onSurface,
+  sessionId, cwd, store, turnNotesRoot, readSession, cacheTtl, workingTree, symbols = null, onDiagnostic, persistResourceScores = false, readWalletCadence, onBudgetRestamp, surfaceKit, onSurface, syncTo, surfaceBefore,
 }) {
   const dialogueSource = createDshDialogueSource({ readSession });
-  const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+  const dialogueProjection = createDshDialogueProjection();
   const { surfaceInterpreter, isLoadHandoffTool, canonicalSkillName, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   const policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
   const watcher = new SessionWatcher({
@@ -98,7 +99,7 @@ export function composeWatcher({
     createMeasurementProjection: (_locator, resolveModelPolicy, readings) => createDshMeasurementProjection({
       resolveModelPolicy, isLoadHandoffTool, valueFiles, lazyValues, readings,
     }),
-    // The Surface Projection is rebuilt per `replace` and per `rotate` like the Measurement Projection. Its diagnostics carry the scope
+    // The Surface Projection is rebuilt per `replace` like the Measurement Projection. Its diagnostics carry the scope
     // `attribution_recall_failed` has always had, and the watcher states no recall for a log with no session.
     createSurfaceProjection: (_locator, { recall }) => createSurfaceProjection({
       scope: 'session-watcher',
@@ -107,7 +108,7 @@ export function composeWatcher({
       sessionCwd: cwd,
       recall: recall ?? undefined,
     }),
-    // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace`, `rotate` and `rewind` of the source.
+    // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace` and `rewind` of the source.
     createRecallProjection: () => createRecallProjection({ same: stateSameOf }),
     resourceKeysOf,
     canonicalSkillName,
@@ -117,6 +118,8 @@ export function composeWatcher({
     persistResourceScores,
     readWalletCadence,
     onBudgetRestamp,
+    syncTo,
+    surfaceBefore,
     onSurface, // SW_SURFACE_TRACE_V1
   });
   const surfaceAt = (events) => {

@@ -22,7 +22,7 @@ import { DEFAULT_SETTINGS, fakeAgents, newSession } from './helpers/dsh-mode-kit
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const LIBS = {
-  session: 'packages/core/session/lib/index.js',
+  session: 'packages/core/session-store/lib/index.js',
   llm: 'packages/llm/llm/lib/index.js',
   compaction: 'packages/compaction/compaction/lib/index.js',
 };

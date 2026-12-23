@@ -174,7 +174,7 @@ async function sessionOf(rig, name) {
 const reasonsOf = events => events.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind);
 const emptyAssistants = events => events.filter(event => event.type === 'assistant/message' && event.data.message.content.length === 0 && event.data.usage !== undefined);
 
-// The prompt and the tool declarations change as they do in an ordinary session, by the real producers: a prompt section whose text the fixture changes, which the loop normalizes into the surface head in place, and a tool schema the fixture adds and removes, which the loop announces to the model with a tool-registry message that the route receives only when it declares a tool update mode. The addition lands behind the first carrier, so the second range opens with that message; every other change falls inside a range or in the unsealed tail.
+// The prompt and the tool declarations change as they do in an ordinary session, by the real producers: a prompt section whose text the fixture changes, which the loop appends behind the head as a section update, and a tool schema the fixture adds and removes, which the loop announces to the model with a tool-registry message that the route receives only when it declares a tool update mode. The addition lands behind the first carrier, so the second range opens with that message; every other change falls inside a range or in the unsealed tail.
 async function ordinaryScenario({ name, toolUpdate }) {
   const model = modelOf(join(ROOT, name));
   let prompt = 'A';
@@ -201,22 +201,25 @@ async function ordinaryScenario({ name, toolUpdate }) {
   state.chain = SEAL_STEPS * 3 + 4;
   await run.turn('work through the files');
   const result = await qualify({ session: run.session, call: rig.call, model, label: name });
-  const replacements = result.events.filter(event => event.type === 'system/message' && event.surfaceOp?.op === 'replace');
+  const promptEvents = result.events.filter(event => event.type === 'system/message' && event.data.message.source.sections.some(section => section.name === 'sw-fixture-prompt'));
+  const [, ...updates] = promptEvents;
+  const promptOf = event => event.data.message.content[event.data.message.source.sections.find(section => section.name === 'sw-fixture-prompt').contentIndex].text;
   const registry = result.events.filter(event => event.type === 'developer/message' && event.data.message.source.kind === 'tool-registry');
   const described = event => event.data.message.content.map(block => `${block.type} ${block.toolName}`);
   assert.deepEqual(registry.map(described), [['tool-addition fixture_probe'], ['tool-removal fixture_probe']], 'the loop announced the declaration changes');
-  assert.equal(replacements.length, 3, 'the loop normalized the head in place at each prompt change');
+  assert.deepEqual(promptEvents.map(promptOf), ['Fixture prompt A.', 'Fixture prompt B.', 'Fixture prompt C.', 'Fixture prompt D.'], 'the head holds the first prompt and each later change is one section update behind it');
+  assert.ok(updates.every(event => event.surfaceOp === 'append'), 'a section update is appended, never a replacement of the head');
   assert.equal(result.seals.length, 3);
   assert.deepEqual(result.counts, [SEAL_STEPS, SEAL_STEPS, SEAL_STEPS], 'each seal falls at the count the script places its changes by');
   assert.deepEqual(result.heads, ['assistant', 'developer/message:tool-registry', 'assistant'],
     'the range behind the first carrier opens with the tool-registry message the changed declaration brought');
   assert.ok(result.posts.every(post => post.stands), 'the call behind each carrier stands, the one behind the first among them');
-  // The head, whose request preceded every change, stands beside the call behind the first carrier, which came after the tool was added, and the one behind the third, after the head had been replaced twice.
+  // The head, whose request preceded every change, stands beside the call behind the first carrier, which came after the tool was added, and the one behind the third, after the prompt had been updated twice.
   const first = result.events.find(event => event.type === 'assistant/message' && event.data.usage !== undefined);
-  assert.ok(first.seq < replacements[0].seq && result.expected.includes(splitOfUsage(first.data.usage)), 'the point that predates the changes is among the usages the host keeps');
+  assert.ok(first.seq < updates[0].seq && result.expected.includes(splitOfUsage(first.data.usage)), 'the point that predates the changes is among the usages the host keeps');
   assert.ok(result.posts[0].seq > registry[0].seq, 'the call behind the first carrier read the changed declaration');
-  assert.ok(result.posts[2].seq > replacements[1].seq && result.posts[2].seq > registry[1].seq);
-  console.log(JSON.stringify({ ordinary: { seals: result.seals.length, requests: result.requests, standing: result.standing, heads: result.heads, counts: result.counts, posts: result.posts, replacements: replacements.map(event => event.seq), registry: registry.map(event => [event.seq, ...described(event)]) } }));
+  assert.ok(result.posts[2].seq > updates[1].seq && result.posts[2].seq > registry[1].seq);
+  console.log(JSON.stringify({ ordinary: { seals: result.seals.length, requests: result.requests, standing: result.standing, heads: result.heads, counts: result.counts, posts: result.posts, updates: updates.map(event => event.seq), registry: registry.map(event => [event.seq, ...described(event)]) } }));
   await rig.ctx.fiber.dispose();
 }
 

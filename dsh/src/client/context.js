@@ -19,14 +19,15 @@ const response = (ok, status, body) => ({ ok, status, json: async () => body });
 /**
  * `request(path, init)` sends the parsed `init.body`, or an empty object, to the path's endpoint through `call`, which carries the session, and answers the Response shape the element reads:
  * a `live` value is `200` with its payload; an `ok: false` envelope is the route's status with the route's `{ error, message }` body; a non-`live` state is `503` with the state as `error`.
- * A rejected call rejects.
+ * A rejected call rejects. A query string on `path` is dropped: it names the session to the express routes, and `call` carries it here.
  *
  * @param {(endpoint: string, payload: object) => Promise<object>} call
  */
 export function createRequest(call) {
   return async function request(path, init = {}) {
     const method = init.method ?? 'GET';
-    const envelope = await call(ENDPOINTS[`${method} ${path}`], init.body === undefined ? {} : JSON.parse(init.body));
+    const [route] = path.split('?');
+    const envelope = await call(ENDPOINTS[`${method} ${route}`], init.body === undefined ? {} : JSON.parse(init.body));
     if (envelope.ok !== true) {
       const { code, message } = envelope.error;
       return response(false, FAILURE_STATUS[code], { error: code, message });

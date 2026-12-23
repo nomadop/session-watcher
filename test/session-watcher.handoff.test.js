@@ -15,6 +15,7 @@ import { createFileValuation } from '../lib/file-valuation.js';
 import { modelPolicyFor } from '../lib/model-policy.js';
 import { openStore, closeStore } from '../lib/store.js';
 import { skillNameOf } from '../lib/resource-key.js';
+import { TURN_SKELETON_TOOL } from '../lib/member-rows.js';
 
 
 let dir;
@@ -108,7 +109,7 @@ const valuation = createFileValuation({ tree: stubTree, symbols, limits: { fileB
 
 let tokenSeq = 0;
 let diskReads = [];
-function compose({ sessionId = 'sid-producer', store, measurement = MEASUREMENT, state = SCORED(), projectId = null, policyVersion = null } = {}) {
+function compose({ sessionId = 'sid-producer', store, measurement = MEASUREMENT, state = SCORED(), projectId = null, policyVersion = null, syncTo, surfaceBefore } = {}) {
   const own = store ?? openStore(join(dir, `store-${stores.length}.sqlite`));
   if (!store) stores.push(own);
   const fake = fakeEngine(measurement, state);
@@ -127,6 +128,8 @@ function compose({ sessionId = 'sid-producer', store, measurement = MEASUREMENT,
     createSurfaceProjection: () => surfaceHolding(state),
     createMeasurementProjection: () => ({ project: () => ({ records: [], diagnostics: [] }), finishSegment: () => ({ artifact: null, diagnostics: [] }) }),
     selectLines: valuation.selectedLinesOf,
+    syncTo,
+    surfaceBefore,
     readText: (path) => {
       diskReads.push(path);
       try { return readFileSync(path, 'utf8'); } catch { return null; }
@@ -143,6 +146,25 @@ function compose({ sessionId = 'sid-producer', store, measurement = MEASUREMENT,
     now: () => NOW,
   });
   return { watcher, store: own };
+}
+
+// What a host injects to read the checkpoint a handoff is prepared at: `syncTo` answers the handoff view of the log there, null where it cannot be read, and `surfaceBefore` the surface view of the log ahead of a seq. `handoff` and `cut` are what they answer now; the view is of a log whose skeleton call executed at `SKELETON_SEQ`, answered by the row after it, or of one with no skeleton call.
+const CHECKPOINT = { id: 'checkpoint-of-the-call' };
+const SKELETON_SEQ = 5;
+const handoffViewOf = observations => ({ source: { sessionId: 'sid-producer' }, observations, nodes: [], isOwn: () => true });
+const IN_PAUSE = handoffViewOf([
+  { type: 'tool-execution', sourceOrdinal: SKELETON_SEQ, toolUseId: 'call-1', name: TURN_SKELETON_TOOL },
+  { type: 'tool-answer', sourceOrdinal: SKELETON_SEQ + 1, toolUseId: 'call-1', callSeqs: [SKELETON_SEQ], succeeded: true },
+]);
+const OUTSIDE_PAUSE = handoffViewOf([]);
+function pausedAt(cut) {
+  const readers = {
+    handoff: IN_PAUSE,
+    cut,
+    syncTo: () => readers.handoff,
+    surfaceBefore: async () => readers.cut,
+  };
+  return readers;
 }
 
 function fakeEngine(measurement, state) {
@@ -272,8 +294,9 @@ describe('prepareHandoff', () => {
       heldPaths: () => new Map([[abs('src/a.js'), [1, 2]], [abs('src/render.js'), [5, 6, 7]]]),
       heldSkills: () => new Map(skills),
     });
-    const { watcher, store } = compose({ measurement: PATHS() });
-    const bounded = await watcher.prepareHandoff({ summary: 'bounded', held: view([]) });
+    const readers = pausedAt(view([]));
+    const { watcher, store } = compose({ measurement: PATHS(), ...readers });
+    const bounded = await watcher.prepareHandoff({ summary: 'bounded', checkpoint: CHECKPOINT });
     const row = payloadOf(handoffRow(store, bounded.load_token));
     assert.deepEqual(row.entries.map(entry => [entry.path, entry.lines]), [[abs('src/a.js'), [[1, 2]]], [abs('src/render.js'), [[5, 5]]]],
       'a.js keeps the two lines the view holds of its three held now');
@@ -281,11 +304,13 @@ describe('prepareHandoff', () => {
     assert.equal(bounded.kept_paths, 2);
     assert.equal(bounded.kept_tokens, 400 + 150, 'the contributions of the two files in the view alone');
 
-    const withSkill = await watcher.prepareHandoff({ summary: 'bounded', held: view([['tdd', 'the skill text']]) });
+    readers.cut = view([['tdd', 'the skill text']]);
+    const withSkill = await watcher.prepareHandoff({ summary: 'bounded', checkpoint: CHECKPOINT });
     assert.deepEqual(payloadOf(handoffRow(store, withSkill.load_token)).skills, ['tdd']);
     assert.equal(withSkill.kept_tokens, 400 + 150 + 120);
 
-    const revised = await watcher.prepareHandoff({ loadToken: bounded.load_token, held: view([]) });
+    readers.cut = view([]);
+    const revised = await watcher.prepareHandoff({ loadToken: bounded.load_token, checkpoint: CHECKPOINT });
     assert.equal(revised.kept_tokens, bounded.kept_tokens, 'a revision is bounded as a new handoff is');
     assert.deepEqual(payloadOf(handoffRow(store, bounded.load_token)).entries.map(entry => entry.path), [abs('src/a.js'), abs('src/render.js')]);
   });
@@ -297,14 +322,63 @@ describe('prepareHandoff', () => {
       heldPaths: () => new Map([[abs('src/a.js'), [1, 2]], [abs('src/render.js'), []], [abs('src/wide.js'), [1]]]),
       heldSkills: () => new Map(),
     };
-    const { watcher, store } = compose({ measurement: PATHS() });
-    const created = await watcher.prepareHandoff({ summary: 'zero lines', held: view });
+    const { watcher, store } = compose({ measurement: PATHS(), ...pausedAt(view) });
+    const created = await watcher.prepareHandoff({ summary: 'zero lines', checkpoint: CHECKPOINT });
     assert.deepEqual(payloadOf(handoffRow(store, created.load_token)).entries.map(entry => [entry.path, entry.selected_line_count]), [[abs('src/a.js'), 2], [abs('src/wide.js'), 0]]);
     assert.equal(created.kept_paths, 2);
     assert.equal(created.kept_tokens, 400 + 30, 'a.js and wide.js, and not the 150 render.js contributes now');
-    const revised = await watcher.prepareHandoff({ loadToken: created.load_token, held: view });
+    const revised = await watcher.prepareHandoff({ loadToken: created.load_token, checkpoint: CHECKPOINT });
     assert.equal(revised.kept_tokens, created.kept_tokens);
     assert.equal(revised.kept_paths, 2);
+  });
+
+  // The pause of a handoff is where the first `get_turn_skeleton` execution a succeeded answer cites stands (`lib/auto-handoff/phase.js`); the cut is the surface of the log ahead of that seq, which `surfaceBefore` reads.
+  test('a handoff prepared at a checkpoint inside a pause is cut at the seq of the skeleton execution, and one prepared outside a pause keeps what the last frame left, whatever the reader is asked', async () => {
+    const readers = pausedAt({ known: true, heldPaths: () => new Map([[abs('src/a.js'), [1]]]), heldSkills: () => new Map() });
+    const asked = [];
+    const surfaceBefore = readers.surfaceBefore;
+    readers.surfaceBefore = async (seq) => { asked.push(seq); return surfaceBefore(seq); };
+    const { watcher } = compose({ measurement: PATHS(), ...readers });
+    const cut = await watcher.prepareHandoff({ summary: 'in the pause', checkpoint: CHECKPOINT });
+    assert.deepEqual(asked, [SKELETON_SEQ], 'the execution row, where the answer stands one row behind it');
+    assert.equal(cut.kept_tokens, 400, 'the one file the cut holds');
+
+    readers.handoff = OUTSIDE_PAUSE;
+    const whole = await watcher.prepareHandoff({ summary: 'outside it', checkpoint: CHECKPOINT });
+    assert.deepEqual(asked, [SKELETON_SEQ], 'no cut is read where no pause stands');
+    assert.equal(whole.kept_tokens, 400 + 150 + 80 + 30 + 50 + 5 + 120, 'every resource not at N, as the last frame left them');
+  });
+
+  test('a pause whose cut cannot be read fails the call and writes nothing, and the surface the last frame left is not taken in its place', async () => {
+    const { watcher, store } = compose({ measurement: PATHS(), ...pausedAt(null) });
+    await assert.rejects(watcher.prepareHandoff({ summary: 'in the pause', checkpoint: CHECKPOINT }), /no entry to read what it held before the pause/);
+    assert.equal(countHandoffs(store), 0);
+  });
+
+  // `docs/superpowers/specs/2026-12-21-auto-handoff-seam-design.md` 「失败与降级」: a checkpoint the harness cannot read leaves no handoff, and the call may be made again.
+  test('a prepare whose checkpoint the reader cannot read is refused retryably with nothing stored, a revision of a stored handoff included, and the same call is answered once the checkpoint reads', async () => {
+    const readers = pausedAt(null);
+    readers.handoff = null;
+    const { watcher, store } = compose({ measurement: PATHS(), ...readers });
+    const refused = await watcher.prepareHandoff({ summary: 'first', checkpoint: CHECKPOINT });
+    assert.deepEqual([refused.status, refused.error, refused.retryable], ['error', 'checkpoint_unavailable', true]);
+    assert.equal(typeof refused.instruction, 'string');
+    assert.equal(countHandoffs(store), 0);
+
+    readers.handoff = OUTSIDE_PAUSE;
+    const ready = await watcher.prepareHandoff({ summary: 'first', checkpoint: CHECKPOINT });
+    assert.equal(ready.status, 'ready');
+
+    readers.handoff = null;
+    const unrevised = await watcher.prepareHandoff({ loadToken: ready.load_token, summary: 'revised', checkpoint: CHECKPOINT });
+    assert.deepEqual([unrevised.status, unrevised.error, unrevised.retryable], ['error', 'checkpoint_unavailable', true]);
+    assert.equal(handoffRow(store, ready.load_token).summary, 'first', 'the stored handoff stands as it was');
+    assert.equal(countHandoffs(store), 1);
+
+    readers.handoff = OUTSIDE_PAUSE;
+    const revised = await watcher.prepareHandoff({ loadToken: ready.load_token, summary: 'revised', checkpoint: CHECKPOINT });
+    assert.equal(revised.status, 'ready');
+    assert.equal(handoffRow(store, ready.load_token).summary, 'revised');
   });
 
   test('each file that is not at N is read from the disk once', async () => {
@@ -468,7 +542,8 @@ describe('prepareHandoff revision', async () => {
     assert.deepEqual(pick(after, PATHS_COLUMNS), pick(oracle, PATHS_COLUMNS), 'the paths unit is what create mode stores under the new tiers');
     assert.deepEqual(payloadOf(after).entries.map(entry => entry.path), [abs('notes.md')]);
     assert.deepEqual(payloadOf(after).skills, [], 'the skill left A');
-    assert.deepEqual(omit(after, PATHS_COLUMNS), omit(stored, PATHS_COLUMNS), 'nothing else moved: text, identity and delivery stay');
+    assert.deepEqual(omit(after, [...PATHS_COLUMNS, 'revision']), omit(stored, [...PATHS_COLUMNS, 'revision']), 'nothing else moved: text, identity and delivery stay');
+    assert.equal(after.revision, stored.revision + 1, 'the revision made is one revision of the content');
     assert.equal(after.summary, STORED_SUMMARY);
     assert.equal(after.next_task, STORED_NEXT_TASK);
     assert.equal(after.kept_tokens, 450);
@@ -785,6 +860,104 @@ describe('deliverHandoff', () => {
       assert.deepEqual(result, { ok: false, error: 'handoff_delivery_unavailable', retryable: true });
     } finally { store._stmts.insertHandoffLoad = original; }
     assert.equal(handoffRow(store, prepared.load_token).delivered_at, null, 'the delivery unit rolled back whole');
+  });
+});
+
+// Every row of every ordinary table the Store holds now, the full text indexes' shadow tables included.
+const tablesOf = (store) => Object.fromEntries(
+  store._db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name").all()
+    .map(({ name }) => [name, store._db.prepare(`SELECT * FROM "${name}"`).all()]));
+
+// A delivery in two steps: `stageHandoff` reads the payload with the revision it stands at, `commitHandoff` records the delivery of that revision.
+describe('stageHandoff and commitHandoff', () => {
+  const keptFile = () => ({
+    measurement: measurementWith([{ path: join(project, 'notes.md'), tokens: 200, lastTurn: 9, fullSnapshot: false, lineNumbers: [1, 2, 3] }]),
+    state: resources([{ key: abs('notes.md'), tier: 'A', held: [1, 2, 3], bContribution: 200 }]),
+  });
+
+  test('stageHandoff answers the payload with its revision and writes no table', async () => {
+    const { watcher, store } = compose(keptFile());
+    const prepared = await watcher.prepareHandoff({ summary: 'stage me', nextTask: 'then commit' });
+    const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
+    const before = tablesOf(store);
+
+    const staged = consumer.stageHandoff({ loadToken: prepared.load_token });
+    assert.equal(staged.found, true);
+    assert.equal(staged.load_token, prepared.load_token);
+    assert.equal(staged.summary, 'stage me');
+    assert.equal(staged.next_task, 'then commit');
+    assert.deepEqual(staged.paths_to_keep, [{ path: abs('notes.md'), lines: [[1, 3]] }]);
+    assert.equal(Number.isInteger(staged.revision), true);
+    assert.deepEqual(consumer.stageHandoff({ loadToken: 'no-such-token' }), { found: false });
+    assert.deepEqual(tablesOf(store), before, 'staging recorded nothing');
+  });
+
+  test('a commit at a revision that a revision of the handoff replaces as the commit begins is refused, binds nothing and answers none of the revised content', async () => {
+    const { watcher, store } = compose();
+    const prepared = await watcher.prepareHandoff({ summary: 'first words' });
+    const consumer = compose({ sessionId: 'sid-consumer', store }).watcher;
+    const staged = consumer.stageHandoff({ loadToken: prepared.load_token });
+
+    // The revision lands after the commit has been called and before its transaction begins: what a comparison made ahead of the transaction would miss.
+    const db = store._db;
+    const exec = db.exec;
+    let revised = false;
+    db.exec = function (sql) {
+      if (sql === 'BEGIN IMMEDIATE' && !revised) {
+        revised = true;
+        assert.equal(store.updateHandoff(prepared.load_token, { ...store.getHandoffByToken(prepared.load_token), summary: 'revised words' }), true);
+      }
+      return exec.call(this, sql);
+    };
+    let refused;
+    try {
+      refused = consumer.commitHandoff({ loadToken: prepared.load_token, revision: staged.revision });
+    } finally {
+      delete db.exec;
+    }
+    assert.equal(revised, true, 'the commit opened its transaction');
+    assert.deepEqual(refused, { ok: false, error: 'handoff_delivery_unavailable', retryable: true });
+    assert.equal(handoffRow(store, prepared.load_token).delivered_at, null, 'the refusal bound no consumer');
+    assert.equal(countLoads(store), 0, 'and recorded no attempt');
+
+    const restaged = consumer.stageHandoff({ loadToken: prepared.load_token });
+    assert.equal(restaged.summary, 'revised words');
+    assert.notEqual(restaged.revision, staged.revision);
+    const committed = consumer.commitHandoff({ loadToken: prepared.load_token, revision: restaged.revision });
+    assert.equal(committed.found, true);
+    assert.equal(committed.claim_result, 'primary');
+  });
+
+  test('a commit of the revision another session has delivered is a repeated delivery of it', async () => {
+    const { watcher, store } = compose();
+    const prepared = await watcher.prepareHandoff({ summary: 'two consumers' });
+    const first = compose({ sessionId: 'sid-first', store }).watcher;
+    const second = compose({ sessionId: 'sid-second', store }).watcher;
+    const { revision, handoff_id: handoffId } = second.stageHandoff({ loadToken: prepared.load_token });
+
+    assert.deepEqual(first.commitHandoff({ loadToken: prepared.load_token, revision }), { found: true, handoff_id: handoffId, claim_result: 'primary' });
+    assert.deepEqual(second.commitHandoff({ loadToken: prepared.load_token, revision }), { found: true, handoff_id: handoffId, claim_result: 'duplicate' });
+
+    assert.equal(handoffRow(store, prepared.load_token).delivered_session_id, 'sid-first', 'the primary binding stands');
+    const attempt = store._db.prepare("SELECT claim_result, primary_session_id FROM handoff_load WHERE session_id = 'sid-second'").get();
+    assert.deepEqual({ ...attempt }, { claim_result: 'duplicate', primary_session_id: 'sid-first' });
+  });
+
+  test('neither the load hashes a delivery stamps nor the claim it records changes the revision', async () => {
+    const { watcher, store } = compose(keptFile());
+    const prepared = await watcher.prepareHandoff({ summary: 'stamped once' });
+    const first = compose({ sessionId: 'sid-first', store }).watcher;
+    const second = compose({ sessionId: 'sid-second', store }).watcher;
+    const { revision } = first.stageHandoff({ loadToken: prepared.load_token });
+    const keptOf = () => payloadOf(handoffRow(store, prepared.load_token)).entries[0];
+    assert.equal('hl' in keptOf(), false);
+
+    assert.equal(first.commitHandoff({ loadToken: prepared.load_token, revision }).claim_result, 'primary');
+    assert.equal('hl' in keptOf(), true, 'the primary consumer stamped the load hash');
+    assert.equal(first.stageHandoff({ loadToken: prepared.load_token }).revision, revision);
+
+    assert.equal(second.commitHandoff({ loadToken: prepared.load_token, revision }).claim_result, 'duplicate');
+    assert.equal(second.stageHandoff({ loadToken: prepared.load_token }).revision, revision);
   });
 });
 

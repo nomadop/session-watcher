@@ -22,10 +22,9 @@ import {
 import {
   assistantObservation, assistantToolUse, chain, compactSummary, observationsOf, toolResult, ts, usage, userMessage,
 } from './helpers/transcript-fixtures.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
 const claude = createClaudeCodeDialogueProjection();
-const dsh = createDshDialogueProjection({ loadedTokenOf });
+const dsh = createDshDialogueProjection();
 
 // The slots of one log's observations under one adapter. `input` carries `stored`, `sealed` and `params`.
 function slotsOf(projection, observations, input = {}) {
@@ -88,7 +87,7 @@ describe('what a slot owns', () => {
     assert.deepEqual(grouped.turns, claude.groupTurns(lines));
   });
 
-  test('rows before the start belong to no slot, and the start is the first main call when no user row precedes it', () => {
+  test('rows before the start belong to no slot, and the start is the first main call when no head or arrival precedes it', () => {
     const grouped = claudeSlots(chain([
       ask('x1', 1, '[Request interrupted by user]'), say('a1', 2, 'one'), ask('u1', 3, 'ask'), say('a2', 4, 'two'),
     ]), { params: everyGap() });
@@ -96,10 +95,14 @@ describe('what a slot owns', () => {
     assert.deepEqual(rowsOf(grouped), [[2], [3, 4]]);
   });
 
-  test('the start is the earliest user row before the first main call, and the user rows after it stay in its slot', () => {
-    const grouped = claudeSlots(chain([ask('u1', 1, 'one'), ask('u2', 2, 'two'), say('a1', 3, 'answer')]), { params: everyGap() });
-    assert.deepEqual(shapeOf(grouped), [[1, 3, null, 'user']]);
+  test('the earliest user head before the first main call wins even if a message arrived before it', () => {
+    const grouped = dshSlots(sessionLog([
+      turnStart(), dshUserMessage({ text: 'Context.', kind: 'runtime-context' }),
+      dshUserMessage({ text: 'one' }), dshUserMessage({ text: 'two' }), assistantMessage({ text: 'answer' }),
+    ]), { params: everyGap() });
+    assert.deepEqual(shapeOf(grouped), [[2, 4, null, 'user']]);
     assert.equal(grouped.slots[0].head.text, 'one');
+    assert.deepEqual(rowsOf(grouped), [[2, 3, 4]]);
   });
 
   test('with no main call there is no slot and the Turns are still given', () => {
@@ -241,7 +244,7 @@ describe('a host stop', () => {
 });
 
 describe('what is no main call', () => {
-  test('a message the harness wrote into the log counts no length and cuts nowhere', () => {
+  test('an arrival between calls in the same host turn counts no length and does not anchor a cut', () => {
     const log = sessionLog([
       turnStart(), dshUserMessage({ text: 'Continue.' }), stepStart(),
       assistantMessage({ text: 'First.', turn: 1 }), dshUserMessage({ text: 'A note the harness wrote.', kind: 'harness-note' }), assistantMessage({ text: 'Second.', turn: 1, step: 2 }),
@@ -288,6 +291,18 @@ describe('stored boundaries', () => {
   test('a stored end is read as stored, not recomputed from the next head', () => {
     const grouped = claudeSlots(entries(), { params: everyGap(), stored: [record(4, 5)] });
     assert.deepEqual(grouped.slots.slice(0, 2).map(slot => [slot.key, slot.end, slot.frozen]), [[4, 5, true], [6, 6, false]]);
+  });
+
+  test('the start after a frozen slot skips arrivals at or before its stored end', () => {
+    const grouped = dshSlots(sessionLog([
+      turnStart(), dshUserMessage({ text: 'Original task.', kind: 'agent-message' }),
+      assistantMessage({ text: 'Found the file.' }),
+      dshUserMessage({ text: 'Frozen context.', kind: 'runtime-context' }),
+      dshUserMessage({ text: 'Check the tests too.', kind: 'agent-message' }),
+      assistantMessage({ text: 'The tests pass.', step: 2 }),
+    ]), { stored: [record(2, 3)] });
+    assert.deepEqual(shapeOf(grouped), [[2, 3, null, 'assistant'], [4, 5, null, 'arrival']]);
+    assert.deepEqual(grouped.slots.map(slot => slot.frozen), [true, false]);
   });
 
   test('a record of the earlier shape ends before the next stored record, with a note or without, when that comes first', () => {

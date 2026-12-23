@@ -119,21 +119,6 @@ describe('a read of a path with spaces', () => {
     const result = { ...successOf(shown(LINES)), value: valueOf(shown(LINES), COPY) };
     assert.equal(await blockOf(copy.guard, execFor(copy.session, 'copy docs/guide notes.js'), result), ACCEPT);
   });
-
-  test('lets through a line the original showed no one but its footer repeated, and blocks the line the window did show', async () => {
-    const CUT = [LINES[0], '(Showing lines 1-1 of 2. Use offset=2 to continue.)'];
-    const cutFiles = { [SPACED]: textOf(CUT) };
-    const cutView = () => viewAfter([{
-      name: 'read', args: { file_path: 'my docs/guide notes.js', limit: 1 }, text: readResultText(SPACED, CUT, { from: 1, to: 1 }),
-    }], cutFiles);
-    const readOf = lines => ({ ...successOf(shown(lines)), value: { ...valueOf(shown(lines), SPACED), totalLines: CUT.length } });
-
-    const whole = rig({ view: cutView(), tree: treeOf(cutFiles) });
-    assert.equal(await blockOf(whole.guard, execFor(whole.session, 'my docs/guide notes.js'), readOf(CUT)), ACCEPT);
-
-    const first = rig({ view: cutView(), tree: treeOf(cutFiles) });
-    assert.equal((await blockOf(first.guard, execFor(first.session, 'my docs/guide notes.js'), readOf(CUT.slice(0, 1)))).kind, 'block');
-  });
 });
 
 describe('a read the guard lets through unchanged', () => {

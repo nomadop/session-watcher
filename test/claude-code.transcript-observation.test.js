@@ -5,6 +5,7 @@ import {
   readClaudeCodeRows,
   reduceClaudeCodeSnapshot,
   createClaudeCodeObservationReducer,
+  historyBatchesOf,
 } from '../lib/harness/claude-code/transcript-observation.js';
 import {
   ts,
@@ -13,7 +14,13 @@ import {
   assistantToolUse,
   toolResult,
   compactSummary,
+  recordRow,
+  sentNote,
 } from './helpers/transcript-fixtures.js';
+import { ENTRY_NOTE, MARK_DATA, PAYLOAD_NOTE } from '../lib/harness/claude-code/markers.js';
+import { CALL_RECORD, WALLET_ALERT_RECORD, recordOf } from '../lib/auto-handoff/record.js';
+import { pendingAlertOf, phaseOf } from '../lib/auto-handoff/phase.js';
+import { readyOf } from '../lib/auto-handoff/ready.js';
 
 const MODEL = 'claude-opus-4-8';
 
@@ -1001,7 +1008,7 @@ test('the same rows through two fresh reducer instances produce deep-equal batch
 
   assert.deepEqual(whole.batches, [...split[0].batches, ...split[1].batches]);
   assert.deepEqual(first.snapshot(), second.snapshot());
-  assert.deepEqual(reduceClaudeCodeSnapshot(rowsFrom(entries)).batches, whole.batches);
+  assert.deepEqual(reduceClaudeCodeSnapshot(rowsFrom(entries)).batches, historyBatchesOf(whole.batches));
 });
 
 test('an incremental reducer signals a stale active branch on a rewind', () => {
@@ -1049,4 +1056,144 @@ test('a reducer snapshot is detached from later appends', () => {
 
   assert.deepEqual(snapshot.activePath, ['u1']);
   assert.equal(snapshot.activeLeafId, 'u1');
+});
+
+// --- Compaction boundaries ---
+
+// The policy over a reduction, no surface in sight: the pause, the reminders and the ready handoff read the log alone.
+const policyView = observations => ({ observations, nodes: [], isOwn: () => true, delivered: () => false });
+const epochRowsOf = observations => observations.filter(o => o.type === 'epoch-boundary').map(o => o.sourceOrdinal);
+
+// Row by row, rebuilding from the whole prefix on a stale branch, as the Source driver reads a growing transcript.
+function incrementalOf(rows) {
+  let reducer = createClaudeCodeObservationReducer();
+  let observations = [];
+  let rebuilds = 0;
+  for (let n = 1; n <= rows.length; n++) {
+    const step = reducer.append([rows[n - 1]]);
+    if (step.staleBranch) {
+      rebuilds++;
+      reducer = createClaudeCodeObservationReducer();
+      observations = reducer.append(rows.slice(0, n)).batches.flat();
+    } else {
+      observations.push(...step.batches.flat());
+    }
+  }
+  return { observations, rebuilds };
+}
+
+const compactBoundary = (uuid, logicalParentUuid, extra = {}) => ({
+  type: 'system', subtype: 'compact_boundary', uuid, parentUuid: null, logicalParentUuid, isSidechain: false,
+  content: 'Conversation compacted', level: 'info', timestamp: ts(8), ...extra,
+});
+
+// A compaction whose later rows hang off a preserved row of the old chain, as Claude Code writes it when the row before the boundary is
+// one a Mod appended after the turn ended: the boundary's own branch ends at its summary, and the conversation goes on under the old root.
+function compactedOntoPreservedRows() {
+  return rowsFrom([
+    userMessage({ uuid: 'u1', text: 'one', timestamp: ts(1) }),
+    firstCall({ uuid: 'a1', parentUuid: 'u1', messageId: 'msg_1', timestamp: ts(2), cacheRead: 10_000 }),
+    recordRow({ uuid: 'alert', parentUuid: 'a1', data: recordOf(WALLET_ALERT_RECORD, { epoch: 0, lap: 1, lamp: 'red' }), timestamp: ts(3) }),
+    recordRow({ uuid: 'verdict', parentUuid: 'alert', data: recordOf(CALL_RECORD, { purpose: 'handoff-gate', gateVerdict: { alertSeq: 3, decision: 'HANDOFF' } }), timestamp: ts(4) }),
+    sentNote({ rowUuid: 'entry', parentUuid: 'verdict', name: ENTRY_NOTE, data: MARK_DATA, text: 'prepare', timestamp: ts(5) }),
+    assistantToolUse({ uuid: 'p1', parentUuid: 'entry', messageId: 'msg_2', toolUseId: 'tu_prepare', name: 'mcp__session-watcher__prepare_handoff', input: {}, timestamp: ts(6) }),
+    toolResult({ uuid: 'r1', parentUuid: 'p1', toolUseId: 'tu_prepare', content: '{"status":"ready","load_token":"amber-falcon"}', timestamp: ts(7) }),
+    { type: 'system', subtype: 'turn_duration', uuid: 'tail', parentUuid: 'r1', isSidechain: false, timestamp: ts(7) },
+    compactBoundary('boundary', 'tail'),
+    { ...compactSummary({ uuid: 'summary', timestamp: ts(8) }), parentUuid: 'boundary' },
+    sentNote({ rowUuid: 'on-boundary', parentUuid: 'summary', name: PAYLOAD_NOTE, data: MARK_DATA, text: 'payload', timestamp: ts(8) }),
+    userMessage({ uuid: 'caveat', parentUuid: 'tail', text: '<local-command-caveat>…</local-command-caveat>', timestamp: ts(9), extra: { isMeta: true } }),
+    userMessage({ uuid: 'compact', parentUuid: 'caveat', text: '<command-name>/compact</command-name>', timestamp: ts(9) }),
+    userMessage({ uuid: 'u2', parentUuid: 'compact', text: 'go on', timestamp: ts(10) }),
+    firstCall({ uuid: 'a2', parentUuid: 'u2', messageId: 'msg_3', timestamp: ts(11), cacheRead: 3_000 }),
+  ]);
+}
+
+test('a compaction whose later rows hang off a preserved row still opens its epoch, so the handoff before it no longer counts', () => {
+  const rows = compactedOntoPreservedRows();
+  const before = createClaudeCodeObservationReducer().append(rows.slice(0, 8)).batches.flat();
+  assert.deepEqual(readyOf(policyView(before)), { seq: 7, token: 'amber-falcon' }, 'ready ahead of the compaction');
+
+  const observations = createClaudeCodeObservationReducer().append(rows).batches.flat();
+
+  assert.deepEqual(epochRowsOf(observations), [9]);
+  assert.equal(readyOf(policyView(observations)), null);
+  assert.equal(pendingAlertOf(policyView(observations)), null);
+  assert.deepEqual(phaseOf(policyView(observations)), { phase: 'none', pauseSeq: null });
+  assert.deepEqual(observations.filter(o => o.sourceOrdinal === 10 || o.sourceOrdinal === 11), [], 'the rest of the boundary\'s branch stays out');
+  assert.deepEqual(epochRowsOf(reduceClaudeCodeSnapshot(rows).observations), [9], 'the history reads the boundary too');
+  assert.deepEqual(incrementalOf(rows).observations, observations);
+});
+
+test('a boundary row opens its epoch whether or not a call stands ahead of it, and a sidechain\'s opens none', () => {
+  const rows = rowsFrom([
+    compactBoundary('b1', 'gone'),
+    { ...compactSummary({ uuid: 'c1', timestamp: ts(8) }), parentUuid: 'b1' },
+    userMessage({ uuid: 'u1', parentUuid: 'c1', text: 'go', timestamp: ts(9) }),
+    compactBoundary('b-side', 'u1', { isSidechain: true }),
+  ]);
+
+  assert.deepEqual(epochRowsOf(reduceClaudeCodeSnapshot(rows).observations), [1]);
+});
+
+// --- Parallel calls of one reply ---
+
+// Claude Code writes a reply that calls in parallel as a row per block under one `message.id`, each result under its own call's row. The
+// chain goes on from whichever result landed last, here the first call's, which leaves the second call's rows beside it.
+const PARALLEL_USAGE = usageOf({ input: 2, output: 40, cacheRead: 100 });
+const parallelCall = (uuid, parentUuid, toolUseId, name = 'Read', messageId = 'msg_batch') => assistantUsage({
+  uuid, parentUuid, messageId, blocks: [{ type: 'tool_use', id: toolUseId, name, input: {} }], usage: PARALLEL_USAGE, timestamp: ts(3),
+});
+const resultAt = (uuid, parentUuid, toolUseId) => toolResult({ uuid, parentUuid, toolUseId, content: 'ok', timestamp: ts(4) });
+
+function parallelBatch() {
+  return [
+    userMessage({ uuid: 'u0', text: 'earlier', timestamp: ts(1) }),
+    userMessage({ uuid: 'u1', parentUuid: 'u0', text: 'go', timestamp: ts(2) }),
+    parallelCall('a1', 'u1', 'tu_1'),
+    parallelCall('a2', 'a1', 'tu_2', 'mcp__session-watcher__prepare_handoff'),
+    resultAt('r2', 'a2', 'tu_2'),
+    resultAt('r1', 'a1', 'tu_1'),
+    assistantUsage({ uuid: 'a3', parentUuid: 'r1', messageId: 'msg_next', blocks: [{ type: 'text', text: 'done' }], usage: PARALLEL_USAGE, timestamp: ts(5) }),
+  ];
+}
+
+const rowTypes = (observations, ordinal) => observations.filter(o => o.sourceOrdinal === ordinal).map(o => o.type);
+
+test('every call of a parallel reply is observed when the result written last answers an earlier one, results and facts with it', () => {
+  const rows = rowsFrom(parallelBatch());
+  const observations = createClaudeCodeObservationReducer().append(rows).batches.flat();
+
+  assert.deepEqual(rowTypes(observations, 4), ['tool-use', 'usage', 'tool-execution']);
+  assert.deepEqual(rowTypes(observations, 5), ['tool-result', 'tool-answer']);
+  assert.deepEqual(reduceClaudeCodeSnapshot(rows).observations.filter(o => o.frame === 'handoff').map(o => o.sourceOrdinal), [4],
+    'the history reads the preparation\'s frame');
+});
+
+test('a later result of a parallel reply rebuilds nothing as the transcript grows', () => {
+  const rows = rowsFrom(parallelBatch());
+  const live = incrementalOf(rows);
+
+  assert.equal(live.rebuilds, 0);
+  assert.deepEqual(live.observations, createClaudeCodeObservationReducer().append(rows).batches.flat());
+});
+
+test('a reply is completed only by its own rows: a rewind past it observes none, and a row of no reply or of another is not added', () => {
+  const rewound = rowsFrom([
+    ...parallelBatch(),
+    userMessage({ uuid: 'u2', parentUuid: 'u0', text: 'instead', timestamp: ts(6) }),
+  ]);
+  const observed = createClaudeCodeObservationReducer().append(rewound).batches.flat();
+  assert.deepEqual([...new Set(observed.map(o => o.sourceOrdinal))], [1, 8]);
+
+  const unnamed = parallelCall('nameless', 'u1', 'tu_x');
+  delete unnamed.message.id;
+  const beside = rowsFrom([
+    ...parallelBatch().slice(0, 2),
+    unnamed,
+    parallelCall('other', 'u1', 'tu_y', 'Read', 'msg_other'),
+    ...parallelBatch().slice(2),
+  ]);
+  const kept = createClaudeCodeObservationReducer().append(beside).batches.flat();
+  assert.deepEqual(kept.filter(o => o.type === 'tool-use').map(o => o.toolUseId), ['tu_1', 'tu_2']);
 });

@@ -38,6 +38,13 @@ test('request maps each dashboard path and method to its endpoint and hands the 
   ]);
 });
 
+test('a query string names the session for the express routes and is no part of the endpoint or of the payload', async () => {
+  const { call, calls } = fakeCall();
+  const { request } = createTabContext({ call, root: {} });
+  await request('/api/pricing?session_id=s-1', { method: 'DELETE' });
+  assert.deepEqual(calls, [{ endpoint: 'pricing/delete', payload: {} }]);
+});
+
 test('a live value answers ok with the payload as json', async () => {
   const payload = { model: 'm', source: 'saved' };
   const { call } = fakeCall(() => Promise.resolve(live(payload)));

@@ -4,8 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HISTORY_ROW_TOKENS } from '../lib/constants.js';
 import {
-  KEYWORD_REASONS, KEYWORDS_WORDS, keywordTopicKey, overBudgetReason, receiveKeywords, settleKeywords,
+  KEYWORD_REASONS, keywordTopicKey, overBudgetReason, receiveKeywords, settleKeywords,
 } from '../lib/handoff-keywords.js';
+import { KEYWORDS_WORDS } from '../lib/model-tool-words.js';
 import { unknownPrepareParameters } from '../lib/handoff.js';
 
 const accept = () => null;

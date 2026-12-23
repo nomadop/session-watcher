@@ -13,7 +13,7 @@ import { effectiveModelPolicyFor } from '../lib/pricing-store.js';
 import { countsToTokens } from '../lib/token-estimate.js';
 import { createDshSourceDriver } from '../lib/harness/dsh/source-driver.js';
 import { createSurfaceFacts } from '../lib/harness/dsh/surface-facts.js';
-import { reduceDshEvent } from '../lib/harness/dsh/transcript-observation.js';
+import { foldInputOf } from '../lib/harness/dsh/transcript-observation.js';
 import { closeStore, closeStoreGlobal, getStore, initStore, openStore } from '../lib/store.js';
 import { getLiveLedger, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { CWD, assertEstimateReads, bucketWithoutBaseline, contributionsOf, watchedTree } from './helpers/attribution-fixtures.js';
@@ -117,7 +117,7 @@ function retainedBatches(log) {
   return log.events.flatMap((event) => {
     const epochCalls = steps.get(event.seq);
     const mainCall = epochCalls === undefined ? [] : [{ type: 'main-call', sourceOrdinal: event.seq }];
-    const observations = reduceDshEvent(event).observations.map(observation =>
+    const observations = foldInputOf(event).observations.map(observation =>
       observation.type === 'usage' ? { ...observation, epochCalls } : observation);
     const batch = [...mainCall, ...observations];
     if (!sealed.has(event.seq)) return batch.length > 0 ? [batch] : [];

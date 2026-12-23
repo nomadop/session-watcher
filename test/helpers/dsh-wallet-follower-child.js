@@ -61,7 +61,8 @@ const gateVerdictsOf = session => session.snapshotEvents().filter(event => event
  * With `judged` the arm takes one more turn after its first reminder, the step at which the gate judges it.
  * It answers the reading just before the batch, the reading after each call from the batch on, the position of the first reminder among them, the records and tiers it holds there and, with `judged`, what the gate did.
  */
-async function arm({ name, settings = {}, saveAt = null, cut = null, judged = false }) {
+// An arm saves the calibration off unless its settings say otherwise, so only the switch a scenario turns on follows.
+async function arm({ name, settings = { bucketScoreCalibration: false }, saveAt = null, cut = null, judged = false }) {
   let chosen = null;
   let before = null;
   let rig;

@@ -1,7 +1,7 @@
 {
   "name": "@nomadop/session-watcher",
-  "version": "0.13.3",
-  "description": "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
+  "version": "0.14.0",
+  "description": "Replay Claude Code transcripts and DeepSeek Harness session logs in a local dashboard.",
   "type": "module",
   "license": "MIT",
   "author": "Longju Cheng",

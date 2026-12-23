@@ -1,7 +1,7 @@
 // The inner seal (`dsh/src/inner-seal.js`) against the real DSH packages of the checkout `SW_DSH_CHECKOUT` names, imported from it by file path: a real detached `Session` the seal reads, summarizes over and commits to, the real stream, record, message and tool-pairing kit and the real inner monitor, over a recording `llm.stream`, a recording token meter and doubles of the services the seal reads. The last cases hand the facts the seal wrote to the monitor's read side. Without the checkout every case skips.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import nodePath, { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -28,12 +28,15 @@ import { CARRIER_TABLE } from '../lib/harness/dsh/carrier-table.js';
 import { renderCarried } from '../lib/carried-evidence.js';
 import { eventFactOf } from '../lib/harness/dsh/event-facts.js';
 import { AUTO_HANDOFF_KIND } from '../lib/harness/dsh/auto-entry.js';
+import { handoffViewOfSession } from './helpers/dsh-handoff-view.js';
+import { alertAt, inputAt, verdictAt, viewOfFacts } from './helpers/handoff-scenarios.js';
 import { createNodeWorkingTree } from '../lib/working-tree.js';
 import { ATTRIBUTION_LIMITS, MERGED_FILL_CAP } from '../lib/constants.js';
 import { renderResourceList } from '../lib/resource-list.js';
 import { readTreeWindows, windowsOf } from '../lib/working-tree-text.js';
 import { fakeTokenMeter } from './helpers/dsh-fake-context.js';
 import { withoutEventAt } from './helpers/dsh-mode-kit.js';
+import { loadSessionFixture, sessionFixtureSkip } from './helpers/dsh-session-fixture.js';
 import { splitFrame, unframed } from './helpers/reminder-frame.js';
 import {
   assistantMessage, compactCheckpoint, innerCall, prunedResult, readResult, requestHeader, sessionLog, stepEnd, stepStart, systemMessage, toolCall,
@@ -44,20 +47,18 @@ import { pruneArmOf } from '../lib/inner-seal/prune-arm.js';
 
 const CHECKOUT = process.env.SW_DSH_CHECKOUT;
 const LIBS = {
-  session: 'packages/core/session/lib/index.js',
   llm: 'packages/llm/llm/lib/index.js',
   compaction: 'packages/compaction/compaction/lib/index.js',
 };
 
-const skip = !CHECKOUT ? 'SW_DSH_CHECKOUT is unset'
-  : Object.values(LIBS).find(path => !existsSync(join(CHECKOUT, path)))?.replace(/^/, 'SW_DSH_CHECKOUT names no ') ?? false;
+const skip = sessionFixtureSkip(CHECKOUT, ...Object.values(LIBS));
 
 const fromCheckout = path => import(pathToFileURL(join(CHECKOUT, path)).href);
-const [sessionPackage, llmPackage, compactionPackage] = skip ? [] : await Promise.all(Object.values(LIBS).map(fromCheckout));
+const [fixture, llmPackage, compactionPackage] = skip ? [] : await Promise.all([loadSessionFixture(), ...Object.values(LIBS).map(fromCheckout)]);
 
 const kitOf = (overrides = {}) => ({
-  appendPluginRecord: sessionPackage.appendPluginRecord,
-  pluginRecordOf: sessionPackage.pluginRecordOf,
+  appendPluginRecord: fixture.store.appendPluginRecord,
+  pluginRecordOf: fixture.store.pluginRecordOf,
   AssistantStreamAccumulator: llmPackage.AssistantStreamAccumulator,
   BlockAssembler: llmPackage.BlockAssembler,
   lastAssistantStreamChunk: llmPackage.lastAssistantStreamChunk,
@@ -118,7 +119,7 @@ const HEADER = id => ({ version: 4, id, createdAt: 1, isSeeded: false, cwd: '/re
 // A detached `Session` over `events` renumbered into a log; `seqOf` names an event's seq in it.
 function sessionOver(events, id = 'inner-seal') {
   const log = sessionLog(events);
-  const session = sessionPackage.Session.create(id, log, HEADER(id), 0);
+  const session = fixture.detachedSession(HEADER(id), { seed: log });
   return { session, seqOf: event => events.indexOf(event) };
 }
 
@@ -190,13 +191,14 @@ const viewHolding = ({ paths = new Map(), skills = new Map(), touched = new Map(
   resourcesOf: seqs => new Set([...seqs].flatMap(seq => touched.get(seq) ?? [])),
 });
 
-// The seal over `session`, with every service a double the case may replace: the mode `on`, the event facts read from the session's own log, the session's own log as the frozen slice, an empty live view, readable reads, observed or not, a host that reads no state, the watcher's ratio `RATIO`, the pair `ELIGIBLE_CTP` and a meter pricing every node at `ELIGIBLE_NODE`.
+// The seal over `session`, with every service a double the case may replace: the mode `on`, the event facts and the handoff view read from the session's own log, the session's own log as the frozen slice, an empty live view, readable reads, observed or not, a host that reads no state, the watcher's ratio `RATIO`, the pair `ELIGIBLE_CTP` and a meter pricing every node at `ELIGIBLE_NODE`.
 // The monitor is the real one, made after the overrides apply so it appends through the kit the seal appends through, and the seal calls through the production entry over it; `published` keeps the session id of each publish it makes.
 function sealOver(session, { settings, ...overrides } = {}) {
   const published = [];
   const services = {
     readMode: () => ({ mode: 'on', locked: true }),
     eventFacts: () => new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])),
+    handoffView: handoffViewOfSession,
     readSession: async () => ({ events: session.snapshotEvents() }),
     surfaceView: () => viewHolding(),
     readFile: emptyRead,
@@ -1051,20 +1053,22 @@ async function stderrOf(t, body) {
   return lines;
 }
 
-test('an unready source index permits the next step without sealing: a mode-on session past INNER_QUOTE.minSteps reads no slice, requests no summary and appends nothing', { skip }, async () => {
-  const { session } = sessionOver([systemMessage(), ...turnOf().events]);
-  const llm = answeringSlots();
-  let reads = 0;
-  const { seal } = sealOver(session, { eventFacts: () => null, readSession: async () => { reads += 1; return { events: session.snapshotEvents() }; }, llm });
-  const before = session.seq;
+test('an unready source index or an unreadable handoff view permits the next step without sealing: a mode-on session past INNER_QUOTE.minSteps reads no slice, requests no summary and appends nothing', { skip }, async () => {
+  for (const unready of [{ eventFacts: () => null }, { handoffView: () => null }]) {
+    const { session } = sessionOver([systemMessage(), ...turnOf().events]);
+    const llm = answeringSlots();
+    let reads = 0;
+    const { seal } = sealOver(session, { ...unready, readSession: async () => { reads += 1; return { events: session.snapshotEvents() }; }, llm });
+    const before = session.seq;
 
-  const { answer, nextCalls } = await preStep(seal, session);
+    const { answer, nextCalls } = await preStep(seal, session);
 
-  assert.equal(answer, NEXT_DECISION, 'the decision next() answers is returned as it is');
-  assert.equal(nextCalls, 1);
-  assert.equal(reads, 0, 'no slice is read');
-  assert.equal(llm.calls.length, 0, 'no summary is requested');
-  assert.equal(session.seq, before, 'nothing is appended');
+    assert.equal(answer, NEXT_DECISION, 'the decision next() answers is returned as it is');
+    assert.equal(nextCalls, 1);
+    assert.equal(reads, 0, 'no slice is read');
+    assert.equal(llm.calls.length, 0, 'no summary is requested');
+    assert.equal(session.seq, before, 'nothing is appended');
+  }
 });
 
 test('each request of a seal asks the same thing and states its own point: the history, tail, tools, tool history and selection of the first request go again unchanged, no new quote or read is taken, and each call record cuts the log where its own request was prepared', { skip }, async () => {
@@ -1712,7 +1716,7 @@ test('the attempt record is appended before the summary request is sent and show
   const llm = answeringSlots();
   // The kit's appender states how many requests had been sent when each record was appended.
   const sentAt = [];
-  const kit = kitOf({ appendPluginRecord: (target, type, data) => { sentAt.push([type, llm.calls.length]); return sessionPackage.appendPluginRecord(target, type, data); } });
+  const kit = kitOf({ appendPluginRecord: (target, type, data) => { sentAt.push([type, llm.calls.length]); return fixture.store.appendPluginRecord(target, type, data); } });
   const { seal } = sealOver(session, { llm, kit });
 
   const lines = await stderrOf(t, async () => { await preStep(seal, session, { signal }); });
@@ -1830,7 +1834,7 @@ test('the step\'s own decision stays outside the attempt: a next() that throws a
 
 // The values the read side takes of DSH, bound where these cases read the facts: the seal's own kit has no use for the stream assembler.
 const readKitOf = () => ({
-  pluginRecordOf: sessionPackage.pluginRecordOf,
+  pluginRecordOf: fixture.store.pluginRecordOf,
   assembleAssistantStream: llmPackage.assembleAssistantStream,
   lastAssistantStreamChunk: llmPackage.lastAssistantStreamChunk,
 });
@@ -2567,6 +2571,66 @@ test('a pause is summarized once: a pre-step whose range holds the end of a summ
   assert.ok(refetched > after);
 });
 
+test('whether a pause stands is read from the slice the seal froze, not from the live log: a live pause the frozen copy does not hold summarizes nothing, and a pause that lands while the slice is read does not turn the seal into a summary', { skip }, async () => {
+  // The frozen copy answers the skeleton's call with an error, so it holds no pause, and its two steps are short of a seal.
+  const failedSkeleton = event => (event.type === 'tool/result' && event.data.message.toolCallId === SKELETON_CALL.id
+    ? { ...event, data: { ...event.data, message: { ...event.data.message, isError: true } } }
+    : event);
+  const { events: pausedEvents } = pausedTurnOf({ steps: 2 });
+  const { session: paused } = sessionOver([systemMessage(), ...pausedEvents], 'frozen-without-pause');
+  const pausedBefore = paused.seq;
+  const idle = answeringSlots();
+  const held = sealOver(paused, { llm: idle, readSession: async () => ({ events: paused.snapshotEvents().map(failedSkeleton) }) });
+
+  const stepped = await preStep(held.seal, paused);
+
+  assert.equal(stepped.answer, NEXT_DECISION);
+  assert.equal(stepped.nextCalls, 1);
+  assert.equal(idle.calls.length, 0, 'no summary of a pause the slice does not hold');
+  assert.equal(paused.seq, pausedBefore, 'nothing is appended');
+
+  // The pause is appended to the live log while the slice is read: the slice, taken before it, holds the steps of a seal and no pause.
+  const { events } = turnOf();
+  const { session } = sessionOver([systemMessage(), ...events], 'frozen-before-pause');
+  let landed = null;
+  const sealed = sealOver(session, {
+    readSession: async () => {
+      const slice = session.snapshotEvents();
+      const { reply, call, result } = skeletonExchangeOf({ turn: 2, step: 1 });
+      session.append(reply.type, reply.data, { surfaceOp: reply.surfaceOp });
+      const logged = session.append(call.type, call.data);
+      session.append(result.type, result.data, { surfaceOp: result.surfaceOp, sourceEventSeqs: [logged.seq] });
+      landed = session.seq;
+      return { events: slice };
+    },
+  });
+
+  await preStep(sealed.seal, session);
+
+  assert.deepEqual(typesSince(session, landed), SEALED);
+});
+
+test('the range of a pause stops at the start the frozen slice gives, not at the start of the live log: a message the frozen copy holds as the handoff skill\'s instructions ends the range ahead of it, where the live log holds an ordinary request', { skip }, async () => {
+  const turn = pausedTurnOf({ steps: 4, open: false });
+  const request = userMessage({ text: 'keep going' });
+  turn.events.splice(turn.events.indexOf(turn.replies[2]) - 1, 0, request);
+  const { session, seqOf } = sessionOver([systemMessage(), ...turn.events], 'frozen-start');
+  const instructions = { kind: 'skill-invocation', name: 'sw-handoff', form: 'instructions' };
+  const frozen = session.snapshotEvents().map(event => (event.seq === seqOf(request) ? { ...event, data: { ...event.data, source: instructions } } : event));
+  const before = session.seq;
+  const llm = answeringSlots();
+  const { seal } = sealOver(session, { llm, readSession: async () => ({ events: frozen }) });
+
+  await preStep(seal, session);
+
+  // The live log starts the handoff at the step that calls the skeleton, so its range would run through the request and the reply after it.
+  const range = turn.replies.slice(0, 2).map(seqOf);
+  const [attempt, record, end] = appendedSince(session, before);
+  assert.deepEqual(record.data.range, range);
+  assert.deepEqual(attempt.data.range, { first: range[0], last: range[1], count: 2 });
+  assert.deepEqual(end.data.slots.map(slot => slot.seqs), range.map(seq => [seq]));
+});
+
 test('the facts of a pause\'s summary read as one summarized row and its call detail: no carrier, no context change and no trigger, the response the call answered and the end record named among the records', { skip }, async () => {
   const { events } = pausedTurnOf({ steps: 2 });
   const { session } = sessionOver([systemMessage(), ...events]);
@@ -2586,13 +2650,12 @@ test('the facts of a pause\'s summary read as one summarized row and its call de
 });
 
 test('a handoff the log holds adds its entry after the messages of an entered step and of no other: a reject, a step the host cancelled meanwhile, a switch turned off and an entry already on the surface go back as they were', { skip }, async () => {
-  const fact = rest => ({ epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: null, gateVerdict: null, ...rest });
-  const handoff = [[1, fact({ walletAlert: { epoch: 0, lap: 1 } })], [2, fact({ gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } })]];
+  const handoff = [alertAt(1), verdictAt(2, 1, 'HANDOFF')];
   const session = { id: 's-entry', surface: { nodes: [] } };
-  let facts = new Map(handoff);
+  let facts = handoff;
   let enabled = true;
   const { seal } = sealOver(session, {
-    readMode: () => ({ mode: 'off', locked: false }), eventFacts: () => facts, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text',
+    readMode: () => ({ mode: 'off', locked: false }), handoffView: () => viewOfFacts(facts, session.surface.nodes), autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text',
   });
   const taken = [{ id: 'u-1' }];
   const enter = { kind: 'enter', messages: taken, startsRequestSeries: true };
@@ -2613,22 +2676,21 @@ test('a handoff the log holds adds its entry after the messages of an entered st
   assert.equal(await step(enter), enter, 'the switch is read when the entry would be added');
   enabled = true;
   session.surface.nodes = [3];
-  facts = new Map([...handoff, [3, fact({ autoEntry: true })]]);
+  facts = [...handoff, inputAt(3, 'entry')];
   assert.equal(await step(enter), enter, 'an entry on the surface is not added again');
 });
 
 test('under the mode a judged handoff gets its entry from a step that found the switch on once the downstream listeners were done, whatever the switch was when it began', { skip }, async () => {
-  const fact = rest => ({ epoch: false, marker: null, summarized: false, autoEntry: false, walletAlert: null, gateVerdict: null, ...rest });
-  const facts = new Map([[1, fact({ walletAlert: { epoch: 0, lap: 1 } })], [2, fact({ gateVerdict: { alertSeq: 1, decision: 'HANDOFF' } })]]);
+  const facts = [alertAt(1), verdictAt(2, 1, 'HANDOFF')];
   const session = { id: 's-judged-reopened', surface: { nodes: [] } };
   let enabled = false;
-  const { seal } = sealOver(session, { eventFacts: () => facts, autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text' });
+  const { seal } = sealOver(session, { eventFacts: () => new Map(), handoffView: () => viewOfFacts(facts, session.surface.nodes), autoHandoffEnabled: () => enabled, autoEntryText: () => 'the entry\'s text' });
   const enter = { kind: 'enter', messages: [] };
   const answer = await seal({ agent: { id: session.id, session }, messages: [], turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => { enabled = true; return enter; });
   assert.equal(answer.messages.length, 1, 'the entry is added');
 });
 
-test('a session that is not under the mode asks the gate once the other listeners let the step in: after an enter with the messages the step took, never after a reject or a cancel, what next answered goes back as it is and a gate that throws ends the step with its error', { skip }, async () => {
+test('a session that is not under the mode calls the gate once the other listeners have decided: eligible after an enter with the messages the step took, not eligible after a reject or a cancel, what next answered goes back as it is and a gate that throws ends the step with its error', { skip }, async () => {
   const session = { id: 's-gate-off', snapshotEvents: () => [], surface: { nodes: [] } };
   const asked = [];
   let gateAnswer = async (request) => { asked.push(request); return null; };
@@ -2641,12 +2703,13 @@ test('a session that is not under the mode asks the gate once the other listener
   assert.equal(asked.length, 1);
   assert.deepEqual([asked[0].session, asked[0].modelSelection, asked[0].claimedMessages], [session, SELECTION, taken], 'over the messages the step took');
   assert.equal(asked[0].signal.aborted, false);
+  assert.equal(asked[0].eligible, true);
 
   assert.equal(await step({ kind: 'reject' }) !== undefined, true);
   const cancelled = new AbortController();
   cancelled.abort(new Error('the user cancelled'));
   await step(enter, { signal: cancelled.signal });
-  assert.equal(asked.length, 1, 'a rejected step and a cancelled one ask nothing');
+  assert.deepEqual(asked.map(request => request.eligible), [true, false, false], 'a rejected step and a cancelled one are told they have no right to ask');
 
   const refusal = new Error('the gate refused');
   gateAnswer = async () => { throw refusal; };
@@ -2658,17 +2721,16 @@ test('a session that is not under the mode asks the gate once the other listener
 const WALLET_ALERT_RECORD = 'plugin:session-watcher/wallet-alert';
 // The records a judged handoff leaves in the log of `session` as the gate writes them: the wallet reminder and the gate's `HANDOFF` verdict on it.
 function handoffLogged(session) {
-  const alertSeq = sessionPackage.appendPluginRecord(session, WALLET_ALERT_RECORD, { v: 1, epoch: 0, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
-  sessionPackage.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'handoff-gate', gateVerdict: { alertSeq, decision: 'HANDOFF' } }).data);
+  const alertSeq = fixture.store.appendPluginRecord(session, WALLET_ALERT_RECORD, { v: 1, epoch: 0, lap: 1, lamp: 'green', L: 1, bDefault: 1, u: 1, br: 1 });
+  fixture.store.appendPluginRecord(session, INNER_CALL_RECORD_TYPE, innerCall({ purpose: 'handoff-gate', gateVerdict: { alertSeq, decision: 'HANDOFF' } }).data);
   return alertSeq;
 }
-const factOver = session => () => new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)]));
 
 test('a session that is not under the mode adds the entry of the HANDOFF its gate writes in the same step, after the messages the step took', { skip }, async () => {
   const { session } = sessionOver([systemMessage(), ...turnOf({ steps: 2 }).events], 'plain-written');
   const taken = [{ id: 'u-1' }];
   const { seal } = sealOver(session, {
-    readMode: () => ({ mode: 'off', locked: false }), eventFacts: factOver(session), autoHandoffEnabled: () => true, autoEntryText: () => 'the entry\'s text',
+    readMode: () => ({ mode: 'off', locked: false }), autoHandoffEnabled: () => true, autoEntryText: () => 'the entry\'s text',
     gate: async () => { handoffLogged(session); return { decision: 'HANDOFF' }; },
   });
   const answer = await seal({ agent: { id: session.id, session }, messages: taken, turn: 2, step: 1, signal: new AbortController().signal, modelSelection: SELECTION }, async () => ({ kind: 'enter', messages: taken }));

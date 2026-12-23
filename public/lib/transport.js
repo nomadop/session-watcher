@@ -9,11 +9,10 @@ export function createTransport({ statusUrl = '/api/status', historyUrl = '/api/
   let pollTimer = null;
   let es = null;
   let destroyed = false;
-  // Fix #5: inflight guard prevents stale-data overwrite from concurrent fetchData calls.
-  // SSE onmessage fires synchronously, so rapid scan events would queue multiple parallel fetches.
-  // The guard ensures only one fetch runs at a time; a new event while inflight is silently dropped
-  // (the in-flight fetch will get the latest data anyway).
+  // One read at a time, so an older answer never lands over a newer one. A scan or a refresh names a change the
+  // answer of a read in flight may predate, so one more read follows that one; a poll only asks again, and is skipped.
   let inflight = null;
+  let outdated = false;
 
   // Bucket-state signals for loading UX (States 2a/2b)
   const bucketStateListeners = new Set();
@@ -45,10 +44,23 @@ export function createTransport({ statusUrl = '/api/status', historyUrl = '/api/
     } catch { bucketTracker.end(false); setState('disconnected'); }
   }
 
+  function read() {
+    inflight ??= fetchData().finally(() => {
+      inflight = null;
+      if (outdated && !destroyed) { outdated = false; read(); }
+    });
+    return inflight;
+  }
+
+  function readChange() {
+    if (inflight) outdated = true;
+    return read();
+  }
+
   function startPolling() {
     if (pollTimer || destroyed) return;
     setState('polling');
-    pollTimer = setInterval(fetchData, pollMs);
+    pollTimer = setInterval(read, pollMs);
   }
 
   function connect() {
@@ -65,8 +77,7 @@ export function createTransport({ statusUrl = '/api/status', historyUrl = '/api/
             else if (state === 'replay') setState('sse-live');
             notifyTick(msg.uptime);
           } else if (msg.type === 'scan') {
-            // Fix #5: skip if a fetch is already in flight — the in-flight fetch will get latest data
-            if (!inflight) inflight = fetchData().finally(() => { inflight = null; });
+            readChange();
           }
         } catch {}
       };
@@ -81,9 +92,8 @@ export function createTransport({ statusUrl = '/api/status', historyUrl = '/api/
     onBucketState(cb) { bucketStateListeners.add(cb); return () => bucketStateListeners.delete(cb); },
     get connectionState() { return state; },
     get bucketState() { return bucketTracker.state; },
-    // Fix #5: refresh() also uses the inflight guard to prevent double-fetches
-    refresh() { if (!inflight) { inflight = fetchData().finally(() => { inflight = null; }); } return inflight; },
-    start() { fetchData(); connect(); },
+    refresh: readChange,
+    start() { read(); connect(); },
     destroy() {
       destroyed = true;
       if (es) { es.close(); es = null; }

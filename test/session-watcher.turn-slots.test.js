@@ -12,6 +12,7 @@ import { join } from 'node:path';
 
 import { SessionWatcher } from '../lib/session-watcher.js';
 import { closeStore, openStore } from '../lib/store.js';
+import { createBlockReader } from '../lib/history-blocks.js';
 import { buildTurnBrowse } from '../lib/turn-browse.js';
 import { composeWatcher } from '../dsh/src/composition.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
@@ -786,6 +787,31 @@ describe('claude-code: the head of a slot opened on a step written on several ro
     assert.deepEqual(await rig.watcher.submitTurnNotes({ snapshot_id: before.snapshot_id }), { committed: true });
     assert.equal(headOf(await rig.watcher.getTurnSkeleton(), first), head);
   });
+});
+
+test('dsh: a note submitted for a delivered first slot reads back at the arrival with no user row', async () => {
+  const { dir, store, turnNotesRoot } = scratch();
+  const session = header({ id: SESSION, cwd: dir, origin: 'subagent', parentSession: 'parent' });
+  const task = dshUserMessage({ text: 'Agent lead sent a message: Check the parser.', kind: 'agent-message', form: 'relay' });
+  task.data.source.senderSessionId = session.parentSession;
+  const events = sessionLog([turnStart(), stepStart(), task, assistantMessage({ text: 'I found the failing case.' })]);
+  const [, , arrival, last] = events;
+  const { watcher, dialogueSource, dialogueProjection } = composeWatcher({
+    sessionId: SESSION, cwd: dir, store, turnNotesRoot, cacheTtl: () => null,
+    readSession: async () => ({ session, inheritedEventCount: 0, events }),
+  });
+
+  const fetched = await watcher.getTurnSkeleton();
+  const note = 'Located the parser failure.';
+  writeFileSync(fetched.notes_path, `## NOTE[${arrival.seq}]\n\n${note}\n`);
+  assert.deepEqual(await watcher.submitTurnNotes({ snapshot_id: fetched.snapshot_id }), { committed: true });
+
+  const lineage = [{ sessionId: SESSION, sourceLocator: SESSION, sourceLabel: null, handoffId: null, window: { after: null, through: Number.MAX_SAFE_INTEGER } }];
+  const reader = createBlockReader({ store, lineage, dialogueSource, dialogueProjection });
+  const { blocks } = await reader.blocksOf(0);
+  assert.deepEqual(blocks.map(({ key, end, opening, note, rows }) => ({ key, end, opening, note, rows })), [
+    { key: arrival.seq, end: last.seq, opening: { kind: 'delivered' }, note, rows: [] },
+  ]);
 });
 
 // ── What an ask answer is stored with ──────────────────────────────────────────

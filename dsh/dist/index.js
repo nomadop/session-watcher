@@ -35314,9 +35314,9 @@ var require_lingo = __commonJS({
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
 import { AssistantStreamAccumulator, BlockAssembler, HarnessError, assembleAssistantStream, createUserMessage, errorChain, lastAssistantStreamChunk } from "@deepseek-ai/dsh-llm";
-import { appendPluginRecord, foldSurface, pluginRecordOf } from "@deepseek-ai/dsh-session";
 import { currentSessionMessageProjections } from "@deepseek-ai/dsh-session-format-catalog/message-projections";
 import { extractSessionEventText } from "@deepseek-ai/dsh-session-query";
+import { appendPluginRecord, foldSurface, pluginRecordOf } from "@deepseek-ai/dsh-session-store";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 
@@ -37510,7 +37510,7 @@ var repairJson = Object.assign(jsonRepair, { parse: jsonParse });
 // dsh/carrier-cache/package.json
 var package_default = {
   name: "@nomadop/session-watcher-dsh-carrier-cache",
-  version: "0.3.1",
+  version: "0.4.0",
   description: "Session Watcher's carrier cache adapter for DeepSeek Harness, with the profile layer that activates it",
   type: "module",
   license: "MIT",
@@ -37525,7 +37525,7 @@ var package_default = {
     access: "public"
   },
   engines: {
-    dsh: ">=0.2.2-rc.1"
+    dsh: ">=0.3.0-rc.1"
   },
   exports: {
     "./pi-ai": "./dist/pi-ai-index.js",
@@ -37540,14 +37540,14 @@ var package_default = {
     "README.md"
   ],
   peerDependencies: {
-    "@deepseek-ai/dsh-credentials": ">=0.2.2-rc.1",
-    "@deepseek-ai/dsh-launch-environment": ">=0.2.2-rc.1",
-    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.1",
-    "@deepseek-ai/dsh-llm-pi-ai": ">=0.2.2-rc.1",
-    "@deepseek-ai/dsh-timeout": ">=0.2.2-rc.1",
-    "@deepseek-ai/dsh-util-values": ">=0.2.2-rc.1",
+    "@deepseek-ai/dsh-credentials": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh-launch-environment": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm-pi-ai": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh-timeout": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh-util-values": ">=0.3.0-rc.1",
     "@deepseek-ai/schemastery": ">=3.19.0",
-    "@earendil-works/pi-ai": "^1.3.0"
+    "@earendil-works/pi-ai": "^1.9.0"
   },
   dsh: {
     bundle: {
@@ -37583,9 +37583,9 @@ var C_RATIO_TABLE = [
   // its own only where one of those multipliers differs. The lookup takes the first match, so such a row
   // precedes the broader one whose pattern also matches its ids.
   { match: /fable.?5.?(1|2)/i, ratio: { [DEFAULT_CACHE_TTL]: 50, [LONG_CACHE_TTL]: 80 } },
-  { match: /(opus|sonnet).?5.?5/i, ratio: { [DEFAULT_CACHE_TTL]: 25, [LONG_CACHE_TTL]: 40 } },
+  { match: /(opus|sonnet).?5.?(5|6)/i, ratio: { [DEFAULT_CACHE_TTL]: 25, [LONG_CACHE_TTL]: 40 } },
   { match: /claude|opus|sonnet|haiku|fable/i, ratio: { [DEFAULT_CACHE_TTL]: 12.5, [LONG_CACHE_TTL]: 20 } },
-  { match: /6.?(1|2).?(sol|terra|astra)/i, ratio: { [DEFAULT_CACHE_TTL]: 25, [LONG_CACHE_TTL]: 50 } },
+  { match: /6.?(1|2|3).?(sol|terra|astra)/i, ratio: { [DEFAULT_CACHE_TTL]: 25, [LONG_CACHE_TTL]: 50 } },
   { match: /deepseek.*pro/i, ratio: 30 },
   { match: /deepseek/i, ratio: 50 }
 ];
@@ -37683,10 +37683,8 @@ var GC_HANDOFF_MAX_AGE_DAYS = 90;
 var HANDOFF_MAX_SUMMARY_CHARS = 1e4;
 var HANDOFF_MAX_NEXT_TASK_CHARS = 2e3;
 var LINEAGE_HEADLINE_TOKEN_BUDGET = 3e3;
-var HANDOFF_HOOK_TTL_DAYS = 7;
-var HANDOFF_HOOK_MAX_DISPLAY = 3;
-var HANDOFF_HOOK_QUERY_LIMIT = HANDOFF_HOOK_MAX_DISPLAY + 1;
-var HANDOFF_HOOK_TASK_PREVIEW_CHARS = 200;
+var HANDOFF_TTL_DAYS = 7;
+var HANDOFF_TASK_PREVIEW_CHARS = 200;
 var NOTE_TOKEN_LIMIT = 800;
 var NOTE_PREVIEW_TOKENS = 100;
 var LOCATE_CANDIDATES = 5;
@@ -37938,8 +37936,10 @@ var V3_HANDOFF_COLUMNS = [
   ["loader_version", "TEXT"],
   ["bucket_snapshot", "TEXT"],
   ["transcript_path", "TEXT"],
-  ["keywords", "TEXT"]
+  ["keywords", "TEXT"],
   // the keyword table of a handoff stored before the topic table; no longer written or read, the column stays (ADR 0025)
+  ["revision", "INTEGER NOT NULL DEFAULT 0"]
+  // the content version: only `updateHandoff` steps it, never the load-hash stamp or a claim; the DEFAULT is the initial value of stored and new rows alike
 ];
 function addColumnIfMissing(db, table, name2, type) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -38085,6 +38085,7 @@ function migrate(db) {
   }
   return { handoffFtsAvailable };
 }
+var deliveryUnavailable = () => ({ ok: false, error: "handoff_delivery_unavailable", retryable: true });
 var Store = class _Store {
   constructor(db) {
     this._db = db;
@@ -38180,7 +38181,8 @@ var Store = class _Store {
       // different instant than delivery).
       updateHandoff: db.prepare(`UPDATE handoff SET paths_to_keep = ?, summary = ?, next_task = ?,
          summary_tokens = ?, kept_tokens = ?, discarded_tokens = ?, prepared_at_turn = ?,
-         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?
+         previous_stats = ?, prepared_stats = ?, search_terms = ?, bucket_snapshot = ?, transcript_path = ?,
+         revision = revision + 1
          WHERE load_token = ? AND delivered_at IS NULL`),
       // Stamp ONLY paths_to_keep (per-entry telemetry back-fill: hp at prepare / hl at load). Keyed by
       // handoff_id so a load-side stamp does not need the token in scope.
@@ -38795,7 +38797,8 @@ var Store = class _Store {
       deliveredSessionId: r.delivered_session_id,
       loaderVersion: r.loader_version,
       bucketSnapshot: r.bucket_snapshot,
-      transcriptPath: r.transcript_path
+      transcriptPath: r.transcript_path,
+      revision: r.revision
     };
   }
   insertHandoff(row) {
@@ -38930,40 +38933,59 @@ var Store = class _Store {
     }
     return { claimResult: "primary", primarySessionId: null };
   }
-  // Delivery: read the handoff row, write the first primary binding when absent, write one `handoff_load`
+  // Delivery in one step: read the handoff row, write the first primary binding when absent, write one `handoff_load`
   // attempt, and return the detached row — all in one transaction, the row read once the write lock is held, so
-  // a revision of an undelivered handoff lands before the read or is refused after the binding. Response
-  // composition is the caller's and starts after commit, so a same-session retry recomposes rather than
-  // re-binds. Only the failure carries `ok` (`ok: false`); a delivered row has no `ok` field and an unknown
-  // token returns null, so a caller tells failure by `ok === false`.
+  // a revision of an undelivered handoff lands before the read or is refused after the binding. `opts.refuseIf(row)`
+  // is the caller's projection of that read, run before anything is written: a truthy answer is returned as it came,
+  // with nothing bound or recorded. What the caller answers and enriches with the row starts after commit, so a
+  // same-session retry recomposes rather than re-binds. The transaction's write failure answers `ok: false`; a
+  // refusal is whatever `refuseIf` gave, a delivered row has no `ok` field and an unknown token returns null.
   deliverHandoffByToken(token, opts = {}) {
-    const { sessionId = null, loaderVersion = null, consumerSegment = null } = opts;
+    const { sessionId = null, refuseIf = null } = opts;
     if (sessionId == null) {
-      const row2 = this._stmts.loadHandoffToken.get(token);
-      if (!row2) return null;
-      const out2 = _Store._camelizeHandoff(row2);
-      out2.claimResult = "primary";
-      out2.claimedNow = false;
-      return out2;
+      const row = this._stmts.loadHandoffToken.get(token);
+      if (!row) return null;
+      const out = _Store._camelizeHandoff(row);
+      const refusal = refuseIf?.(out);
+      if (refusal) return refusal;
+      out.claimResult = "primary";
+      out.claimedNow = false;
+      return out;
     }
+    return this._claimHandoff(token, opts, refuseIf);
+  }
+  // The second step of a delivery staged elsewhere: the claim of `deliverHandoffByToken`, made only while the
+  // row still stands at `revision`, the content version the caller staged. A row revised since is refused inside
+  // the transaction as the delivery's own unavailable answer, nothing bound, none of its content answered; the
+  // caller stages again to read the revised one. A row another session has bound is a duplicate as ever.
+  commitHandoffByToken(token, revision, opts = {}) {
+    return this._claimHandoff(token, opts, (row) => row.revision === revision ? null : deliveryUnavailable());
+  }
+  _claimHandoff(token, { sessionId = null, loaderVersion = null, consumerSegment = null }, refuseIf) {
     const now = Date.now();
     let claimResult = "primary";
     let primarySessionId = null;
     let claimedNow = false;
     let legacyBind = false;
     let row;
-    let readFailure = null;
+    let refusal = null;
+    let ownFailure = null;
     try {
       this._db.exec("BEGIN IMMEDIATE");
       try {
         row = this._stmts.loadHandoffToken.get(token);
+        if (row) refusal = refuseIf?.(_Store._camelizeHandoff(row)) || null;
       } catch (e) {
-        readFailure = e;
+        ownFailure = e;
         throw e;
       }
       if (!row) {
         this._db.exec("ROLLBACK");
         return null;
+      }
+      if (refusal) {
+        this._db.exec("ROLLBACK");
+        return refusal;
       }
       if (row.delivered_at == null) {
         this._stmts.markDelivered.run(now, sessionId, consumerSegment, loaderVersion, row.handoff_id);
@@ -38997,14 +39019,19 @@ var Store = class _Store {
         this._db.exec("ROLLBACK");
       } catch {
       }
-      if (e === readFailure) throw e;
+      if (e === ownFailure) throw e;
       if (process.env.SW_DEBUG) console.error("[handoff_load]", e.message);
-      return { ok: false, error: "handoff_delivery_unavailable", retryable: true };
+      return deliveryUnavailable();
     }
     const out = _Store._camelizeHandoff(row);
     out.claimResult = claimResult;
     out.claimedNow = claimedNow;
     return out;
+  }
+  // Whether the handoff `token` names is delivered, null where no row holds it.
+  handoffDelivered(token) {
+    const row = this.getHandoffByToken(token);
+    return row === null ? null : row.deliveredAt != null;
   }
   // The row a load_token names, delivered or not, or null. `getHandoff` is the lookup by handoff_id.
   getHandoffByToken(token) {
@@ -39211,42 +39238,210 @@ function loadCallsOf(message) {
 // lib/harness/dsh/auto-entry.js
 var AUTO_HANDOFF_KIND = "session-watcher-auto-handoff";
 var autoEntryInput = (text) => ({ content: [{ type: "text", text }], source: { kind: AUTO_HANDOFF_KIND } });
-function autoEntryOf(facts, nodes) {
-  let openedAt = -1;
-  for (const seq of nodes) {
-    if (facts.get(seq).epoch && seq > openedAt) openedAt = seq;
-  }
-  let at = -1;
-  nodes.forEach((seq, index) => {
-    if (facts.get(seq).autoEntry && seq > openedAt && (at < 0 || seq > nodes[at])) at = index;
-  });
-  if (at < 0) return null;
-  return { seq: nodes[at], owned: !nodes.slice(at + 1).some((seq) => facts.get(seq).marker === "payload") };
+
+// lib/resource-key.js
+var SKILL_RESOURCE_PREFIX = "skill:";
+var isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX);
+var skillKeyOf = (name2) => `${SKILL_RESOURCE_PREFIX}${name2}`;
+var skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length);
+var HANDOFF_SKILL = "sw-handoff";
+var LOAD_SKILL = "sw-load";
+var isHandoffOwnSkillKey = (resourceKey, canonicalSkillName2) => isSkillKey(resourceKey) && [HANDOFF_SKILL, LOAD_SKILL].includes(canonicalSkillName2(skillNameOf(resourceKey)));
+var defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
+var SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
+var quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator);
+var FILE_TIERS = "- a file, as far as it was read: N nothing; R its outline; S its outline with the opening of each part; B its code without the comments; A all of it.";
+var SKILL_TIERS = "- a skill: N none of it; A its text.";
+
+// lib/member-rows.js
+var TURN_SKELETON_TOOL = "get_turn_skeleton";
+var PREPARE_HANDOFF_TOOL = "prepare_handoff";
+var SKILL_TOOL = "skill";
+var HANDOFF_FRAME = "handoff";
+var REPLAY_FRAME = "replay";
+var ENTRY_FRAME_KIND = "entry";
+var SKELETON_FRAME_KIND = "skeleton";
+var PREPARE_FRAME_KIND = "prepare";
+function handoffFrameKindOf(name2) {
+  if (name2.endsWith(TURN_SKELETON_TOOL)) return SKELETON_FRAME_KIND;
+  return name2.endsWith(PREPARE_HANDOFF_TOOL) ? PREPARE_FRAME_KIND : null;
 }
-function loggedEntryOf(facts, nodes) {
-  let openedAt = -1;
-  let entryAt = -1;
-  for (const [seq, fact] of facts) {
-    if (fact.epoch && seq > openedAt) openedAt = seq;
-    if (fact.autoEntry && seq > entryAt) entryAt = seq;
-  }
-  if (entryAt < 0 || entryAt < openedAt) return null;
-  return { seq: entryAt, owned: !nodes.some((seq) => seq > entryAt && facts.get(seq).marker === "payload") };
+function memberRowInterval(observations, { createdAt } = {}) {
+  const late = createdAt === void 0 ? -1 : observations.findIndex((observation) => observation.timestamp != null && observation.timestamp > createdAt);
+  const end = late < 0 ? observations.length : late;
+  let boundary = -1;
+  for (let i = 0; i < end; i++) if (observations[i].type === "epoch-boundary") boundary = i;
+  const frame = observations.slice(boundary + 1, end).find((observation) => observation.frame === HANDOFF_FRAME);
+  const stop = Math.min(frame?.sourceOrdinal ?? Infinity, late < 0 ? Infinity : observations[late].sourceOrdinal);
+  return { from: boundary < 0 ? -Infinity : observations[boundary].sourceOrdinal, to: stop - 1 };
 }
-function autoReadyOf(facts, nodes, isOwn) {
-  const entry = loggedEntryOf(facts, nodes);
-  if (entry === null || !entry.owned) return null;
-  const calls = /* @__PURE__ */ new Set();
-  let ready = null;
-  for (const [seq, fact] of facts) {
-    if (!isOwn(seq)) continue;
-    const at = JSON.stringify([fact.owner.turn, fact.owner.step]);
-    if (fact.prepareCall !== null) calls.add(JSON.stringify([at, fact.prepareCall]));
-    if (seq > entry.seq && fact.ready !== null && calls.has(JSON.stringify([at, fact.ready.callId])) && (ready === null || seq > ready.seq)) {
-      ready = { seq, token: fact.ready.token };
+var holdsRow = ({ from, to }, row) => from <= row && row <= to;
+
+// lib/handoff-facts.js
+var TOOL_EXECUTION = "tool-execution";
+var TOOL_ANSWER = "tool-answer";
+var INPUT_SOURCE = "input-source";
+var SW_RECORD = "sw-record";
+var INPUT_SOURCES = Object.freeze({
+  USER: "user",
+  GESTURE: "gesture",
+  ENTRY: "entry",
+  SKILL: "skill",
+  SKILL_CALL: "skill-call",
+  PAYLOAD: "payload",
+  INJECTION: "injection"
+});
+var FACT_TYPES = /* @__PURE__ */ new Set([TOOL_EXECUTION, TOOL_ANSWER, INPUT_SOURCE, SW_RECORD]);
+var isFactObservation = (observation) => FACT_TYPES.has(observation.type);
+
+// lib/harness/dsh/input-source.js
+var SKILL_INVOCATION_KIND = "skill-invocation";
+var isHandoffSkillInvocation = (source) => source?.kind === SKILL_INVOCATION_KIND && source.name === HANDOFF_SKILL;
+function callsHandoffSkill(blocks) {
+  return blocks.some((block) => {
+    if (block?.type !== "tool-call" || block.name !== SKILL_TOOL) return false;
+    try {
+      return JSON.parse(block.arguments)?.name === HANDOFF_SKILL;
+    } catch {
+      return false;
     }
+  });
+}
+var holdsHandoffGesture = (message) => Array.isArray(message?.content) && message.content.every((block) => block?.type === "text" && typeof block.text === "string") && new RegExp(`^/${HANDOFF_SKILL}([ \\t][^\\n]*)?$`, "u").test(message.content.map((block) => block.text).join("\n").trim());
+function userInputSourceOf(message) {
+  const source = message?.source;
+  if (source?.kind === "user") return holdsHandoffGesture(message) ? INPUT_SOURCES.GESTURE : INPUT_SOURCES.USER;
+  if (source?.kind === AUTO_HANDOFF_KIND) return INPUT_SOURCES.ENTRY;
+  if (isHandoffSkillInvocation(source)) return INPUT_SOURCES.SKILL;
+  return isLoadPayload(source) ? INPUT_SOURCES.PAYLOAD : INPUT_SOURCES.INJECTION;
+}
+var assistantInputSourceOf = (blocks) => callsHandoffSkill(blocks) ? INPUT_SOURCES.SKILL_CALL : null;
+
+// lib/bill-regret.js
+var BR_AMBER = 0.1;
+var BR_RED = 0.25;
+function uAtBr(mf, brTarget) {
+  if (!Number.isFinite(mf) || mf <= 0) return Infinity;
+  if (!Number.isFinite(brTarget)) return Infinity;
+  if (brTarget <= 0) return 1;
+  const a = mf;
+  const b = -(2 * mf + 2 * brTarget);
+  const c = mf;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return Infinity;
+  return (-b + Math.sqrt(disc)) / (2 * a);
+}
+function walletIntervalFor(mf, brTarget) {
+  const u = uAtBr(mf, brTarget);
+  if (!Number.isFinite(u)) return Infinity;
+  return u * u / 2;
+}
+function uLeftAtBr(mf, brTarget) {
+  return 1 / uAtBr(mf, brTarget);
+}
+function lampZone(br, { u, mf }) {
+  if (!Number.isFinite(br)) return "white";
+  if (u < 1) return u >= uLeftAtBr(mf, BR_AMBER) ? "green" : "white";
+  if (br >= BR_RED) return "red";
+  if (br >= BR_AMBER) return "amber";
+  return "green";
+}
+function wallPositionFor(cRatio) {
+  return 1 + cRatio;
+}
+
+// lib/inner-seal/call-record.js
+var CALL_RECORD_NAME = "inner-call";
+var MAX_CARRIER_EVIDENCE = 8;
+var UNCACHED_SHARE_ALERT = 1 / 2;
+var GATE_PURPOSE = "handoff-gate";
+var BUCKET_SCORE_PURPOSE = "bucket-score";
+var GATE_DECISIONS = Object.freeze(["CONTINUE", "HANDOFF"]);
+var isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isSeq = (value) => Number.isSafeInteger(value) && value >= 0;
+var isText = (value) => typeof value === "string";
+var isGateVerdict = (value) => isObject(value) && isSeq(value.alertSeq) && GATE_DECISIONS.includes(value.decision);
+function callRecordOf({ purpose, selection, input, range, stream, endedAt, attempt, carrierCache, thrown, scores, gateVerdict }) {
+  return {
+    v: 1,
+    purpose,
+    selection,
+    input,
+    stream,
+    endedAt,
+    ...range == null ? {} : { range },
+    ...carrierCache == null ? {} : { carrierCache },
+    ...thrown == null ? {} : { thrown },
+    ...scores == null ? {} : { scores },
+    ...gateVerdict == null ? {} : { gateVerdict },
+    ...attempt == null ? {} : { attempt }
+  };
+}
+var isCallRecord = (data) => isObject(data) && data.v === 1 && (data.range === void 0 || Array.isArray(data.range) && data.range.length > 0 && data.range.every(isSeq)) && Array.isArray(data.stream) && isObject(data.input) && isObject(data.input.tail) && (data.thrown === void 0 || isObject(data.thrown) && isText(data.thrown.message));
+var gateVerdictOf = (data) => isCallRecord(data) && data.purpose === GATE_PURPOSE && isGateVerdict(data.gateVerdict) ? { alertSeq: data.gateVerdict.alertSeq, decision: data.gateVerdict.decision } : null;
+var isCarrierResult = (value) => isObject(value) && isText(value.result) && (value.reason === void 0 || isText(value.reason));
+var isCarrierCache = (value) => isObject(value) && Array.isArray(value.results) && value.results.length > 0 && value.results.length <= MAX_CARRIER_EVIDENCE && value.results.every(isCarrierResult) && Number.isSafeInteger(value.omitted) && value.omitted >= 0;
+
+// lib/auto-handoff/record.js
+var WALLET_ALERT_RECORD = "wallet-alert";
+var CALL_RECORD = "call";
+var RECORD_VERSION = 1;
+var LAMP_ZONES = Object.freeze(["white", "green", "amber", "red"]);
+var isObject2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isSeq2 = (value) => Number.isSafeInteger(value) && value >= 0;
+var DATA_CHECKS = {
+  [WALLET_ALERT_RECORD]: (data) => isSeq2(data.epoch) && isSeq2(data.lap) && data.lap > 0 && LAMP_ZONES.includes(data.lamp),
+  [CALL_RECORD]: (data) => data.purpose === GATE_PURPOSE && isGateVerdict(data.gateVerdict)
+};
+var recordOf = (name2, data) => ({ name: name2, v: RECORD_VERSION, data });
+function isRecord(value) {
+  if (!isObject2(value) || typeof value.name !== "string" || !Object.hasOwn(DATA_CHECKS, value.name) || value.v !== RECORD_VERSION || !isObject2(value.data)) return false;
+  return DATA_CHECKS[value.name](value.data);
+}
+function walletAlertRecordOf({ event, sample, segment }) {
+  const { u, br, mf, bDefault } = sample.position;
+  return recordOf(WALLET_ALERT_RECORD, {
+    epoch: segment,
+    lap: event.billCount,
+    lamp: lampZone(br, { u, mf }),
+    L: sample.L_read,
+    bDefault,
+    u,
+    br,
+    ...isSeq2(sample.epochCalls) ? { calls: sample.epochCalls } : {}
+  });
+}
+
+// lib/harness/dsh/plugin-record.js
+var pluginRecordType = (name2) => `plugin:session-watcher/${name2}`;
+
+// lib/harness/dsh/wallet-alert-record.js
+var WALLET_ALERT_RECORD_TYPE = pluginRecordType(WALLET_ALERT_RECORD);
+var isSeq3 = (value) => Number.isSafeInteger(value) && value >= 0;
+var walletAlertPayloadOf = ({ v, data }) => ({ v, ...data });
+function isReadings(value) {
+  return value != null && isSeq3(value.epoch) && isSeq3(value.lap) && value.lap > 0 && LAMP_ZONES.includes(value.lamp) && [value.L, value.bDefault, value.u, value.br].every((n) => Number.isFinite(n) && n >= 0);
+}
+var isWalletAlertRow = (value) => isReadings(value) && isSeq3(value.id) && Number.isFinite(value.time) && (value.calls === void 0 || isSeq3(value.calls));
+function walletAlertRowOf({ seq: id, time, data }) {
+  if (data?.v !== RECORD_VERSION || !isReadings(data)) return null;
+  const { epoch, lap, lamp, L, bDefault, u, br, calls } = data;
+  return { id, time, epoch, lap, lamp, L, bDefault, u, br, ...isSeq3(calls) ? { calls } : {} };
+}
+var walletAlertOf = (data) => data?.v === RECORD_VERSION && isReadings(data) ? { epoch: data.epoch, lap: data.lap, lamp: data.lamp } : null;
+
+// lib/harness/dsh/sw-record.js
+var CALL_TYPE = pluginRecordType(CALL_RECORD_NAME);
+function swRecordOf(event) {
+  let record = null;
+  if (event.type === WALLET_ALERT_RECORD_TYPE) {
+    const alert = walletAlertOf(event.data);
+    if (alert !== null) record = recordOf(WALLET_ALERT_RECORD, alert);
+  } else if (event.type === CALL_TYPE) {
+    const gateVerdict = gateVerdictOf(event.data);
+    if (gateVerdict !== null) record = recordOf(CALL_RECORD, { purpose: GATE_PURPOSE, gateVerdict });
   }
-  return ready;
+  return isRecord(record) ? record : null;
 }
 
 // lib/line-align.js
@@ -39455,14 +39650,14 @@ function foldCarried(sources) {
   }
   return { paths, skills };
 }
-var isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isObject3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isLineNumbers = (value) => value === void 0 || Array.isArray(value) && value.every(Number.isInteger);
 var isLineWrite = (pair) => Array.isArray(pair) && pair.length === 2 && Number.isInteger(pair[0]) && typeof pair[1] === "string";
 function isCarriedEvidenceSource(source) {
-  if (!isObject(source) || !Array.isArray(source.paths)) return false;
-  const entriesSound = source.paths.every((entry) => isObject(entry) && typeof entry.path === "string" && entry.path !== "" && (entry.state === void 0 || typeof entry.state === "string") && (entry.write === void 0 || Array.isArray(entry.write) && entry.write.every(isLineWrite)) && isLineNumbers(entry.withdraw) && isLineNumbers(entry.omit));
+  if (!isObject3(source) || !Array.isArray(source.paths)) return false;
+  const entriesSound = source.paths.every((entry) => isObject3(entry) && typeof entry.path === "string" && entry.path !== "" && (entry.state === void 0 || typeof entry.state === "string") && (entry.write === void 0 || Array.isArray(entry.write) && entry.write.every(isLineWrite)) && isLineNumbers(entry.withdraw) && isLineNumbers(entry.omit));
   const removedSound = source.removed === void 0 || Array.isArray(source.removed) && source.removed.every((path) => typeof path === "string");
-  const skillsSound = source.skills === void 0 || Array.isArray(source.skills) && source.skills.every((skill) => isObject(skill) && typeof skill.name === "string" && (skill.removed === true || typeof skill.text === "string"));
+  const skillsSound = source.skills === void 0 || Array.isArray(source.skills) && source.skills.every((skill) => isObject3(skill) && typeof skill.name === "string" && (skill.removed === true || typeof skill.text === "string"));
   return entriesSound && removedSound && skillsSound;
 }
 function applyShown(shown, source) {
@@ -39608,7 +39803,8 @@ function carryItem(item, value, earlier) {
   const current = item.normalize(value);
   const last = earlier.map((source) => shownIn(source, item)).findLast((shown) => shown !== void 0);
   if (last === void 0) return item.isEmpty(current) ? null : { value: current };
-  return !item.isEmpty(current) && item.same(current, item.normalize(last.value)) ? { value: current, unchanged: true } : { value: current };
+  const sameShown = item.sameShown ?? item.same;
+  return !item.isEmpty(current) && sameShown(current, item.normalize(last.value)) ? { value: current, unchanged: true } : { value: current };
 }
 function carryState({ asOfSeq, items }, { stateItems, tools, earlier, failed: failed2 }) {
   checkedCut(asOfSeq);
@@ -39730,31 +39926,13 @@ function renderCarrier(source, wording) {
 ${outside.join("\n")}` }];
 }
 
-// lib/member-rows.js
-var TURN_SKELETON_TOOL = "get_turn_skeleton";
-var PREPARE_HANDOFF_TOOL = "prepare_handoff";
-var SKILL_TOOL = "skill";
-var HANDOFF_FRAME = "handoff";
-var REPLAY_FRAME = "replay";
-var isHandoffFrameCall = (name2) => name2.endsWith(TURN_SKELETON_TOOL) || name2.endsWith(PREPARE_HANDOFF_TOOL);
-function memberRowInterval(observations, { createdAt } = {}) {
-  const late = createdAt === void 0 ? -1 : observations.findIndex((observation) => observation.timestamp != null && observation.timestamp > createdAt);
-  const end = late < 0 ? observations.length : late;
-  let boundary = -1;
-  for (let i = 0; i < end; i++) if (observations[i].type === "epoch-boundary") boundary = i;
-  const frame = observations.slice(boundary + 1, end).find((observation) => observation.frame === HANDOFF_FRAME);
-  const stop = Math.min(frame?.sourceOrdinal ?? Infinity, late < 0 ? Infinity : observations[late].sourceOrdinal);
-  return { from: boundary < 0 ? -Infinity : observations[boundary].sourceOrdinal, to: stop - 1 };
-}
-var holdsRow = ({ from, to }, row) => from <= row && row <= to;
-
 // lib/harness/dsh/transcript-observation.js
 var SCOPE = "dsh-transcript-observation";
 var MESSAGE_NAMESPACE = "dsh:message:";
-var isObject2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isObject4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isIndex = (value) => Number.isSafeInteger(value) && value >= 0;
 var isId2 = (value) => typeof value === "string" && value !== "";
-var isSurfaceOp = (value) => value === "append" || isObject2(value) && value.op === "replace";
+var isSurfaceOp = (value) => value === "append" || isObject4(value) && value.op === "replace";
 var nothing = () => ({ observations: [], diagnostics: [] });
 function violation(event, field) {
   const at = isIndex(event.seq) ? ` at seq ${event.seq}` : "";
@@ -39775,7 +39953,7 @@ function baseOf(event) {
 var textShaped = (block) => block.type !== "text" || typeof block.text === "string";
 var toolCallShaped = (block) => block.type !== "tool-call" || isId2(block.id) && typeof block.name === "string" && typeof block.arguments === "string";
 function isContent(content, ...shapes) {
-  return Array.isArray(content) && content.every((block) => isObject2(block) && shapes.every((shaped) => shaped(block)));
+  return Array.isArray(content) && content.every((block) => isObject4(block) && shapes.every((shaped) => shaped(block)));
 }
 function textOf(content) {
   return content.filter((block) => block.type === "text").map((block) => block.text).join("");
@@ -39791,7 +39969,7 @@ function parseArguments(raw) {
   }
 }
 function isUsage(usage) {
-  return isObject2(usage) && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens) && (usage.cacheReadTokens === void 0 || Number.isFinite(usage.cacheReadTokens)) && (usage.cacheWriteTokens === void 0 || Number.isFinite(usage.cacheWriteTokens));
+  return isObject4(usage) && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens) && (usage.cacheReadTokens === void 0 || Number.isFinite(usage.cacheReadTokens)) && (usage.cacheWriteTokens === void 0 || Number.isFinite(usage.cacheWriteTokens));
 }
 function usageOf(usage) {
   return {
@@ -39838,7 +40016,7 @@ function reduceCheckpoint(event) {
   if (fault !== null) return violation(event, fault);
   return { observations: [{ type: "epoch-boundary", ...baseOf(event), provenance: "harness" }], diagnostics: [] };
 }
-var isRoute = (route) => isObject2(route) && typeof route.provider === "string" && typeof route.model === "string";
+var isRoute = (route) => isObject4(route) && typeof route.provider === "string" && typeof route.model === "string";
 function reduceLoadMessage(event) {
   const { data } = event;
   const calls = loadCallsOf(data);
@@ -39886,15 +40064,23 @@ function reduceHarnessMessage(event) {
   if (event.surfaceOp !== "append") return nothing();
   const reduced = reduceUserText(event, "harness", { boundary: false });
   if (event.data?.source?.kind !== AUTO_HANDOFF_KIND) return reduced;
-  return { ...reduced, observations: reduced.observations.map((observation) => ({ ...observation, frame: HANDOFF_FRAME })) };
+  return { ...reduced, observations: reduced.observations.map((observation) => ({ ...observation, frame: HANDOFF_FRAME, frameKind: ENTRY_FRAME_KIND })) };
 }
-function reduceUserMessage(event) {
+function withInputSource(event, reduced) {
+  if (reduced.diagnostics.length > 0 || faultOf(envelopeChecks(event)) !== null) return reduced;
+  const observation = { type: INPUT_SOURCE, source: userInputSourceOf(event.data), ...baseOf(event), provenance: "harness" };
+  return { ...reduced, observations: [...reduced.observations, observation] };
+}
+function reduceUserContent(event) {
   const kind = event.data?.source?.kind;
   if (kind === "user") return reduceUserText(event, "human", { boundary: true });
   if (kind === "compact-checkpoint") return reduceCheckpoint(event);
   if (kind === LOAD_MESSAGE_KIND) return reduceLoadMessage(event);
   if (kind === INNER_SEAL_KIND) return reduceInnerSeal(event);
   return typeof kind === "string" ? reduceHarnessMessage(event) : violation(event, "data.source.kind");
+}
+function reduceUserMessage(event) {
+  return withInputSource(event, reduceUserContent(event));
 }
 function reduceAssistantMessage(event) {
   const { data } = event;
@@ -39927,6 +40113,7 @@ function reduceAssistantMessage(event) {
   }
   for (const block of message.content) {
     if (block.type !== "tool-call") continue;
+    const frameKind = handoffFrameKindOf(block.name);
     observations.push({
       type: "tool-use",
       messageId,
@@ -39938,7 +40125,7 @@ function reduceAssistantMessage(event) {
       hostTurn: data.turn,
       ...base,
       provenance: "assistant",
-      ...isHandoffFrameCall(block.name) ? { frame: HANDOFF_FRAME } : {}
+      ...frameKind === null ? {} : { frame: HANDOFF_FRAME, frameKind }
     });
   }
   if (data.usage !== void 0) {
@@ -39951,7 +40138,30 @@ function reduceAssistantMessage(event) {
       provenance: "assistant"
     });
   }
+  const source = assistantInputSourceOf(message.content);
+  if (source !== null) observations.push({ type: INPUT_SOURCE, source, ...base, provenance: "harness" });
   return { observations, diagnostics: [] };
+}
+function reduceToolCall(event) {
+  const { data } = event;
+  const fault = faultOf([
+    ...envelopeChecks(event),
+    ["data.turn", isIndex(data?.turn)],
+    ["data.step", isIndex(data?.step)],
+    ["data.callId", isId2(data?.callId)],
+    ["data.name", typeof data?.name === "string"]
+  ]);
+  if (fault !== null) return violation(event, fault);
+  return {
+    observations: [{
+      type: TOOL_EXECUTION,
+      toolUseId: callIdOf(data.turn, data.step, data.callId),
+      name: data.name,
+      ...baseOf(event),
+      provenance: "harness"
+    }],
+    diagnostics: []
+  };
 }
 function reduceToolResult(event) {
   if (!isSurfaceOp(event.surfaceOp)) return violation(event, "surfaceOp");
@@ -39967,20 +40177,35 @@ function reduceToolResult(event) {
     ["data.message.content", isContent(message?.content, textShaped)]
   ]);
   if (fault !== null) return violation(event, fault);
-  return {
-    observations: [{
-      type: "tool-result",
-      toolUseId: callIdOf(data.turn, data.step, message.toolCallId),
-      content: textOf(message.content),
-      isError: message.isError,
-      // The tool's private metadata and failure identity ride uninterpreted, as Claude Code's
-      // `toolUseResult` does.
-      resultMeta: { meta: data.meta ?? null, error: data.error ?? null },
+  const toolUseId = callIdOf(data.turn, data.step, message.toolCallId);
+  const observations = [{
+    type: "tool-result",
+    toolUseId,
+    content: textOf(message.content),
+    isError: message.isError,
+    // The tool's private metadata and failure identity ride uninterpreted, as Claude Code's
+    // `toolUseResult` does.
+    resultMeta: { meta: data.meta ?? null, error: data.error ?? null },
+    ...baseOf(event),
+    provenance: "harness"
+  }];
+  const seqs = event.sourceEventSeqs;
+  if (Array.isArray(seqs) && seqs.length > 0 && seqs.every(isIndex)) {
+    observations.push({
+      type: TOOL_ANSWER,
+      toolUseId,
+      callSeqs: [...seqs],
+      succeeded: message.isError !== true,
       ...baseOf(event),
       provenance: "harness"
-    }],
-    diagnostics: []
-  };
+    });
+  }
+  return { observations, diagnostics: [] };
+}
+function reduceRecord(event) {
+  const record = swRecordOf(event);
+  if (record === null || faultOf(envelopeChecks(event)) !== null) return nothing();
+  return { observations: [{ type: SW_RECORD, record, ...baseOf(event), provenance: "harness" }], diagnostics: [] };
 }
 function reduceDshEvent(event) {
   switch (event.type) {
@@ -39988,20 +40213,23 @@ function reduceDshEvent(event) {
       return reduceUserMessage(event);
     case "assistant/message":
       return reduceAssistantMessage(event);
+    case "tool/call":
+      return reduceToolCall(event);
     case "tool/result":
       return reduceToolResult(event);
     default:
-      return nothing();
+      return reduceRecord(event);
   }
 }
 var isMainCall = (event) => event.type === "assistant/message" && isIndex(event.seq);
 var isSettling = (event) => event.type === "step/start" || event.type === "step/end";
 var isArrival = (observation) => observation.type === "text" && observation.role === "harness";
+var leavesFold = (observation) => isArrival(observation) || isFactObservation(observation);
 function foldInputOf(event) {
   const reduced = reduceDshEvent(event);
   return {
     ...reduced,
-    observations: reduced.observations.filter((observation) => !isArrival(observation)),
+    observations: reduced.observations.filter((observation) => !leavesFold(observation)),
     seq: event.seq,
     mainCall: isMainCall(event),
     ...isSettling(event) ? { settles: true } : {}
@@ -40013,7 +40241,8 @@ function reduceDshSnapshot(events) {
   const sealed = /* @__PURE__ */ new Set();
   for (const event of events) {
     const reduced = reduceDshEvent(event);
-    if (reduced.observations.length > 0) batches.push(reduced.observations);
+    const content = reduced.observations.filter((observation) => !isFactObservation(observation));
+    if (content.length > 0) batches.push(content);
     diagnostics.push(...reduced.diagnostics);
     for (const seq of reduced.sealed ?? []) sealed.add(seq);
   }
@@ -40026,10 +40255,10 @@ var SEAL_OUTCOMES = Object.freeze(["failed", "cancelled"]);
 var SUMMARIZED_OUTCOME = "summarized";
 var SCORE_OUTCOMES = Object.freeze(["applied", "unchanged", "unscored", "invalid", "rejected", "timeout", ...SEAL_OUTCOMES]);
 var END_OUTCOMES = Object.freeze(["completed", ...SCORE_OUTCOMES, SUMMARIZED_OUTCOME]);
-var isObject3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var isSeq = (value) => Number.isSafeInteger(value) && value >= 0;
-var isText = (value) => typeof value === "string";
-var isSlot = (value) => isObject3(value) && Array.isArray(value.seqs) && value.seqs.length > 0 && value.seqs.every(isSeq) && isText(value.text);
+var isObject5 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isSeq4 = (value) => Number.isSafeInteger(value) && value >= 0;
+var isText2 = (value) => typeof value === "string";
+var isSlot = (value) => isObject5(value) && Array.isArray(value.seqs) && value.seqs.length > 0 && value.seqs.every(isSeq4) && isText2(value.text);
 var endRecordOf = ({ attempt, outcome, reason, change, slots, verbatimSeqs }) => ({
   v: 1,
   attempt,
@@ -40039,105 +40268,7 @@ var endRecordOf = ({ attempt, outcome, reason, change, slots, verbatimSeqs }) =>
   ...slots === void 0 ? {} : { slots },
   ...verbatimSeqs === void 0 ? {} : { verbatimSeqs }
 });
-var isEndRecord = (data) => isObject3(data) && data.v === 1 && isSeq(data.attempt) && END_OUTCOMES.includes(data.outcome) && isText(data.reason) && (data.change === void 0 || isObject3(data.change)) && (data.outcome !== SUMMARIZED_OUTCOME || Array.isArray(data.slots) && data.slots.every(isSlot) && Array.isArray(data.verbatimSeqs) && data.verbatimSeqs.every(isSeq));
-
-// lib/inner-seal/call-record.js
-var CALL_RECORD_NAME = "inner-call";
-var MAX_CARRIER_EVIDENCE = 8;
-var UNCACHED_SHARE_ALERT = 1 / 2;
-var GATE_PURPOSE = "handoff-gate";
-var BUCKET_SCORE_PURPOSE = "bucket-score";
-var GATE_DECISIONS = Object.freeze(["CONTINUE", "HANDOFF"]);
-var isObject4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var isSeq2 = (value) => Number.isSafeInteger(value) && value >= 0;
-var isText2 = (value) => typeof value === "string";
-var isGateVerdict = (value) => isObject4(value) && isSeq2(value.alertSeq) && GATE_DECISIONS.includes(value.decision);
-function callRecordOf({ purpose, selection, input, range, stream, endedAt, attempt, carrierCache, thrown, scores, gateVerdict }) {
-  return {
-    v: 1,
-    purpose,
-    selection,
-    input,
-    stream,
-    endedAt,
-    ...range == null ? {} : { range },
-    ...carrierCache == null ? {} : { carrierCache },
-    ...thrown == null ? {} : { thrown },
-    ...scores == null ? {} : { scores },
-    ...gateVerdict == null ? {} : { gateVerdict },
-    ...attempt == null ? {} : { attempt }
-  };
-}
-var isCallRecord = (data) => isObject4(data) && data.v === 1 && (data.range === void 0 || Array.isArray(data.range) && data.range.length > 0 && data.range.every(isSeq2)) && Array.isArray(data.stream) && isObject4(data.input) && isObject4(data.input.tail) && (data.thrown === void 0 || isObject4(data.thrown) && isText2(data.thrown.message));
-var gateVerdictOf = (data) => isCallRecord(data) && data.purpose === GATE_PURPOSE && isGateVerdict(data.gateVerdict) ? { alertSeq: data.gateVerdict.alertSeq, decision: data.gateVerdict.decision } : null;
-var isCarrierResult = (value) => isObject4(value) && isText2(value.result) && (value.reason === void 0 || isText2(value.reason));
-var isCarrierCache = (value) => isObject4(value) && Array.isArray(value.results) && value.results.length > 0 && value.results.length <= MAX_CARRIER_EVIDENCE && value.results.every(isCarrierResult) && Number.isSafeInteger(value.omitted) && value.omitted >= 0;
-
-// lib/bill-regret.js
-var BR_AMBER = 0.1;
-var BR_RED = 0.25;
-function uAtBr(mf, brTarget) {
-  if (!Number.isFinite(mf) || mf <= 0) return Infinity;
-  if (!Number.isFinite(brTarget)) return Infinity;
-  if (brTarget <= 0) return 1;
-  const a = mf;
-  const b = -(2 * mf + 2 * brTarget);
-  const c = mf;
-  const disc = b * b - 4 * a * c;
-  if (disc < 0) return Infinity;
-  return (-b + Math.sqrt(disc)) / (2 * a);
-}
-function walletIntervalFor(mf, brTarget) {
-  const u = uAtBr(mf, brTarget);
-  if (!Number.isFinite(u)) return Infinity;
-  return u * u / 2;
-}
-function uLeftAtBr(mf, brTarget) {
-  return 1 / uAtBr(mf, brTarget);
-}
-function lampZone(br, { u, mf }) {
-  if (!Number.isFinite(br)) return "white";
-  if (u < 1) return u >= uLeftAtBr(mf, BR_AMBER) ? "green" : "white";
-  if (br >= BR_RED) return "red";
-  if (br >= BR_AMBER) return "amber";
-  return "green";
-}
-function wallPositionFor(cRatio) {
-  return 1 + cRatio;
-}
-
-// lib/harness/dsh/plugin-record.js
-var pluginRecordType = (name2) => `plugin:session-watcher/${name2}`;
-
-// lib/harness/dsh/wallet-alert-record.js
-var WALLET_ALERT_RECORD_TYPE = pluginRecordType("wallet-alert");
-var VERSION = 1;
-var LAMP_ZONES = ["white", "green", "amber", "red"];
-var isSeq3 = (value) => Number.isSafeInteger(value) && value >= 0;
-function walletAlertRecordOf({ event, sample, segment }) {
-  const { u, br, mf, bDefault } = sample.position;
-  return {
-    v: VERSION,
-    epoch: segment,
-    lap: event.billCount,
-    lamp: lampZone(br, { u, mf }),
-    L: sample.L_read,
-    bDefault,
-    u,
-    br,
-    ...isSeq3(sample.epochCalls) ? { calls: sample.epochCalls } : {}
-  };
-}
-function isReadings(value) {
-  return value != null && isSeq3(value.epoch) && isSeq3(value.lap) && value.lap > 0 && LAMP_ZONES.includes(value.lamp) && [value.L, value.bDefault, value.u, value.br].every((n) => Number.isFinite(n) && n >= 0);
-}
-var isWalletAlertRow = (value) => isReadings(value) && isSeq3(value.id) && Number.isFinite(value.time) && (value.calls === void 0 || isSeq3(value.calls));
-function walletAlertRowOf({ seq: id, time, data }) {
-  if (data?.v !== VERSION || !isReadings(data)) return null;
-  const { epoch, lap, lamp, L, bDefault, u, br, calls } = data;
-  return { id, time, epoch, lap, lamp, L, bDefault, u, br, ...isSeq3(calls) ? { calls } : {} };
-}
-var walletAlertOf = (data) => data?.v === VERSION && isReadings(data) ? { epoch: data.epoch, lap: data.lap, lamp: data.lamp } : null;
+var isEndRecord = (data) => isObject5(data) && data.v === 1 && isSeq4(data.attempt) && END_OUTCOMES.includes(data.outcome) && isText2(data.reason) && (data.change === void 0 || isObject5(data.change)) && (data.outcome !== SUMMARIZED_OUTCOME || Array.isArray(data.slots) && data.slots.every(isSlot) && Array.isArray(data.verbatimSeqs) && data.verbatimSeqs.every(isSeq4));
 
 // lib/measurement/usage.js
 var stockOf = ({ input, cacheRead, cacheWrite }) => input + cacheRead + cacheWrite;
@@ -40166,10 +40297,10 @@ function withMainCall(facts, input) {
   const role = facts.headDone ? waiting ? "post" : "current" : "head";
   return { ...facts, headDone: facts.headDone || stockOf(usage) > 0, points: [...facts.points, { seq: input.seq, role }], carriers };
 }
-var isObject5 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isObject6 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isIndex2 = (value) => Number.isSafeInteger(value) && value >= 0;
-var isUsage2 = (value) => isObject5(value) && ["input", "output", "cacheRead", "cacheWrite"].every((field) => Number.isFinite(value[field]));
-var isPost = (value) => value === null || isObject5(value) && isIndex2(value.seq) && (value.usage === null || isUsage2(value.usage));
+var isUsage2 = (value) => isObject6(value) && ["input", "output", "cacheRead", "cacheWrite"].every((field) => Number.isFinite(value[field]));
+var isPost = (value) => value === null || isObject6(value) && isIndex2(value.seq) && (value.usage === null || isUsage2(value.usage));
 function foldSettled(settled, input) {
   return input.settles === true && isIndex2(input.seq) && input.seq > settled ? input.seq : settled;
 }
@@ -40178,7 +40309,7 @@ function qualifiedCalls(facts, settled) {
   return open === -1 ? facts.points.length : open;
 }
 function isSourceFacts(value) {
-  return isObject5(value) && isIndex2(value.epoch) && typeof value.headDone === "boolean" && Array.isArray(value.points) && value.points.every((point) => isObject5(point) && isIndex2(point.seq) && ["head", "post", "current"].includes(point.role)) && Array.isArray(value.carriers) && value.carriers.every((carrier) => isObject5(carrier) && isIndex2(carrier.seq) && isIndex2(carrier.epoch) && isPost(carrier.post));
+  return isObject6(value) && isIndex2(value.epoch) && typeof value.headDone === "boolean" && Array.isArray(value.points) && value.points.every((point) => isObject6(point) && isIndex2(point.seq) && ["head", "post", "current"].includes(point.role)) && Array.isArray(value.carriers) && value.carriers.every((carrier) => isObject6(carrier) && isIndex2(carrier.seq) && isIndex2(carrier.epoch) && isPost(carrier.post));
 }
 function foldSourceFacts(facts, input) {
   if (!isIndex2(input.seq)) return facts;
@@ -40188,59 +40319,14 @@ function foldSourceFacts(facts, input) {
   return facts;
 }
 
-// lib/resource-key.js
-var SKILL_RESOURCE_PREFIX = "skill:";
-var isSkillKey = (resourceKey) => resourceKey.startsWith(SKILL_RESOURCE_PREFIX);
-var skillKeyOf = (name2) => `${SKILL_RESOURCE_PREFIX}${name2}`;
-var skillNameOf = (resourceKey) => resourceKey.slice(SKILL_RESOURCE_PREFIX.length);
-var HANDOFF_SKILL = "sw-handoff";
-var LOAD_SKILL = "sw-load";
-var isHandoffOwnSkillKey = (resourceKey, canonicalSkillName2) => isSkillKey(resourceKey) && [HANDOFF_SKILL, LOAD_SKILL].includes(canonicalSkillName2(skillNameOf(resourceKey)));
-var defaultTierOf = (resourceKey) => isSkillKey(resourceKey) ? "N" : "A";
-var SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
-var FILE_TIERS = "- a file, as far as it was read: N nothing; R its outline; S its outline with the opening of each part; B its code without the comments; A all of it.";
-var SKILL_TIERS = "- a skill: N none of it; A its text.";
-
 // lib/harness/dsh/event-facts.js
 var CHECKPOINT_KIND = "compact-checkpoint";
 var END_TYPE = pluginRecordType(END_RECORD_NAME);
-var CALL_TYPE = pluginRecordType(CALL_RECORD_NAME);
 var isSummarizedEnd = (event) => event.type === END_TYPE && isEndRecord(event.data) && event.data.outcome === SUMMARIZED_OUTCOME;
 function markerOf(source) {
   if (source?.kind === INNER_SEAL_KIND) return "carrier";
   if (source?.kind === CHECKPOINT_KIND) return "checkpoint";
   return isLoadPayload(source) ? "payload" : null;
-}
-var textOf2 = (message) => (Array.isArray(message?.content) ? message.content : []).filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("");
-function readyOf(message) {
-  if (message?.isError === true) return null;
-  const text = textOf2(message);
-  if (!text.startsWith("{")) return null;
-  try {
-    const reply = JSON.parse(text);
-    const ready = reply.status === "ready" && typeof reply.load_token === "string" && reply.load_token !== "";
-    return ready && typeof message.toolCallId === "string" ? { callId: message.toolCallId, token: reply.load_token } : null;
-  } catch {
-    return null;
-  }
-}
-function callsHandoffSkill(blocks) {
-  return blocks.some((block) => {
-    if (block?.type !== "tool-call" || block.name !== SKILL_TOOL) return false;
-    try {
-      return JSON.parse(block.arguments)?.name === HANDOFF_SKILL;
-    } catch {
-      return false;
-    }
-  });
-}
-var loadsHandoffSkill = (event, message, blocks) => event.type === "user/message" ? message?.source?.kind === "skill-invocation" && message.source.name === HANDOFF_SKILL : callsHandoffSkill(blocks);
-var holdsHandoffGesture = (message) => Array.isArray(message?.content) && message.content.every((block) => block?.type === "text" && typeof block.text === "string") && new RegExp(`^/${HANDOFF_SKILL}([ \\t][^\\n]*)?$`, "u").test(message.content.map((block) => block.text).join("\n").trim());
-var loggedCallOf = (event, name2) => event.type === "tool/call" && event.data?.name === name2 && typeof event.data.callId === "string" ? event.data.callId : null;
-function succeededOf(event) {
-  const message = event.data?.message;
-  if (event.type !== "tool/result" || isPrunedResult(event) || message?.isError === true || typeof message?.toolCallId !== "string" || !Array.isArray(event.sourceEventSeqs)) return null;
-  return { callId: message.toolCallId, callSeqs: event.sourceEventSeqs };
 }
 function eventFactOf(event) {
   const message = event.data?.message ?? event.data;
@@ -40256,19 +40342,7 @@ function eventFactOf(event) {
     owner: { turn: event.data?.turn, step: event.data?.step },
     assistant,
     answer: blocks.some((block) => block?.type === "text") && !blocks.some((block) => block?.type === "tool-call"),
-    skeletonCall: loggedCallOf(event, TURN_SKELETON_TOOL),
-    summarized: isSummarizedEnd(event),
-    walletAlert: event.type === WALLET_ALERT_RECORD_TYPE ? walletAlertOf(event.data) : null,
-    gateVerdict: event.type === CALL_TYPE ? gateVerdictOf(event.data) : null,
-    autoEntry: event.type === "user/message" && message?.source?.kind === AUTO_HANDOFF_KIND,
-    handoffLoad: loadsHandoffSkill(event, message, blocks),
-    userInput: event.type === "user/message" && message?.source?.kind === "user",
-    handoffGesture: event.type === "user/message" && message?.source?.kind === "user" && holdsHandoffGesture(message),
-    injection: event.type === "user/message" && message?.source?.kind !== "user",
-    prepareCall: loggedCallOf(event, PREPARE_HANDOFF_TOOL),
-    ready: event.type === "tool/result" ? readyOf(event.data?.message) : null,
-    succeeded: succeededOf(event),
-    pruned: isPrunedResult(event) ? { turn: event.data?.turn, step: event.data?.step, callId: event.data?.message?.toolCallId } : null
+    summarized: isSummarizedEnd(event)
   };
 }
 var isPrunedResult = (event) => event.type === "tool/result" && event.surfaceOp?.op === "replace";
@@ -41277,7 +41351,7 @@ function createHandoffComposition({
       candidates: rows.map((row) => ({
         load_token: row.loadToken,
         created_at: row.createdAt,
-        next_task_preview: row.nextTask ? row.nextTask.slice(0, HANDOFF_HOOK_TASK_PREVIEW_CHARS) : null
+        next_task_preview: row.nextTask ? row.nextTask.slice(0, HANDOFF_TASK_PREVIEW_CHARS) : null
       }))
     };
   }
@@ -41303,6 +41377,10 @@ function createHandoffComposition({
     if (skills) out.skills_to_keep = skills;
     if (row.nextTask) out.next_task = row.nextTask;
     return out;
+  }
+  function projectStaged(row) {
+    const projected = projectDelivered(row);
+    return projected.found ? { ...projected, revision: row.revision } : projected;
   }
   function stampLoadHashes(row, { projectRoot, force }) {
     let payload;
@@ -41332,6 +41410,7 @@ function createHandoffComposition({
     searchResponse,
     ambiguityResponse,
     projectDelivered,
+    projectStaged,
     stampLoadHashes,
     countFileLinesBounded
   };
@@ -41422,9 +41501,9 @@ function valuesOf(value, key, found = []) {
   return found;
 }
 var outcomeOf = ({ name: name2, failed: failed2 }) => `${name2} \u2192 ${failed2 ? "error" : "ok"}`;
-function writeCall(call, textOf6) {
+function writeCall(call, textOf5) {
   const text = valuesOf(call.args).join(" ").trim();
-  return text === "" ? outcomeOf(call) : `${outcomeOf(call)}: ${textOf6(text)}`;
+  return text === "" ? outcomeOf(call) : `${outcomeOf(call)}: ${textOf5(text)}`;
 }
 function callCueOf(call, width) {
   return writeCall(call, (text) => cueText(text, width));
@@ -41622,6 +41701,16 @@ function groupSlots(lines, rules, { entities, stored = [], sealed = [], params =
     timestamp: call.first.timestamp,
     cue: call.cue
   });
+  const headBefore = (lower, call, allowArrival) => {
+    const upper = call.first.sourceOrdinal;
+    const userRow = firstAbove(headOrdinals, lower);
+    if (userRow !== void 0 && userRow < upper) return userHead(turnAt.get(userRow));
+    if (allowArrival) {
+      const arrival = arrivals[lowerBound(arrivals, ordinalOfEntity, lower + 1)];
+      if (arrival !== void 0 && arrival.sourceOrdinal < upper) return arrivalHead(arrival);
+    }
+    return assistantHead(call);
+  };
   const frozenHeadAt = (key) => {
     if (turnAt.has(key)) return userHead(turnAt.get(key));
     const row = [];
@@ -41669,30 +41758,24 @@ function groupSlots(lines, rules, { entities, stored = [], sealed = [], params =
     return true;
   };
   const gapBefore = (at2) => {
-    const lower = mainCalls[at2 - 1].first.sourceOrdinal;
-    const upper = mainCalls[at2].first.sourceOrdinal;
-    const userRow = firstAbove(headOrdinals, lower);
-    if (userRow !== void 0 && userRow < upper) return { tier: "a", key: userRow, head: userHead(turnAt.get(userRow)) };
-    const [from, to] = [mainCalls[at2 - 1].hostTurn, mainCalls[at2].hostTurn];
-    if (from != null && to != null && from !== to) {
-      const arrival = arrivals[lowerBound(arrivals, ordinalOfEntity, lower + 1)];
-      if (arrival !== void 0 && arrival.sourceOrdinal < upper) return { tier: "b", key: arrival.sourceOrdinal, head: arrivalHead(arrival) };
-      return { tier: "b", key: upper, head: assistantHead(mainCalls[at2]) };
-    }
-    return { tier: distinctAt(at2) ? "c" : "d", key: upper, head: assistantHead(mainCalls[at2]) };
+    const previous = mainCalls[at2 - 1];
+    const call = mainCalls[at2];
+    const [from, to] = [previous.hostTurn, call.hostTurn];
+    const hostStop = from != null && to != null && from !== to;
+    const head = headBefore(previous.first.sourceOrdinal, call, hostStop);
+    const tier = head.kind === "user" ? "a" : hostStop ? "b" : distinctAt(at2) ? "c" : "d";
+    return { head, tier };
   };
   const firstAt = mainCalls.findIndex((call) => call.first.sourceOrdinal > frozenEnd);
   const cutSlots = [];
   if (firstAt !== -1) {
     const calls = mainCalls.slice(firstAt);
     const gaps = calls.map((_, index) => index === 0 ? null : gapBefore(firstAt + index));
-    const userRow = firstAbove(headOrdinals, frozenEnd);
-    const opener = calls[0].first.sourceOrdinal;
-    const startsOnUser = userRow !== void 0 && userRow < opener;
-    const starts = [startsOnUser ? { key: userRow, head: userHead(turnAt.get(userRow)), tier: null } : { key: opener, head: assistantHead(calls[0]), tier: null }];
+    const starts = [{ head: headBefore(frozenEnd, calls[0], true), tier: null }];
     for (const index of partitionSlots(gaps.map((gap) => ({ gap: gap?.tier })), params)) starts.push(gaps[index]);
-    starts.forEach(({ key, head, tier }, index) => {
-      cutSlots.push(slotOf(key, index + 1 < starts.length ? starts[index + 1].key - 1 : lastRow, head, tier, false));
+    starts.forEach(({ head, tier }, index) => {
+      const next = starts[index + 1];
+      cutSlots.push(slotOf(head.sourceOrdinal, next === void 0 ? lastRow : next.head.sourceOrdinal - 1, head, tier, false));
     });
   }
   const slots = [...frozenSlots, ...cutSlots].sort((a, b) => a.key - b.key);
@@ -41859,6 +41942,26 @@ function activePathOrdinals(observations) {
   return map;
 }
 
+// lib/loaded-lead.js
+var quoted = (value) => JSON.stringify(value).replace(/(?<=\s)\//g, "\\/");
+var loadedLead = (token) => `Handoff ${quoted(token)} is loaded.`;
+var LEAD_PATTERN = /^Handoff ("(?:[^"\\]|\\.)*") is loaded\./;
+function loadedTokenOf(text) {
+  const match = typeof text === "string" ? LEAD_PATTERN.exec(text) : null;
+  if (match === null) return null;
+  try {
+    const token = JSON.parse(match[1]);
+    return typeof token === "string" ? token : null;
+  } catch {
+    return null;
+  }
+}
+function loadedDisplayOf(text, store) {
+  const token = loadedTokenOf(text);
+  if (token === null) return text;
+  return `${LOADED_LEAD_MARK} ${store.getHandoffByToken(token)?.nextTask || token}`;
+}
+
 // lib/harness/dsh/ask-result.js
 function askAnswersOf(resultText) {
   let value;
@@ -41910,7 +42013,7 @@ function createDshAskHeadRule() {
     return { kind: "HEAD", text: cut ? plain : labelled };
   };
 }
-function createDshDialogueProjection({ loadedTokenOf: loadedTokenOf2 }) {
+function createDshDialogueProjection() {
   const rules = [
     createDshHumanHeadRule(),
     createDshAskHeadRule()
@@ -41925,11 +42028,7 @@ function createDshDialogueProjection({ loadedTokenOf: loadedTokenOf2 }) {
     groupSlots(lines, input) {
       return groupSlots(lines, rules, input);
     },
-    displayUser(text, store) {
-      const token = loadedTokenOf2(text);
-      if (token === null) return text;
-      return `${LOADED_LEAD_MARK} ${store.getHandoffByToken(token)?.nextTask || token}`;
-    }
+    displayUser: loadedDisplayOf
   };
 }
 
@@ -41978,7 +42077,6 @@ function forNewHandoff({ store, projectId, sessionId, sourceLocator, createdAt }
 // lib/history-range.js
 var END = String.raw`S\d+(?::\d+)?`;
 var HISTORY_RANGE_PATTERN = new RegExp(String.raw`^(?:${END}(?:-${END})?|S\d+:\d+-\d+)$`);
-var HISTORY_RANGE_WORDS = "`S{k}` a whole session of the lineage, `S{k}:{n}` one log row, `S{k}:{a}-{b}` rows a through b; the two ends may sit in different sessions, as in `S2:880-S6:4063` or `S2-S6`. Every address a history tool prints can be passed here as it is. Omit it to cover the whole lineage.";
 var END_RE = /^S(\d+)(?::(\d+))?$/;
 var ROW_RE = /^\d+$/;
 var parseEnd = (text) => {
@@ -42328,11 +42426,8 @@ function renderHistory({ members, trailer = [] }) {
 }
 
 // lib/turn-tool-recovery.js
-var NO_HANDOFF_LOADED = Object.freeze({
-  error: "no_handoff_loaded",
-  recovery: "This session has no delivered handoff, so there is no lineage to read. Call load_handoff first; the read tools resolve their lineage from that delivery."
-});
-var NO_HANDOFF_MESSAGE = "No handoff is loaded in this session, so there is no history to read.";
+var NO_HANDOFF_MESSAGE = "No handoff is loaded in this session, so there is no lineage to read. history_topics finds what earlier sessions of this project settled: pass the words of the matter as query.";
+var NO_HANDOFF_LOADED = Object.freeze({ error: "no_handoff_loaded", recovery: NO_HANDOFF_MESSAGE });
 var HISTORY_UNREADABLE_MESSAGE = "The history could not be read this time; each call reads the store and the logs afresh.";
 var labelOutOfRangeMessage = ({ label, count }) => `${label} is not in this lineage; its sessions are S1 to S${count}.`;
 var rowUnplacedMessage = ({ label, row, covers }) => `${formatAddress(label, row)} belongs to no session of this lineage${covers ? `; ${label} covers ${formatBlockRange(label, covers.from, covers.to)}` : ""}.`;
@@ -42352,10 +42447,7 @@ function withHeadlinesRecovery(result) {
   }
   return result;
 }
-function withLoadRecovery(result) {
-  if (result?.error === "handoff_delivery_unavailable") {
-    return { ...result, recovery: "The delivery record could not be written, so this response carries no content. Call load_handoff again with the same token once the store is writable." };
-  }
+function withPayloadRecovery(result) {
   if (result?.history_notes_error) {
     return { ...result, recovery: "The handoff loaded without its notes and its lineage headlines; the rest of this response is complete. Call history_notes to read the notes." };
   }
@@ -42363,6 +42455,15 @@ function withLoadRecovery(result) {
     return { ...result, recovery: "The older sessions of the lineage are collapsed into runs marked omitted, each run labelled by its first and last session. lineage_headlines reads the headlines of a run when the next task or what is already in context needs them: pass the run's numbers as k, where S2-S5 is 2-5." };
   }
   return result;
+}
+function withDeliveryRecovery(result) {
+  if (result?.error === "handoff_delivery_unavailable") {
+    return { ...result, recovery: "The delivery record could not be written, so this response carries no content. Call load_handoff again with the same token once the store is writable." };
+  }
+  return result;
+}
+function withLoadRecovery(result) {
+  return result?.error === "handoff_delivery_unavailable" ? withDeliveryRecovery(result) : withPayloadRecovery(result);
 }
 
 // lib/history-grep.js
@@ -42437,10 +42538,6 @@ function rowHitsOf(entities, literals) {
   }
   return hits;
 }
-var HISTORY_GREP_WORDS = Object.freeze({
-  tool: "Find rows of the log and the notes behind the loaded handoff by literal text, as grep -F -i -n would.",
-  q: "Literals to find; a row holding any of them is a hit. Give several short fragments you are sure the log holds word for word rather than one long phrase."
-});
 function queryLiteralsOf(q) {
   if (typeof q === "string") return queryLiteralsOf([q]);
   if (!Array.isArray(q) || q.length === 0) return null;
@@ -42699,14 +42796,8 @@ var KEYWORD_REASONS = Object.freeze({
   notArray: "keywords is not an array of { topic, literals } items"
 });
 var overBudgetReason = (entries) => `found in ${entries} rows, more than this topic keeps; use a longer or rarer fragment`;
-var ARRAY_WORDS = "Keywords mark what this segment settled that a later session may need again and no file holds: a figure found, a standard or property set, a direction rejected, a term coined, a verbal authorization. Leave out commits, files, plans and progress. Pass none when nothing qualifies. Earlier handoffs' keywords carry over on their own; pass only new topics and new literals. A rejected literal may be resubmitted with the load_token, or left out.";
-var TOPIC_WORDS = "The matter its literals settle, named in words that read without this conversation; or a topic as the load page or history_topics prints it, to add to it.";
-var LITERALS_WORDS = "Short strings copied exactly as the conversation printed them, distinctive enough to turn up only where it was settled: a figure, a term, the user's own phrase, the decisive fragment of an error.";
-var KEYWORDS_WORDS = Object.freeze({
-  keywords: `${ARRAY_WORDS} Pass an array of { topic, literals } objects. topic: ${TOPIC_WORDS} literals: an array of strings. ${LITERALS_WORDS}`
-});
 var keywordTopicKey = (topic) => foldAscii(topic.trim()).replace(/\s+/g, " ");
-var isObject6 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isObject7 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 function literalRefusal(literal) {
   if (literal.trim() === "") return KEYWORD_REASONS.blank;
   if (/[\r\n]/.test(literal)) return KEYWORD_REASONS.lineBreak;
@@ -42718,7 +42809,7 @@ function receiveKeywords(keywords) {
   const seen = /* @__PURE__ */ new Map();
   const topics = /* @__PURE__ */ new Map();
   const items = keywords.map((item) => {
-    if (!isObject6(item) || typeof item.topic !== "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
+    if (!isObject7(item) || typeof item.topic !== "string") return { refusal: { reason: KEYWORD_REASONS.shape } };
     const { topic } = item;
     const list = typeof item.literals === "string" ? [item.literals] : item.literals;
     if (!Array.isArray(list)) return { refusal: { topic, reason: KEYWORD_REASONS.shape } };
@@ -43187,12 +43278,6 @@ function directoryInputOf({ store, lineage }) {
 }
 
 // lib/history-topics.js
-var HISTORY_TOPICS_WORDS = Object.freeze({
-  tool: "Find what earlier sessions of this project settled, by topic: list the titles a query matches or a folder holds, or read the rows a topic was settled in.",
-  folder: "A line ending in / as the load page or history_topics prints it.",
-  query: "Words of the matter you look for; topics whose title or literals hold them come back, best match first.",
-  topic: "A title as the load page or history_topics prints it; returns the rows it was settled in, newest first."
-});
 function assertHistoryTopicsArgs({ topic, folder, query } = {}) {
   const fits = topic !== void 0 ? folder === void 0 && query === void 0 : folder !== void 0 || query !== void 0;
   if (!fits) throw new Error(TOPICS_EXCLUSIVE_MESSAGE);
@@ -43311,9 +43396,6 @@ function openQueryFolder({ documents, query, group, folder }) {
 }
 
 // lib/history-notes.js
-var HISTORY_NOTES_WORDS = Object.freeze({
-  tool: "Read the notes of the history behind the loaded handoff. A block is a stretch of one session's log: the user's messages in it and a note of what the assistant did there. Without a range it reads the newest blocks."
-});
 var logRow = ({ row, text, cutFrom }) => ({ row, kind: "U", text, ...cutFrom === void 0 ? {} : { cutFrom } });
 var blockItem = (block) => ({
   block: {
@@ -43948,10 +44030,10 @@ function followRestampedBudget(sessionId, { before, after, scale }) {
   if (before.streamRevision !== after.streamRevision || _lastSeenRevision.get(sessionId) !== after.streamRevision) return;
   const cursor = ledger.lastAppliedFoldedCallSeq;
   const lapsOf = (sample) => sample.deltaW / cadencedWalletInterval(sample.mf, scale);
-  const priced3 = new Map(before.samples.filter((sample) => sample.seq <= cursor && sample.deltaW != null).map((sample) => [sample.seq, sample]));
+  const priced4 = new Map(before.samples.filter((sample) => sample.seq <= cursor && sample.deltaW != null).map((sample) => [sample.seq, sample]));
   let owed = 0;
   for (const sample of after.samples) {
-    const was = priced3.get(sample.seq);
+    const was = priced4.get(sample.seq);
     if (was === void 0 || sample.deltaW == null) continue;
     owed += lapsOf(sample) - lapsOf(was);
   }
@@ -44106,6 +44188,7 @@ function segmentsOf(side, maxDepth, report, counter) {
 }
 var TOKEN_BREAK = /[\s|;&<>]/;
 var PATH_SHAPE = /[/\\.]/;
+var PATH_SEPARATOR = /[/\\]/;
 var UNCITED = Number.MAX_SAFE_INTEGER;
 var STATEMENT_END = /* @__PURE__ */ Symbol("statement end");
 var SUBSHELL_OPEN = /* @__PURE__ */ Symbol("subshell open");
@@ -44249,12 +44332,17 @@ function gatherCandidates(segments, base, workingTree) {
     }
   };
   const input = segments.filter(({ side }) => side === "input");
-  const followed = new Set(input.filter(({ lines }) => holdsCd(lines)));
+  const wholeOf = ({ inner, lines }) => inner && lines.length === 1 && lines[0].raw.length <= PATH_CHARS && PATH_SHAPE.test(lines[0].raw) && !lines[0].raw.split(PATH_SEPARATOR).includes("..") ? fileOf(base, lines[0].raw) : null;
+  const wholes = new Map(input.map((segment) => [segment, wholeOf(segment)]));
+  const followed = new Set(input.filter((segment) => wholes.get(segment) === null && holdsCd(segment.lines)));
   const dropsRawView = followed.size > 0 && input.some(({ inner }) => inner);
   let outputDirectory = base;
   for (const segment of input) {
     if (dropsRawView && !segment.inner) continue;
-    if (followed.has(segment)) {
+    const whole = wholes.get(segment);
+    if (whole !== null) {
+      cite(whole, segment.lines[0]);
+    } else if (followed.has(segment)) {
       outputDirectory = followCommand(segment.lines, base, workingTree, (directory, spelling, line) => {
         const file = fileOf(directory, spelling);
         if (file !== null) cite(file, line);
@@ -44268,16 +44356,6 @@ function gatherCandidates(segments, base, workingTree) {
   }
   return [...candidates.values()];
 }
-function clueOf(pathClue2, base, workingTree) {
-  const clue = typeof pathClue2 === "function" ? pathClue2() : null;
-  if (typeof clue?.argument !== "string" || typeof clue.reported !== "string") return null;
-  const key = workingTree.resolve(base, clue.argument);
-  if (key === null || key !== workingTree.resolve(null, clue.reported)) return null;
-  const stat = workingTree.stat(key);
-  if (stat?.isFile !== true) return null;
-  return { candidate: { key, size: stat.size, order: 0, cited: 1, outputAt: [] }, rows: clue.rows };
-}
-var rowsOf2 = (segments, { first, last }) => segments.filter(({ side, inner }) => side === "output" && !inner).map((segment) => ({ ...segment, lines: segment.lines.filter(({ pos }) => pos >= first && pos <= last) }));
 function readCandidates(candidates, bound, workingTree, stats) {
   stats.candidates.observed.push(candidates.length);
   if (candidates.length > bound.candidates) stats.candidates.rejected.push(candidates.length);
@@ -44555,16 +44633,14 @@ function createResourceAttribution({ workingTree, limits } = {}) {
       throw new TypeError(`Resource Attribution workingTree must provide ${method}`);
     }
   }
-  function attributeSides(sides, base, pathClue2) {
+  function attributeSides(sides, base) {
     const stats = newStats();
     const counter = { lines: 0, segments: 0 };
     const segments = [];
-    let skipped = false;
     for (const side of sides) {
       stats.sideChars.observed.push(side.text.length);
       if (side.text.length > bound.sideChars) {
         stats.sideChars.rejected.push(side.text.length);
-        skipped = true;
         continue;
       }
       const report = { deepest: 0 };
@@ -44572,25 +44648,22 @@ function createResourceAttribution({ workingTree, limits } = {}) {
       stats.decodeDepth.observed.push(report.deepest);
       if (report.deepest > bound.decodeDepth) stats.decodeDepth.rejected.push(report.deepest);
     }
-    const cited = gatherCandidates(segments, base, workingTree);
-    const clue = cited.length === 0 && !skipped ? clueOf(pathClue2, base, workingTree) : null;
-    const candidates = readCandidates(clue === null ? cited : [clue.candidate], bound, workingTree, stats);
-    const matched = clue === null ? segments : rowsOf2(segments, clue.rows);
+    const candidates = readCandidates(gatherCandidates(segments, base, workingTree), bound, workingTree, stats);
     const claims = createClaims();
-    claimRuns(declaredRuns(matched, candidates), claims, bound.evidenceFloor);
+    claimRuns(declaredRuns(segments, candidates), claims, bound.evidenceFloor);
     const budget = { cells: bound.alignCells };
-    claimRuns(alignedRuns(matched, candidates, claims, bound, budget, stats), claims, bound.evidenceFloor);
-    anchoredLines(matched, candidates, claims);
+    claimRuns(alignedRuns(segments, candidates, claims, bound, budget, stats), claims, bound.evidenceFloor);
+    anchoredLines(segments, candidates, claims);
     return answerOf(sides, claims.taken, stats);
   }
-  function attribute({ base, input, output, pathClue: pathClue2 } = {}) {
+  function attribute({ base, input, output } = {}) {
     const values = { input, output };
     const sides = SIDES.map((name2) => {
       const parts = partsOf(values[name2]);
       return { name: name2, parts, text: parts.join("\n") };
     });
     try {
-      return attributeSides(sides, base, pathClue2);
+      return attributeSides(sides, base);
     } catch (error) {
       return {
         matches: [],
@@ -44619,19 +44692,19 @@ function resolvedLoadToken(text) {
     return null;
   }
 }
-var RECORD_VERSION = 1;
-var isObject7 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var RECORD_VERSION2 = 1;
+var isObject8 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isCount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
 var isText3 = (value) => typeof value === "string";
 function readEntry(raw) {
-  if (!isObject7(raw) || !isCount(raw.key) || !isCount(raw.chars) || !isCount(raw.cjk) || raw.cjk > raw.chars) return null;
+  if (!isObject8(raw) || !isCount(raw.key) || !isCount(raw.chars) || !isCount(raw.cjk) || raw.cjk > raw.chars) return null;
   const entry = { key: raw.key, chars: raw.chars, cjk: raw.cjk };
   if (isFingerprint(raw.fp)) entry.fp = raw.fp;
   if (raw.moved === true) entry.moved = true;
   return entry;
 }
 function readImpact(raw) {
-  if (!isObject7(raw) || !isText3(raw.resourceKey) || raw.resourceKey.length === 0) return null;
+  if (!isObject8(raw) || !isText3(raw.resourceKey) || raw.resourceKey.length === 0) return null;
   if (raw.kind !== "replace-fragments" && raw.kind !== "merge-fragments") return null;
   if (!Array.isArray(raw.entries) || raw.entries.length === 0) return null;
   const entries = raw.entries.map(readEntry);
@@ -44639,22 +44712,22 @@ function readImpact(raw) {
   return { resourceKey: raw.resourceKey, kind: raw.kind, entries };
 }
 function readEffect(raw) {
-  if (!isObject7(raw) || raw.access !== "read" && raw.access !== "write") return null;
+  if (!isObject8(raw) || raw.access !== "read" && raw.access !== "write") return null;
   if (!Array.isArray(raw.impacts) || raw.impacts.length === 0) return null;
   const impacts = raw.impacts.map(readImpact);
   return impacts.includes(null) ? null : { access: raw.access, impacts };
 }
 function readResidual(raw) {
-  if (!isObject7(raw) || !isText3(raw.groupKey) || raw.groupKey.length === 0) return void 0;
+  if (!isObject8(raw) || !isText3(raw.groupKey) || raw.groupKey.length === 0) return void 0;
   if (!isText3(raw.kind) || !isText3(raw.detail) || !isCount(raw.weight)) return void 0;
   return { groupKey: raw.groupKey, kind: raw.kind, detail: raw.detail, weight: raw.weight };
 }
 function readRecord(raw) {
-  if (!isObject7(raw) || raw.v !== RECORD_VERSION || !Array.isArray(raw.effects)) return null;
+  if (!isObject8(raw) || raw.v !== RECORD_VERSION2 || !Array.isArray(raw.effects)) return null;
   const effects = raw.effects.map(readEffect);
   if (effects.includes(null)) return null;
   const residual = raw.residual === null ? null : readResidual(raw.residual);
-  return residual === void 0 ? null : { v: RECORD_VERSION, effects, residual };
+  return residual === void 0 ? null : { v: RECORD_VERSION2, effects, residual };
 }
 function impactFor({ resourceKey, lines }, files) {
   const fingerprints = files?.[resourceKey];
@@ -44772,20 +44845,11 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
   requireMethods(profile, "profile", ["residualIdentity", "isLoadHandoffTool", "nonFileResource"]);
   for (const name2 of LIMIT_NAMES2) requireLimit2(limits, name2);
   const bound = { maxCells: limits.alignCells, minTrim: limits.evidenceFloor };
-  const pathClueOf = (call) => typeof profile.pathClue === "function" ? () => profile.pathClue(call) : void 0;
   function partition(pending, observation, scratch) {
     const { matches: matches2, files, unmatched } = attribution.attribute({
       base: pending.base,
       input: pending.input,
-      output: observation.content,
-      pathClue: pathClueOf({
-        name: pending.name,
-        input: pending.input,
-        replayed: pending.replayed,
-        content: observation.content,
-        isError: observation.isError,
-        resultMeta: observation.resultMeta
-      })
+      output: observation.content
     });
     const handled = /* @__PURE__ */ new Set();
     const unjudged = /* @__PURE__ */ new Set();
@@ -44805,7 +44869,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
     const weight = unmatched.input + unmatched.output + residentPart(matches2, effects, scratch, unjudged);
     const { groupKey, kind, detail } = pending.residual;
     return {
-      v: RECORD_VERSION,
+      v: RECORD_VERSION2,
       effects,
       residual: weight > 0 ? { groupKey, kind, detail, weight } : null
     };
@@ -44823,8 +44887,6 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
       awaitLoadToken: profile.isLoadHandoffTool(name2) && explicitTokenOf(name2, input) === null,
       name: name2,
       input,
-      // A call the host wrote back from what was stored shows the model no result of its own.
-      replayed: observation.frame === REPLAY_FRAME,
       base: baseOf2(observation, sessionCwd),
       nonFile,
       residual: nonFile === null ? profile.residualIdentity(name2, input) : null
@@ -44852,15 +44914,7 @@ function createToolEvidenceInterpreter({ attribution, profile, limits } = {}) {
       const impacts = recorded ? recorded.effects.flatMap((effect) => effect.impacts) : attribution.attribute({
         base: baseOf2(pair, sessionCwd),
         input,
-        output: pair.result,
-        pathClue: pathClueOf({
-          name: pair.name,
-          input,
-          replayed: false,
-          content: pair.result,
-          isError: pair.isError,
-          resultMeta: pair.resultMeta
-        })
+        output: pair.result
       }).matches;
       return [...new Set(impacts.map((impact) => impact.resourceKey))];
     } catch {
@@ -45208,6 +45262,156 @@ function createSurfaceProjection({ scope, interpreter, skillPayload, sessionCwd,
   return { stage, current: () => committed.view };
 }
 
+// lib/format-age.js
+function formatAge(createdAt) {
+  const diffMs = Math.max(0, Date.now() - createdAt);
+  const mins = Math.floor(diffMs / 6e4);
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+// lib/auto-handoff/reads.js
+function factsOf(view) {
+  const facts = { epochs: [], inputs: /* @__PURE__ */ new Map(), executions: /* @__PURE__ */ new Map(), answers: [], results: /* @__PURE__ */ new Map(), alerts: /* @__PURE__ */ new Map(), verdicts: [] };
+  for (const observation of view.observations) {
+    const seq = observation.sourceOrdinal;
+    switch (observation.type) {
+      case "epoch-boundary":
+        facts.epochs.push(seq);
+        break;
+      case INPUT_SOURCE:
+        facts.inputs.set(seq, observation.source);
+        break;
+      case TOOL_EXECUTION:
+        facts.executions.set(seq, observation);
+        break;
+      case TOOL_ANSWER:
+        facts.answers.push(observation);
+        break;
+      case "tool-result":
+        facts.results.set(seq, observation);
+        break;
+      case SW_RECORD: {
+        const { name: name2, data } = observation.record;
+        if (name2 === WALLET_ALERT_RECORD) facts.alerts.set(seq, { epoch: data.epoch, lamp: data.lamp });
+        if (name2 === CALL_RECORD) facts.verdicts.push({ seq, ...data.gateVerdict });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return facts;
+}
+function executionsAnswered({ executions }, answer, toolName) {
+  return answer.callSeqs.filter((callSeq) => {
+    const execution = executions.get(callSeq);
+    return execution?.name === toolName && execution.toolUseId === answer.toolUseId;
+  });
+}
+function readyTokenOf(result) {
+  if (result.isError === true || !result.content.startsWith("{")) return null;
+  try {
+    const reply = JSON.parse(result.content);
+    return reply.status === "ready" && typeof reply.load_token === "string" && reply.load_token !== "" ? reply.load_token : null;
+  } catch {
+    return null;
+  }
+}
+
+// lib/auto-handoff/phase.js
+var { ENTRY, GESTURE, USER, SKILL, SKILL_CALL, PAYLOAD, INJECTION } = INPUT_SOURCES;
+var NONE = Object.freeze({ phase: "none", pauseSeq: null });
+function newestAlerts(alerts) {
+  const newest = /* @__PURE__ */ new Map();
+  for (const [alertSeq, { epoch, lamp }] of alerts) newest.set(epoch, { alertSeq, lamp });
+  return newest;
+}
+function pendingAlertOf(view) {
+  const { epochs, alerts, verdicts } = factsOf(view);
+  const alert = newestAlerts(alerts).get(epochs.length);
+  return alert === void 0 || verdicts.some(({ alertSeq }) => alertSeq === alert.alertSeq) ? null : alert;
+}
+function pauseSeqOf(facts, opened) {
+  let pause = null;
+  for (const answer of facts.answers) {
+    if (!answer.succeeded) continue;
+    for (const callSeq of executionsAnswered(facts, answer, TURN_SKELETON_TOOL)) {
+      if (callSeq > opened && (pause === null || callSeq < pause)) pause = callSeq;
+    }
+  }
+  return pause;
+}
+function readyAfter(facts, pauseSeq) {
+  const { answers, results } = facts;
+  return answers.some((answer) => answer.sourceOrdinal > pauseSeq && answer.succeeded && executionsAnswered(facts, answer, PREPARE_HANDOFF_TOOL).length > 0 && results.has(answer.sourceOrdinal) && readyTokenOf(results.get(answer.sourceOrdinal)) !== null);
+}
+function surfaceEntryOf(nodes, { epochs, inputs }) {
+  const opening = new Set(epochs);
+  let openedAt = -1;
+  for (const seq of nodes) if (opening.has(seq) && seq > openedAt) openedAt = seq;
+  let entry = null;
+  for (const seq of nodes) if (inputs.get(seq) === ENTRY && seq > openedAt && (entry === null || seq > entry)) entry = seq;
+  return entry;
+}
+function phaseOf(view) {
+  const facts = factsOf(view);
+  const { epochs, alerts, verdicts, inputs } = facts;
+  const pauseSeq = pauseSeqOf(facts, epochs.at(-1) ?? -1);
+  if (pauseSeq !== null) return { phase: readyAfter(facts, pauseSeq) ? "ready" : "paused", pauseSeq };
+  let latest = null;
+  for (const verdict of verdicts) {
+    if (alerts.get(verdict.alertSeq)?.epoch === epochs.length && (latest === null || verdict.seq > latest.seq)) latest = verdict;
+  }
+  if (latest === null || latest.decision !== "HANDOFF") return NONE;
+  const entry = surfaceEntryOf(view.nodes, facts);
+  if (entry !== null && entry > latest.seq) return { phase: "entered", pauseSeq: null };
+  for (const [seq, source] of inputs) {
+    if (seq > latest.seq && source === ENTRY) return NONE;
+  }
+  return { phase: "judged", pauseSeq: null };
+}
+var isInjection = (source) => source === ENTRY || source === SKILL || source === PAYLOAD || source === INJECTION;
+var isHandoffLoad = (source) => source === SKILL || source === SKILL_CALL;
+var isUserInput = (source) => source === USER || source === GESTURE;
+function beginsAt(nodes, inputs, at) {
+  if (!isInjection(inputs.get(nodes[at]))) return at;
+  let from = at - 1;
+  while (from >= 0 && isInjection(inputs.get(nodes[from]))) from -= 1;
+  return from >= 0 && inputs.get(nodes[from]) === GESTURE ? from : at;
+}
+function proposalNodeOf(view, pauseSeq, { executions }) {
+  const identity = executions.get(pauseSeq).toolUseId;
+  const proposals = new Set(view.observations.filter((observation) => observation.type === "tool-use" && observation.toolUseId === identity).map((observation) => observation.sourceOrdinal));
+  return view.nodes.find((seq) => seq < pauseSeq && proposals.has(seq)) ?? null;
+}
+function startOf(view) {
+  const facts = factsOf(view);
+  const opened = facts.epochs.at(-1) ?? -1;
+  const pauseSeq = pauseSeqOf(facts, opened);
+  if (pauseSeq === null) return null;
+  const { inputs } = facts;
+  const { nodes } = view;
+  const entry = surfaceEntryOf(nodes, facts);
+  const beginnings = [];
+  nodes.forEach((seq, at) => {
+    if (seq < pauseSeq && (seq === entry || seq > opened && isHandoffLoad(inputs.get(seq)))) beginnings.push({ at, from: beginsAt(nodes, inputs, at) });
+  });
+  if (beginnings.length === 0) return proposalNodeOf(view, pauseSeq, facts);
+  let { from } = beginnings.at(-1);
+  for (let j = beginnings.length - 2; j >= 0; j -= 1) {
+    if (nodes.slice(beginnings[j].at + 1, from).some((seq) => isUserInput(inputs.get(seq)))) break;
+    ({ from } = beginnings[j]);
+  }
+  return nodes[from];
+}
+function nodesBefore(nodes, start) {
+  return start === null ? nodes : nodes.slice(0, nodes.indexOf(start));
+}
+
 // lib/turn-note.js
 function captureCurrentEpochTurns({
   observations,
@@ -45467,6 +45671,8 @@ var SessionWatcher = class {
     readWalletCadence = null,
     onBudgetRestamp = null,
     onSurface = null,
+    syncTo = null,
+    surfaceBefore = null,
     now = () => Date.now()
   } = {}) {
     invariant2(store !== null && typeof store === "object", "store is required");
@@ -45490,6 +45696,8 @@ var SessionWatcher = class {
     invariant2(readWalletCadence === null || typeof readWalletCadence === "function", "readWalletCadence must be a function");
     invariant2(onBudgetRestamp === null || typeof onBudgetRestamp === "function", "onBudgetRestamp must be a function");
     invariant2(onSurface === null || typeof onSurface === "function", "onSurface must be a function");
+    invariant2(syncTo === null === (surfaceBefore === null), "syncTo and surfaceBefore are injected together");
+    invariant2(syncTo === null || typeof syncTo === "function" && typeof surfaceBefore === "function", "syncTo and surfaceBefore must be functions");
     invariant2(typeof now === "function", "now must be a function");
     this._projectId = projectId;
     this._projectRoot = projectRoot;
@@ -45512,6 +45720,8 @@ var SessionWatcher = class {
     this._persistResourceScores = persistResourceScores === true;
     this._readWalletCadence = readWalletCadence;
     this._onBudgetRestamp = onBudgetRestamp;
+    this._syncTo = syncTo;
+    this._surfaceBefore = surfaceBefore;
     this._onSurface = onSurface;
     this._startMs = now();
     this._sessionId = sessionId;
@@ -45559,12 +45769,14 @@ var SessionWatcher = class {
    *
    * The Surface Projection stages the frame ahead of the measurement and its view is published when the application ends, after every batch
    * has reached the Engine (`surfaceView`). A frame that fails, wherever it does, retires the view: `surfaceView()` answers `UNKNOWN_VIEW`, the
-   * `append` and `rewind` frames after it throw before anything is staged, and a `replace` or a `rotate`, which builds the surface again, is what
+   * `append` and `rewind` frames after it throw before anything is staged, and a `replace`, which builds the surface again, is what
    * restores it. The Engine, the log and the Store are not rolled back with it. A frame offered while another is being prepared, settled or applied, or
    * while one is prepared and waiting for its commit, is refused where it is offered: that is a misuse of the entry, no failure of a frame, and it retires nothing.
    *
-   * @param {{ transition: 'append'|'replace'|'rewind'|'rotate', batches: object[][], sourceObserved: boolean,
-   *           captureMode: 'live'|'replay', sourceLocator?: *, sessionId?: string, qualifiedCalls?: number, surface?: object[], lane?: object[] }} frame
+   * `sourceLocator`, when an `append` states it, is where the Source is now: the watcher takes it and nothing else of the frame changes.
+   *
+   * @param {{ transition: 'append'|'replace'|'rewind', batches: object[][], sourceObserved: boolean,
+   *           captureMode: 'live'|'replay', sourceLocator?: *, qualifiedCalls?: number, surface?: object[], lane?: object[] }} frame
    * @returns {{ changed: boolean, diagnostics: object[] }}
    */
   applyHarnessFrame(frame) {
@@ -45591,7 +45803,7 @@ var SessionWatcher = class {
   }
   _checkFrame(frame) {
     invariant2(frame !== null && typeof frame === "object", "frame must be an object");
-    invariant2(["append", "replace", "rewind", "rotate"].includes(frame.transition), `unsupported frame transition: ${String(frame.transition)}`);
+    invariant2(["append", "replace", "rewind"].includes(frame.transition), `unsupported frame transition: ${String(frame.transition)}`);
     invariant2(
       frame.qualifiedCalls === void 0 || Number.isSafeInteger(frame.qualifiedCalls) && frame.qualifiedCalls >= 0,
       "qualifiedCalls must be a non-negative integer"
@@ -45601,7 +45813,7 @@ var SessionWatcher = class {
     invariant2(this._prepared === null, "a prepared frame is waiting to be committed");
     invariant2(
       !this._surfaceDown || frame.transition !== "append" && frame.transition !== "rewind",
-      `a ${frame.transition} frame follows a frame that failed: the source is rebuilt by a replace or a rotate`
+      `a ${frame.transition} frame follows a frame that failed: the source is rebuilt by a replace`
     );
   }
   // The work a frame does with state behind it: the preparation, the settling of the points that waited and the application, each synchronous. It is one busy
@@ -45627,7 +45839,7 @@ var SessionWatcher = class {
   }
   /**
    * The view of what the main surface holds as of the last frame applied: a frame is part of it from the moment its application ends, and a frame
-   * prepared and not committed is not. `UNKNOWN_VIEW` once a frame failed, until a `replace` or a `rotate` rebuilds it.
+   * prepared and not committed is not. `UNKNOWN_VIEW` once a frame failed, until a `replace` rebuilds it.
    * @returns {object} a view of `lib/surface-projection.js`
    */
   surfaceView() {
@@ -45648,14 +45860,10 @@ var SessionWatcher = class {
     this._surfaceDown = false;
     if (restored) this._onSurface?.({ state: "restored" });
   }
-  // The session a frame's batches bind: a rotate's own, else the source's.
-  _sessionOf(frame) {
-    return frame.transition === "rotate" ? frame.sessionId ?? this._sessionId : this._sessionId;
-  }
-  // The staging of `frame` on the surface, the first thing either entry does with it: a `replace` or a `rotate` stages on a surface built for it, the
+  // The staging of `frame` on the surface, the first thing either entry does with it: a `replace` stages on a surface built for it, the
   // other frames on the one the source holds (a `rewind` takes its own epoch again inside `stage`). Nothing is published, and the measurement is not asked.
-  _stageSurface(frame, sessionId) {
-    const rebuilt = frame.transition === "replace" || frame.transition === "rotate" ? this._newSurface(frame.sourceLocator, sessionId) : null;
+  _stageSurface(frame) {
+    const rebuilt = frame.transition === "replace" ? this._newSurface(frame.sourceLocator, this._sessionId) : null;
     const surface = rebuilt ?? this._surface;
     return { surfaceNew: rebuilt, surface: surface.stage(frame) };
   }
@@ -45664,19 +45872,17 @@ var SessionWatcher = class {
   _stageRecall(frame, surface) {
     return this._recall === null ? NO_RECALL : this._recall.stage(frame, surface);
   }
-  // The projection of `frame` ahead of its commit: the Projection that takes its batches (the new one of a `replace` or a `rotate`, the
+  // The projection of `frame` ahead of its commit: the Projection that takes its batches (the new one of a `replace`, the
   // epoch's own rewound for a `rewind`), and for each observation what it projected, what it projected of the facts the surface completed after it,
   // and the actions that wait for the commit. The facts the surface completed ahead of the first observation are `leadProjected`.
   _prepare(frame) {
-    const sessionId = this._sessionOf(frame);
-    const staged = this._stageSurface(frame, sessionId);
+    const staged = this._stageSurface(frame);
     const plan = {
       frame,
       steps: [],
       lead: [],
       leadProjected: [],
       projection: this._projection,
-      readings: this._readings,
       wait: null,
       settled: false,
       deferrals: [],
@@ -45694,9 +45900,6 @@ var SessionWatcher = class {
       plan.projection = this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, this._readings);
     } else if (frame.transition === "rewind") {
       this._projection.rewindEpoch(frameCtx);
-    } else if (frame.transition === "rotate") {
-      plan.readings = /* @__PURE__ */ new Map();
-      plan.projection = this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, plan.readings);
     }
     plan.leadProjected = leadFacts(plan.surface, plan.recall).map((fact) => plan.projection.projectFact(fact, frameCtx));
     (frame.batches ?? []).forEach((batch, batchIndex) => {
@@ -45733,7 +45936,7 @@ var SessionWatcher = class {
   // The one application of a frame behind both entries: `plan` is null for a frame applied at once, whose observations are projected as the
   // Engine takes them, else the plan `_prepare` made of it. Both entries run it inside `_inFrame`.
   _apply(frame, plan) {
-    const { surfaceNew, surface } = plan ?? this._stageSurface(frame, this._sessionOf(frame));
+    const { surfaceNew, surface } = plan ?? this._stageSurface(frame);
     const recall = plan?.recall ?? this._stageRecall(frame, surface);
     const diagnostics = [];
     const captureMode = frame.captureMode === "replay" ? "replay" : "live";
@@ -45750,11 +45953,8 @@ var SessionWatcher = class {
       rebuilt = true;
       this._hasObservedSource = this._hasObservedSource || frame.sourceObserved === true;
       this._streamRevision += 1;
-    } else if (frame.transition === "rotate") {
-      this._rotate(frame, captureMode, diagnostics, plan, surfaceNew);
-      this._hasObservedSource = frame.sourceObserved === true;
-      this._streamRevision += 1;
     } else {
+      this._sourceLocator = frame.sourceLocator ?? this._sourceLocator;
       const observedBefore = this._hasObservedSource;
       this._hasObservedSource = observedBefore || frame.sourceObserved === true;
       if (!observedBefore && this._hasObservedSource) this._streamRevision += 1;
@@ -45925,25 +46125,7 @@ var SessionWatcher = class {
     const held = new Set(this._engine.scoreCandidates().map(({ key }) => key));
     this._engine.applyScores(Object.fromEntries(Object.entries(saved.scores).filter(([key]) => held.has(key))));
   }
-  // The candidate Projection is bound to the new locator BEFORE the old segment closes, so the closing
-  // segment's telemetry is joined by the Projection that collected it while the replacement already exists.
-  // A blocking finalization failure discards the candidate and leaves the old identity and runtime intact.
-  _rotate(frame, captureMode, diagnostics, plan, surface) {
-    const readings = plan?.readings ?? /* @__PURE__ */ new Map();
-    const candidate = plan?.projection ?? this._createProjection(frame.sourceLocator ?? null, this._resolveModelPolicy, readings);
-    const result = this._engine.closeCurrentSegment();
-    for (const entry of result.diagnostics) diagnostics.push(entry);
-    this._consumeClosedSegment(result, captureMode, diagnostics);
-    this._projection = candidate;
-    this._installSurface(surface);
-    this._readings = readings;
-    this._sessionId = frame.sessionId ?? this._sessionId;
-    this._sourceLocator = frame.sourceLocator ?? null;
-    this._epochStart = null;
-    this._scoreSnapshot = null;
-    this._scoresLoaded = false;
-  }
-  // The one closed-segment consumer behind a successful epoch, a rotate and an explicit close.
+  // The one closed-segment consumer behind a successful epoch and an explicit close.
   _consumeClosedSegment(result, captureMode, diagnostics) {
     this._liveMark = false;
     const closedSegment = result.closedSegments[0] ?? null;
@@ -46200,6 +46382,17 @@ var SessionWatcher = class {
       this._scoreSnapshot = snapshot;
     }));
   }
+  // The anchor an automatic write names: the identity of the Context Epoch it was asked in.
+  epochAnchor() {
+    return this._epochIdentity();
+  }
+  // The automatic write of a calibration (`applyScores` is the user's and names no anchor): taken, as `applyScores` takes a
+  // batch, only while the epoch the anchor names is the open one; a write asked in an epoch since ended is dropped, and the
+  // reply says so (`stale`) with nothing changed.
+  applyCalibration(scores, anchor) {
+    if (anchor !== this._epochIdentity()) return { changed: false, rejected: [], stale: true };
+    return this.applyScores(scores);
+  }
   // The keys the open epoch holds with the tier each is scored at, for a consumer to choose among: a file held with no line included, which the monitor's file list reads.
   scoreCandidates() {
     return this._engine.scoreCandidates();
@@ -46238,7 +46431,7 @@ var SessionWatcher = class {
   // what the non-N resources contribute to the baseline at the last measurement point, zero before one. The disk may have
   // moved since that point, so the selection and the contribution can differ.
   // Only the resources the surface view holds count, in the selection and in the contribution alike: a file the view holds at no line is not held, and a file is selected by the lines the view holds of it, while the contribution of each counted resource stays its formal one.
-  // `held` is the view of an earlier point of the log (a pause's cut, `surfaceAt` of the composition), else the one the last applied frame left; one that is unknown throws (`_readableView`).
+  // `held` is the view of an earlier point of the log (a pause's cut, `_cutAt`), else the one the last applied frame left; one that is unknown throws (`_readableView`).
   _keptByTiers(held = null) {
     const view = this._readableView(held ?? this._surfaceView);
     const lines = view.heldPaths();
@@ -46308,8 +46501,30 @@ var SessionWatcher = class {
       createdAt
     }).lineage;
   }
+  // What a handoff prepared at `checkpoint` is cut by, `{ held }`, or null where the checkpoint cannot be read. `held` is the surface view of the log ahead of the pause the open Context Epoch is in (`pauseSeq` of `phaseOf` over the handoff view `syncTo` reads at the checkpoint, the log ahead of it read by `surfaceBefore`), null outside a pause, where `_keptByTiers` reads the surface the last applied frame left.
+  // A host that injected no readers, and a call that names no checkpoint, cut nothing. A cut that cannot be read throws and is never replaced by the surface the last frame left.
+  async _cutAt(checkpoint) {
+    if (this._syncTo === null || checkpoint === void 0) return { held: null };
+    const handoff = this._syncTo(checkpoint);
+    if (handoff === null) return null;
+    const { pauseSeq } = phaseOf(handoff);
+    if (pauseSeq === null) return { held: null };
+    const held = await this._surfaceBefore(pauseSeq);
+    if (held === null) throw new Error(`session ${this._sessionId} has no entry to read what it held before the pause`);
+    return { held };
+  }
   // A registration scans the calling session's segment at the cutoff of that attempt. It resolves lineage only where a topic has a literal to scan. Topic rows are written after the handoff row, under its id and project; the legacy keywords column is not assigned.
-  async prepareHandoff({ summary, nextTask, loadToken, keywords, held = null } = {}) {
+  // The checkpoint is read before anything else: one that cannot be read refuses the call as a whole, a revision included, with nothing written and the same call free to be made again.
+  async prepareHandoff({ summary, nextTask, loadToken, keywords, checkpoint } = {}) {
+    const cut = await this._cutAt(checkpoint);
+    if (cut === null) {
+      return {
+        status: "error",
+        error: "checkpoint_unavailable",
+        retryable: true,
+        instruction: "No handoff was stored: this call's session state is not readable yet. prepare_handoff can be called again later."
+      };
+    }
     const engineMeasurement = this._engine.getHandoffMeasurement();
     const measurement = {
       ...engineMeasurement,
@@ -46332,7 +46547,7 @@ var SessionWatcher = class {
       measurement,
       // Only file resources are bucket candidates; a Skill carries no path a consumer could re-read.
       filePaths: measurement.paths.filter((row2) => !isSkillKey(row2.path)),
-      kept: this._keptByTiers(held),
+      kept: this._keptByTiers(cut.held),
       ctp: this._resolveModelPolicy(measurement.epochModel).ctp,
       projectRoot: this._projectRoot
     };
@@ -46406,37 +46621,80 @@ var SessionWatcher = class {
     }
     return this._handoff.searchResponse(results);
   }
-  // The handoffs of this session's project a person may pick one from, in the Store's browsing order. Unlike
-  // `deliverHandoff` it delivers nothing and applies no auto-match window, producer exclusion or cap; a null
-  // project is an empty catalog, and a Store failure propagates.
+  // The handoffs of this session's project a person may pick one from, the rows both hosts' pickers show,
+  // `{ loadToken, age, nextTask, deliveredAt }` in the Store's browsing order. Unlike `deliverHandoff` it delivers
+  // nothing and applies no auto-match window, producer exclusion or cap; a null project is an empty catalog, and a
+  // Store failure propagates.
   listHandoffCandidates() {
-    return this._store.listHandoffCandidatesByProject(this._projectId);
+    return this._store.listHandoffCandidatesByProject(this._projectId).map(({ loadToken, createdAt, nextTask, deliveredAt }) => ({
+      loadToken,
+      age: formatAge(createdAt),
+      nextTask,
+      deliveredAt
+    }));
   }
-  // One session, segment and project captured at entry: the response is composed after the delivery
-  // transaction commits, and it must describe the consumer that actually claimed the row.
+  // The handoff a delivery is of: `{ token }`, the one the caller names or the one pending for the project that this
+  // session may auto-match, or `{ answer }`, what a delivery of no one handoff answers, none pending or several.
+  // It writes nothing.
+  _chooseHandoff(loadToken) {
+    if (typeof loadToken === "string" && loadToken.length > 0) return { token: loadToken };
+    if (!this._projectId) return { answer: { found: false } };
+    const pending = this._store.findPendingHandoffsByProject(this._projectId, this._sessionId, {
+      ttlMs: HANDOFF_TTL_DAYS * 24 * 3600 * 1e3
+    });
+    if (pending.status === "none") return { answer: { found: false } };
+    if (pending.status === "ambiguous") return { answer: this._handoff.ambiguityResponse(pending.rows) };
+    return { token: pending.row.loadToken };
+  }
+  // The delivery of a handoff in one step, for a caller that reads nothing between the choice of the handoff and its
+  // claim. One session, segment and project captured at entry, so the delivery describes the consumer that actually
+  // claimed the row. A session-bound delivery reads the row and projects its payload in the claim's transaction,
+  // ahead of the binding, so a keep list that cannot be parsed is refused before anything is bound or recorded; the
+  // projection is answered, and the load hashes stamped, only once the delivery has committed. A delivery with no
+  // session is a pure read: nothing is bound, recorded or stamped.
   async deliverHandoff({ loadToken } = {}) {
     const sessionId = this._sessionId;
-    const projectId = this._projectId;
     const consumerSegment = this._engine.getStatus().segment;
-    let token = loadToken;
-    if (typeof token !== "string" || token.length === 0) {
-      if (!projectId) return { found: false };
-      const pending = this._store.findPendingHandoffsByProject(projectId, sessionId, {
-        ttlMs: HANDOFF_HOOK_TTL_DAYS * 24 * 3600 * 1e3
-      });
-      if (pending.status === "none") return { found: false };
-      if (pending.status === "ambiguous") return this._handoff.ambiguityResponse(pending.rows);
-      token = pending.row.loadToken;
-    }
+    const chosen = this._chooseHandoff(loadToken);
+    if (chosen.answer) return chosen.answer;
+    const { token } = chosen;
+    let projection = null;
     const delivered = this._store.deliverHandoffByToken(token, {
       sessionId,
       loaderVersion: this._loaderVersion,
-      consumerSegment
+      consumerSegment,
+      refuseIf: (row) => {
+        projection = this._handoff.projectDelivered(row);
+        return projection.found ? null : projection;
+      }
+    });
+    if (!delivered) return { found: false };
+    if (delivered.ok === false || delivered.found === false) return delivered;
+    this._stampLoadHashes(delivered, sessionId);
+    return projection;
+  }
+  // The first step of a delivery in two: the payload of the handoff a token names, with the revision it stands at.
+  // Nothing is bound or recorded. What the caller does with the payload takes as long as it takes; `commitHandoff`
+  // takes the revision back, so the delivery it records is of the content the caller read.
+  stageHandoff({ loadToken }) {
+    const row = this._store.getHandoffByToken(loadToken);
+    return row ? this._handoff.projectStaged(row) : { found: false };
+  }
+  // The second step: record this session's delivery of the revision `stageHandoff` gave, the claim and the
+  // load hashes as `deliverHandoff` makes them. A handoff revised since is refused as the delivery's own
+  // unavailable answer (retryable) with none of its content, and a handoff another session has delivered at that
+  // revision is a duplicate. The answer carries no content: the caller has it from `stageHandoff`.
+  commitHandoff({ loadToken, revision } = {}) {
+    const sessionId = this._sessionId;
+    const delivered = this._store.commitHandoffByToken(loadToken, revision, {
+      sessionId,
+      loaderVersion: this._loaderVersion,
+      consumerSegment: this._engine.getStatus().segment
     });
     if (!delivered) return { found: false };
     if (delivered.ok === false) return delivered;
     this._stampLoadHashes(delivered, sessionId);
-    return this._handoff.projectDelivered(delivered);
+    return { found: true, handoff_id: delivered.handoffId, claim_result: delivered.claimResult };
   }
   // Re-hash each kept path on THIS machine so a consumer can tell a carried file that moved from one that
   // did not. Only the bound primary stamps, so a duplicate consumer can never clobber the primary's record,
@@ -47971,8 +48229,8 @@ function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
 // package.json
 var package_default2 = {
   name: "@nomadop/session-watcher",
-  version: "0.13.3",
-  description: "Session Watcher for Claude Code: stands watch over a long-running session's context cost and hands it off by command, without rewriting the context",
+  version: "0.14.0",
+  description: "Replay Claude Code transcripts and DeepSeek Harness session logs in a local dashboard.",
   type: "module",
   license: "MIT",
   author: "Longju Cheng",
@@ -48175,12 +48433,12 @@ function noteRead(table, path, fingerprints) {
 var lineStateOf = (table, path, fingerprint) => stateIn(own(table.files, path), fingerprint);
 var skillStateOf = (table, name2) => own(table.skills, name2);
 var skillSealOf = (table, name2) => own(table.skillSeals, name2) ?? null;
-var isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isRecord2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isCount2 = (value) => Number.isSafeInteger(value) && value >= 0;
 var isState = (value) => value === "pruned" || value === "carried";
-var isSealRecord = (value) => isRecord(value) && isCount2(value.seal) && isCount2(value.rows) && value.rows >= 1 && isCount2(value.counted) && value.counted <= value.rows;
+var isSealRecord = (value) => isRecord2(value) && isCount2(value.seal) && isCount2(value.rows) && value.rows >= 1 && isCount2(value.counted) && value.counted <= value.rows;
 function isFileEntry(entry) {
-  if (!isRecord(entry) || !isRecord(entry.states) || !isRecord(entry.seals) || !isCount2(entry.pruned)) return false;
+  if (!isRecord2(entry) || !isRecord2(entry.states) || !isRecord2(entry.seals) || !isCount2(entry.pruned)) return false;
   let pruned = 0;
   for (const [fingerprint, state] of Object.entries(entry.states)) {
     if (!isState(state)) return false;
@@ -48196,7 +48454,7 @@ function isFileEntry(entry) {
   return pruned === entry.pruned && Object.keys(entry.seals).length === pruned;
 }
 function isTable(value) {
-  if (!isRecord(value) || !isRecord(value.files) || !isRecord(value.skills) || !isRecord(value.skillSeals)) return false;
+  if (!isRecord2(value) || !isRecord2(value.files) || !isRecord2(value.skills) || !isRecord2(value.skillSeals)) return false;
   if (!Object.values(value.files).every(isFileEntry)) return false;
   let pruned = 0;
   for (const [name2, state] of Object.entries(value.skills)) {
@@ -48363,7 +48621,7 @@ function createRecallJudge({ same } = {}) {
 }
 
 // lib/inner-seal/recall-feed.js
-function createRecallFeed({ retain = false, recordOf: recordOf2 = () => null, same } = {}) {
+function createRecallFeed({ retain = false, recordOf: recordOf3 = () => null, same } = {}) {
   const chain = createSealChain();
   const judge = createRecallJudge({ same });
   let latest = null;
@@ -48385,7 +48643,7 @@ function createRecallFeed({ retain = false, recordOf: recordOf2 = () => null, sa
     const call = latest.sample.calls.get(result.callId);
     if (call?.kind !== "other" || call.settled !== void 0) return entry;
     const naming = named.get(result.callId);
-    return { ...entry, result: { ...result, ...naming === void 0 ? { evidence: returnedOf(recordOf2(result.toolUseId)) } : { state: stateOf2(naming, result.text) } } };
+    return { ...entry, result: { ...result, ...naming === void 0 ? { evidence: returnedOf(recordOf3(result.toolUseId)) } : { state: stateOf2(naming, result.text) } } };
   }
   function keep(seq, step, sample) {
     samples.set(seq, sample);
@@ -48657,30 +48915,6 @@ function createFileValues({ tree, symbols, limits, onDiagnostic }) {
   };
 }
 
-// dsh/src/handoff-text.js
-var COMMAND_CHECKPOINT_LEAD = "[Session Watcher] Context cleared by /sw-continue. Handoff token: ";
-var AUTO_CHECKPOINT_LEAD = "[Session Watcher] Context cleared for automatic handoff. Handoff token: ";
-var checkpointText = (token, { automatic = false } = {}) => `${automatic ? AUTO_CHECKPOINT_LEAD : COMMAND_CHECKPOINT_LEAD}${token}`;
-function checkpointTokenOf(text) {
-  if (typeof text !== "string") return null;
-  const lead = [COMMAND_CHECKPOINT_LEAD, AUTO_CHECKPOINT_LEAD].find((each) => text.startsWith(each));
-  if (lead === void 0) return null;
-  return text.slice(lead.length) || null;
-}
-var quoted = (value) => JSON.stringify(value).replace(/(?<=\s)\//g, "\\/");
-var loadedLead = (token) => `Handoff ${quoted(token)} is loaded.`;
-var LEAD_PATTERN = /^Handoff ("(?:[^"\\]|\\.)*") is loaded\./;
-function loadedTokenOf(text) {
-  const match = typeof text === "string" ? LEAD_PATTERN.exec(text) : null;
-  if (match === null) return null;
-  try {
-    const token = JSON.parse(match[1]);
-    return typeof token === "string" ? token : null;
-  } catch {
-    return null;
-  }
-}
-
 // lib/measurement-projection.js
 function priced2(effects, ctp) {
   return effects.map(({ access, impacts }) => {
@@ -48832,8 +49066,8 @@ function createMeasurementProjection({
     }
     for (const event of telemetry.pathEvents ?? []) facts.pathEvents.push(event);
   }
-  function pushRecords(priced3, records, { toolUseId, effectsOnly = false }) {
-    for (const effect of priced3.effects) {
+  function pushRecords(priced4, records, { toolUseId, effectsOnly = false }) {
+    for (const effect of priced4.effects) {
       records.push({ type: "effect", ...effect });
       if (valueFiles) {
         for (const { resourceKey } of effect.impacts) {
@@ -48844,7 +49078,7 @@ function createMeasurementProjection({
       }
     }
     if (effectsOnly) return;
-    for (const residual of priced3.residuals) records.push({ type: "residual", ...residual });
+    for (const residual of priced4.residuals) records.push({ type: "residual", ...residual });
   }
   function explicitTokenOf({ name: name2, input }) {
     return isLoadHandoffTool2(name2) && typeof (input ?? {}).load_token === "string" ? input.load_token : null;
@@ -49602,9 +49836,18 @@ function textEntriesOf(value, fields, what) {
   return value.map((entry) => Object.fromEntries(fields.map((field) => [field, entry[field]])));
 }
 var sameEntries = (fields, a, b) => a.length === b.length && a.every((entry, at) => fields.every((field) => entry[field] === b[at][field]));
-var entryList = (entries) => entries.map(({ id, label }) => `${id} \u2014 ${label}`).join("; ");
 var AGENT_FIELDS = ["id", "label"];
 var TODO_FIELDS = ["content", "status"];
+var entryName = ({ id, name: name2 = id }) => name2;
+var entryList = (entries) => entries.map((entry) => `${entryName(entry)} \u2014 ${entry.label}`).join("; ");
+function subagentEntriesOf(value) {
+  return textEntriesOf(value, AGENT_FIELDS, "subagent list").map((entry, at) => {
+    const { name: name2 } = value[at];
+    if (name2 === void 0) return entry;
+    if (typeof name2 !== "string" || name2 === "") throw new Error("the subagent name is not a non-empty text");
+    return { ...entry, name: name2 };
+  });
+}
 function listedRows(text, none, row) {
   if (text === none) return [];
   const matches2 = text.split("\n").map((line) => row.exec(line));
@@ -49625,6 +49868,7 @@ var CARRIER_TABLE = Object.freeze({
   addresses: `Work done in this session. Each line opens with the seq numbers of its events in this session's log, which the session history tools can read for detail a line leaves out. A line marked user: is that message's full text, word for word.`,
   imageReadTool: "read_image",
   stateItems: Object.freeze([
+    // DSH now shows the directory in runtime context; this item interprets earlier carriers and tool calls.
     stateItem({
       key: "workingDirectory",
       tool: "working_directory",
@@ -49643,9 +49887,10 @@ var CARRIER_TABLE = Object.freeze({
       key: "subagents",
       tool: "list_agents",
       label: (tool) => `Running subagents, as ${tool} would show:`,
-      normalize: (value) => textEntriesOf(value, AGENT_FIELDS, "subagent list"),
+      normalize: subagentEntriesOf,
       isEmpty: (entries) => entries.length === 0,
       same: (a, b) => sameEntries(AGENT_FIELDS, a, b),
+      sameShown: (a, b) => sameEntries(AGENT_FIELDS, a, b) && a.every((entry, at) => entryName(entry) === entryName(b[at])),
       text: entryList,
       facts: (args) => ({ children: args?.scope === void 0 || args.scope === "children" }),
       reading: ({ children }, text) => children ? listedRows(text, "(no subagents)", SUBAGENT_ROW) : void 0
@@ -49777,13 +50022,13 @@ function eventReadTargetOf(call) {
   return void 0;
 }
 var sourceOf = (source) => isText4(source?.kind) ? { source: { kind: source.kind } } : {};
-function blockOf(block, resultOf2) {
+function blockOf(block, resultOf) {
   switch (block?.type) {
     case "text":
     case "reasoning":
       return isText4(block.text) ? [{ type: block.type, text: block.text }] : [];
     case "tool-call":
-      return [{ type: "tool-call", id: block.id, name: block.name, arguments: block.arguments, ...resultOf2(block.id) }];
+      return [{ type: "tool-call", id: block.id, name: block.name, arguments: block.arguments, ...resultOf(block.id) }];
     case "file":
     case "image":
       return block.attachment === void 0 ? [] : [{ type: block.type, attachment: block.attachment }];
@@ -49792,15 +50037,15 @@ function blockOf(block, resultOf2) {
   }
 }
 var NO_RESULT_FIELDS = () => ({});
-var blocksOf = (content, resultOf2 = NO_RESULT_FIELDS) => listOf(content).flatMap((block) => blockOf(block, resultOf2));
+var blocksOf = (content, resultOf = NO_RESULT_FIELDS) => listOf(content).flatMap((block) => blockOf(block, resultOf));
 var BODIES = {
   "user/message": (data) => ({ content: blocksOf(data.content), ...sourceOf(data.source) }),
   // `interrupted` marks a prefix a cancellation cut short, which a reader must not take for a finished message.
-  "assistant/message": (data, resultOf2) => ({
-    message: { content: blocksOf(data.message?.content, (id) => resultOf2(id, data)) },
+  "assistant/message": (data, resultOf) => ({
+    message: { content: blocksOf(data.message?.content, (id) => resultOf(id, data)) },
     ...data.interrupted === true ? { interrupted: true } : {}
   }),
-  "tool/call": (data, resultOf2) => ({ callId: data.callId, name: data.name, arguments: data.arguments, ...resultOf2(data.callId, data) }),
+  "tool/call": (data, resultOf) => ({ callId: data.callId, name: data.name, arguments: data.arguments, ...resultOf(data.callId, data) }),
   "tool/result": (data) => {
     const { message, error } = data;
     return {
@@ -49822,43 +50067,43 @@ function resultSeqsOf(folds) {
 }
 function eventTextOf(event, resultSeqs) {
   const { type, seq, time } = event;
-  const resultOf2 = resultSeqs === void 0 ? NO_RESULT_FIELDS : (id, data) => ({ resultSeq: resultSeqs.get(callIdOf(data.turn, data.step, id)) ?? null });
-  const body = Object.hasOwn(BODIES, type) ? BODIES[type](event.data ?? {}, resultOf2) : void 0;
+  const resultOf = resultSeqs === void 0 ? NO_RESULT_FIELDS : (id, data) => ({ resultSeq: resultSeqs.get(callIdOf(data.turn, data.step, id)) ?? null });
+  const body = Object.hasOwn(BODIES, type) ? BODIES[type](event.data ?? {}, resultOf) : void 0;
   return { type, seq, time, ...body === void 0 ? {} : { data: body } };
 }
 var NO_TEXT = " | (no semantic text)";
 var CARRIER_KINDS = /* @__PURE__ */ new Set([LOAD_MESSAGE_KIND, INNER_SEAL_KIND, CHECKPOINT_KIND]);
-function neighborLine(event, textOf6) {
+function neighborLine(event, textOf5) {
   const identity = `- seq ${event.seq} | ${event.type} | ${new Date(event.time).toISOString()}`;
   if (event.type === "user/message" && CARRIER_KINDS.has(event.data?.source?.kind)) return identity;
-  const text = textOf6(event);
+  const text = textOf5(event);
   return `${identity}${text.length === 0 ? NO_TEXT : `
   ${text.replaceAll("\n", "\n  ")}`}`;
 }
-function formatEventRead({ sessionId, title, window, textOf: textOf6, resultSeqs }) {
+function formatEventRead({ sessionId, title, window, textOf: textOf5, resultSeqs }) {
   const { target } = window;
   const lines = [`Session ${sessionId} \u2014 ${title}`, `Target event seq ${target.seq}:`, "```json", JSON.stringify(eventTextOf(target, resultSeqs), null, 2), "```"];
   for (const [heading, neighbors] of [["Before:", window.events.filter((event) => event.seq < target.seq)], ["After:", window.events.filter((event) => event.seq > target.seq)]]) {
-    if (neighbors.length > 0) lines.push("", heading, ...neighbors.map((event) => neighborLine(event, textOf6)));
+    if (neighbors.length > 0) lines.push("", heading, ...neighbors.map((event) => neighborLine(event, textOf5)));
   }
   return lines.join("\n");
 }
 
 // lib/inner-seal/carrier-data.js
 var PRUNED_FIELD = "pruned";
-var isObject8 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isObject9 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isNonEmptyString = (value) => typeof value === "string" && value !== "";
 var isPrunedLine = (pair) => Array.isArray(pair) && pair.length === 2 && Number.isSafeInteger(pair[0]) && pair[0] >= 1 && typeof pair[1] === "string";
-var isPrunedFile = (file) => isObject8(file) && isNonEmptyString(file.path) && SCORE_TIERS.includes(file.tier) && Array.isArray(file.lines) && file.lines.length > 0 && file.lines.every(isPrunedLine);
-var isPrunedSkill = (skill) => isObject8(skill) && isNonEmptyString(skill.name);
+var isPrunedFile = (file) => isObject9(file) && isNonEmptyString(file.path) && SCORE_TIERS.includes(file.tier) && Array.isArray(file.lines) && file.lines.length > 0 && file.lines.every(isPrunedLine);
+var isPrunedSkill = (skill) => isObject9(skill) && isNonEmptyString(skill.name);
 var copyOf = ({ files, skills }) => ({
   files: files.map(({ path, tier, lines }) => ({ path, tier, lines: lines.map(([line, text]) => [line, text]) })),
   skills: skills.map(({ name: name2 }) => ({ name: name2 }))
 });
 var prunedRecordOf = ({ files, skills }) => files.length === 0 && skills.length === 0 ? null : copyOf({ files, skills });
 function prunedOf(data) {
-  const field = isObject8(data) ? data[PRUNED_FIELD] : void 0;
-  if (!isObject8(field) || !Array.isArray(field.files) || !Array.isArray(field.skills)) return null;
+  const field = isObject9(data) ? data[PRUNED_FIELD] : void 0;
+  if (!isObject9(field) || !Array.isArray(field.files) || !Array.isArray(field.skills)) return null;
   if (field.files.length === 0 && field.skills.length === 0) return null;
   return field.files.every(isPrunedFile) && field.skills.every(isPrunedSkill) ? copyOf(field) : null;
 }
@@ -49906,8 +50151,8 @@ function resultsOf(n, { bEst, cEst, sEst }, cRatio, readCost) {
 function innerQuote({ n, pureN = 0, estimate, cRatio, preset, summaryReadCost }) {
   const net = n - pureN;
   const ratio = Number.isFinite(cRatio) ? cRatio : null;
-  const priced3 = ratio === null ? NaN : kappaOf(net, ratio, KAPPA_PRESETS[preset]);
-  const kappa = Number.isFinite(priced3) ? priced3 : null;
+  const priced4 = ratio === null ? NaN : kappaOf(net, ratio, KAPPA_PRESETS[preset]);
+  const kappa = Number.isFinite(priced4) ? priced4 : null;
   const priceable = estimate !== null && ratio !== null && estimate.sEst > 0;
   const read = Number.isFinite(summaryReadCost) && summaryReadCost >= 0 ? summaryReadCost : null;
   const found = priceable ? resultsOf(net, estimate, ratio, read ?? 0) : null;
@@ -49929,18 +50174,18 @@ function innerQuote({ n, pureN = 0, estimate, cRatio, preset, summaryReadCost })
     trigger: quoted2 ? "quote" : null
   };
 }
-var isObject9 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var isSeq4 = (value) => Number.isSafeInteger(value) && value >= 0;
+var isObject10 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isSeq5 = (value) => Number.isSafeInteger(value) && value >= 0;
 var orNull = (holds2) => (value) => value === null || holds2(value);
 var QUOTE_QUANTITIES = ["lA", "bEst", "cEst", "sEst", "cRatio", "nRef", "N", "jRef", "q"];
 function isQuote(value) {
-  return isObject9(value) && isSeq4(value.n) && (value.pureN === void 0 || isSeq4(value.pureN) && value.pureN <= value.n) && QUOTE_QUANTITIES.every((key) => orNull(Number.isFinite)(value[key])) && Number.isFinite(value.fee) && Number.isFinite(value.kappa) && [null, "left", "right"].includes(value.arm) && value.trigger === "quote";
+  return isObject10(value) && isSeq5(value.n) && (value.pureN === void 0 || isSeq5(value.pureN) && value.pureN <= value.n) && QUOTE_QUANTITIES.every((key) => orNull(Number.isFinite)(value[key])) && Number.isFinite(value.fee) && Number.isFinite(value.kappa) && [null, "left", "right"].includes(value.arm) && value.trigger === "quote";
 }
 
 // lib/inner-seal/attempt-record.js
 var ATTEMPT_RECORD_NAME = "inner-attempt";
-var isObject10 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var isSeq5 = (value) => Number.isSafeInteger(value) && value >= 0;
+var isObject11 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isSeq6 = (value) => Number.isSafeInteger(value) && value >= 0;
 var attemptRecordOf = ({ range, request, quote, pruneRule, score, gate }) => ({
   v: 1,
   ...range === void 0 ? {} : { range },
@@ -49950,18 +50195,18 @@ var attemptRecordOf = ({ range, request, quote, pruneRule, score, gate }) => ({
   ...score === void 0 ? {} : { score },
   ...gate === void 0 ? {} : { gate }
 });
-var hasRequestShell = (data) => isObject10(data) && data.v === 1 && isObject10(data.request) && isObject10(data.request.messages) && isObject10(data.request.messages.tail);
-var isAttemptRecord = (data) => hasRequestShell(data) && isObject10(data.range) && isSeq5(data.range.first) && isSeq5(data.range.last) && isSeq5(data.range.count);
-var isScoreAttemptRecord = (data) => hasRequestShell(data) && isObject10(data.score) && isSeq5(data.score.calls);
+var hasRequestShell = (data) => isObject11(data) && data.v === 1 && isObject11(data.request) && isObject11(data.request.messages) && isObject11(data.request.messages.tail);
+var isAttemptRecord = (data) => hasRequestShell(data) && isObject11(data.range) && isSeq6(data.range.first) && isSeq6(data.range.last) && isSeq6(data.range.count);
+var isScoreAttemptRecord = (data) => hasRequestShell(data) && isObject11(data.score) && isSeq6(data.score.calls);
 var attemptQuoteOf = (data) => isQuote(data.quote) ? data.quote : null;
 
 // lib/inner-seal/read-block-record.js
 var READ_BLOCK_RECORD_NAME = "inner-read-block";
-var isObject11 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isObject12 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isIndex3 = (value) => Number.isSafeInteger(value) && value >= 0;
 var isText5 = (value) => typeof value === "string" && value !== "";
 var readBlockRecordOf = ({ turn, step, callId, path, first, last }) => ({ v: 1, turn, step, callId, path, first, last });
-var isReadBlockRecord = (data) => isObject11(data) && data.v === 1 && isIndex3(data.turn) && isIndex3(data.step) && isText5(data.callId) && isText5(data.path) && isIndex3(data.first) && isIndex3(data.last) && data.first <= data.last;
+var isReadBlockRecord = (data) => isObject12(data) && data.v === 1 && isIndex3(data.turn) && isIndex3(data.step) && isText5(data.callId) && isText5(data.path) && isIndex3(data.first) && isIndex3(data.last) && data.first <= data.last;
 
 // lib/harness/dsh/recall-entries.js
 var ATTEMPT_TYPE = pluginRecordType(ATTEMPT_RECORD_NAME);
@@ -50042,7 +50287,7 @@ function dispatchFactOf(data) {
   const state = stateCallOf(data);
   return state === void 0 ? call : { ...call, state };
 }
-function factsOf(event, context) {
+function factsOf2(event, context) {
   const { type, data } = event;
   if (isMainCall(event)) return { request: requestFactOf(event, context) };
   if (type === "tool/call") return factOf("dispatch", dispatchFactOf(data));
@@ -50065,7 +50310,7 @@ function commitFactOf(event, input) {
 }
 function createRecallEntries({ sessionId }) {
   function push(event, input) {
-    const facts = factsOf(event, { sessionId });
+    const facts = factsOf2(event, { sessionId });
     const carrier = carrierFactOf(event);
     const entry = {
       seq: event.seq,
@@ -50086,9 +50331,9 @@ function createFoldInputs({ sessionId }) {
     return { ...input, lane: entries.push(event, input).entry };
   };
 }
-function recallReadOf(events, { sessionId, recordOf: recordOf2 }) {
+function recallReadOf(events, { sessionId, recordOf: recordOf3 }) {
   const entries = createRecallEntries({ sessionId });
-  const feed = createRecallFeed({ retain: true, recordOf: recordOf2, same: stateSameOf });
+  const feed = createRecallFeed({ retain: true, recordOf: recordOf3, same: stateSameOf });
   for (const event of events.slice(Math.max(events.findLastIndex((each) => eventFactOf(each).epoch), 0))) {
     const { marker } = eventFactOf(event);
     const input = marker === "checkpoint" || marker === "carrier" ? foldInputOf(event) : { seq: event.seq, observations: [] };
@@ -50256,32 +50501,7 @@ var canonicalSkillName = (name2) => name2;
 function nonFileResource({ name: name2, input }) {
   return name2 === "skill" && input.name ? { resourceKey: skillKeyOf(input.name) } : null;
 }
-var FOOTER = /^\((?:End of file - total \d+ lines|Showing lines \d+-\d+ of \d+\. Use offset=\d+ to continue\.|Output capped\. Showing lines \d+-\d+\. Use offset=\d+ to continue\.)\)$/;
-var ROW = /^\d+: /;
-var FIRST_ROW = 3;
-var PATH_OPEN = "<path>";
-var PATH_CLOSE = "</path>";
-function resultOf(content) {
-  const lines = splitLines(content);
-  const last = lines.length - 4;
-  if (last < FIRST_ROW) return null;
-  const [path, type, open] = lines;
-  if (!path.startsWith(PATH_OPEN) || !path.endsWith(PATH_CLOSE) || type !== "<type>file</type>" || open !== "<content>") return null;
-  if (lines[last + 1] !== "" || !FOOTER.test(lines[last + 2]) || lines[last + 3] !== "</content>") return null;
-  for (let at = FIRST_ROW; at <= last; at++) if (!ROW.test(lines[at])) return null;
-  return { reported: path.slice(PATH_OPEN.length, -PATH_CLOSE.length), rows: { first: FIRST_ROW, last } };
-}
-function pathClue({ name: name2, input, replayed, content, isError, resultMeta }) {
-  if (name2 !== "read" || replayed === true || isError === true) return null;
-  const argument = input?.file_path;
-  if (typeof argument !== "string" || typeof content !== "string") return null;
-  const result = resultOf(content);
-  if (result === null) return null;
-  const stated = resultMeta?.meta?.path;
-  if (stated !== void 0 && stated !== result.reported) return null;
-  return { argument, reported: result.reported, rows: result.rows };
-}
-var dshToolEvidenceProfile = { residualIdentity, isLoadHandoffTool, canonicalSkillName, nonFileResource, pathClue };
+var dshToolEvidenceProfile = { residualIdentity, isLoadHandoffTool, canonicalSkillName, nonFileResource };
 
 // dsh/src/node-working-tree.js
 import nodePath from "node:path";
@@ -50412,10 +50632,12 @@ function composeWatcher({
   readWalletCadence,
   onBudgetRestamp,
   surfaceKit,
-  onSurface
+  onSurface,
+  syncTo,
+  surfaceBefore
 }) {
   const dialogueSource = createDshDialogueSource({ readSession });
-  const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+  const dialogueProjection = createDshDialogueProjection();
   const { surfaceInterpreter, isLoadHandoffTool: isLoadHandoffTool2, canonicalSkillName: canonicalSkillName2, resourceKeysOf, valueFiles, lazyValues, selectLines, readText } = interpretersFor({ workingTree, cwd, symbols, onDiagnostic });
   const policyFor = (modelId) => effectiveModelPolicyFor(modelId, cacheTtl());
   const watcher = new SessionWatcher({
@@ -50437,7 +50659,7 @@ function composeWatcher({
       lazyValues,
       readings
     }),
-    // The Surface Projection is rebuilt per `replace` and per `rotate` like the Measurement Projection. Its diagnostics carry the scope
+    // The Surface Projection is rebuilt per `replace` like the Measurement Projection. Its diagnostics carry the scope
     // `attribution_recall_failed` has always had, and the watcher states no recall for a log with no session.
     createSurfaceProjection: (_locator, { recall }) => createSurfaceProjection({
       scope: "session-watcher",
@@ -50446,7 +50668,7 @@ function composeWatcher({
       sessionCwd: cwd,
       recall: recall ?? void 0
     }),
-    // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace`, `rotate` and `rewind` of the source.
+    // The Recall Projection judges the lane of each frame behind the surface and states what each request is as a recall for the Measurement Projection; the one projection serves every `replace` and `rewind` of the source.
     createRecallProjection: () => createRecallProjection({ same: stateSameOf }),
     resourceKeysOf,
     canonicalSkillName: canonicalSkillName2,
@@ -50456,6 +50678,8 @@ function composeWatcher({
     persistResourceScores,
     readWalletCadence,
     onBudgetRestamp,
+    syncTo,
+    surfaceBefore,
     onSurface
     // SW_SURFACE_TRACE_V1
   });
@@ -50524,6 +50748,387 @@ var attributionReaderOf = (store) => (sessionId) => (toolUseId) => {
     return null;
   }
 };
+
+// lib/harness/dsh/handoff-view.js
+function createHandoffLog(events = []) {
+  const observations = [];
+  function push(event) {
+    const reduced = reduceDshEvent(event).observations;
+    if (reduced.length === 0) return;
+    const { sourceOrdinal } = reduced[0];
+    let at = observations.length;
+    while (at > 0 && observations[at - 1].sourceOrdinal > sourceOrdinal) at -= 1;
+    if (at > 0 && observations[at - 1].sourceOrdinal === sourceOrdinal) return;
+    observations.splice(at, 0, ...reduced);
+  }
+  for (const event of events) push(event);
+  return { push, observations: () => observations };
+}
+function handoffViewOf({ log, nodes, isOwnSeq, sessionId, delivered = () => null }) {
+  return { source: { sessionId }, observations: log.observations(), nodes, isOwn: isOwnSeq, delivered };
+}
+
+// lib/session-table.js
+var missingEntry = (sessionId) => new Error(`session ${sessionId} has no watcher`);
+var aborted = (sessionId, signal) => new Error(
+  `session ${sessionId}: the wait for its watcher was aborted`,
+  { cause: signal.reason }
+);
+var NO_STAGE = Object.freeze({ preparing() {
+}, committing() {
+}, committed() {
+} });
+function createSessionTable({ open, readSnapshot, diagnosticOf: diagnosticOf2, writeDiagnostic: writeDiagnostic2, onWalletReminders }) {
+  const entries = /* @__PURE__ */ new Map();
+  const listeners = /* @__PURE__ */ new Set();
+  let closed = false;
+  const report = (sessionId, code, error) => writeDiagnostic2(sessionId, diagnosticOf2(code, error));
+  function notify(sessionId, changed2) {
+    for (const listener of listeners) {
+      try {
+        listener(sessionId, { changed: changed2 });
+      } catch (error) {
+        report(sessionId, "handler_failed", error);
+      }
+    }
+  }
+  function writeAll(sessionId, diagnostics) {
+    for (const diagnostic4 of diagnostics) writeDiagnostic2(sessionId, diagnostic4);
+  }
+  const liveView = (entry) => ({ state: "live", watcher: entry.watcher, ...entry.opening.view });
+  function settleWaiters(entry, settle3) {
+    for (const waiter of entry.waiters) {
+      waiter.release();
+      settle3(waiter);
+    }
+    entry.waiters.clear();
+  }
+  function fail(entry, diagnostic4) {
+    const from = entry.state;
+    entry.state = "failed";
+    entry.diagnostic = diagnostic4;
+    writeDiagnostic2(entry.sessionId, diagnostic4);
+    entry.opening.failed?.(from, diagnostic4);
+    releaseSession(entry.sessionId);
+    settleWaiters(entry, (waiter) => waiter.reject(new Error(diagnostic4.message)));
+    notify(entry.sessionId, false);
+  }
+  function remove(entry) {
+    if (entry.state === "removed") return;
+    entry.state = "removed";
+    entries.delete(entry.sessionId);
+    releaseSession(entry.sessionId);
+    settleWaiters(entry, (waiter) => waiter.reject(missingEntry(entry.sessionId)));
+    notify(entry.sessionId, false);
+    entry.disposal?.resolve();
+  }
+  const current = (entry) => entry.state === "bootstrapping" || entry.state === "live";
+  function turnLive(entry) {
+    entry.state = "live";
+    entry.opening.live?.();
+    const view = liveView(entry);
+    settleWaiters(entry, (waiter) => waiter.resolve(view));
+    notify(entry.sessionId, entry.changed);
+  }
+  const prepare = (entry, frame, stage) => {
+    stage.preparing();
+    return entry.watcher.prepareHarnessFrame(frame);
+  };
+  function landing(prepared, stage) {
+    stage.committing();
+    const result = prepared.commit();
+    stage.committed();
+    return result;
+  }
+  function landed(entry, result, announce) {
+    writeAll(entry.sessionId, result.diagnostics);
+    try {
+      const { fired, diagnostics } = advanceRateLampToCurrent(entry.watcher, entry.sessionId, { forcePoll: false });
+      writeAll(entry.sessionId, diagnostics);
+      if (fired.length > 0 && !entry.disposed) {
+        entry.unrecorded.push(...fired.map(walletAlertRecordOf));
+        onWalletReminders?.(entry.sessionId, fired);
+      }
+    } catch (error) {
+      report(entry.sessionId, "handler_failed", error);
+    }
+    if (announce) {
+      notify(entry.sessionId, result.changed);
+      return;
+    }
+    entry.changed ||= result.changed;
+    if (entry.pulls && entry.state === "bootstrapping" && !entry.disposed) turnLive(entry);
+  }
+  async function finish2(entry, prepared, stage, announce) {
+    try {
+      if (prepared.wait !== null) await prepared.wait;
+      if (current(entry)) landed(entry, landing(prepared, stage), announce);
+    } catch (error) {
+      if (current(entry)) fail(entry, diagnosticOf2("frame_application_failed", error));
+    } finally {
+      entry.inflight -= 1;
+    }
+  }
+  function submit(entry, frame, announce, tag) {
+    const stage = entry.opening.framed?.(frame, tag) ?? NO_STAGE;
+    if (entry.inflight === 0) {
+      const prepared = prepare(entry, frame, stage);
+      if (prepared.wait === null) {
+        landed(entry, landing(prepared, stage), announce);
+        return;
+      }
+      entry.inflight = 1;
+      entry.tail = finish2(entry, prepared, stage, announce);
+      return;
+    }
+    entry.inflight += 1;
+    entry.tail = entry.tail.then(() => {
+      if (!current(entry)) {
+        entry.inflight -= 1;
+        return void 0;
+      }
+      let prepared;
+      try {
+        prepared = prepare(entry, frame, stage);
+      } catch (error) {
+        entry.inflight -= 1;
+        fail(entry, diagnosticOf2("frame_application_failed", error));
+        return void 0;
+      }
+      return finish2(entry, prepared, stage, announce);
+    });
+  }
+  function onFramePath(entry, run) {
+    try {
+      run();
+      return true;
+    } catch (error) {
+      fail(entry, diagnosticOf2("frame_application_failed", error));
+      return false;
+    }
+  }
+  function install(entry, events) {
+    const frames = [entry.driver.install(events)];
+    for (const { event } of entry.pending) entry.driver.feed(event);
+    entry.pending = [];
+    frames.push(...entry.driver.drain());
+    for (const frame of frames) submit(entry, frame, false);
+  }
+  async function installed(entry) {
+    for (; ; ) {
+      await entry.tail;
+      if (entry.state !== "bootstrapping") return false;
+      if (entry.pending.length === 0 && entry.inflight === 0) return true;
+      const fed = entry.pending;
+      entry.pending = [];
+      for (const { event, tag } of fed) {
+        const applied = onFramePath(entry, () => {
+          const frame = entry.driver.feed(event);
+          if (frame !== null) submit(entry, frame, false, tag);
+        });
+        if (!applied) return false;
+      }
+    }
+  }
+  async function bootstrap(entry, reading) {
+    try {
+      let snapshot;
+      try {
+        snapshot = await reading;
+      } catch (error) {
+        if (entry.state === "bootstrapping") fail(entry, diagnosticOf2("read_session_rejected", error));
+        return;
+      }
+      entry.opening.snapshotRead?.(snapshot.events);
+      if (entry.state !== "bootstrapping") return;
+      await entry.opening.beforeInstall?.([...snapshot.events, ...entry.pending.map(({ event }) => event)]);
+      if (entry.state !== "bootstrapping") return;
+      if (!onFramePath(entry, () => install(entry, snapshot.events))) return;
+      while (entry.pending.length > 0 || entry.inflight > 0) {
+        if (!await installed(entry)) return;
+      }
+      if (entry.state !== "bootstrapping") return;
+      if (entry.disposed) {
+        retire(entry, entry.disposal.reject);
+        return;
+      }
+      turnLive(entry);
+    } catch (error) {
+      if (current(entry)) fail(entry, diagnosticOf2("handler_failed", error));
+    } finally {
+      if (entry.disposed) remove(entry);
+    }
+  }
+  function ensure(session) {
+    if (closed) throw new Error("the watcher table is closed");
+    const sessionId = session.id;
+    if (entries.has(sessionId)) return;
+    const entry = {
+      sessionId,
+      state: "bootstrapping",
+      disposed: false,
+      diagnostic: null,
+      waiters: /* @__PURE__ */ new Set(),
+      pending: [],
+      // The reminders the Rate Lamp committed that no append has taken yet, each as the neutral SW Record its trigger sample states, its epoch the sample's own.
+      unrecorded: [],
+      // The frames of the entry in flight, the promise of the last of them, whether its disposal waits behind them, and whether a frame of its first read changed the reading.
+      inflight: 0,
+      tail: Promise.resolve(),
+      closing: false,
+      changed: false,
+      // The resolvers of the entry's disposal, once one has been asked for.
+      disposal: null
+    };
+    const opening = open(session, {
+      get state() {
+        return entry.state;
+      },
+      get inflight() {
+        return entry.inflight;
+      }
+    });
+    Object.assign(entry, { opening, watcher: opening.watcher, driver: opening.driver, pulls: typeof opening.driver.advance === "function" });
+    const reading = entry.pulls ? null : readSnapshot(sessionId);
+    entries.set(sessionId, entry);
+    if (!entry.pulls) void bootstrap(entry, reading);
+  }
+  function appear(session) {
+    if (closed) throw new Error("the watcher table is closed");
+    const stale = entries.get(session.id);
+    if (stale === void 0) {
+      ensure(session);
+      return;
+    }
+    if (stale.state === "bootstrapping" && stale.pending.length > 0) {
+      report(
+        session.id,
+        "revival_dropped_live_events",
+        `the revival ended an entry that held ${stale.pending.length} events no frame had applied; the wallet samples and Attribution Records of that stretch may be missing`
+      );
+    }
+    const waiters = new Set(stale.waiters);
+    stale.waiters.clear();
+    remove(stale);
+    try {
+      ensure(session);
+    } catch (error) {
+      for (const waiter of waiters) {
+        waiter.release();
+        waiter.reject(error);
+      }
+      throw error;
+    }
+    const fresh = entries.get(session.id);
+    for (const waiter of waiters) fresh.waiters.add(waiter);
+  }
+  function feed(sessionId, event) {
+    const entry = entries.get(sessionId);
+    if (entry === void 0 || entry.closing) return;
+    entry.opening.received?.(event);
+    if (!current(entry)) return;
+    onFramePath(entry, () => {
+      const tag = entry.opening.arrived?.(event);
+      if (entry.state === "bootstrapping") {
+        entry.pending.push({ event, tag });
+        return;
+      }
+      const frame = entry.driver.feed(event);
+      if (frame !== null) submit(entry, frame, true, tag);
+    });
+  }
+  function pump(sessionId, { limit } = {}) {
+    const entry = entries.get(sessionId);
+    if (entry === void 0 || entry.closing || !current(entry)) return void 0;
+    if (entry.inflight === 0) {
+      onFramePath(entry, () => {
+        const frame = entry.driver.advance({ captureMode: entry.state === "live" ? "live" : "replay", limit });
+        if (frame !== null) submit(entry, frame, entry.state === "live");
+      });
+    }
+    return entry.inflight > 0 ? entry.tail : void 0;
+  }
+  function retire(entry, refused2) {
+    if (entry.state === "removed") return;
+    try {
+      if (entry.state !== "failed") writeAll(entry.sessionId, entry.watcher.closeCurrentSegment().diagnostics);
+    } catch (error) {
+      refused2(error);
+    } finally {
+      remove(entry);
+    }
+  }
+  function retireBehind(entry) {
+    entry.closing = true;
+    entry.tail = entry.tail.then(() => retire(entry, entry.disposal.reject));
+  }
+  function dispose(sessionId) {
+    const entry = entries.get(sessionId);
+    if (entry === void 0) return Promise.resolve();
+    if (entry.disposal !== null) return entry.disposal.promise.catch(() => {
+    });
+    entry.disposal = Promise.withResolvers();
+    const { promise, reject } = entry.disposal;
+    if (entry.state === "bootstrapping") {
+      entry.disposed = true;
+      if (entry.pulls) {
+        if (entry.inflight > 0) retireBehind(entry);
+        else remove(entry);
+      }
+    } else if (entry.state === "live" && entry.inflight > 0) {
+      retireBehind(entry);
+    } else {
+      retire(entry, reject);
+    }
+    return promise;
+  }
+  function disposeAll() {
+    closed = true;
+    for (const entry of [...entries.values()]) {
+      if (entry.state === "live") retire(entry, (error) => report(entry.sessionId, "handler_failed", error));
+      else remove(entry);
+    }
+  }
+  function get(sessionId) {
+    const entry = entries.get(sessionId);
+    if (entry === void 0) return { state: "unobserved" };
+    if (entry.state === "live") return liveView(entry);
+    if (entry.state === "failed") return { state: "failed", diagnostic: entry.diagnostic };
+    return { state: "bootstrapping" };
+  }
+  function waitLive(sessionId, signal) {
+    const entry = entries.get(sessionId);
+    if (entry === void 0) return Promise.reject(missingEntry(sessionId));
+    if (entry.state === "live") return Promise.resolve(liveView(entry));
+    if (entry.state === "failed") return Promise.reject(new Error(entry.diagnostic.message));
+    if (signal.aborted) return Promise.reject(aborted(sessionId, signal));
+    return new Promise((resolve3, reject) => {
+      const onAbort = () => reject(aborted(sessionId, signal));
+      const waiter = { resolve: resolve3, reject, release: () => signal.removeEventListener("abort", onAbort) };
+      entry.waiters.add(waiter);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+  function live2() {
+    return [...entries.values()].filter((entry) => entry.state === "live").map(({ sessionId, watcher }) => ({ sessionId, watcher }));
+  }
+  function onChange(listener) {
+    listeners.add(listener);
+  }
+  const openingOf = (sessionId) => entries.get(sessionId)?.opening;
+  function recordReminders(sessionId, append) {
+    const entry = entries.get(sessionId);
+    if (entry === void 0) return;
+    while (entry.unrecorded.length > 0) {
+      append(entry.unrecorded[0]);
+      entry.unrecorded.shift();
+    }
+  }
+  function returnReminders(sessionId, records) {
+    entries.get(sessionId)?.unrecorded.unshift(...records);
+  }
+  return { ensure, appear, feed, pump, dispose, disposeAll, get, waitLive, live: live2, onChange, openingOf, recordReminders, returnReminders };
+}
 
 // dsh/src/surface-trace.js
 var SURFACE_TRACE_ENV = "SW_SURFACE_TRACE_V1";
@@ -50601,20 +51206,16 @@ function handlerFailed(error) {
 function titleRenameFailed(error) {
   return hostDiagnostic("title_rename_failed", error);
 }
-var missingEntry = (sessionId) => new Error(`session ${sessionId} has no watcher`);
-var aborted = (sessionId, signal) => new Error(
-  `session ${sessionId}: the wait for its watcher was aborted`,
-  { cause: signal.reason }
-);
 var PASS_THROUGH_NAMES = {
   warm: () => Promise.resolve([]),
   pairsOf: () => [],
   mapEvent: (event) => event
 };
 function createWatcherTable({
-  compose,
+  compose: compose2,
   readSession,
   cacheTtlFor = () => null,
+  deliveredOf = () => null,
   innerModeOn = () => false,
   modelNames = PASS_THROUGH_NAMES,
   onWalletReminders,
@@ -50622,411 +51223,147 @@ function createWatcherTable({
   sealReading = () => null,
   surfaceTrace = false
 }) {
-  const entries = /* @__PURE__ */ new Map();
-  const listeners = /* @__PURE__ */ new Set();
-  let closed = false;
-  function notify(sessionId) {
-    for (const listener of listeners) {
-      try {
-        listener(sessionId);
-      } catch (error) {
-        writeDiagnostic(sessionId, handlerFailed(error));
-      }
-    }
-  }
-  function writeAll(sessionId, diagnostics) {
-    for (const diagnostic4 of diagnostics) writeDiagnostic(sessionId, diagnostic4);
-  }
-  function noteRoute(entry, event) {
-    if (event.type === "assistant/message") entry.routeTtl = cacheTtlFor(event.data?.message?.source?.provider);
-  }
-  function liveView(entry) {
-    const { watcher, dialogueSource, dialogueProjection, cacheTtl, cwd } = entry;
-    return { state: "live", watcher, dialogueSource, dialogueProjection, cacheTtl, cwd };
-  }
-  function settleWaiters(entry, settle3) {
-    for (const waiter of entry.waiters) {
-      waiter.release();
-      settle3(waiter);
-    }
-    entry.waiters.clear();
-  }
-  function fail(entry, diagnostic4) {
-    const from = entry.state;
-    entry.state = "failed";
-    entry.diagnostic = diagnostic4;
-    writeDiagnostic(entry.sessionId, diagnostic4);
-    entry.trace?.failed(entry.sessionId, from, diagnostic4);
-    releaseSession(entry.sessionId);
-    settleWaiters(entry, (waiter) => waiter.reject(new Error(diagnostic4.message)));
-    notify(entry.sessionId);
-  }
-  function remove(entry) {
-    if (entry.state === "removed") return;
-    entry.state = "removed";
-    entries.delete(entry.sessionId);
-    releaseSession(entry.sessionId);
-    settleWaiters(entry, (waiter) => waiter.reject(missingEntry(entry.sessionId)));
-    notify(entry.sessionId);
-  }
-  const current = (entry) => entry.state === "bootstrapping" || entry.state === "live";
-  function sealReadingOf(entry) {
+  const table = createSessionTable({ open, readSnapshot: readSession, diagnosticOf: hostDiagnostic, writeDiagnostic, onWalletReminders });
+  const mapped = (event) => modelNames.mapEvent(event);
+  function sealReadingOf(sessionId, watcher) {
     try {
-      return sealReading(entry.watcher);
+      return sealReading(watcher);
     } catch (error) {
-      writeDiagnostic(entry.sessionId, hostDiagnostic("seal_reading_failed", error));
+      writeDiagnostic(sessionId, hostDiagnostic("seal_reading_failed", error));
       return null;
     }
   }
   const sealOf = (frame, progress) => frame.transition === "rewind" ? { epoch: progress.epoch, calls: progress.calls, before: null, after: null } : null;
-  const prepare = (entry, frame, seal) => {
-    if (seal !== null) seal.before = sealReadingOf(entry);
-    return entry.watcher.prepareHarnessFrame(frame);
-  };
-  function landing(entry, prepared, ttl, seal) {
-    entry.cacheTtl = ttl;
-    const result = prepared.commit();
-    if (seal !== null) {
-      seal.after = sealReadingOf(entry);
-      entry.seals.push(seal);
-    }
-    return result;
-  }
-  function landed(entry, result, progress, announce) {
-    writeAll(entry.sessionId, result.diagnostics);
-    try {
-      const { fired, diagnostics } = advanceRateLampToCurrent(entry.watcher, entry.sessionId, { forcePoll: false });
-      writeAll(entry.sessionId, diagnostics);
-      if (fired.length > 0 && !entry.disposed && onWalletReminders !== void 0) {
-        entry.unrecorded.push(...fired);
-        onWalletReminders(entry.sessionId, fired);
-      }
-    } catch (error) {
-      writeDiagnostic(entry.sessionId, handlerFailed(error));
-    }
-    entry.committedProgress = progress;
-    if (announce) notify(entry.sessionId);
-  }
-  async function finish2(entry, prepared, progress, announce, ttl, seal) {
-    try {
-      if (prepared.wait !== null) await prepared.wait;
-      if (current(entry)) landed(entry, landing(entry, prepared, ttl, seal), progress, announce);
-    } catch (error) {
-      if (current(entry)) fail(entry, hostDiagnostic("frame_application_failed", error));
-    } finally {
-      entry.inflight -= 1;
-    }
-  }
-  function submit(entry, frame, announce, ttl) {
-    const progress = entry.driver.progress();
-    const seal = sealOf(frame, progress);
-    if (entry.inflight === 0) {
-      const prepared = prepare(entry, frame, seal);
-      if (prepared.wait === null) {
-        landed(entry, landing(entry, prepared, ttl, seal), progress, announce);
-        return;
-      }
-      entry.inflight = 1;
-      entry.tail = finish2(entry, prepared, progress, announce, ttl, seal);
-      return;
-    }
-    entry.inflight += 1;
-    entry.tail = entry.tail.then(() => {
-      if (!current(entry)) {
-        entry.inflight -= 1;
-        return void 0;
-      }
-      let prepared;
-      try {
-        prepared = prepare(entry, frame, seal);
-      } catch (error) {
-        entry.inflight -= 1;
-        fail(entry, hostDiagnostic("frame_application_failed", error));
-        return void 0;
-      }
-      return finish2(entry, prepared, progress, announce, ttl, seal);
-    });
-  }
-  function onFramePath(entry, run) {
-    try {
-      run();
-      return true;
-    } catch (error) {
-      fail(entry, hostDiagnostic("frame_application_failed", error));
-      return false;
-    }
-  }
-  const mapped = (event) => modelNames.mapEvent(event);
-  function install(entry, events) {
-    const lastCall = events.findLast((event) => event.type === "assistant/message");
-    if (lastCall !== void 0) noteRoute(entry, lastCall);
-    const ttl = entry.routeTtl;
-    const frames = [entry.driver.install(events.map(mapped))];
-    for (const { event } of entry.pending) entry.driver.feed(mapped(event));
-    entry.pending = [];
-    frames.push(...entry.driver.drain());
-    for (const frame of frames) submit(entry, frame, false, ttl);
-  }
-  async function installed(entry) {
-    for (; ; ) {
-      await entry.tail;
-      if (entry.state !== "bootstrapping") return false;
-      if (entry.pending.length === 0 && entry.inflight === 0) return true;
-      const fed = entry.pending;
-      entry.pending = [];
-      for (const { event, ttl } of fed) {
-        const applied = onFramePath(entry, () => {
-          const frame = entry.driver.feed(mapped(event));
-          if (frame !== null) submit(entry, frame, false, ttl);
-        });
-        if (!applied) return false;
-      }
-    }
-  }
-  async function bootstrap(entry, reading) {
-    try {
-      let snapshot;
-      try {
-        snapshot = await reading;
-      } catch (error) {
-        if (entry.state === "bootstrapping") fail(entry, hostDiagnostic("read_session_rejected", error));
-        return;
-      }
-      for (const event of snapshot.events) entry.facts.set(event.seq, eventFactOf(event));
-      entry.sourceReady = true;
-      entry.trace?.sourceReady();
-      if (entry.state !== "bootstrapping") return;
-      await modelNames.warm(modelNames.pairsOf([...snapshot.events, ...entry.pending.map(({ event }) => event)]));
-      if (entry.state !== "bootstrapping") return;
-      if (!onFramePath(entry, () => install(entry, snapshot.events))) return;
-      while (entry.pending.length > 0 || entry.inflight > 0) {
-        if (!await installed(entry)) return;
-      }
-      if (entry.state !== "bootstrapping") return;
-      if (entry.disposed) {
-        try {
-          writeAll(entry.sessionId, entry.watcher.closeCurrentSegment().diagnostics);
-        } finally {
-          remove(entry);
-        }
-        return;
-      }
-      entry.committedProgress = entry.driver.progress();
-      entry.state = "live";
-      entry.trace?.live(entry.sessionId);
-      const view = liveView(entry);
-      settleWaiters(entry, (waiter) => waiter.resolve(view));
-      notify(entry.sessionId);
-    } catch (error) {
-      fail(entry, handlerFailed(error));
-    } finally {
-      if (entry.disposed) remove(entry);
-    }
-  }
-  function ensure(session) {
-    if (closed) throw new Error("the watcher table is closed");
+  function open(session, entry) {
     const sessionId = session.id;
-    if (entries.has(sessionId)) return;
-    const entry = {
-      sessionId,
-      state: "bootstrapping",
-      disposed: false,
-      cwd: session.header.cwd,
-      cacheTtl: null,
-      routeTtl: null,
-      diagnostic: null,
-      waiters: /* @__PURE__ */ new Set(),
-      pending: [],
-      facts: /* @__PURE__ */ new Map(),
-      sourceReady: false,
-      // The reminders the Rate Lamp committed that no append has taken yet.
-      unrecorded: [],
-      // The frames of the entry in flight, the promise of the last of them, whether its disposal waits behind them, and the cut of the last frame that landed.
-      inflight: 0,
-      tail: Promise.resolve(),
-      closing: false,
-      committedProgress: null,
-      // The seals that have landed, in order, each of the epoch it was made in (`sealOf`); `epochProgress` answers those of the open one.
-      seals: []
-    };
-    entry.trace = surfaceTrace ? createSurfaceTrace({
+    const facts = /* @__PURE__ */ new Map();
+    const handoffLog = createHandoffLog();
+    const seals = [];
+    const view = { cwd: session.header.cwd, cacheTtl: null };
+    const held = { entry, view, facts, handoffLog, seals, sourceReady: false, routeTtl: null, installTtl: null, committedProgress: null };
+    const trace = surfaceTrace ? createSurfaceTrace({
       emit: (text) => writeDiagnostic(sessionId, hostDiagnostic("surface_trace", text)),
-      progressOf: () => entry.driver?.progress() ?? null
+      progressOf: () => held.source?.progress() ?? null
     }) : void 0;
-    entry.trace?.created(sessionId);
-    const { watcher, dialogueSource, dialogueProjection, surfaceAt } = compose({
+    trace?.created(sessionId);
+    const { watcher, dialogueSource, dialogueProjection, surfaceAt } = compose2({
       sessionId,
-      cwd: session.header.cwd,
-      cacheTtl: () => entry.cacheTtl,
-      onSurface: entry.trace === void 0 ? void 0 : (event) => {
-        if (event.state === "down") entry.trace.down(sessionId, event, () => ({ entryState: entry.state, inflight: entry.inflight }));
-        else entry.trace.restored(sessionId);
+      cwd: view.cwd,
+      cacheTtl: () => view.cacheTtl,
+      syncTo: handoffView,
+      surfaceBefore: (seq) => surfaceBefore(sessionId, seq),
+      onSurface: trace === void 0 ? void 0 : (event) => {
+        if (event.state === "down") trace.down(sessionId, event, () => ({ entryState: entry.state, inflight: entry.inflight }));
+        else trace.restored(sessionId);
       }
     });
-    Object.assign(entry, { watcher, dialogueSource, dialogueProjection, surfaceAt });
-    entry.driver = createDshSourceDriver({
+    Object.assign(view, { dialogueSource, dialogueProjection });
+    const source = createDshSourceDriver({
       sessionId,
-      onDiagnostics: (diagnostics) => writeAll(sessionId, diagnostics),
+      onDiagnostics: (diagnostics) => {
+        for (const diagnostic4 of diagnostics) writeDiagnostic(sessionId, diagnostic4);
+      },
       qualifyCalls: () => innerModeOn(sessionId),
-      surface: surfaceKit === void 0 ? void 0 : createSurfaceFacts(entry.trace === void 0 ? surfaceKit : { ...surfaceKit, onFold: (outcome) => entry.trace.fold(sessionId, outcome) })
+      surface: surfaceKit === void 0 ? void 0 : createSurfaceFacts(trace === void 0 ? surfaceKit : { ...surfaceKit, onFold: (outcome) => trace.fold(sessionId, outcome) })
       // SW_SURFACE_TRACE_V1
     });
-    const reading = readSession(sessionId);
-    entries.set(sessionId, entry);
-    void bootstrap(entry, reading);
-  }
-  function appear(session) {
-    if (closed) throw new Error("the watcher table is closed");
-    const stale = entries.get(session.id);
-    if (stale === void 0) {
-      ensure(session);
-      return;
+    function noteRoute(event) {
+      if (event.type === "assistant/message") held.routeTtl = cacheTtlFor(event.data?.message?.source?.provider);
     }
-    if (stale.state === "bootstrapping" && stale.pending.length > 0) {
-      writeDiagnostic(session.id, hostDiagnostic(
-        "revival_dropped_live_events",
-        `the revival ended an entry that held ${stale.pending.length} events no frame had applied; the wallet samples and Attribution Records of that stretch may be missing`
-      ));
-    }
-    const waiters = new Set(stale.waiters);
-    stale.waiters.clear();
-    remove(stale);
-    try {
-      ensure(session);
-    } catch (error) {
-      for (const waiter of waiters) {
-        waiter.release();
-        waiter.reject(error);
-      }
-      throw error;
-    }
-    const fresh = entries.get(session.id);
-    for (const waiter of waiters) fresh.waiters.add(waiter);
-  }
-  function feed(sessionId, event) {
-    const entry = entries.get(sessionId);
-    if (entry === void 0 || entry.closing) return;
-    entry.facts.set(event.seq, eventFactOf(event));
-    if (entry.state !== "bootstrapping" && entry.state !== "live") return;
-    if (event.type === "request/header") void modelNames.warm(modelNames.pairsOf([event]));
-    onFramePath(entry, () => {
-      noteRoute(entry, event);
-      if (entry.state === "bootstrapping") {
-        entry.pending.push({ event, ttl: entry.routeTtl });
-        return;
-      }
-      const frame = entry.driver.feed(mapped(event));
-      if (frame !== null) submit(entry, frame, true, entry.routeTtl);
-    });
-  }
-  function retire(entry) {
-    if (entry.state === "removed") return;
-    if (entry.state === "failed") {
-      remove(entry);
-      return;
-    }
-    try {
-      writeAll(entry.sessionId, entry.watcher.closeCurrentSegment().diagnostics);
-    } finally {
-      remove(entry);
-    }
-  }
-  function dispose(sessionId) {
-    const entry = entries.get(sessionId);
-    if (entry === void 0 || entry.closing) return;
-    if (entry.state === "bootstrapping") {
-      entry.disposed = true;
-      return;
-    }
-    if (entry.state === "failed") {
-      remove(entry);
-      return;
-    }
-    if (entry.inflight > 0) {
-      entry.closing = true;
-      entry.tail = entry.tail.then(() => {
-        try {
-          retire(entry);
-        } catch (error) {
-          writeDiagnostic(entry.sessionId, handlerFailed(error));
+    return Object.assign(held, {
+      watcher,
+      surfaceAt,
+      source,
+      driver: {
+        install(events) {
+          const lastCall = events.findLast((event) => event.type === "assistant/message");
+          if (lastCall !== void 0) noteRoute(lastCall);
+          held.installTtl = held.routeTtl;
+          return source.install(events.map(mapped));
+        },
+        feed: (event) => source.feed(mapped(event)),
+        drain: () => source.drain()
+      },
+      received(event) {
+        facts.set(event.seq, eventFactOf(event));
+        handoffLog.push(event);
+      },
+      arrived(event) {
+        if (event.type === "request/header") void modelNames.warm(modelNames.pairsOf([event]));
+        noteRoute(event);
+        return held.routeTtl;
+      },
+      snapshotRead(events) {
+        for (const event of events) {
+          facts.set(event.seq, eventFactOf(event));
+          handoffLog.push(event);
         }
-      });
-      return;
-    }
-    retire(entry);
-  }
-  function disposeAll() {
-    closed = true;
-    for (const entry of [...entries.values()]) {
-      try {
-        if (entry.state === "live") retire(entry);
-        else remove(entry);
-      } catch (error) {
-        writeDiagnostic(entry.sessionId, handlerFailed(error));
+        held.sourceReady = true;
+        trace?.sourceReady();
+      },
+      beforeInstall: (events) => modelNames.warm(modelNames.pairsOf(events)),
+      // A frame lands under the lifetime of its own route, one of the install under the snapshot's, and a seal is recorded as it lands.
+      framed(frame, ttl = held.installTtl) {
+        const progress = source.progress();
+        const seal = sealOf(frame, progress);
+        return {
+          preparing() {
+            if (seal !== null) seal.before = sealReadingOf(sessionId, watcher);
+          },
+          committing() {
+            view.cacheTtl = ttl;
+          },
+          committed() {
+            if (seal !== null) {
+              seal.after = sealReadingOf(sessionId, watcher);
+              seals.push(seal);
+            }
+            held.committedProgress = progress;
+          }
+        };
+      },
+      live() {
+        held.committedProgress = source.progress();
+        trace?.live(sessionId);
+      },
+      failed(from, diagnostic4) {
+        trace?.failed(sessionId, from, diagnostic4);
       }
-    }
-  }
-  function get(sessionId) {
-    const entry = entries.get(sessionId);
-    if (entry === void 0) return { state: "unobserved" };
-    if (entry.state === "live") return liveView(entry);
-    if (entry.state === "failed") return { state: "failed", diagnostic: entry.diagnostic };
-    return { state: "bootstrapping" };
-  }
-  function waitLive(sessionId, signal) {
-    const entry = entries.get(sessionId);
-    if (entry === void 0) return Promise.reject(missingEntry(sessionId));
-    if (entry.state === "live") return Promise.resolve(liveView(entry));
-    if (entry.state === "failed") return Promise.reject(new Error(entry.diagnostic.message));
-    if (signal.aborted) return Promise.reject(aborted(sessionId, signal));
-    return new Promise((resolve3, reject) => {
-      const onAbort = () => reject(aborted(sessionId, signal));
-      const waiter = { resolve: resolve3, reject, release: () => signal.removeEventListener("abort", onAbort) };
-      entry.waiters.add(waiter);
-      signal.addEventListener("abort", onAbort, { once: true });
     });
-  }
-  function live2() {
-    return [...entries.values()].filter((entry) => entry.state === "live").map(({ sessionId, watcher }) => ({ sessionId, watcher }));
-  }
-  function onChange(listener) {
-    listeners.add(listener);
   }
   function eventFacts(sessionId) {
-    const entry = entries.get(sessionId);
-    return entry?.sourceReady ? entry.facts : null;
+    const held = table.openingOf(sessionId);
+    return held?.sourceReady ? held.facts : null;
+  }
+  function handoffView(session) {
+    const held = table.openingOf(session.id);
+    if (!held?.sourceReady) return null;
+    return handoffViewOf({ log: held.handoffLog, nodes: session.surface.nodes, isOwnSeq: (seq) => session.isOwnSeq(seq), sessionId: session.id, delivered: deliveredOf });
   }
   async function surfaceBefore(sessionId, seq) {
     const { events } = await readSession(sessionId);
-    const entry = entries.get(sessionId);
-    return entry === void 0 ? null : entry.surfaceAt(events.filter((event) => event.seq < seq));
+    const held = table.openingOf(sessionId);
+    return held === void 0 ? null : held.surfaceAt(events.filter((event) => event.seq < seq));
   }
   function surfaceView(sessionId) {
-    const entry = entries.get(sessionId);
-    if (entry?.state !== "live" || entry.inflight > 0) return null;
-    const view = entry.watcher.surfaceView();
+    const held = table.openingOf(sessionId);
+    if (held?.entry.state !== "live" || held.entry.inflight > 0) return null;
+    const view = held.watcher.surfaceView();
     return view.known ? view : null;
   }
   function epochProgress(sessionId) {
-    const entry = entries.get(sessionId);
-    if (entry?.state !== "live") return null;
-    const progress = entry.inflight > 0 ? entry.committedProgress : entry.driver.progress();
-    const seals = entry.seals.filter(({ epoch }) => epoch === progress.epoch).map(({ calls, before, after }) => ({ calls, before, after }));
-    return { watcher: entry.watcher, ...progress, seals };
+    const held = table.openingOf(sessionId);
+    if (held?.entry.state !== "live") return null;
+    const progress = held.entry.inflight > 0 ? held.committedProgress : held.source.progress();
+    const seals = held.seals.filter(({ epoch }) => epoch === progress.epoch).map(({ calls, before, after }) => ({ calls, before, after }));
+    return { watcher: held.watcher, ...progress, seals };
   }
   function sourceCalls(sessionId) {
-    const entry = entries.get(sessionId);
-    return entry?.state === "live" ? entry.driver.progress().calls : void 0;
+    const held = table.openingOf(sessionId);
+    return held?.entry.state === "live" ? held.source.progress().calls : void 0;
   }
-  function recordReminders(sessionId, append) {
-    const entry = entries.get(sessionId);
-    if (entry === void 0) return;
-    while (entry.unrecorded.length > 0) {
-      append(entry.unrecorded[0]);
-      entry.unrecorded.shift();
-    }
-  }
-  return { ensure, appear, feed, dispose, disposeAll, get, waitLive, live: live2, onChange, eventFacts, surfaceBefore, surfaceView, epochProgress, sourceCalls, recordReminders };
+  const { ensure, appear, feed, dispose, disposeAll, get, waitLive, live: live2, onChange, recordReminders } = table;
+  return { ensure, appear, feed, dispose, disposeAll, get, waitLive, live: live2, onChange, eventFacts, handoffView, surfaceBefore, surfaceView, epochProgress, sourceCalls, recordReminders };
 }
 
 // dsh/src/model-names.js
@@ -51104,6 +51441,10 @@ function createEpochModelName({ awaitsEpochModel, warm }) {
     return decision;
   };
 }
+
+// lib/auto-handoff/capability.js
+var CONTINUE = Object.freeze({ AUTO: "auto", NONE: "none" });
+var autoHandoffEnabled = (settings, runtime) => settings?.autoHandoff === true && runtime.continue === CONTINUE.AUTO;
 
 // lib/real-path.js
 import { realpathSync } from "node:fs";
@@ -51331,13 +51672,7 @@ function scoreCandidatesText(candidates, places) {
   if (lines.length === 0) return "none";
   return [FILE_TIERS, SKILL_TIERS, "", "Held now, one per line: its key, then in brackets the tier it counts at now:", ...lines].join("\n");
 }
-var quotedTiers = (separator) => SCORE_TIERS.map((tier) => `"${tier}"`).join(separator);
 var INVALID_SCORES_MESSAGE = `Body must contain { scores: { key: ${quotedTiers("|")} } }`;
-var APPLY_SCORES_WORDS = {
-  tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it; get_score_candidates lists the resources and the tiers.",
-  scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
-  others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out, a skill left out under any of them but A; omit to leave them unchanged`
-};
 function isScoreMap(scores) {
   return Boolean(scores) && typeof scores === "object" && !Array.isArray(scores);
 }
@@ -51412,88 +51747,104 @@ async function loadedHandoffPayload(core, { store, historyNotesBuilder, dialogue
   }
 }
 
-// dsh/src/handoff-phase.js
-function remindersOf(index) {
-  let epoch = 0;
-  let opened = -1;
-  const newest = /* @__PURE__ */ new Map();
-  const verdicts = [];
-  for (const [seq, fact] of index) {
-    if (fact.epoch) {
-      epoch += 1;
-      if (seq > opened) opened = seq;
+// lib/auto-handoff/calibration.js
+var TAIL_TEMPLATE = `Scoring checkpoint. Do not continue the work and call no tool: decide from this conversation which tier each resource listed below needs.
+
+When this conversation is compacted, each resource listed below stays in the compacted context at the tier you give it. Give each resource the tier that holds what the user's line of work will read of it in any of its remaining steps, its later stages included, not only the step at hand; a brief, plan or spec in this conversation names what those stages will open. N is for a resource that line of work will not open again. That line of work is the one the user's requests are on: a request reported done stays part of it until the user turns to other work, since the user's check, correction or next stage of it reads what it read. Waiting for a report, running a verification or any other passing step is part of it, never a goal of its own.
+
+{candidates}
+
+Reply with one JSON object, as plain text and nothing else, with no code fence, whose keys are "scores" and, optionally, "others", and no other. The list above is every resource the context holds now; one it does not show is already out and takes no tier. "scores" gives the tier of each resource you set under its key copied from its line above, once each. "others" is one of ${SCORE_TIERS.join(", ")}: every listed resource "scores" leaves out is set to it, and a resource "scores" names keeps the tier you gave it; without "others", the resources "scores" leaves out keep the tier they count at now. A skill is kept whole or not at all: any tier but A, named or taken from "others", leaves it out. To keep one file at S and one skill whole while every other resource is set to N, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "others": "N"}; to move those two alone, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}}. When you cannot tell which resources the line of work needs, reply the JSON value null and nothing is changed.`;
+var BUCKET_SCORE_INTERVAL_CALLS = 20;
+var BUCKET_SCORE_INNER_INTERVAL_CALLS = 40;
+var BUCKET_SCORE_CLOCK_TOLERANCE = 0.1;
+var PAUSE_RULE = "pause";
+var CLOCK_RULE = "clock";
+function clockReadingOf(watcher) {
+  const { L, cRatio, rateLamp } = watcher.getStatus();
+  const { bDefault, dead } = watcher.getBucketData();
+  const usable = [L, bDefault, dead, cRatio].every(Number.isFinite) && bDefault > 0 && bDefault >= dead && cRatio > 0;
+  return usable ? { B: bDefault, resources: bDefault - dead, L, cRatio, mfLocal: rateLamp.mfLocal } : null;
+}
+var freshClock = (epoch, calls, noted) => ({ epoch, anchor: calls, judged: calls, extra: 0, unscored: 0, base: null, paused: null, noted, sealed: null });
+function noteSeals(clock, seals) {
+  for (const { calls, before, after } of seals.slice(clock.noted)) {
+    if (before !== null && after !== null && after.B < before.B) clock.sealed = { level: Math.max(clock.sealed?.level ?? -Infinity, before.resources), calls };
+  }
+  clock.noted = seals.length;
+}
+function priced3(clock, { resources }, calls) {
+  const { sealed } = clock;
+  if (sealed !== null && calls <= sealed.calls) return false;
+  const floor = sealed === null ? clock.base : Math.max(sealed.level, clock.base ?? sealed.level);
+  if (floor !== null) clock.unscored += Math.max(0, resources - floor);
+  if (sealed !== null && resources >= sealed.level) clock.sealed = null;
+  clock.base = resources;
+  return true;
+}
+function calibrationDue(held, view, { epoch, calls, seals, innerMode, cwd, anchor, reading, candidates }) {
+  let clock;
+  if (held === null || held === void 0) clock = freshClock(epoch, calls, seals.length);
+  else if (held.epoch !== epoch) clock = freshClock(epoch, 0, 0);
+  else clock = { ...held };
+  noteSeals(clock, seals);
+  const asked = (rule, paused, figures) => {
+    const listed = candidates();
+    return {
+      clock: { ...clock, anchor: calls, judged: calls, extra: 0, unscored: 0, base: null, paused },
+      due: { rule, figures, candidates: listed, tail: listed.length === 0 ? null : scoreTailOf(listed, cwd), anchor }
+    };
+  };
+  const { phase, pauseSeq } = phaseOf(view);
+  if (phase === "paused" || phase === "ready") return clock.paused === pauseSeq ? { clock, due: null } : asked(PAUSE_RULE, pauseSeq);
+  if (calls < clock.judged) {
+    clock.anchor += calls - clock.judged;
+    clock.judged = calls;
+  }
+  const delta = calls - clock.judged;
+  clock.judged = calls;
+  const read = reading();
+  if (read !== null && priced3(clock, read, calls)) {
+    const { B: B2, L, cRatio, mfLocal } = read;
+    const rest = B2 - clock.unscored;
+    if (rest > 0) {
+      const missed = computeFullCarryBurnRate({ L_read: L, B_post: rest, B_rebuild: rest, cRatio }) - computeFullCarryBurnRate({ L_read: L, B_post: B2, B_rebuild: B2, cRatio });
+      clock.extra += delta * missed / walletIntervalFor(mfLocal, BR_AMBER) / BUCKET_SCORE_CLOCK_TOLERANCE;
     }
-    if (fact.walletAlert !== null && !(newest.get(fact.walletAlert.epoch)?.alertSeq > seq)) newest.set(fact.walletAlert.epoch, { alertSeq: seq });
-    if (fact.gateVerdict !== null) verdicts.push({ seq, ...fact.gateVerdict });
   }
-  return { epoch, opened, newest, verdicts };
+  const interval = innerMode ? BUCKET_SCORE_INNER_INTERVAL_CALLS : BUCKET_SCORE_INTERVAL_CALLS;
+  if ((calls - clock.anchor) / interval + clock.extra < 1) return { clock, due: null };
+  return asked(CLOCK_RULE, clock.paused, { interval, anchor: clock.anchor, unscored: clock.unscored, extra: clock.extra, B: read?.B ?? null, L: read?.L ?? null, watermark: clock.sealed?.level ?? null });
 }
-function pendingAlertOf(index) {
-  const { epoch, newest, verdicts } = remindersOf(index);
-  const alert = newest.get(epoch);
-  return alert === void 0 || verdicts.some(({ alertSeq }) => alertSeq === alert.alertSeq) ? null : alert;
-}
-function pauseSeqOf(index, opened) {
-  let pause = null;
-  for (const [, fact] of index) {
-    if (fact.succeeded == null) continue;
-    for (const callSeq of fact.succeeded.callSeqs) {
-      if (callSeq > opened && index.get(callSeq)?.skeletonCall === fact.succeeded.callId && (pause === null || callSeq < pause)) pause = callSeq;
-    }
+var calibrationAttempted = (clock, reading) => ({ ...clock, base: reading()?.resources ?? null });
+var scoreTailOf = (candidates, cwd) => TAIL_TEMPLATE.replace("{candidates}", () => scoreCandidatesText(candidates, { cwd }));
+function scoreReplyOf(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return void 0;
   }
-  return pause;
+  if (parsed === null) return null;
+  if (typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
+  const keys = Object.keys(parsed);
+  const { scores, others } = parsed;
+  const envelope = keys.includes("scores") && keys.every((key) => key === "scores" || key === "others");
+  return envelope && isScoreMap(scores) && (others === void 0 || SCORE_TIERS.includes(others)) ? { scores, others } : void 0;
 }
-function readyAfter(index, pauseSeq) {
-  for (const [seq, fact] of index) {
-    if (seq > pauseSeq && fact.ready != null && fact.succeeded?.callId === fact.ready.callId && fact.succeeded.callSeqs.some((callSeq) => index.get(callSeq)?.prepareCall === fact.ready.callId)) return true;
-  }
-  return false;
+function calibrationSettle(anchor, replyText) {
+  const reply = scoreReplyOf(replyText);
+  if (reply === void 0) return { kind: "invalid" };
+  if (reply === null) return { kind: "unscored" };
+  return { kind: "apply", reply, anchor };
 }
-function handoffPhaseOf(index, nodes) {
-  const { epoch, opened, verdicts } = remindersOf(index);
-  const pauseSeq = pauseSeqOf(index, opened);
-  if (pauseSeq !== null) return { phase: readyAfter(index, pauseSeq) ? "ready" : "paused", pauseSeq };
-  let latest = null;
-  for (const verdict of verdicts) {
-    if (index.get(verdict.alertSeq)?.walletAlert?.epoch === epoch && (latest === null || verdict.seq > latest.seq)) latest = verdict;
-  }
-  if (latest === null || latest.decision !== "HANDOFF") return { phase: "none", pauseSeq: null };
-  const entry = autoEntryOf(index, nodes);
-  if (entry !== null && entry.seq > latest.seq) return { phase: "entered", pauseSeq: null };
-  for (const [seq, fact] of index) {
-    if (seq > latest.seq && fact.autoEntry) return { phase: "none", pauseSeq: null };
-  }
-  return { phase: "judged", pauseSeq: null };
-}
-function beginsAt(index, nodes, at) {
-  if (!index.get(nodes[at]).injection) return at;
-  let from = at - 1;
-  while (from >= 0 && index.get(nodes[from]).injection) from -= 1;
-  return from >= 0 && index.get(nodes[from]).handoffGesture ? from : at;
-}
-function handoffStartOf(index, nodes) {
-  const { opened } = remindersOf(index);
-  const pauseSeq = pauseSeqOf(index, opened);
-  if (pauseSeq === null) return null;
-  const entry = autoEntryOf(index, nodes)?.seq;
-  const beginnings = [];
-  nodes.forEach((seq, at) => {
-    const fact = index.get(seq);
-    if (seq < pauseSeq && (seq === entry || seq > opened && fact.handoffLoad)) beginnings.push({ at, from: beginsAt(index, nodes, at) });
-  });
-  if (beginnings.length > 0) {
-    let { from } = beginnings.at(-1);
-    for (let j = beginnings.length - 2; j >= 0; j -= 1) {
-      if (nodes.slice(beginnings[j].at + 1, from).some((seq) => index.get(seq).userInput)) break;
-      ({ from } = beginnings[j]);
-    }
-    return nodes[from];
-  }
-  const { turn, step } = index.get(pauseSeq).owner;
-  return nodes.find((seq) => seq < pauseSeq && index.get(seq).step?.turn === turn && index.get(seq).step?.step === step) ?? null;
-}
-function nodesBefore(nodes, start) {
-  return start === null ? nodes : nodes.slice(0, nodes.indexOf(start));
+var calibrationBatchOf = (reply, { candidates, held, cwd }) => scoreBatchOf(reply.scores, reply.others, { listed: candidates, held }, { cwd }, realPathOf).batch;
+var calibrationEnabled = (settings) => settings?.bucketScoreCalibration === true || settings?.autoHandoff === true;
+var scoringToolRefusal = (enabled) => enabled ? "Automatic resource scoring is enabled. Skip this scoring step and do not retry. If preparing a handoff, continue with the current resource tiers." : null;
+
+// lib/auto-handoff/compose.js
+function compose(view, { purpose, tail, selection }) {
+  return { purpose, cut: startOf(view), tail, selection };
 }
 
 // dsh/src/session-call.js
@@ -51569,27 +51920,26 @@ function cancelCauseText(cause, fallback) {
   if (!CANCEL_KINDS.includes(cause?.kind)) return fallback(cause);
   return cause.kind === "hook" && typeof cause.reason === "string" ? `hook: ${cause.reason}` : cause.kind;
 }
-async function streamSessionCall({ llm, session, index, selection, tailText, purpose, signal, claimedMessages = [], events, readSession, kit, observer = NO_OBSERVER, carrier = NO_CARRIER, dispatchSignal = signal }) {
+async function streamSessionCall({ llm, session, cut, index, selection, tailText, purpose, signal, claimedMessages = [], events, readSession, kit, observer = NO_OBSERVER, carrier = NO_CARRIER, dispatchSignal = signal }) {
   const { provider, model, reasoningEffort } = selection;
   const chosen = { provider, model, ...reasoningEffort === void 0 ? {} : { reasoningEffort } };
   const tools = session.requestHeader()?.tools;
   const tail = { role: "user", content: [{ type: "text", text: tailText }] };
   const { nodes } = session.surface;
-  const start = handoffStartOf(index, nodes);
   let history;
-  if (start === null) {
+  if (cut === null) {
     history = session.deriveMessages();
   } else {
-    if (events === void 0 && readSession === void 0) throw new Error(`the surface of session ${session.id} stops at a handoff's start, and no event read was given to project it from`);
+    if (events === void 0 && readSession === void 0) throw new Error(`the surface of session ${session.id} is cut before the start of the handoff in its pause, and no event read was given to project the nodes before it from`);
     const bySeq = new Map((events ?? (await readSession(session.id)).events).map((event) => [event.seq, event]));
-    history = nodesBefore(nodes, start).flatMap((seq) => {
+    history = nodesBefore(nodes, cut).flatMap((seq) => {
       const event = bySeq.get(seq);
       if (event === void 0) throw new Error(`the event read of session ${session.id} holds no event ${seq} of its surface`);
       const message = session.deriveEventMessage(event);
       return message === null ? [] : [message];
     });
   }
-  const input = { throughSeq: (start ?? session.seq) - 1, headerSeq: headerSeqIn(index, { latest: true }), tail };
+  const input = { throughSeq: (cut ?? session.seq) - 1, headerSeq: headerSeqIn(index, { latest: true }), tail };
   const options = {
     ...chosen,
     messages: [...history, ...claimedMessages, tail],
@@ -51666,7 +52016,7 @@ function closeCall({ session, recording, purpose, answer, outcome, reason = "", 
   recording.end({ outcome, reason, change });
 }
 function createSessionCall({ llm, kit, monitor, carrier, readSession }) {
-  return async function sessionCall({ session, index, selection, tailText, purpose, signal, claimedMessages = [], events, start = {} }, settle3) {
+  return async function sessionCall({ session, cut, index, selection, tailText, purpose, signal, claimedMessages = [], events, start = {} }, settle3) {
     signal.throwIfAborted();
     const recording = monitor.begin(session, start);
     const settlement = claimedMessages.length === 0 ? new AbortController() : null;
@@ -51677,7 +52027,7 @@ function createSessionCall({ llm, kit, monitor, carrier, readSession }) {
     try {
       let answer;
       try {
-        answer = await streamSessionCall({ llm, session, index, selection, tailText, purpose, signal: callSignal, dispatchSignal: signal, claimedMessages, events, readSession, kit, observer: recording, carrier });
+        answer = await streamSessionCall({ llm, session, cut, index, selection, tailText, purpose, signal: callSignal, dispatchSignal: signal, claimedMessages, events, readSession, kit, observer: recording, carrier });
       } catch (error) {
         recording.failed(error, { cancelled: callSignal.aborted || signal.aborted && error === signal.reason, cancelReason: signal.reason });
         throw error;
@@ -51692,33 +52042,20 @@ function createSessionCall({ llm, kit, monitor, carrier, readSession }) {
     }
   };
 }
+function createAuxCall({ sessionCall, eventFacts, kit }) {
+  return async function auxCall({ session, selection, cut, tail, purpose, signal, claimedMessages, start }, settle3) {
+    const index = eventFacts(session.id);
+    if (index === null) return settle3({ kind: "skipped", reason: `the events of session ${session.id} cannot be indexed` }, null);
+    return sessionCall({ session, index, selection, cut, tailText: tail, purpose, signal, claimedMessages, start }, (call, callSignal) => {
+      const reported = call.usage == null ? {} : { usage: call.usage };
+      const failure5 = callSignal.aborted ? { reason: cancelCauseText(callSignal.reason, kit.errorChain), cancelled: true } : { reason: streamFailureOf(call) };
+      const result = failure5.reason === null ? { kind: "answered", text: call.text, usage: call.usage ?? null } : { kind: "failed", ...failure5, ...reported };
+      return settle3(result, { call, recording: call.recording, signal: callSignal });
+    });
+  };
+}
 
 // dsh/src/bucket-score.js
-var BUCKET_SCORE_INTERVAL_CALLS = 20;
-var BUCKET_SCORE_INNER_INTERVAL_CALLS = 40;
-var BUCKET_SCORE_CLOCK_TOLERANCE = 0.1;
-var TAIL_TEMPLATE = `Scoring checkpoint. Do not continue the work and call no tool: decide from this conversation which tier each resource listed below needs.
-
-When this conversation is compacted, each resource listed below stays in the compacted context at the tier you give it. Give each resource the tier that holds what the user's line of work will read of it in any of its remaining steps, its later stages included, not only the step at hand; a brief, plan or spec in this conversation names what those stages will open. N is for a resource that line of work will not open again. That line of work is the one the user's requests are on: a request reported done stays part of it until the user turns to other work, since the user's check, correction or next stage of it reads what it read. Waiting for a report, running a verification or any other passing step is part of it, never a goal of its own.
-
-{candidates}
-
-Reply with one JSON object, as plain text and nothing else, with no code fence, whose keys are "scores" and, optionally, "others", and no other. The list above is every resource the context holds now; one it does not show is already out and takes no tier. "scores" gives the tier of each resource you set under its key copied from its line above, once each. "others" is one of ${SCORE_TIERS.join(", ")}: every listed resource "scores" leaves out is set to it, and a resource "scores" names keeps the tier you gave it; without "others", the resources "scores" leaves out keep the tier they count at now. A skill is kept whole or not at all: any tier but A, named or taken from "others", leaves it out. To keep one file at S and one skill whole while every other resource is set to N, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}, "others": "N"}; to move those two alone, reply {"scores": {"lib/a.js": "S", "skill:tdd": "A"}}. When you cannot tell which resources the line of work needs, reply the JSON value null and nothing is changed.`;
-var scoreTailOf = (candidates, cwd) => TAIL_TEMPLATE.replace("{candidates}", () => scoreCandidatesText(candidates, { cwd }));
-function scoreReplyOf(text) {
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return void 0;
-  }
-  if (parsed === null) return null;
-  if (typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
-  const keys = Object.keys(parsed);
-  const { scores, others } = parsed;
-  const envelope = keys.includes("scores") && keys.every((key) => key === "scores" || key === "others");
-  return envelope && isScoreMap(scores) && (others === void 0 || SCORE_TIERS.includes(others)) ? { scores, others } : void 0;
-}
 var DIAGNOSTIC_WORDS = { unchanged: "unchanged", unscored: "unscored", invalid: "invalid reply", cancelled: "cancelled" };
 var diagnosticOf = ({ outcome, reason }) => DIAGNOSTIC_WORDS[outcome] ?? `${outcome === "rejected" ? "refused whole" : "failed"}: ${reason}`;
 var finiteOrNull = (value) => Number.isFinite(value) ? value : null;
@@ -51733,92 +52070,35 @@ var changeOf = (before, after) => ({
   resources: { before: before.resources, after: after.resources },
   u: { before: before.u, after: after.u }
 });
-var PAUSE_RULE = "pause";
-var CLOCK_RULE = "clock";
-function clockReadingOf(watcher) {
-  const { L, cRatio, rateLamp } = watcher.getStatus();
-  const { bDefault, dead } = watcher.getBucketData();
-  const usable = [L, bDefault, dead, cRatio].every(Number.isFinite) && bDefault > 0 && bDefault >= dead && cRatio > 0;
-  return usable ? { B: bDefault, resources: bDefault - dead, L, cRatio, mfLocal: rateLamp.mfLocal } : null;
-}
-var freshState = (epoch, calls, noted) => ({ epoch, anchor: calls, judged: calls, extra: 0, unscored: 0, base: null, paused: null, noted, sealed: null });
-function createBucketScore({ enabled, innerModeOn, progressOf, eventFacts, sessionCall, kit, publish }) {
-  const states = /* @__PURE__ */ new WeakMap();
-  const intervalOf = (sessionId) => innerModeOn(sessionId) ? BUCKET_SCORE_INNER_INTERVAL_CALLS : BUCKET_SCORE_INTERVAL_CALLS;
-  function noteSeals(state, seals) {
-    for (const { calls, before, after } of seals.slice(state.noted)) {
-      if (before !== null && after !== null && after.B < before.B) state.sealed = { level: Math.max(state.sealed?.level ?? -Infinity, before.resources), calls };
-    }
-    state.noted = seals.length;
-  }
-  function priced3(state, { resources }, calls) {
-    const { sealed } = state;
-    if (sealed !== null && calls <= sealed.calls) return false;
-    const floor = sealed === null ? state.base : Math.max(sealed.level, state.base ?? sealed.level);
-    if (floor !== null) state.unscored += Math.max(0, resources - floor);
-    if (sealed !== null && resources >= sealed.level) state.sealed = null;
-    state.base = resources;
-    return true;
-  }
-  function judge(session) {
-    const read = progressOf(session.id);
-    if (read === null) return null;
-    const { watcher, epoch, calls, seals } = read;
-    let state = states.get(watcher);
-    if (state === void 0 || state.epoch !== epoch) {
-      state = state === void 0 ? freshState(epoch, calls, seals.length) : freshState(epoch, 0, 0);
-      states.set(watcher, state);
-    }
-    noteSeals(state, seals);
-    const { phase, pauseSeq } = handoffPhaseOf(eventFacts(session.id), session.surface.nodes);
-    if (phase === "paused" || phase === "ready") return state.paused === pauseSeq ? null : started(state, read, PAUSE_RULE, pauseSeq);
-    const delta = calls - state.judged;
-    state.judged = calls;
-    const reading = clockReadingOf(watcher);
-    if (reading !== null && priced3(state, reading, calls)) {
-      const { B: B2, L, cRatio, mfLocal } = reading;
-      const held = B2 - state.unscored;
-      if (held > 0) {
-        const missed = computeFullCarryBurnRate({ L_read: L, B_post: held, B_rebuild: held, cRatio }) - computeFullCarryBurnRate({ L_read: L, B_post: B2, B_rebuild: B2, cRatio });
-        state.extra += delta * missed / walletIntervalFor(mfLocal, BR_AMBER) / BUCKET_SCORE_CLOCK_TOLERANCE;
-      }
-    }
-    const interval = intervalOf(session.id);
-    if ((calls - state.anchor) / interval + state.extra < 1) return null;
-    const clock = { interval, anchor: state.anchor, unscored: state.unscored, extra: state.extra, B: reading?.B ?? null, L: reading?.L ?? null, watermark: state.sealed?.level ?? null };
-    return started(state, read, CLOCK_RULE, state.paused, clock);
-  }
-  function started(state, { watcher, epoch, calls }, rule, pauseSeq = state.paused, clock) {
-    Object.assign(state, { anchor: calls, judged: calls, extra: 0, unscored: 0, base: null, paused: pauseSeq });
-    return { state, rule, watcher, epoch, calls, clock };
-  }
-  function attempt({ rule, clock, watcher, epoch, calls, session, signal, modelSelection, claimedMessages }) {
-    const candidates = watcher.scoreChoices().listed;
-    if (candidates.length === 0) return null;
+var STALE_REASON = "the calibration no longer belongs to the open context epoch";
+function createBucketScore({ enabled, innerModeOn, progressOf, handoffView, auxCall, kit, publish }) {
+  const clocks = /* @__PURE__ */ new WeakMap();
+  function attempt({ due, watcher, calls, session, handoff, signal, modelSelection, claimedMessages }) {
+    const { rule, figures, candidates, tail: asked, anchor } = due;
+    if (asked === null) return null;
     const { cwd } = session.header;
-    return sessionCall({
+    const { cut, tail, purpose, selection } = compose(handoff, { purpose: BUCKET_SCORE_PURPOSE, tail: asked, selection: modelSelection });
+    return auxCall({
       session,
-      index: eventFacts(session.id),
-      selection: modelSelection,
-      tailText: scoreTailOf(candidates, cwd),
-      purpose: BUCKET_SCORE_PURPOSE,
+      selection,
+      cut,
+      tail,
+      purpose,
       signal,
       claimedMessages,
-      start: { score: clock === void 0 ? { calls, rule } : { calls, rule, clock } }
-    }, (call, callSignal) => {
-      const { usage, recording } = call;
+      start: { score: figures === void 0 ? { calls, rule } : { calls, rule, clock: figures } }
+    }, (result, native) => {
+      if (result.kind === "skipped") return null;
+      const { call, recording } = native;
+      const usage = result.usage ?? null;
       const closed = (end) => {
         closeCall({ session, recording, purpose: BUCKET_SCORE_PURPOSE, answer: call, ...end });
         return { ...end, usage };
       };
-      if (callSignal.aborted) return closed({ outcome: "cancelled", reason: cancelCauseText(callSignal.reason, kit.errorChain) });
-      const failure5 = streamFailureOf(call);
-      if (failure5 !== null) return closed({ outcome: "failed", reason: failure5 });
-      const reply = scoreReplyOf(call.text);
-      if (reply === void 0) return closed({ outcome: "invalid" });
-      if (reply === null) return closed({ outcome: "unscored" });
-      const live2 = progressOf(session.id);
-      if (live2?.watcher !== watcher || live2.epoch !== epoch) return closed({ outcome: "failed", reason: "the calibration no longer belongs to the open context epoch" });
+      if (result.kind === "failed") return closed({ outcome: result.cancelled ? "cancelled" : "failed", reason: result.reason });
+      const settled = calibrationSettle(anchor, result.text);
+      if (settled.kind !== "apply") return closed({ outcome: settled.kind });
+      if (progressOf(session.id)?.watcher !== watcher) return closed({ outcome: "failed", reason: STALE_REASON });
       const read = () => {
         try {
           return readingOf(watcher);
@@ -51831,7 +52111,8 @@ function createBucketScore({ enabled, innerModeOn, progressOf, eventFacts, sessi
       let change;
       try {
         const before = read();
-        applied = watcher.applyScores(scoreBatchOf(reply.scores, reply.others, { listed: candidates, held: watcher.scoreCandidates() }, { cwd }, realPathOf).batch);
+        applied = watcher.applyCalibration(calibrationBatchOf(settled.reply, { candidates, held: watcher.scoreCandidates(), cwd }), settled.anchor);
+        if (applied.stale) return closed({ outcome: "failed", reason: STALE_REASON });
         const after = applied.changed && before !== null ? read() : null;
         if (after !== null) change = changeOf(before, after);
       } catch (error) {
@@ -51846,10 +52127,36 @@ function createBucketScore({ enabled, innerModeOn, progressOf, eventFacts, sessi
   async function run({ session, signal, modelSelection, claimedMessages = [] }) {
     let outcome = null;
     try {
-      const owed = judge(session);
-      if (owed === null) return;
-      outcome = await attempt({ ...owed, session, signal, modelSelection, claimedMessages });
-      owed.state.base = clockReadingOf(owed.watcher)?.resources ?? null;
+      const handoff = handoffView(session);
+      if (handoff === null) return;
+      const read = progressOf(session.id);
+      if (read === null) return;
+      const { watcher, epoch, calls, seals } = read;
+      const reading = () => clockReadingOf(watcher);
+      let candidateError = null;
+      const judged = calibrationDue(clocks.get(watcher), handoff, {
+        epoch,
+        calls,
+        seals,
+        innerMode: innerModeOn(session.id),
+        cwd: session.header.cwd,
+        anchor: watcher.epochAnchor(),
+        reading,
+        candidates: () => {
+          try {
+            return watcher.scoreChoices().listed;
+          } catch (error) {
+            candidateError = error;
+            return [];
+          }
+        }
+      });
+      clocks.set(watcher, judged.clock);
+      if (candidateError !== null) throw candidateError;
+      if (judged.due === null) return;
+      outcome = await attempt({ due: judged.due, watcher, calls, session, handoff, signal, modelSelection, claimedMessages });
+      const latest = clocks.get(watcher);
+      if (latest.epoch === epoch) clocks.set(watcher, calibrationAttempted(latest, reading));
     } catch (error) {
       outcome = { outcome: "failed", reason: kit.errorChain(error), usage: null };
     }
@@ -51863,18 +52170,6 @@ function createBucketScore({ enabled, innerModeOn, progressOf, eventFacts, sessi
     return decision;
   };
   return listener;
-}
-
-// lib/handoff-discovery.js
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
-function formatAge(createdAt) {
-  const diffMs = Math.max(0, Date.now() - createdAt);
-  const mins = Math.floor(diffMs / 6e4);
-  if (mins < 60) return `${mins} min ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
 }
 
 // dsh/src/rpc.js
@@ -51908,14 +52203,12 @@ function createRpcHandler({
   carrierCache = () => null,
   grammarSwitch = () => null
 }) {
-  const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
-  function pricing({ cacheTtl }, model) {
-    return pricingResponse({
-      model,
-      saved: loadPricingOverride(model),
-      policy: modelPolicyFor(model, cacheTtl),
-      cacheTtl
-    });
+  const dialogueProjection = createDshDialogueProjection();
+  function pricing({ cacheTtl }, model, sessionId) {
+    return {
+      ...pricingResponse({ model, saved: loadPricingOverride(model), policy: modelPolicyFor(model, cacheTtl), cacheTtl }),
+      session_id: sessionId
+    };
   }
   function atEpochModel(entry, answer) {
     const model = entry.watcher.getEpochModel() ?? "";
@@ -51927,11 +52220,11 @@ function createRpcHandler({
       publish(sessionId);
     }
   }
-  function writePricing(entry, write) {
+  function writePricing(entry, sessionId, write) {
     return atEpochModel(entry, (model) => {
       write(model);
       refreshLive();
-      return live(pricing(entry, model));
+      return live(pricing(entry, model, sessionId));
     });
   }
   const endpoints = {
@@ -51976,26 +52269,19 @@ function createRpcHandler({
       if (scenario.rejected) return failure("invalid_scores", scoreRejection(scenario.rejected).message);
       return live({ scenario });
     },
-    pricing: (entry) => atEpochModel(entry, (model) => live(pricing(entry, model))),
-    "pricing/save": (entry, { readPrice, writePrice, presetId }) => {
+    pricing: (entry, { sessionId }) => atEpochModel(entry, (model) => live(pricing(entry, model, sessionId))),
+    "pricing/save": (entry, { sessionId, readPrice, writePrice, presetId }) => {
       try {
         validatePricingInput({ readPrice, writePrice });
       } catch (error) {
         return failure("invalid_input", error.message);
       }
-      return writePricing(entry, (model) => savePricingOverride(model, { readPrice, writePrice, presetId: sanitizePresetId(presetId) }));
+      return writePricing(entry, sessionId, (model) => savePricingOverride(model, { readPrice, writePrice, presetId: sanitizePresetId(presetId) }));
     },
-    "pricing/delete": (entry) => writePricing(entry, deletePricingOverride),
+    "pricing/delete": (entry, { sessionId }) => writePricing(entry, sessionId, deletePricingOverride),
     // A Store failure rejects the call, which the carrier answers as a transport failure; no empty catalog stands in for it.
-    // The Host shapes each item's age, since the Client imports no `lib/`.
-    "handoff/list": ({ watcher }) => live({
-      items: watcher.listHandoffCandidates().map(({ loadToken, createdAt, nextTask, deliveredAt }) => ({
-        loadToken,
-        age: formatAge(createdAt),
-        nextTask,
-        deliveredAt
-      }))
-    })
+    // Each item carries its age as text, since the Client imports no `lib/`.
+    "handoff/list": ({ watcher }) => live({ items: watcher.listHandoffCandidates() })
   };
   const modeEndpoints = {
     "inner-mode": async ({ sessionId }) => {
@@ -52508,6 +52794,67 @@ function createSignalHub() {
   };
 }
 
+// dsh/src/capability.js
+var dshRuntimeOf = (workingDirectory) => ({ continue: workingDirectory === void 0 ? CONTINUE.NONE : CONTINUE.AUTO });
+
+// lib/model-tool-words.js
+var WATCHER_STATUS_WORDS = Object.freeze({
+  tool: "Report whether the Session Watcher is running, the dashboard URL where the host serves one, and one session's current reading: lamp, phase (the wallet clock's), br, u, gEma (smoothed context growth, tokens per call), L, B, model and alert."
+});
+var BUCKET_SUMMARY_WORDS = Object.freeze({
+  tool: "List what the session's current context holds: each file and skill with its token size, beside the session id and the segment."
+});
+var SCORE_CANDIDATES_WORDS = Object.freeze({
+  tool: "List the resources the session holds and the tier each counts at."
+});
+var APPLY_SCORES_WORDS = {
+  tool: "Set the tier each resource counts at toward the context a restart rebuilds, which is also what a handoff keeps of it; get_score_candidates lists the resources and the tiers.",
+  scores: `{ "<key>": ${quotedTiers(" | ")} } for each resource to set; a key is the text of a get_score_candidates line before its bracketed tier, or a file's whole path`,
+  others: `${quotedTiers(" | ")}: the tier of every resource scores leaves out, a skill left out under any of them but A; omit to leave them unchanged`
+};
+var ARRAY_WORDS = "Keywords mark what this segment settled that a later session may need again and no file holds: a figure found, a standard or property set, a direction rejected, a term coined, a verbal authorization. Leave out commits, files, plans and progress. Pass none when nothing qualifies. Earlier handoffs' keywords carry over on their own; pass only new topics and new literals. A rejected literal may be resubmitted with the load_token, or left out.";
+var TOPIC_WORDS = "The matter its literals settle, named in words that read without this conversation; or a topic as the load page or history_topics prints it, to add to it.";
+var LITERALS_WORDS = "Short strings copied exactly as the conversation printed them, distinctive enough to turn up only where it was settled: a figure, a term, the user's own phrase, the decisive fragment of an error.";
+var KEYWORDS_WORDS = Object.freeze({
+  keywords: `${ARRAY_WORDS} Pass an array of { topic, literals } objects. topic: ${TOPIC_WORDS} literals: an array of strings. ${LITERALS_WORDS}`
+});
+var PREPARE_HANDOFF_WORDS = Object.freeze({
+  tool: "Store a handoff of the current work before the context reset the host offers. It keeps the files and skills the tiers set by apply_scores give, and returns the load token the next segment restores it by.",
+  load_token: "Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one.",
+  summary: "Structured summary of the current work state",
+  next_task: `The task the handoff carries on, in one line, such as the user's request under way; handoffs are listed and found by it. On a revision "" clears it`,
+  keywords: KEYWORDS_WORDS.keywords
+});
+var TURN_SKELETON_WORDS = Object.freeze({
+  tool: "Write the current context epoch to a skeleton file and a notes file with one `## NOTE[T]` heading per block to fill, and return both paths, the snapshot id to submit against, and the protocol for filling them."
+});
+var SUBMIT_TURN_NOTES_WORDS = Object.freeze({
+  tool: "Commit the notes file the latest get_turn_skeleton wrote. Session Watcher locates that file itself, so no note text crosses the wire. All-or-nothing: every NOTE section must hold a note \u2014 in the notes file or stored by an earlier submission \u2014 and the snapshot must still be current.",
+  snapshot_id: "snapshot_id from get_turn_skeleton"
+});
+var HISTORY_RANGE_WORDS = "`S{k}` a whole session of the lineage, `S{k}:{n}` one log row, `S{k}:{a}-{b}` rows a through b; the two ends may sit in different sessions, as in `S2:880-S6:4063` or `S2-S6`. Every address a history tool prints can be passed here as it is. Omit it to cover the whole lineage.";
+var HISTORY_NOTES_WORDS = Object.freeze({
+  tool: "Read the notes of the history behind the loaded handoff. A block is a stretch of one session's log: the user's messages in it and a note of what the assistant did there. Without a range it reads the newest blocks."
+});
+var HISTORY_GREP_WORDS = Object.freeze({
+  tool: "Find rows of the log and the notes behind the loaded handoff by literal text, as grep -F -i -n would.",
+  q: "Literals to find; a row holding any of them is a hit. Give several short fragments you are sure the log holds word for word rather than one long phrase."
+});
+var HISTORY_LOCATE_WORDS = Object.freeze({
+  tool: "Find the blocks whose notes, user messages or touched paths mention what you remember, when the exact wording is unknown. The blocks holding the most of them come back.",
+  q: "Words or short fragments you remember; a block need not hold all of them."
+});
+var HISTORY_TOPICS_WORDS = Object.freeze({
+  tool: "Find what earlier sessions of this project settled, by topic: list the titles a query matches or a folder holds, or read the rows a topic was settled in.",
+  folder: "A line ending in / as the load page or history_topics prints it.",
+  query: "Words of the matter you look for; topics whose title or literals hold them come back, best match first.",
+  topic: "A title as the load page or history_topics prints it; returns the rows it was settled in, newest first."
+});
+var LINEAGE_HEADLINES_WORDS = Object.freeze({
+  tool: "Read the headlines of chosen sessions of the lineage behind the handoff loaded into this session, such as an omitted run of the load reply's lineage. Returns one entry per chosen lineage member, oldest to newest.",
+  k: 'Positions in the lineage, as numbers and closed ranges separated by commas, such as "3", "2-5" or "1,4-6". Each number is the k of an S{k} label and must name a session that has a headline.'
+});
+
 // lib/request-price.js
 function requestCostOf(usage, ratio) {
   const { input, cacheRead, cacheWrite } = usage ?? {};
@@ -52536,10 +52883,6 @@ function reuseTable({ L, g, cRatio, dead, rows, cacheTtl }) {
 }
 
 // lib/history-locate.js
-var HISTORY_LOCATE_WORDS = Object.freeze({
-  tool: "Find the blocks whose notes, user messages or touched paths mention what you remember, when the exact wording is unknown. The blocks holding the most of them come back.",
-  q: "Words or short fragments you remember; a block need not hold all of them."
-});
 var facesOf = (record) => [record.note, record.uText, record.searchTerms].filter((face) => typeof face === "string" && face !== "").map(foldAscii);
 async function locateHistory({
   store,
@@ -52731,6 +53074,8 @@ var TEXT_OUTPUT = {
   schema: { type: "string" },
   render: (_args, value) => [{ type: "text", text: value }]
 };
+var STATUS_TARGET = "Name from list_agents or Session ID. Omit for the current session.";
+var REUSE_GUIDANCE = "For subagent reuse, use get_bucket_summary to estimate the share of reuse.bucketTokens the task needs. Continue if reuse.continueAtShare is true at that share; otherwise start fresh. For a minor fix within 5 calls, you may continue regardless.";
 function assertRange(range) {
   if (range !== void 0 && parseHistoryRange(range) === null) throw new Error(INVALID_RANGE_MESSAGE);
 }
@@ -52742,7 +53087,7 @@ function assertLiterals(q) {
   if (queryLiteralsOf(q) === null) throw new Error(HISTORY_QUERY_MESSAGE);
 }
 var lossless = (value) => JSON.parse(JSON.stringify(value));
-function createHandoffDelivery({ table, store, sessionTitle = () => void 0 }) {
+function deliveryParts({ store, sessionTitle }) {
   const recovery = createDshTurnRecovery();
   function retitle(session, handoffId) {
     try {
@@ -52754,23 +53099,45 @@ function createHandoffDelivery({ table, store, sessionTitle = () => void 0 }) {
       writeDiagnostic(session.id, titleRenameFailed(error));
     }
   }
-  async function payloadOf2({ watcher, dialogueSource, dialogueProjection }, session, { load_token }) {
-    const delivered = await watcher.deliverHandoff(load_token ? { loadToken: String(load_token) } : {});
+  const enriched = ({ dialogueSource, dialogueProjection }, core) => loadedHandoffPayload(core, {
+    store,
+    historyNotesBuilder: buildLoadPage,
+    dialogueSource,
+    dialogueProjection,
+    notice: recovery.notice
+  });
+  return { retitle, enriched };
+}
+function createHandoffDelivery({ table, store, sessionTitle = () => void 0 }) {
+  const { retitle, enriched } = deliveryParts({ store, sessionTitle });
+  async function payloadOf2(entry, session, { load_token }) {
+    const delivered = await entry.watcher.deliverHandoff(load_token ? { loadToken: String(load_token) } : {});
     if (delivered.ok === false) return { error: delivered.error, retryable: delivered.retryable === true };
     if (!delivered.found) return delivered;
     retitle(session, delivered.handoff_id);
-    return loadedHandoffPayload(delivered, {
-      store,
-      historyNotesBuilder: buildLoadPage,
-      dialogueSource,
-      dialogueProjection,
-      notice: recovery.notice
-    });
+    return enriched(entry, delivered);
   }
   return async ({ agent, signal, args }) => {
     const { session } = agent;
     const entry = await table.waitLive(session.id, signal);
     return lossless(withLoadRecovery(await payloadOf2(entry, session, args)));
+  };
+}
+function createHandoffStaging({ table, store, sessionTitle = () => void 0 }) {
+  const { retitle, enriched } = deliveryParts({ store, sessionTitle });
+  return {
+    async stage({ agent, signal, args }) {
+      const entry = await table.waitLive(agent.session.id, signal);
+      const staged = entry.watcher.stageHandoff({ loadToken: String(args.load_token) });
+      return lossless(withLoadRecovery(staged.found ? await enriched(entry, staged) : staged));
+    },
+    async commit({ agent, signal, args, revision }) {
+      const { session } = agent;
+      const { watcher } = await table.waitLive(session.id, signal);
+      const delivered = watcher.commitHandoff({ loadToken: String(args.load_token), revision });
+      if (delivered.found) retitle(session, delivered.handoff_id);
+      return delivered;
+    }
   };
 }
 function createTools({
@@ -52780,12 +53147,12 @@ function createTools({
   publish = () => {
   },
   resolvePersisted = async () => null,
+  resolveAgentName = () => void 0,
   bucketScoreEnabled = () => false
 }) {
   const assertScoringAvailable = () => {
-    if (bucketScoreEnabled()) {
-      throw new Error("Automatic resource scoring is enabled. Skip this scoring step and do not retry. If preparing a handoff, continue with the current resource tiers.");
-    }
+    const refusal = scoringToolRefusal(bucketScoreEnabled());
+    if (refusal !== null) throw new Error(refusal);
   };
   const tool = ({ name: name2, description, parameters = {}, output = OUTPUT, check = () => {
   }, run }) => defineTool2({
@@ -52800,17 +53167,14 @@ function createTools({
       return lossless(await run(args, { ...entry, sessionId, session: exec.agent.session }));
     }
   });
-  const heldBeforePause = async ({ sessionId, session }) => {
-    const { pauseSeq } = handoffPhaseOf(table.eventFacts(sessionId), session.surface.nodes);
-    if (pauseSeq === null) return null;
-    const view = await table.surfaceBefore(sessionId, pauseSeq);
-    if (view === null) throw new Error(`session ${sessionId} has no entry to read what it held before the pause`);
-    return view;
-  };
+  const observed = async (id, signal) => table.get(id).state !== "unobserved" || await resolvePersisted(id, signal) !== null;
   const targetWatcher = async (sessionId, exec) => {
-    const target = sessionId ?? exec.agent.session.id;
-    if (sessionId !== void 0 && table.get(sessionId).state === "unobserved" && await resolvePersisted(sessionId, exec.signal) === null) {
-      throw new Error(`session ${sessionId} is neither running nor persisted on this host`);
+    let target = sessionId ?? exec.agent.session.id;
+    if (sessionId !== void 0 && !await observed(sessionId, exec.signal)) {
+      target = await resolveAgentName(exec.agent, sessionId, exec.signal);
+      if (target === void 0 || target === sessionId || !await observed(target, exec.signal)) {
+        throw new Error(`session ${sessionId} is neither running nor persisted on this host`);
+      }
     }
     const { watcher, cwd } = await table.waitLive(target, exec.signal);
     return { target, watcher, cwd };
@@ -52825,9 +53189,9 @@ function createTools({
   return [
     defineTool2({
       name: "watcher_status",
-      description: "Report whether the Session Watcher is running, the dashboard URL where the host serves one, and one session's current reading: lamp, phase (the wallet clock's), br, u, gEma (smoothed context growth, tokens per call), L, B, model and alert.",
+      description: WATCHER_STATUS_WORDS.tool,
       parameters: {
-        sessionId: { type: "string", description: "Session to read. Defaults to the calling session; any session this host has run or persisted is readable, and one that has ended is reconstructed first. Before continuing a subagent, read it by its agent id: estimate the share of reuse.bucketTokens the next task needs from get_bucket_summary on the same id, and continue the subagent where reuse.continueAtShare at that share is true, else start a fresh one; a minor fix within 5 calls may continue it either way." }
+        sessionId: { type: "string", description: `${STATUS_TARGET} ${REUSE_GUIDANCE}` }
       },
       output: OUTPUT,
       async execute({ sessionId }, exec) {
@@ -52842,9 +53206,9 @@ function createTools({
     }),
     defineTool2({
       name: "get_bucket_summary",
-      description: "List what the session's current context holds: each file and skill with its token size, beside the session id and the segment.",
+      description: BUCKET_SUMMARY_WORDS.tool,
       parameters: {
-        sessionId: { type: "string", description: "Session to read. Defaults to the calling session; any session this host has run or persisted is readable, and one that has ended is reconstructed first." }
+        sessionId: { type: "string", description: STATUS_TARGET }
       },
       output: TEXT_OUTPUT,
       async execute({ sessionId }, exec) {
@@ -52854,7 +53218,7 @@ function createTools({
     }),
     tool({
       name: "get_score_candidates",
-      description: "List the resources the session holds and the tier each counts at.",
+      description: SCORE_CANDIDATES_WORDS.tool,
       output: TEXT_OUTPUT,
       check: assertScoringAvailable,
       run: (_args, { watcher, cwd }) => {
@@ -52881,13 +53245,13 @@ function createTools({
     }),
     tool({
       name: "prepare_handoff",
-      description: "Store a handoff of the current work before the context reset the host offers. It keeps the files and skills the tiers set by apply_scores give, and returns the load token the next segment restores it by.",
+      description: PREPARE_HANDOFF_WORDS.tool,
       parameters: {
-        load_token: { type: "string", description: "Token of a handoff to revise. Its kept files and skills are always taken afresh from the current tiers, so the token alone is a complete call after a rescore; summary and next_task change only where passed. An undelivered handoff keeps its token; a delivered one is immutable, so the revision is a new handoff under a new token. Omit to create one." },
-        summary: { type: "string", description: "Structured summary of the current work state" },
-        next_task: { type: "string", description: `The task the handoff carries on, in one line, such as the user's request under way; handoffs are listed and found by it. On a revision "" clears it` },
+        load_token: { type: "string", description: PREPARE_HANDOFF_WORDS.load_token },
+        summary: { type: "string", description: PREPARE_HANDOFF_WORDS.summary },
+        next_task: { type: "string", description: PREPARE_HANDOFF_WORDS.next_task },
         // Open: a value the registry's check refused would fail the whole call, where the watcher refuses what has no shape item by item.
-        keywords: { type: "json", description: KEYWORDS_WORDS.keywords }
+        keywords: { type: "json", description: PREPARE_HANDOFF_WORDS.keywords }
       },
       // The registry's schema does not bound the names, so a call naming one this tool no longer takes is refused here, as data.
       run: async (args, entry) => {
@@ -52898,20 +53262,20 @@ function createTools({
           nextTask: args.next_task,
           loadToken: args.load_token,
           keywords: args.keywords,
-          held: await heldBeforePause(entry)
+          checkpoint: entry.session
         });
       }
     }),
     tool({
       name: "get_turn_skeleton",
-      description: "Write the current context epoch to a skeleton file and a notes file with one `## NOTE[T]` heading per block to fill, and return both paths, the snapshot id to submit against, and the protocol for filling them.",
+      description: TURN_SKELETON_WORDS.tool,
       run: (_args, entry) => entry.watcher.getTurnSkeleton()
     }),
     tool({
       name: "submit_turn_notes",
-      description: "Commit the notes file the latest get_turn_skeleton wrote. Session Watcher locates that file itself, so no note text crosses the wire. All-or-nothing: every NOTE section must hold a note \u2014 in the notes file or stored by an earlier submission \u2014 and the snapshot must still be current.",
+      description: SUBMIT_TURN_NOTES_WORDS.tool,
       parameters: {
-        snapshot_id: { type: "string", required: true, description: "snapshot_id from get_turn_skeleton" }
+        snapshot_id: { type: "string", required: true, description: SUBMIT_TURN_NOTES_WORDS.snapshot_id }
       },
       run: ({ snapshot_id }, entry) => entry.watcher.submitTurnNotes({ snapshot_id })
     }),
@@ -52964,9 +53328,9 @@ function createTools({
     }),
     tool({
       name: "lineage_headlines",
-      description: "Read the headlines of chosen sessions of the lineage behind the handoff loaded into this session, such as an omitted run of the load reply's lineage. Returns one entry per chosen lineage member, oldest to newest.",
+      description: LINEAGE_HEADLINES_WORDS.tool,
       parameters: {
-        k: { type: "string", required: true, description: 'Positions in the lineage, as numbers and closed ranges separated by commas, such as "3", "2-5" or "1,4-6". Each number is the k of an S{k} label and must name a session that has a headline.' }
+        k: { type: "string", required: true, description: LINEAGE_HEADLINES_WORDS.k }
       },
       check: ({ k }) => assertPositions(k),
       run: (args, entry) => turnReads(entry).lineageHeadlines(args)
@@ -52977,50 +53341,174 @@ function createTools({
 // dsh/src/continue.js
 import { randomUUID as randomUUID2 } from "node:crypto";
 
+// lib/auto-handoff/delivery.js
+async function continueAtStop({ order, token, signal, enabled, load: load2, stillReady, commit, continueInto: continueInto2, bound, followup }) {
+  if (order !== "commit-first" && order !== "switch-first") throw new TypeError(`unknown delivery order: ${order}`);
+  const loaded = await load2({ token, signal });
+  if (signal.aborted) return { kind: "cancelled" };
+  if (loaded.failed) return { kind: "failed", reason: loaded.failed.reason };
+  if (!enabled()) return { kind: "off" };
+  if (!stillReady({ token })) return { kind: "unready" };
+  let outcome;
+  if (order === "commit-first") {
+    const delivery = await commit({ token, revision: loaded.revision });
+    if (delivery.failed) return { kind: "failed", reason: delivery.failed.reason };
+    outcome = await continueInto2({ token });
+    if (outcome.kind !== "continued") return outcome;
+  } else {
+    outcome = await continueInto2({ token, messages: loaded.messages });
+    if (outcome.kind !== "continued") return outcome;
+    const { sessionId } = outcome;
+    const binding = await bound({ token, sessionId });
+    if (binding.failed) return { kind: "partial", sessionId, reason: binding.failed.reason };
+    const delivery = await commit({ token, revision: loaded.revision, sessionId });
+    if (delivery.failed) return { kind: "partial", sessionId, reason: delivery.failed.reason };
+  }
+  await followup([...loaded.messages, loaded.tail]);
+  return outcome;
+}
+var CONTINUE_REFUSAL = Object.freeze({ NO_HANDOFF: "no-handoff", STALE_HANDOFF: "stale-handoff" });
+var CONTINUE_REFUSAL_TEXT = Object.freeze({
+  [CONTINUE_REFUSAL.NO_HANDOFF]: "No handoff has been prepared in this session. Run the sw-handoff skill first.",
+  [CONTINUE_REFUSAL.STALE_HANDOFF]: "The last handoff was prepared before the session's latest context reset. Run the sw-handoff skill again."
+});
+function continuableOf(handoff, segment) {
+  if (handoff === null) return { refusal: CONTINUE_REFUSAL.NO_HANDOFF };
+  if (handoff.segment !== segment) return { refusal: CONTINUE_REFUSAL.STALE_HANDOFF };
+  return { token: handoff.loadToken };
+}
+
+// dsh/src/handoff-text.js
+var COMMAND_CHECKPOINT_LEAD = "[Session Watcher] Context cleared by /sw-continue. Handoff token: ";
+var AUTO_CHECKPOINT_LEAD = "[Session Watcher] Context cleared for automatic handoff. Handoff token: ";
+var checkpointText = (token, { automatic = false } = {}) => `${automatic ? AUTO_CHECKPOINT_LEAD : COMMAND_CHECKPOINT_LEAD}${token}`;
+function checkpointTokenOf(text) {
+  if (typeof text !== "string") return null;
+  const lead = [COMMAND_CHECKPOINT_LEAD, AUTO_CHECKPOINT_LEAD].find((each) => text.startsWith(each));
+  if (lead === void 0) return null;
+  return text.slice(lead.length) || null;
+}
+
 // dsh/src/load.js
 import { randomUUID } from "node:crypto";
+
+// lib/auto-handoff/load-plan.js
+var NO_LINES = "no line ranges kept; read it when a step needs it";
+var NO_FILE = "no regular file at this path";
+var PAST_END = "past-end";
+var LOAD_COMMAND_DESCRIPTION = "Load a handoff into the session";
+var loadedSummaryOf = (token, { reads, files, skipped }) => `Loaded handoff ${token}: ${reads} reads over ${files} files, ${skipped} skipped.`;
+var loadRuleOf = (keptFiles) => keptFiles ? "Do not load the handoff or read those lines again; where a file's text says part of a range was cut, read the rest as it says." : "Do not load the handoff again.";
+var NOT_FRESH = "/sw-load runs only in a new session; this one has already started a turn. Open a new session of this workspace and run it there.";
+function freshRefusalOf({ turnOpen, turnsBegun }) {
+  return turnOpen || turnsBegun ? NOT_FRESH : null;
+}
+function discoveryRefusalOf({ found, error, ambiguous, candidates }, token) {
+  if (error !== void 0) return `Loading failed: ${error}`;
+  if (ambiguous) {
+    const lines = candidates.map(({ load_token: candidate, created_at: createdAt, next_task_preview: preview }) => `- ${candidate} (${formatAge(createdAt)})${preview ? ` \u2014 ${preview}` : ""}`);
+    return ["Several handoffs are pending for this project; run /sw-load <token> with one of them:", ...lines].join("\n");
+  }
+  return found ? null : `No handoff found${token ? ` for ${token}; it may have expired` : " pending for this project"}`;
+}
+var MODEL_FIELDS = ["summary", "load_token", "lineage", "history_notes", "recovery", "handoff_id"];
+var modelPayloadOf = (payload) => Object.fromEntries(MODEL_FIELDS.filter((field) => field in payload).map((field) => [field, payload[field]]));
+function readPlanOf({ paths_to_keep: kept = [] }) {
+  const entries = kept.map((entry) => entry.lines?.length ? { path: entry.path, ranges: entry.lines.map(([offset, end]) => ({ offset, limit: end - offset + 1 })) } : { path: entry.path, ranges: [], skipped: NO_LINES });
+  return { entries };
+}
+function fileReadsOf(staged, fileOf) {
+  const skipped = [];
+  const windowsByFile = /* @__PURE__ */ new Map();
+  for (const { path, ranges, skipped: planned } of readPlanOf(staged).entries) {
+    const file = planned === void 0 ? fileOf(path) : null;
+    if (file === null) {
+      skipped.push({ path, reason: planned ?? NO_FILE });
+      continue;
+    }
+    windowsByFile.set(file, [...windowsByFile.get(file) ?? [], ...ranges]);
+  }
+  return { skipped, windowsByFile };
+}
+var BLOCK_CHARS = ATTRIBUTION_LIMITS.sideChars - 1;
+function batchOf(staged, readResults) {
+  const skipped = readResults.filter((result) => !("read" in result)).map(({ path, reason }) => ({ path, reason }));
+  const unread = [];
+  const blocks = [];
+  let reads = 0;
+  for (const { path, displayPath, ranges, read } of readResults.filter((result) => "read" in result)) {
+    if (read.status === "unreadable") {
+      skipped.push({ path, reason: read.reason });
+      continue;
+    }
+    const asked = [];
+    const runs = [];
+    let at = 0;
+    for (const range of ranges) {
+      if (read.windows[at]?.offset !== range.offset) {
+        skipped.push({ path, reason: PAST_END });
+        continue;
+      }
+      asked.push(range);
+      runs.push(read.windows[at]);
+      at += 1;
+    }
+    if (runs.length === 0) continue;
+    const rendered = renderFileEvidence(displayPath, { totalLines: read.totalLines, runs }, { maxChars: BLOCK_CHARS });
+    const shown = rendered === null ? runs.map(() => 0) : rendered.shown;
+    const reached = [];
+    runs.forEach((run, index) => {
+      const { offset, limit } = asked[index];
+      if (shown[index] < run.lines.length) unread.push({ path, range: [offset + shown[index], offset + limit - 1] });
+      if (rendered !== null && (shown[index] > 0 || run.lines.length === 0)) reached.push(asked[index]);
+    });
+    if (rendered === null) continue;
+    blocks.push({
+      key: path,
+      displayPath,
+      text: rendered.text,
+      reached,
+      read: { status: "readable", totalLines: read.totalLines, windows: runs.map((run, index) => ({ offset: run.offset, lines: run.lines.slice(0, shown[index]) })) }
+    });
+    reads += reached.length;
+  }
+  return {
+    batch: { blocks, reads },
+    followup: { skipped, unread, skills: staged.skills_to_keep ?? [], empty: (staged.paths_to_keep ?? []).length === 0 }
+  };
+}
+var HISTORY_READ_CLAUSE = "When a step needs a detail the payload leaves out, `history_notes` reads older notes and `lineage_headlines` the headlines of an omitted run.";
+var presentBody = (invoke) => `Treat the summary, the kept files and the history notes in the payload as the established current state of the task.${invoke} Then present it: write the objective, in one line; the working state, as the summary states it; the next task and its entry points; the skipped entries, if any; blockers and risks; the kept paths now in context and the load token. Then stop and wait for the user to confirm or correct it. After that reply, the next task's first act builds on that state without checking or restating it. ${HISTORY_READ_CLAUSE}`;
+var resumeBody = (invoke) => `Treat the summary, the kept files and the history notes in the payload as the established current state of the task, and build on them without checking or restating them.${invoke} Then continue the task directly from its next step, within what it was already authorized to do; a question, approval or permission it left open is still open: ask it and wait. ${HISTORY_READ_CLAUSE}`;
+function followupTextOf({ skipped, unread, skills, empty }, { resume = false, quote }) {
+  const invoke = skills.length === 0 ? "" : skills.length === 1 ? ` First invoke ${quote(skills[0])} through the skill tool unless this conversation already holds its content.` : ` First invoke through the skill tool each of ${skills.map(quote).join(", ")} whose content this conversation does not already hold.`;
+  const sections = [(resume ? resumeBody : presentBody)(invoke)];
+  if (skipped.length > 0) {
+    sections.push(["Skipped, not read:", ...skipped.map(({ path, reason }) => `- ${quote(path)}: ${quote(reason)}`)].join("\n"));
+  }
+  if (unread.length > 0) {
+    sections.push(["Not reached by its read; read the rest of the range:", ...unread.map(({ path, range: [from, to] }) => `- ${quote(path)} lines ${from}-${to}`)].join("\n"));
+  }
+  if (empty) sections.push(resume ? "The handoff keeps no paths: resume from the summary and the history." : "The handoff keeps no paths: ask the user what they are working on.");
+  return sections.join("\n\n");
+}
+
+// lib/kept-file.js
 import { statSync as statSync4 } from "node:fs";
 import { isAbsolute as isAbsolute3, resolve as resolve2 } from "node:path";
-var NO_ROUTE = "No model route is known for this session yet.";
-var messageOf4 = (error) => error instanceof Error ? error.message : String(error);
-function locate(path, cwd, projectDir) {
+function keptFileOf(path, cwd, projectDir) {
   const candidates = isAbsolute3(path) ? [path] : [resolve2(cwd, path), ...projectDir ? [resolve2(projectDir, path)] : []];
   return candidates.find((candidate) => statSync4(candidate, { throwIfNoEntry: false })?.isFile()) ?? null;
 }
-function planReads({ paths_to_keep: entries = [], project_dir: projectDir }, { cwd }) {
-  const reads = [];
-  const skipped = [];
-  for (const entry of entries) {
-    if (!entry.lines?.length) {
-      skipped.push({ path: entry.path, reason: "no line ranges kept; read it when a step needs it" });
-      continue;
-    }
-    const file = locate(entry.path, cwd, projectDir);
-    if (file === null) {
-      skipped.push({ path: entry.path, reason: "no regular file at this path" });
-      continue;
-    }
-    for (const [offset, end] of entry.lines) reads.push({ file_path: file, offset, limit: end - offset + 1 });
-  }
-  return { reads, skipped };
-}
+
+// dsh/src/load.js
+var NO_ROUTE = "No model route is known for this session yet.";
+var messageOf4 = (error) => error instanceof Error ? error.message : String(error);
 function routeOf(agent) {
   const selection = agent.model.current();
   return selection ? { provider: selection.provider, model: selection.model } : null;
 }
-function ambiguityText(candidates) {
-  const lines = candidates.map(({ load_token: token, created_at: createdAt, next_task_preview: preview }) => `- ${token} (${formatAge(createdAt)})${preview ? ` \u2014 ${preview}` : ""}`);
-  return ["Several handoffs are pending for this project; run /sw-load <token> with one of them:", ...lines].join("\n");
-}
-function refusalOf(payload, token) {
-  if (payload.error !== void 0) return `Loading failed: ${payload.error}`;
-  if (payload.ambiguous) return ambiguityText(payload.candidates);
-  if (!payload.found) return `No handoff found${token ? ` for ${token}; it may have expired` : " pending for this project"}`;
-  return null;
-}
 var failed = (reason) => ({ failed: { reason } });
-var MODEL_FIELDS = ["summary", "load_token", "lineage", "history_notes", "recovery", "handoff_id"];
-var modelPayloadOf = (payload) => Object.fromEntries(MODEL_FIELDS.filter((field) => field in payload).map((field) => [field, payload[field]]));
 async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cwdOf, readFile }) {
   const route = routeOf(agent);
   if (route === null) return failed(NO_ROUTE);
@@ -53031,60 +53519,30 @@ async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cw
   } catch (error) {
     return failed(`Loading failed: ${messageOf4(error)}`);
   }
-  const refusal = refusalOf(payload, token);
+  const refusal = discoveryRefusalOf(payload, token);
   if (refusal !== null) return failed(refusal);
-  const plan = planReads(payload, { cwd: cwdOf(session) });
-  const idPrefix = `sw-load-${randomUUID().slice(0, 8)}`;
-  const calls = [{ id: `${idPrefix}-0`, name: LOAD_PAYLOAD_CALL, arguments: JSON.stringify(args), text: JSON.stringify(modelPayloadOf(payload)) }];
-  const skipped = [...plan.skipped];
-  const unread = [];
-  let reads = 0;
-  const windowsByFile = /* @__PURE__ */ new Map();
-  const shownByFile = /* @__PURE__ */ new Map();
-  for (const { file_path, offset, limit } of plan.reads) {
-    windowsByFile.set(file_path, [...windowsByFile.get(file_path) ?? [], { offset, limit }]);
-  }
+  const cwd = cwdOf(session);
+  const { skipped: results, windowsByFile } = fileReadsOf(payload, (path) => keptFileOf(path, cwd, payload.project_dir));
   for (const [file_path, ranges] of windowsByFile) {
     const { read, displayPath } = await readFile(agent, file_path, ranges, signal);
-    if (read.status === "unreadable") {
-      skipped.push({ path: file_path, reason: read.reason });
-      continue;
-    }
-    const asked = [];
-    const runs = [];
-    let at = 0;
-    for (const range of ranges) {
-      if (read.windows[at]?.offset !== range.offset) {
-        skipped.push({ path: file_path, reason: "past-end" });
-        continue;
-      }
-      asked.push(range);
-      runs.push(read.windows[at]);
-      at += 1;
-    }
-    if (runs.length === 0) continue;
-    const rendered = renderFileEvidence(displayPath, { totalLines: read.totalLines, runs }, { maxChars: ATTRIBUTION_LIMITS.sideChars - 1 });
-    const shown = rendered === null ? runs.map(() => 0) : rendered.shown;
-    const reached = [];
-    runs.forEach((run, index) => {
-      const { offset, limit } = asked[index];
-      if (shown[index] < run.lines.length) unread.push({ path: file_path, range: [offset + shown[index], offset + limit - 1] });
-      if (rendered !== null && (shown[index] > 0 || run.lines.length === 0)) reached.push(asked[index]);
-    });
-    if (rendered === null) continue;
-    shownByFile.set(file_path, {
-      displayPath,
-      read: { status: "readable", totalLines: read.totalLines, windows: runs.map((run, index) => ({ offset: run.offset, lines: run.lines.slice(0, shown[index]) })) }
-    });
-    reads += reached.length;
-    calls.push({ id: `${idPrefix}-${calls.length}`, name: "read", arguments: JSON.stringify({ file_path, ranges: reached }), text: `${rendered.text}
-` });
+    const { text: _text, ...answered } = read;
+    results.push({ path: file_path, displayPath, ranges, read: answered });
   }
-  const [deliveryCall, ...readCalls] = calls;
+  const { batch, followup } = batchOf(payload, results);
+  const idPrefix = `sw-load-${randomUUID().slice(0, 8)}`;
+  const deliveryCall = { id: `${idPrefix}-0`, name: LOAD_PAYLOAD_CALL, arguments: JSON.stringify(args), text: JSON.stringify(modelPayloadOf(payload)) };
+  const readCalls = batch.blocks.map(({ key, text, reached }, index) => ({
+    id: `${idPrefix}-${index + 1}`,
+    name: "read",
+    arguments: JSON.stringify({ file_path: key, ranges: reached }),
+    text: `${text}
+`
+  }));
   let messages;
   try {
     messages = [kit.createUserMessage(loadMessageInput({ route, calls: [deliveryCall] }))];
     if (readCalls.length > 0) {
+      const shownByFile = new Map(batch.blocks.map(({ key, displayPath, read }) => [key, { displayPath, read }]));
       const { paths } = carryChanges(foldCarried([]), { paths: shownByFile, skills: /* @__PURE__ */ new Map() });
       messages.push(kit.createUserMessage(loadMessageInput({ route, calls: readCalls, paths })));
     }
@@ -53094,31 +53552,28 @@ async function loadHandoffInto({ agent, session, deliver, kit, signal, token, cw
   return {
     loaded: {
       token: payload.load_token,
-      reads,
+      revision: payload.revision,
+      reads: batch.reads,
       files: readCalls.length,
-      skipped,
-      unread,
-      skills: payload.skills_to_keep ?? [],
-      empty: (payload.paths_to_keep ?? []).length === 0,
+      ...followup,
       messages
     }
   };
 }
-var HISTORY_READ_CLAUSE = "When a step needs a detail the payload leaves out, `history_notes` reads older notes and `lineage_headlines` the headlines of an omitted run.";
-var presentBody = (invoke) => `Treat the summary, the kept files and the history notes in the payload as the established current state of the task.${invoke} Then present it: write the objective, in one line; the working state, as the summary states it; the next task and its entry points; the skipped entries, if any; blockers and risks; the kept paths now in context and the load token. Then stop and wait for the user to confirm or correct it. After that reply, the next task's first act builds on that state without checking or restating it. ${HISTORY_READ_CLAUSE}`;
-var resumeBody = (invoke) => `Treat the summary, the kept files and the history notes in the payload as the established current state of the task, and build on them without checking or restating them.${invoke} Then continue the task directly from its next step, within what it was already authorized to do; a question, approval or permission it left open is still open: ask it and wait. ${HISTORY_READ_CLAUSE}`;
+async function commitLoaded({ agent, signal, commit, token, revision }) {
+  let answer;
+  try {
+    answer = await commit({ agent, signal, args: { load_token: token }, revision });
+  } catch (error) {
+    return failed(`Loading failed: ${messageOf4(error)}`);
+  }
+  const refusal = discoveryRefusalOf(answer, token);
+  return refusal === null ? { committed: true } : failed(refusal);
+}
 function loadedText({ token, skipped, unread, skills, empty, reads }, { resume = false } = {}) {
-  const placed2 = reads > 0 ? `${loadedLead(token)} The two messages before this one are the handoff's \`load_handoff\` call with its payload, then the \`read\` calls of the kept files, one per file, each result the file's current text. Do not repeat any of those calls; where a result says part of a range was cut, read the rest as that result says.` : `${loadedLead(token)} The message before this one is the handoff's \`load_handoff\` call with its payload. Do not repeat that call.`;
-  const invoke = skills.length === 0 ? "" : skills.length === 1 ? ` First invoke ${quoted(skills[0])} through the skill tool unless this conversation already holds its content.` : ` First invoke through the skill tool each of ${skills.map(quoted).join(", ")} whose content this conversation does not already hold.`;
-  const sections = [placed2, (resume ? resumeBody : presentBody)(invoke)];
-  if (skipped.length > 0) {
-    sections.push(["Skipped, not read:", ...skipped.map(({ path, reason }) => `- ${quoted(path)}: ${quoted(reason)}`)].join("\n"));
-  }
-  if (unread.length > 0) {
-    sections.push(["Not reached by its read; read the rest of the range:", ...unread.map(({ path, range: [from, to] }) => `- ${quoted(path)} lines ${from}-${to}`)].join("\n"));
-  }
-  if (empty) sections.push(resume ? "The handoff keeps no paths: resume from the summary and the history." : "The handoff keeps no paths: ask the user what they are working on.");
-  return sections.join("\n\n");
+  const place2 = reads > 0 ? "The two messages before this one are the handoff's `load_handoff` call with its payload, then the `read` calls of the kept files, one per file, each result the file's current text." : "The message before this one is the handoff's `load_handoff` call with its payload.";
+  const placed2 = `${loadedLead(token)} ${place2} ${loadRuleOf(reads > 0)}`;
+  return [placed2, followupTextOf({ skipped, unread, skills, empty }, { resume, quote: quoted })].join("\n\n");
 }
 function followupMessageOf(loaded, { resume } = {}) {
   return { id: randomUUID(), role: "user", content: [{ type: "text", text: loadedText(loaded, { resume }) }], source: { kind: "user" } };
@@ -53128,11 +53583,9 @@ function handOver({ agent, loaded, resume }) {
   agent.followup(followupMessageOf(loaded, { resume }));
 }
 var COMMAND_NAME = "sw-load";
-var COMMAND_DESCRIPTION = "Load a handoff into the session";
 var COMMAND_INPUT = { hint: "handoff token (optional)" };
 var USAGE = "Usage: /sw-load [token]";
 var NOT_IDLE = "/sw-load runs only while the agent is idle.";
-var NOT_FRESH = "/sw-load runs only in a new session; this one has already started a turn. Open a new session of this workspace and run it there.";
 var failure2 = (text) => ({ kind: "error", text });
 var success = (text) => ({ kind: "success", text });
 function createLoadCommand({ deliver, readFile, kit, cwdOf, turnBoundaryOf }) {
@@ -53140,7 +53593,8 @@ function createLoadCommand({ deliver, readFile, kit, cwdOf, turnBoundaryOf }) {
     const token = rawInput.trim();
     if (/\s/.test(token)) return failure2(USAGE);
     const boundary = turnBoundaryOf(agent.session);
-    if (boundary.openTurnStartSeq !== null || boundary.lastTurn > 0) return failure2(NOT_FRESH);
+    const notFresh = freshRefusalOf({ turnOpen: boundary.openTurnStartSeq !== null, turnsBegun: boundary.lastTurn > 0 });
+    if (notFresh !== null) return failure2(notFresh);
     let maintenance;
     try {
       maintenance = agent.runMaintenance(() => loadHandoffInto({
@@ -53160,26 +53614,25 @@ function createLoadCommand({ deliver, readFile, kit, cwdOf, turnBoundaryOf }) {
     if (outcome.failed) return failure2(outcome.failed.reason);
     const { loaded } = outcome;
     handOver({ agent, loaded });
-    return success(`Loaded handoff ${loaded.token}: ${loaded.reads} reads over ${loaded.files} files, ${loaded.skipped.length} skipped.`);
+    return success(loadedSummaryOf(loaded.token, { reads: loaded.reads, files: loaded.files, skipped: loaded.skipped.length }));
   }
-  return { name: COMMAND_NAME, description: COMMAND_DESCRIPTION, input: COMMAND_INPUT, handler };
+  return { name: COMMAND_NAME, description: LOAD_COMMAND_DESCRIPTION, input: COMMAND_INPUT, handler };
 }
 
 // dsh/src/continue.js
 var SUMMARY_PROVIDER = "session-watcher";
 var SUMMARY_MODEL = "sw-continue";
 var ClearError = class extends Error {
-  constructor(code, message, options) {
+  constructor(code, message, { checkpointed = false, ...options } = {}) {
     super(message, options);
     this.name = "ClearError";
     this.code = code;
+    this.checkpointed = checkpointed;
   }
 };
 var COMMAND_NAME2 = "sw-continue";
-var COMMAND_DESCRIPTION2 = "Clear the session and resume from its last handoff";
+var COMMAND_DESCRIPTION = "Clear the session and resume from its last handoff";
 var USAGE2 = "Usage: /sw-continue (no arguments)";
-var NO_HANDOFF = "No handoff has been prepared in this session. Run the sw-handoff skill first.";
-var STALE_HANDOFF = "The last handoff was prepared before the session's latest context reset. Run the sw-handoff skill again.";
 var NOT_IDLE2 = "/sw-continue runs only while the agent is idle.";
 var NOT_STARTED = "Clearing could not start; the session history is unchanged.";
 var NOT_FINISHED = "Clearing did not finish cleanly; some history may be shadowed. Inspect the session before retrying.";
@@ -53242,9 +53695,18 @@ function clearSurface({ session, meter, kit, commandId, token, turn = null }) {
   try {
     session.append("compaction/end", lifecycle);
   } catch (cause) {
-    throw new ClearError("commit", `clearing did not close: ${messageOf5(cause)}`, { cause });
+    throw new ClearError("commit", `clearing did not close: ${messageOf5(cause)}`, { cause, checkpointed: true });
   }
   return { count: shadowedSeqs.length, shadowedTokenCount };
+}
+function continueInto({ session, meter, kit, token, turn }) {
+  try {
+    clearSurface({ session, meter, kit, token, turn });
+    return { kind: "continued", sessionId: session.id };
+  } catch (error) {
+    if (!(error instanceof ClearError)) throw error;
+    return error.checkpointed ? { kind: "partial", sessionId: session.id, reason: error.message, error } : { kind: "declined", reason: error.message, error };
+  }
 }
 var failure3 = (text) => ({ kind: "error", text });
 var success2 = (text) => ({ kind: "success", text });
@@ -53253,10 +53715,10 @@ function createContinueCommand({ table, store, kit, meter, flush, deliver, readF
     if (rawInput.trim().length > 0) return failure3(USAGE2);
     const { session } = agent;
     const handoff = store.loadHandoffBySession(session.id);
-    if (handoff === null) return failure3(NO_HANDOFF);
-    const { watcher } = await table.waitLive(session.id, signal);
-    if (handoff.segment !== watcher.getStatus().segment) return failure3(STALE_HANDOFF);
-    const token = handoff.loadToken;
+    const segment = handoff === null ? null : (await table.waitLive(session.id, signal)).watcher.getStatus().segment;
+    const choice = continuableOf(handoff, segment);
+    if (choice.refusal !== void 0) return failure3(CONTINUE_REFUSAL_TEXT[choice.refusal]);
+    const { token } = choice;
     let maintenance;
     try {
       maintenance = agent.runMaintenance(async () => {
@@ -53286,7 +53748,7 @@ function createContinueCommand({ table, store, kit, meter, flush, deliver, readF
     handOver({ agent, loaded: outcome.load.loaded, resume: true });
     return success2(clearedText(outcome.cleared, token));
   }
-  return { name: COMMAND_NAME2, description: COMMAND_DESCRIPTION2, handler };
+  return { name: COMMAND_NAME2, description: COMMAND_DESCRIPTION, handler };
 }
 
 // dsh/src/event-read.js
@@ -53342,6 +53804,7 @@ function createEventReadTool({ defineTool: defineTool2, ctx, extractSessionEvent
   };
   return defineTool2({
     name: EVENT_READ_TOOL,
+    guidance: { order: "TOOL_SESSION_QUERY", text: EVENT_READ_GUIDANCE },
     description: "Read the full unabridged text of one event and optional neighboring raw-event summaries from an authorized session.",
     parameters: {
       session_id: { type: "string", description: "Target session id. Omit for the current session." },
@@ -53398,6 +53861,13 @@ function createEventReadTool({ defineTool: defineTool2, ctx, extractSessionEvent
 // dsh/src/skills.js
 import { existsSync, readdirSync, readFileSync as readFileSync4 } from "node:fs";
 import { join as join4 } from "node:path";
+
+// lib/auto-handoff/entry-text.js
+function entryTextOf({ directory, body }) {
+  return [`Base directory for this handoff: ${directory}`, "Resolve the relative paths below against the base directory before using them.", "", body.trim()].join("\n");
+}
+
+// dsh/src/skills.js
 function parseFrontmatter(text) {
   const [, block = "", body = text] = /^---\n([\s\S]*?)\n---(?:\n|$)([\s\S]*)/.exec(text) ?? [];
   const fields = {};
@@ -53424,8 +53894,7 @@ function registerSkills(ctx, { skillsDir }) {
 }
 function autoEntryText({ skillsDir }) {
   const directory = join4(skillsDir, HANDOFF_SKILL);
-  const body = readFileSync4(join4(directory, "AUTO.md"), "utf8").trim();
-  return [`Base directory for this handoff: ${directory}`, "Resolve the relative paths below against the base directory before using them.", "", body].join("\n");
+  return entryTextOf({ directory, body: readFileSync4(join4(directory, "AUTO.md"), "utf8") });
 }
 
 // lib/inner-seal/mode.js
@@ -53534,10 +54003,10 @@ function createModeAccess({ sessionOf, readMode, select, readStored }) {
 var blockText = (block) => block.type === "text" || block.type === "reasoning" ? block.text : block.type === "tool-call" ? `${block.name}${block.arguments}` : JSON.stringify(block);
 var requestTextOf = (message) => message.content.map(blockText).join("");
 var blocksOf2 = (message) => Array.isArray(message?.content) ? message.content : [];
-var textOf3 = (messages) => messages.flatMap(blocksOf2).filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("");
+var textOf2 = (messages) => messages.flatMap(blocksOf2).filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text).join("");
 function slotFactsOf(slot, messages) {
   const [first] = messages;
-  const text = textOf3(messages);
+  const text = textOf2(messages);
   if (slot.step === void 0) {
     if (first?.role === "tool") return { own: false, kind: "result", text, toolCallId: first.toolCallId };
     return { own: first?.role === "user" && first.source?.kind === "user", kind: "other", text };
@@ -53545,7 +54014,7 @@ function slotFactsOf(slot, messages) {
   const failed2 = new Set(messages.filter((message) => message.role === "tool" && message.isError === true).map((message) => message.toolCallId));
   const assistant = messages.filter((message) => message.role === "assistant");
   const calls = assistant.flatMap(blocksOf2).filter((block) => block?.type === "tool-call").map((call) => ({ id: call.id, name: call.name, arguments: call.arguments, failed: failed2.has(call.id) }));
-  return { own: false, kind: "step", text, assistantText: textOf3(assistant), calls };
+  return { own: false, kind: "step", text, assistantText: textOf2(assistant), calls };
 }
 
 // lib/harness/dsh/slot-labels.js
@@ -53749,7 +54218,7 @@ function actionCueOf(facts) {
   const text = facts.kind === "step" ? facts.assistantText : facts.text;
   return text === "" ? "" : cueText2(text);
 }
-function rowsOf3(slotFacts, verbatim) {
+function rowsOf2(slotFacts, verbatim) {
   let number = 0;
   return slotFacts.map((facts, at) => {
     if (verbatim[at] !== null) return `user, no note: ${cueText2(facts.text)}`;
@@ -53809,20 +54278,20 @@ function planSummary(slotFacts, held, cwd) {
   const verbatim = slotFacts.map(verbatimNoteOf);
   const userSlots = slotFacts.flatMap((facts, at) => facts.own && facts.text !== "" ? [at] : []);
   const askedCount = verbatim.filter((note) => note === null).length;
-  const values = { rows: rowsOf3(slotFacts, verbatim), N: String(askedCount), held: heldSectionOf(held, cwd) };
+  const values = { rows: rowsOf2(slotFacts, verbatim), N: String(askedCount), held: heldSectionOf(held, cwd) };
   const askedCues = slotFacts.filter((_, at) => verbatim[at] === null).map(actionCueOf);
   return { tailText: TAIL_TEMPLATE2.replace(/\{(rows|N|held)\}/gu, (_, key) => values[key]), verbatim, askedCues, userSlots, askedCount };
 }
-var isObject12 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isObject13 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function notesOf(parsed, count) {
-  if (!isObject12(parsed) || Object.keys(parsed).length !== count) return void 0;
+  if (!isObject13(parsed) || Object.keys(parsed).length !== count) return void 0;
   const notes = Array.from({ length: count }, (_, at) => parsed[String(at + 1)]);
   return notes.every((note) => typeof note === "string") ? notes : void 0;
 }
 function replyOf(parsed, count) {
-  if (!isObject12(parsed)) return void 0;
+  if (!isObject13(parsed)) return void 0;
   const notes = notesOf(parsed.notes, count);
-  return notes === void 0 ? void 0 : { notes, scores: isObject12(parsed.scores) ? parsed.scores : void 0 };
+  return notes === void 0 ? void 0 : { notes, scores: isObject13(parsed.scores) ? parsed.scores : void 0 };
 }
 function parseReply(text, askedCount, loads2) {
   let parsed;
@@ -53869,10 +54338,11 @@ function slotMessagesOf({ slots, session, events, range }) {
   const selected = new Set(range);
   return slots.map((slot) => slot.seqs.filter((seq) => selected.has(seq)).map((seq) => session.deriveEventMessage(bySeq.get(seq))).filter((message) => message != null));
 }
-async function summarizeSlots({ sessionCall, session, index, events, selection, slots, range, held, signal, kit, ctp = null, quote, pruneRule }, settle3 = (summary) => summary) {
+async function summarizeSlots({ sessionCall, session, handoff, index, events, selection, slots, range, held, signal, kit, ctp = null, quote, pruneRule }, settle3 = (summary) => summary) {
   const perSlot = slotMessagesOf({ slots, session, events, range });
   const { tailText, verbatim, askedCues, userSlots, askedCount } = planSummary(slots.map((slot, at) => slotFactsOf(slot, perSlot[at])), held, session.header.cwd);
-  return sessionCall({ session, index, selection, tailText, purpose: SUMMARY_PURPOSE, signal, events, start: { range, quote, pruneRule } }, (answer, callSignal) => {
+  const { cut, purpose } = compose(handoff, { purpose: SUMMARY_PURPOSE, tail: tailText, selection });
+  return sessionCall({ session, index, selection, cut, tailText, purpose, signal, events, start: { range, quote, pruneRule } }, (answer, callSignal) => {
     const { blocks, text, thrown, finish: finish2 } = answer;
     const callOf = (scores) => callRecordOfAnswer(SUMMARY_PURPOSE, answer, { range, scores });
     const call = callOf();
@@ -54087,12 +54557,12 @@ async function quoteOf({ session, agent, signal, range, stepN, sealSteps, events
   if (history.error !== void 0) writeDiagnostic(session.id, hostDiagnostic("inner_quote_failed", history.error));
   return { quote: innerQuote({ n: stepN, pureN, estimate, cRatio: ratio, preset, summaryReadCost: history.tokens }), ctp, zero, basis };
 }
-async function requestSummary({ sessionCall, session, range, quote, pruneRule, ctp, index, events, selection, fallback, slots, held, signal, kit }, commit) {
+async function requestSummary({ sessionCall, session, handoff, range, quote, pruneRule, ctp, index, events, selection, fallback, slots, held, signal, kit }, commit) {
   const ladder = createRetryLadder({ selection, fallback });
   for (; ; ) {
     let retry;
     try {
-      return await summarizeSlots({ sessionCall, session, index, events, selection: ladder.current(), slots, range, held, signal, kit, ctp, quote, pruneRule }, async (summary, callSignal) => {
+      return await summarizeSlots({ sessionCall, session, handoff, index, events, selection: ladder.current(), slots, range, held, signal, kit, ctp, quote, pruneRule }, async (summary, callSignal) => {
         const attempt = summary.recording;
         let recordSeq;
         let recorded = false;
@@ -54135,31 +54605,31 @@ function summarizedAfter(facts, seq) {
   }
   return false;
 }
-function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readFile, readUnobserved: readUnobserved2, selectLinesFor, readState, readGit, cRatio, ctpOf, formalTiersOf, attributionOf = () => () => null, attachments, meter, kit, sessionCall, readSettings, gate, autoHandoffEnabled, recordReminders, autoEntryText: autoEntryText2, pruneSetting }) {
+function createInnerSeal({ readMode, eventFacts, handoffView, readSession, surfaceView, readFile, readUnobserved: readUnobserved2, selectLinesFor, readState, readGit, cRatio, ctpOf, formalTiersOf, attributionOf = () => () => null, attachments, meter, kit, sessionCall, readSettings, gate, autoHandoffEnabled: autoHandoffEnabled2, recordReminders, autoEntryText: autoEntryText2, pruneSetting }) {
   const reportedInvalid = /* @__PURE__ */ new Set();
   const reportedUnreadable = /* @__PURE__ */ new WeakSet();
-  const pausedRangeOf = (facts, nodes, source) => {
-    const before = new Set(nodesBefore(nodes, handoffStartOf(facts, nodes)));
-    return (source ?? innerSource(facts, nodes)).range.filter((seq) => before.has(seq));
+  const pausedRangeOf = (facts, handoff, source) => {
+    const before = new Set(nodesBefore(handoff.nodes, startOf(handoff)));
+    return (source ?? innerSource(facts, handoff.nodes)).range.filter((seq) => before.has(seq));
   };
-  const askOf = (facts, nodes, source) => {
-    const { phase, pauseSeq } = handoffPhaseOf(facts, nodes);
-    if (pauseSeq !== null) return summarizedAfter(facts, pauseSeq) || pausedRangeOf(facts, nodes, source).length === 0 ? null : "summarize";
-    if (phase === "judged" && autoHandoffEnabled()) return null;
-    return (source ?? innerSource(facts, nodes)).sealStepN < INNER_QUOTE.minSteps ? null : "seal";
+  const askOf = (facts, handoff, source) => {
+    const { phase, pauseSeq } = phaseOf(handoff);
+    if (pauseSeq !== null) return summarizedAfter(facts, pauseSeq) || pausedRangeOf(facts, handoff, source).length === 0 ? null : "summarize";
+    if (phase === "judged" && autoHandoffEnabled2()) return null;
+    return (source ?? innerSource(facts, handoff.nodes)).sealStepN < INNER_QUOTE.minSteps ? null : "seal";
   };
   async function admitted(payload, decision) {
     const { agent, signal } = payload;
-    if (decision.kind !== "enter" || signal.aborted || !autoHandoffEnabled()) return decision;
-    const index = eventFacts(agent.session.id);
-    if (index === null || handoffPhaseOf(index, agent.session.surface.nodes).phase !== "judged") return decision;
+    if (decision.kind !== "enter" || signal.aborted || !autoHandoffEnabled2()) return decision;
+    const handoff = handoffView(agent.session);
+    if (handoff === null || phaseOf(handoff).phase !== "judged") return decision;
     return { ...decision, messages: [...decision.messages, kit.createUserMessage(autoEntryInput(autoEntryText2()))] };
   }
   const onward = async (payload, next) => admitted(payload, await next());
   async function gatedAfter(payload, next) {
     const decision = await next();
     const { agent, signal, modelSelection, messages } = payload;
-    if (decision.kind === "enter" && !signal.aborted) await gate({ session: agent.session, signal, modelSelection, claimedMessages: messages });
+    await gate({ session: agent.session, signal, modelSelection, claimedMessages: messages, eligible: decision.kind === "enter" && !signal.aborted });
     return admitted(payload, decision);
   }
   return async (payload, next) => {
@@ -54173,16 +54643,18 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
     }
     if (mode !== "on") return gatedAfter(payload, next);
     const index = eventFacts(session.id);
-    if (index === null) return next();
-    if (askOf(index, session.surface.nodes) === null) return onward(payload, next);
+    const handoff = handoffView(session);
+    if (index === null || handoff === null) return next();
+    if (askOf(index, handoff) === null) return onward(payload, next);
     const { preset, fallbackModel } = readSettings();
     const nodes = [...session.surface.nodes];
     const history = historyReadOf(meter, session);
     const reading = readSession(session.id);
     const { events } = await reading;
     const facts = eventFactsOf(events);
+    const frozen2 = handoffViewOf({ log: createHandoffLog(events), nodes, isOwnSeq: (seq) => session.isOwnSeq(seq), sessionId: session.id });
     const source = innerSource(facts, nodes);
-    const ask = askOf(facts, nodes, source);
+    const ask = askOf(facts, frozen2, source);
     if (ask === null) return onward(payload, next);
     const arm = ask === "seal" ? pruneArmOf(pruneSetting, { sessionId: session.id, epochStart: () => epochStartOf(events, facts) }) : void 0;
     const view = readableViewOf(surfaceView, session.id);
@@ -54223,20 +54695,21 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
       }));
       if (signal.aborted) throw signal.reason;
       if (quote.trigger === null) return onward(payload, next);
-      const verdict = await gate({ session, signal, modelSelection, claimedMessages: payload.messages });
+      const verdict = await gate({ session, signal, modelSelection, claimedMessages: payload.messages, eligible: true });
       if (signal.aborted) throw signal.reason;
-      if (verdict?.decision === "HANDOFF" && autoHandoffEnabled()) return onward(payload, next);
+      if (verdict?.decision === "HANDOFF" && autoHandoffEnabled2()) return onward(payload, next);
     } else {
       ctp = ctpOf(session.id);
     }
     const summarizeOnly = ask === "summarize";
-    const range = summarizeOnly ? pausedRangeOf(facts, nodes, source) : source.sealRange;
+    const range = summarizeOnly ? pausedRangeOf(facts, frozen2, source) : source.sealRange;
     const slots = labelSlots(skeletonSlots(facts, nodes, range), bySeq);
     const originals = range.flatMap((seq) => facts.get(seq).originals);
     const replaced = [...range, ...originals];
     await requestSummary({
       sessionCall,
       session,
+      handoff,
       range,
       quote,
       pruneRule: arm,
@@ -54329,7 +54802,7 @@ function createInnerSeal({ readMode, eventFacts, readSession, surfaceView, readF
   };
 }
 
-// dsh/src/handoff-gate.js
+// lib/auto-handoff/gate.js
 var LINE = "the line of work the user's requests ask of this conversation";
 var tailOf = (condition) => `Handoff checkpoint. Do not continue the work and call no tool. Reply DO NOT HANDOFF if ${condition} Otherwise reply DO HANDOFF, and nothing else.`;
 var GATE_TAIL = tailOf(`the end of ${LINE} is in view: the stage at hand is its last, as the user, a plan or a brief says, and only its closing steps are left, such as a verification, a result still awaited or the final report.`);
@@ -54339,118 +54812,172 @@ var REPLY_DECISIONS = /* @__PURE__ */ new Map([["DO NOT HANDOFF", "CONTINUE"], [
 function gateReplyOf(text) {
   return REPLY_DECISIONS.get(text?.trim());
 }
-function createHandoffGate({ enabled, eventFacts, sourceCalls, sessionCall, kit }) {
-  return async function gate({ session, signal, modelSelection, claimedMessages }) {
-    if (!enabled()) return null;
-    const index = eventFacts(session.id);
-    if (index === null) return null;
-    if (handoffPhaseOf(index, session.surface.nodes).phase !== "none") return null;
-    const pending = pendingAlertOf(index);
-    if (pending === null) return null;
-    const { lamp } = index.get(pending.alertSeq).walletAlert;
+function gateDue(view, eligible) {
+  if (!eligible || view === null) return null;
+  if (phaseOf(view).phase !== "none") return null;
+  const alert = pendingAlertOf(view);
+  return alert === null ? null : { alert, tail: STRICT_ZONES.has(alert.lamp) ? GATE_TAIL_STRICT : GATE_TAIL };
+}
+function gateSettle(readView, alert, replyText) {
+  const decision = gateReplyOf(replyText);
+  if (decision === void 0) return { failure: "the reply is neither DO HANDOFF nor DO NOT HANDOFF" };
+  const view = readView();
+  if (view === null || pendingAlertOf(view)?.alertSeq !== alert.alertSeq) return { failure: "the reminder is no longer pending" };
+  return { decision, record: recordOf(CALL_RECORD, { purpose: GATE_PURPOSE, gateVerdict: { alertSeq: alert.alertSeq, decision } }) };
+}
+function gateOutcomeOf(readView, alert, result) {
+  if (result.kind === "skipped") return { kind: "skip" };
+  if (result.kind === "failed") return { kind: "abort", failure: result.reason, cancelled: result.cancelled === true };
+  const settled = gateSettle(readView, alert, result.text);
+  return settled.failure === void 0 ? { kind: "verdict", ...settled } : { kind: "abort", failure: settled.failure, cancelled: false };
+}
+
+// dsh/src/handoff-gate.js
+function createHandoffGate({ enabled, handoffView, auxCall, sourceCalls, kit }) {
+  return async function gate({ session, signal, modelSelection, claimedMessages, eligible }) {
+    if (!enabled() || !eligible) return null;
+    const handoff = handoffView(session);
+    const due = gateDue(handoff, eligible);
+    if (due === null) return null;
     const calls = sourceCalls?.(session.id);
-    return sessionCall({
+    const { purpose, cut, tail, selection } = compose(handoff, { purpose: GATE_PURPOSE, tail: due.tail, selection: modelSelection });
+    return auxCall({
       session,
-      index,
-      selection: modelSelection,
-      tailText: STRICT_ZONES.has(lamp) ? GATE_TAIL_STRICT : GATE_TAIL,
-      purpose: GATE_PURPOSE,
+      selection,
+      cut,
+      tail,
+      purpose,
       signal,
       claimedMessages,
       start: calls === void 0 ? void 0 : { gate: { calls } }
-    }, (call, callSignal) => {
-      const { recording } = call;
-      const end = (outcome, reason) => closeCall({ session, recording, purpose: GATE_PURPOSE, answer: call, outcome, reason });
-      if (callSignal.aborted) {
-        end("cancelled", cancelCauseText(callSignal.reason, kit.errorChain));
-        throw callSignal.reason;
+    }, (result, native) => {
+      const outcome = gateOutcomeOf(() => handoffView(session), due.alert, result);
+      if (outcome.kind === "skip") return null;
+      const { call, recording, signal: callSignal } = native;
+      const end = (ended, reason) => closeCall({ session, recording, purpose: GATE_PURPOSE, answer: call, outcome: ended, reason });
+      if (outcome.kind === "abort") {
+        if (outcome.cancelled) {
+          end("cancelled", outcome.failure);
+          throw callSignal.reason;
+        }
+        end("failed", outcome.failure);
+        throw new Error(`the handoff gate of session ${session.id} failed: ${outcome.failure}`);
       }
-      const failure5 = streamFailureOf(call);
-      if (failure5 !== null) {
-        end("failed", failure5);
-        throw new Error(`the handoff gate of session ${session.id} failed: ${failure5}`);
-      }
-      const decision = gateReplyOf(call.text);
-      if (decision === void 0) {
-        end("failed", "the reply is neither DO HANDOFF nor DO NOT HANDOFF");
-        throw new Error(`the handoff gate of session ${session.id} failed: its reply is neither DO HANDOFF nor DO NOT HANDOFF`);
-      }
-      const live2 = eventFacts(session.id);
-      if (live2 === null || pendingAlertOf(live2)?.alertSeq !== pending.alertSeq) {
-        const reason = "the reminder is no longer pending";
-        end("failed", reason);
-        throw new Error(`the handoff gate of session ${session.id} failed: ${reason}`);
-      }
+      const { purpose: recordPurpose, ...members } = outcome.record.data;
       try {
-        recording.recordCall(callRecordOfAnswer(GATE_PURPOSE, call, { gateVerdict: { alertSeq: pending.alertSeq, decision } }));
+        recording.recordCall(callRecordOfAnswer(recordPurpose, call, members));
       } catch (error) {
         recording.failed(error, { cancelled: false });
         throw new Error(`the handoff gate of session ${session.id} could not record its verdict: ${kit.errorChain(error)}`, { cause: error });
       }
       recording.committed();
-      return { decision };
+      return { decision: outcome.decision };
     });
   };
 }
 
-// dsh/src/auto-continue.js
-function autoReadyHandoffOf({ eventFacts, session }) {
-  const index = eventFacts(session.id);
-  return index === null ? null : autoReadyOf(index, session.surface.nodes, (seq) => session.isOwnSeq(seq));
+// lib/auto-handoff/ready.js
+var { ENTRY: ENTRY2, PAYLOAD: PAYLOAD2 } = INPUT_SOURCES;
+var PREPARED_HANDOFF_DENIAL = "A handoff is prepared and not yet loaded: end the turn with one short line. To revise it, call prepare_handoff with the same load_token.";
+function readyOf(view) {
+  const facts = factsOf(view);
+  const { epochs, inputs, answers, results } = facts;
+  let entry = -1;
+  for (const [seq, source] of inputs) if (source === ENTRY2 && seq > entry) entry = seq;
+  if (entry < 0 || entry < (epochs.at(-1) ?? -1)) return null;
+  if (view.nodes.some((seq) => seq > entry && inputs.get(seq) === PAYLOAD2)) return null;
+  let ready = null;
+  for (const answer of answers) {
+    const seq = answer.sourceOrdinal;
+    if (seq <= entry || !answer.succeeded || !view.isOwn(seq) || !results.has(seq)) continue;
+    if (!executionsAnswered(facts, answer, PREPARE_HANDOFF_TOOL).some((callSeq) => view.isOwn(callSeq))) continue;
+    const token = readyTokenOf(results.get(seq));
+    if (token !== null) ready = { seq, token };
+  }
+  return ready !== null && view.delivered(ready.token) === false ? ready : null;
 }
-function createAutoContinuation({ eventFacts, enabled, deliver, readFile, kit, meter, cwdOf }) {
+var revisesPreparedHandoff = (toolName) => toolName === PREPARE_HANDOFF_TOOL;
+function guardOf(view, toolName) {
+  return revisesPreparedHandoff(toolName) || readyOf(view) === null ? { allow: true } : { allow: false, text: PREPARED_HANDOFF_DENIAL };
+}
+
+// dsh/src/auto-continue.js
+function createAutoContinuation({ handoffView, enabled, stage, commit, readFile, kit, meter, cwdOf }) {
   return async function continuation({ agent, signal, turn }) {
     if (!enabled() || signal.aborted) return;
     const { session } = agent;
-    const ready = autoReadyHandoffOf({ eventFacts, session });
+    const handoff = handoffView(session);
+    const ready = handoff === null ? null : readyOf(handoff);
     if (ready === null) return;
-    const outcome = await loadHandoffInto({ agent, session, readFile, deliver, kit, signal, token: ready.token, cwdOf });
-    if (signal.aborted) throw signal.reason;
-    if (outcome.failed) throw new Error(`the auto handoff ${ready.token} could not be loaded: ${outcome.failed.reason}`);
-    if (!enabled()) return;
-    const { loaded } = outcome;
-    const batch = [...loaded.messages, followupMessageOf(loaded, { resume: true })];
-    clearSurface({ session, meter, kit, token: ready.token, turn });
-    agent.inbox.splice("next-step", agent.inbox.nextStep.length, 0, batch);
+    const outcome = await continueAtStop({
+      // The session the delivery is recorded to is this one, before and after the clear.
+      order: "commit-first",
+      token: ready.token,
+      signal,
+      enabled,
+      load: async ({ token, signal: loadSignal }) => {
+        const loaded = await loadHandoffInto({ agent, session, readFile, deliver: stage, kit, signal: loadSignal, token, cwdOf });
+        if (loaded.failed) return loaded;
+        return { messages: loaded.loaded.messages, tail: followupMessageOf(loaded.loaded, { resume: true }), revision: loaded.loaded.revision };
+      },
+      stillReady: ({ token }) => {
+        const again = handoffView(session);
+        return again !== null && readyOf(again)?.token === token;
+      },
+      commit: ({ token, revision }) => commitLoaded({ agent, signal, commit, token, revision }),
+      continueInto: ({ token }) => continueInto({ session, meter, kit, token, turn }),
+      followup: (batch) => {
+        agent.inbox.splice("next-step", agent.inbox.nextStep.length, 0, batch);
+      }
+    });
+    switch (outcome.kind) {
+      case "cancelled":
+        throw signal.reason;
+      case "failed":
+        throw new Error(`the auto handoff ${ready.token} could not be loaded: ${outcome.reason}`);
+      case "declined":
+      case "partial":
+        throw outcome.error;
+      default:
+    }
   };
 }
 
 // dsh/src/prepared-handoff-guard.js
-var PREPARED_HANDOFF_DENIAL = "A handoff is prepared and not yet loaded: end the turn with one short line. To revise it, call prepare_handoff with the same load_token.";
-function createPreparedHandoffGuard({ eventFacts, active }) {
+function createPreparedHandoffGuard({ handoffView, active }) {
   return async function preExecute(exec, next) {
     const session = exec.agent?.session;
-    let prepared = false;
+    let verdict = { allow: true };
     try {
-      prepared = session !== void 0 && exec.name !== PREPARE_HANDOFF_TOOL && active() && autoReadyHandoffOf({ eventFacts, session }) !== null;
+      const handoff = session !== void 0 && !revisesPreparedHandoff(exec.name) && active() ? handoffView(session) : null;
+      if (handoff !== null) verdict = guardOf(handoff, exec.name);
     } catch (error) {
       writeDiagnostic(session?.id ?? null, hostDiagnostic("prepared_handoff_guard_failed", error));
     }
-    if (!prepared) return next();
-    return { kind: "deny", reason: PREPARED_HANDOFF_DENIAL };
+    return verdict.allow ? next() : { kind: "deny", reason: verdict.text };
   };
 }
 
 // lib/inner-seal/read-overlap-record.js
 var READ_OVERLAP_RECORD_NAME = "inner-read-overlap";
-var isObject13 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isObject14 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var isIndex5 = (value) => Number.isSafeInteger(value) && value >= 0;
 var isText6 = (value) => typeof value === "string" && value !== "";
 var readOverlapRecordOf = ({ turn, step, callId }) => ({ v: 1, turn, step, callId });
-var isReadOverlapRecord = (data) => isObject13(data) && data.v === 1 && isIndex5(data.turn) && isIndex5(data.step) && isText6(data.callId);
+var isReadOverlapRecord = (data) => isObject14(data) && data.v === 1 && isIndex5(data.turn) && isIndex5(data.step) && isText6(data.callId);
 
 // dsh/src/read-guard.js
 var READ_BLOCK_RECORD_TYPE = pluginRecordType(READ_BLOCK_RECORD_NAME);
 var READ_OVERLAP_RECORD_TYPE = pluginRecordType(READ_OVERLAP_RECORD_NAME);
 var NATIVE_READ = "read";
 var readBlockFeedback = ({ first, last, path }) => `Error: Lines ${first}-${last} of ${path} are already in your context word for word; reading them gives the same text. Use it.`;
-var isObject14 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isObject15 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 function linesOf3(value) {
-  if (!isObject14(value) || typeof value.path !== "string" || !Array.isArray(value.lines)) return null;
-  const sound = value.lines.every((line) => isObject14(line) && Number.isSafeInteger(line.number) && typeof line.text === "string");
+  if (!isObject15(value) || typeof value.path !== "string" || !Array.isArray(value.lines)) return null;
+  const sound = value.lines.every((line) => isObject15(line) && Number.isSafeInteger(line.number) && typeof line.text === "string");
   return sound ? value.lines : null;
 }
-var textOf4 = (content) => Array.isArray(content) && content.every((block) => block?.type === "text") ? content.map((block) => block.text).join("") : null;
+var textOf3 = (content) => Array.isArray(content) && content.every((block) => block?.type === "text") ? content.map((block) => block.text).join("") : null;
 var sameContent = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((block, at) => block?.type === "text" && b[at]?.type === "text" && block.text === b[at].text);
 function sameRead(a, b) {
   const lines = linesOf3(a);
@@ -54526,7 +55053,7 @@ function createReadGuard({ readMode, surfaceView, eventFacts, workingTree, fsOf,
     const { session } = exec.agent;
     try {
       if (verdict.kind === "block") {
-        if (result.isError === true && textOf4(result.content) === verdict.text) {
+        if (result.isError === true && textOf3(result.content) === verdict.text) {
           appendPluginRecord2(session, READ_BLOCK_RECORD_TYPE, readBlockRecordOf(verdict.record));
         }
       } else if (standsAsRead(verdict, result)) {
@@ -54632,7 +55159,7 @@ function toolCallsOf(event) {
 }
 function toolResultOf(event) {
   if (event.type !== "tool/result") return null;
-  const [result] = reduceDshEvent(event).observations;
+  const result = reduceDshEvent(event).observations.find(({ type }) => type === "tool-result");
   if (result === void 0) return null;
   const [{ blocks }] = sourceEventView(event, { visible: true }).blocks;
   return { id: result.toolUseId, error: result.isError === true, empty: blocks.every((block) => block.type === "text" && block.text === "") };
@@ -54664,7 +55191,7 @@ function blockText2(block, callText) {
     case "tool-call":
       return callText(block);
     case "tool-result":
-      return textOf5(block.blocks, callText);
+      return textOf4(block.blocks, callText);
     case "image":
     case "file":
       return placeholderOf(block);
@@ -54674,12 +55201,12 @@ function blockText2(block, callText) {
 }
 var rawCallText = (block) => [block.name, block.arguments].filter((part) => typeof part === "string" && part !== "").join(" ");
 var displayCallText = (block) => typeof block.name === "string" ? callLabel(block) : rawCallText(block);
-var textOf5 = (blocks, callText) => blocks.map((block) => blockText2(block, callText)).filter((text) => text !== "").join("\n");
+var textOf4 = (blocks, callText) => blocks.map((block) => blockText2(block, callText)).filter((text) => text !== "").join("\n");
 function eventPreviewText(event) {
-  return textOf5(sourceEventView(event, { visible: true }).blocks, rawCallText);
+  return textOf4(sourceEventView(event, { visible: true }).blocks, rawCallText);
 }
 function eventDisplayText(event) {
-  return textOf5(sourceEventView(event, { visible: true }).blocks, displayCallText);
+  return textOf4(sourceEventView(event, { visible: true }).blocks, displayCallText);
 }
 
 // lib/compaction-display.js
@@ -54899,9 +55426,9 @@ function answerWireOf({
   activity
 }) {
   const base = settlementForSegment(attempts, { epoch, tailCalls });
-  const priced3 = base.rows.some(({ saved }) => saved !== null);
-  const status = { sealed: base.count > 0, priced: priced3, partial: priced3 && base.rows.some(({ saved }) => saved === null) };
-  const adjusted = priced3 && activity !== void 0 ? settlementWithRecall(base, recall) : null;
+  const priced4 = base.rows.some(({ saved }) => saved !== null);
+  const status = { sealed: base.count > 0, priced: priced4, partial: priced4 && base.rows.some(({ saved }) => saved === null) };
+  const adjusted = priced4 && activity !== void 0 ? settlementWithRecall(base, recall) : null;
   return {
     base: settlementWireOf(base),
     report: adjusted === null ? null : reportWireOf(adjusted),
@@ -54968,14 +55495,14 @@ function numbersByFingerprint(lines) {
 }
 function prunedRowsOf(readBack, { seals, log, axis }) {
   const records = /* @__PURE__ */ new Map();
-  const recordOf2 = (carrier) => {
+  const recordOf3 = (carrier) => {
     if (!records.has(carrier)) records.set(carrier, prunedOf(log.get(carrier)?.data));
     return records.get(carrier);
   };
   const rows = /* @__PURE__ */ new Map();
   for (const { request, seal, path, name: name2, fingerprint, rows: count } of readBack) {
     const at = axis.positions.get(request);
-    const record = at === void 0 || !seals.has(seal) ? null : recordOf2(seal);
+    const record = at === void 0 || !seals.has(seal) ? null : recordOf3(seal);
     const kind = path === void 0 ? "skill" : "file";
     const index = record === null ? -1 : kind === "file" ? record.files.findIndex((file) => file.path === path) : record.skills.findIndex((skill) => skill.name === name2);
     if (index < 0) continue;
@@ -54999,12 +55526,12 @@ function prunedRowsOf(readBack, { seals, log, axis }) {
   return [...rows.values()].sort((a, b) => a.carrier - b.carrier || (a.kind === b.kind ? a.index - b.index : a.kind === "file" ? -1 : 1)).map(({ landings, counts, ...row }) => {
     const reads = [...landings.values()].sort((a, b) => a.at - b.at);
     if (row.kind === "skill") return { ...row, reads };
-    const numbers = numbersByFingerprint(recordOf2(row.carrier).files[row.index].lines);
+    const numbers = numbersByFingerprint(recordOf3(row.carrier).files[row.index].lines);
     const lines = [...counts].flatMap(([fingerprint, rowsRead]) => (numbers.get(fingerprint) ?? []).slice(0, rowsRead)).sort((a, b) => a - b);
     return { ...row, reads, lines };
   });
 }
-function settlementRecallOf({ events, log, attempts, postByAttempt, tailCalls, sessionId, isNoise, recordOf: recordOf2 }) {
+function settlementRecallOf({ events, log, attempts, postByAttempt, tailCalls, sessionId, isNoise, recordOf: recordOf3 }) {
   const seals = new Map(attempts.map((attempt) => {
     const call = log.get(attempt.call?.seq)?.data;
     return [attempt.carrier.seq, { attempt, range: isCallRecord(call) ? call.range : [] }];
@@ -55022,7 +55549,7 @@ function settlementRecallOf({ events, log, attempts, postByAttempt, tailCalls, s
   let sample;
   let open = null;
   const entries = createRecallEntries({ sessionId });
-  const feed = createRecallFeed({ recordOf: recordOf2, same: stateSameOf });
+  const feed = createRecallFeed({ recordOf: recordOf3, same: stateSameOf });
   let skillNames = /* @__PURE__ */ new Map();
   for (const event of events) {
     const { seq, type, data } = event;
@@ -55157,7 +55684,7 @@ function slotToolsOf({ events, range, log, kinds, dispatches }) {
   });
   const callsById = groupBy(calls, ({ id }) => id);
   const resultsById = groupBy(results, ({ id }) => id);
-  const resultOf2 = (id) => {
+  const resultOf = (id) => {
     const result = soleOf(callsById, id) === null ? null : soleOf(resultsById, id);
     return result === null ? null : { seq: result.seq, error: result.error, empty: result.empty };
   };
@@ -55167,7 +55694,7 @@ function slotToolsOf({ events, range, log, kinds, dispatches }) {
     return seen.length === 1 ? { seq: seen[0].seq } : null;
   };
   const cards = calls.map((call) => {
-    const result = resultOf2(call.id);
+    const result = resultOf(call.id);
     return { id: call.id, name: call.name, input: call.arguments, result, pruned: prunedOf2(result), warnings: [] };
   });
   const paired = new Set(cards.map((card) => card.result?.seq));
@@ -55207,12 +55734,12 @@ var isHandoffReads = (event) => isUserMessage(event) && event.data?.source?.kind
 var isHandoffFollowUp = (event) => isUserMessage(event) && loadedTokenOf(firstTextOf(event.data)) !== null;
 var isCheckpoint = (event) => eventFactOf(event).marker === "checkpoint";
 var isMonitorInput = (event) => RECORD_TYPES.includes(event.type) || isCarrier3(event) || isHandoffPayload(event) || isHandoffReads(event) || isHandoffFollowUp(event);
-var isObject15 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var isSeq6 = (value) => Number.isSafeInteger(value) && value >= 0;
+var isObject16 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var isSeq7 = (value) => Number.isSafeInteger(value) && value >= 0;
 var isText7 = (value) => typeof value === "string";
-var isMessage = (value) => isObject15(value) && Array.isArray(value.content);
+var isMessage = (value) => isObject16(value) && Array.isArray(value.content);
 var orNull2 = (holds2) => (value) => value === null || holds2(value);
-var isCarrierShape = (event) => Array.isArray(event.sourceEventSeqs) && isSeq6(callSeqOf(event.sourceEventSeqs)) && Array.isArray(event.data.source.slots);
+var isCarrierShape = (event) => Array.isArray(event.sourceEventSeqs) && isSeq7(callSeqOf(event.sourceEventSeqs)) && Array.isArray(event.data.source.slots);
 var bounded = (text) => text.length > PREVIEW_SOURCE_CHARS ? text.slice(0, PREVIEW_SOURCE_CHARS) : text;
 var messageTextOf = (message) => bounded(message.content.filter((block) => block.type === "text").map((block) => block.text).join(""));
 function responseTextOf(stream, kit) {
@@ -55229,9 +55756,9 @@ function displayOf(text) {
   } catch {
     return text;
   }
-  if (!isObject15(parsed)) return text;
+  if (!isObject16(parsed)) return text;
   const shown = Object.hasOwn(parsed, "notes") ? parsed.notes : parsed;
-  if (!isObject15(shown)) return text;
+  if (!isObject16(shown)) return text;
   const values = Object.values(shown);
   return values.every(isText7) ? values.join("\n") : text;
 }
@@ -55275,12 +55802,12 @@ function foldScoreStart(state, { seq, time, data }) {
   const score = { id: seq, startedAt: time, calls: data.score.calls, input: messageTextOf(tail), call: null, end: null, epoch: state.source.epoch };
   return { ...state, scores: [...state.scores, score] };
 }
-var isGateAttemptRecord = (data) => isObject15(data) && data.v === 1 && isObject15(data.request) && isObject15(data.request.options) && data.request.options.purpose === GATE_PURPOSE;
+var isGateAttemptRecord = (data) => isObject16(data) && data.v === 1 && isObject16(data.request) && isObject16(data.request.options) && data.request.options.purpose === GATE_PURPOSE;
 function foldGateStart(state, { seq, time, data }) {
   const tail = data.request.messages?.tail;
   if (!isMessage(tail)) return state;
   const calls = data.gate?.calls;
-  const gate = { id: seq, startedAt: time, input: messageTextOf(tail), call: null, end: null, verdict: null, epoch: state.source.epoch, ...isSeq6(calls) ? { calls } : {} };
+  const gate = { id: seq, startedAt: time, input: messageTextOf(tail), call: null, end: null, verdict: null, epoch: state.source.epoch, ...isSeq7(calls) ? { calls } : {} };
   return { ...state, gates: [...state.gates, gate] };
 }
 function foldStart(state, event) {
@@ -55323,9 +55850,9 @@ function foldCall(state, { seq, data }, kit) {
   if (scoreAt >= 0) return amended(state, scoreAt, { call }, "scores");
   return amended(state, state.gates.findIndex((each) => each.id === data.attempt), { call, verdict: gateVerdictOf(data) }, "gates");
 }
-var isTierChange = (value) => isObject15(value) && isText7(value.key) && isText7(value.from) && isText7(value.to);
-var isReading = (value) => isObject15(value) && orNull2(Number.isFinite)(value.before) && orNull2(Number.isFinite)(value.after);
-var isChange = (value) => isObject15(value) && Array.isArray(value.tiers) && value.tiers.every(isTierChange) && (value.resources === void 0 || isReading(value.resources)) && isReading(value.u);
+var isTierChange = (value) => isObject16(value) && isText7(value.key) && isText7(value.from) && isText7(value.to);
+var isReading = (value) => isObject16(value) && orNull2(Number.isFinite)(value.before) && orNull2(Number.isFinite)(value.after);
+var isChange = (value) => isObject16(value) && Array.isArray(value.tiers) && value.tiers.every(isTierChange) && (value.resources === void 0 || isReading(value.resources)) && isReading(value.u);
 var changeOf2 = ({ tiers, resources, u }) => ({
   tiers: tiers.map(({ key, from, to }) => ({ key, from, to })),
   ...resources === void 0 ? {} : { resources: { ...resources } },
@@ -55355,8 +55882,8 @@ function foldCarrier(state, event) {
   if (!isCarrierShape(event)) return sealed;
   const { slots, verbatimSeqs } = event.data.source;
   if (event.surfaceOp?.op === "replace" && Array.isArray(verbatimSeqs)) {
-    sealed.verbatimSeqs = [...state.verbatimSeqs, ...verbatimSeqs.filter(isSeq6)];
-    sealed.userSeqs = [...state.userSeqs, ...userSlotSeqsOf(event.data.source).filter(isSeq6)];
+    sealed.verbatimSeqs = [...state.verbatimSeqs, ...verbatimSeqs.filter(isSeq7)];
+    sealed.userSeqs = [...state.userSeqs, ...userSlotSeqsOf(event.data.source).filter(isSeq7)];
   }
   const at = sealed.attempts.findIndex((each) => each.call?.seq === callSeqOf(event.sourceEventSeqs));
   if (at < 0) return sealed;
@@ -55367,7 +55894,7 @@ function foldCarrier(state, event) {
   const pending = state.postSeal?.pending ?? {};
   for (const slot of slots) {
     const seqs = slot?.seqs;
-    if (!Array.isArray(seqs) || seqs.length === 0 || !seqs.every(isSeq6)) continue;
+    if (!Array.isArray(seqs) || seqs.length === 0 || !seqs.every(isSeq7)) continue;
     const dispatches = seqs.flatMap((seq) => pending[seq] ?? []);
     const warnings = new Set(dispatches.map(({ kind }) => kind));
     if (warnings.size > 0) slotWarnings[seqs[0]] = [...warnings];
@@ -55384,15 +55911,15 @@ function foldPostSealRequest(state, event) {
   if (postSeal === null) return state;
   const { turn, step, message } = event.data ?? {};
   const count = Array.isArray(message?.content) ? message.content.filter((block) => block?.type === "tool-call").length : 0;
-  const request = isMainCall(event) && isSeq6(turn) && isSeq6(step) && count > 0 ? { seq: event.seq, turn, step, count, first: postSeal.first, calls: [] } : null;
+  const request = isMainCall(event) && isSeq7(turn) && isSeq7(step) && count > 0 ? { seq: event.seq, turn, step, count, first: postSeal.first, calls: [] } : null;
   if (!postSeal.first && request === null && postSeal.request === null) return state;
   return { ...state, postSeal: { ...postSeal, first: false, request } };
 }
 var isOverlap = ({ returned, pruned, none }, wrote) => pruned / returned >= READ_OVERLAP_SHARE && (none > 0 || wrote);
-function settle(state, recordOf2) {
+function settle(state, recordOf3) {
   const { awaiting } = state;
   if (awaiting === null) return state;
-  const { wrote, reads } = returnedOf(recordOf2(state.sessionId, awaiting));
+  const { wrote, reads } = returnedOf(recordOf3(state.sessionId, awaiting));
   let table = state.carrierTable;
   const share = { returned: 0, pruned: 0, none: 0 };
   const fresh = [];
@@ -55473,12 +56000,12 @@ function payloadOf(message) {
   } catch {
     return null;
   }
-  return isObject15(payload) && isText7(payload.load_token) ? payload : null;
+  return isObject16(payload) && isText7(payload.load_token) ? payload : null;
 }
 var LABEL_POSITION = /^S(\d+)(?:-S(\d+))?$/;
 var positionOf2 = (entry) => {
   const match = isText7(entry?.label) ? LABEL_POSITION.exec(entry.label) : null;
-  return match === null ? [] : [Number(match[2] ?? match[1])].filter(isSeq6);
+  return match === null ? [] : [Number(match[2] ?? match[1])].filter(isSeq7);
 };
 function lineageNumberOf(lineage) {
   const positions = Array.isArray(lineage) ? lineage.flatMap(positionOf2) : [];
@@ -55493,7 +56020,7 @@ function foldPayload(state, { seq, time, data }) {
     time,
     type,
     token: payload.load_token,
-    handoffId: isSeq6(payload.handoff_id) ? payload.handoff_id : null,
+    handoffId: isSeq7(payload.handoff_id) ? payload.handoff_id : null,
     createdAt: Number.isFinite(payload.created_at) ? payload.created_at : null,
     epoch: state.source.epoch,
     kept: Array.isArray(payload.paths_to_keep) ? payload.paths_to_keep.length : null,
@@ -55521,34 +56048,34 @@ function foldFollowUp(state, { seq, data }) {
 function foldCheckpoint(state, { data }) {
   return { ...state, lastCheckpointToken: checkpointTokenOf(firstTextOf(data)), lastCheckpointCalls: state.openCalls, openCalls: 0 };
 }
-var isRange = (value) => isObject15(value) && isSeq6(value.first) && isSeq6(value.last) && isSeq6(value.count);
-var isUsageState = (value) => isObject15(value) && USAGE_FIELDS2.every((field) => Number.isFinite(value[field]));
-var isCallState = (value) => isObject15(value) && isSeq6(value.seq) && orNull2(Number.isFinite)(value.endedAt) && orNull2(isText7)(value.thrown) && orNull2(isText7)(value.output) && orNull2(isText7)(value.outputDisplay) && orNull2(isText7)(value.finish) && orNull2(isUsageState)(value.usage) && (value.carrierCache === void 0 || isCarrierCache(value.carrierCache));
-var isEndState = (value) => isObject15(value) && isSeq6(value.seq) && Number.isFinite(value.time) && ATTEMPT_END_OUTCOMES.includes(value.outcome) && isText7(value.reason);
-var isPrunedReading = (value) => isObject15(value) && isSeq6(value.rows) && value.rows >= 1 && isSeq6(value.read) && value.read <= value.rows;
-var isCarrierState = (value) => isObject15(value) && isSeq6(value.seq) && Number.isFinite(value.time) && isSeq6(value.slots) && (value.pruned === void 0 || isPrunedReading(value.pruned));
-var isAfterState = (value) => isObject15(value) && isSeq6(value.seq) && orNull2(Number.isFinite)(value.stock) && orNull2(Number.isFinite)(value.miss);
-var isHandoffState = (value) => isObject15(value) && isSeq6(value.id) && Number.isFinite(value.time) && (value.type === "load" || value.type === "continue") && isText7(value.token) && orNull2(isSeq6)(value.handoffId) && orNull2(Number.isFinite)(value.createdAt) && isSeq6(value.epoch) && orNull2(isSeq6)(value.kept) && isSeq6(value.skills) && orNull2(isSeq6)(value.lineage) && orNull2(isSeq6)(value.read) && orNull2(isSeq6)(value.readSeq) && orNull2(isSeq6)(value.followSeq) && orNull2(Number.isFinite)(value.before) && orNull2(isAfterState)(value.after) && orNull2(isSeq6)(value.tailCalls);
-var isWarningsBySeq = (value) => isObject15(value) && Object.entries(value).every(([seq, warnings]) => String(Number(seq)) === seq && isSeq6(Number(seq)) && Array.isArray(warnings) && warnings.length > 0 && warnings.every(isText7));
-var isDispatchesBySeq = (value) => isObject15(value) && Object.entries(value).every(([seq, dispatches]) => String(Number(seq)) === seq && isSeq6(Number(seq)) && Array.isArray(dispatches) && dispatches.length > 0 && dispatches.every((dispatch) => isObject15(dispatch) && isText7(dispatch.kind) && isSeq6(dispatch.seq)));
-var isAttemptState = (value) => isObject15(value) && isSeq6(value.id) && Number.isFinite(value.startedAt) && isRange(value.range) && isText7(value.input) && orNull2(isCallState)(value.call) && orNull2(isEndState)(value.end) && orNull2(isCarrierState)(value.carrier) && orNull2(Number.isFinite)(value.before) && (value.estimatedBefore === void 0 || Number.isFinite(value.estimatedBefore)) && orNull2(isQuote)(value.quote) && isSeq6(value.epoch) && (value.slotWarnings === void 0 || isWarningsBySeq(value.slotWarnings)) && (value.slotDispatches === void 0 || isDispatchesBySeq(value.slotDispatches));
-var isScoreEndState = (value) => isObject15(value) && isSeq6(value.seq) && Number.isFinite(value.time) && SCORE_OUTCOMES.includes(value.outcome) && isText7(value.reason) && orNull2(isChange)(value.change);
-var isScoreState = (value) => isObject15(value) && isSeq6(value.id) && Number.isFinite(value.startedAt) && isSeq6(value.calls) && isText7(value.input) && orNull2(isCallState)(value.call) && orNull2(isScoreEndState)(value.end) && isSeq6(value.epoch);
-var isGateEndState = (value) => isObject15(value) && isSeq6(value.seq) && Number.isFinite(value.time) && GATE_END_OUTCOMES.includes(value.outcome) && isText7(value.reason);
-var isGateState = (value) => isObject15(value) && isSeq6(value.id) && Number.isFinite(value.startedAt) && isText7(value.input) && orNull2(isCallState)(value.call) && orNull2(isGateEndState)(value.end) && orNull2(isGateVerdict)(value.verdict) && isSeq6(value.epoch) && (value.calls === void 0 || isSeq6(value.calls));
-var isDispatchedCall = (value) => isObject15(value) && isText7(value.callId) && isSeq6(value.seq);
-var isPostSealRequest = orNull2((value) => isObject15(value) && isSeq6(value.seq) && isSeq6(value.turn) && isSeq6(value.step) && isSeq6(value.count) && typeof value.first === "boolean" && Array.isArray(value.calls) && value.calls.every(isDispatchedCall));
-var isPostSeal = orNull2((value) => isObject15(value) && typeof value.first === "boolean" && isPostSealRequest(value.request) && isDispatchesBySeq(value.pending));
+var isRange = (value) => isObject16(value) && isSeq7(value.first) && isSeq7(value.last) && isSeq7(value.count);
+var isUsageState = (value) => isObject16(value) && USAGE_FIELDS2.every((field) => Number.isFinite(value[field]));
+var isCallState = (value) => isObject16(value) && isSeq7(value.seq) && orNull2(Number.isFinite)(value.endedAt) && orNull2(isText7)(value.thrown) && orNull2(isText7)(value.output) && orNull2(isText7)(value.outputDisplay) && orNull2(isText7)(value.finish) && orNull2(isUsageState)(value.usage) && (value.carrierCache === void 0 || isCarrierCache(value.carrierCache));
+var isEndState = (value) => isObject16(value) && isSeq7(value.seq) && Number.isFinite(value.time) && ATTEMPT_END_OUTCOMES.includes(value.outcome) && isText7(value.reason);
+var isPrunedReading = (value) => isObject16(value) && isSeq7(value.rows) && value.rows >= 1 && isSeq7(value.read) && value.read <= value.rows;
+var isCarrierState = (value) => isObject16(value) && isSeq7(value.seq) && Number.isFinite(value.time) && isSeq7(value.slots) && (value.pruned === void 0 || isPrunedReading(value.pruned));
+var isAfterState = (value) => isObject16(value) && isSeq7(value.seq) && orNull2(Number.isFinite)(value.stock) && orNull2(Number.isFinite)(value.miss);
+var isHandoffState = (value) => isObject16(value) && isSeq7(value.id) && Number.isFinite(value.time) && (value.type === "load" || value.type === "continue") && isText7(value.token) && orNull2(isSeq7)(value.handoffId) && orNull2(Number.isFinite)(value.createdAt) && isSeq7(value.epoch) && orNull2(isSeq7)(value.kept) && isSeq7(value.skills) && orNull2(isSeq7)(value.lineage) && orNull2(isSeq7)(value.read) && orNull2(isSeq7)(value.readSeq) && orNull2(isSeq7)(value.followSeq) && orNull2(Number.isFinite)(value.before) && orNull2(isAfterState)(value.after) && orNull2(isSeq7)(value.tailCalls);
+var isWarningsBySeq = (value) => isObject16(value) && Object.entries(value).every(([seq, warnings]) => String(Number(seq)) === seq && isSeq7(Number(seq)) && Array.isArray(warnings) && warnings.length > 0 && warnings.every(isText7));
+var isDispatchesBySeq = (value) => isObject16(value) && Object.entries(value).every(([seq, dispatches]) => String(Number(seq)) === seq && isSeq7(Number(seq)) && Array.isArray(dispatches) && dispatches.length > 0 && dispatches.every((dispatch) => isObject16(dispatch) && isText7(dispatch.kind) && isSeq7(dispatch.seq)));
+var isAttemptState = (value) => isObject16(value) && isSeq7(value.id) && Number.isFinite(value.startedAt) && isRange(value.range) && isText7(value.input) && orNull2(isCallState)(value.call) && orNull2(isEndState)(value.end) && orNull2(isCarrierState)(value.carrier) && orNull2(Number.isFinite)(value.before) && (value.estimatedBefore === void 0 || Number.isFinite(value.estimatedBefore)) && orNull2(isQuote)(value.quote) && isSeq7(value.epoch) && (value.slotWarnings === void 0 || isWarningsBySeq(value.slotWarnings)) && (value.slotDispatches === void 0 || isDispatchesBySeq(value.slotDispatches));
+var isScoreEndState = (value) => isObject16(value) && isSeq7(value.seq) && Number.isFinite(value.time) && SCORE_OUTCOMES.includes(value.outcome) && isText7(value.reason) && orNull2(isChange)(value.change);
+var isScoreState = (value) => isObject16(value) && isSeq7(value.id) && Number.isFinite(value.startedAt) && isSeq7(value.calls) && isText7(value.input) && orNull2(isCallState)(value.call) && orNull2(isScoreEndState)(value.end) && isSeq7(value.epoch);
+var isGateEndState = (value) => isObject16(value) && isSeq7(value.seq) && Number.isFinite(value.time) && GATE_END_OUTCOMES.includes(value.outcome) && isText7(value.reason);
+var isGateState = (value) => isObject16(value) && isSeq7(value.id) && Number.isFinite(value.startedAt) && isText7(value.input) && orNull2(isCallState)(value.call) && orNull2(isGateEndState)(value.end) && orNull2(isGateVerdict)(value.verdict) && isSeq7(value.epoch) && (value.calls === void 0 || isSeq7(value.calls));
+var isDispatchedCall = (value) => isObject16(value) && isText7(value.callId) && isSeq7(value.seq);
+var isPostSealRequest = orNull2((value) => isObject16(value) && isSeq7(value.seq) && isSeq7(value.turn) && isSeq7(value.step) && isSeq7(value.count) && typeof value.first === "boolean" && Array.isArray(value.calls) && value.calls.every(isDispatchedCall));
+var isPostSeal = orNull2((value) => isObject16(value) && typeof value.first === "boolean" && isPostSealRequest(value.request) && isDispatchesBySeq(value.pending));
 var stateSchema2 = {
   parse(value) {
-    if (!isObject15(value) || !Array.isArray(value.attempts) || !value.attempts.every(isAttemptState) || !Array.isArray(value.scores) || !value.scores.every(isScoreState) || !Array.isArray(value.walletAlerts) || !value.walletAlerts.every(isWalletAlertRow) || !Array.isArray(value.gates) || !value.gates.every(isGateState) || !orNull2(isUsageState)(value.lastMainUsage) || !isSourceFacts(value.source) || !Array.isArray(value.handoffs) || !value.handoffs.every(isHandoffState) || !orNull2(isText7)(value.lastCheckpointToken) || !isSeq6(value.lastCheckpointCalls) || !isSeq6(value.openCalls) || !orNull2(Number.isFinite)(value.settlementBefore) || !isPostSeal(value.postSeal) || !orNull2(isText7)(value.sessionId) || !Array.isArray(value.verbatimSeqs) || !value.verbatimSeqs.every(isSeq6) || !Array.isArray(value.userSeqs) || !value.userSeqs.every(isSeq6) || !isTable(value.carrierTable) || !orNull2(isText7)(value.awaiting)) {
+    if (!isObject16(value) || !Array.isArray(value.attempts) || !value.attempts.every(isAttemptState) || !Array.isArray(value.scores) || !value.scores.every(isScoreState) || !Array.isArray(value.walletAlerts) || !value.walletAlerts.every(isWalletAlertRow) || !Array.isArray(value.gates) || !value.gates.every(isGateState) || !orNull2(isUsageState)(value.lastMainUsage) || !isSourceFacts(value.source) || !Array.isArray(value.handoffs) || !value.handoffs.every(isHandoffState) || !orNull2(isText7)(value.lastCheckpointToken) || !isSeq7(value.lastCheckpointCalls) || !isSeq7(value.openCalls) || !orNull2(Number.isFinite)(value.settlementBefore) || !isPostSeal(value.postSeal) || !orNull2(isText7)(value.sessionId) || !Array.isArray(value.verbatimSeqs) || !value.verbatimSeqs.every(isSeq7) || !Array.isArray(value.userSeqs) || !value.userSeqs.every(isSeq7) || !isTable(value.carrierTable) || !orNull2(isText7)(value.awaiting)) {
       throw new Error("invalid inner monitor state");
     }
     return value;
   }
 };
 function innerMonitorProjection(kit, { attributionOf = () => () => null } = {}) {
-  const recordOf2 = (sessionId, toolUseId) => {
+  const recordOf3 = (sessionId, toolUseId) => {
     if (sessionId === null) return null;
     try {
       return attributionOf(sessionId)(toolUseId);
@@ -55588,9 +56115,9 @@ function innerMonitorProjection(kit, { attributionOf = () => () => null } = {}) 
     init: (header) => ({ attempts: [], scores: [], gates: [], walletAlerts: [], lastMainUsage: null, settlementBefore: null, source: initialSourceFacts(), handoffs: [], lastCheckpointToken: null, lastCheckpointCalls: 0, openCalls: 0, postSeal: null, verbatimSeqs: [], userSeqs: [], sessionId: header?.id ?? null, carrierTable: emptyTable(), awaiting: null }),
     // An event the fold admits first reads the record of the answer `awaiting` names, ahead of its own fold, then folds itself; an event it refuses reads nothing and leaves `awaiting` for the next admitted. A fold that throws answers the state it was given, `awaiting` as it was.
     apply(prior, event) {
-      if (!isSeq6(event.seq) || !Number.isFinite(event.time)) return prior;
+      if (!isSeq7(event.seq) || !Number.isFinite(event.time)) return prior;
       try {
-        const state = settle(prior, recordOf2);
+        const state = settle(prior, recordOf3);
         if (event.type === "tool/call") return foldToolCall(state, event);
         if (event.type === READ_BLOCK_TYPE2) return foldReadRecord(state, kit.pluginRecordOf(event), isReadBlockRecord, READ_BLOCK_WARNING);
         if (event.type === READ_OVERLAP_TYPE) return foldReadRecord(state, kit.pluginRecordOf(event), isReadOverlapRecord, READ_OVERLAP_WARNING);
@@ -55656,7 +56183,7 @@ function rowOf5(attempt, entry, kit) {
     epoch: attempt.epoch
   };
 }
-function rowsOf4(state, live2, kit) {
+function rowsOf3(state, live2, kit) {
   return state.attempts.map((attempt) => {
     const row = rowOf5(withAfter(state, attempt), live2.find((entry) => entry.attempt === attempt.id), kit);
     row.pruned = attempt.carrier?.pruned === void 0 ? null : { ...attempt.carrier.pruned };
@@ -55735,13 +56262,13 @@ function loggedEvent(log, seq) {
   if (event === void 0) throw new Error(`the session log holds no event at seq ${seq}`);
   return event;
 }
-function recordOf(log, seq, type, kit) {
+function recordOf2(log, seq, type, kit) {
   const record = log.has(seq) ? kit.pluginRecordOf(log.get(seq)) : void 0;
   if (record?.type !== type) throw new Error(`the session log holds no ${type} record at seq ${seq}`);
   return record.data;
 }
 function definitionsOf(log, headerSeq) {
-  if (!isSeq6(headerSeq)) return { definitions: null, reason: "the request names no request header" };
+  if (!isSeq7(headerSeq)) return { definitions: null, reason: "the request names no request header" };
   const event = log.get(headerSeq);
   if (event?.type !== "request/header") return { definitions: null, reason: `the log holds no request header at seq ${headerSeq}` };
   const tools = event.data?.header?.tools;
@@ -55809,14 +56336,14 @@ var liveCall = (attempt, entry, kit) => ({
 });
 function recordedCall(attempt, log, kit) {
   const row = rowOf5(attempt, void 0, kit);
-  const start = recordOf(log, attempt.id, INNER_ATTEMPT_RECORD_TYPE, kit);
-  const call = attempt.call === null ? null : recordOf(log, attempt.call.seq, INNER_CALL_RECORD_TYPE, kit);
-  const end = row.reason === null ? null : recordOf(log, attempt.end.seq, INNER_END_RECORD_TYPE, kit);
+  const start = recordOf2(log, attempt.id, INNER_ATTEMPT_RECORD_TYPE, kit);
+  const call = attempt.call === null ? null : recordOf2(log, attempt.call.seq, INNER_CALL_RECORD_TYPE, kit);
+  const end = row.reason === null ? null : recordOf2(log, attempt.end.seq, INNER_END_RECORD_TYPE, kit);
   const ids = idsOf(attempt);
   const carrier = ids.carrier === null ? null : carrierAt(log, ids.carrier).data;
   return {
     ...recordedReadout({ row: wholeRow(row, end, call), ids, start, call, log, kit }),
-    scores: isObject15(call?.scores) ? call.scores : null,
+    scores: isObject16(call?.scores) ? call.scores : null,
     carried: carrier === null ? null : carriedDetailOf(carrier.source),
     carriedLines: carrier === null ? null : carriedLinesOf(carrier),
     quote: quoteOf2(attempt)
@@ -55868,7 +56395,7 @@ function carrierAt(log, seq) {
 }
 function committedOf(attempt, log, kit) {
   const { slots } = carrierAt(log, attempt.carrier.seq).data.source;
-  const call = recordOf(log, attempt.call.seq, INNER_CALL_RECORD_TYPE, kit);
+  const call = recordOf2(log, attempt.call.seq, INNER_CALL_RECORD_TYPE, kit);
   return { slots, range: new Set(call.range), summary: { seq: attempt.call.seq, stream: call.stream } };
 }
 function placeOf2(slot, log) {
@@ -55901,9 +56428,9 @@ async function auxiliaryDetail(facts, attempt, rowOf7, kit) {
   const entry = facts.entries.find((each) => each.attempt === start);
   if (entry !== void 0) return liveReadout(entry, (held) => rowOf7(attempt, held, kit), ids, kit);
   const log = await facts.log();
-  const startRecord = recordOf(log, start, INNER_ATTEMPT_RECORD_TYPE, kit);
-  const callRecord = call === null ? null : recordOf(log, call, INNER_CALL_RECORD_TYPE, kit);
-  const endRecord = end === null ? null : recordOf(log, end, INNER_END_RECORD_TYPE, kit);
+  const startRecord = recordOf2(log, start, INNER_ATTEMPT_RECORD_TYPE, kit);
+  const callRecord = call === null ? null : recordOf2(log, call, INNER_CALL_RECORD_TYPE, kit);
+  const endRecord = end === null ? null : recordOf2(log, end, INNER_END_RECORD_TYPE, kit);
   const row = wholeRow(rowOf7(attempt, void 0, kit), endRecord?.reason === "" ? null : endRecord, callRecord);
   return recordedReadout({ row, ids, start: startRecord, call: callRecord, log, kit });
 }
@@ -55925,7 +56452,7 @@ var atCut = (attempt, cut) => ({
   end: attempt.end !== null && attempt.end.seq <= cut ? attempt.end : null,
   carrier: attempt.carrier !== null && attempt.carrier.seq <= cut ? attempt.carrier : null
 });
-var pricingOf = (state, segment, kit, cut) => rowsOf4({
+var pricingOf = (state, segment, kit, cut) => rowsOf3({
   ...state,
   attempts: state.attempts.filter((attempt) => attempt.epoch === segment && attempt.id <= cut).map((attempt) => atCut(attempt, cut))
 }, [], kit).map(({ id, status, epoch, contextChange, estimatedBefore, call, stepN, cRatio }) => ({ id, status, epoch, contextChange, estimatedBefore, call: { usage: call.usage }, stepN, cRatio }));
@@ -56028,7 +56555,7 @@ function detailOf(evidence) {
   };
 }
 function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSession, readStored, nextTaskOf, turnsOf, attributionOf = () => () => null }) {
-  async function factsOf2(sessionId) {
+  async function factsOf3(sessionId) {
     const session = sessionOf(sessionId);
     if (session !== void 0) return { state: readMonitor(session), entries: live2(sessionId), log: async () => logOf(await readSession(sessionId)) };
     const stored = await readStored(sessionId);
@@ -56037,7 +56564,7 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
     return { state: stored.state, entries: [], log: async () => log };
   }
   async function auxiliary(sessionId, id, list, label, rowOf7) {
-    const facts = await factsOf2(sessionId);
+    const facts = await factsOf3(sessionId);
     if (facts === void 0) return void 0;
     const attempt = facts.state[list].find((each) => each.id === id);
     if (attempt === void 0) throw new Error(`the inner monitor holds no ${label} ${id}`);
@@ -56045,9 +56572,9 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
   }
   return {
     async rows(sessionId) {
-      const facts = await factsOf2(sessionId);
+      const facts = await factsOf3(sessionId);
       if (facts === void 0) return void 0;
-      const attempts = rowsOf4(facts.state, facts.entries, kit);
+      const attempts = rowsOf3(facts.state, facts.entries, kit);
       const handoffs = handoffRowsOf(facts.state, nextTaskOf);
       return {
         attempts,
@@ -56061,13 +56588,13 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
     score: (sessionId, id) => auxiliary(sessionId, id, "scores", "calibration", scoreRowOf),
     gate: (sessionId, id) => auxiliary(sessionId, id, "gates", "handoff check", gateRowOf),
     async handoff(sessionId, id) {
-      const facts = await factsOf2(sessionId);
+      const facts = await factsOf3(sessionId);
       if (facts === void 0) return void 0;
       const handoff = handoffOf(facts.state, id);
       return handoffDetailOf(handoff, handoffRowOf(handoff, nextTaskOf), await facts.log(), turnsOf);
     },
     async settlement(sessionId, id) {
-      const facts = await factsOf2(sessionId);
+      const facts = await factsOf3(sessionId);
       if (facts === void 0) return void 0;
       const handoff = clearingOf(facts.state, id);
       const evidence = settlementEvidenceOf(facts.state, await facts.log(), sessionId, handoff.epoch - 1, kit, { tailCalls: handoff.tailCalls, attributionOf });
@@ -56097,14 +56624,14 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
       return { carrier, file, path, tier, lines: row.lines.map((number) => ({ number, text: read.get(number) })) };
     },
     async call(sessionId, id) {
-      const facts = await factsOf2(sessionId);
+      const facts = await factsOf3(sessionId);
       if (facts === void 0) return void 0;
       const attempt = attemptOf(facts.state, id);
       const entry = facts.entries.find((each) => each.attempt === attempt.id);
       return entry === void 0 ? recordedCall(attempt, await facts.log(), kit) : liveCall(attempt, entry, kit);
     },
     async slots(sessionId, id) {
-      const facts = await factsOf2(sessionId);
+      const facts = await factsOf3(sessionId);
       if (facts === void 0) return void 0;
       const attempt = attemptOf(facts.state, id);
       if (attempt.carrier === null) return NOT_COMMITTED;
@@ -56120,7 +56647,7 @@ function createMonitorAccess({ sessionOf, readMonitor, live: live2, kit, readSes
       };
     },
     async slot(sessionId, id, key) {
-      const facts = await factsOf2(sessionId);
+      const facts = await factsOf3(sessionId);
       if (facts === void 0) return void 0;
       const attempt = attemptOf(facts.state, id);
       if (attempt.carrier === null) return NOT_COMMITTED;
@@ -56185,10 +56712,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     const { session, inheritedEventCount, events } = snapshot;
     return { state: events.reduce((state, event) => definition.apply(state, event), definition.init(session, inheritedEventCount)), events };
   };
-  const bucketScoreEnabled = () => {
-    const settings = readSettings?.();
-    return settings?.bucketScoreCalibration === true || settings?.autoHandoff === true;
-  };
+  const bucketScoreEnabled = () => calibrationEnabled(readSettings?.());
   const modelNames = createModelNames({ resolve: async (provider, id) => ctx.llm.resolveModelInfo(provider, id) });
   const workingTree = nodeWorkingTree();
   let modeAccess = null;
@@ -56206,11 +56730,15 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     // The calibration clock's own reading, on either side of each inner seal.
     sealReading: clockReadingOf,
     cacheTtlFor: (route) => cacheTtlForRetention(readCacheRetention(route)),
+    // Whether a handoff is delivered, as the Store holds it, for the handoff view's readiness: none for a token the Store has no row of.
+    deliveredOf: (token) => getStore().handoffDelivered(token),
     // A host that passes neither `symbols` nor `grammars` has no port, so every file is valued as one with no tree and no entry waits.
-    compose: ({ sessionId, cwd, cacheTtl, onSurface }) => composeWatcher({
+    compose: ({ sessionId, cwd, cacheTtl, onSurface, syncTo, surfaceBefore }) => composeWatcher({
       sessionId,
       cwd,
       cacheTtl,
+      syncTo,
+      surfaceBefore,
       store: getStore(),
       turnNotesRoot,
       readSession,
@@ -56241,6 +56769,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
   table.onChange((sessionId) => hub.publish(sessionId));
   const monitor = innerKit === void 0 ? null : createInnerMonitor({ appendPluginRecord: innerKit.appendPluginRecord, publish: hub.publish });
   const sessionCall = innerKit === void 0 ? null : createSessionCall({ llm: ctx.llm, kit: innerKit, monitor, carrier: carrierEvidence, readSession });
+  const auxCall = innerKit === void 0 ? null : createAuxCall({ sessionCall, eventFacts: (sessionId) => table.eventFacts(sessionId), kit: innerKit });
   ctx.on("agent/pre-step", createEpochModelName({
     awaitsEpochModel: (sessionId) => {
       const entry = table.get(sessionId);
@@ -56248,13 +56777,13 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     },
     warm: (pairs) => modelNames.warm(pairs)
   }));
-  const autoHandoffEnabled = () => readSettings?.().autoHandoff === true;
+  const autoHandoffOn = () => autoHandoffEnabled(readSettings?.(), dshRuntimeOf(ctx.get("workingDirectory")));
   const bucketScore = innerKit === void 0 ? null : createBucketScore({
     enabled: bucketScoreEnabled,
     innerModeOn,
     progressOf: (sessionId) => table.epochProgress(sessionId),
-    eventFacts: (sessionId) => table.eventFacts(sessionId),
-    sessionCall,
+    handoffView: (session) => table.handoffView(session),
+    auxCall,
     kit: innerKit,
     publish: hub.publish
   });
@@ -56269,8 +56798,8 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
   const recordReminders = (sessionId) => {
     const session = ctx.sessions.get(sessionId);
     if (session === void 0) return;
-    table.recordReminders(sessionId, (reminder) => {
-      innerKit.appendPluginRecord(session, WALLET_ALERT_RECORD_TYPE, walletAlertRecordOf(reminder));
+    table.recordReminders(sessionId, (record) => {
+      innerKit.appendPluginRecord(session, WALLET_ALERT_RECORD_TYPE, walletAlertPayloadOf(record));
     });
   };
   for (const session of ctx.sessions.list()) guarded(session.id, () => table.ensure(session));
@@ -56282,21 +56811,18 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     table.ensure(session);
     table.feed(session.id, event);
   }));
-  ctx.on("session/disposed", (session) => guarded(session.id, () => table.dispose(session.id)));
+  ctx.on("session/disposed", (session) => guarded(session.id, () => {
+    table.dispose(session.id).catch((error) => writeDiagnostic(session.id, handlerFailed(error)));
+  }));
   const sessionTitle = () => ctx.get("sessionTitle");
-  for (const definition of createTools({ defineTool: defineTool2, table, store: getStore(), publish: hub.publish, resolvePersisted, bucketScoreEnabled })) ctx.tools.register(definition);
+  const resolveAgentName = (agent, name2, signal) => ctx.get("subagents")?.resolveName(agent, name2, signal);
+  for (const definition of createTools({ defineTool: defineTool2, table, store: getStore(), publish: hub.publish, resolvePersisted, resolveAgentName, bucketScoreEnabled })) ctx.tools.register(definition);
   let heldOf2 = null;
   if (queryKit !== void 0) {
     ctx.tools.register(createEventReadTool({ defineTool: defineTool2, ctx, ...queryKit, heldInContext: (sessionId, seq) => heldOf2?.(sessionId, seq) === true }));
-    ctx.inject(["systemPrompt"], (child) => {
-      child.systemPrompt.section({
-        name: `tool:${EVENT_READ_TOOL}`,
-        order: child.systemPrompt.getSectionOrder("TOOL_SESSION_QUERY"),
-        text: ({ scope, toolSet }) => ctx.tools.get(EVENT_READ_TOOL, scope, toolSet) === void 0 ? "" : EVENT_READ_GUIDANCE
-      });
-    });
   }
   const deliver = createHandoffDelivery({ table, store: getStore(), sessionTitle });
+  const { stage, commit } = createHandoffStaging({ table, store: getStore(), sessionTitle });
   registerSkills(ctx, { skillsDir });
   const readFileThrough = (fs) => (agent, key, ranges, signal) => readObserved({
     fs,
@@ -56317,16 +56843,21 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
     signal
   });
   const stateOf2 = ({ sessionProjections, agents }) => (session) => {
-    const { asOfSeq, values } = sessionProjections.snapshot(session, ["todos", "subagentCatalog"]);
+    const snapshot = sessionProjections.snapshot(session, ["todos", "subagentCatalog"]);
+    if (Object.hasOwn(snapshot, "error")) throw snapshot.error;
+    const { asOfSeq, values } = snapshot;
     const projected = (key, valueOf = (value) => value) => Object.hasOwn(values, key) ? () => valueOf(values[key]) : void 0;
-    const workingDirectory = ctx.get("workingDirectory");
     const jobs = ctx.get("jobs");
+    const subagents = ctx.get("subagents");
     return {
       asOfSeq,
       items: {
-        workingDirectory: workingDirectory === void 0 ? void 0 : () => workingDirectory.get(session),
-        // The children `list_agents` shows, those it marks running.
-        subagents: projected("subagentCatalog", (catalog) => catalog.filter(({ id, mode }) => mode === "continuable" && agents.get(id)?.status === "running").map(({ id, label }) => ({ id, label }))),
+        subagents: projected("subagentCatalog", (catalog) => catalog.flatMap(({ id, label, mode }) => {
+          const agent = mode === "continuable" ? agents.get(id) : void 0;
+          if (agent?.status !== "running") return [];
+          const name2 = subagents?.namesOf(agent).self ?? id;
+          return [name2 === id ? { id, label } : { id, label, name: name2 }];
+        })),
         jobs: jobs === void 0 ? void 0 : () => jobs.list(session.id).filter(({ status }) => status === "running" || status === "stopping").map(({ id, label }) => ({ id, label })),
         todos: projected("todos")
       }
@@ -56404,13 +56935,14 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
           writeDiagnostic(payload.agent.session.id, handlerFailed(error));
         }
       });
-      const gate = createHandoffGate({ enabled: autoHandoffEnabled, eventFacts: table.eventFacts, sourceCalls: table.sourceCalls, sessionCall, kit: innerKit });
+      const gate = createHandoffGate({ enabled: autoHandoffOn, handoffView: (session) => table.handoffView(session), auxCall, sourceCalls: table.sourceCalls, kit: innerKit });
       const pruneSetting = PRUNE_ARM_SETTINGS.includes(pruneArmValue) ? pruneArmValue : void 0;
       if (pruneArmValue !== void 0 && pruneSetting === void 0) {
         writeDiagnostic(null, hostDiagnostic("prune_arm_invalid", `${PRUNE_ARM_ENV}=${JSON.stringify(pruneArmValue)} is none of ${PRUNE_ARM_SETTINGS.join(", ")}; read as unset, the merged arm`));
       }
       child.on("agent/pre-step", createInnerSeal({
         readMode: (session) => handle.stateOf(session),
+        handoffView: (session) => table.handoffView(session),
         eventFacts: (sessionId) => table.eventFacts(sessionId),
         readSession,
         surfaceView: (sessionId) => table.surfaceView(sessionId),
@@ -56430,7 +56962,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
         kit: innerKit,
         sessionCall,
         gate,
-        autoHandoffEnabled,
+        autoHandoffEnabled: autoHandoffOn,
         recordReminders: (sessionId) => guarded(sessionId, () => recordReminders(sessionId)),
         autoEntryText: () => autoEntryText({ skillsDir }),
         pruneSetting
@@ -56438,11 +56970,11 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
       if (commandKit !== void 0) {
         child.on("agent/turn-stopping", async (payload) => {
           const directory = ctx.get("workingDirectory");
-          if (directory === void 0) return;
           await createAutoContinuation({
-            eventFacts: (sessionId) => table.eventFacts(sessionId),
-            enabled: autoHandoffEnabled,
-            deliver,
+            handoffView: (session) => table.handoffView(session),
+            enabled: autoHandoffOn,
+            stage,
+            commit,
             readFile: readFileThrough(child.fs),
             kit: commandKit,
             meter: child.tokenMeter,
@@ -56450,8 +56982,8 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
           })(payload);
         });
         child.on("tools/pre-execute", createPreparedHandoffGuard({
-          eventFacts: (sessionId) => table.eventFacts(sessionId),
-          active: () => autoHandoffEnabled() && ctx.get("workingDirectory") !== void 0
+          handoffView: (session) => table.handoffView(session),
+          active: autoHandoffOn
         }));
       }
       const readGuard = createReadGuard({
@@ -56492,7 +57024,7 @@ function applyHost(ctx, { storePath, turnNotesRoot, defineTool: defineTool2, ski
               store: getStore(),
               lineage,
               dialogueSource: createDshDialogueSource({ readSession }),
-              dialogueProjection: createDshDialogueProjection({ loadedTokenOf })
+              dialogueProjection: createDshDialogueProjection()
             }));
           }
         });
@@ -57269,7 +57801,7 @@ var Config = z.object({
   summaryFallbackModel: z.object({ provider: z.string().min(1).required(), model: z.string().min(1).required() }).default(null).volatile(),
   subagentsInheritCompaction: z.boolean().default(false).volatile(),
   carrierResponsesBreakpoint: z.boolean().default(false).volatile(),
-  bucketScoreCalibration: z.boolean().default(false).volatile(),
+  bucketScoreCalibration: z.boolean().default(true).volatile(),
   autoHandoff: z.boolean().default(false).volatile()
 });
 function apply(ctx, config) {

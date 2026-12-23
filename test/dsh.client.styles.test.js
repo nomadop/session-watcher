@@ -75,7 +75,7 @@ test('CHROME_CSS right-aligns the chrome leaf inside the tab scope and colours t
   assert.equal(Object.keys(rules).some(selector => selector.includes('"live"')), false);
 });
 
-test('DOCK_CSS scopes every rule to data-sw-dock, maps each zone to its host state colour, reads only variables of the host\'s namespaces, keeps every full-round shape round, sets the pill\'s font on the button, and skins the popover with the host stat dialog\'s elevation', () => {
+test('DOCK_CSS scopes every rule to data-sw-dock, maps each zone to its host state colour, reads theme variables from the host and placement variables from the dock, keeps every full-round shape round, sets the pill\'s font on the button, and skins the popover with the host stat dialog\'s elevation', () => {
   const rules = [...DOCK_CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
     selectors: selector.split(',').map(part => part.trim()),
     declarations: Object.fromEntries(body.split(';').map(d => d.trim()).filter(Boolean).map((d) => {
@@ -100,8 +100,12 @@ test('DOCK_CSS scopes every rule to data-sw-dock, maps each zone to its host sta
     assert.equal(rule.declarations.color, token, zone);
   }
   const variables = [...DOCK_CSS.matchAll(/var\((--[\w-]+)/g)].map(([, name]) => name);
+  const placement = new Set(['--sw-dock-anchor', '--sw-dock-width', '--sw-dock-top', '--sw-dock-gap', '--sw-dock-anchor-top']);
   assert.ok(variables.length > 0);
-  for (const name of variables) assert.match(name, /^--ds[wh]?-/, 'a variable of the host\'s `--ds-`, `--dsw-` or `--dsh-` namespace');
+  for (const name of variables) {
+    if (placement.has(name)) continue;
+    assert.match(name, /^--ds[wh]?-/, 'theme variables come from the host');
+  }
   for (const { selectors, declarations } of rules) {
     const radius = declarations['border-radius'];
     if (radius === undefined || radius.startsWith('var(--dsw-radius-')) continue;
@@ -119,10 +123,6 @@ test('DOCK_CSS scopes every rule to data-sw-dock, maps each zone to its host sta
   const amber = ['.sw-pv-link', '.sw-pv-guide', '.sw-pv-ref', '.sw-pv-model', '.sw-pv-label', '.sw-pv-in b', '.sw-pv-in span', '.sw-pv-derived:not([data-bad])'];
   for (const part of amber) assert.equal(warnText(`div[data-sw-dock] .sw-pv-warn ${part}`), 'var(--dsw-alias-label-secondary)', `the amber face lifts ${part} off the tertiary colour`);
   assert.equal(warnText('div[data-sw-dock] .sw-pv-derived[data-bad]'), 'var(--dsw-alias-state-error-primary)', 'the error colour stays');
-  assert.equal(popover['max-height'], 'var(--dsh-anchored-max-height, none)', 'the popover stays inside the viewport the placement hook measured');
-  assert.equal(popover['max-width'], 'var(--dsh-anchored-max-width, none)');
-  assert.equal(popover['overflow-y'], 'auto', 'and scrolls inside that cap');
-  assert.ok(![popover.width, popover['max-height'], popover['max-width']].some(value => /\d(vh|vw)/.test(value)), 'no viewport unit stands in for the measured space');
 });
 
 test('DOCK_CSS sets the amber of the default marker, the default chip and the ≠ mark as a mix of the host\'s warning fill toward its primary label, never as the bare fill, which the light theme reads too faintly', () => {

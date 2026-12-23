@@ -11,7 +11,7 @@ const h = React.createElement;
 export const SETTINGS_ENTRY = 'session-watcher';
 
 /**
- * The form over the services of `child`, the context that injects `configForms`, `remote` and `remote.session`: reads and writes go through the host's configuration mirror (`configForms`), the backup model's choices through the host's model catalog.
+ * The form over the services of `child`, the context that injects `configForms`, `remote` and `remote.models`: reads and writes go through the host's configuration mirror (`configForms`), the backup model's choices through the host's model catalog.
  * The catalog is read again when an adapter or a settings document changes and the draft is dropped when the connection begins again, as DSH's own settings pages do.
  */
 export function bindSettingsForm(child) {
@@ -26,7 +26,7 @@ export function bindSettingsForm(child) {
   };
   const models = {
     async list() {
-      const reply = await child.remote.session.modelCatalog();
+      const reply = await child.remote.models.catalog();
       if (!reply.ok) throw new Error('the model catalog could not be read');
       return { groups: reply.value.groups, failures: reply.value.failures };
     },

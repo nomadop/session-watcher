@@ -27,7 +27,7 @@ import {
 import {
   assistantObservation, ts, userMessage as claudeUser, writeTranscript,
 } from './helpers/transcript-fixtures.js';
-import { loadedLead, loadedTokenOf } from '../dsh/src/handoff-text.js';
+import { loadedLead } from '../lib/loaded-lead.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'sw-history-load-page-'));
 const store = openStore(join(dir, 't.sqlite'));
@@ -40,7 +40,7 @@ const SHARED_HEAD = 'Past work, oldest to newest. A line that opens with an addr
   + 'by range, history_locate finds blocks by what you remember, history_grep finds literal text in the log and the notes.';
 const HEAD = `${SHARED_HEAD} Each session header names that session's id; read a row in full with sw_event_read(session_id, seq).`;
 const CLAUDE_CODE_HEAD = `${SHARED_HEAD} Each session header names that session's transcript file; a row's number is that file's line as grep -n numbers it.`;
-const dialogueProjection = createDshDialogueProjection({ loadedTokenOf });
+const dialogueProjection = createDshDialogueProjection();
 const OPEN_WINDOW = { after: null, through: Number.MAX_SAFE_INTEGER };
 const member = (sessionId, handoffId = 1, window = OPEN_WINDOW) => ({ sessionId, sourceLocator: sessionId, sourceLabel: sessionId, handoffId, window });
 // A DialogueSource over the logs `logs` holds by session id, and what each read of it asked of the carrier rows.

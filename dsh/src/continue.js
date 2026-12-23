@@ -1,7 +1,8 @@
-// dsh/src/continue.js — the clear shared by automatic handoff and `/sw-continue`, written as compaction without a model call, and the command around it.
-// It knows no Cordis: the watcher table, the store, the token meter, the flush, the load's delivery, read and working directory, and the DSH values it builds events from (`kit`) reach it by parameter.
+// dsh/src/continue.js — the clear shared by automatic handoff and `/sw-continue`, written as compaction without a model call, the DSH port of the delivery protocol's `continueInto` over it, and the command around it.
+// The port answers what a clear came to as the protocol states it (`lib/auto-handoff/delivery.js`); the command clears first, loads at the segment the clear opened and checks its handoff against the protocol's rule of the segment (`continuableOf`). It knows no Cordis: the watcher table, the store, the token meter, the flush, the load's delivery, read and working directory, and the DSH values it builds events from (`kit`) reach it by parameter.
 import { randomUUID } from 'node:crypto';
 
+import { CONTINUE_REFUSAL_TEXT, continuableOf } from '../../lib/auto-handoff/delivery.js';
 import { checkpointText } from './handoff-text.js';
 import { handOver, loadHandoffInto } from './load.js';
 
@@ -10,13 +11,14 @@ const SUMMARY_PROVIDER = 'session-watcher';
 const SUMMARY_MODEL = 'sw-continue';
 
 /**
- * A clear that did not complete. `code` is `start` when nothing was appended and `commit` once `compaction/start` has been; `cause` is the failure that ended it.
+ * A clear that did not complete. `code` is `start` when nothing was appended and `commit` once `compaction/start` has been; `cause` is the failure that ended it. `checkpointed` is whether the replacing checkpoint had been appended when it failed, which `code` does not say: a failure of the replacement and a failure of the close are both `commit`.
  */
 export class ClearError extends Error {
-  constructor(code, message, options) {
+  constructor(code, message, { checkpointed = false, ...options } = {}) {
     super(message, options);
     this.name = 'ClearError';
     this.code = code;
+    this.checkpointed = checkpointed;
   }
 }
 
@@ -24,8 +26,6 @@ const COMMAND_NAME = 'sw-continue';
 const COMMAND_DESCRIPTION = 'Clear the session and resume from its last handoff';
 
 const USAGE = 'Usage: /sw-continue (no arguments)';
-const NO_HANDOFF = 'No handoff has been prepared in this session. Run the sw-handoff skill first.';
-const STALE_HANDOFF = 'The last handoff was prepared before the session\'s latest context reset. Run the sw-handoff skill again.';
 const NOT_IDLE = '/sw-continue runs only while the agent is idle.';
 const NOT_STARTED = 'Clearing could not start; the session history is unchanged.';
 const NOT_FINISHED = 'Clearing did not finish cleanly; some history may be shadowed. Inspect the session before retrying.';
@@ -56,7 +56,7 @@ function closeWithError(session, lifecycle, cause) {
  * `kit` is `{ CompactionId, compactCheckpointSource, createUserMessage }`, the DSH values the events are built from.
  *
  * @returns {{ count: number, shadowedTokenCount: number } | null} the shadowed nodes' count and their heuristic price; `null` with nothing appended when no node lies after the head
- * @throws {ClearError} `start` when nothing was appended; `commit` once `compaction/start` has been, after a `compaction/end` carrying `error` unless the end itself was what failed
+ * @throws {ClearError} `start` when nothing was appended; `commit` once `compaction/start` has been, after a `compaction/end` carrying `error` unless the end itself was what failed, and `checkpointed` only when that end was what failed
  */
 export function clearSurface({ session, meter, kit, commandId, token, turn = null }) {
   const compactionId = kit.CompactionId(randomUUID());
@@ -103,9 +103,28 @@ export function clearSurface({ session, meter, kit, commandId, token, turn = nul
   try {
     session.append('compaction/end', lifecycle);
   } catch (cause) {
-    throw new ClearError('commit', `clearing did not close: ${messageOf(cause)}`, { cause });
+    throw new ClearError('commit', `clearing did not close: ${messageOf(cause)}`, { cause, checkpointed: true });
   }
   return { count: shadowedSeqs.length, shadowedTokenCount };
+}
+
+/**
+ * The DSH port of the delivery protocol's `continueInto` (`lib/auto-handoff/delivery.js`): the clear (`clearSurface`) owned by the open `turn` of the stop point, and what it came to as one of three answers; the payload and the messages to go on with are the protocol's `followup`, not this port's.
+ * `continued` `{ kind, sessionId }` is a clear that ran, and a surface with nothing after its head, which has nothing to clear, answers it too: the session goes on as it was and the payload is still queued. `partial` `{ kind, sessionId, reason, error }` is a clear that failed once its checkpoint was appended (`ClearError.checkpointed`, the close alone failing): the context is changed, and the checkpoint keeps the token. `declined` `{ kind, reason, error }` is a clear that failed before it: the surface is as it was. `reason` is the failure's message and `error` is the `ClearError` itself, which the stop point ends with.
+ * A throw that is no `ClearError` reaches the caller unchanged.
+ *
+ * @returns {{ kind: 'continued', sessionId: string } | { kind: 'partial', sessionId: string, reason: string, error: ClearError } | { kind: 'declined', reason: string, error: ClearError }}
+ */
+export function continueInto({ session, meter, kit, token, turn }) {
+  try {
+    clearSurface({ session, meter, kit, token, turn });
+    return { kind: 'continued', sessionId: session.id };
+  } catch (error) {
+    if (!(error instanceof ClearError)) throw error;
+    return error.checkpointed
+      ? { kind: 'partial', sessionId: session.id, reason: error.message, error }
+      : { kind: 'declined', reason: error.message, error };
+  }
 }
 
 const failure = text => ({ kind: 'error', text });
@@ -113,7 +132,7 @@ const success = text => ({ kind: 'success', text });
 
 /**
  * The `/sw-continue` command definition.
- * A call with arguments is refused; otherwise the calling session's newest handoff must belong to the segment its live watcher reads now, and the clear, the load of that handoff's token (`loadHandoffInto`) and one flush run as one `agent.runMaintenance` task, the flush whatever the load's outcome, so a cleared session is saved either way.
+ * A call with arguments is refused; otherwise the calling session's latest handoff must belong to the segment its live watcher reads now (`continuableOf`, the protocol's rule, over the Store's latest handoff of the session and the segment read once the watcher is live; a session with no handoff is refused before its watcher is waited for), and the clear, the load of that handoff's token (`loadHandoffInto`) and one flush run as one `agent.runMaintenance` task, the flush whatever the load's outcome, so a cleared session is saved either way.
  * Once the task has settled, a loaded handoff is handed over (`handOver`, with `resume`), which wakes the model; a failed load answers its reason and the token to load by hand, and a rejected flush answers that the session could not be saved, whatever the load's outcome; neither wakes anything.
  * The task is an async function, so a throw inside it is a rejection and only `runMaintenance` refusing the agent throws synchronously.
  * Only a `ClearError` and the flush's rejection become results; any other rejection, the watcher's wait among them, and a throw of the hand-over reach the caller unchanged.
@@ -126,10 +145,11 @@ export function createContinueCommand({ table, store, kit, meter, flush, deliver
     if (rawInput.trim().length > 0) return failure(USAGE);
     const { session } = agent;
     const handoff = store.loadHandoffBySession(session.id);
-    if (handoff === null) return failure(NO_HANDOFF);
-    const { watcher } = await table.waitLive(session.id, signal);
-    if (handoff.segment !== watcher.getStatus().segment) return failure(STALE_HANDOFF);
-    const token = handoff.loadToken;
+    // The watcher is waited for only where there is a handoff to compare with its segment.
+    const segment = handoff === null ? null : (await table.waitLive(session.id, signal)).watcher.getStatus().segment;
+    const choice = continuableOf(handoff, segment);
+    if (choice.refusal !== undefined) return failure(CONTINUE_REFUSAL_TEXT[choice.refusal]);
+    const { token } = choice;
 
     let maintenance;
     try {

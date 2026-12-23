@@ -9,12 +9,6 @@ import { createRequest } from './context.js';
 
 const h = React.createElement;
 
-/** The viewport margin the popover's placement clamp keeps, the host's stat dialog's. */
-const PANEL_MARGIN = 12;
-/** The distance between the pill's top edge and the popover's bottom, the host's stat dialog's. */
-const PANEL_GAP = 8;
-/** The unplaced popover: laid out but hidden, so the placement measures its real size before it shows. */
-const MEASURE_STYLE = { visibility: 'hidden', left: 0, top: 0 };
 /** The highest bill premium the pill prints: br has no upper bound, and the cap keeps the pill's text short. */
 const PILL_BR_CAP = 0.99;
 /** The highest lap count the badge prints before it reads `99+`. */
@@ -87,26 +81,48 @@ export function latestAlert(previous, result) {
 }
 
 /**
- * The dock components over the host's two placement hooks and portal.
+ * The dock components over the host's dismissal hook and portal.
  *
  * `DockView({ result, alert, pricing, t, open, onOpenChange })` renders a `<button data-sw-dock>` pill under every result.
  * A reading is a `live` result whose `rateLamp.reliable` is true and whose `br` is finite. Its pill is the ring, whose core is `status.lamp`'s zone and whose arc is the alert clock's progress, then the labelled bill premium capped at `PILL_BR_CAP`, a trend arrow for the arm (`u` below one is the left arm, the falling one), and a corner badge with the clock's lap count when it is above zero. The name, as `aria-label` and `title`, is one sentence with the real bill premium, the arm, the clock and the lap count.
  * Without a reading the pill is a white ring and one word: `Calibrating` for a live result, else the `signal.*` word the tab's badge shows.
  * A live result's pill, with or without a reading, carries a warning marker after its word or arrow while the status's `cRatioSource` is `default` (the ratio is the fallback, not a price the table or the user gave), and its name ends with that the price is unknown; a result with no status carries neither.
- * With `open`, the popover `<div data-sw-dock role="dialog">` is portaled into `document.body`, placed above the pill by `useAnchoredPosition` and hidden until placed. Its header is the ring with the zone's name or the pill's word. A reading's body holds the bill premium and the position, the position track, the context stock, and the alert clock with `alert`, the latest alert event's message, under it while the clock's laps have reached the event's `billCount`. Without a reading the body is one line: the result's state text or, for a live result, that there is not enough data yet. A live result's panel ends with the price block (`dock-pricing.js`) over `pricing`, after the body whichever it is. The block reads `pricing` for each opening whose status names a model, and starts over when the popover closes or the status loses its model; a status without a model sends no read and the block is a static waiting row. A read the host refuses because its epoch has no model yet shows as the block's load error.
- * The panel is focusable by script (`tabIndex` −1) and takes focus once placed. An outside pointer, through `useDismissOnOutsidePointer`, and Escape both call `onOpenChange(false)`; after an Escape close the pill takes focus. Both hooks run on every render in the same order.
+ * With `open`, the popover `<div data-sw-dock role="dialog">` is portaled into `document.body`, placed above the pill by a CSS anchor unique to the dock. Its header is the ring with the zone's name or the pill's word. A reading's body holds the bill premium and the position, the position track, the context stock, and the alert clock with `alert`, the latest alert event's message, under it while the clock's laps have reached the event's `billCount`. Without a reading the body is one line: the result's state text or, for a live result, that there is not enough data yet. A live result's panel ends with the price block (`dock-pricing.js`) over `pricing`, after the body whichever it is. The block reads `pricing` for each opening whose status names a model, and starts over when the popover closes or the status loses its model; a status without a model sends no read and the block is a static waiting row. A read the host refuses because its epoch has no model yet shows as the block's load error.
+ * The panel is focusable by script (`tabIndex` −1) and takes focus on opening. An outside pointer, through `useDismissOnOutsidePointer`, and Escape both call `onOpenChange(false)`; after an Escape close the pill takes focus.
  *
  * `Dock({ store, call, t })` renders `DockView` over the store's latest result, starting from `store.result`, with the alert `latestAlert` keeps, and owns `open` and the price block's controller, made over `call`, which carries the session.
  *
- * @param {{ useAnchoredPosition: Function, useDismissOnOutsidePointer: Function, createPortal: (node: unknown, target: unknown) => unknown }} hooks
+ * @param {{ useDismissOnOutsidePointer: Function, createPortal: (node: unknown, target: unknown) => unknown }} hooks
  */
-export function createDock({ useAnchoredPosition, useDismissOnOutsidePointer, createPortal }) {
+export function createDock({ useDismissOnOutsidePointer, createPortal }) {
   function DockView({ result, alert, pricing, t, open, onOpenChange }) {
     const rootRef = React.useRef(null);
     const panelRef = React.useRef(null);
     const escaped = React.useRef(false);
-    const position = useAnchoredPosition({ open, anchorRef: rootRef, panelRef, side: 'top', gap: PANEL_GAP, margin: PANEL_MARGIN });
+    const id = React.useId();
+    const anchorStyle = { '--sw-dock-anchor': `--sw-dock-${id.replace(/[^\w-]/g, '')}` };
     useDismissOnOutsidePointer(rootRef, open, onOpenChange, panelRef);
+    // A growing transcript can move the sticky anchor in layout without moving it on screen.
+    // The CSS anchor still places the panel, but sizing to the unstuck inset can clip its contents.
+    React.useLayoutEffect(() => {
+      if (!open) return undefined;
+      const pill = rootRef.current;
+      const panel = panelRef.current;
+      const win = pill?.ownerDocument.defaultView;
+      if (!panel || !win) return undefined;
+      let lastTop;
+      let frame;
+      function size() {
+        const { top } = pill.getBoundingClientRect();
+        if (top !== lastTop) {
+          lastTop = top;
+          panel.style.setProperty('--sw-dock-anchor-top', `${top}px`);
+        }
+        frame = win.requestAnimationFrame(size);
+      }
+      size();
+      return () => win.cancelAnimationFrame(frame);
+    }, [open]);
     React.useEffect(() => {
       if (!open) return undefined;
       const onKeyDown = (event) => {
@@ -121,11 +137,9 @@ export function createDock({ useAnchoredPosition, useDismissOnOutsidePointer, cr
     const status = result?.kind === 'live' ? result.snapshot.status : null;
     const live = status !== null;
     const hasModel = live && Boolean(status.model);
-    const placed = position !== null;
-    // The panel is hidden until placed, and a hidden element takes no focus.
     React.useEffect(() => {
-      if (open && placed) panelRef.current?.focus();
-    }, [open, placed]);
+      if (open) panelRef.current?.focus();
+    }, [open]);
     // The pill is a different element once the popover has closed, so it takes focus after the commit.
     React.useEffect(() => {
       if (open || !escaped.current) return;
@@ -160,6 +174,7 @@ export function createDock({ useAnchoredPosition, useDismissOnOutsidePointer, cr
     const pill = h('button', {
       type: 'button',
       ref: rootRef,
+      style: anchorStyle,
       'data-sw-dock': '',
       'aria-haspopup': 'dialog',
       'aria-expanded': open,
@@ -194,9 +209,9 @@ export function createDock({ useAnchoredPosition, useDismissOnOutsidePointer, cr
           h('div', { className: 'sw-ctx-h' }, h('span', null, t('dock.clock')), h('span', null, clockValue)),
           clockActive ? h('div', { className: 'sw-bar', 'data-zone': status.lamp, 'aria-hidden': 'true' }, h('i', { style: { width: `${phasePercent(meter.depthProgress)}%` } })) : null,
           alert && laps >= alert.billCount ? h('div', { className: 'sw-alert', 'data-zone': status.lamp }, h('p', null, alert.message)) : null));
-    // The panel element stays one `div` across both bodies, so an open popover keeps the element the placement hooks observe; the price block keeps its own place after them, so it is not remounted when the readings come or go.
+    // The panel and its price block keep their place when the readings come or go.
     const panel = h('div', {
-      ref: panelRef, 'data-sw-dock': '', role: 'dialog', 'aria-label': t('dock.label'), tabIndex: -1, style: position ?? MEASURE_STYLE,
+      ref: panelRef, 'data-sw-dock': '', role: 'dialog', 'aria-label': t('dock.label'), tabIndex: -1, style: anchorStyle,
     }, header, body, block);
     return h(React.Fragment, null, pill, createPortal(panel, document.body));
   }

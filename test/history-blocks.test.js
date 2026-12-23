@@ -24,7 +24,6 @@ import {
 import {
   assistantObservation, assistantToolUse, chain, compactSummary, toolResult as claudeToolResult, ts, usage, userMessage as claudeUser, writeTranscript,
 } from './helpers/transcript-fixtures.js';
-import { loadedTokenOf } from '../dsh/src/handoff-text.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'sw-history-blocks-'));
 const store = openStore(join(dir, 't.sqlite'));
@@ -36,7 +35,7 @@ const member = (sessionId, { window = OPEN_WINDOW, locator = sessionId } = {}) =
 
 // ── The DSH seam: logs by session id, every Source read counted ────────────────
 
-const dshProjection = createDshDialogueProjection({ loadedTokenOf });
+const dshProjection = createDshDialogueProjection();
 const dshLogs = new Map();
 const rawDsh = createDshDialogueSource({
   readSession: async (id) => {

@@ -16,7 +16,9 @@ import { createFakeContext, fakeSession } from './helpers/dsh-fake-context.js';
 import { CARRIER_PREFIX_SERVICE } from '../dsh/src/pi-ai-integration.js';
 import { INNER_SEAL_KIND, renderCarrier } from '../lib/inner-seal/carrier.js';
 import { CARRIER_TABLE } from '../lib/harness/dsh/carrier-table.js';
-import { writeFilesUnder } from './helpers/attribution-fixtures.js';
+import { dshCallLog, readResultText, writeFilesUnder } from './helpers/attribution-fixtures.js';
+import { gatedPort } from './helpers/gated-port.js';
+import { prepareSymbolGrammars } from '../lib/symbol-outline.js';
 
 const SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url));
 
@@ -38,11 +40,11 @@ const storePath = () => join(dir, 'store.sqlite');
 // The host over a fake context; `readSession` answers an empty snapshot unless given.
 function mountHost({
   sessions = [], readSession = async () => ({ session: {}, inheritedEventCount: 0, events: [] }),
-  connection, webServer, llm, settings,
+  connection, webServer, llm, settings, symbols,
 } = {}) {
   const ctx = createFakeContext({ sessions, readSession, connection, webServer, llm, settings });
   const { table } = applyHost(ctx, {
-    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'), skillsDir: SKILLS_DIR,
+    defineTool: definition => definition, storePath: storePath(), turnNotesRoot: join(dir, 'turn-notes'), skillsDir: SKILLS_DIR, symbols,
   });
   return { ctx, table };
 }
@@ -59,6 +61,15 @@ function captureStderr(t) {
 }
 
 const hostLines = lines => lines.filter(line => line.includes('[dsh-host]'));
+
+// Every unhandled rejection of the case, read after a `setImmediate` turn.
+function watchUnhandledRejections(t) {
+  const rejections = [];
+  const onUnhandled = reason => rejections.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
+  return rejections;
+}
 
 // Rows archived under `sessionId`, read from the store file once the host has closed it.
 function archivedSources(sessionId) {
@@ -235,14 +246,44 @@ test('a session/created whose watcher composition throws still publishes its id,
 
 test('a session/disposed whose archival throws writes a handler_failed line and removes the watcher', async (t) => {
   const lines = captureStderr(t);
+  const rejections = watchUnhandledRejections(t);
   const session = fakeSession({ id: 's-unarchived' });
   const { ctx, table } = mountHost({ sessions: [session] });
   await settled();
   table.get('s-unarchived').watcher.closeCurrentSegment = () => { throw new Error('archive broke'); };
 
   assert.doesNotThrow(() => ctx.emit('session/disposed', session));
-  assert.deepEqual(hostLines(lines), ['s-unarchived [dsh-host] handler_failed: archive broke']);
   assert.deepEqual(table.get('s-unarchived'), { state: 'unobserved' });
+  await settled();
+  assert.deepEqual(hostLines(lines), ['s-unarchived [dsh-host] handler_failed: archive broke']);
+  assert.deepEqual(rejections, []);
+  ctx.dispose();
+});
+
+test('a session/disposed whose archival throws behind a frame that waits for its grammar writes the same line once the frame has landed, rejects nothing unhandled and removes the watcher', async (t) => {
+  const lines = captureStderr(t);
+  const rejections = watchUnhandledRejections(t);
+  const cwd = join(dir, 'repo');
+  const A_LINES = ['export function a() { return 1; }'];
+  writeFilesUnder(cwd, { 'src/a.js': A_LINES });
+  const log = dshCallLog([{ name: 'read', args: { file_path: 'src/a.js' }, text: readResultText(join(cwd, 'src/a.js'), A_LINES) }]).events;
+  await prepareSymbolGrammars();
+  const port = gatedPort();
+  const session = fakeSession({ id: 's-unarchived-behind', cwd });
+  const { ctx, table } = mountHost({ sessions: [session], symbols: port });
+  await settled();
+  table.get('s-unarchived-behind').watcher.closeCurrentSegment = () => { throw new Error('archive broke'); };
+  emitLog(ctx, session, log);
+  assert.ok(port.asked.includes('.js'), 'a frame waits for the grammar');
+
+  assert.doesNotThrow(() => ctx.emit('session/disposed', session));
+  await settled();
+  assert.deepEqual(hostLines(lines), [], 'the disposal waits behind the frame');
+  port.release();
+  await settled();
+  assert.deepEqual(hostLines(lines), ['s-unarchived-behind [dsh-host] handler_failed: archive broke']);
+  assert.deepEqual(rejections, []);
+  assert.deepEqual(table.get('s-unarchived-behind'), { state: 'unobserved' });
   ctx.dispose();
 });
 

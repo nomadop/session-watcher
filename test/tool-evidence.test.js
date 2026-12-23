@@ -888,7 +888,6 @@ describe('the core of a call, which no model policy enters', () => {
       awaitLoadToken: false,
       name: 'tool',
       input: { detail: 'd' },
-      replayed: false,
       base: '/repo/pkg',
       nonFile: null,
       residual: { groupKey: 'group:tool', kind: 'stub', detail: 'd' },
