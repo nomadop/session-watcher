@@ -56,14 +56,6 @@ With **Automatic handoff** on, the model decides after a cost reminder whether t
 
 The [Guarantees page](https://nomadop.github.io/session-watcher/docs/guarantees/#mcp-tools) tables the tools the plugin registers, with where the two hosts differ.
 
-## Replay a transcript
-
-```bash
-npx -y @nomadop/session-watcher replay ~/.claude/projects/<project>/<session>.jsonl
-```
-
-Opens the dashboard on your own transcript. It is read-only: nothing is modified or uploaded.
-
 ## How it runs
 
 ```

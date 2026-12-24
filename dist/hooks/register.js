@@ -93,7 +93,7 @@ var ccRuntimeOf = ({ isInteractive }) => ({ continue: isInteractive === true ? C
 var plugin_default = {
   name: "session-watcher",
   description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off, by command or automatically, without rewriting it.",
-  version: "0.14.0",
+  version: "0.14.1",
   author: {
     name: "nomad"
   },

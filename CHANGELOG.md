@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.1 (2026-12-24) — README rewrite
+
+### Documentation
+
+- **The root READMEs open with a quick start** — install steps for Claude Code and DeepSeek Harness come first, with the requirements of each host and a note on which plugin settings make extra model calls by default. The pitch now names the trade-off between leaving a context alone and compacting it in place, and the sections on what Session Watcher never does and why the model reads evidence back follow it.
+- **The Claude Code README drops its "Replay a transcript" section.**
+
 ## 0.14.0 (2026-12-23) — Claude Code hands off automatically, and DSH moves to 0.3.0
 
 ### Before upgrading

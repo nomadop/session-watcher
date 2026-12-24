@@ -48229,7 +48229,7 @@ function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
 // package.json
 var package_default2 = {
   name: "@nomadop/session-watcher",
-  version: "0.14.0",
+  version: "0.14.1",
   description: "Replay Claude Code transcripts and DeepSeek Harness session logs in a local dashboard.",
   type: "module",
   license: "MIT",

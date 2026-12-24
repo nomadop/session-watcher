@@ -32695,7 +32695,7 @@ var init_plugin = __esm({
     plugin_default = {
       name: "session-watcher",
       description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off, by command or automatically, without rewriting it.",
-      version: "0.14.0",
+      version: "0.14.1",
       author: {
         name: "nomad"
       },
@@ -35447,7 +35447,7 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.14.0",
+      version: "0.14.1",
       description: "Replay Claude Code transcripts and DeepSeek Harness session logs in a local dashboard.",
       type: "module",
       license: "MIT",
