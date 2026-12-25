@@ -5,8 +5,10 @@ on:
     paths:
       - 'public/**'
       - 'site/docs/**'
+      - 'site/essays/**'
       - 'scripts/build-pages.mjs'
       - 'scripts/docs-manifest.mjs'
+      - 'scripts/essays-manifest.mjs'
       - 'test/build-pages.test.js'
       - 'package.json'
       - 'package-lock.json'
@@ -16,8 +18,10 @@ on:
     paths:
       - 'public/**'
       - 'site/docs/**'
+      - 'site/essays/**'
       - 'scripts/build-pages.mjs'
       - 'scripts/docs-manifest.mjs'
+      - 'scripts/essays-manifest.mjs'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/pages.yml'

@@ -4,7 +4,7 @@
 
 **Context is inventory.**
 
-Stands watch over long-running agent sessions: hands off in time, never rewrites.
+Stands watch over long-running agent sessions: hands off in time, never rewrites.<br>
 For Claude Code and DeepSeek Harness.
 
 </div>

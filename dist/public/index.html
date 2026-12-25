@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Session Watcher — Measure Claude Code context costs in real time</title>
-    <meta name="description" content="Replay and monitor Claude Code sessions, attribute context cost to buckets, and hand off what the tier scores in force keep to a fresh session." />
+    <meta name="description" content="Monitor Claude Code and DeepSeek Harness context costs in real time, attribute context cost to buckets, and hand off cleanly to a fresh session." />
 
     <!-- Favicon -->
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -14,7 +14,7 @@
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Session Watcher" />
-    <meta property="og:description" content="Replay and monitor Claude Code sessions, attribute context cost to buckets, and hand off what the tier scores in force keep to a fresh session." />
+    <meta property="og:description" content="Monitor Claude Code and DeepSeek Harness context costs in real time, attribute context cost to buckets, and hand off cleanly to a fresh session." />
     <meta property="og:url" content="https://nomadop.github.io/session-watcher/" />
 
     <!-- Twitter Card -->
@@ -470,6 +470,8 @@
       <div class="logo-mark">SW</div>
       <span class="logo-name">Session Watcher</span>
       <div class="spacer"></div>
+      <a href="/session-watcher/essays/" class="nav-link">Essays</a>
+      <a href="/session-watcher/docs/" class="nav-link">Docs</a>
       <a href="https://github.com/nomadop/session-watcher" class="nav-link"
         >GitHub</a
       >
@@ -500,14 +502,12 @@
           >
           <span class="install-cmd"
             ><span class="dollar">$</span> npx -y @nomadop/session-watcher
-            demo<br /><span class="dollar">$</span> npx -y
-            @nomadop/session-watcher replay
-            <span class="flow-arg">/path-to-transcript</span></span
+            demo</span
           >
         </div>
         <p class="try-note">
-          Try without installing — runs a self-contained demo or replays a real
-          transcript
+          Try without installing — runs a self-contained demo, or open the
+          browser demo directly
         </p>
       </div>
       <div class="hero-chart">
@@ -662,7 +662,7 @@
 
     <footer class="page-footer">
       <p class="note">
-        <a href="/session-watcher/docs/">Documentation</a> &middot; Node 22+ &middot; MIT License &middot; &copy; 2026 nomadop
+        <a href="/session-watcher/essays/">Essays</a> &middot; <a href="/session-watcher/docs/">Documentation</a> &middot; Node 22+ &middot; MIT License &middot; &copy; 2026 nomadop
       </p>
     </footer>
 

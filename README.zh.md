@@ -4,7 +4,7 @@
 
 **上下文是库存。**
 
-为长程 agent 会话值守：到点交接，从不改写。
+为长程 agent 会话值守：到点交接，从不改写。<br>
 支持 DeepSeek Harness 与 Claude Code。
 
 </div>

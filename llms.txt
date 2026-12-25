@@ -14,6 +14,11 @@ Demo: https://nomadop.github.io/session-watcher/demo
 - [Guarantees](https://nomadop.github.io/session-watcher/docs/guarantees.md): Stable externally-observable behavior: folding, segmentation, baseline, and gate rules.
 - [DSH Plugin](https://nomadop.github.io/session-watcher/docs/dsh.md): Session Watcher inside DeepSeek Harness: install, what is watched, the tab and the composer dock, the supported surface, tools and skills, the experimental inner compaction mode, Turn Notes, handoff across hosts, and replaying a session log.
 
+## Essays
+
+- [Context Is Inventory](https://nomadop.github.io/session-watcher/essays/context-is-inventory.md): Why prompt-cached coding-agent bills follow an inventory U-curve, why restart timing caps at 41.4% inside a flat valley, and why headline savings multiples mislead.
+- [Summaries Hide Gaps, Indexes Leave Them Visible](https://nomadop.github.io/session-watcher/essays/summaries-hide-gaps.md): Why replacing primary evidence with a retelling breaks the recall bet, what real sessions show about models reading back on their own, and how to guard multi-hop handoff chains without pushing up the context floor.
+
 ## Project
 
 - [Repository](https://github.com/nomadop/session-watcher): Source code, issues, releases.
