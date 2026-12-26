@@ -230,7 +230,7 @@ Quantities that drive the restart reminder and display indicators.
 
 ### Lamp States
 
-The statusline lamp is a visual indicator synthesized from bp and normalized position:
+The lamp, a colour in the statusline (an emoji under `NO_COLOR`), is a visual indicator synthesized from bp and normalized position:
 
 | State | Condition |
 |-------|-----------|

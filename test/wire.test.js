@@ -9,7 +9,6 @@ import { createMemoryWorkingTree } from '../lib/working-tree.js';
 import { FILE_TIERS, SKILL_TIERS } from '../lib/resource-key.js';
 import { DEFAULT_CACHE_TTL, SHORT_CACHE_TTL, LONG_CACHE_TTL } from '../lib/constants.js';
 import { tiersOfText } from './helpers/resource-list-text.js';
-import { formatLine, renderBr, renderU, renderDelta, renderLB, renderMeterV3, renderBackstopProgress } from '../lib/statusline-format.js';
 import { stateKeyForStatus } from '../lib/rate-lamp-store.js';
 import { lampZone } from '../lib/bill-regret.js';
 import { createClaudeCodeDialogueProjection } from '../lib/harness/claude-code/history-turn-rules.js';
@@ -392,11 +391,10 @@ const digestLedger = (extra = {}) => ({
   walletPhase: 0.37, walletLapCount: 0, ...extra,
 });
 
-test('statusDigest gives the ten keys of the statusline reading, each the value its renderer draws into the line', () => {
+test('statusDigest gives the ten keys of the statusline reading, each taken from the merged payload', () => {
   const ledger = digestLedger({ lastStopEvent: { message: 'ctx is heavy' } });
   const payload = statusWireWithLedger(digestStatus(), ledger);
   const digest = statusDigest(payload);
-  const line = formatLine(payload);
 
   assert.deepEqual(Object.keys(digest).sort(), ['B', 'L', 'alert', 'br', 'gEma', 'lamp', 'model', 'phase', 'reliable', 'u'].sort());
   assert.equal(digest.reliable, true);
@@ -407,10 +405,6 @@ test('statusDigest gives the ten keys of the statusline reading, each the value 
   assert.equal(digest.phase, payload.rateLamp.rentMeter.depthProgress);
   assert.equal(digest.phase, 0.37);
   assert.equal(digest.alert, 'ctx is heavy');
-  for (const segment of [
-    renderBr(digest.br), renderU({ u: digest.u }), renderDelta(digest.gEma), renderLB(digest.L, digest.B), renderMeterV3(digest.phase),
-  ]) assert.ok(line.includes(segment), `the line holds ${JSON.stringify(segment)}`);
-  assert.ok(line.endsWith(digest.alert), 'the alert is the second line');
 });
 
 test('statusDigest reads B from the payload when there is no bDefault', () => {
@@ -418,17 +412,14 @@ test('statusDigest reads B from the payload when there is no bDefault', () => {
   assert.equal('bDefault' in payload, false);
   const digest = statusDigest(payload);
   assert.equal(digest.B, payload.B);
-  assert.ok(formatLine(payload).includes(renderLB(digest.L, digest.B)));
 });
 
-test('statusDigest gives a null phase and the empty bar when the wallet clock is inactive, and a null alert without a stop event', () => {
+test('statusDigest gives a null phase when the wallet clock is inactive, and a null alert without a stop event', () => {
   const payload = statusWireWithLedger(digestStatus(), null);
   assert.equal(payload.rateLamp.rentMeter.depthActive, false);
   const digest = statusDigest(payload);
   assert.equal(digest.phase, null);
   assert.equal(digest.alert, null);
-  assert.ok(formatLine(payload).includes(renderBackstopProgress(payload.rateLamp)));
-  assert.ok(formatLine(payload).includes('░░░░░░░░░░--%'));
   assert.equal(digest.reliable, true);
   assert.equal(digest.br, payload.rateLamp.br);
 });

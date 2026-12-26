@@ -16,8 +16,9 @@
 // another, each reading the session after the one before has used its reading: a switch that arrives while the owner is being opened is sent
 // once the pipe is open, and a reading answered late does not undo a later switch. Where `$.session.id()`, read again once the `bind` is
 // answered, is not the id a load answered, or cannot be read, the outcome of the switch is unknown to that load's caller. While the pipe is in
-// use, the status line is the owner's lines for the session it was last started with or switched to, cached, and drawn with
-// `AUTO_HANDOFF_OFF_MARK` at the end of the first while the user's switch of the automatic handoff is off.
+// use, the status line is the owner's reading of the session it was last started with or switched to, cached, and drawn by
+// `lib/statusline-bar.js` in the palette of the user's theme, or with no colour under `NO_COLOR`, with `AUTO_HANDOFF_OFF_MARK` at the end of
+// the first line while the user's switch of the automatic handoff is off.
 //
 // The model's tools are registered at `session.start`, and a call of one is run by the owner. Each call of the main loop's model, of any tool,
 // is guarded: the owner says whether it is refused, and a call it cannot say of passes. The Mod records the ids of those calls, and at each
@@ -64,6 +65,7 @@ import { ccRuntimeOf } from '../lib/harness/claude-code/capability.js';
 import { MARK_DATA, loadReadNotesOf, ownToolFullNameOf } from '../lib/harness/claude-code/markers.js';
 import { OWNER_EXIT, createLineReader, encodeLine } from '../lib/harness/claude-code/owner-rpc.js';
 import { loadedLead } from '../lib/loaded-lead.js';
+import { lightThemeOf, statusLineRuns } from '../lib/statusline-bar.js';
 import {
   APPLY_SCORES_WORDS, BUCKET_SUMMARY_WORDS, HISTORY_GREP_WORDS, HISTORY_LOCATE_WORDS, HISTORY_NOTES_WORDS, HISTORY_TOPICS_WORDS,
   LINEAGE_HEADLINES_WORDS, PREPARE_HANDOFF_WORDS, SCORE_CANDIDATES_WORDS, SUBMIT_TURN_NOTES_WORDS, TURN_SKELETON_WORDS, WATCHER_STATUS_WORDS,
@@ -94,7 +96,7 @@ const TOOL_WORDS = {
 /** What the model is told when a call of its tool gets no answer from the owner and the pipe is not retired: a later call may be answered. */
 export const OWNER_UNREADY_DENIAL = 'Session Watcher is not ready. Try this call again later.';
 
-// What ends the first of the owner's lines while the user's switch of the automatic handoff is off.
+// What ends the first drawn line while the user's switch of the automatic handoff is off.
 export const AUTO_HANDOFF_OFF_MARK = '[auto handoff off]';
 
 // What the status line draws once the pipe is retired, and what a call of the model's tool that gets no answer is then told.
@@ -179,8 +181,9 @@ const instanceOf = options => ({
   // The session the owner was last started with or switched to, and the outcome of that switch, unknown until a child is open.
   sessionId: null,
   switched: Promise.resolve(UNKNOWN),
-  // The status line the owner last pushed of `sessionId`.
-  lines: null,
+  // The reading the owner last pushed of `sessionId`, and the look of the terminal the status line draws it in.
+  reading: null,
+  look: { light: false, color: true },
   // The list a bare `/sw-load` has open, `{ items, at, shown }` with `at` the index of the current handoff and `shown` whether its last draw
   // showed it, null before the first, or null.
   list: null,
@@ -198,8 +201,8 @@ const instanceOf = options => ({
 });
 
 function clearStatusLine($, state) {
-  if (state.lines === null) return;
-  state.lines = null;
+  if (state.reading === null) return;
+  state.reading = null;
   $.ui.invalidate('ui.render');
 }
 
@@ -209,7 +212,7 @@ function retire($, state, reason, notice = PIPE_STOPPED_NOTICE) {
   state.notice = notice;
   state.ready = false;
   for (const answer of [...state.pending.values()]) answer(UNKNOWN);
-  state.lines = null;
+  state.reading = null;
   $.ui.invalidate('ui.render');
   $.ui.log(`owner pipe retired: ${reason}`, { to: 'debug' });
 }
@@ -220,8 +223,9 @@ function take($, state, message) {
     state.ready = true;
   } else if (message.push === 'statusLine') {
     if (message.sessionId !== state.sessionId) return;
-    state.lines = message.lines;
+    state.reading = message.reading;
     $.ui.invalidate('ui.render');
+    void readLook($, state);
   } else {
     state.pending.get(message.id)?.(message.error === undefined ? message.result : { ...UNKNOWN, error: message.error });
   }
@@ -245,6 +249,23 @@ async function readOwner($, state) {
   }
 }
 
+// The look of the terminal as it stands now: colour unless `NO_COLOR` is non-empty, the host then drawing none, and with colour the ground of
+// the theme.
+// A look that cannot be read leaves the one held: the colours alone are wrong then.
+async function readLook($, state) {
+  let look;
+  try {
+    const color = !(await $.env.get('NO_COLOR'));
+    look = { color, light: color && lightThemeOf(await $.settings.read({ key: 'theme' }), await $.env.get('COLORFGBG')) };
+  } catch (error) {
+    $.ui.log(`the terminal's look is not read: ${error?.message ?? error}`, { to: 'debug' });
+    return;
+  }
+  if (look.light === state.look.light && look.color === state.look.color) return;
+  state.look = look;
+  $.ui.invalidate('ui.render');
+}
+
 async function startOwner($, state) {
   try {
     state.sessionId = await $.session.id();
@@ -252,6 +273,7 @@ async function startOwner($, state) {
     if (state.options?.autoHandoff === true) argv.push('--auto-handoff');
     if (state.options?.bucketScoreCalibration === true) argv.push('--bucket-score-calibration');
     if (typeof state.options?.reminderCadence === 'string') argv.push('--reminder-cadence', state.options.reminderCadence);
+    await readLook($, state);
     const { token } = await $.process.open({ argv, env: await $.process.hookEnv() });
     state.token = token;
     state.switched = Promise.resolve({ ok: true, noop: true });
@@ -363,12 +385,13 @@ export function enabled() {
   return mod.ready && autoHandoffEnabled(mod.options, mod.runtime);
 }
 
-// The owner's lines as the status line draws them, or undefined before any. The mark goes by the setting alone, on the first line, a reminder
-// being on the second.
-function ownerText(state) {
-  if (state.lines === null) return undefined;
-  const [first, ...rest] = state.lines;
-  return [state.options?.autoHandoff === true ? first : `${first} ${AUTO_HANDOFF_OFF_MARK}`, ...rest].join('\n');
+// The element the status line draws of the owner's reading. The mark goes by the setting alone, on the first line, a reminder being on the second.
+function drawnReading($, state, e) {
+  const { Text, Link } = $.ui.resolve(e);
+  const [first, ...rest] = statusLineRuns(state.reading, state.look);
+  if (state.options?.autoHandoff !== true) first.push({ text: ` ${AUTO_HANDOFF_OFF_MARK}` });
+  const element = ({ text, href, ...look }) => Text({ ...look, children: href === undefined ? text : [Link({ href, children: text })] });
+  return Text({ children: [first, ...rest].flatMap((runs, i) => [...(i === 0 ? [] : ['\n']), ...runs.map(element)]) });
 }
 
 // The turn boundary of the main loop: the calls recorded since the last become the checkpoint, the last one standing where there are none.
@@ -874,7 +897,7 @@ export function register(on, options) {
   });
 
   on('ui.render', { component: 'StatusLine' }, ($, e, next) => {
-    const text = state.notice ?? ownerText(state);
-    return text === undefined ? next(e) : next({ ...e, props: { ...e.props, text } });
+    if (state.notice !== null) return next({ ...e, props: { ...e.props, text: state.notice } });
+    return state.reading === null ? next(e) : drawnReading($, state, e);
   });
 }

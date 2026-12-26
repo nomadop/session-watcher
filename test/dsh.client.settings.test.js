@@ -16,18 +16,20 @@ const CATALOG = {
   failures: [],
 };
 
-// DSH's `ctx.configForms`, the one form for the entry the plugin names: the snapshot the mirror holds, the atomic write recorded and answered as `answer` says, and a push as a mirror refresh.
+// DSH's `ctx.configForms`, the one form for the entry the plugin names: the snapshot the mirror holds, the atomic write recorded and answered as `answer` says (`hold` leaves it pending on `held`), and a push as a mirror refresh.
 function fakeConfigForms({ status = 'ready', value = ACCEPTED, revision = 7, writable = true } = {}) {
   let snapshot = { status, value, base: undefined, user: undefined, revision, writable };
   const listeners = new Set();
   const asked = [];
   const form = {
     mutations: [],
+    held: [],
     answer: 'accept',
     getSnapshot: () => snapshot,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async mutate(ops, expectedRevision) {
       form.mutations.push({ ops, expectedRevision });
+      if (form.answer === 'hold') await new Promise((resolve) => { form.held.push(resolve); });
       if (form.answer === 'throw') throw new Error('the transport failed');
       if (form.answer === 'refuse') return false;
       form.push({ value: { ...snapshot.value, ...Object.fromEntries(ops.map(op => [op.path[0], op.value])) }, revision: snapshot.revision + 1 });
@@ -60,6 +62,10 @@ function mounted(t, { forms = fakeConfigForms(), catalog = async () => ({ ok: tr
 
 const t = (key, params) => `${NS}:${key}${params ? JSON.stringify(params) : ''}`;
 const page = (entry, extra = {}) => renderToString(React.createElement(entry.component, { ...entry.options.inject(), t, ...extra }));
+// The markup of the setting's row whose title id ends in `name`, from its opening tag to the next row's.
+const rowOf = (html, name) => html.split('<div class="sw-set-row"').find(part => new RegExp(`^[^>]*aria-labelledby="[^"]*-${name}-title"`).test(part));
+// The one-field write the page asks of the mirror, with no revision of the page's own.
+const written = (field, value) => ({ ops: [{ op: 'set', path: [field], value }], expectedRevision: undefined });
 
 test('the category is registered under settings.section once its services stand: the plugin\'s id and locale, an order after the agent presets, a label that follows the locale, and one form over the entry the plugin\'s Config is served under', (t) => {
   const { fake, forms, entry } = mounted(t);
@@ -68,7 +74,7 @@ test('the category is registered under settings.section once its services stand:
   assert.equal(entry.options.order, 30);
   assert.equal(entry.options.label(), `${NS}:settings.nav#1`);
   assert.equal(entry.options.label(), `${NS}:settings.nav#2`, 'the label reads the locale at each call');
-  assert.deepEqual(forms.asked, [SETTINGS_ENTRY, SETTINGS_ENTRY, SETTINGS_ENTRY], 'the settings form, the switch\'s visibility and the Responses breakpoint switch follow the one entry');
+  assert.deepEqual(forms.asked, [SETTINGS_ENTRY, SETTINGS_ENTRY], 'the settings form and the switch\'s visibility follow the one entry');
   assert.equal(SETTINGS_ENTRY, 'session-watcher');
   fake.undeclare();
   assert.equal(entry.disposed, 1);
@@ -82,27 +88,25 @@ test('the category is registered under settings.section once its services stand:
   assert.ok(bare.registrations.some(r => r.options.name === 'conversation.view'));
 });
 
-test('the page shows what the mirror accepted in DSH\'s own words and controls: the two groups, the settings by name, the policy\'s five names and the backup model\'s none, with the save and cancel held off until something is staged', (t) => {
+test('the page shows what the mirror accepted in DSH\'s own words and controls: the two groups of the settings, each by name, the policy\'s five names and the backup model\'s none', (t) => {
   const { entry } = mounted(t);
   const html = page(entry);
   assert.doesNotMatch(html, /settings\.group\.(experimental|scoring)/, 'no group of its own for the experimental or the scoring settings');
-  for (const key of ['settings.group.reminders', 'settings.group.preferences', 'settings.show.title', 'settings.autoHandoff.title', 'settings.policy.title', 'settings.backup.title', 'settings.inherit.title', 'settings.score.title', 'settings.score.description', 'settings.cancel', 'settings.save']) {
+  for (const key of ['settings.group.reminders', 'settings.group.preferences', 'settings.show.title', 'settings.autoHandoff.title', 'settings.policy.title', 'settings.backup.title', 'settings.inherit.title', 'settings.score.title', 'settings.score.description']) {
     assert.ok(html.includes(`${NS}:${key}`), key);
   }
   for (const id of ['E2', 'W2', 'M2', 'S3', 'X3']) assert.ok(html.includes(`${NS}:monitor.quote.preset.${id}`), id);
   assert.equal((html.match(/role="switch"/g) ?? []).length, 4, 'four ordinary switches');
   assert.match(html, /<option value="M2" selected/);
   assert.match(html, /<option value="" selected[^>]*>[^<]*settings\.backup\.none/, 'no backup model is chosen for the user');
-  assert.equal((html.match(/<button type="button" class="sw-set-button[^"]*" disabled/g) ?? []).length, 2, 'nothing staged: both buttons are held off');
   // The page as a reader sees it, in the plugin's own English: the policy is named by its words alone.
   const words = renderToString(React.createElement(entry.component, { ...entry.options.inject(), t: key => en[key] })).replace(/<[^>]*>/g, ' ');
   assert.doesNotMatch(words, /\b[EWMSX][23]\b/, 'no internal id is shown as text');
   for (const name of ['Most aggressive', 'Aggressive', 'Balanced', 'Conservative', 'Most conservative']) assert.ok(words.includes(name), name);
 });
 
-test('the reminder cadence is a control of its own on the page, in the compaction policy\'s words: its five choices default to the balanced one, a choice the control makes stages in the draft and writes nothing, and a save writes that one field, fenced by the revision the staging began at, and leaves the compaction policy as it was', async (context) => {
+test('the reminder cadence is a control of its own on the page, in the compaction policy\'s words: its five choices default to the balanced one, and a choice the control makes writes that one field at once and leaves the compaction policy as it was', async (context) => {
   const { entry, forms } = mounted(context);
-  const { form } = entry.options.inject();
   const html = page(entry);
   for (const key of ['settings.group.reminders', 'settings.cadence.title', 'settings.cadence.description']) assert.ok(html.includes(`${NS}:${key}`), key);
   for (const id of ['F200', 'F150', 'F100', 'F075', 'F050']) assert.ok(html.includes(`${NS}:settings.cadence.${id}`), id);
@@ -127,12 +131,8 @@ test('the reminder cadence is a control of its own on the page, in the compactio
   assert.equal(selects.length, 1, 'the page holds one cadence select');
   const choose = (value) => { selects[0][1].onChange({ target: { value } }); };
   choose('F200');
-  assert.equal(form.getSnapshot().dirty, true);
-  assert.match(page(entry), /<option value="F200" selected/, 'the draft shows before it is saved');
-  assert.deepEqual(forms.form.mutations, [], 'nothing was written');
-  forms.form.push({ revision: 9 });
-  assert.equal(await form.save(), true);
-  assert.deepEqual(forms.form.mutations, [{ ops: [{ op: 'set', path: ['reminderCadence'], value: 'F200' }], expectedRevision: 7 }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(forms.form.mutations, [written('reminderCadence', 'F200')]);
   assert.deepEqual(forms.form.getSnapshot().value, { ...ACCEPTED, reminderCadence: 'F200' });
   assert.match(page(entry), /<option value="M2" selected/, 'the compaction policy is as it was');
   assert.match(page(entry), /<option value="F200" selected/);
@@ -152,53 +152,52 @@ test('before the mirror holds the settings the page shows its state and no contr
   assert.equal((html.match(/role="switch"[^>]*disabled|disabled[^>]*role="switch"/g) ?? []).length, 4);
 });
 
-test('a save through the page\'s form writes the staged settings to the mirror, fenced by the revision the staging began at, and the page then shows what the mirror holds; a refusal and a transport failure leave the draft on screen with the failure, and a cancel returns the page to the mirror', async (t) => {
+test('a choice on the page is written to the mirror at once: while it is, that control alone is held off and shows the choice; a refusal or a transport failure returns the control to the mirror and says so under its row', async (t) => {
   const { entry, forms } = mounted(t);
   const { form } = entry.options.inject();
-  form.set('compactionPreset', 'X3');
-  form.set('subagentsInheritCompaction', true);
-  assert.match(page(entry), /<option value="X3" selected/, 'the draft shows before it is saved');
-  assert.deepEqual(forms.form.mutations, [], 'nothing was written');
-  forms.form.push({ revision: 9 });
-  assert.equal(await form.save(), true);
-  assert.deepEqual(forms.form.mutations, [{
-    ops: [{ op: 'set', path: ['compactionPreset'], value: 'X3' }, { op: 'set', path: ['subagentsInheritCompaction'], value: true }], expectedRevision: 7,
-  }]);
-  assert.deepEqual(forms.form.getSnapshot().value, { ...ACCEPTED, compactionPreset: 'X3', subagentsInheritCompaction: true });
+  const selectOf = (html, name) => rowOf(html, name).match(/<select[^>]*>/)[0];
+
+  forms.form.answer = 'hold';
+  const writing = form.set('compactionPreset', 'X3');
+  const pending = page(entry);
+  assert.match(pending, /<option value="X3" selected/, 'the choice shows before the host has answered');
+  assert.match(selectOf(pending, 'policy'), /disabled/);
+  assert.doesNotMatch(selectOf(pending, 'cadence'), /disabled/, 'the other controls stay usable');
+  assert.equal((pending.match(/<(select|button)[^>]*disabled/g) ?? []).length, 1);
+  forms.form.answer = 'accept';
+  forms.form.held[0]();
+  assert.equal(await writing, true);
+  assert.deepEqual(forms.form.mutations, [written('compactionPreset', 'X3')]);
+  assert.doesNotMatch(selectOf(page(entry), 'policy'), /disabled/);
   assert.match(page(entry), /<option value="X3" selected/);
 
   for (const answer of ['refuse', 'throw']) {
     forms.form.answer = answer;
-    form.set('compactionPreset', 'W2');
-    assert.equal(await form.save(), false, answer);
+    assert.equal(await form.set('compactionPreset', 'W2'), false, answer);
     const html = page(entry);
-    assert.ok(html.includes(`${NS}:settings.saveFailed`), `${answer}: the failure is shown`);
-    assert.match(html, /<option value="W2" selected/, `${answer}: the draft stays`);
-    assert.equal(forms.form.getSnapshot().value.compactionPreset, 'X3', `${answer}: the mirror did not take it`);
-    form.cancel();
-    assert.match(page(entry), /<option value="X3" selected/, `${answer}: cancel returns to the mirror`);
+    assert.match(html, /<option value="X3" selected/, `${answer}: the control is back on the mirror`);
+    assert.ok(rowOf(html, 'policy').includes(`${NS}:settings.saveFailed`), `${answer}: its row says so`);
+    assert.equal(html.split(`${NS}:settings.saveFailed`).length - 1, 1, `${answer}: and no other`);
+    form.dismiss();
     assert.doesNotMatch(page(entry), /settings\.saveFailed/);
   }
 });
 
-test('the resource scoring switch is a setting of its own, off until saved on: toggling stages it in the draft and writes nothing, a save writes that one field to the mirror and the page then shows what the mirror holds, and no compaction choice is touched', async (t) => {
+test('the resource scoring switch is a setting of its own, off until turned on: turning it on writes that one field and the page shows what the mirror holds, and no compaction choice is touched', async (t) => {
   const { entry, forms } = mounted(t);
   const { form } = entry.options.inject();
   const scoreSwitch = html => (html.match(/<button[^>]*>/g) ?? []).find(tag => tag.includes(`aria-label="${NS}:settings.score.title"`));
-  assert.match(scoreSwitch(page(entry)), /aria-checked="false"/, 'off until saved on');
+  assert.match(scoreSwitch(page(entry)), /aria-checked="false"/, 'off until turned on');
   const shown = page(entry);
   assert.ok(shown.indexOf(`${NS}:settings.group.reminders`) < shown.indexOf(`${NS}:settings.score.title`) && shown.indexOf(`${NS}:settings.score.title`) < shown.indexOf(`${NS}:settings.group.preferences`), 'under the reminders and handoff group, not the compaction one');
 
-  assert.equal(form.set('bucketScoreCalibration', true), true);
-  assert.match(scoreSwitch(page(entry)), /aria-checked="true"/, 'the draft shows before it is saved');
-  assert.deepEqual(forms.form.mutations, [], 'nothing was written');
-  assert.equal(await form.save(), true);
-  assert.deepEqual(forms.form.mutations, [{ ops: [{ op: 'set', path: ['bucketScoreCalibration'], value: true }], expectedRevision: 7 }]);
+  assert.equal(await form.set('bucketScoreCalibration', true), true);
+  assert.deepEqual(forms.form.mutations, [written('bucketScoreCalibration', true)]);
   assert.deepEqual(forms.form.getSnapshot().value, { ...ACCEPTED, bucketScoreCalibration: true });
   assert.match(scoreSwitch(page(entry)), /aria-checked="true"/, 'and shows what the mirror holds');
 });
 
-test('the auto handoff switch is a setting of its own, off until saved on: staged on it shows the calibration switch on and held with its reason while the draft keeps the saved calibration value, a save writes that one field, and turning it off writes that one field again and the saved calibration value shows and changes again, whether it was saved off or on', async (t) => {
+test('the auto handoff switch is a setting of its own, off until turned on: on, it shows the calibration switch on and held with its reason while the saved calibration value stands, and turning it on or off writes that one field, after which the saved calibration value shows and changes again, whether it was saved off or on', async (t) => {
   const switchOf = (html, title) => (html.match(/<button[^>]*>/g) ?? []).find(tag => tag.includes(`aria-label="${NS}:${title}"`));
   const handoff = html => switchOf(html, 'settings.autoHandoff.title');
   const calibration = html => switchOf(html, 'settings.score.title');
@@ -207,31 +206,27 @@ test('the auto handoff switch is a setting of its own, off until saved on: stage
   const { entry, forms } = mounted(t);
   const { form } = entry.options.inject();
   const off = page(entry);
-  assert.match(handoff(off), /aria-checked="false"/, 'off until saved on');
+  assert.match(handoff(off), /aria-checked="false"/, 'off until turned on');
   assert.ok(off.includes(`${NS}:settings.autoHandoff.description`));
   assert.match(calibration(off), /aria-checked="false"/);
   assert.doesNotMatch(calibration(off), /disabled/);
   assert.equal(off.includes(reason), false, 'no reason is shown while nothing locks the calibration');
 
-  assert.equal(form.set('autoHandoff', true), true);
-  const staged = page(entry);
-  assert.match(handoff(staged), /aria-checked="true"/, 'the draft shows before it is saved');
-  assert.match(calibration(staged), /aria-checked="true"/, 'the calibration shows as on');
-  assert.match(calibration(staged), /disabled/, 'and cannot be changed');
-  assert.ok(staged.includes(reason), 'with the reason beside it');
-  assert.equal(form.getSnapshot().values.bucketScoreCalibration, false, 'the draft keeps the saved calibration value');
-  assert.deepEqual(forms.form.mutations, [], 'nothing was written');
-  assert.equal(await form.save(), true);
-  assert.deepEqual(forms.form.mutations, [{ ops: [{ op: 'set', path: ['autoHandoff'], value: true }], expectedRevision: 7 }], 'a save writes the one field');
+  assert.equal(await form.set('autoHandoff', true), true);
+  const on = page(entry);
+  assert.match(handoff(on), /aria-checked="true"/);
+  assert.match(calibration(on), /aria-checked="true"/, 'the calibration shows as on');
+  assert.match(calibration(on), /disabled/, 'and cannot be changed');
+  assert.ok(on.includes(reason), 'with the reason beside it');
+  assert.deepEqual(forms.form.mutations, [written('autoHandoff', true)], 'the one field');
   assert.equal(forms.form.getSnapshot().value.bucketScoreCalibration, false, 'and the saved calibration value stands');
 
-  // Turned off again, whatever the calibration was saved as: the save writes the one field and not the calibration's, whose saved value shows again and changes again.
+  // Turned off again, whatever the calibration was saved as: the write is the one field and not the calibration's, whose saved value shows again and changes again.
   for (const saved of [false, true]) {
     forms.form.push({ value: { ...ACCEPTED, bucketScoreCalibration: saved, autoHandoff: true }, revision: 20 });
     assert.match(calibration(page(entry)), /aria-checked="true"[^>]*disabled|disabled[^>]*aria-checked="true"/, `saved ${saved}: held on while the auto handoff is on`);
-    assert.equal(form.set('autoHandoff', false), true);
-    assert.equal(await form.save(), true);
-    assert.deepEqual(forms.form.mutations.at(-1), { ops: [{ op: 'set', path: ['autoHandoff'], value: false }], expectedRevision: 20 }, `saved ${saved}: turning it off writes that one field`);
+    assert.equal(await form.set('autoHandoff', false), true);
+    assert.deepEqual(forms.form.mutations.at(-1), written('autoHandoff', false), `saved ${saved}: turning it off writes that one field`);
     assert.equal(forms.form.getSnapshot().value.bucketScoreCalibration, saved, `saved ${saved}: and the calibration's saved value is the one that stands`);
     const restored = page(entry);
     assert.match(calibration(restored), new RegExp(`aria-checked="${saved}"`), `saved ${saved}: the saved value shows again`);
@@ -240,7 +235,7 @@ test('the auto handoff switch is a setting of its own, off until saved on: stage
   }
 });
 
-test('the backup model\'s choices are the host\'s catalog: a saved route that is not in it stays selected and is marked, the catalog is read again on an adapter or a settings change and the draft dropped when the connection begins again', async (t) => {
+test('the backup model\'s choices are the host\'s catalog: a saved route that is not in it stays selected and is marked, the catalog is read again on an adapter or a settings change and a failure mark dropped when the connection begins again', async (t) => {
   const { entry, forms, remoteEvents, fake } = mounted(t, { forms: fakeConfigForms({ value: { ...ACCEPTED, summaryFallbackModel: { provider: 'p-gone', model: 'm-gone' } } }) });
   const { form } = entry.options.inject();
   await form.loadModels();
@@ -249,12 +244,12 @@ test('the backup model\'s choices are the host\'s catalog: a saved route that is
   assert.match(html, /<option value="[^"]*" selected="">m-gone · p-gone \(session-watcher:settings\.backup\.unavailableTag/);
   assert.ok(html.includes(`${NS}:settings.backup.unavailable`));
   assert.deepEqual(remoteEvents.map(e => e.event).sort(), ['llm/adapters-updated', 'settings/document-updated']);
-  form.set('compactionPreset', 'S3');
+  forms.form.answer = 'refuse';
+  await form.set('compactionPreset', 'S3');
   remoteEvents.find(e => e.event === 'llm/adapters-updated').listener();
   remoteEvents.find(e => e.event === 'settings/document-updated').listener();
   fake.log.find(e => e.call === 'child.on' && e.event === 'connection/reset').listener();
-  assert.equal(form.getSnapshot().dirty, false, 'the draft was dropped with the connection');
-  assert.equal(forms.form.mutations.length, 0);
+  assert.deepEqual(form.getSnapshot().failed, [], 'the mark was dropped with the connection');
 });
 
 test('the new-session switch follows the mirror\'s setting: hidden until the mirror holds it on, hidden again where it is off or unavailable, and shown again when it is saved on', (t) => {
@@ -571,7 +566,7 @@ test('a selection the host withdrew because the manager left it for a restart sa
 test('every outcome and state the carrier cache row words has a text in both locales, and the two locales word the same keys', () => {
   for (const [locale, dictionary] of Object.entries({ en, zh })) {
     for (const name of Object.keys(OUTCOMES)) assert.equal(typeof dictionary[`settings.carrier.outcome.${name}`], 'string', `${locale} ${name}`);
-    for (const key of ['title', 'description', 'caveat', 'pending', 'unavailable', 'reason.restart-required', 'responses.title', 'responses.description', 'responses.warning', 'responses.held', 'responses.failed']) assert.equal(typeof dictionary[`settings.carrier.${key}`], 'string', `${locale} ${key}`);
+    for (const key of ['title', 'description', 'caveat', 'pending', 'unavailable', 'reason.restart-required', 'responses.title', 'responses.description', 'responses.warning', 'responses.held']) assert.equal(typeof dictionary[`settings.carrier.${key}`], 'string', `${locale} ${key}`);
   }
   assert.deepEqual(Object.keys(en).filter(key => key.startsWith('settings.carrier.')), Object.keys(zh).filter(key => key.startsWith('settings.carrier.')));
 });
@@ -579,79 +574,37 @@ test('every outcome and state the carrier cache row words has a text in both loc
 // ── The Responses breakpoint switch, saved in the plugin's Config under the carrier cache row ──
 
 const FIELD = 'carrierResponsesBreakpoint';
-const RESPONSES = (snapshot = {}) => ({
-  getSnapshot: () => ({ status: 'ready', on: false, writable: true, saving: false, failed: false, ...snapshot }), subscribe: () => () => {}, set: async () => {},
-});
 
-test('the Responses breakpoint switch is the mirror\'s saved field, off until saved on: a change is one field written to the mirror and shows what the mirror then holds, a refusal or a transport failure leaves it as it was, one change runs at a time, and a mirror that is not ready or not writable is never written', async (t) => {
+test('the Responses breakpoint switch is the mirror\'s saved field, off until turned on: a change is one field written to the mirror, and the carrier cache switch is neither asked nor changed', async (t) => {
   const asked = [];
-  const forms = fakeConfigForms();
-  const { entry } = mounted(t, { forms, rpcCall: async (channel, endpoint, payload) => { asked.push({ endpoint, payload }); return { ok: true, value: { state: 'on' } }; } });
-  const { responses, carrier } = entry.options.inject();
-  assert.deepEqual(responses.getSnapshot(), { status: 'ready', on: false, writable: true, saving: false, failed: false }, 'a mirror that holds no value is off');
-
-  await responses.set(true);
-  assert.deepEqual(forms.form.mutations, [{ ops: [{ op: 'set', path: [FIELD], value: true }], expectedRevision: undefined }], 'one field, nothing else, and no revision of the page\'s own');
-  assert.deepEqual(responses.getSnapshot(), { status: 'ready', on: true, writable: true, saving: false, failed: false });
-
-  // Off alone: the field is the only thing written, and the carrier cache switch is neither asked nor changed.
-  forms.form.mutations.length = 0;
-  await responses.set(false);
-  assert.deepEqual(forms.form.mutations.map(({ ops }) => ops), [[{ op: 'set', path: [FIELD], value: false }]]);
-  assert.equal(responses.getSnapshot().on, false);
+  const { entry, forms } = mounted(t, { rpcCall: async (channel, endpoint, payload) => { asked.push({ endpoint, payload }); return { ok: true, value: { state: 'on' } }; } });
+  const { form, carrier } = entry.options.inject();
+  assert.equal(form.getSnapshot().values[FIELD], false, 'a mirror that holds no value is off');
+  assert.equal(await form.set(FIELD, true), true);
+  assert.equal(await form.set(FIELD, false), true);
+  assert.deepEqual(forms.form.mutations, [written(FIELD, true), written(FIELD, false)]);
   assert.deepEqual(asked, [], 'no request to the carrier cache switch');
   assert.equal(carrier.getSnapshot().state, 'loading');
-
-  // The mirror is the authority: a refusal and a transport failure leave what it holds and say the change failed, until the next change.
-  forms.form.mutations.length = 0;
-  forms.form.answer = 'refuse';
-  await responses.set(true);
-  assert.deepEqual(responses.getSnapshot(), { status: 'ready', on: false, writable: true, saving: false, failed: true });
-  forms.form.answer = 'throw';
-  await responses.set(true);
-  assert.deepEqual(responses.getSnapshot(), { status: 'ready', on: false, writable: true, saving: false, failed: true });
-  forms.form.answer = 'accept';
-  await responses.set(true);
-  assert.deepEqual(responses.getSnapshot(), { status: 'ready', on: true, writable: true, saving: false, failed: false });
-
-  // One change at a time, and each change announced to a listener of the store.
-  let notified = 0;
-  const stop = responses.subscribe(() => { notified += 1; });
-  forms.form.mutations.length = 0;
-  const first = responses.set(false);
-  assert.equal(responses.getSnapshot().saving, true);
-  const second = responses.set(false);
-  await Promise.all([first, second]);
-  assert.equal(forms.form.mutations.length, 1);
-  assert.ok(notified >= 2, 'the page is told when the change starts and when it ends');
-  stop();
-
-  // A saved selection is what the next page shows, and a mirror that cannot be written is not written.
-  const saved = mounted(t, { forms: fakeConfigForms({ value: { ...ACCEPTED, [FIELD]: true } }) });
-  assert.equal(saved.entry.options.inject().responses.getSnapshot().on, true, 'the selection persists with the Config');
-  for (const unwritable of [{ status: 'loading', value: undefined, revision: undefined }, { status: 'unavailable', value: undefined, revision: undefined }, { writable: false }]) {
-    const blocked = mounted(t, { forms: fakeConfigForms(unwritable) });
-    await blocked.entry.options.inject().responses.set(true);
-    assert.deepEqual(blocked.forms.form.mutations, [], JSON.stringify(unwritable));
-  }
 });
 
-test('the page shows the Responses breakpoint switch under the carrier cache switch with the endpoint\'s possible refusal in words: usable only while the carrier cache point is on and confirmed, held off with the saved choice still shown while it is not, and held off while a change runs, the mirror is read-only or the change is being saved', (t) => {
-  const { entry } = mounted(t);
-  const row = (carrier, responses = RESPONSES()) => page(entry, { carrier, responses });
+test('the page shows the Responses breakpoint switch under the carrier cache switch with the endpoint\'s possible refusal in words: usable only while the carrier cache point is on and confirmed, held off with the saved choice still shown while it is not, and held off while a change runs, the mirror is read-only or the change is being saved', async (t) => {
+  const view = (mirror = {}) => mounted(t, { forms: fakeConfigForms(mirror) });
+  const saved = on => ({ value: { ...ACCEPTED, [FIELD]: on } });
+  const row = (entry, carrier) => page(entry, { carrier });
 
-  const idle = row(CARRIER('on'));
+  const idle = row(view().entry, CARRIER('on'));
   for (const key of ['settings.carrier.responses.title', 'settings.carrier.responses.description', 'settings.carrier.responses.warning']) assert.ok(idle.includes(`${NS}:${key}`), key);
   assert.equal(checkedOf(responsesControl(idle)), 'false', 'off by default');
   assert.equal(heldOff(responsesControl(idle)), false);
   assert.ok(!idle.includes(`${NS}:settings.carrier.responses.held`), 'nothing is held while the carrier cache point is on');
-  assert.equal(checkedOf(responsesControl(row(CARRIER('on'), RESPONSES({ on: true })))), 'true');
-  assert.equal(heldOff(responsesControl(row(CARRIER('on'), RESPONSES({ on: true })))), false, 'it can be turned off by itself');
+  const chosen = row(view(saved(true)).entry, CARRIER('on'));
+  assert.equal(checkedOf(responsesControl(chosen)), 'true', 'the selection persists with the Config');
+  assert.equal(heldOff(responsesControl(chosen)), false, 'it can be turned off by itself');
 
   // The carrier cache point off, unavailable or not confirmed: the switch is held off and keeps the choice, and says why; the endpoint's warning stays.
   for (const state of ['off', 'pending', 'unavailable']) {
     for (const on of [false, true]) {
-      const html = row(CARRIER(state), RESPONSES({ on }));
+      const html = row(view(saved(on)).entry, CARRIER(state));
       const control = responsesControl(html);
       assert.equal(heldOff(control), true, `${state} ${on}`);
       assert.equal(checkedOf(control), String(on), `${state}: the saved choice is kept`);
@@ -660,17 +613,24 @@ test('the page shows the Responses breakpoint switch under the carrier cache swi
     }
   }
   // Nothing of the carrier cache row shows before the host answers or to a caller that is not the owner, the Responses switch with it.
-  for (const hidden of ['loading', 'hidden']) assert.doesNotMatch(row(CARRIER(hidden)), /settings\.carrier\.responses/, hidden);
+  for (const hidden of ['loading', 'hidden']) assert.doesNotMatch(row(view().entry, CARRIER(hidden)), /settings\.carrier\.responses/, hidden);
 
-  assert.equal(heldOff(responsesControl(row(CARRIER('on', { busy: true })))), true, 'a change of the carrier cache point runs');
-  assert.equal(heldOff(responsesControl(row(CARRIER('on'), RESPONSES({ writable: false })))), true, 'a read-only document');
-  assert.equal(heldOff(responsesControl(row(CARRIER('on'), RESPONSES({ saving: true })))), true, 'a change being saved');
-  assert.equal(heldOff(responsesControl(row(CARRIER('on'), RESPONSES({ status: 'loading' })))), true);
-  assert.ok(!idle.includes(`${NS}:settings.carrier.responses.failed`));
-  assert.ok(row(CARRIER('on'), RESPONSES({ failed: true })).includes(`${NS}:settings.carrier.responses.failed`), 'a change that was not saved says so');
+  assert.equal(heldOff(responsesControl(row(view().entry, CARRIER('on', { busy: true })))), true, 'a change of the carrier cache point runs');
+  assert.equal(heldOff(responsesControl(row(view({ writable: false }).entry, CARRIER('on')))), true, 'a read-only document');
+  assert.equal(heldOff(responsesControl(row(view({ status: 'loading', value: undefined }).entry, CARRIER('on')))), true);
+
+  const { entry, forms } = view();
+  const { form } = entry.options.inject();
+  forms.form.answer = 'hold';
+  const writing = form.set(FIELD, true);
+  assert.equal(heldOff(responsesControl(row(entry, CARRIER('on')))), true, 'a change being saved');
+  forms.form.answer = 'refuse';
+  forms.form.held[0]();
+  await writing;
+  assert.ok(rowOf(row(entry, CARRIER('on')), 'carrier-responses').includes(`${NS}:settings.saveFailed`), 'a change that was not saved says so under its row');
   // The carrier cache control and its own state are the ones they were.
-  assert.equal(carrierChecked(row(CARRIER('on'), RESPONSES({ on: true }))), 'true');
-  assert.equal(carrierChecked(row(CARRIER('off'), RESPONSES({ on: true }))), 'false');
+  assert.equal(carrierChecked(row(view(saved(true)).entry, CARRIER('on'))), 'true');
+  assert.equal(carrierChecked(row(view(saved(true)).entry, CARRIER('off'))), 'false');
 });
 
 // ── The optional syntax bundles ──────────────────────────────────────────────
@@ -873,40 +833,10 @@ test('the page shows each syntax group the host reports with its switch, the sav
   assert.ok(row(GRAMMARS(undefined, { outcome: { group: 'javascript', outcome: 'asset-failed', reason: 'asset-invalid', asset: 'tree-sitter-javascript.wasm' } })).includes(`${NS}:settings.grammar.reason.asset-invalid`));
 });
 
-test('the page puts what acts on a reminder together and what saves together: the cadence, the auto handoff and the calibration it holds on come first, the compaction group follows with its show switch at its head, the calibrated families close the first group, the footer ends the settings that wait for Save, and the groups whose switches save themselves come after it, each saying so', (t) => {
-  const { entry } = mounted(t);
-  const calibrated = { getSnapshot: () => ({ families: ['Claude'] }), subscribe: () => () => {}, load: async () => {} };
-  const html = page(entry, { grammars: GRAMMARS(), carrier: CARRIER('off'), calibrated });
-  const at = (needle) => {
-    const index = html.indexOf(needle);
-    assert.ok(index >= 0, `${needle} is on the page`);
-    return index;
-  };
-  const key = name => `${NS}:${name}`;
-  const order = [
-    key('settings.group.reminders'), key('settings.cadence.title'), key('settings.autoHandoff.title'), key('settings.score.title'), key('settings.policy.calibrated'),
-    key('settings.group.preferences'), key('settings.show.title'), key('settings.policy.title'), key('settings.backup.title'), key('settings.inherit.title'),
-    key('settings.save'), key('settings.group.grammar'), key('settings.group.cache'),
-  ].map(at);
-  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'in this order');
-  const saveOnSwitch = key('settings.saveOnSwitch');
-  const notes = [...html.matchAll(new RegExp(saveOnSwitch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'))].map(match => match.index);
-  assert.equal(notes.length, 2, 'each group whose switches save themselves says so, and no other does');
-  assert.ok(at(key('settings.group.grammar')) < notes[0] && notes[0] < at(key('settings.group.cache')), 'the first note is its group\'s, under the syntax group\'s heading');
-  assert.ok(at(key('settings.group.cache')) < notes[1], 'the second is the prompt cache group\'s');
-  assert.ok(page(entry, { grammars: GRAMMARS([], { state: 'hidden' }), carrier: CARRIER('hidden') }).indexOf(saveOnSwitch) < 0, 'a group that is not shown says nothing');
-  for (const dictionary of [en, zh]) {
-    assert.equal(typeof dictionary['settings.saveOnSwitch'], 'string');
-    assert.ok(!('settings.group.experimental' in dictionary) && !('settings.group.scoring' in dictionary), 'no group key is left for a group the page no longer has');
-  }
-});
-
-test('while the mirror holds no settings the groups that save themselves still show with their note and nothing waits for Save', (t) => {
+test('while the mirror holds no settings the groups that do not wait for it still show, and the two of the settings do not', (t) => {
   const { entry } = mounted(t, { forms: fakeConfigForms({ status: 'loading', value: undefined, revision: undefined }) });
   const html = page(entry, { grammars: GRAMMARS(), carrier: CARRIER('off') });
   assert.ok(html.includes(`${NS}:settings.loading`), 'the state of the settings is told');
-  assert.equal(html.split(`${NS}:settings.saveOnSwitch`).length - 1, 2, 'both groups carry the note');
   assert.ok(html.includes(`${NS}:settings.group.grammar`) && html.includes(`${NS}:settings.group.cache`));
-  // The footer is told by its cancel button: the save button's key is a prefix of the note's.
-  assert.ok(!html.includes(`${NS}:settings.cancel`) && !html.includes(`${NS}:settings.group.reminders`), 'no settings group and no footer');
+  assert.ok(!html.includes(`${NS}:settings.group.reminders`) && !html.includes(`${NS}:settings.group.preferences`), 'no settings group');
 });

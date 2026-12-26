@@ -87,6 +87,7 @@ function llmScripted({ filteredCalls = [] } = {}) {
     calls,
     async resolveModelInfo(provider, id) { return { provider, id, name: id }; },
     listConfigurableProviders: () => [],
+    providerRetryPolicy: () => llmPackage.resolveRetryPolicy(undefined, 'compaction-settings-test'),
     async* stream(options) {
       calls.push({ provider: options.provider, model: options.model, reasoningEffort: options.reasoningEffort });
       if (filteredCalls.includes(calls.length)) {

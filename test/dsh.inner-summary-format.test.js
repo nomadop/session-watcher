@@ -65,7 +65,7 @@ const textReply = (text, ...rest) => [
 // The outcome of one call whose stream is `list`.
 async function outcomeOf(list, recoveries = []) {
   const { session, slots } = twoSlots();
-  const llm = { stream: () => chunks(...list) };
+  const llm = { stream: () => chunks(...list), providerRetryPolicy: () => llmPackage.resolveRetryPolicy(undefined, 'inner-summary-format-test') };
   return summarizeSlots({
     sessionCall: callOver(llm), session, handoff: handoffViewOfSession(session), index: new Map(session.snapshotEvents().map(event => [event.seq, eventFactOf(event)])), events: session.snapshotEvents(), selection: SELECTION,
     slots, range: slots.flatMap(slot => slot.seqs), held: { paths: new Map(), skills: new Map() }, signal: new AbortController().signal, kit: kitOf(recoveries),

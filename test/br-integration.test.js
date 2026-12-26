@@ -7,6 +7,7 @@ import { describe, test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeLedgerIntoStatus, _resetRateLampManagerForTest } from '../lib/rate-lamp-manager.js';
 import { formatLine, renderBr, _resetRenderState } from '../lib/statusline-format.js';
+import { statusDigest, statusWire } from '../lib/wire.js';
 
 describe('br integration: status → merge → display', () => {
   beforeEach(() => {
@@ -35,7 +36,7 @@ describe('br integration: status → merge → display', () => {
     const { status, ledger } = buildScenario(100000, 10, 0.12);
     mergeLedgerIntoStatus(status, ledger, 'k1');
 
-    const line = formatLine(status);
+    const line = formatLine(statusDigest(statusWire(status)));
     assert.ok(typeof line === 'string' && line.length > 0, 'formatLine should return non-empty string');
     assert.ok(line.includes('b+'), `line should include br display (b+..%), got: "${line}"`);
   });

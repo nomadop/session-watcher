@@ -1753,7 +1753,7 @@ var plugin_default, init_plugin = __esm({
     plugin_default = {
       name: "session-watcher",
       description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off, by command or automatically, without rewriting it.",
-      version: "0.14.1",
+      version: "0.14.2",
       author: {
         name: "nomad"
       },
@@ -28668,6 +28668,18 @@ function statusWireWithLedger(status, ledger, scale) {
   let payload = statusWire(status), currentKey = payload.rateLamp?.reliable ? stateKeyForStatus(payload) : null;
   return mergeLedgerIntoStatus(payload, ledger, currentKey, scale), payload;
 }
+function statusDigest(payload) {
+  let rl = payload.rateLamp, reliable = !!rl.reliable, base = { reliable, model: payload.model, L: payload.L, B: payload.bDefault ?? payload.B };
+  return reliable ? {
+    ...base,
+    lamp: payload.lamp,
+    phase: rl.rentMeter?.depthActive ? rl.rentMeter.depthProgress : null,
+    br: rl.br,
+    u: rl.u,
+    gEma: rl.gEma,
+    alert: rl.lastStopEvent?.message ?? null
+  } : { ...base, lamp: null, phase: null, br: null, u: null, gEma: null, alert: null };
+}
 function bucketsPayload({ bucketData, status, sessionId, now }) {
   let paths = bucketData.paths.map((p) => ({ ...p, last_active_turn: p.lastTurn }));
   return {
@@ -28947,21 +28959,17 @@ var MAX_AGE_MS, init_state_reaper = __esm({
 });
 
 // lib/statusline-format.js
-function renderLamp(br, opts) {
-  return LAMP_EMOJI[lampZone(br, opts)];
-}
 function renderBr(br) {
   if (!Number.isFinite(br) || br < 0) return "b---%";
   let pct = Math.floor(br * 100);
   return pct > 99 ? "b+99%" : `b+${String(pct).padStart(2, "0")}%`;
 }
 function renderMeterV3(walletPhase) {
-  let phase = Math.min(0.999999, Math.max(0, walletPhase ?? 0)), pct = Math.floor(phase * 100), filled2 = Math.floor(phase * BAR_WIDTH);
-  return `${"\u2593".repeat(filled2) + "\u2591".repeat(BAR_WIDTH - filled2)}${(pct + "%").padEnd(3)}`;
+  let phase = Math.min(0.999999, Math.max(0, walletPhase ?? 0)), pct = Math.floor(phase * 100), filled2 = Math.floor(phase * 10);
+  return `${"\u2593".repeat(filled2) + "\u2591".repeat(10 - filled2)}${(pct + "%").padEnd(3)}`;
 }
-function renderBackstopProgress(rl) {
-  let rm = rl?.rentMeter;
-  return rm?.depthActive ? renderMeterV3(rm.depthProgress) : `${"\u2591".repeat(BAR_WIDTH)}--%`;
+function renderBackstopProgress(phase) {
+  return phase === null ? `${"\u2591".repeat(10)}--%` : renderMeterV3(phase);
 }
 function renderU(rl) {
   let u = rl?.u;
@@ -28979,27 +28987,27 @@ function renderDelta(gEma) {
   return `\u0394${val}`.padEnd(5);
 }
 function renderLB(L, B2) {
-  return `L${kFmt(L)}/b${kFmt(B2)}`.padEnd(11);
+  return `L${formatK(L)}/b${formatK(B2)}`.padEnd(11);
 }
-function renderAlertLine(rl) {
-  let stop = rl?.lastStopEvent;
-  return stop ? stop.message : null;
+function formatLine(reading) {
+  if (!reading.reliable)
+    return `\u26AA measuring\u2026 \xB7 ${tagOf(reading.model)}`;
+  let lamp = LAMP_EMOJI[reading.lamp], meter = renderBackstopProgress(reading.phase), br = renderBr(reading.br), u = renderU(reading), delta = renderDelta(reading.gEma), lb = renderLB(reading.L, reading.B), tag = tagOf(reading.model), line = `${lamp} ${meter} \xB7 ${br} ${u} \xB7 ${delta} ${lb} \xB7 ${tag}`;
+  return reading.alert && (line += `
+\u21BB ${reading.alert}`), line;
 }
-function formatLine(s) {
-  let rl = s.rateLamp;
-  if (!rl?.reliable)
-    return `\u26AA measuring\u2026 \xB7 ${tagOf(s.model)}`;
-  let lamp = renderLamp(rl.br, { u: rl.u, mf: rl.mf }), meter = renderBackstopProgress(rl), br = renderBr(rl.br), u = renderU(rl), delta = renderDelta(rl.gEma), lb = renderLB(s.L, s.bDefault ?? s.B), tag = tagOf(s.model), line = `${lamp} ${meter} \xB7 ${br} ${u} \xB7 ${delta} ${lb} \xB7 ${tag}`, alertMsg = renderAlertLine(rl);
-  return alertMsg && (line += `
-\u21BB ${alertMsg}`), line;
+function formatStatusText(reading, port) {
+  let [first, ...rest] = formatLine(reading).split(`
+`);
+  return [port ? `${first} http://127.0.0.1:${port}` : first, ...rest].join(`
+`);
 }
-var BAR_WIDTH, tagOf, kFmt, LAMP_EMOJI, init_statusline_format = __esm({
+var tagOf, formatK, LAMP_EMOJI, init_statusline_format = __esm({
   "lib/statusline-format.js"() {
-    init_bill_regret();
-    BAR_WIDTH = 10, tagOf = (model) => {
+    tagOf = (model) => {
       let m = model || "";
       return m ? m.match(/opus|sonnet|haiku|deepseek/i)?.[0] || m : "model";
-    }, kFmt = (n) => Number.isFinite(n) ? n >= 1e3 ? (n / 1e3).toFixed(0) + "k" : String(n) : "\u2014", LAMP_EMOJI = { white: "\u26AA", green: "\u{1F7E2}", amber: "\u{1F7E1}", red: "\u{1F534}" };
+    }, formatK = (n) => Number.isFinite(n) ? n >= 1e3 ? (n / 1e3).toFixed(0) + "k" : String(n) : "\u2014", LAMP_EMOJI = { white: "\u26AA", green: "\u{1F7E2}", amber: "\u{1F7E1}", red: "\u{1F534}" };
   }
 });
 
@@ -29041,7 +29049,7 @@ var package_default, init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.14.1",
+      version: "0.14.2",
       description: "Replay Claude Code transcripts and DeepSeek Harness session logs in a local dashboard.",
       type: "module",
       license: "MIT",
@@ -48372,16 +48380,14 @@ function createServer({ binding, pollIntervalMs = 1e3, sessionId, sourceLocator 
     let ledger = playbackWatcher !== null && _replayController ? _replayController.ledger : getLiveLedger(boundSessionId()), status = statusWireWithLedger(activeWatcher().getStatus(), ledger, activeWatcher().walletIntervalScale());
     return debug && status.rateLamp?.billingCycle && (status.rateLamp.billingCycle.cycleCountInSegment = ledger?.billCycleCount ?? 0), status;
   }
-  function statusLineOf(status) {
-    status.port = server.address()?.port ?? null;
-    let line = formatLine(status), url = status.port ? ` http://127.0.0.1:${status.port}` : "", firstNewline = line.indexOf(`
-`);
-    return firstNewline === -1 ? line + url : line.slice(0, firstNewline) + url + line.slice(firstNewline);
+  function statusReading() {
+    let status = statusPayload(), { mf, rentMeter } = status.rateLamp;
+    return { ...statusDigest(status), mf: mf ?? null, laps: rentMeter.backstopLapCount, hot: rentMeter.depthHot, port: server.address()?.port ?? null };
   }
   app.get("/api/status", (req, res, next) => {
     try {
       let status = statusPayload({ debug: !!req.query.debug });
-      if (req.query.fmt === "line") return res.type("text/plain").send(statusLineOf(status));
+      if (req.query.fmt === "line") return res.type("text/plain").send(formatStatusText(statusDigest(status), server.address()?.port ?? null));
       res.json(status);
     } catch (e) {
       next(e);
@@ -48818,8 +48824,7 @@ function createServer({ binding, pollIntervalMs = 1e3, sessionId, sourceLocator 
     turnReadService,
     advanceTo,
     status: statusPayload,
-    statusLines: () => statusLineOf(statusPayload()).split(`
-`),
+    statusReading,
     buckets,
     scoreCandidates,
     applyScores: (scores) => applyScoreBatch(scores).body,
@@ -49143,7 +49148,7 @@ function parseCliArgs(argv) {
 }
 
 // bin/session-watcher.js
-var VERSION = "0.14.1", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
+var VERSION = "0.14.2", isMain = import.meta.url === pathToFileURL2(realpathSync2(process.argv[1])).href;
 if (isMain) {
   let args = parseCliArgs(process.argv.slice(2));
   args.command === "help" && (console.log(`Usage: session-watcher <command> [options]

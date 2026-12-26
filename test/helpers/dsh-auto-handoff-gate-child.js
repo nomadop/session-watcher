@@ -241,6 +241,35 @@ const SCENARIOS = {
     await ctx.fiber.dispose();
   },
 
+  // A gate whose stream ends in a transient transport failure of the provider is asked again over the same request, each request an attempt of its own, and the verdict of the one that answers stands.
+  async 'gate-transport-retried'() {
+    const { LlmError } = await fromCheckout('packages/llm/llm/lib/index.js');
+    let failures = 1;
+    const gate = () => {
+      if (failures === 0) return 'DO NOT HANDOFF';
+      failures -= 1;
+      throw new LlmError('DeepSeek Messages transport failed', 'TRANSPORT');
+    };
+    const rig = await mountShippedLoop({ persistence: true, settings: { autoHandoff: true }, reply: workReply, gate });
+    const agent = await rig.harness.create(`retried-${Date.now().toString(16)}`, ROUTE, { cwd: process.env.TMPDIR });
+    const { session } = agent;
+    await untilLive(rig.call, session.id);
+    const drive = driveOf({ rig, agent });
+    assert.deepEqual(await drive.untilAlerts(1), []);
+    const [alert] = await drive.alerts();
+    const at = session.seq;
+    const asked = await drive.turn();
+    const end = session.snapshotEvents().slice(at).findLast(event => event.type === 'turn/end');
+    assert.equal(end.data.reason.kind, 'completed', 'the turn goes on');
+    assert.equal(asked.length, 2, 'the gate asked again');
+    assert.deepEqual(asked[1].messages, asked[0].messages, 'the same request');
+    assert.deepEqual(gateRecordsOf(session).flatMap(event => event.data.gateVerdict ?? []), [{ alertSeq: alert.id, decision: 'CONTINUE' }]);
+    const { gates } = (await rig.call('inner-monitor', { sessionId: session.id })).value;
+    assert.deepEqual(gates.map(row => row.status), ['failed', 'continue'], 'the monitor lists each request, the one that failed and the one that decided');
+    console.log(JSON.stringify({ alert: alert.id, asked: asked.length }));
+    await rig.ctx.fiber.dispose();
+  },
+
   // A gate that fails ends the host turn with the error before the step's request: its stream throwing, a reply that is no decision and a verdict the log refuses are each an error turn with the step not entered, the user's input not on the surface and handed back to the inbox, and the turns that follow ask over the same reminder until a verdict is written.
   async 'gate-failures'() {
     let behave = () => 'DO NOT HANDOFF';

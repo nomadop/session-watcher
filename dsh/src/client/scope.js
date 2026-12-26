@@ -876,21 +876,34 @@ span[data-sw-mode-mark] {
 export const SETTINGS_CSS = `.sw-set {
   display: flex;
   flex-direction: column;
+  gap: 28px;
   max-width: 720px;
   color: var(--dsw-alias-label-primary);
 }
 .sw-set-heading {
-  margin: 0 0 12px;
+  margin: 0 0 -4px;
   font-size: 18px;
-  font-weight: 600;
+  line-height: 28px;
+  font-weight: 500;
+}
+.sw-set-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
 .sw-set-group {
-  margin: 20px 0 0;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--dsw-alias-label-tertiary);
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.sw-set-card {
+  min-width: 0;
+  padding: 0 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
 }
 .sw-set-row {
   display: flex;
@@ -900,6 +913,9 @@ export const SETTINGS_CSS = `.sw-set {
   gap: 12px 24px;
   padding: 16px 0;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.sw-set-card > .sw-set-row:last-child {
+  border-bottom: none;
 }
 .sw-set-text {
   flex: 1 1 240px;
@@ -1004,6 +1020,10 @@ export const SETTINGS_CSS = `.sw-set {
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
 }
+.sw-set > .sw-set-note,
+.sw-set-section > .sw-set-note {
+  margin: 0;
+}
 .sw-set-error {
   color: var(--dsw-alias-state-error-primary);
 }
@@ -1027,21 +1047,6 @@ export const SETTINGS_CSS = `.sw-set {
   opacity: 0.4;
   cursor: default;
 }
-.sw-set-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 16px 0 12px;
-}
-.sw-set-failed {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--dsw-alias-state-error-primary);
-}
 .sw-set-button {
   appearance: none;
   border: 0.5px solid var(--dsw-alias-border-l4);
@@ -1053,11 +1058,6 @@ export const SETTINGS_CSS = `.sw-set {
   background: transparent;
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
-}
-.sw-set-save {
-  border-color: transparent;
-  background: var(--dsw-alias-label-primary);
-  color: var(--dsw-alias-bg-layer-3);
 }
 .sw-set-button:disabled {
   opacity: 0.4;

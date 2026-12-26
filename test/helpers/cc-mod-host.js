@@ -16,6 +16,11 @@ const ENGINE = Object.freeze({ plugin: 'engine', tier: 'core' });
 
 let loads = 0;
 
+const textOf = node => (typeof node === 'string' ? node : [node.children].flat().map(textOf).join(''));
+
+/** Every element of a drawn tree, the root first. */
+export const elementsOf = node => (typeof node === 'string' ? [] : [node, ...[node.children].flat().flatMap(elementsOf)]);
+
 /** Runs what is already under way until it waits for something from outside. */
 export async function settle() {
   for (let i = 0; i < 5; i += 1) await turn();
@@ -58,7 +63,11 @@ export function scriptedChild({ argv, env }) {
     read: out.read,
     push: message => out.put({ stream: 'stdout', text: encodeLine(message) }),
     hello: () => child.push({ push: 'hello', boot: 'b', pid: 1, port: 1, sessionId: argv[argv.indexOf('--session') + 1] }),
-    statusLine: (sessionId, ...lines) => child.push({ push: 'statusLine', sessionId, lines }),
+    // A reading still measuring draws the notice and the link alone, so `port` names the push.
+    statusLine: (sessionId, port, over = {}) => child.push({
+      push: 'statusLine', sessionId,
+      reading: { reliable: false, model: '', L: 0, B: 0, lamp: null, phase: null, br: null, u: null, gEma: null, alert: null, mf: null, laps: 0, hot: false, port, ...over },
+    }),
     exit: (code = 0, signal = null) => out.put({ exit: { code, signal } }),
     kill: () => child.exit(null, 'SIGTERM'),
     requests: method => sent.filter(message => message.method === method),
@@ -159,6 +168,7 @@ export function modHost({ sessionId = 'A', entry = MOD, spawnChild = scriptedChi
     logs: [],
     events: [],
     openError: null,
+    theme: 'dark',
     clock: clock === 'manual' ? manualClock() : realClock(),
     // `$.model.fork`, `$.session.append`, `$.turn.abort` and `$.prompt.submit`, each in the shape the declarations give.
     fork: async () => ({ isAnswered: false, reason: 'nothing-to-fork' }),
@@ -256,6 +266,8 @@ export function modHost({ sessionId = 'A', entry = MOD, spawnChild = scriptedChi
       read: async ({ token }) => childOf(token).read(),
     },
     clock: { after: (ms, fn) => host.clock.after(ms, fn) },
+    settings: { read: async ({ key }) => (key === 'theme' ? host.theme : undefined) },
+    env: { get: async name => env[name] },
     tool: {
       register: async (spec) => {
         host.tools.push(spec);
@@ -263,7 +275,7 @@ export function modHost({ sessionId = 'A', entry = MOD, spawnChild = scriptedChi
       },
     },
     ui: {
-      resolve: () => Object.fromEntries(['Box', 'Text'].map(type => [type, props => ({ type, ...props })])),
+      resolve: () => Object.fromEntries(['Box', 'Text', 'Link'].map(type => [type, props => ({ type, ...props })])),
       invalidate: (event) => { host.invalidations.push(event); },
       log: (text, options) => { host.logs.push({ text, to: options?.to ?? 'transcript' }); },
     },
@@ -341,14 +353,17 @@ export function modHost({ sessionId = 'A', entry = MOD, spawnChild = scriptedChi
       for (const child of host.children) child.kill();
       await settle();
     },
-    // What the status line site draws of `text`, the engine's own: the text of the element the hook chain answers, `null` where the site is
-    // not dispatched.
-    async statusLine(text = 'engine') {
+    // The element the hook chain answers at the status line site, over the engine's own `text`; `null` where the site is not dispatched.
+    async statusTree(text = 'engine') {
       if (!interactive) return null;
       const props = { text, isManaged: false, isWorking: false, maxRows: 5, columns: 80 };
-      const drawn = await emit('ui.render', { surface: 'terminal', component: 'StatusLine', requestId: 'status-line', props },
+      return emit('ui.render', { surface: 'terminal', component: 'StatusLine', requestId: 'status-line', props },
         async e => ({ type: 'Text', children: e.props.text === null ? [] : [e.props.text] }));
-      return drawn.children.join('');
+    },
+    // What that element reads as.
+    async statusLine(text = 'engine') {
+      const drawn = await host.statusTree(text);
+      return drawn === null ? null : textOf(drawn);
     },
   });
 }

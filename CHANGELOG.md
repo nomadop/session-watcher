@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.2 (2026-12-26) — Status line bars, settings saved on choice, and auxiliary calls retried
+
+### Claude Code
+
+- **The status line is drawn as colored bars** — the position, the reminder progress and the baseline's share of the context are bars with their numbers inside, each led by a mark, in colors for dark and light themes, and the dashboard link reads as `:port`. With `NO_COLOR` set to a non-empty value it is a plain text line. [Reading the statusline fields](https://nomadop.github.io/session-watcher/docs/cookbook/#configuration-and-operations) describes it.
+
+### DSH plugin
+
+- **A setting is saved as you choose it** — the settings page no longer has a Save step, and a choice that is not saved goes back to the saved value with a note under it. Each group of settings now sits on its own card, as on the host's General page.
+- **An auxiliary call is sent again after a transient provider error** — the handoff check, the inner compaction summary, a paused handoff's summary and the score calibration follow the retry policy of the request's route, or DSH's default policy where that one retries without bound. Each request sent may be billed and is listed in SW Events on its own. [Retrying an auxiliary request](https://nomadop.github.io/session-watcher/docs/dsh/#retrying-an-auxiliary-request) describes it.
+
 ## 0.14.1 (2026-12-24) — README rewrite
 
 ### Documentation

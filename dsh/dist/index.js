@@ -35313,7 +35313,7 @@ var require_lingo = __commonJS({
 // dsh/src/index.js
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
-import { AssistantStreamAccumulator, BlockAssembler, HarnessError, assembleAssistantStream, createUserMessage, errorChain, lastAssistantStreamChunk } from "@deepseek-ai/dsh-llm";
+import { AssistantStreamAccumulator, BlockAssembler, HarnessError, assembleAssistantStream, createUserMessage, errorChain, lastAssistantStreamChunk, resolveRetryPolicy } from "@deepseek-ai/dsh-llm";
 import { currentSessionMessageProjections } from "@deepseek-ai/dsh-session-format-catalog/message-projections";
 import { extractSessionEventText } from "@deepseek-ai/dsh-session-query";
 import { appendPluginRecord, foldSurface, pluginRecordOf } from "@deepseek-ai/dsh-session-store";
@@ -48229,7 +48229,7 @@ function resolveProjectKey({ claudeProjectDir, cwd } = {}) {
 // package.json
 var package_default2 = {
   name: "@nomadop/session-watcher",
-  version: "0.14.1",
+  version: "0.14.2",
   description: "Replay Claude Code transcripts and DeepSeek Harness session logs in a local dashboard.",
   type: "module",
   license: "MIT",
@@ -51849,6 +51849,7 @@ function compose(view, { purpose, tail, selection }) {
 
 // dsh/src/session-call.js
 import { addAbortListener } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 
 // lib/inner-seal/source.js
 var stepKey2 = ({ turn, step }) => `${turn}:${step}`;
@@ -51997,6 +51998,22 @@ function streamFailureOf({ thrown, finish: finish2, blocks }) {
   if (finish2.reason.kind !== "stop") return `the stream finished with ${finish2.reason.kind}`;
   return blocks.some((block) => block.type === "tool-call") ? "the stream made a tool call" : null;
 }
+function retryDelayOf({ llm, kit, provider, answer: { thrown, finish: finish2 }, retries }) {
+  if (thrown !== void 0 || finish2?.reason.kind !== "error") return null;
+  let policy;
+  try {
+    policy = llm.providerRetryPolicy(provider);
+  } catch (error) {
+    if (error.code !== "NO_ADAPTER") throw error;
+    return null;
+  }
+  if (policy.mode === "always") policy = kit.resolveRetryPolicy(void 0, "session-watcher: retryPolicy");
+  const { code, providerRetryAfterMs } = finish2.reason.failure ?? {};
+  if (retries >= policy.maxRetries || !policy.retryableCodes.includes(code)) return null;
+  if (providerRetryAfterMs !== void 0) return providerRetryAfterMs <= policy.maxDelayMs ? providerRetryAfterMs : null;
+  const jitter = 1 - policy.jitterRatio + 2 * policy.jitterRatio * Math.random();
+  return Math.min(Math.min(policy.initialDelayMs * 2 ** retries, policy.maxDelayMs) * jitter, policy.maxDelayMs);
+}
 var callRecordOfAnswer = (purpose, { chosen, input, stream, endedAt, carrierCache, thrown }, extra) => callRecordOf({
   purpose,
   selection: chosen,
@@ -52018,25 +52035,36 @@ function closeCall({ session, recording, purpose, answer, outcome, reason = "", 
 function createSessionCall({ llm, kit, monitor, carrier, readSession }) {
   return async function sessionCall({ session, cut, index, selection, tailText, purpose, signal, claimedMessages = [], events, start = {} }, settle3) {
     signal.throwIfAborted();
-    const recording = monitor.begin(session, start);
     const settlement = claimedMessages.length === 0 ? new AbortController() : null;
     const subscription = settlement === null ? null : addAbortListener(signal, () => {
       if (signal.reason?.kind !== "user") settlement.abort(signal.reason);
     });
     const callSignal = settlement?.signal ?? signal;
     try {
-      let answer;
-      try {
-        answer = await streamSessionCall({ llm, session, cut, index, selection, tailText, purpose, signal: callSignal, dispatchSignal: signal, claimedMessages, events, readSession, kit, observer: recording, carrier });
-      } catch (error) {
-        recording.failed(error, { cancelled: callSignal.aborted || signal.aborted && error === signal.reason, cancelReason: signal.reason });
-        throw error;
+      for (let retries = 0; ; retries += 1) {
+        const recording = monitor.begin(session, start);
+        let answer;
+        try {
+          answer = await streamSessionCall({ llm, session, cut, index, selection, tailText, purpose, signal: callSignal, dispatchSignal: signal, claimedMessages, events, readSession, kit, observer: recording, carrier });
+        } catch (error) {
+          recording.failed(error, { cancelled: callSignal.aborted || signal.aborted && error === signal.reason, cancelReason: signal.reason });
+          throw error;
+        }
+        recording.responded({ endedAt: answer.endedAt });
+        const wait = retryDelayOf({ llm, kit, provider: selection.provider, answer, retries });
+        let settleSignal = callSignal;
+        if (wait !== null) {
+          if (await sleep(wait, void 0, { signal }).then(() => true, () => false)) {
+            closeCall({ session, recording, purpose, answer, outcome: "failed", reason: streamFailureOf(answer) });
+            continue;
+          }
+          settleSignal = signal;
+        }
+        if (settle3 !== void 0) return await settle3({ ...answer, recording }, settleSignal);
+        const ended = settleSignal.aborted ? { outcome: "cancelled", reason: cancelCauseText(settleSignal.reason, kit.errorChain) } : answer.thrown !== void 0 ? { outcome: "failed", reason: answer.thrown.message } : { outcome: "completed" };
+        closeCall({ session, recording, purpose, answer, ...ended });
+        return { ...answer, recording };
       }
-      recording.responded({ endedAt: answer.endedAt });
-      if (settle3 !== void 0) return await settle3({ ...answer, recording }, callSignal);
-      const ended = callSignal.aborted ? { outcome: "cancelled", reason: cancelCauseText(callSignal.reason, kit.errorChain) } : answer.thrown !== void 0 ? { outcome: "failed", reason: answer.thrown.message } : { outcome: "completed" };
-      closeCall({ session, recording, purpose, answer, ...ended });
-      return { ...answer, recording };
     } finally {
       subscription?.[Symbol.dispose]();
     }
@@ -57822,7 +57850,8 @@ function apply(ctx, config) {
       createUserMessage,
       toolPairingBalancedBefore,
       toolPairingBalancedAfter,
-      loads
+      loads,
+      resolveRetryPolicy
     },
     // The host's own fold of a log's surface and the projections of its current session format, which the drivers of the watcher table translate each log's surface facts with.
     surfaceKit: { foldSurface, projections: currentSessionMessageProjections },

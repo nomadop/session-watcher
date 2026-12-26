@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 import { CHECKPOINT_WAIT_MS } from '../lib/constants.js';
 import { OWNER_EXIT } from '../lib/harness/claude-code/owner-rpc.js';
-import { BUILT_MOD, PLUGIN_ROOT, modHost, realChild, settle } from './helpers/cc-mod-host.js';
+import { BUILT_MOD, PLUGIN_ROOT, elementsOf, modHost, realChild, settle } from './helpers/cc-mod-host.js';
 import { ownerHome, until } from './helpers/owner-pipe.js';
 
 const UNKNOWN = { state: 'unknown' };
@@ -177,9 +177,9 @@ test('an owner that answers unknown or an error is healthy: the answer is passed
 
 test('the owner\'s exit retires the pipe: unknown, the status line\'s notice, nothing more taken or sent', async (t) => {
   const { host, mod, owner } = await serving(t);
-  owner.statusLine('A', 'line of A');
+  owner.statusLine('A', 1);
   await settle();
-  assert.equal(await host.statusLine(), 'line of A');
+  assert.equal(await host.statusLine(), 'measuring… :1');
   const drawn = host.invalidations.length;
   const pending = mod.request(host.$, 'stop', {});
   await owner.received('stop');
@@ -193,7 +193,7 @@ test('the owner\'s exit retires the pipe: unknown, the status line\'s notice, no
   assert.equal(host.invalidations.length, drawn + 1);
 
   const sent = owner.sent.length;
-  owner.statusLine('A', 'late');
+  owner.statusLine('A', 2);
   await settle();
   assert.equal(await host.statusLine(), mod.PIPE_STOPPED_NOTICE);
   let reads = 0;
@@ -265,10 +265,10 @@ for (const ownHook of ['skipped', 'entered']) {
       assert.deepEqual(await loading, { result: { id: 'B' }, bound: outcome });
       if (answer === 'its deadline') {
         // The owner reads the bind and switches all the same; its late answer finds no request.
-        owner.statusLine('B', 'line of B');
+        owner.statusLine('B', 3);
         owner.answer(request, { ok: true });
         assert.deepEqual(await asked(host, mod, owner, 'guard', {}), { fine: true });
-        assert.equal(await host.statusLine(), 'line of B');
+        assert.equal(await host.statusLine(), 'measuring… :3');
         assert.equal(owner.requests('bind').length, 1, 'the bind is not sent again');
       }
     });
@@ -344,7 +344,7 @@ for (const [load, run] of [
 ]) {
   test(`a session that cannot be read after a load that ${load} retires the pipe`, async (t) => {
     const { host, mod, owner } = await serving(t);
-    owner.statusLine('A', 'line of A');
+    owner.statusLine('A', 1);
     await settle();
     host.$.session.id = async () => { throw new Error('session.id refused'); };
 
@@ -394,37 +394,67 @@ test('a load that rejects after the session switched still switches the owner, a
   }
 });
 
-test('the status line draws the pushed lines of the bound session and asks the owner nothing', async (t) => {
+test('the status line draws the pushed reading of the bound session with a clickable dashboard link and asks the owner nothing', async (t) => {
   const { host, owner } = await serving(t);
   assert.equal(await host.statusLine('their command'), 'their command');
 
-  owner.statusLine('A', 'br 1.0 http://127.0.0.1:1', '↻ reminder');
+  owner.statusLine('A', 1);
   await settle();
   assert.equal(host.invalidations.at(-1), 'ui.render');
-  assert.equal(await host.statusLine(), 'br 1.0 http://127.0.0.1:1\n↻ reminder');
-  owner.statusLine('Z', 'another session');
+  assert.match(await host.statusLine(), /^measuring… :1/);
+  const links = elementsOf(await host.statusTree()).filter(node => node.type === 'Link');
+  assert.deepEqual(links.map(link => link.href), ['http://127.0.0.1:1']);
+  owner.statusLine('Z', 2);
   await settle();
-  assert.equal(await host.statusLine(), 'br 1.0 http://127.0.0.1:1\n↻ reminder');
+  assert.match(await host.statusLine(), /^measuring… :1/);
   assert.deepEqual(owner.sent, []);
 });
 
-test('while the automatic handoff is off the first of the owner\'s lines ends with its mark, the host\'s text and the notice with none', async (t) => {
+test('while the automatic handoff is off the first of the drawn lines ends with its mark, the host\'s text and the notice with none', async (t) => {
+  const reminded = { reliable: true, L: 120_000, B: 40_000, lamp: 'amber', phase: 0.5, br: 0.14, u: 2.5, gEma: 2100, mf: 0.3, alert: 'reminder' };
   // Whatever the calibration's switch.
   for (const options of [{ bucketScoreCalibration: true }, { autoHandoff: false, bucketScoreCalibration: false }]) {
     const { host, mod, owner } = await serving(t, { options });
     assert.equal(await host.statusLine(), 'engine');
-    owner.statusLine('A', 'br 1.0', '↻ reminder');
+    owner.statusLine('A', 1, reminded);
     await settle();
-    assert.equal(await host.statusLine(), `br 1.0 ${mod.AUTO_HANDOFF_OFF_MARK}\n↻ reminder`, JSON.stringify(options));
+    const [first, second] = (await host.statusLine()).split('\n');
+    assert.ok(first.endsWith(`:1 ${mod.AUTO_HANDOFF_OFF_MARK}`), JSON.stringify(options));
+    assert.equal(second, '↻ reminder');
     owner.exit(1);
     await settle();
     assert.equal(await host.statusLine(), mod.PIPE_STOPPED_NOTICE);
   }
 });
 
+test('a light theme, or `auto` over a light terminal background, draws the status line in other colours than a dark one', async (t) => {
+  const coloursUnder = async (theme, env) => {
+    const { host, owner } = await serving(t, { env });
+    host.theme = theme;
+    owner.statusLine('A', 1);
+    await settle();
+    return elementsOf(await host.statusTree()).map(node => node.color).filter(Boolean);
+  };
+  const dark = await coloursUnder('dark', { PATH: '/bin' });
+  const light = await coloursUnder('light', { PATH: '/bin' });
+  assert.notDeepEqual(light, dark);
+  assert.deepEqual(await coloursUnder('auto', { PATH: '/bin', COLORFGBG: '0;15' }), light);
+  assert.deepEqual(await coloursUnder('auto', { PATH: '/bin' }), dark);
+});
+
+test('under a non-empty NO_COLOR the status line is drawn with no colour', async (t) => {
+  for (const [noColor, plain] of [['1', true], ['', false]]) {
+    const { host, owner } = await serving(t, { env: { PATH: '/bin', NO_COLOR: noColor } });
+    owner.statusLine('A', 1);
+    await settle();
+    const coloured = elementsOf(await host.statusTree()).some(node => node.color !== undefined || node.backgroundColor !== undefined);
+    assert.equal(coloured, !plain, JSON.stringify(noColor));
+  }
+});
+
 test('a switch clears the status line at once and takes no push of the session it left', async (t) => {
   const { host, mod, owner } = await serving(t);
-  owner.statusLine('A', 'line of A');
+  owner.statusLine('A', 1);
   await settle();
   const drawn = host.invalidations.length;
 
@@ -432,15 +462,15 @@ test('a switch clears the status line at once and takes no push of the session i
   const request = await owner.received('bind');
   assert.equal(await host.statusLine(), 'engine');
   assert.equal(host.invalidations.length, drawn + 1);
-  owner.statusLine('A', 'late line of A');
+  owner.statusLine('A', 2);
   await settle();
   assert.equal(await host.statusLine(), 'engine');
-  owner.statusLine('B', 'line of B');
+  owner.statusLine('B', 3);
   await settle();
-  assert.equal(await host.statusLine(), 'line of B');
+  assert.equal(await host.statusLine(), 'measuring… :3');
   owner.answer(request, { ok: true });
   await loading;
-  assert.equal(await host.statusLine(), 'line of B', 'the switch pushes no line of its own to wait for');
+  assert.equal(await host.statusLine(), 'measuring… :3', 'the switch pushes no line of its own to wait for');
 });
 
 test('the built Mod opens the built owner, switches it and draws its status line', async (t) => {
@@ -454,7 +484,8 @@ test('the built Mod opens the built owner, switches it and draws its status line
   assert.deepEqual(bound, { ok: true, old_session_id: 'A', new_session_id: 'B' });
 
   await until(async () => (await host.statusLine()) !== 'engine', 'the status line of B');
-  assert.match(await host.statusLine(), /http:\/\/127\.0\.0\.1:\d+/);
+  const hrefs = elementsOf(await host.statusTree()).filter(node => node.type === 'Link').map(link => link.href);
+  assert.match(hrefs.join(), /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.deepEqual(await mod.request(host.$, 'guard', { toolName: 'Read' }), { allow: true });
 
   await host.unload();

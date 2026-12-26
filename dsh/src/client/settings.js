@@ -1,7 +1,7 @@
-// dsh/src/client/settings.js — the Session Watcher category of DSH's Settings: the DSH adapter that binds the compaction settings form to the host's configuration mirror and model catalog, the new-session switch's visibility, the failure of the opt-in pi-ai entry the host reports, the owner's carrier cache switch with the Responses breakpoint switch under it, the owner's switches of the optional syntax bundles, and the page the category shows.
+// dsh/src/client/settings.js — the Session Watcher category of DSH's Settings: the DSH adapter that binds the compaction settings form to the host's configuration mirror and model catalog, the new-session switch's visibility, the failure of the opt-in pi-ai entry the host reports, the owner's carrier cache switch, the owner's switches of the optional syntax bundles, and the page the category shows.
 // The form's logic is `public/lib/compactionSettings.js`; this module supplies its capabilities from DSH services and renders its snapshot, and keeps no setting of its own.
 import React from 'react';
-import { createSettingsDraft, PRESET_IDS, CADENCE_IDS } from '../../../public/lib/compactionSettings.js';
+import { createSettingsForm, PRESET_IDS, CADENCE_IDS } from '../../../public/lib/compactionSettings.js';
 import { NS } from './locales.js';
 import { Switch } from './switch.js';
 
@@ -12,17 +12,18 @@ export const SETTINGS_ENTRY = 'session-watcher';
 
 /**
  * The form over the services of `child`, the context that injects `configForms`, `remote` and `remote.models`: reads and writes go through the host's configuration mirror (`configForms`), the backup model's choices through the host's model catalog.
- * The catalog is read again when an adapter or a settings document changes and the draft is dropped when the connection begins again, as DSH's own settings pages do.
+ * The catalog is read again when an adapter or a settings document changes, and on a connection that begins again, as DSH's own settings pages do.
  */
 export function bindSettingsForm(child) {
   const entry = child.configForms.get(SETTINGS_ENTRY);
   const settings = {
     read() {
-      const { status, value, revision, writable } = entry.getSnapshot();
-      return { status, values: value, revision, writable };
+      const { status, value, writable } = entry.getSnapshot();
+      return { status, values: value, writable };
     },
     subscribe: listener => entry.subscribe(listener),
-    write: (changes, revision) => entry.mutate(Object.entries(changes).map(([field, value]) => ({ op: 'set', path: [field], value })), revision),
+    // The mirror's own one-field write, so DSH decides who may make it.
+    write: (field, value) => entry.set(field, value),
   };
   const models = {
     async list() {
@@ -31,7 +32,7 @@ export function bindSettingsForm(child) {
       return { groups: reply.value.groups, failures: reply.value.failures };
     },
   };
-  const form = createSettingsDraft({ settings, models });
+  const form = createSettingsForm({ settings, models });
   child.effect(() => child.remote.$on('llm/adapters-updated', () => { form.invalidateModels(); }));
   child.effect(() => child.remote.$on('settings/document-updated', () => { form.invalidateModels(); }));
   child.effect(() => child.on('connection/reset', () => { form.reset(); }));
@@ -283,55 +284,6 @@ export function createGrammarStore({ call }) {
   };
 }
 
-/** The field of the plugin's Config, in the configuration mirror, that holds the owner's Responses breakpoint switch; the host reads it at each request (`CARRIER_SETTINGS_SERVICE`). */
-const RESPONSES_FIELD = 'carrierResponsesBreakpoint';
-
-/**
- * The owner's Responses breakpoint switch as a store of `{ status, on, writable, saving, failed }` over the configuration mirror `entry` the plugin's Config is served under: `on` is what the mirror holds, off while it holds none, and the mirror is the one authority of whether a change landed.
- * `set(on)` writes the one field at once, never waiting for the form's Save, and rewrites nothing else; it does nothing while the mirror is not ready or not writable or another change runs, a refusal or a transport failure leaves what the mirror holds and sets `failed` until the next change.
- * The write is the mirror's own, so DSH decides who may make it, as it does for every other setting of the page.
- *
- * @param {{ entry: { getSnapshot: Function, subscribe: Function, set: (field: string, value: unknown) => Promise<boolean> } }} options
- */
-export function createResponsesBreakpointStore({ entry }) {
-  let saving = false;
-  let failed = false;
-  const listeners = new Set();
-  let snapshot = null;
-  const read = () => {
-    const { status, value, writable } = entry.getSnapshot();
-    return { status, on: value?.[RESPONSES_FIELD] === true, writable, saving, failed };
-  };
-  const changed = () => { for (const listener of [...listeners]) listener(); };
-  return {
-    // The same object while nothing it shows has changed.
-    getSnapshot() {
-      const next = read();
-      if (snapshot === null || JSON.stringify(next) !== JSON.stringify(snapshot)) snapshot = next;
-      return snapshot;
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      const stop = entry.subscribe(listener);
-      return () => { listeners.delete(listener); stop(); };
-    },
-    async set(on) {
-      const { status, writable } = entry.getSnapshot();
-      if (saving || status !== 'ready' || !writable) return;
-      saving = true;
-      failed = false;
-      changed();
-      try {
-        failed = (await entry.set(RESPONSES_FIELD, on)) !== true;
-      } catch {
-        failed = true;
-      }
-      saving = false;
-      changed();
-    },
-  };
-}
-
 // The store's or the form's latest snapshot, read again after each change it announces.
 function useSnapshot(form) {
   const [snapshot, setSnapshot] = React.useState(() => form.getSnapshot());
@@ -358,11 +310,28 @@ const outcomeKey = ({ outcome, native, installed }) => {
   return outcome === 'enabled' && installed === true ? 'installed-enabled' : outcome;
 };
 
-// The carrier cache switch's row: the owner's control of the companion bundle, which a first switching on installs after the owner's confirmation, nothing while the host has not answered or says the caller is not its owner. The control shows `on` only for the state the host confirmed, and a reading the host does not confirm in either direction is a pending state, worded as such, never an on.
-// Under it the Responses breakpoint switch, which acts only while the carrier cache point is on and confirmed: otherwise it is held off with its saved choice shown, and its note says the endpoint may refuse a request that carries the breakpoint.
-function CarrierCacheRow({ carrier, responses, id, t }) {
+// What a setting's row says when the last write of `field` was not accepted.
+function failureNote({ failed }, field, t) {
+  return failed.includes(field) ? h('p', { key: 'failed', className: 'sw-set-note sw-set-error', role: 'status' }, t('settings.saveFailed')) : null;
+}
+
+// One group of the page as DSH's General page draws one: its heading, what is said of the group as a whole, and its rows on one card, with a footnote under it.
+function Group({ title, description, footnote, children, ...attributes }) {
+  return h('div', { className: 'sw-set-section', ...attributes },
+    h('h3', { className: 'sw-set-group' }, title),
+    description === undefined ? null : h('p', { className: 'sw-set-note' }, description),
+    h('div', { className: 'sw-set-card' }, children),
+    footnote);
+}
+
+/** The field of the plugin's Config that holds the owner's Responses breakpoint switch; the host reads it at each request (`CARRIER_SETTINGS_SERVICE`). */
+const RESPONSES_FIELD = 'carrierResponsesBreakpoint';
+
+// The carrier cache group: the owner's control of the companion bundle, which a first switching on installs after the owner's confirmation, nothing while the host has not answered or says the caller is not its owner. The control shows `on` only for the state the host confirmed, and a reading the host does not confirm in either direction is a pending state, worded as such, never an on.
+// Under it the Responses breakpoint switch, a field of the page's `form`, which acts only while the carrier cache point is on and confirmed: otherwise it is held off with its saved choice shown, and its note says the endpoint may refuse a request that carries the breakpoint.
+function CarrierCacheRow({ carrier, form, id, t }) {
   const { state, cause, reason, install, confirming, busy, outcome } = useSnapshot(carrier);
-  const breakpoint = useSnapshot(responses);
+  const settings = useSnapshot(form);
   React.useEffect(() => { void carrier.load(); }, [carrier]);
   if (state === 'loading' || state === 'hidden') return null;
   const notes = [
@@ -383,9 +352,7 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
       t(`settings.carrier.outcome.${outcomeKey(outcome)}`), outcome.reason === 'restart-required' ? ` ${t('settings.carrier.reason.restart-required')}` : null, outcome.cause === undefined ? null : ` ${t(`settings.integration.cause.${outcome.cause}`)}`,
       outcome.installed === true && outcome.outcome !== 'enabled' ? ` ${t('settings.carrier.installedNote')}` : null),
   ];
-  return h('div', { 'data-sw-carrier': '' },
-    h('h3', { className: 'sw-set-group' }, t('settings.group.cache')),
-    h('p', { className: 'sw-set-note' }, t('settings.saveOnSwitch')),
+  return h(Group, { title: t('settings.group.cache'), 'data-sw-carrier': '' },
     h(Row, { id: `${id}-carrier`, title: t('settings.carrier.title'), description: t('settings.carrier.description'), notes },
       h(Switch, { checked: state === 'on', label: t('settings.carrier.title'), disabled: busy || state === 'unavailable', onChange: (next) => { void carrier.set(next); } })),
     h(Row, {
@@ -393,13 +360,13 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
       notes: [
         h('p', { key: 'warning', className: 'sw-set-note' }, t('settings.carrier.responses.warning')),
         state === 'on' ? null : h('p', { key: 'held', className: 'sw-set-note', role: 'status' }, t('settings.carrier.responses.held')),
-        breakpoint.failed ? h('p', { key: 'failed', className: 'sw-set-note sw-set-error', role: 'status' }, t('settings.carrier.responses.failed')) : null,
+        failureNote(settings, RESPONSES_FIELD, t),
       ],
     },
     h(Switch, {
-      checked: breakpoint.on, label: t('settings.carrier.responses.title'),
-      disabled: state !== 'on' || busy || breakpoint.status !== 'ready' || !breakpoint.writable || breakpoint.saving,
-      onChange: (next) => { void responses.set(next); },
+      checked: settings.values?.[RESPONSES_FIELD] === true, label: t('settings.carrier.responses.title'),
+      disabled: state !== 'on' || busy || !settings.writable || settings.saving.includes(RESPONSES_FIELD),
+      onChange: (next) => { void form.set(RESPONSES_FIELD, next); },
     })));
 }
 
@@ -450,15 +417,12 @@ function GrammarRow({ group, grammars, confirming, busy, outcome, id, t }) {
     h(Switch, { checked: group.selected === true, label: title, disabled: busy || state === 'unavailable', onChange: (next) => { void grammars.set(group.id, next); } }));
 }
 
-// The syntax bundles' rows: the owner's control of each optional bundle a first switching on installs after the owner's confirmation, nothing while the host has not answered or says the caller is not its owner. The page reads the status each time it opens.
+// The syntax bundles' group: the owner's control of each optional bundle a first switching on installs after the owner's confirmation, nothing while the host has not answered or says the caller is not its owner. The page reads the status each time it opens.
 function GrammarRows({ grammars, id, t }) {
   const { state, groups, confirming, busy, outcome } = useSnapshot(grammars);
   React.useEffect(() => { void grammars.load(); }, [grammars]);
   if (state === 'loading' || state === 'hidden') return null;
-  return h('div', { 'data-sw-grammar': '' },
-    h('h3', { className: 'sw-set-group' }, t('settings.group.grammar')),
-    h('p', { className: 'sw-set-note' }, t('settings.saveOnSwitch')),
-    h('p', { className: 'sw-set-note' }, t('settings.grammar.description')),
+  return h(Group, { title: t('settings.group.grammar'), description: t('settings.grammar.description'), 'data-sw-grammar': '' },
     ...groups.map(group => h(GrammarRow, { key: group.id, group, grammars, confirming, busy, outcome, id, t })));
 }
 
@@ -482,9 +446,9 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
   const value = selected === null ? '' : [...byKey.values()].find(choice => choice.provider === selected.provider && choice.model === selected.model)?.key ?? '';
   const onChange = (event) => {
     const choice = byKey.get(event.target.value);
-    form.set('summaryFallbackModel', choice === undefined ? null : { provider: choice.provider, model: choice.model });
+    void form.set('summaryFallbackModel', choice === undefined ? null : { provider: choice.provider, model: choice.model });
   };
-  return h('select', { id, className: 'sw-set-select', value, disabled: !snapshot.writable || snapshot.saving, onChange, 'aria-labelledby': labelledBy, 'data-sw-backup-model': '' },
+  return h('select', { id, className: 'sw-set-select', value, disabled: !snapshot.writable || snapshot.saving.includes('summaryFallbackModel'), onChange, 'aria-labelledby': labelledBy, 'data-sw-backup-model': '' },
     h('option', { value: '' }, t('settings.backup.none')),
     ...choices.groups.map(group => h('optgroup', { key: group.id, label: group.name },
       ...group.models.map(model => h('option', { key: model.key, value: model.key }, model.name)))),
@@ -500,79 +464,83 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
 function CadenceSelect({ labelledBy, values, locked, form, t }) {
   return h('select', {
     className: 'sw-set-select', value: values.reminderCadence, disabled: locked, 'aria-labelledby': labelledBy,
-    onChange: (event) => { form.set('reminderCadence', event.target.value); },
+    onChange: (event) => { void form.set('reminderCadence', event.target.value); },
   }, ...CADENCE_IDS.map(cadence => h('option', { key: cadence, value: cadence }, t(`settings.cadence.${cadence}`))));
 }
 
 /**
- * The category's page: two groups of ordinary controls over the form's draft and a cancel and save area, rendered from the form's snapshot alone, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named at the end of the first group once known, and after the footer the owner's syntax bundle switches (`createGrammarStore`) and carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it (`createResponsesBreakpointStore`), groups of their own that act at once and never wait for Save, each saying so.
- * Leaving the page drops the unsaved draft.
+ * The category's page: its groups of ordinary controls, rendered from the form's snapshot and the host's stores, under the failure of the opt-in pi-ai entry when the host reports one (`createIntegrationStatus`), which opening the page asks for again, as it asks for the calibrated model families (`createCalibratedFamilies`), named under the first group once known.
+ * The groups are reminders and handoff, the owner's syntax bundle switches (`createGrammarStore`), compaction, and the owner's carrier cache switch (`createCarrierCacheStore`) with the Responses breakpoint switch under it.
+ * Every choice acts at once: a field of the form is held while it is written, and its row says so where the write was not accepted.
+ * Leaving the page drops those marks.
  */
-export function CompactionSettings({ form, integration, calibrated, carrier, responses, grammars, t }) {
+export function CompactionSettings({ form, integration, calibrated, carrier, grammars, t }) {
   const snapshot = useSnapshot(form);
   const { failure } = useSnapshot(integration);
   const { families } = useSnapshot(calibrated);
   const id = React.useId();
   React.useEffect(() => {
     void form.loadModels();
-    return () => { form.cancel(); };
+    return () => { form.dismiss(); };
   }, [form]);
   React.useEffect(() => { void integration.load(); }, [integration]);
   React.useEffect(() => { void calibrated.load(); }, [calibrated]);
-  const heading = h('h2', { className: 'sw-set-heading' }, t('settings.title'));
-  if (snapshot.status !== 'ready') {
-    return h('section', { className: 'sw-set' }, heading, h(IntegrationFailure, { failure, t }), h('p', { className: 'sw-set-note', role: 'status' }, t(NOTICE_TEXT[snapshot.status])), h(GrammarRows, { grammars, id, t }), h(CarrierCacheRow, { carrier, responses, id, t }));
-  }
+  const ready = snapshot.status === 'ready';
   const { values, catalog, choices } = snapshot;
-  const locked = !snapshot.writable || snapshot.saving;
-  const toggle = (field, title) => h(Switch, { checked: values[field], label: title, disabled: locked, onChange: next => { form.set(field, next); } });
-  const modelNotes = [
-    catalog.status === 'loading' ? h('p', { key: 'loading', className: 'sw-set-note', role: 'status' }, t('settings.backup.loading')) : null,
-    catalog.status === 'error'
-      ? h('p', { key: 'error', className: 'sw-set-note sw-set-error', role: 'alert' }, t('settings.backup.loadFailed'),
-        h('button', { type: 'button', className: 'sw-set-link', disabled: snapshot.saving, onClick: () => { void form.loadModels(); } }, t('settings.backup.retry')))
-      : null,
-    catalog.partial.length > 0 ? h('p', { key: 'partial', className: 'sw-set-note', role: 'status' }, t('settings.backup.partial', { providers: catalog.partial.join(', ') })) : null,
-    choices.saved?.unavailable ? h('p', { key: 'gone', className: 'sw-set-note sw-set-error', role: 'status' }, t('settings.backup.unavailable')) : null,
-  ];
-  // What acts on a reminder comes first (the cadence, the automatic handoff its checks follow and the calibration it holds on), then the compaction group with its show switch at its head; the footer ends the settings that wait for Save, and the groups that act at once come after it.
-  return h('section', { className: 'sw-set', 'data-sw-settings': '' },
-    heading,
+  const locked = field => !snapshot.writable || snapshot.saving.includes(field);
+  const notes = field => [failureNote(snapshot, field, t)];
+  const toggle = (field, title) => h(Switch, { checked: values[field], label: title, disabled: locked(field), onChange: next => { void form.set(field, next); } });
+  // What acts on a reminder: the cadence, the automatic handoff its checks follow and the calibration it holds on.
+  const reminders = () => h(Group, {
+    title: t('settings.group.reminders'),
+    footnote: families.length > 0 ? h('p', { className: 'sw-set-note', 'data-sw-calibrated': '' }, t('settings.policy.calibrated', { models: families.join('/') })) : null,
+  },
+  h(Row, { id: `${id}-cadence`, title: t('settings.cadence.title'), description: t('settings.cadence.description'), notes: notes('reminderCadence') },
+    h(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked: locked('reminderCadence'), form, t })),
+  h(Row, { id: `${id}-handoff`, title: t('settings.autoHandoff.title'), description: t('settings.autoHandoff.description'), notes: notes('autoHandoff') }, toggle('autoHandoff', t('settings.autoHandoff.title'))),
+  // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the saved value shows again once it is off.
+  h(Row, {
+    id: `${id}-score`, title: t('settings.score.title'), description: t('settings.score.description'),
+    notes: [
+      values.autoHandoff ? h('p', { key: 'locked', className: 'sw-set-note', role: 'status' }, t('settings.score.lockedByAutoHandoff')) : null,
+      ...notes('bucketScoreCalibration'),
+    ],
+  }, h(Switch, {
+    checked: values.bucketScoreCalibration || values.autoHandoff === true, label: t('settings.score.title'), disabled: locked('bucketScoreCalibration') || values.autoHandoff === true,
+    onChange: (next) => { void form.set('bucketScoreCalibration', next); },
+  })));
+  const compaction = () => {
+    const modelNotes = [
+      catalog.status === 'loading' ? h('p', { key: 'loading', className: 'sw-set-note', role: 'status' }, t('settings.backup.loading')) : null,
+      catalog.status === 'error'
+        ? h('p', { key: 'error', className: 'sw-set-note sw-set-error', role: 'alert' }, t('settings.backup.loadFailed'),
+          h('button', { type: 'button', className: 'sw-set-link', onClick: () => { void form.loadModels(); } }, t('settings.backup.retry')))
+        : null,
+      catalog.partial.length > 0 ? h('p', { key: 'partial', className: 'sw-set-note', role: 'status' }, t('settings.backup.partial', { providers: catalog.partial.join(', ') })) : null,
+      choices.saved?.unavailable ? h('p', { key: 'gone', className: 'sw-set-note sw-set-error', role: 'status' }, t('settings.backup.unavailable')) : null,
+      ...notes('summaryFallbackModel'),
+    ];
+    return h(Group, { title: t('settings.group.preferences') },
+      h(Row, { id: `${id}-show`, title: t('settings.show.title'), description: t('settings.show.description'), notes: notes('showCompactionOption') }, toggle('showCompactionOption', t('settings.show.title'))),
+      h(Row, { id: `${id}-policy`, title: t('settings.policy.title'), description: t('settings.policy.description'), notes: notes('compactionPreset') },
+        h('select', {
+          className: 'sw-set-select', value: values.compactionPreset, disabled: locked('compactionPreset'), 'aria-labelledby': `${id}-policy-title`,
+          onChange: (event) => { void form.set('compactionPreset', event.target.value); },
+        }, ...PRESET_IDS.map(preset => h('option', { key: preset, value: preset }, t(`monitor.quote.preset.${preset}`))))),
+      h(Row, { id: `${id}-backup`, title: t('settings.backup.title'), description: t('settings.backup.description'), notes: modelNotes },
+        h(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })),
+      h(Row, { id: `${id}-inherit`, title: t('settings.inherit.title'), description: t('settings.inherit.description'), notes: notes('subagentsInheritCompaction') }, toggle('subagentsInheritCompaction', t('settings.inherit.title'))));
+  };
+  // The syntax and carrier cache groups keep their places whether or not the settings are read, so that neither is mounted, and reads the host, a second time.
+  return h('section', { className: 'sw-set', 'data-sw-settings': ready ? '' : undefined },
+    h('h2', { className: 'sw-set-heading' }, t('settings.title')),
     h(IntegrationFailure, { failure, t }),
-    snapshot.writable ? null : h('p', { className: 'sw-set-note', role: 'status' }, t('settings.readOnly')),
-    h('h3', { className: 'sw-set-group' }, t('settings.group.reminders')),
-    h(Row, { id: `${id}-cadence`, title: t('settings.cadence.title'), description: t('settings.cadence.description'), notes: [] },
-      h(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })),
-    h(Row, { id: `${id}-handoff`, title: t('settings.autoHandoff.title'), description: t('settings.autoHandoff.description'), notes: [] }, toggle('autoHandoff', t('settings.autoHandoff.title'))),
-    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
-    h(Row, {
-      id: `${id}-score`, title: t('settings.score.title'), description: t('settings.score.description'),
-      notes: values.autoHandoff ? [h('p', { key: 'locked', className: 'sw-set-note', role: 'status' }, t('settings.score.lockedByAutoHandoff'))] : [],
-    }, h(Switch, {
-      checked: values.bucketScoreCalibration || values.autoHandoff === true, label: t('settings.score.title'), disabled: locked || values.autoHandoff === true,
-      onChange: (next) => { form.set('bucketScoreCalibration', next); },
-    })),
-    families.length > 0 ? h('p', { className: 'sw-set-note', 'data-sw-calibrated': '' }, t('settings.policy.calibrated', { models: families.join('/') })) : null,
-    h('h3', { className: 'sw-set-group' }, t('settings.group.preferences')),
-    h(Row, { id: `${id}-show`, title: t('settings.show.title'), description: t('settings.show.description'), notes: [] }, toggle('showCompactionOption', t('settings.show.title'))),
-    h(Row, {
-      id: `${id}-policy`, title: t('settings.policy.title'), description: t('settings.policy.description'),
-      notes: [],
-    },
-      h('select', {
-        className: 'sw-set-select', value: values.compactionPreset, disabled: locked, 'aria-labelledby': `${id}-policy-title`,
-        onChange: (event) => { form.set('compactionPreset', event.target.value); },
-      }, ...PRESET_IDS.map(preset => h('option', { key: preset, value: preset }, t(`monitor.quote.preset.${preset}`))))),
-    h(Row, { id: `${id}-backup`, title: t('settings.backup.title'), description: t('settings.backup.description'), notes: modelNotes },
-      h(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })),
-    h(Row, { id: `${id}-inherit`, title: t('settings.inherit.title'), description: t('settings.inherit.description'), notes: [] }, toggle('subagentsInheritCompaction', t('settings.inherit.title'))),
-    h('div', { className: 'sw-set-footer' },
-      snapshot.failed ? h('p', { className: 'sw-set-failed', role: 'status' }, t('settings.saveFailed')) : null,
-      h('button', { type: 'button', className: 'sw-set-button', disabled: !snapshot.dirty || snapshot.saving, onClick: () => { form.cancel(); } }, t('settings.cancel')),
-      h('button', { type: 'button', className: 'sw-set-button sw-set-save', disabled: !snapshot.dirty || snapshot.saving || !snapshot.writable, onClick: () => { void form.save(); } },
-        t(snapshot.saving ? 'settings.saving' : 'settings.save'))),
+    ready ? null : h('p', { className: 'sw-set-note', role: 'status' }, t(NOTICE_TEXT[snapshot.status])),
+    ready && !snapshot.writable ? h('p', { className: 'sw-set-note', role: 'status' }, t('settings.readOnly')) : null,
+    ready ? reminders() : null,
     h(GrammarRows, { grammars, id, t }),
-    h(CarrierCacheRow, { carrier, responses, id, t }));
+    ready ? compaction() : null,
+    h(CarrierCacheRow, { carrier, form, id, t }));
 }
 
 /** The category's `order` in the settings navigation, after the agent presets'. */
@@ -591,13 +559,12 @@ export function registerSettingsSection(child, { t, call }) {
   const calibrated = createCalibratedFamilies({ call });
   const carrier = createCarrierCacheStore({ call });
   const grammars = createGrammarStore({ call });
-  const responses = createResponsesBreakpointStore({ entry: child.configForms.get(SETTINGS_ENTRY) });
   child.slots.inject('settings.section', () => child.slots.register({
     name: 'settings.section',
     id: 'session-watcher',
     order: SETTINGS_SECTION_ORDER,
     locale: NS,
     label: () => t('settings.nav'),
-    inject: () => ({ form, integration, calibrated, carrier, responses, grammars }),
+    inject: () => ({ form, integration, calibrated, carrier, grammars }),
   }, CompactionSettings));
 }

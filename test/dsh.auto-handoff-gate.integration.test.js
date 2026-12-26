@@ -19,6 +19,10 @@ test('the gate\'s request carries the user messages its step has taken from the 
   runShippedScenario(t, 'gate-carries-the-claimed-inputs', CHECKOUT, GATE);
 });
 
+test('a gate whose stream ends in a transient transport failure is asked again over the same request and the turn goes on with the verdict, each request an attempt of its own', SHIPPED, (t) => {
+  runShippedScenario(t, 'gate-transport-retried', CHECKOUT, GATE);
+});
+
 test('a gate that fails ends the host turn with its error before the step\'s request: a stream that throws, a reply that is no decision and a verdict the log refuses each leave the step not entered, the input it took off the surface and the reminder pending, and the next user message asks over the same reminder', SHIPPED, (t) => {
   runShippedScenario(t, 'gate-failures', CHECKOUT, GATE);
 });

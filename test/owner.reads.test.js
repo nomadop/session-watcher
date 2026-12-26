@@ -11,6 +11,7 @@ import { PREPARED_HANDOFF_DENIAL } from '../lib/auto-handoff/ready.js';
 import { scoringToolRefusal } from '../lib/auto-handoff/calibration.js';
 import { ENTRY_NOTE, MARK_DATA } from '../lib/harness/claude-code/markers.js';
 import { NO_HANDOFF_MESSAGE } from '../lib/turn-tool-recovery.js';
+import { statusDigest } from '../lib/wire.js';
 import { FAST_POLL, ownerHome, until } from './helpers/owner-pipe.js';
 import {
   assistantObservation, assistantToolUse, compactSummary, sentNote, toolResult, ts, usage, userMessage,
@@ -311,33 +312,37 @@ test('a history tool reads a session whose stored path no longer opens from the 
 });
 
 const statusLines = owner => owner.pushes.filter(push => push.push === 'statusLine');
-const lineOf = async owner => (await (await owner.http('/api/status?fmt=line')).text()).split('\n');
+// The reading `/api/status` gives now, as the push carries it.
+const readingOf = async owner => {
+  const status = await (await owner.http('/api/status')).json();
+  const { mf, rentMeter } = status.rateLamp;
+  return { ...statusDigest(status), mf: mf ?? null, laps: rentMeter.backstopLapCount, hot: rentMeter.depthHot, port: owner.hello.port };
+};
 
-test('the status line is pushed when its lines change, and again after a switch though the new session reads the same', async (t) => {
+test('the status line\'s reading is pushed when it changes, and again after a switch though the new session reads the same', async (t) => {
   const { box, log, append, path } = home(t);
   writeFileSync(box.transcript('B'), jsonl(writer(box.project).read('t1', 'a.js', 'const a = 1;')));
   writeFileSync(path, jsonl(writer(box.project).read('t1', 'a.js', 'const a = 1;')));
   const owner = await serving(box);
   await until(() => statusLines(owner).length === 1, 'the first line');
   await sleep(300);
-  assert.equal(statusLines(owner).length, 1, 'lines that do not change are not pushed');
+  assert.equal(statusLines(owner).length, 1, 'a reading that does not change is not pushed');
   const [first] = statusLines(owner);
-  assert.deepEqual([first.sessionId, first.lines], ['A', await lineOf(owner)]);
+  assert.deepEqual([first.sessionId, first.reading], ['A', await readingOf(owner)]);
 
   await owner.bind('B');
   await until(() => statusLines(owner).length === 2, 'the line of the session switched to');
   const [, second] = statusLines(owner);
-  assert.deepEqual([second.sessionId, second.lines], ['B', first.lines]);
+  assert.deepEqual([second.sessionId, second.reading], ['B', first.reading]);
   await owner.bind('A');
   await until(() => statusLines(owner).length === 3, 'the line after the switch back');
 
   log.from('r1');
   for (let i = 2; i < 60; i += 1) append(log.read(`t${i}`, 'a.js', 'const a = 1;'));
-  await until(() => statusLines(owner).at(-1).lines.length === 2, 'the wallet reminder', 5_000);
+  await until(() => statusLines(owner).at(-1).reading.alert !== null, 'the wallet reminder', 5_000);
   const last = statusLines(owner).at(-1);
-  assert.match(last.lines[0], / http:\/\/127\.0\.0\.1:\d+$/);
-  assert.match(last.lines[1], /Carry rent reminder/);
-  assert.deepEqual(last.lines, await lineOf(owner));
+  assert.match(last.reading.alert, /Carry rent reminder/);
+  assert.deepEqual(last.reading, await readingOf(owner));
 });
 
 test('a bind of the session already bound has its status line pushed again, the Mod having cleared the one it drew', async (t) => {

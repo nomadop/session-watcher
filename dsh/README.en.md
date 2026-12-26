@@ -14,7 +14,7 @@ dsh plugin --profile web add @nomadop/session-watcher-dsh
 
 `dsh web` boots the `web` profile; add the plugin to the profile you run. It needs DSH 0.3.0-rc.1 or later.
 
-Once it is installed, turn on **Automatic handoff** under Settings → Session Watcher → Reminders and handoff, and save. It is off until you do, because each check it makes is an extra model call; once it is on, a session that has been reminded decides for itself whether to hand off and carries on. While it is off, the plugin watches and hands off when you say so.
+Once it is installed, turn on **Automatic handoff** under Settings → Session Watcher → Reminders and handoff. It is off until you do, because each check it makes is an extra model call; once it is on, a session that has been reminded decides for itself whether to hand off and carries on. While it is off, the plugin watches and hands off when you say so.
 
 The package registers its own `sw_event_read` tool, which reads one event of a session in the caller's directory back as the verbatim text of its messages, tool calls and tool results; nothing else needs mounting for it. The raw event record stays with DSH's optional native `session_event_read`.
 
@@ -22,7 +22,7 @@ An optional pi-ai adapter entry, `@nomadop/session-watcher-dsh/pi-ai`, marks the
 
 ## Automatic handoff
 
-**Automatic handoff** is off until you turn it on and save under Settings → Session Watcher → Reminders and handoff. While it is on, the next working step that can be checked makes an extra model call over the latest wallet reminder still pending, to decide whether to hand off; if it does, it replaces the old context and resumes work in the same session, with no command from you. **Calibrate measurement periodically** is on by default and makes extra model calls; you can turn it off on the same page, except while automatic handoff is on, which keeps it on. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff) give the check, the handoff and what happens when either fails.
+**Automatic handoff** is off until you turn it on under Settings → Session Watcher → Reminders and handoff. While it is on, the next working step that can be checked makes an extra model call over the latest wallet reminder still pending, to decide whether to hand off; if it does, it replaces the old context and resumes work in the same session, with no command from you. **Calibrate measurement periodically** is on by default and makes extra model calls; you can turn it off on the same page, except while automatic handoff is on, which keeps it on. The [DSH plugin docs](https://nomadop.github.io/session-watcher/docs/dsh/#automatic-handoff) give the check, the handoff and what happens when either fails.
 
 ![The SW Events tab: alerts, handoff checks and a handoff on the left, the files the segment holds on the right](assets/monitor-handoff.en.webp)
 
@@ -70,7 +70,7 @@ The **SW Events** tab in the conversation view lists alerts, handoff checks, han
 
 ## Inner compaction
 
-Inner compaction is experimental. Once **Show compaction option** is on and saved under Settings → Session Watcher → Compaction (experimental), a new session's options show an **Enable compaction** switch; it is chosen per session and only before the first turn starts. With it on, once enough completed steps have accumulated in the unsealed work, Session Watcher estimates before a main step what a seal would save, and the compaction policy decides whether to seal: finished work is replaced by one summary, the replaced records stay in the session log, and the agent can read them back by event with `sw_event_read`. Automatic handoff does not depend on it.
+Inner compaction is experimental. Once **Show compaction option** is on under Settings → Session Watcher → Compaction (experimental), a new session's options show an **Enable compaction** switch; it is chosen per session and only before the first turn starts. With it on, once enough completed steps have accumulated in the unsealed work, Session Watcher estimates before a main step what a seal would save, and the compaction policy decides whether to seal: finished work is replaced by one summary, the replaced records stay in the session log, and the agent can read them back by event with `sw_event_read`. Automatic handoff does not depend on it.
 
 ![One compaction expanded: a line per step, a preview of the step's source on the left and the summary's record of it on the right](assets/monitor-log.en.webp)
 

@@ -1,7 +1,8 @@
 // dsh/src/session-call.js — the DSH adapter's one auxiliary call over a session: it builds the request over the session's active history, which stops at the cut its caller composed (`lib/auto-handoff/compose.js`), and the tail its caller wrote, streams it through `llm.stream`, and accumulates and assembles what comes back.
-// `streamSessionCall` decides nothing of what the reply means, how long to wait or whether to ask again, and records nothing: its caller reads the evidence it answers. `createSessionCall` is the production entry over it, which every call of the host's makes and which records the call's facts (`inner-monitor.js`) whoever the caller is.
+// `streamSessionCall` decides nothing of what the reply means, how long to wait or whether to ask again, and records nothing: its caller reads the evidence it answers. `createSessionCall` is the production entry over it, which every call of the host's makes, which sends the request again after a transient failure of the provider and which records the facts of each request (`inner-monitor.js`) whoever the caller is.
 // It knows no Cordis and imports no DSH package: the stream and assembly values reach it by parameter.
 import { addAbortListener } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { callUsageOf } from '../../lib/harness/dsh/transcript-observation.js';
 import { nodesBefore } from '../../lib/auto-handoff/phase.js';
 import { callRecordOf } from '../../lib/inner-seal/call-record.js';
@@ -117,6 +118,27 @@ export function streamFailureOf({ thrown, finish, blocks }) {
 }
 
 /**
+ * The wait in milliseconds before the request that drew `answer` is sent again, or null where it is not sent again: `answer` is a stream that ended in an error finish with a code the route's retry policy admits, the policy allows one more after the `retries` made, and the provider asks for no longer wait than the policy's longest.
+ * The policy is the route's own (`llm.providerRetryPolicy`), with the DSH default in its place where the route's is `always`, which admits every code without a bound; a route with no adapter has none. The wait is the provider's where it names one, else the policy's exponential backoff with jitter, as `dsh-llm-retry` computes it for a step's request.
+ */
+function retryDelayOf({ llm, kit, provider, answer: { thrown, finish }, retries }) {
+  if (thrown !== undefined || finish?.reason.kind !== 'error') return null;
+  let policy;
+  try {
+    policy = llm.providerRetryPolicy(provider);
+  } catch (error) {
+    if (error.code !== 'NO_ADAPTER') throw error;
+    return null;
+  }
+  if (policy.mode === 'always') policy = kit.resolveRetryPolicy(undefined, 'session-watcher: retryPolicy');
+  const { code, providerRetryAfterMs } = finish.reason.failure ?? {};
+  if (retries >= policy.maxRetries || !policy.retryableCodes.includes(code)) return null;
+  if (providerRetryAfterMs !== undefined) return providerRetryAfterMs <= policy.maxDelayMs ? providerRetryAfterMs : null;
+  const jitter = 1 - policy.jitterRatio + 2 * policy.jitterRatio * Math.random();
+  return Math.min(Math.min(policy.initialDelayMs * 2 ** retries, policy.maxDelayMs) * jitter, policy.maxDelayMs);
+}
+
+/**
  * The call record's data (`call-record.js`) of an answer of the call under `purpose`, with what only its caller states (`range`, `scores`) as `extra`: the one compact record of a call's stream, which a seal's summary call and a calibration's both leave.
  */
 export const callRecordOfAnswer = (purpose, { chosen, input, stream, endedAt, carrierCache, thrown }, extra) => callRecordOf({
@@ -138,7 +160,8 @@ export function closeCall({ session, recording, purpose, answer, outcome, reason
 
 /**
  * The production entry of the host's auxiliary calls: `streamSessionCall` over `llm` and the stream values of `kit`, its carrier scope the `carrier` record's, and the call recorded by `monitor` (`createInnerMonitor`) as it goes, whichever caller makes it: a new call of the host's goes through this entry and is recorded, its call record and its end included, without a recorder or a switch of its own.
- * The original step signal controls dispatch, including retries. Once dispatched, a request without unpublished `claimedMessages` can settle through the turn signal's `user` cause; the originating action is not part of that signal. Other causes are forwarded. The same call signal governs the stream and `settle(answer, callSignal)`, which this entry awaits in the originating pre-step. There is no SW deadline.
+ * A request that drew a transient failure of the provider is sent again after a wait (`retryDelayOf`), for as long as the route's retry policy allows: each request is an attempt of its own, one that is sent again is closed here as failed, and the caller sees the last one alone.
+ * The original step signal controls dispatch, every request sent again included, and the wait before it: where it aborts before the wait for a request to be sent again has ended, none is sent and the last answer is settled as cancelled, under the step signal itself. Once dispatched, a request without unpublished `claimedMessages` can settle through the turn signal's `user` cause; the originating action is not part of that signal. Other causes are forwarded. Otherwise the same call signal governs the stream and `settle(answer, callSignal)`, which this entry awaits in the originating pre-step. There is no SW deadline.
  * `start` supplies the caller's attempt metadata. `settle` closes the attempt using the handle in `answer.recording`. Without `settle` the entry closes it itself. A request that rejects before a stream answer is closed here either way.
  *
  * @param {{ llm: object, kit: object, monitor: { begin: Function }, carrier?: object, readSession: (sessionId: string) => Promise<{ events: { seq: number }[] }> }} services
@@ -146,26 +169,39 @@ export function closeCall({ session, recording, purpose, answer, outcome, reason
 export function createSessionCall({ llm, kit, monitor, carrier, readSession }) {
   return async function sessionCall({ session, cut, index, selection, tailText, purpose, signal, claimedMessages = [], events, start = {} }, settle) {
     signal.throwIfAborted();
-    const recording = monitor.begin(session, start);
     const settlement = claimedMessages.length === 0 ? new AbortController() : null;
     const subscription = settlement === null ? null : addAbortListener(signal, () => {
       if (signal.reason?.kind !== 'user') settlement.abort(signal.reason);
     });
     const callSignal = settlement?.signal ?? signal;
     try {
-      let answer;
-      try {
-        answer = await streamSessionCall({ llm, session, cut, index, selection, tailText, purpose, signal: callSignal, dispatchSignal: signal, claimedMessages, events, readSession, kit, observer: recording, carrier });
-      } catch (error) {
-        recording.failed(error, { cancelled: callSignal.aborted || (signal.aborted && error === signal.reason), cancelReason: signal.reason });
-        throw error;
+      for (let retries = 0; ; retries += 1) {
+        const recording = monitor.begin(session, start);
+        let answer;
+        try {
+          answer = await streamSessionCall({ llm, session, cut, index, selection, tailText, purpose, signal: callSignal, dispatchSignal: signal, claimedMessages, events, readSession, kit, observer: recording, carrier });
+        } catch (error) {
+          recording.failed(error, { cancelled: callSignal.aborted || (signal.aborted && error === signal.reason), cancelReason: signal.reason });
+          throw error;
+        }
+        recording.responded({ endedAt: answer.endedAt });
+        const wait = retryDelayOf({ llm, kit, provider: selection.provider, answer, retries });
+        let settleSignal = callSignal;
+        if (wait !== null) {
+          // The wait rejects only when the step signal aborts.
+          if (await sleep(wait, undefined, { signal }).then(() => true, () => false)) {
+            closeCall({ session, recording, purpose, answer, outcome: 'failed', reason: streamFailureOf(answer) });
+            continue;
+          }
+          // A step stopped while the request is due to be sent again cancels the call, which is settled as cancelled under the step's signal.
+          settleSignal = signal;
+        }
+        if (settle !== undefined) return await settle({ ...answer, recording }, settleSignal);
+        const ended = settleSignal.aborted ? { outcome: 'cancelled', reason: cancelCauseText(settleSignal.reason, kit.errorChain) }
+          : answer.thrown !== undefined ? { outcome: 'failed', reason: answer.thrown.message } : { outcome: 'completed' };
+        closeCall({ session, recording, purpose, answer, ...ended });
+        return { ...answer, recording };
       }
-      recording.responded({ endedAt: answer.endedAt });
-      if (settle !== undefined) return await settle({ ...answer, recording }, callSignal);
-      const ended = callSignal.aborted ? { outcome: 'cancelled', reason: cancelCauseText(callSignal.reason, kit.errorChain) }
-        : answer.thrown !== undefined ? { outcome: 'failed', reason: answer.thrown.message } : { outcome: 'completed' };
-      closeCall({ session, recording, purpose, answer, ...ended });
-      return { ...answer, recording };
     } finally {
       subscription?.[Symbol.dispose]();
     }

@@ -93,7 +93,7 @@ var ccRuntimeOf = ({ isInteractive }) => ({ continue: isInteractive === true ? C
 var plugin_default = {
   name: "session-watcher",
   description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off, by command or automatically, without rewriting it.",
-  version: "0.14.1",
+  version: "0.14.2",
   author: {
     name: "nomad"
   },
@@ -178,6 +178,205 @@ function createLineReader(onMessage) {
 // lib/loaded-lead.js
 var quoted = (value) => JSON.stringify(value).replace(/(?<=\s)\//g, "\\/");
 var loadedLead = (token) => `Handoff ${quoted(token)} is loaded.`;
+
+// lib/bill-regret.js
+var BR_AMBER = 0.1;
+var BR_RED = 0.25;
+function uAtBr(mf, brTarget) {
+  if (!Number.isFinite(mf) || mf <= 0) return Infinity;
+  if (!Number.isFinite(brTarget)) return Infinity;
+  if (brTarget <= 0) return 1;
+  const a = mf;
+  const b = -(2 * mf + 2 * brTarget);
+  const c = mf;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return Infinity;
+  return (-b + Math.sqrt(disc)) / (2 * a);
+}
+function uLeftAtBr(mf, brTarget) {
+  return 1 / uAtBr(mf, brTarget);
+}
+
+// lib/statusline-format.js
+var BAR_WIDTH = 10;
+var tagOf = (model) => {
+  const m = model || "";
+  return m ? m.match(/opus|sonnet|haiku|deepseek/i)?.[0] || m : "model";
+};
+var formatK = (n) => {
+  if (!Number.isFinite(n)) return "\u2014";
+  if (n >= 1e3) return (n / 1e3).toFixed(0) + "k";
+  return String(n);
+};
+var LAMP_EMOJI = { white: "\u26AA", green: "\u{1F7E2}", amber: "\u{1F7E1}", red: "\u{1F534}" };
+function renderBr(br) {
+  if (!Number.isFinite(br) || br < 0) return "b---%";
+  const pct = Math.floor(br * 100);
+  if (pct > 99) return "b+99%";
+  return `b+${String(pct).padStart(2, "0")}%`;
+}
+function renderMeterV3(walletPhase) {
+  const phase = Math.min(0.999999, Math.max(0, walletPhase ?? 0));
+  const pct = Math.floor(phase * 100);
+  const filled = Math.floor(phase * BAR_WIDTH);
+  const bar = "\u2593".repeat(filled) + "\u2591".repeat(BAR_WIDTH - filled);
+  return `${bar}${(pct + "%").padEnd(3)}`;
+}
+function renderBackstopProgress(phase) {
+  if (phase === null) return `${"\u2591".repeat(BAR_WIDTH)}--%`;
+  return renderMeterV3(phase);
+}
+function renderU(rl) {
+  const u = rl?.u;
+  if (!Number.isFinite(u)) return "u---";
+  return `u${u.toFixed(1)}`;
+}
+function renderDelta(gEma) {
+  const d = Number.isFinite(gEma) && gEma >= 1 ? gEma : null;
+  if (d === null) return "\u0394----";
+  let val;
+  if (d >= 1e3) {
+    const k = d / 1e3;
+    val = k >= 100 ? `${Math.min(Math.round(k), 999)}k` : `${k.toFixed(1)}k`;
+  } else {
+    val = String(Math.round(d));
+  }
+  return `\u0394${val}`.padEnd(5);
+}
+function renderLB(L, B) {
+  return `L${formatK(L)}/b${formatK(B)}`.padEnd(11);
+}
+function formatLine(reading) {
+  if (!reading.reliable) {
+    return `\u26AA measuring\u2026 \xB7 ${tagOf(reading.model)}`;
+  }
+  const lamp = LAMP_EMOJI[reading.lamp];
+  const meter = renderBackstopProgress(reading.phase);
+  const br = renderBr(reading.br);
+  const u = renderU(reading);
+  const delta = renderDelta(reading.gEma);
+  const lb = renderLB(reading.L, reading.B);
+  const tag = tagOf(reading.model);
+  let line = `${lamp} ${meter} \xB7 ${br} ${u} \xB7 ${delta} ${lb} \xB7 ${tag}`;
+  if (reading.alert) line += `
+\u21BB ${reading.alert}`;
+  return line;
+}
+function formatStatusText(reading, port) {
+  const [first, ...rest] = formatLine(reading).split("\n");
+  return [port ? `${first} http://127.0.0.1:${port}` : first, ...rest].join("\n");
+}
+
+// lib/statusline-bar.js
+var U_CELLS = 12;
+var WALLET_CELLS = 10;
+var LB_CELLS = 14;
+var U_SPAN = 1.25;
+var LAPS_CAP = 9;
+var ZONES = ["white", "green", "amber", "red"];
+var ground = (backgroundColor, color, bold = true) => ({ backgroundColor, color, bold });
+var lit = (colours) => colours.map((colour) => ground(colour, "#ffffff"));
+var PALETTES = {
+  dark: {
+    lit: lit(["#6e6e6e", "#2e7d46", "#97700a", "#a83a42"]),
+    dim: ["#353535", "#1d3526", "#3a2f12", "#3c1d20"].map((colour) => ground(colour, "#ffffff")),
+    track: ground("#2e2e2e", "#ffffff"),
+    base: ground("#6b6b6b", "#ffffff"),
+    work: ground("#333333", "#a8a8a8", false),
+    text: ["#9a9a9a", "#3fae66", "#cc9a1a", "#e5606a"],
+    muted: "#777777",
+    link: "#4c96f0"
+  },
+  light: {
+    lit: lit(["#808080", "#2e7d46", "#8a6608", "#a83a42"]),
+    dim: ["#e2e2e2", "#d9ebde", "#f1e7ca", "#f2dcdf"].map((colour) => ground(colour, "#333333")),
+    track: ground("#e2e2e2", "#333333"),
+    base: ground("#b4b4b4", "#111111"),
+    work: ground("#e6e6e6", "#666666", false),
+    text: ["#777777", "#23753c", "#8a6408", "#b3333d"],
+    muted: "#999999",
+    link: "#1a5fc4"
+  }
+};
+function lightThemeOf(theme, colorfgbg) {
+  if (theme !== "auto") return String(theme).startsWith("light");
+  const background = Number(String(colorfgbg).split(";").at(-1));
+  return background === 7 || background >= 9 && background <= 15;
+}
+var sameLook = (a, b) => a.color === b.color && a.backgroundColor === b.backgroundColor && a.bold === b.bold;
+function inlineBar({ width, segments, labels }) {
+  const cells = Array.from({ length: width }, (_, i) => {
+    const { to, ...look } = segments.find((segment) => i < Math.round(segment.to * width)) ?? segments.at(-1);
+    return { ...look, text: " " };
+  });
+  for (const { at, text } of labels) {
+    const position = Math.round(at * width);
+    const start = position >= text.length ? position - text.length : position;
+    const { color, bold } = cells[start];
+    [...text].forEach((char, i) => {
+      Object.assign(cells[start + i], { text: char, color, bold });
+    });
+  }
+  const runs = [];
+  for (const cell of cells) {
+    if (runs.length > 0 && sameLook(runs.at(-1), cell)) runs.at(-1).text += cell.text;
+    else runs.push({ ...cell });
+  }
+  return runs;
+}
+function uBar({ u, mf }, palette) {
+  const end = U_SPAN * uAtBr(mf, BR_RED);
+  const at = Number.isFinite(u) ? Math.min(u / end, 1) : 0;
+  let segments = [{ to: 1, ...palette.track }];
+  if (Number.isFinite(end)) {
+    const ends = [uLeftAtBr(mf, BR_AMBER), uAtBr(mf, BR_AMBER), uAtBr(mf, BR_RED), end].map((x) => x / end);
+    segments = ends.flatMap((to, zone) => {
+      const from = zone === 0 ? 0 : ends[zone - 1];
+      return [
+        ...at > from ? [{ to: Math.min(to, at), ...palette.lit[zone] }] : [],
+        ...at < to ? [{ to, ...palette.dim[zone] }] : []
+      ];
+    });
+  }
+  return inlineBar({ width: U_CELLS, segments, labels: Number.isFinite(u) ? [{ at, text: u.toFixed(1) }] : [] });
+}
+function walletBar({ phase }, zone, palette) {
+  const at = Math.min(0.999999, Math.max(0, phase ?? 0));
+  const text = phase === null ? "--%" : `${Math.floor(at * 100)}%`;
+  return inlineBar({ width: WALLET_CELLS, segments: [{ to: at, ...palette.lit[zone] }, { to: 1, ...palette.track }], labels: [{ at, text }] });
+}
+function lapCount({ laps, hot }, palette) {
+  const text = `+${Math.min(laps, LAPS_CAP)}`;
+  if (hot) return { text, color: palette.text[3] };
+  return laps > 0 ? { text } : { text, color: palette.muted };
+}
+function stockBar({ L, B }, palette) {
+  return inlineBar({
+    width: LB_CELLS,
+    segments: [{ to: Math.max(1 / LB_CELLS, Math.min(1, B / L)), ...palette.base }, { to: 1, ...palette.work }],
+    labels: [{ at: 0, text: formatK(B) }, { at: 1, text: formatK(L) }]
+  });
+}
+var marked = (mark, bar) => [{ text: `${mark} ` }, ...bar];
+var spaced = (groups) => groups.flatMap((group, i) => i === 0 ? group : [{ text: " " }, ...group]);
+function statusLineRuns(reading, { light, color = true }) {
+  if (!color) return formatStatusText(reading, reading.port).split("\n").map((text) => [{ text }]);
+  const palette = light ? PALETTES.light : PALETTES.dark;
+  const { port } = reading;
+  const link = port === null ? [] : [[{ text: `:${port}`, href: `http://127.0.0.1:${port}`, color: palette.link }]];
+  if (!reading.reliable) return [spaced([[{ text: "measuring\u2026", color: palette.muted }], ...link])];
+  const zone = ZONES.indexOf(reading.lamp);
+  const line = spaced([
+    marked("\u27A4", uBar(reading, palette)),
+    [{ text: renderBr(reading.br), color: palette.text[zone] }],
+    marked("\u25F7", walletBar(reading, zone, palette)),
+    [lapCount(reading, palette)],
+    marked("\u2263", stockBar(reading, palette)),
+    [{ text: renderDelta(reading.gEma).trimEnd() }],
+    ...link
+  ]);
+  return reading.alert === null ? [line] : [line, [{ text: `\u21BB ${reading.alert}` }]];
+}
 
 // lib/resource-key.js
 var SCORE_TIERS = Object.freeze(["N", "R", "S", "B", "A"]);
@@ -313,8 +512,9 @@ var instanceOf = (options) => ({
   // The session the owner was last started with or switched to, and the outcome of that switch, unknown until a child is open.
   sessionId: null,
   switched: Promise.resolve(UNKNOWN),
-  // The status line the owner last pushed of `sessionId`.
-  lines: null,
+  // The reading the owner last pushed of `sessionId`, and the look of the terminal the status line draws it in.
+  reading: null,
+  look: { light: false, color: true },
   // The list a bare `/sw-load` has open, `{ items, at, shown }` with `at` the index of the current handoff and `shown` whether its last draw
   // showed it, null before the first, or null.
   list: null,
@@ -331,8 +531,8 @@ var instanceOf = (options) => ({
   delivering: false
 });
 function clearStatusLine($, state) {
-  if (state.lines === null) return;
-  state.lines = null;
+  if (state.reading === null) return;
+  state.reading = null;
   $.ui.invalidate("ui.render");
 }
 function retire($, state, reason, notice = PIPE_STOPPED_NOTICE) {
@@ -340,7 +540,7 @@ function retire($, state, reason, notice = PIPE_STOPPED_NOTICE) {
   state.notice = notice;
   state.ready = false;
   for (const answer of [...state.pending.values()]) answer(UNKNOWN);
-  state.lines = null;
+  state.reading = null;
   $.ui.invalidate("ui.render");
   $.ui.log(`owner pipe retired: ${reason}`, { to: "debug" });
 }
@@ -350,8 +550,9 @@ function take($, state, message) {
     state.ready = true;
   } else if (message.push === "statusLine") {
     if (message.sessionId !== state.sessionId) return;
-    state.lines = message.lines;
+    state.reading = message.reading;
     $.ui.invalidate("ui.render");
+    void readLook($, state);
   } else {
     state.pending.get(message.id)?.(message.error === void 0 ? message.result : { ...UNKNOWN, error: message.error });
   }
@@ -372,6 +573,19 @@ async function readOwner($, state) {
     retire($, state, `read failed: ${error?.message ?? error}`);
   }
 }
+async function readLook($, state) {
+  let look;
+  try {
+    const color = !await $.env.get("NO_COLOR");
+    look = { color, light: color && lightThemeOf(await $.settings.read({ key: "theme" }), await $.env.get("COLORFGBG")) };
+  } catch (error) {
+    $.ui.log(`the terminal's look is not read: ${error?.message ?? error}`, { to: "debug" });
+    return;
+  }
+  if (look.light === state.look.light && look.color === state.look.color) return;
+  state.look = look;
+  $.ui.invalidate("ui.render");
+}
 async function startOwner($, state) {
   try {
     state.sessionId = await $.session.id();
@@ -379,6 +593,7 @@ async function startOwner($, state) {
     if (state.options?.autoHandoff === true) argv.push("--auto-handoff");
     if (state.options?.bucketScoreCalibration === true) argv.push("--bucket-score-calibration");
     if (typeof state.options?.reminderCadence === "string") argv.push("--reminder-cadence", state.options.reminderCadence);
+    await readLook($, state);
     const { token } = await $.process.open({ argv, env: await $.process.hookEnv() });
     state.token = token;
     state.switched = Promise.resolve({ ok: true, noop: true });
@@ -460,10 +675,12 @@ function loadSession($, args) {
 function enabled() {
   return mod.ready && autoHandoffEnabled(mod.options, mod.runtime);
 }
-function ownerText(state) {
-  if (state.lines === null) return void 0;
-  const [first, ...rest] = state.lines;
-  return [state.options?.autoHandoff === true ? first : `${first} ${AUTO_HANDOFF_OFF_MARK}`, ...rest].join("\n");
+function drawnReading($, state, e) {
+  const { Text, Link } = $.ui.resolve(e);
+  const [first, ...rest] = statusLineRuns(state.reading, state.look);
+  if (state.options?.autoHandoff !== true) first.push({ text: ` ${AUTO_HANDOFF_OFF_MARK}` });
+  const element = ({ text, href, ...look }) => Text({ ...look, children: href === void 0 ? text : [Link({ href, children: text })] });
+  return Text({ children: [first, ...rest].flatMap((runs, i) => [...i === 0 ? [] : ["\n"], ...runs.map(element)]) });
 }
 function takeCheckpoint(step) {
   if (step.ids.length === 0) return;
@@ -881,8 +1098,8 @@ function register(on, options) {
     return {};
   });
   on("ui.render", { component: "StatusLine" }, ($, e, next) => {
-    const text = state.notice ?? ownerText(state);
-    return text === void 0 ? next(e) : next({ ...e, props: { ...e.props, text } });
+    if (state.notice !== null) return next({ ...e, props: { ...e.props, text: state.notice } });
+    return state.reading === null ? next(e) : drawnReading($, state, e);
   });
 }
 export {

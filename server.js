@@ -25,7 +25,7 @@ import { readableTextOf } from './lib/working-tree-text.js';
 import { resolveClaudeCodeCacheTtl } from './lib/harness/claude-code/cache-ttl.js';
 import { getLiveLedger, flushAll, getDebugCounters, isEnospcPaused } from './lib/rate-lamp-manager.js';
 import {
-  statusWire, statusWireWithLedger, bucketsPayload, pricingResponse, loadedHandoffPayload, isScoreMap, INVALID_SCORES_MESSAGE, scoreRejection,
+  statusWire, statusWireWithLedger, statusDigest, bucketsPayload, pricingResponse, loadedHandoffPayload, isScoreMap, INVALID_SCORES_MESSAGE, scoreRejection,
   heldFilePayload, INVALID_BUCKET_FILE_MESSAGE, NOT_HELD_MESSAGE, SURFACE_UNAVAILABLE_MESSAGE, STALE_SESSION_MESSAGE,
 } from './lib/wire.js';
 import {
@@ -39,9 +39,7 @@ import {
   loadPricingOverride, savePricingOverride, deletePricingOverride, effectiveModelPolicyFor, validatePricingInput, sanitizePresetId, NO_MODEL_MESSAGE,
 } from './lib/pricing-store.js';
 import { sweepStaleState, sweepStalePortFiles, sweepStaleTurnNotes } from './lib/state-reaper.js';
-import {
-  formatLine,
-} from './lib/statusline-format.js';
+import { formatStatusText } from './lib/statusline-format.js';
 import { replaySessionTelemetry } from './lib/harness/claude-code/carry-sweep.js';
 import { createHandoffComposition, unknownPrepareParameters, unknownPrepareReply } from './lib/handoff.js';
 import { PLUGIN_VERSION } from './lib/version.js';
@@ -78,10 +76,6 @@ export function writeStateFileExclusive(path, record) {
     closeSync(fd);
   }
 }
-
-// Re-exported from lib/statusline-format.js, which owns the layout, so existing test imports from server.js
-// continue to resolve.
-export { formatLine };
 
 // Resolve the newest .jsonl. If given a directory, search RECURSIVELY — CC transcripts live at
 // projects/<encoded-cwd>/<session>.jsonl, so a non-recursive readdir on the projects/ root finds
@@ -483,21 +477,17 @@ export function createServer({ binding, pollIntervalMs = 1000, sessionId, source
     return status;
   }
 
-  // The status line of a status payload, as `/api/status?fmt=line` and the owner's push write it: `formatLine`, the Dashboard's URL at the end
-  // of its first line, a wallet reminder on the second.
-  function statusLineOf(status) {
-    status.port = server.address()?.port ?? null;
-    const line = formatLine(status);
-    const url = status.port ? ` http://127.0.0.1:${status.port}` : '';
-    const firstNewline = line.indexOf('\n');
-    if (firstNewline === -1) return line + url;
-    return line.slice(0, firstNewline) + url + line.slice(firstNewline);
+  // The reading the owner's push carries of the bound session, what `lib/statusline-bar.js` draws the status line from.
+  function statusReading() {
+    const status = statusPayload();
+    const { mf, rentMeter } = status.rateLamp;
+    return { ...statusDigest(status), mf: mf ?? null, laps: rentMeter.backstopLapCount, hot: rentMeter.depthHot, port: server.address()?.port ?? null };
   }
 
   app.get('/api/status', (req, res, next) => {
     try {
       const status = statusPayload({ debug: Boolean(req.query.debug) });
-      if (req.query.fmt === 'line') return res.type('text/plain').send(statusLineOf(status));
+      if (req.query.fmt === 'line') return res.type('text/plain').send(formatStatusText(statusDigest(status), server.address()?.port ?? null));
       res.json(status);
     } catch (e) { next(e); } // error boundary — a bad request must not crash the daemon
   });
@@ -1205,7 +1195,7 @@ export function createServer({ binding, pollIntervalMs = 1000, sessionId, source
     app, server, sseClients, startPolling, startedAt: startMs, started,
     stopTimers: () => { stopped = true; clearInterval(pollTimer); clearInterval(pingTimer); if (sweepTimer) clearTimeout(sweepTimer); },
     rebind, currentSessionId: boundSessionId, turnService, turnReadService,
-    advanceTo, status: statusPayload, statusLines: () => statusLineOf(statusPayload()).split('\n'), buckets, scoreCandidates,
+    advanceTo, status: statusPayload, statusReading, buckets, scoreCandidates,
     applyScores: scores => applyScoreBatch(scores).body,
     applyCalibration: applyCalibrationBatch, loadedPayload: formatLoadedHandoff,
     // Listen-time discovery creation. It REPORTS its outcome: the caller decides whether a failure prevents

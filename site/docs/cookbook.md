@@ -23,7 +23,7 @@ The movable fraction is the share of the context bill that restart timing can re
 **Scenario: Understanding the two progress bars.**
 The dashboard shows two bars. The **cycle bar** shows how far through the current billing cycle you are. It fills with the per-call rent increment; when full it wraps to zero and increments the cycle count. A fast-filling bar means rent is accruing quickly. It is purely diagnostic — it does not trigger anything.
 
-The **reminder bar** is the decision reminder, and it is the only bar the statusline carries. It fills with the same rent increment, divided by the native reminder interval (which adapts to mf — shorter when restart value is high; `backstopInterval` defines it). It is running from the first measured call rather than waiting for a threshold: the call whose increment fills the bar raises a reminder stamped with the lap count reached and wraps the bar, and the magazine beside it spends one tick per completed lap up to its visible slots and then counts the rest in an overflow label — so a call that fills the bar more than once leaves the laps ahead of the reminders raised. The reminder bar tells you "you have paid enough carry rent to be worth a decision," and because it reads accumulated rent alone, adjusting the baseline or the scores cannot take back a reminder already given.
+The **reminder bar** is the decision reminder, the one of the two the statusline carries. It fills with the same rent increment, divided by the native reminder interval (which adapts to mf — shorter when restart value is high; `backstopInterval` defines it). It is running from the first measured call rather than waiting for a threshold: the call whose increment fills the bar raises a reminder stamped with the lap count reached and wraps the bar, and the magazine beside it spends one tick per completed lap up to its visible slots and then counts the rest in an overflow label — so a call that fills the bar more than once leaves the laps ahead of the reminders raised. The reminder bar tells you "you have paid enough carry rent to be worth a decision," and because it reads accumulated rent alone, adjusting the baseline or the scores cannot take back a reminder already given.
 
 **Scenario: bp seems wrong for what you are doing.**
 bp is only as good as B_default. If B_default does not reflect the files you actually need for the current task, bp will be miscalibrated. Common cases: (1) the session loaded many large files early that are no longer relevant — B_default is inflated, bp appears lower than reality. (2) Critical working files or skills are scored N (a skill counts nothing until scored A) — B_default understates the real carry, bp appears higher than warranted. Before trusting an amber/red signal (or an unexpectedly green one), sanity-check the bucket panel: does B_default match what you would actually carry into a new session? If not, adjust the scores first.
@@ -91,7 +91,19 @@ The load token is a human-readable semantic identifier (two content words plus a
 ## Configuration and Operations
 
 **Scenario: Reading the statusline fields.**
-The statusline displays (left to right): lamp emoji (white/green/yellow/red), the reminder bar as a bar and a percentage (progress toward the next reminder, wrapping on each one), bp percentage, u value (normalized position), delta (growth rate g), L/B ratio, and model tag. When the rate lamp is not yet reliable, a neutral "measuring..." line appears instead; when measurement is reliable but no ledger has been matched to the segment, the bar is drawn empty with its percentage slot blank rather than showing a stale value. A reminder appears as a second line.
+The statusline displays (left to right):
+
+- **u bar** (`➤`) — the normalized position, on an axis split into the white, green, amber and red zones of the lamp and lit up to where the session stands, its value written inside.
+- **bp percentage**, in the lamp's colour.
+- **Reminder bar** (`◷`) — progress toward the next reminder, wrapping on each one, filled in the lamp's colour.
+- **+N** — how many times the reminder bar has filled in this segment, up to +9; red once the reminders have repeated enough to be highlighted.
+- **L/B bar** (`≣`) — B on the left and L on the right, the lit part being B's share of L.
+- **Δ** — the growth rate g.
+- **:port** — a link to the dashboard.
+
+When the rate lamp is not yet reliable, a neutral "measuring…" and the link stand in place of the readings; when measurement is reliable but no ledger has been matched to the segment, the reminder bar is drawn empty with `--%` rather than showing a stale value. A reminder appears as a second line. The colours follow the light or dark side of your Claude Code theme; with the theme on `auto`, the terminal's `COLORFGBG` decides, dark where it states no light background.
+
+With `NO_COLOR` set to a non-empty value, the bars' colours would not show, so the statusline is plain text instead: the lamp as an emoji, the reminder bar in `▓░` with its percentage, bp, u, Δ, L and b (the baseline) as numbers, the model, and the dashboard URL.
 
 **Scenario: Scoring specific files.**
 Resource scores control how much of each resource counts toward B_default. Scoring a file N removes it from the baseline denominator — the session appears to be carrying less, and bp may increase (same L, lower B). Raising a resource to a higher tier, such as a skill from N to A, adds to the baseline — bp may decrease. R, S and B count no more of a file than A does.

@@ -73,7 +73,7 @@ function sealedSession() {
 // A recording `llm`: `stream(options)` keeps the options it was called with and answers `script(options)`.
 function recordingLlm(script) {
   const calls = [];
-  return { calls, stream(options) { calls.push(options); return script(options); } };
+  return { calls, stream(options) { calls.push(options); return script(options); }, providerRetryPolicy: () => llmPackage.resolveRetryPolicy(undefined, 'inner-summary-test') };
 }
 
 async function* chunks(...list) {

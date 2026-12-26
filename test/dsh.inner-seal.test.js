@@ -126,7 +126,7 @@ function sessionOver(events, id = 'inner-seal') {
 // A recording `llm` whose `stream` answers `script(options)`.
 function recordingLlm(script) {
   const calls = [];
-  return { calls, stream(options) { calls.push(options); return script(options); } };
+  return { calls, stream(options) { calls.push(options); return script(options); }, providerRetryPolicy: () => llmPackage.resolveRetryPolicy(undefined, 'inner-seal-test') };
 }
 
 async function* chunks(...list) {

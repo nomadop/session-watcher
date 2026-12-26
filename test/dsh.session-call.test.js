@@ -27,6 +27,7 @@ const kitOf = () => ({
   BlockAssembler: llmPackage.BlockAssembler,
   lastAssistantStreamChunk: llmPackage.lastAssistantStreamChunk,
   errorChain: llmPackage.errorChain,
+  resolveRetryPolicy: llmPackage.resolveRetryPolicy,
 });
 
 const TOOLS = [{ name: 'read', description: 'Read a file.', parameters: { type: 'object', properties: {} } }];
@@ -208,6 +209,109 @@ test('the entry closes a call it could not finish as failed, a stream that threw
   await assert.rejects(unsent.sessionCall({ session, cut, index, selection: SELECTION, tailText: 'x', purpose: 'a-third-caller', signal: new AbortController().signal }), /no route/);
   assert.deepEqual(unsent.records.map(({ type }) => type), [INNER_ATTEMPT_RECORD_TYPE, INNER_END_RECORD_TYPE]);
   assert.deepEqual([unsent.records[1].data.outcome, unsent.records[1].data.reason], ['failed', 'no route']);
+});
+
+// ── A request that failed for a while is sent again ─────────────────────────────────────────────────────────
+
+const errorFinish = (code, extra) => ({ type: 'finish', reason: { kind: 'error', failure: { message: `${code} from the provider`, code, ...extra } } });
+// A route's policy as `llm.providerRetryPolicy` answers it, its waits short.
+const policyOf = config => llmPackage.resolveRetryPolicy({ backoff: { initialDelayMs: 1, maxDelayMs: 5 }, ...config }, 'session-call-test');
+const NORMAL = skip ? null : policyOf({ mode: 'normal', maxRetries: 2, retryableCodes: ['SERVER'] });
+
+// A call through the entry over an `llm` that answers the n-th request with the n-th of `replies`, the last one again after them, under `policy`; `settled` collects what the caller was handed.
+function retriedCall({ replies, policy = () => NORMAL, signal = new AbortController().signal, claimedMessages, requested = () => {} }) {
+  const { session, cut, index } = loggedSession();
+  const sent = [];
+  const asked = [];
+  const settled = [];
+  const signals = [];
+  const llm = {
+    stream(options) { sent.push(options); requested(); return chunks(...replies[Math.min(sent.length, replies.length) - 1]); },
+    providerRetryPolicy(provider) { asked.push(provider); return policy(); },
+  };
+  const entry = entryOver(llm);
+  const run = () => entry.sessionCall({ session, cut, index, selection: SELECTION, tailText: 'x', purpose: PURPOSE, signal, claimedMessages }, (answer, callSignal) => {
+    settled.push(answer);
+    signals.push(callSignal);
+    return 'settled';
+  });
+  return { ...entry, sent, asked, settled, signals, run };
+}
+const recordsOfType = (records, type) => records.filter(record => record.type === type);
+
+test('a request that drew a code the route\'s policy retries is sent again up to the policy\'s count, a stream cut off midway included: each request an attempt of its own, and the caller is handed the last answer alone', { skip }, async () => {
+  const cutOff = [...reply('half of a rep'), errorFinish('SERVER')];
+  const recovered = retriedCall({ replies: [cutOff, [errorFinish('SERVER')], [...reply('whole'), FINISH_STOP]] });
+
+  assert.equal(await recovered.run(), 'settled');
+
+  assert.equal(recovered.sent.length, 3);
+  assert.deepEqual(recovered.asked[0], SELECTION.provider, 'the policy is the request\'s own route\'s');
+  assert.deepEqual(recovered.settled.map(answer => answer.text), ['whole']);
+  const attempts = recordsOfType(recovered.records, INNER_ATTEMPT_RECORD_TYPE);
+  const ends = recordsOfType(recovered.records, INNER_END_RECORD_TYPE);
+  assert.equal(attempts.length, 3);
+  assert.deepEqual(ends.map(({ data }) => [data.attempt, data.outcome]), [[attempts[0].seq, 'failed'], [attempts[1].seq, 'failed']], 'the last attempt is the caller\'s to close');
+  assert.deepEqual(recordsOfType(recovered.records, INNER_CALL_RECORD_TYPE).map(({ data }) => [data.attempt, llmPackage.joinAssistantStreamText(data.stream)]), [[attempts[0].seq, 'half of a rep'], [attempts[1].seq, '']]);
+
+  const spent = retriedCall({ replies: [[errorFinish('SERVER')]] });
+  await spent.run();
+  assert.equal(spent.sent.length, 3, 'the first request and the two the policy allows');
+  assert.equal(spent.settled[0].finish.reason.failure.code, 'SERVER', 'the last failure is what the caller reads');
+});
+
+test('a request is sent once where its failure is none the route\'s policy waits for: a code it does not list, a provider that asks for a longer wait than the policy\'s longest, and a route with no adapter', { skip, timeout: 10_000 }, async () => {
+  const unregistered = () => { throw new llmPackage.LlmError('no adapter registered for provider "deepseek"', 'NO_ADAPTER'); };
+  for (const [label, built] of [
+    ['a code the policy does not list', retriedCall({ replies: [[errorFinish('AUTH')]] })],
+    ['a wait longer than the longest', retriedCall({ replies: [[errorFinish('SERVER', { providerRetryAfterMs: 6 })]] })],
+    ['a route with no adapter', retriedCall({ replies: [[errorFinish('NO_ADAPTER')]], policy: unregistered })],
+  ]) {
+    await built.run();
+    assert.equal(built.sent.length, 1, label);
+    assert.equal(built.settled.length, 1, `${label}: the caller reads the failure`);
+  }
+  // The backoff is far longer than the case is given, so it ends in time only where the provider's own wait is the one waited.
+  const slow = () => policyOf({ mode: 'normal', retryableCodes: ['SERVER'], backoff: { initialDelayMs: 60_000, maxDelayMs: 60_000 } });
+  const asked = retriedCall({ replies: [[errorFinish('SERVER', { providerRetryAfterMs: 1 })], [FINISH_STOP]], policy: slow });
+  await asked.run();
+  assert.equal(asked.sent.length, 2, 'a wait within the longest is waited');
+});
+
+test('a route whose policy retries without a bound is retried by the DSH default in its place: a code the default does not list is sent once, one it lists is sent again up to the default count', { skip, timeout: 10_000 }, async () => {
+  const always = () => policyOf({ mode: 'always' });
+  const unlisted = retriedCall({ replies: [[errorFinish('UNKNOWN')], [FINISH_STOP]], policy: always });
+  await unlisted.run();
+  assert.equal(unlisted.sent.length, 1);
+
+  const listed = retriedCall({ replies: [[errorFinish('TRANSPORT', { providerRetryAfterMs: 1 })]], policy: always });
+  await listed.run();
+  assert.equal(listed.sent.length, llmPackage.resolveRetryPolicy(undefined, 'session-call-test').maxRetries + 1);
+});
+
+test('a Stop while a request is due to be sent again ends the wait at once and settles the call as cancelled: no request follows, and the caller reads the last answer under a signal aborted with the Stop\'s reason, its attempt still its own to close', { skip, timeout: 10_000 }, async () => {
+  const reason = { kind: 'user' };
+  const slow = () => llmPackage.resolveRetryPolicy({ mode: 'normal', backoff: { initialDelayMs: 60_000, maxDelayMs: 60_000 } }, 'session-call-test');
+  const claimed = { role: 'user', content: [{ type: 'text', text: 'a message the step took' }] };
+  for (const [label, claimedMessages, during] of [
+    ['during the wait, over committed history', [], 'wait'],
+    ['while the request is out, over a claimed message', [claimed], 'request'],
+  ]) {
+    const controller = new AbortController();
+    const stop = () => controller.abort(reason);
+    const stopped = retriedCall({
+      replies: [[errorFinish('SERVER')], [FINISH_STOP]], signal: controller.signal, claimedMessages,
+      requested: during === 'request' ? stop : undefined,
+      policy: () => { if (during === 'wait') setImmediate(stop); return slow(); },
+    });
+
+    assert.equal(await stopped.run(), 'settled', label);
+
+    assert.equal(stopped.sent.length, 1, label);
+    assert.deepEqual(stopped.settled.map(answer => answer.finish.reason.failure.code), ['SERVER'], label);
+    assert.deepEqual([stopped.signals[0].aborted, stopped.signals[0].reason], [true, reason], label);
+    assert.deepEqual(recordsOfType(stopped.records, INNER_END_RECORD_TYPE), [], `${label}: the entry closed nothing`);
+  }
 });
 
 // ── The surface of a call stops where a handoff begins ──────────────────────────────────────────────────────

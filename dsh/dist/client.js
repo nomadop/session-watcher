@@ -156,11 +156,7 @@ var en = {
   "settings.score.title": "Calibrate measurement periodically",
   "settings.score.description": "Periodically calibrates which files and skills a handoff or restart keeps, based on the session's current task. Makes extra model calls.",
   "settings.score.lockedByAutoHandoff": "Stays on while automatic handoff is on.",
-  "settings.saveFailed": "Couldn't save. Try again.",
-  "settings.saveOnSwitch": "Switching saves the change. No need to click Save.",
-  "settings.cancel": "Cancel",
-  "settings.save": "Save",
-  "settings.saving": "Saving\u2026",
+  "settings.saveFailed": "Couldn't save.",
   "settings.integration.title": "Compaction cache point isn't active",
   "settings.integration.cause.source-missing": "Couldn't read the built-in model plugin's settings. Some models may be unavailable.",
   "settings.integration.cause.source-ambiguous": "More than one built-in model plugin entry is configured here, so the cache plugin can't tell which settings to use. Some models may be unavailable.",
@@ -187,7 +183,6 @@ var en = {
   "settings.carrier.responses.description": "In supported OpenAI Responses requests, marks the end of the compacted context with an explicit cache breakpoint. Requires the compaction cache point. Azure and Codex are not affected.",
   "settings.carrier.responses.warning": "If OpenAI Responses requests start failing after you turn this on, try turning it off.",
   "settings.carrier.responses.held": "You can change this once the compaction cache point is active. Your saved choice is kept.",
-  "settings.carrier.responses.failed": "Couldn't save.",
   "settings.carrier.outcome.failed": "Something went wrong.",
   "settings.carrier.outcome.busy": "Another change is in progress.",
   "settings.carrier.outcome.unavailable": "This switch isn't supported here.",
@@ -876,11 +871,7 @@ var zh = {
   "settings.score.title": "\u5B9A\u671F\u6821\u51C6\u6D4B\u91CF",
   "settings.score.description": "\u6309\u4F1A\u8BDD\u5F53\u524D\u7684\u4EFB\u52A1\uFF0C\u5B9A\u671F\u6821\u51C6\u4EA4\u63A5\u6216\u91CD\u542F\u65F6\u8981\u4FDD\u7559\u54EA\u4E9B\u6587\u4EF6\u548C\u6280\u80FD\u3002\u4F1A\u989D\u5916\u8C03\u7528\u6A21\u578B\u3002",
   "settings.score.lockedByAutoHandoff": "\u81EA\u52A8\u4EA4\u63A5\u5F00\u542F\u65F6\uFF0C\u6B64\u9879\u4FDD\u6301\u5F00\u542F\u3002",
-  "settings.saveFailed": "\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\u3002",
-  "settings.saveOnSwitch": "\u5207\u6362\u5373\u4FDD\u5B58\uFF0C\u65E0\u9700\u70B9\u300C\u4FDD\u5B58\u300D\u3002",
-  "settings.cancel": "\u53D6\u6D88",
-  "settings.save": "\u4FDD\u5B58",
-  "settings.saving": "\u6B63\u5728\u4FDD\u5B58\u2026",
+  "settings.saveFailed": "\u4FDD\u5B58\u5931\u8D25\u3002",
   "settings.integration.title": "\u538B\u7F29\u70B9\u7F13\u5B58\u672A\u751F\u6548",
   "settings.integration.cause.source-missing": "\u65E0\u6CD5\u8BFB\u53D6\u5185\u7F6E\u6A21\u578B\u63D2\u4EF6\u7684\u8BBE\u7F6E\uFF0C\u90E8\u5206\u6A21\u578B\u53EF\u80FD\u4E0D\u53EF\u7528\u3002",
   "settings.integration.cause.source-ambiguous": "\u8FD9\u91CC\u914D\u7F6E\u4E86\u4E0D\u6B62\u4E00\u4E2A\u5185\u7F6E\u6A21\u578B\u63D2\u4EF6\uFF0C\u7F13\u5B58\u63D2\u4EF6\u65E0\u6CD5\u786E\u5B9A\u8BE5\u7528\u54EA\u4E00\u4EFD\u8BBE\u7F6E\uFF0C\u90E8\u5206\u6A21\u578B\u53EF\u80FD\u4E0D\u53EF\u7528\u3002",
@@ -907,7 +898,6 @@ var zh = {
   "settings.carrier.responses.description": "\u5728\u652F\u6301\u7684 OpenAI Responses \u8BF7\u6C42\u91CC\uFF0C\u4E3A\u538B\u7F29\u540E\u7684\u4E0A\u4E0B\u6587\u672B\u5C3E\u52A0\u4E00\u4E2A\u663E\u5F0F\u7F13\u5B58\u65AD\u70B9\u3002\u9700\u8981\u5148\u5F00\u542F\u538B\u7F29\u70B9\u7F13\u5B58\uFF0CAzure \u548C Codex \u4E0D\u53D7\u5F71\u54CD\u3002",
   "settings.carrier.responses.warning": "\u5982\u679C\u5F00\u542F\u540E OpenAI Responses \u8BF7\u6C42\u5F00\u59CB\u5931\u8D25\uFF0C\u8BF7\u5C1D\u8BD5\u5173\u95ED\u6B64\u9879\u3002",
   "settings.carrier.responses.held": "\u538B\u7F29\u70B9\u7F13\u5B58\u751F\u6548\u540E\u624D\u53EF\u66F4\u6539\u6B64\u9879\uFF0C\u5DF2\u4FDD\u5B58\u7684\u9009\u62E9\u4F1A\u4FDD\u7559\u3002",
-  "settings.carrier.responses.failed": "\u4FDD\u5B58\u5931\u8D25\u3002",
   "settings.carrier.outcome.failed": "\u64CD\u4F5C\u5931\u8D25\u3002",
   "settings.carrier.outcome.busy": "\u53E6\u4E00\u9879\u64CD\u4F5C\u6B63\u5728\u8FDB\u884C\u3002",
   "settings.carrier.outcome.unavailable": "\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u6B64\u5F00\u5173\u3002",
@@ -21350,18 +21340,17 @@ var VALID = {
   summaryFallbackModel: (value) => value === null || isRoute(value),
   subagentsInheritCompaction: (value) => typeof value === "boolean",
   bucketScoreCalibration: (value) => typeof value === "boolean",
-  autoHandoff: (value) => typeof value === "boolean"
+  autoHandoff: (value) => typeof value === "boolean",
+  carrierResponsesBreakpoint: (value) => typeof value === "boolean"
 };
-var FIELDS = Object.keys(VALID);
 var routeKey = (route) => JSON.stringify([route.provider, route.model]);
 var same = (a, b) => a === b || isRoute(a) && isRoute(b) && a.provider === b.provider && a.model === b.model;
-var normalized = (values) => ({ ...values, summaryFallbackModel: values.summaryFallbackModel ?? null });
-function createSettingsDraft({ settings, models }) {
+var normalized = (values) => ({ ...values, summaryFallbackModel: values.summaryFallbackModel ?? null, carrierResponsesBreakpoint: values.carrierResponsesBreakpoint === true });
+function createSettingsForm({ settings, models }) {
   const listeners = /* @__PURE__ */ new Set();
-  let draft = {};
-  let draftRevision;
-  let saving = false;
-  let failed = false;
+  const writing = /* @__PURE__ */ new Set();
+  const failed = /* @__PURE__ */ new Set();
+  let chosen = {};
   let catalog = { status: "idle", groups: [], partial: [] };
   let request = 0;
   const changed = () => {
@@ -21381,25 +21370,11 @@ function createSettingsDraft({ settings, models }) {
   function snapshot() {
     const state = settings.read();
     const shown = { status: catalog.status, partial: catalog.partial };
-    if (state.status !== "ready") return { status: state.status, writable: false, values: null, dirty: false, saving, failed, catalog: shown, choices: choicesOf(null) };
-    const accepted = normalized(state.values);
-    const values = { ...accepted, ...draft };
-    return {
-      status: "ready",
-      writable: state.writable,
-      values,
-      dirty: FIELDS.some((field) => !same(values[field], accepted[field])),
-      saving,
-      failed,
-      catalog: shown,
-      choices: choicesOf(values.summaryFallbackModel)
-    };
+    const writes = { saving: [...writing], failed: [...failed] };
+    if (state.status !== "ready") return { status: state.status, writable: false, values: null, ...writes, catalog: shown, choices: choicesOf(null) };
+    const values = { ...normalized(state.values), ...chosen };
+    return { status: "ready", writable: state.writable, values, ...writes, catalog: shown, choices: choicesOf(values.summaryFallbackModel) };
   }
-  const clear = () => {
-    draft = {};
-    draftRevision = void 0;
-    failed = false;
-  };
   return {
     getSnapshot: snapshot,
     subscribe(listener) {
@@ -21408,41 +21383,32 @@ function createSettingsDraft({ settings, models }) {
         listeners.delete(listener);
       };
     },
-    set(field, value) {
-      const state = settings.read();
-      if (state.status !== "ready" || !state.writable || saving || !Object.hasOwn(VALID, field) || !VALID[field](value)) return false;
-      if (Object.keys(draft).length === 0) draftRevision = state.revision;
-      if (same(normalized(state.values)[field], value)) delete draft[field];
-      else draft = { ...draft, [field]: value };
-      failed = false;
+    /** Writes the one field at once; resolves whether the host accepted it, false too where nothing was written: the settings are not ready or writable, the field is being written, or it holds the value already. */
+    async set(field, value) {
+      const { status, writable, values } = snapshot();
+      if (status !== "ready" || !writable || writing.has(field) || !Object.hasOwn(VALID, field) || !VALID[field](value) || same(values[field], value)) return false;
+      chosen[field] = value;
+      writing.add(field);
+      failed.delete(field);
       changed();
-      return true;
-    },
-    /** Writes the staged changes alone, fenced by the revision the draft began at; resolves whether the host's mirror shows them afterwards. */
-    async save() {
-      const { dirty, writable, status, values } = snapshot();
-      if (saving || status !== "ready" || !writable || !dirty) return false;
-      const stored = normalized(settings.read().values);
-      const changes = Object.fromEntries(FIELDS.filter((field) => !same(values[field], stored[field])).map((field) => [field, values[field]]));
-      saving = true;
-      failed = false;
-      changed();
-      let landed = false;
+      let accepted = false;
       try {
-        await settings.write(changes, draftRevision);
-        const now = settings.read();
-        landed = now.status === "ready" && FIELDS.every((field) => !(field in changes) || same(normalized(now.values)[field], changes[field]));
+        accepted = await settings.write(field, value) === true;
       } catch {
-        landed = false;
+        accepted = false;
       }
-      saving = false;
-      if (landed) clear();
-      else failed = Object.keys(draft).length > 0;
+      writing.delete(field);
+      if (!accepted) {
+        delete chosen[field];
+        failed.add(field);
+      }
+      if (writing.size === 0) chosen = {};
       changed();
-      return landed;
+      return accepted;
     },
-    cancel() {
-      clear();
+    /** Drops the failure marks, as the page does when it is left; writes that are out stand. */
+    dismiss() {
+      failed.clear();
       changed();
     },
     /** Reads the catalog, superseding a read in flight; a failed read leaves an error state a later call replaces. */
@@ -21465,11 +21431,10 @@ function createSettingsDraft({ settings, models }) {
     invalidateModels() {
       if (catalog.status !== "idle") void this.loadModels();
     },
-    /** The connection began again: the draft was staged against a host that may no longer be there. */
+    /** The connection began again: an earlier failure says nothing of the host now there, and its catalog is read again. */
     reset() {
-      if (!saving) clear();
       this.invalidateModels();
-      changed();
+      this.dismiss();
     },
     dispose() {
       unsubscribe();
@@ -24221,11 +24186,12 @@ function bindSettingsForm(child) {
   const entry = child.configForms.get(SETTINGS_ENTRY);
   const settings = {
     read() {
-      const { status, value, revision, writable } = entry.getSnapshot();
-      return { status, values: value, revision, writable };
+      const { status, value, writable } = entry.getSnapshot();
+      return { status, values: value, writable };
     },
     subscribe: (listener) => entry.subscribe(listener),
-    write: (changes, revision) => entry.mutate(Object.entries(changes).map(([field, value]) => ({ op: "set", path: [field], value })), revision)
+    // The mirror's own one-field write, so DSH decides who may make it.
+    write: (field, value) => entry.set(field, value)
   };
   const models = {
     async list() {
@@ -24234,7 +24200,7 @@ function bindSettingsForm(child) {
       return { groups: reply.value.groups, failures: reply.value.failures };
     }
   };
-  const form = createSettingsDraft({ settings, models });
+  const form = createSettingsForm({ settings, models });
   child.effect(() => child.remote.$on("llm/adapters-updated", () => {
     form.invalidateModels();
   }));
@@ -24474,50 +24440,6 @@ function createGrammarStore({ call }) {
     }
   };
 }
-var RESPONSES_FIELD = "carrierResponsesBreakpoint";
-function createResponsesBreakpointStore({ entry }) {
-  let saving = false;
-  let failed = false;
-  const listeners = /* @__PURE__ */ new Set();
-  let snapshot = null;
-  const read = () => {
-    const { status, value, writable } = entry.getSnapshot();
-    return { status, on: value?.[RESPONSES_FIELD] === true, writable, saving, failed };
-  };
-  const changed = () => {
-    for (const listener of [...listeners]) listener();
-  };
-  return {
-    // The same object while nothing it shows has changed.
-    getSnapshot() {
-      const next = read();
-      if (snapshot === null || JSON.stringify(next) !== JSON.stringify(snapshot)) snapshot = next;
-      return snapshot;
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      const stop = entry.subscribe(listener);
-      return () => {
-        listeners.delete(listener);
-        stop();
-      };
-    },
-    async set(on) {
-      const { status, writable } = entry.getSnapshot();
-      if (saving || status !== "ready" || !writable) return;
-      saving = true;
-      failed = false;
-      changed();
-      try {
-        failed = await entry.set(RESPONSES_FIELD, on) !== true;
-      } catch {
-        failed = true;
-      }
-      saving = false;
-      changed();
-    }
-  };
-}
 function useSnapshot(form) {
   const [snapshot, setSnapshot] = import_react13.default.useState(() => form.getSnapshot());
   import_react13.default.useEffect(() => {
@@ -24543,9 +24465,23 @@ var outcomeKey = ({ outcome, native, installed }) => {
   if (outcome === "disabled") return `disabled-${native}`;
   return outcome === "enabled" && installed === true ? "installed-enabled" : outcome;
 };
-function CarrierCacheRow({ carrier, responses, id, t }) {
+function failureNote({ failed }, field, t) {
+  return failed.includes(field) ? h14("p", { key: "failed", className: "sw-set-note sw-set-error", role: "status" }, t("settings.saveFailed")) : null;
+}
+function Group2({ title, description, footnote, children, ...attributes }) {
+  return h14(
+    "div",
+    { className: "sw-set-section", ...attributes },
+    h14("h3", { className: "sw-set-group" }, title),
+    description === void 0 ? null : h14("p", { className: "sw-set-note" }, description),
+    h14("div", { className: "sw-set-card" }, children),
+    footnote
+  );
+}
+var RESPONSES_FIELD = "carrierResponsesBreakpoint";
+function CarrierCacheRow({ carrier, form, id, t }) {
   const { state, cause, reason, install, confirming, busy, outcome } = useSnapshot(carrier);
-  const breakpoint = useSnapshot(responses);
+  const settings = useSnapshot(form);
   import_react13.default.useEffect(() => {
     void carrier.load();
   }, [carrier]);
@@ -24577,10 +24513,8 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
     )
   ];
   return h14(
-    "div",
-    { "data-sw-carrier": "" },
-    h14("h3", { className: "sw-set-group" }, t("settings.group.cache")),
-    h14("p", { className: "sw-set-note" }, t("settings.saveOnSwitch")),
+    Group2,
+    { title: t("settings.group.cache"), "data-sw-carrier": "" },
     h14(
       Row2,
       { id: `${id}-carrier`, title: t("settings.carrier.title"), description: t("settings.carrier.description"), notes },
@@ -24597,15 +24531,15 @@ function CarrierCacheRow({ carrier, responses, id, t }) {
         notes: [
           h14("p", { key: "warning", className: "sw-set-note" }, t("settings.carrier.responses.warning")),
           state === "on" ? null : h14("p", { key: "held", className: "sw-set-note", role: "status" }, t("settings.carrier.responses.held")),
-          breakpoint.failed ? h14("p", { key: "failed", className: "sw-set-note sw-set-error", role: "status" }, t("settings.carrier.responses.failed")) : null
+          failureNote(settings, RESPONSES_FIELD, t)
         ]
       },
       h14(Switch, {
-        checked: breakpoint.on,
+        checked: settings.values?.[RESPONSES_FIELD] === true,
         label: t("settings.carrier.responses.title"),
-        disabled: state !== "on" || busy || breakpoint.status !== "ready" || !breakpoint.writable || breakpoint.saving,
+        disabled: state !== "on" || busy || !settings.writable || settings.saving.includes(RESPONSES_FIELD),
         onChange: (next) => {
-          void responses.set(next);
+          void form.set(RESPONSES_FIELD, next);
         }
       })
     )
@@ -24670,11 +24604,8 @@ function GrammarRows({ grammars, id, t }) {
   }, [grammars]);
   if (state === "loading" || state === "hidden") return null;
   return h14(
-    "div",
-    { "data-sw-grammar": "" },
-    h14("h3", { className: "sw-set-group" }, t("settings.group.grammar")),
-    h14("p", { className: "sw-set-note" }, t("settings.saveOnSwitch")),
-    h14("p", { className: "sw-set-note" }, t("settings.grammar.description")),
+    Group2,
+    { title: t("settings.group.grammar"), description: t("settings.grammar.description"), "data-sw-grammar": "" },
     ...groups.map((group) => h14(GrammarRow, { key: group.id, group, grammars, confirming, busy, outcome, id, t }))
   );
 }
@@ -24700,11 +24631,11 @@ function BackupModelSelect({ id, labelledBy, snapshot, form, t }) {
   const value = selected === null ? "" : [...byKey.values()].find((choice) => choice.provider === selected.provider && choice.model === selected.model)?.key ?? "";
   const onChange = (event) => {
     const choice = byKey.get(event.target.value);
-    form.set("summaryFallbackModel", choice === void 0 ? null : { provider: choice.provider, model: choice.model });
+    void form.set("summaryFallbackModel", choice === void 0 ? null : { provider: choice.provider, model: choice.model });
   };
   return h14(
     "select",
-    { id, className: "sw-set-select", value, disabled: !snapshot.writable || snapshot.saving, onChange, "aria-labelledby": labelledBy, "data-sw-backup-model": "" },
+    { id, className: "sw-set-select", value, disabled: !snapshot.writable || snapshot.saving.includes("summaryFallbackModel"), onChange, "aria-labelledby": labelledBy, "data-sw-backup-model": "" },
     h14("option", { value: "" }, t("settings.backup.none")),
     ...choices.groups.map((group) => h14(
       "optgroup",
@@ -24725,11 +24656,11 @@ function CadenceSelect({ labelledBy, values, locked, form, t }) {
     disabled: locked,
     "aria-labelledby": labelledBy,
     onChange: (event) => {
-      form.set("reminderCadence", event.target.value);
+      void form.set("reminderCadence", event.target.value);
     }
   }, ...CADENCE_IDS.map((cadence) => h14("option", { key: cadence, value: cadence }, t(`settings.cadence.${cadence}`))));
 }
-function CompactionSettings({ form, integration, calibrated, carrier, responses, grammars, t }) {
+function CompactionSettings({ form, integration, calibrated, carrier, grammars, t }) {
   const snapshot = useSnapshot(form);
   const { failure } = useSnapshot(integration);
   const { families } = useSnapshot(calibrated);
@@ -24737,7 +24668,7 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
   import_react13.default.useEffect(() => {
     void form.loadModels();
     return () => {
-      form.cancel();
+      form.dismiss();
     };
   }, [form]);
   import_react13.default.useEffect(() => {
@@ -24746,99 +24677,94 @@ function CompactionSettings({ form, integration, calibrated, carrier, responses,
   import_react13.default.useEffect(() => {
     void calibrated.load();
   }, [calibrated]);
-  const heading = h14("h2", { className: "sw-set-heading" }, t("settings.title"));
-  if (snapshot.status !== "ready") {
-    return h14("section", { className: "sw-set" }, heading, h14(IntegrationFailure, { failure, t }), h14("p", { className: "sw-set-note", role: "status" }, t(NOTICE_TEXT[snapshot.status])), h14(GrammarRows, { grammars, id, t }), h14(CarrierCacheRow, { carrier, responses, id, t }));
-  }
+  const ready = snapshot.status === "ready";
   const { values, catalog, choices } = snapshot;
-  const locked = !snapshot.writable || snapshot.saving;
-  const toggle = (field, title) => h14(Switch, { checked: values[field], label: title, disabled: locked, onChange: (next) => {
-    form.set(field, next);
+  const locked = (field) => !snapshot.writable || snapshot.saving.includes(field);
+  const notes = (field) => [failureNote(snapshot, field, t)];
+  const toggle = (field, title) => h14(Switch, { checked: values[field], label: title, disabled: locked(field), onChange: (next) => {
+    void form.set(field, next);
   } });
-  const modelNotes = [
-    catalog.status === "loading" ? h14("p", { key: "loading", className: "sw-set-note", role: "status" }, t("settings.backup.loading")) : null,
-    catalog.status === "error" ? h14(
-      "p",
-      { key: "error", className: "sw-set-note sw-set-error", role: "alert" },
-      t("settings.backup.loadFailed"),
-      h14("button", { type: "button", className: "sw-set-link", disabled: snapshot.saving, onClick: () => {
-        void form.loadModels();
-      } }, t("settings.backup.retry"))
-    ) : null,
-    catalog.partial.length > 0 ? h14("p", { key: "partial", className: "sw-set-note", role: "status" }, t("settings.backup.partial", { providers: catalog.partial.join(", ") })) : null,
-    choices.saved?.unavailable ? h14("p", { key: "gone", className: "sw-set-note sw-set-error", role: "status" }, t("settings.backup.unavailable")) : null
-  ];
-  return h14(
-    "section",
-    { className: "sw-set", "data-sw-settings": "" },
-    heading,
-    h14(IntegrationFailure, { failure, t }),
-    snapshot.writable ? null : h14("p", { className: "sw-set-note", role: "status" }, t("settings.readOnly")),
-    h14("h3", { className: "sw-set-group" }, t("settings.group.reminders")),
+  const reminders = () => h14(
+    Group2,
+    {
+      title: t("settings.group.reminders"),
+      footnote: families.length > 0 ? h14("p", { className: "sw-set-note", "data-sw-calibrated": "" }, t("settings.policy.calibrated", { models: families.join("/") })) : null
+    },
     h14(
       Row2,
-      { id: `${id}-cadence`, title: t("settings.cadence.title"), description: t("settings.cadence.description"), notes: [] },
-      h14(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked, form, t })
+      { id: `${id}-cadence`, title: t("settings.cadence.title"), description: t("settings.cadence.description"), notes: notes("reminderCadence") },
+      h14(CadenceSelect, { labelledBy: `${id}-cadence-title`, values, locked: locked("reminderCadence"), form, t })
     ),
-    h14(Row2, { id: `${id}-handoff`, title: t("settings.autoHandoff.title"), description: t("settings.autoHandoff.description"), notes: [] }, toggle("autoHandoff", t("settings.autoHandoff.title"))),
-    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the draft keeps the saved value the page returns to once it is off.
+    h14(Row2, { id: `${id}-handoff`, title: t("settings.autoHandoff.title"), description: t("settings.autoHandoff.description"), notes: notes("autoHandoff") }, toggle("autoHandoff", t("settings.autoHandoff.title"))),
+    // While the auto handoff is on the calibration counts as on: the switch shows it so and is held, and the saved value shows again once it is off.
     h14(Row2, {
       id: `${id}-score`,
       title: t("settings.score.title"),
       description: t("settings.score.description"),
-      notes: values.autoHandoff ? [h14("p", { key: "locked", className: "sw-set-note", role: "status" }, t("settings.score.lockedByAutoHandoff"))] : []
+      notes: [
+        values.autoHandoff ? h14("p", { key: "locked", className: "sw-set-note", role: "status" }, t("settings.score.lockedByAutoHandoff")) : null,
+        ...notes("bucketScoreCalibration")
+      ]
     }, h14(Switch, {
       checked: values.bucketScoreCalibration || values.autoHandoff === true,
       label: t("settings.score.title"),
-      disabled: locked || values.autoHandoff === true,
+      disabled: locked("bucketScoreCalibration") || values.autoHandoff === true,
       onChange: (next) => {
-        form.set("bucketScoreCalibration", next);
+        void form.set("bucketScoreCalibration", next);
       }
-    })),
-    families.length > 0 ? h14("p", { className: "sw-set-note", "data-sw-calibrated": "" }, t("settings.policy.calibrated", { models: families.join("/") })) : null,
-    h14("h3", { className: "sw-set-group" }, t("settings.group.preferences")),
-    h14(Row2, { id: `${id}-show`, title: t("settings.show.title"), description: t("settings.show.description"), notes: [] }, toggle("showCompactionOption", t("settings.show.title"))),
-    h14(
-      Row2,
-      {
-        id: `${id}-policy`,
-        title: t("settings.policy.title"),
-        description: t("settings.policy.description"),
-        notes: []
-      },
-      h14("select", {
-        className: "sw-set-select",
-        value: values.compactionPreset,
-        disabled: locked,
-        "aria-labelledby": `${id}-policy-title`,
-        onChange: (event) => {
-          form.set("compactionPreset", event.target.value);
-        }
-      }, ...PRESET_IDS.map((preset) => h14("option", { key: preset, value: preset }, t(`monitor.quote.preset.${preset}`))))
-    ),
-    h14(
-      Row2,
-      { id: `${id}-backup`, title: t("settings.backup.title"), description: t("settings.backup.description"), notes: modelNotes },
-      h14(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })
-    ),
-    h14(Row2, { id: `${id}-inherit`, title: t("settings.inherit.title"), description: t("settings.inherit.description"), notes: [] }, toggle("subagentsInheritCompaction", t("settings.inherit.title"))),
-    h14(
-      "div",
-      { className: "sw-set-footer" },
-      snapshot.failed ? h14("p", { className: "sw-set-failed", role: "status" }, t("settings.saveFailed")) : null,
-      h14("button", { type: "button", className: "sw-set-button", disabled: !snapshot.dirty || snapshot.saving, onClick: () => {
-        form.cancel();
-      } }, t("settings.cancel")),
+    }))
+  );
+  const compaction = () => {
+    const modelNotes = [
+      catalog.status === "loading" ? h14("p", { key: "loading", className: "sw-set-note", role: "status" }, t("settings.backup.loading")) : null,
+      catalog.status === "error" ? h14(
+        "p",
+        { key: "error", className: "sw-set-note sw-set-error", role: "alert" },
+        t("settings.backup.loadFailed"),
+        h14("button", { type: "button", className: "sw-set-link", onClick: () => {
+          void form.loadModels();
+        } }, t("settings.backup.retry"))
+      ) : null,
+      catalog.partial.length > 0 ? h14("p", { key: "partial", className: "sw-set-note", role: "status" }, t("settings.backup.partial", { providers: catalog.partial.join(", ") })) : null,
+      choices.saved?.unavailable ? h14("p", { key: "gone", className: "sw-set-note sw-set-error", role: "status" }, t("settings.backup.unavailable")) : null,
+      ...notes("summaryFallbackModel")
+    ];
+    return h14(
+      Group2,
+      { title: t("settings.group.preferences") },
+      h14(Row2, { id: `${id}-show`, title: t("settings.show.title"), description: t("settings.show.description"), notes: notes("showCompactionOption") }, toggle("showCompactionOption", t("settings.show.title"))),
       h14(
-        "button",
-        { type: "button", className: "sw-set-button sw-set-save", disabled: !snapshot.dirty || snapshot.saving || !snapshot.writable, onClick: () => {
-          void form.save();
-        } },
-        t(snapshot.saving ? "settings.saving" : "settings.save")
-      )
-    ),
+        Row2,
+        { id: `${id}-policy`, title: t("settings.policy.title"), description: t("settings.policy.description"), notes: notes("compactionPreset") },
+        h14("select", {
+          className: "sw-set-select",
+          value: values.compactionPreset,
+          disabled: locked("compactionPreset"),
+          "aria-labelledby": `${id}-policy-title`,
+          onChange: (event) => {
+            void form.set("compactionPreset", event.target.value);
+          }
+        }, ...PRESET_IDS.map((preset) => h14("option", { key: preset, value: preset }, t(`monitor.quote.preset.${preset}`))))
+      ),
+      h14(
+        Row2,
+        { id: `${id}-backup`, title: t("settings.backup.title"), description: t("settings.backup.description"), notes: modelNotes },
+        h14(BackupModelSelect, { id: `${id}-backup-select`, labelledBy: `${id}-backup-title`, snapshot, form, t })
+      ),
+      h14(Row2, { id: `${id}-inherit`, title: t("settings.inherit.title"), description: t("settings.inherit.description"), notes: notes("subagentsInheritCompaction") }, toggle("subagentsInheritCompaction", t("settings.inherit.title")))
+    );
+  };
+  return h14(
+    "section",
+    { className: "sw-set", "data-sw-settings": ready ? "" : void 0 },
+    h14("h2", { className: "sw-set-heading" }, t("settings.title")),
+    h14(IntegrationFailure, { failure, t }),
+    ready ? null : h14("p", { className: "sw-set-note", role: "status" }, t(NOTICE_TEXT[snapshot.status])),
+    ready && !snapshot.writable ? h14("p", { className: "sw-set-note", role: "status" }, t("settings.readOnly")) : null,
+    ready ? reminders() : null,
     h14(GrammarRows, { grammars, id, t }),
-    h14(CarrierCacheRow, { carrier, responses, id, t })
+    ready ? compaction() : null,
+    h14(CarrierCacheRow, { carrier, form, id, t })
   );
 }
 var SETTINGS_SECTION_ORDER = 30;
@@ -24848,14 +24774,13 @@ function registerSettingsSection(child, { t, call }) {
   const calibrated = createCalibratedFamilies({ call });
   const carrier = createCarrierCacheStore({ call });
   const grammars = createGrammarStore({ call });
-  const responses = createResponsesBreakpointStore({ entry: child.configForms.get(SETTINGS_ENTRY) });
   child.slots.inject("settings.section", () => child.slots.register({
     name: "settings.section",
     id: "session-watcher",
     order: SETTINGS_SECTION_ORDER,
     locale: NS,
     label: () => t("settings.nav"),
-    inject: () => ({ form, integration, calibrated, carrier, responses, grammars })
+    inject: () => ({ form, integration, calibrated, carrier, grammars })
   }, CompactionSettings));
 }
 
@@ -27472,21 +27397,34 @@ span[data-sw-mode-mark] {
 var SETTINGS_CSS = `.sw-set {
   display: flex;
   flex-direction: column;
+  gap: 28px;
   max-width: 720px;
   color: var(--dsw-alias-label-primary);
 }
 .sw-set-heading {
-  margin: 0 0 12px;
+  margin: 0 0 -4px;
   font-size: 18px;
-  font-weight: 600;
+  line-height: 28px;
+  font-weight: 500;
+}
+.sw-set-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
 .sw-set-group {
-  margin: 20px 0 0;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--dsw-alias-label-tertiary);
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.sw-set-card {
+  min-width: 0;
+  padding: 0 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
 }
 .sw-set-row {
   display: flex;
@@ -27496,6 +27434,9 @@ var SETTINGS_CSS = `.sw-set {
   gap: 12px 24px;
   padding: 16px 0;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.sw-set-card > .sw-set-row:last-child {
+  border-bottom: none;
 }
 .sw-set-text {
   flex: 1 1 240px;
@@ -27600,6 +27541,10 @@ var SETTINGS_CSS = `.sw-set {
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
 }
+.sw-set > .sw-set-note,
+.sw-set-section > .sw-set-note {
+  margin: 0;
+}
 .sw-set-error {
   color: var(--dsw-alias-state-error-primary);
 }
@@ -27623,21 +27568,6 @@ var SETTINGS_CSS = `.sw-set {
   opacity: 0.4;
   cursor: default;
 }
-.sw-set-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 16px 0 12px;
-}
-.sw-set-failed {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--dsw-alias-state-error-primary);
-}
 .sw-set-button {
   appearance: none;
   border: 0.5px solid var(--dsw-alias-border-l4);
@@ -27649,11 +27579,6 @@ var SETTINGS_CSS = `.sw-set {
   background: transparent;
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
-}
-.sw-set-save {
-  border-color: transparent;
-  background: var(--dsw-alias-label-primary);
-  color: var(--dsw-alias-bg-layer-3);
 }
 .sw-set-button:disabled {
   opacity: 0.4;

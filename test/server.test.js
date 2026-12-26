@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { createServer, formatLine } from '../server.js';
+import { createServer } from '../server.js';
 import { composeForTranscript } from './helpers/server-boot.js';
 import { lampZone } from '../lib/bill-regret.js';
 
@@ -190,7 +190,9 @@ test('GET /api/status includes rentMeter on rateLamp (spec invariant 10)', async
 
 test('GET /api/status?fmt=line returns a non-empty single line', async () => {
   await withServer(async (port) => {
-    const txt = await (await fetch(`http://127.0.0.1:${port}/api/status?fmt=line`)).text();
+    const res = await fetch(`http://127.0.0.1:${port}/api/status?fmt=line`);
+    assert.equal(res.status, 200);
+    const txt = await res.text();
     assert.ok(txt.length > 0);
     assert.ok(!txt.trimEnd().includes('\n'), 'single line');
   });
@@ -316,21 +318,4 @@ test('poll loop emits SSE scan on snapshot output growth (changed, not just newC
     stopTimers();
     await new Promise(r => server.close(r));
   }
-});
-
-test('formatLine shows measuring when rateLamp.reliable is false (no_transcript)', () => {
-  // v3: no calibrating carousel — unreliable status shows "measuring…"
-  const s = { L: 0, model: 'opus', rateLamp: { reliable: false, unavailableReason: 'no_transcript' } };
-  const out = formatLine(s);
-  assert.ok(out.length > 0 && /measuring/i.test(out), 'unreliable shows measuring');
-});
-
-test('formatLine renders the v3 meter and a lamp for a reliable rateLamp', () => {
-  // v3: full layout requires rateLamp.reliable===true; without it, the measuring… line is taken.
-  const s = { L: 137000, model: 'deepseek-v4-pro',
-    rateLamp: { reliable: true, billProgress: 0.42, billCycleCount: 2,
-      x_display: 2.1, dhat: 0.4, L_read: 137000, L_cap: 960000, currentTurnSeq: 1 } };
-  const out = formatLine(s);
-  assert.match(out, /[▓░]/, 'reliable status shows the v3 meter bar');
-  assert.ok(/🟡|🟢|⚪/.test(out), 'reliable status still shows a lamp');
 });

@@ -51,8 +51,8 @@
 // on to their checkpoint, the empty one for the last three. `stage` and `commit` answer all the same where no transcript of the session has ever
 // been found, such a session having done no work, and unknown where the session is switched, or a switch runs, when their wait ends.
 //
-// It pushes `{ push: 'statusLine', sessionId, lines }`, the status line of the bound session with the dashboard's URL, when the lines differ
-// from the last it pushed of this binding: the first of each binding, and the first after each `bind` that succeeds, a noop included, is
+// It pushes `{ push: 'statusLine', sessionId, reading }`, what the status line of the bound session is drawn from (`statusReading` of
+// `server.js`), when the reading differs from the last it pushed of this binding: the first of each binding, and the first after each `bind` that succeeds, a noop included, is
 // pushed whatever it reads.
 //
 // One owner at a time holds a session (`lib/owner-lock.js`): the lock of the session is taken before its watcher is opened, and a switch
@@ -517,7 +517,7 @@ async function main() {
 
   const methods = { guard, step, stop, recheck, continuable, handoffs, stage, commit };
 
-  // The binding and the lines of the last push.
+  // The binding and the serialized reading of the last push.
   let pushed = { bound: null, text: '' };
 
   async function replyTo({ method, params }) {
@@ -550,11 +550,11 @@ async function main() {
   statusTimer = setInterval(() => attempt('status line', () => {
     if (binding.switching()) return;
     const bound = binding.current();
-    const lines = handle.statusLines();
-    const text = lines.join('\n');
+    const reading = handle.statusReading();
+    const text = JSON.stringify(reading);
     if (pushed.bound === bound && pushed.text === text) return;
     pushed = { bound, text };
-    write({ push: 'statusLine', sessionId: bound.sessionId, lines });
+    write({ push: 'statusLine', sessionId: bound.sessionId, reading });
   }), STATUS_LINE_MS);
   serve(async (request) => {
     let reply;

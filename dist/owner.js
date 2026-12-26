@@ -32695,7 +32695,7 @@ var init_plugin = __esm({
     plugin_default = {
       name: "session-watcher",
       description: "Stands watch over a long-running Claude Code session: says when the context costs more to carry than to rebuild, and hands off, by command or automatically, without rewriting it.",
-      version: "0.14.1",
+      version: "0.14.2",
       author: {
         name: "nomad"
       },
@@ -35318,9 +35318,6 @@ var init_state_reaper = __esm({
 });
 
 // lib/statusline-format.js
-function renderLamp(br, opts) {
-  return LAMP_EMOJI[lampZone(br, opts)];
-}
 function renderBr(br) {
   if (!Number.isFinite(br) || br < 0) return "b---%";
   const pct = Math.floor(br * 100);
@@ -35334,10 +35331,9 @@ function renderMeterV3(walletPhase) {
   const bar = "\u2593".repeat(filled2) + "\u2591".repeat(BAR_WIDTH - filled2);
   return `${bar}${(pct + "%").padEnd(3)}`;
 }
-function renderBackstopProgress(rl) {
-  const rm = rl?.rentMeter;
-  if (!rm?.depthActive) return `${"\u2591".repeat(BAR_WIDTH)}--%`;
-  return renderMeterV3(rm.depthProgress);
+function renderBackstopProgress(phase) {
+  if (phase === null) return `${"\u2591".repeat(BAR_WIDTH)}--%`;
+  return renderMeterV3(phase);
 }
 function renderU(rl) {
   const u = rl?.u;
@@ -35357,41 +35353,37 @@ function renderDelta(gEma) {
   return `\u0394${val}`.padEnd(5);
 }
 function renderLB(L, B2) {
-  return `L${kFmt(L)}/b${kFmt(B2)}`.padEnd(11);
+  return `L${formatK(L)}/b${formatK(B2)}`.padEnd(11);
 }
-function renderAlertLine(rl) {
-  const stop2 = rl?.lastStopEvent;
-  if (!stop2) return null;
-  return stop2.message;
-}
-function formatLine(s) {
-  const rl = s.rateLamp;
-  if (!rl?.reliable) {
-    return `\u26AA measuring\u2026 \xB7 ${tagOf(s.model)}`;
+function formatLine(reading) {
+  if (!reading.reliable) {
+    return `\u26AA measuring\u2026 \xB7 ${tagOf(reading.model)}`;
   }
-  const lamp = renderLamp(rl.br, { u: rl.u, mf: rl.mf });
-  const meter = renderBackstopProgress(rl);
-  const br = renderBr(rl.br);
-  const u = renderU(rl);
-  const delta = renderDelta(rl.gEma);
-  const lb = renderLB(s.L, s.bDefault ?? s.B);
-  const tag = tagOf(s.model);
+  const lamp = LAMP_EMOJI[reading.lamp];
+  const meter = renderBackstopProgress(reading.phase);
+  const br = renderBr(reading.br);
+  const u = renderU(reading);
+  const delta = renderDelta(reading.gEma);
+  const lb = renderLB(reading.L, reading.B);
+  const tag = tagOf(reading.model);
   let line = `${lamp} ${meter} \xB7 ${br} ${u} \xB7 ${delta} ${lb} \xB7 ${tag}`;
-  const alertMsg = renderAlertLine(rl);
-  if (alertMsg) line += `
-\u21BB ${alertMsg}`;
+  if (reading.alert) line += `
+\u21BB ${reading.alert}`;
   return line;
 }
-var BAR_WIDTH, tagOf, kFmt, LAMP_EMOJI;
+function formatStatusText(reading, port) {
+  const [first, ...rest] = formatLine(reading).split("\n");
+  return [port ? `${first} http://127.0.0.1:${port}` : first, ...rest].join("\n");
+}
+var BAR_WIDTH, tagOf, formatK, LAMP_EMOJI;
 var init_statusline_format = __esm({
   "lib/statusline-format.js"() {
-    init_bill_regret();
     BAR_WIDTH = 10;
     tagOf = (model) => {
       const m = model || "";
       return m ? m.match(/opus|sonnet|haiku|deepseek/i)?.[0] || m : "model";
     };
-    kFmt = (n) => {
+    formatK = (n) => {
       if (!Number.isFinite(n)) return "\u2014";
       if (n >= 1e3) return (n / 1e3).toFixed(0) + "k";
       return String(n);
@@ -35447,7 +35439,7 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "@nomadop/session-watcher",
-      version: "0.14.1",
+      version: "0.14.2",
       description: "Replay Claude Code transcripts and DeepSeek Harness session logs in a local dashboard.",
       type: "module",
       license: "MIT",
@@ -67038,7 +67030,6 @@ __export(server_exports, {
   createOwnerBinding: () => createOwnerBinding,
   createServer: () => createServer,
   createWatcherComposition: () => createWatcherComposition,
-  formatLine: () => formatLine,
   nodeWorkingTree: () => nodeWorkingTree2,
   parseArgs: () => parseArgs,
   resolveJsonl: () => resolveJsonl,
@@ -67353,18 +67344,15 @@ function createServer({ binding, pollIntervalMs = 1e3, sessionId, sourceLocator 
     }
     return status;
   }
-  function statusLineOf(status) {
-    status.port = server.address()?.port ?? null;
-    const line = formatLine(status);
-    const url = status.port ? ` http://127.0.0.1:${status.port}` : "";
-    const firstNewline = line.indexOf("\n");
-    if (firstNewline === -1) return line + url;
-    return line.slice(0, firstNewline) + url + line.slice(firstNewline);
+  function statusReading() {
+    const status = statusPayload();
+    const { mf, rentMeter } = status.rateLamp;
+    return { ...statusDigest(status), mf: mf ?? null, laps: rentMeter.backstopLapCount, hot: rentMeter.depthHot, port: server.address()?.port ?? null };
   }
   app.get("/api/status", (req, res, next) => {
     try {
       const status = statusPayload({ debug: Boolean(req.query.debug) });
-      if (req.query.fmt === "line") return res.type("text/plain").send(statusLineOf(status));
+      if (req.query.fmt === "line") return res.type("text/plain").send(formatStatusText(statusDigest(status), server.address()?.port ?? null));
       res.json(status);
     } catch (e) {
       next(e);
@@ -67907,7 +67895,7 @@ function createServer({ binding, pollIntervalMs = 1e3, sessionId, sourceLocator 
     turnReadService,
     advanceTo,
     status: statusPayload,
-    statusLines: () => statusLineOf(statusPayload()).split("\n"),
+    statusReading,
     buckets,
     scoreCandidates,
     applyScores: (scores) => applyScoreBatch(scores).body,
@@ -77920,11 +77908,11 @@ async function main() {
   statusTimer = setInterval(() => attempt("status line", () => {
     if (binding.switching()) return;
     const bound = binding.current();
-    const lines = handle2.statusLines();
-    const text = lines.join("\n");
+    const reading = handle2.statusReading();
+    const text = JSON.stringify(reading);
     if (pushed.bound === bound && pushed.text === text) return;
     pushed = { bound, text };
-    write({ push: "statusLine", sessionId: bound.sessionId, lines });
+    write({ push: "statusLine", sessionId: bound.sessionId, reading });
   }), STATUS_LINE_MS);
   serve(async (request) => {
     let reply;
